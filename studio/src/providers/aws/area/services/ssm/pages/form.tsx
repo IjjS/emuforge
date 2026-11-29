@@ -43,7 +43,7 @@ import { NAME_CONSTRAINT, ParameterFields, type ParameterErrors } from '../compo
 import { useStartKey } from '../components/form/start-key';
 import { GET_PARAMETER, getParameterValue, PUT_PARAMETER, putParameter } from '../form-api';
 import { PARAMETER_STORE_PATH, parameterName, parameterPath } from '../paths';
-import { useParameterMetadata, useRefreshParameterSave, useUnsupportedOperation } from '../queries';
+import { useParameterMetadata, useParameterValue, useRefreshParameterSave, useUnsupportedOperation } from '../queries';
 
 function MissingParameter({ name }: { name: string }) {
   const follow = useFollow();
@@ -141,12 +141,21 @@ function ParameterForm({
     [connected, endpoint],
   );
 
+  const present = useParameterValue(connection, name, editing && metadata.Type !== 'SecureString');
   const { errors, policies } = validate(draft, editing);
   const tagCheck = checkTagRows(draft.tags, undefined, TAG_RULES);
   const invalid = Object.keys(errors).length > 0 || tagCheck.firstInvalid !== undefined;
   const cancelPath = editing ? parameterPath(name) : PARAMETER_STORE_PATH;
   const blocked = writes.failure ?? (editing ? reads.failure : undefined);
-  const saveDisabled = !connected || endpoint === undefined || awaitingMetadata || pending || blocked !== undefined;
+  // An edit with nothing changed writes nothing: it would only make a new version.
+  const changed = Object.keys(changes).length > 0 || keyPick !== undefined || draft.value !== '';
+  const saveDisabled =
+    !connected ||
+    endpoint === undefined ||
+    awaitingMetadata ||
+    pending ||
+    blocked !== undefined ||
+    (editing && !changed);
   const reason = writes.failure ?? failure;
   const feedback = reason === undefined ? undefined : actionFailureItem(reason, 'Saving the parameter', endpoint);
 
@@ -276,6 +285,7 @@ function ParameterForm({
               tagErrors={submitted ? tagCheck.errors : undefined}
               disabled={pending}
               connection={connection}
+              presentValue={present}
               keyChoice={keyChoice}
               startKey={startKey}
               imageRef={imageRef}

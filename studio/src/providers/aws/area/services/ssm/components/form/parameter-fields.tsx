@@ -7,8 +7,11 @@ import Input from '@cloudscape-design/components/input';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Textarea from '@cloudscape-design/components/textarea';
 import type { Ref } from 'react';
+
+import type { RequestFailure } from '../../../../../../../lib/aws/request';
 
 import { ChoiceSelect, NOT_IN_LIST } from '../../../../components/choice-select';
 import { DocumentField } from '../../../../components/document-field';
@@ -81,6 +84,30 @@ function keySource(endpoint: string | undefined, start: StartKey | undefined): C
   };
 }
 
+export interface PresentValueRead {
+  value: string | undefined;
+  loading: boolean;
+  failure: RequestFailure | undefined;
+}
+
+function PresentValue({ read }: { read: PresentValueRead | undefined }) {
+  if (read?.failure !== undefined) {
+    return (
+      <StatusIndicator type="error">
+        {read.failure.kind === 'not-implemented'
+          ? 'Not implemented by the emulator: GetParameter'
+          : 'The value could not be read.'}
+      </StatusIndicator>
+    );
+  }
+  if (read?.value === undefined) return <StatusIndicator type="loading">Loading value…</StatusIndicator>;
+  return (
+    <Box variant="span" nativeAttributes={{ style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }}>
+      {read.value}
+    </Box>
+  );
+}
+
 export function ParameterFields({
   draft,
   metadata,
@@ -88,6 +115,7 @@ export function ParameterFields({
   tagErrors,
   disabled,
   connection,
+  presentValue,
   keyChoice,
   startKey,
   imageRef,
@@ -101,6 +129,8 @@ export function ParameterFields({
   tagErrors: readonly (TagRowError | undefined)[] | undefined;
   disabled: boolean;
   connection: AreaConnection;
+  /** The value an edit replaces, read from the emulator; never given for a SecureString. */
+  presentValue?: PresentValueRead | undefined;
   /** The key chosen, or `undefined` for "Default key". */
   keyChoice: KmsKeyChoice | undefined;
   /** The key an edit starts on. */
@@ -157,6 +187,9 @@ export function ParameterFields({
                 { label: 'Name', value: <ValueText kind="name" value={draft.name} /> },
                 { label: 'Type', value: metadata.Type ?? '-' },
                 { label: 'Data type', value: metadata.DataType ?? '-' },
+                ...(metadata.Type === 'SecureString'
+                  ? []
+                  : [{ label: 'Present value', value: <PresentValue read={presentValue} /> }]),
               ]}
             />
           )}
@@ -251,7 +284,7 @@ export function ParameterFields({
               />
             </FormField>
           )}
-          <FormField label="Description" description="Optional.">
+          <FormField label="Description" description="Optional. Enter what the parameter is for.">
             <Textarea
               value={draft.description}
               onChange={({ detail }) => onChange('description', detail.value)}
