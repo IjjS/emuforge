@@ -103,6 +103,9 @@ class FakeEngine {
     { id: 'off', spec: 'SYMMETRIC_DEFAULT', usage: 'ENCRYPT_DECRYPT', state: 'Disabled', aliases: ['alias/off'] },
   ];
 
+  /** A status a case gives a KMS operation, by its name, in place of the emulator's answer. */
+  kmsStatus: Partial<Record<string, number>> = {};
+
   /** A KMS answer, by the operation the SDK names in `X-Amz-Target`. */
   private kms(operation: string, body: { KeyId?: string }): Response {
     const key = this.kmsKeys.find(({ id }) => id === body.KeyId);
@@ -148,7 +151,9 @@ class FakeEngine {
     const target = request.headers.get('x-amz-target');
     if (target !== null) {
       const body = JSON.parse((await request.text()) || '{}') as { KeyId?: string };
-      return this.kms(target.split('.').at(-1) ?? '', body);
+      const operation = target.split('.').at(-1) ?? '';
+      const status = this.kmsStatus[operation];
+      return status === undefined ? this.kms(operation, body) : new Response('', { status });
     }
     const operation = operationOf(request.method, url);
     this.sent.push({ operation, url, body: await request.text() });
@@ -935,6 +940,183 @@ describe('the create form, issue 467', () => {
       expect(keys()).toHaveLength(1);
     });
     await cancelAsks();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 679, S1 and S3: the key is a choice of the emulator's keys; the tags are the area's tags field with S3's
+// checks; the option sentences of section 8.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Adds one row per pair, typing its key and its value; an empty string leaves that field as it is. */
+function addTagRows(rows: [string, string][]) {
+  rows.forEach(([key, value], index) => {
+    fireEvent.click(button('Add tag'));
+    if (key !== '') type(keys()[index] as HTMLElement, key);
+    if (value !== '') type(values()[index] as HTMLElement, value);
+  });
+}
+
+/** The labels of the key field's options as the dropdown shows them, the fixed one first. */
+function keyOptionLabels(): string[] {
+  return (keySelect().findDropdown()?.findOptions() ?? []).map((option) =>
+    norm(option.findLabel()?.getElement().textContent),
+  );
+}
+
+describe('the create form, its key (issue 679, S1)', () => {
+  it('SSE-KMS with "Default key" → PutBucketEncryption is aws:kms with no key sent; no key message', async () => {
+    const router = await openWithName();
+    fireEvent.click(radio('Encryption type', SSE_KMS));
+    create();
+
+    await expectList(router);
+    const [encryption] = engine.of('PutBucketEncryption');
+    expect(encryption?.body).toContain('<SSEAlgorithm>aws:kms</SSEAlgorithm>');
+    expect(encryption?.body).not.toContain('KMSMasterKeyID');
+    expect(document.body).not.toHaveTextContent('Enter a KMS key ARN.');
+  });
+
+  it('a key chosen → PutBucketEncryption has its ARN', async () => {
+    const router = await openWithName();
+    fireEvent.click(radio('Encryption type', SSE_KMS));
+    await chooseKey('rsa');
+    expect(keyText()).toContain('alias/rsa');
+
+    create();
+    await expectList(router);
+    expect(engine.of('PutBucketEncryption')[0]?.body).toContain(`<KMSMasterKeyID>${keyArn('rsa')}</KMSMasterKeyID>`);
+  });
+
+  it('DSSE-KMS with a key → PutBucketEncryption is aws:kms:dsse with that ARN', async () => {
+    const router = await openWithName();
+    fireEvent.click(radio('Encryption type', DSSE_KMS));
+    await chooseKey('alpha');
+
+    create();
+    await expectList(router);
+    const body = engine.of('PutBucketEncryption')[0]?.body ?? '';
+    expect(body).toContain('<SSEAlgorithm>aws:kms:dsse</SSEAlgorithm>');
+    expect(body).toContain(`<KMSMasterKeyID>${keyArn('alpha')}</KMSMasterKeyID>`);
+  });
+
+  it('a key chosen, then SSE-S3 → PutBucketEncryption is not sent', async () => {
+    const router = await openWithName();
+    fireEvent.click(radio('Encryption type', SSE_KMS));
+    await chooseKey('alpha');
+    fireEvent.click(radio('Encryption type', SSE_S3));
+
+    create();
+    await expectList(router);
+    expect(engine.of('PutBucketEncryption')).toEqual([]);
+  });
+
+  it('the options are every enabled key, the RSA, HMAC and signing ones included, and not the disabled one', async () => {
+    await open();
+    fireEvent.click(radio('Encryption type', SSE_KMS));
+    keySelect().openDropdown();
+
+    await waitFor(() => {
+      expect(keyOptionLabels()).toContain('alias/signing');
+    });
+    expect(keyOptionLabels()).toEqual(['Default key', 'alias/alpha', 'alias/rsa', 'hmac', 'alias/signing']);
+  });
+
+  it('ListKeys answering 501 → "Not implemented by the emulator" with ListKeys at the field', async () => {
+    engine.kmsStatus.ListKeys = 501;
+    await open();
+    fireEvent.click(radio('Encryption type', SSE_KMS));
+    keySelect().openDropdown();
+
+    await waitFor(() => {
+      expect(keySelect().findDropdown()?.getElement()).toHaveTextContent(
+        'Not implemented by the emulator. The emulator answered 501 Not Implemented for ListKeys.',
+      );
+    });
+  });
+});
+
+describe('the create form, its tags (issue 679, S3)', () => {
+  it.each<[string, [string, string][], number, 'key' | 'value', string]>([
+    ['a blank row', [['', '']], 0, 'key', 'Enter a key.'],
+    ['a key of 129 characters', [['k'.repeat(129), 'v']], 0, 'key', 'A key can have up to 128 characters.'],
+    ['a value of 257 characters', [['k', 'v'.repeat(257)]], 0, 'value', 'A value can have up to 256 characters.'],
+    ['a key beginning "aws:"', [['aws:x', 'v']], 0, 'key', 'A key cannot begin with “aws:”.'],
+    ['a key used twice', [['a', '1'], ['a', '2']], 1, 'key', 'This key is already used.'],
+  ])('%s → its message at its field, and no request', async (_, rows, row, where, message) => {
+    await openWithName();
+    addTagRows(rows);
+    create();
+
+    const target = where === 'key' ? keys()[row] : values()[row];
+    await waitFor(() => {
+      expect(description(target as HTMLElement)).toContain(message);
+    });
+    expect(engine.sent).toEqual([]);
+  });
+
+  it('a 128-character key, a 256-character value and "AWS:x" are valid → the bucket is created', async () => {
+    const router = await openWithName();
+    addTagRows([
+      ['k'.repeat(128), 'v'.repeat(256)],
+      ['AWS:x', ''],
+    ]);
+    create();
+
+    await expectList(router);
+    expect(engine.of('CreateBucket')).toHaveLength(1);
+  });
+
+  it('tags "a" = "1" and "b" with no value → CreateBucket sends both, in order', async () => {
+    const router = await openWithName();
+    addTagRows([
+      ['a', '1'],
+      ['b', ''],
+    ]);
+    create();
+
+    await expectList(router);
+    const body = engine.of('CreateBucket')[0]?.body ?? '';
+    const first = body.indexOf('<Key>a</Key>');
+    expect(first).toBeGreaterThan(-1);
+    expect(body.indexOf('<Key>b</Key>')).toBeGreaterThan(first);
+    expect(body).toContain('<Value>1</Value>');
+  });
+
+  it('fifty rows → "Add tag" unavailable with the reason; the rows stay fifty', async () => {
+    await open();
+    addTagRows(Array.from({ length: 49 }, () => ['', '']));
+    expect(button('Add tag')).not.toBeDisabled();
+    addTagRows([['', '']]);
+
+    expect(keys()).toHaveLength(50);
+    expect(button('Add tag')).toHaveAttribute('aria-disabled', 'true');
+    expect(within(main()).getByText('A bucket can have up to 50 tags.')).toBeInTheDocument();
+  });
+});
+
+describe('the create form, the option sentences (issue 679, section 8)', () => {
+  it.each([
+    ['Object Ownership', 'The emulator refuses a request that sets an ACL on the bucket.'],
+    ['Object Ownership', 'The emulator records the bucket owner as preferred owner of its objects.'],
+    ['Object Ownership', 'The emulator takes a request that sets an ACL on the bucket.'],
+    ['Encryption type', "The bucket's default encryption reads AES256."],
+    ['Encryption type', 'Objects report aws:kms and the chosen key.'],
+    ['Encryption type', 'Objects report aws:kms:dsse and the chosen key.'],
+    ['Bucket Versioning', 'The bucket is created with versioning off.'],
+    ['Bucket Versioning', 'The emulator reports versioning as Enabled.'],
+    ['Object Lock', 'The bucket has no Object Lock configuration.'],
+    ['Object Lock', 'Versioning is turned on and cannot be suspended.'],
+  ])('%s: "%s" is shown under its options', async (name, sentence) => {
+    await open();
+    expect(within(group(name)).getByText(sentence)).toBeInTheDocument();
+  });
+
+  it('Bucket Key: both sentences under SSE-KMS', async () => {
+    await open();
+    fireEvent.click(radio('Encryption type', SSE_KMS));
+    expect(within(group('Bucket Key')).getByText("The bucket's encryption reads Bucket Key disabled.")).toBeInTheDocument();
+    expect(within(group('Bucket Key')).getByText("The bucket's encryption reads Bucket Key enabled.")).toBeInTheDocument();
   });
 });
 

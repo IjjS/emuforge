@@ -185,6 +185,14 @@ it('a bucket without Object Lock (its configuration not found): Suspend is chose
   expect(engine.writes[0]).toContain('<Status>Suspended</Status>');
 });
 
+it('each option shows its section-8 sentence', async () => {
+  engine.readVersioning = () => versioning('Enabled');
+  open();
+  expect(await statusOption('Enabled', 'Enable')).toBeChecked();
+  expect(screen.getByText('The emulator reports versioning as Enabled.')).toBeVisible();
+  expect(screen.getByText('The emulator reports versioning as Suspended.')).toBeVisible();
+});
+
 it.each([
   [403, 'AccessDenied', 'Access denied'],
   [501, 'ReadNotImplemented', 'Not implemented by the emulator'],
