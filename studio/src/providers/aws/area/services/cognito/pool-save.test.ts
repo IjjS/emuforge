@@ -109,7 +109,10 @@ it("sends, with nothing changed, PoolName and every member of UpdateUserPool the
 });
 
 it("leaves out a member the save's read lacks", () => {
-  const { DeviceConfiguration: _device, EmailConfiguration: _email, LambdaConfig: _lambda, ...rest } = read();
+  const rest = { ...read() };
+  delete rest.DeviceConfiguration;
+  delete rest.EmailConfiguration;
+  delete rest.LambdaConfig;
   const input = inputOf(poolSave(opening, rest, entries()));
   expect(input).not.toHaveProperty('DeviceConfiguration');
   expect(input).not.toHaveProperty('EmailConfiguration');
