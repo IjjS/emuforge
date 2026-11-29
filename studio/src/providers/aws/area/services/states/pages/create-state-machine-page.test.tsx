@@ -277,6 +277,19 @@ describe('Create state machine', () => {
     await until(() => expect(handOver).toHaveBeenCalledOnce());
   });
 
+  it('shows Role and Encryption as unavailable while a create is in flight', async () => {
+    const list = deferred<unknown>();
+    handlers.ListStateMachinesCommand = () => list.promise;
+    const { page } = renderPage();
+    await fill(page);
+    const inertCount = () => page.findAll('[inert]').length;
+    expect(inertCount()).toBe(0);
+    act(() => actions(page).create.click());
+    await until(() => expect(names()).toEqual(['ListStateMachines']));
+    expect(inertCount()).toBeGreaterThan(0);
+    await act(async () => list.resolve({ stateMachines: [] }));
+  });
+
   it('(hand-over) created → S3 of the new machine’s ARN with "State machine {name} created."', async () => {
     const { page, handOver } = renderPage();
     await fill(page, 'orders.v2');
