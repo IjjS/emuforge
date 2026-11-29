@@ -36,6 +36,7 @@ export const TARGET_KEY_DESCRIPTION =
   'Keys with the same usage and kind as the key this alias names now. A key pending deletion is not offered.';
 export const DISABLED_TARGET_NOTE =
   'This key is disabled. The alias moves to it, but the key cannot be used until it is enabled.';
+export const SAVING_REASSIGNMENT = 'The alias is being reassigned.';
 export const NO_TARGET_KEY = 'No other key the alias can move to in the emulator';
 
 type AliasEdit = { kind: 'create' } | { kind: 'reassign' | 'delete'; alias: string };
@@ -215,6 +216,7 @@ export function Aliases({
               things="keys"
               placeholder="Choose a key"
               none={NO_TARGET_KEY}
+              held={action.pending ? SAVING_REASSIGNMENT : undefined}
               value={target}
               onChange={setTarget}
             />

@@ -28,6 +28,8 @@ import { Labels } from './labels';
 const { send } = vi.hoisted(() => ({ send: vi.fn() }));
 vi.mock('../../../../../../../lib/aws/client-factory', () => ({ createAwsClient: () => ({ send }) }));
 
+const NO_TARGET_KEY = 'No other key the alias can move to in the emulator';
+const SAVING_REASSIGNMENT = 'The alias is being reassigned.';
 const ALIAS_CONSTRAINT = 'Starts with alias/, not alias/aws/. Letters, digits, /, _, - and :.';
 const keyId = 'test-key-1';
 const targetId = 'test-key-2';
@@ -201,12 +203,15 @@ function emulateKeys(keys: FakeKey[], extra: (command: unknown) => unknown = () 
   });
 }
 
-/** The labels of the options the target dropdown offers once it has read. */
+/** The labels of the options the target dropdown offers once it has finished reading: the options or the empty words. */
 async function offeredTargets(select: SelectWrapper) {
   return waitFor(() => {
     const dropdown = select.findDropdown();
-    expect(dropdown.findFooterRegion()?.getElement().textContent ?? '').not.toMatch(/^Loading/);
-    return dropdown.findOptions().map((option) => option.findLabel().getElement().textContent ?? '');
+    const footer = dropdown.findFooterRegion()?.getElement().textContent ?? '';
+    expect(footer).not.toMatch(/^Loading/);
+    const labels = dropdown.findOptions().map((option) => option.findLabel().getElement().textContent ?? '');
+    if (labels.length === 0) expect(dropdown.getElement()).toHaveTextContent(NO_TARGET_KEY);
+    return labels;
   });
 }
 
@@ -743,9 +748,9 @@ describe('key labels', () => {
       fireEvent.change(body.getByRole('textbox', { name: 'Alias name' }), { target: { value: typed } });
       fireEvent.click(footer.getByRole('button', { name: 'Create alias' }));
 
-      expect(
-        await body.findByText(ALIAS_CONSTRAINT, { selector: '[class*="error"] *, [class*="error"]' }),
-      ).toBeVisible();
+      const field = content.findFormField();
+      if (field === null) throw new Error('Missing alias name field');
+      await waitFor(() => expect(field.findError()?.getElement()).toHaveTextContent(ALIAS_CONSTRAINT));
       expect(send.mock.calls.some(([command]) => command instanceof CreateAliasCommand)).toBe(false);
     },
   );
@@ -847,6 +852,62 @@ describe('key labels', () => {
       expect(await offeredTargets(reopened)).toEqual([keyId]);
     });
 
+    it('keeps reassignment success when a target read started after the save finishes later', async () => {
+      const other = 'alias/other';
+      let moved = false;
+      const late = deferred<{ Keys: { KeyId: string }[] }>();
+      const keys: FakeKey[] = [{ id: keyId, aliases: [alias, other] }, { id: targetId }];
+      emulateKeys(keys, (command) => {
+        if (command instanceof UpdateAliasCommand && command.input.AliasName === alias) {
+          moved = true;
+          keys[0] = { id: keyId, aliases: [other] };
+          keys[1] = { id: targetId, aliases: [alias] };
+          return {};
+        }
+        if (moved && command instanceof ListKeysCommand) return late.promise;
+        return undefined;
+      });
+      open();
+
+      const { footer, select } = await openTargetPicker();
+      await waitFor(() => expect(select.findDropdown().findOptionByValue(arnOf(targetId))?.getElement()).toBeVisible());
+      select.selectOptionByValue(arnOf(targetId));
+      fireEvent.click(footer.getByRole('button', { name: 'Reassign alias' }));
+      await waitFor(() => expect(() => labelRow('Aliases', alias)).toThrow());
+      expectFlash('success', /^Alias reassigned\.$/);
+
+      // The other alias reads the targets again, and that read is still out when the flash is shown.
+      const row = await waitFor(() => labelRow('Aliases', other));
+      fireEvent.click(within(row.element).getByRole('button', { name: `Reassign alias ${other}` }));
+      const { content } = await labelModal('Reassign alias');
+      content.findSelect()?.openDropdown();
+      await waitFor(() =>
+        expect(send.mock.calls.filter(([command]) => command instanceof ListKeysCommand).length).toBeGreaterThan(1),
+      );
+      expectFlash('success', /^Alias reassigned\.$/);
+      await act(async () => late.resolve({ Keys: [{ KeyId: targetId }] }));
+      expectFlash('success', /^Alias reassigned\.$/);
+    });
+
+    it('holds the target choice while the reassignment is being saved', async () => {
+      const save = deferred<object>();
+      emulateKeys([{ id: keyId, aliases: [alias] }, { id: targetId }], (command) =>
+        command instanceof UpdateAliasCommand ? save.promise : undefined,
+      );
+      open();
+
+      const { footer, select } = await openTargetPicker();
+      await waitFor(() => expect(select.findDropdown().findOptionByValue(arnOf(targetId))?.getElement()).toBeVisible());
+      select.selectOptionByValue(arnOf(targetId));
+      expect(screen.queryByText(SAVING_REASSIGNMENT)).not.toBeInTheDocument();
+      fireEvent.click(footer.getByRole('button', { name: 'Reassign alias' }));
+
+      await waitFor(() => expect(screen.getByText(SAVING_REASSIGNMENT)).toBeVisible());
+      act(() => select.openDropdown());
+      await waitFor(() => expect(select.findDropdown().findOptionByValue(arnOf(targetId))?.isDisabled()).toBe(true));
+      await act(async () => save.resolve({}));
+    });
+
     it('states the narrowing in the target field and warns when the chosen key is disabled', async () => {
       emulateKeys([
         { id: keyId, aliases: [alias] },
@@ -868,14 +929,21 @@ describe('key labels', () => {
       );
     });
 
-    it('says the emulator does not implement the read that fails', async () => {
-      emulateKeys([{ id: keyId, aliases: [alias] }], (command) => {
-        if (command instanceof ListKeysCommand) {
+    it.each([
+      ['ListKeys', ListKeysCommand],
+      ['DescribeKey', DescribeKeyCommand],
+      ['ListAliases', ListAliasesCommand],
+    ])('says the emulator does not implement %s, read for the target field', async (operation, Command) => {
+      let armed = false;
+      emulateKeys([{ id: keyId, aliases: [alias] }, { id: targetId }], (command) => {
+        if (armed && command instanceof Command) {
           throw { name: 'NotImplemented', $fault: 'server', $metadata: { httpStatusCode: 501 } };
         }
         return undefined;
       });
       open();
+      await waitFor(() => labelRow('Aliases', alias));
+      armed = true;
 
       const { select } = await openTargetPicker();
       const status = await waitFor(() => {
@@ -883,8 +951,7 @@ describe('key labels', () => {
         expect(footer).toHaveTextContent('Not implemented by the emulator');
         return footer;
       });
-      expect(status).toHaveTextContent('Not implemented by the emulator');
-      expect(status).toHaveTextContent('ListKeys');
+      expect(status).toHaveTextContent(operation);
     });
 
     it('says no other key can take the alias when none is left', async () => {
