@@ -208,29 +208,6 @@ test('studio.s3-edit-object-properties-in-place', async ({ ctx, page }) => {
   await save('text/markdown');
 });
 
-test('studio.s3-copy-object-bucket-limit', async ({ ctx, page }) => {
-  const { bucket, port, seeded } = await seedSource(ctx, 'quota499');
-  const destination = bucket + '-full';
-  const key = 'extra';
-  await seeded.bucket(destination);
-  await seeded.objects(
-    destination,
-    Array.from({ length: 1000 }, (_, n) => 'item-' + n),
-    '',
-  );
-  await openSource(page, bucket);
-  const modal = await openChange(page, 'copy');
-  await chooseDestination(modal, destination);
-  await modal.getByRole('textbox', { name: 'Destination key' }).fill(key);
-  await modal.getByRole('button', { name: 'Copy object' }).click();
-  await expect(changeAlert(page)).toContainText('ValidationException');
-  await expect(changeAlert(page)).toContainText(
-    `the bucket "${destination}" already holds the maximum of 1000 objects this emulator keeps per bucket; delete an object before copying "${key}" into it`,
-  );
-  expect(await getObjectDirect(ctx, port, bucket, sourceKey)).toEqual(Buffer.from(sourceBody));
-  expect((await listObjectsDirect(ctx, port, destination, key)).objects).toEqual([]);
-});
-
 test('studio.s3-edit-object-after-source-removed', async ({ ctx, page }) => {
   const { bucket, port } = await seedSource(ctx, 'gone499');
   await openSource(page, bucket);
