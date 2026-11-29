@@ -467,7 +467,7 @@ function NotificationForm({
   }, [kept]);
   const editing = target !== undefined;
   const id = draft.id.trim();
-  const duplicate = notificationRules(configuration).some((rule) => rule.data.Id === id && rule !== target);
+  const duplicate = notificationRules(configuration).some((rule) => rule.data.Id === id && rule.data !== target?.data);
   const idError = id === '' ? 'Enter a notification name.' : duplicate ? DUPLICATE_NAME : undefined;
   const arnError = draft.arn === '' ? `Choose a ${THINGS[draft.type].one}.` : undefined;
   const eventsError = draft.events.length === 0 ? 'Choose at least one event type.' : undefined;

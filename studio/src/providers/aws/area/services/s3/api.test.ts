@@ -591,6 +591,7 @@ describe('the reads of a bucket’s page', () => {
         ...notificationDraft(),
         id: 'new',
         arn: 'arn:aws:sqs:us-east-1:000000000000:new',
+        events: ['s3:ObjectCreated:*'],
         prefix: 'uploads/',
         suffix: '.json',
       },
