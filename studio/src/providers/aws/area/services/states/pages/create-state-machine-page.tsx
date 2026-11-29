@@ -301,6 +301,7 @@ export function CreateStateMachinePage({ connection }: ScreenPageProps) {
                 onChange={(role) => change({ role })}
                 errorText={tried ? roleMessage : undefined}
                 selectRef={roleSelect}
+                disabled={pending}
               />
             </Container>
             <Container header={<Header variant="h2">Encryption</Header>}>
@@ -311,6 +312,7 @@ export function CreateStateMachinePage({ connection }: ScreenPageProps) {
                 showErrors={tried}
                 keyRef={keySelect}
                 reusePeriodRef={reusePeriodInput}
+                disabled={pending}
               />
             </Container>
             <Container header={<Header variant="h2">Tags - optional</Header>}>

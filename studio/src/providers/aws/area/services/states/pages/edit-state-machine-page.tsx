@@ -46,6 +46,8 @@ import { STATE_MACHINES_TITLE } from './state-machine-list-page';
 
 const SAVE = 'Save';
 const SAVING = 'Saving';
+const DEFINITION_DESCRIPTION =
+  'The state machine in the Amazon States Language, as JSON. Format indents the text for editing. The text in the field is what Save sends.';
 export const NOTHING_CHANGED = 'Nothing has changed.';
 
 interface EditForm {
@@ -247,6 +249,7 @@ function EditFormView({ connection, arn, name, machine }: EditFormViewProps) {
                 type={typeOf(machine)}
                 errorText={tried ? definitionMessage : undefined}
                 disabled={pending}
+                description={DEFINITION_DESCRIPTION}
                 textareaRef={definitionInput}
               />
             </Container>
@@ -256,6 +259,7 @@ function EditFormView({ connection, arn, name, machine }: EditFormViewProps) {
                 value={form.role}
                 onChange={(role) => change({ role })}
                 selectRef={roleSelect}
+                disabled={pending}
               />
             </Container>
             <Container header={<Header variant="h2">Encryption</Header>}>
@@ -266,6 +270,7 @@ function EditFormView({ connection, arn, name, machine }: EditFormViewProps) {
                 showErrors={tried}
                 keyRef={keySelect}
                 reusePeriodRef={reusePeriodInput}
+                disabled={pending}
               />
             </Container>
             {nothing && (
