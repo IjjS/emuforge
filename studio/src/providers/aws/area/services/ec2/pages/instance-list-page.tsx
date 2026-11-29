@@ -47,7 +47,8 @@ const NO_FILTERS: ListingFilters = { state: '', name: '' };
 const NAME_MIN_WIDTH = '24ch';
 
 /**
- * Room for an instance's ID (`i-` and 17 hex digits) on one line, an IPv4 address whole, and a launch time on two
+ * Room for an instance's ID (`i-` and 17 hex digits) on one line (its cell is a `fixed` value, which never breaks
+ * inside the ID, critique final P2), an IPv4 address whole, and a launch time on two
  * lines; past them the table scrolls inside itself (critique final P2 1).
  */
 const ID_MIN_WIDTH = '23ch';
@@ -164,7 +165,7 @@ export function InstanceListPage({ connection }: { connection: AreaConnection })
       minWidth: ID_MIN_WIDTH,
       cell: (row) => (
         <Link href={instanceHref(row.id)} onFollow={handleFollow}>
-          <ValueText kind="name" value={row.id} />
+          <ValueText kind="fixed" value={row.id} />
         </Link>
       ),
     },
