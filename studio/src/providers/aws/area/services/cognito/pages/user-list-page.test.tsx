@@ -162,7 +162,7 @@ describe('the list', () => {
     expect(read).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, undefined, undefined, expect.any(AbortSignal));
   });
 
-  it('draws status and enabled as indicators, a disabled user stopped, and keeps a minimum width on Email', async () => {
+  it('draws status and enabled as indicators, a disabled user stopped, and keeps a minimum width on every column', async () => {
     read.mockResolvedValue({ items: [carol, dave, erin] });
     const { table } = await openTable();
     await waitFor(() => expect(table.findRows()).toHaveLength(3));
@@ -182,8 +182,13 @@ describe('the list', () => {
         .find((cell) => cell.getElement().textContent === header)
         ?.getElement().style.minWidth;
     expect(minWidth('Email')).not.toBe('');
-    expect(minWidth('Status')).toBe('calc(21ch + 72px)');
-    expect(minWidth('Enabled')).toBe('calc(8ch + 72px)');
+    // The six columns fit beside the open navigation at 1280: Status and Enabled hold their longest word on one line,
+    // each date column holds two lines, and Username and Email take what is left.
+    expect(minWidth('Status')).toBe('calc(20ch + 54px)');
+    expect(minWidth('Enabled')).toBe('calc(8ch + 56px)');
+    expect(minWidth('Created')).toBe('calc(17ch + 44px)');
+    expect(minWidth('Last changed')).toBe('calc(17ch + 44px)');
+    expect(minWidth('Username')).not.toBe('');
   });
 
   it('shows loading, then "No users" with "Create user" in its place and in the header', async () => {

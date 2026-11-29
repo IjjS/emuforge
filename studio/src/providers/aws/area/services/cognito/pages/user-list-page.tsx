@@ -30,9 +30,14 @@ import type { UserRow } from '../users-api';
 // S5 Users (issue 134, requirement S5): a pool's users a page at a time in the emulator's order, one filter sent to the
 // emulator as `Filter`, and the selected user deleted from here.
 
-/** A status or enabled word after its icon: the column holds the longest ("Force change password", "Disabled"), the icon and the cell's padding. */
-const STATUS_MIN_WIDTH = 'calc(21ch + 72px)';
-const ENABLED_MIN_WIDTH = 'calc(8ch + 72px)';
+/**
+ * The minimum widths that keep six columns inside the table at 1280 beside the open navigation: a status or enabled word
+ * after its icon holds the longest ("Force change password", "Disabled") on one line, a date holds two lines
+ * ("November 30, 2026," over "00:05:34 (UTC+09:00)"), and Username and Email give up the rest and wrap.
+ */
+const STATUS_MIN_WIDTH = 'calc(20ch + 54px)';
+const ENABLED_MIN_WIDTH = 'calc(8ch + 56px)';
+const DATE_MIN_WIDTH = 'calc(17ch + 44px)';
 
 export function UserListPage({ connection, params }: ScreenPageProps) {
   useShowsResources('users');
@@ -105,7 +110,7 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
       id: 'username',
       header: 'Username',
       isRowHeader: true,
-      minWidth: 'clamp(12ch, 30vw, 28ch)',
+      minWidth: 'calc(8ch + 32px)',
       cell: (user) => (
         <Link href={userPath(pool.id, user.username)} onFollow={handleFollow}>
           <ValueText kind="name" value={user.username} />
@@ -115,7 +120,7 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
     {
       id: 'email',
       header: 'Email',
-      minWidth: 'clamp(16ch, 30vw, 32ch)',
+      minWidth: 'calc(6ch + 40px)',
       cell: (user) => <ValueText kind="name" value={user.email} none="-" />,
     },
     {
@@ -151,11 +156,13 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
     {
       id: 'created',
       header: 'Created',
+      minWidth: DATE_MIN_WIDTH,
       cell: (user) => <ValueText kind="fixed" value={creationDateText(user.created)} />,
     },
     {
       id: 'last-modified',
       header: 'Last changed',
+      minWidth: DATE_MIN_WIDTH,
       cell: (user) => <ValueText kind="fixed" value={creationDateText(user.lastModified)} />,
     },
   ];
