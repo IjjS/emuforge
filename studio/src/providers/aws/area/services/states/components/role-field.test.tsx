@@ -157,6 +157,17 @@ describe('the role field', () => {
     expect(link?.getElement().getAttribute('href')).toBe('/aws/iam/roles/create');
   });
 
+  it('opens Create role in a new tab, so the form keeps what was written', async () => {
+    readRoles.mockResolvedValue({ roles: [] });
+    const page = renderField();
+    await waitFor(() => {
+      expect(text(page.findFormField()?.getElement())).toContain("The emulator's IAM holds no roles.");
+    });
+    const link = page.findFormField()?.find('a');
+    expect(link?.getElement().getAttribute('target')).toBe('_blank');
+    expect(link?.getElement().querySelector('[aria-label="(opens in a new tab)"]')).not.toBeNull();
+  });
+
   it('with roles but none trusting Step Functions says so under the field, with a link to Create role', async () => {
     readRoles.mockResolvedValue({ roles: [FN] });
     const page = renderField();
