@@ -99,7 +99,7 @@ describe("a service's landing page (issue 699, R2, R4)", () => {
     registry.screens.splice(0, registry.screens.length, ...screens);
   }
 
-  it("opens the route of a service with an introduction as its landing page, with the service, its introduction and its groups", () => {
+  it('opens the route of a service with an introduction as its landing page, with the service, its introduction and its groups', () => {
     declare(true, [listScreen]);
     expect(areaPage(route)).toMatchObject({
       kind: 'landing',
@@ -149,7 +149,7 @@ describe("a service's landing page (issue 699, R2, R4)", () => {
     expect(areaPage(subService.path)).toMatchObject({ kind: 'entry', first: { title: 'DynamoDB', address: route } });
   });
 
-  it("gives the \"no screen yet\" page below such a service the service's crumb at its route as its first action", () => {
+  it('gives the "no screen yet" page below such a service the service\'s crumb at its route as its first action', () => {
     declare(true, [listScreen]);
     const page = areaPage(`${route}/no-such-part`);
     expect(page).toMatchObject({ kind: 'part', first: { title: 'DynamoDB', address: route } });
