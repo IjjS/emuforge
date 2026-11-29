@@ -9,15 +9,16 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { readFailureState, ReadFailure, type ReadFailureState } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
+import { readFailureState, ReadFailure, type ReadFailureState } from '../../../components/failure-states';
+import { NameText } from '../../../components/name-text';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
-import { usePageSignal, failureOf } from '../../../components/use-token-listing';
+import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { DeleteStateMachineDialog } from '../components/delete-state-machine-dialog';
-import { CREATE_STATE_MACHINE_PATH, machineHref, NONE, typeWord } from '../format';
+import { CREATE_STATE_MACHINE_PATH, machineHref, machineLabel, typeWord } from '../format';
 import { OPERATIONS, type StateMachineRow } from '../machines-api';
 import { useDeleteStateMachine, useStateMachineListing } from '../queries';
 
@@ -28,10 +29,10 @@ import { useDeleteStateMachine, useStateMachineListing } from '../queries';
 /** The page's title, its `h1` and its crumb. */
 export const STATE_MACHINES_TITLE = 'State machines';
 
-const DESCRIPTION = 'A state machine is a workflow the local emulator runs, one execution at a time or many.';
-const SELECT_FIRST = 'Select a state machine';
+const SELECT_FIRST = 'Select a state machine.';
 const READING = 'Reading the state machines';
 
+/** A read's state: loading, its rows or none, or the failure of the read. */
 type BodyState =
   { kind: 'loading' } | { kind: 'rows' } | { kind: 'empty' } | { kind: 'failure'; failure: ReadFailureState };
 
@@ -64,7 +65,8 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
   const pageSignal = usePageSignal();
   const removeMachine = useDeleteStateMachine(connection.engineOrigin);
   const deleteRef = useRef<ButtonProps.Ref>(null);
-  const [selectedArn, setSelectedArn] = useState<string>();
+  // The selected row is kept as the page last showed it, so the selection and an open dialog hold through a read.
+  const [selected, setSelected] = useState<StateMachineRow>();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<RequestFailure>();
@@ -74,20 +76,18 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
   const { items, refresh, currentPage, goToPage } = listing;
   const loaded = items !== undefined && !listing.loading;
   const state = bodyState(listing, connection);
+  const rows: StateMachineRow[] = items ?? [];
 
   const handleRetry = () => {
-    setSelectedArn(undefined);
     goToPage(currentPage);
   };
-
-  const rows: StateMachineRow[] = items ?? [];
-  const selected = loaded ? rows.find((row) => row.arn === selectedArn) : undefined;
 
   const handleDelete = () => {
     if (selected === undefined) {
       return;
     }
-    const { arn, name } = selected;
+    const { arn } = selected;
+    const name = machineLabel(selected);
     const lastOnPage = rows.length === 1 && currentPage > 1;
     const signal = pageSignal();
     setDeleting(true);
@@ -99,12 +99,21 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
         }
         setDeleting(false);
         setDeleteOpen(false);
-        setSelectedArn(undefined);
+        setSelected(undefined);
         // The page shown is then empty: the list goes to its first page and reads it.
         if (lastOnPage) {
           goToPage(1);
         }
-        flash.show([{ type: 'success', content: `State machine ${name} deleted.` }]);
+        flash.show([
+          {
+            type: 'success',
+            content: (
+              <>
+                State machine <NameText name={name} /> deleted.
+              </>
+            ),
+          },
+        ]);
         deleteRef.current?.focus();
       },
       (error: unknown) => {
@@ -130,17 +139,11 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
       minWidth: '28ch',
       cell: (row) => (
         <Link href={machineHref(row.arn)} onFollow={handleFollow}>
-          <ValueText kind="name" value={row.name} />
+          <ValueText kind="name" value={machineLabel(row)} />
         </Link>
       ),
     },
-    {
-      id: 'type',
-      header: 'Type',
-      cell: (row) => (
-        <ValueText kind="fixed" value={row.type === undefined ? undefined : typeWord(row.type)} none={NONE} />
-      ),
-    },
+    { id: 'type', header: 'Type', cell: (row) => <ValueText kind="fixed" value={typeWord(row.type)} /> },
     {
       id: 'created',
       header: 'Creation time',
@@ -162,9 +165,6 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
           <Box variant="strong" color="inherit">
             No state machines
           </Box>
-          <Box variant="p" color="inherit">
-            The emulator holds no state machine yet.
-          </Box>
         </SpaceBetween>
         <Box margin={{ top: 's' }}>{createButton}</Box>
       </Box>
@@ -182,11 +182,11 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
         selectionType="single"
         selectedItems={selected === undefined ? [] : [selected]}
         onSelectionChange={({ detail }) => {
-          setSelectedArn(detail.selectedItems[0]?.arn);
+          setSelected(detail.selectedItems[0]);
         }}
         ariaLabels={{
           selectionGroupLabel: 'State machine selection',
-          itemSelectionLabel: (_, row) => row.name,
+          itemSelectionLabel: (_, row) => machineLabel(row),
         }}
         columnDefinitions={columns}
         wrapLines
@@ -197,7 +197,6 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
           <Header
             variant="awsui-h1-sticky"
             counter={items === undefined ? undefined : counterText(items.length, listing.openEnd)}
-            description={DESCRIPTION}
             actions={
               <SpaceBetween direction="horizontal" size="xs" alignItems="center">
                 <Button
@@ -206,7 +205,6 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
                   disabled={listing.loading}
                   disabledReason={READING}
                   onClick={() => {
-                    setSelectedArn(undefined);
                     refresh();
                   }}
                 />
@@ -240,7 +238,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
               pageLabel: (page) => `Page ${String(page)}`,
             }}
             onChange={({ detail }) => {
-              setSelectedArn(undefined);
+              setSelected(undefined);
               goToPage(detail.currentPageIndex);
             }}
           />
@@ -249,7 +247,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
       {selected !== undefined && (
         <DeleteStateMachineDialog
           visible={deleteOpen}
-          name={selected.name}
+          name={machineLabel(selected)}
           pending={deleting}
           unavailable={deleteUnavailable}
           failure={deleteFailure}
