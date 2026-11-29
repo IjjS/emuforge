@@ -3,7 +3,7 @@ import { fireEvent, render } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 
-import { MAX_TAGS, validateTags, type Tag } from '../../../components/tags';
+import { MAX_TAGS, validateTags, type Tag } from './tags';
 import { TagEditor } from './tag-editor';
 
 function editor(container: HTMLElement) {
