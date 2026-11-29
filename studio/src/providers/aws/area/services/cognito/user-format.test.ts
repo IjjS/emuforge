@@ -67,6 +67,13 @@ describe("the username's own rule", () => {
     expect(usernameError('', 'Email address')).toBe('Enter an email address.');
     expect(usernameError('', 'Username')).toBe('Enter a username.');
   });
+
+  it('writes "an" before a vowel and "a" before a consonant in every message', () => {
+    expect(usernameError('x'.repeat(129), 'Email address')).toBe('Enter an email address of up to 128 characters.');
+    expect(usernameError('x'.repeat(129), 'Phone number')).toBe('Enter a phone number of up to 128 characters.');
+    expect(usernameError('a b', 'Email address')).toBe('An email address cannot hold a space.');
+    expect(usernameError('a b', 'Phone number')).toBe('A phone number cannot hold a space.');
+  });
 });
 
 describe('the attribute rows', () => {

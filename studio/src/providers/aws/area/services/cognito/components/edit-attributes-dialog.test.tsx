@@ -133,7 +133,7 @@ it('shows a row for each mutable attribute the user has, `sub` and the immutable
   expect(() => valueInput(modal, 'sub')).toThrow();
   expect(() => valueInput(modal, 'birthdate')).toThrow();
   expect(text).toHaveTextContent(
-    'Changing the email marks it as not verified, unless email_verified is set in the same save.',
+    'Changing the email marks it as not verified unless email_verified is set in the same save.',
   );
   expect(removeButton('email')).toBeNull();
   expect(removeButton('nickname')).not.toBeNull();

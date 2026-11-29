@@ -80,9 +80,11 @@ export function usernameField(
 /** The username's own rule: 1 to 128 characters, no white space. Its message, or `undefined` when it passes. */
 export function usernameError(username: string, label = 'username'): string | undefined {
   const word = label.charAt(0).toLowerCase() + label.slice(1);
-  if (username === '') return `Enter ${word.startsWith('email') ? 'an' : 'a'} ${word}.`;
-  if ([...username].length > 128) return `Enter a ${word} of up to 128 characters.`;
-  if (/\s/u.test(username)) return `A ${word} cannot hold a space.`;
+  // "an email address", but "a username": a word of `u` here is said "you".
+  const article = /^[aeio]/u.test(word) ? 'an' : 'a';
+  if (username === '') return `Enter ${article} ${word}.`;
+  if ([...username].length > 128) return `Enter ${article} ${word} of up to 128 characters.`;
+  if (/\s/u.test(username)) return `${article === 'an' ? 'An' : 'A'} ${word} cannot hold a space.`;
   return undefined;
 }
 
@@ -158,7 +160,7 @@ export const PASSWORD_KINDS = [
 
 /** What the attributes dialog says about the email. */
 export const EMAIL_SENTENCE =
-  'Changing the email marks it as not verified, unless email_verified is set in the same save.';
+  'Changing the email marks it as not verified unless email_verified is set in the same save.';
 
 /** A refusal's own reason as one text: the emulator's message, else its code, else the state's words. */
 export function failureReason(failure: RequestFailure): string {

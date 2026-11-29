@@ -64,6 +64,24 @@ it('keys the listing by the filter: a changed filter starts at the first page, w
   expect(read).toHaveBeenLastCalledWith(ENDPOINT, POOL, filter, undefined, expect.any(AbortSignal));
 });
 
+it('keys the listing by the endpoint and the pool: another of either gives another listing, read from its first page', async () => {
+  const other = 'http://127.0.0.1:8415';
+  const otherPool = 'us-east-1_xyz789';
+  read.mockImplementation(async (endpoint, pool) => ({ items: [{ username: `${endpoint}|${pool}` }] }));
+  const { result, rerender } = renderHook(
+    ({ endpoint, pool }: { endpoint: string; pool: string }) => useUserListing(endpoint, pool, undefined),
+    { wrapper, initialProps: { endpoint: ENDPOINT, pool: POOL } },
+  );
+  await waitFor(() => expect(result.current.items).toEqual([{ username: `${ENDPOINT}|${POOL}` }]));
+  rerender({ endpoint: other, pool: POOL });
+  await waitFor(() => expect(result.current.items).toEqual([{ username: `${other}|${POOL}` }]));
+  expect(read).toHaveBeenLastCalledWith(other, POOL, undefined, undefined, expect.any(AbortSignal));
+  rerender({ endpoint: other, pool: otherPool });
+  await waitFor(() => expect(result.current.items).toEqual([{ username: `${other}|${otherPool}` }]));
+  expect(read).toHaveBeenLastCalledWith(other, otherPool, undefined, undefined, expect.any(AbortSignal));
+  expect(result.current.currentPage).toBe(1);
+});
+
 it('reads again from the emulator each time it is opened', async () => {
   read.mockResolvedValueOnce({ items: [carol] });
   const first = renderHook(() => useUserListing(ENDPOINT, POOL, undefined), { wrapper });
