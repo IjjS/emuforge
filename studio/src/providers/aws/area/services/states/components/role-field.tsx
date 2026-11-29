@@ -1,7 +1,6 @@
 import Box from '@cloudscape-design/components/box';
 import FormField from '@cloudscape-design/components/form-field';
 import type { SelectProps } from '@cloudscape-design/components/select';
-import Link from '@cloudscape-design/components/link';
 import { useEffect, useState, type Ref } from 'react';
 
 import { ChoiceSelect } from '../../../components/choice-select';
@@ -21,11 +20,6 @@ export const ROLE_LABEL = 'Role';
 export const ROLE_DESCRIPTION =
   'Pass, Choice, Wait, Succeed and Fail states run with any role. A Task state runs only when the role trusts states.amazonaws.com and its policies allow the task’s action.';
 export const TRUSTS_STEP_FUNCTIONS = 'Trusts Step Functions';
-// Studio's own Create role screen; a service folder may not import IAM's `CREATE_ROLE_PATH`, whose value this is.
-const CREATE_ROLE_PATH = '/aws/iam/roles/create';
-export const CREATE_ROLE_LINK = 'Create a role';
-// The link opens in a new tab so the form's own input is kept.
-const CREATE_ROLE_NEW_TAB = '(opens in a new tab)';
 const NO_ROLES = "The emulator's IAM holds no roles. A state machine needs one.";
 export const NO_TRUSTING_ROLE =
   'No role in the emulator trusts Step Functions. Pass, Choice, Wait, Succeed and Fail states run; a Task state does not.';
@@ -110,10 +104,7 @@ export function RoleField({ connection, value, onChange, errorText, selectRef, d
       </div>
       {(readState === 'empty' || readState === 'none-trusts') && (
         <Box color="text-status-inactive" padding={{ top: 'xs' }}>
-          {readState === 'empty' ? NO_ROLES : NO_TRUSTING_ROLE}{' '}
-          <Link href={CREATE_ROLE_PATH} external externalIconAriaLabel={CREATE_ROLE_NEW_TAB}>
-            {CREATE_ROLE_LINK}
-          </Link>
+          {readState === 'empty' ? NO_ROLES : NO_TRUSTING_ROLE}
         </Box>
       )}
     </FormField>

@@ -146,29 +146,15 @@ describe('the role field', () => {
     });
   });
 
-  it('with no role says so under the field, before it is opened, with a link to Create role', async () => {
+  it('with no role says so under the field, before it is opened', async () => {
     readRoles.mockResolvedValue({ roles: [] });
     const page = renderField();
     await waitFor(() => {
       expect(text(page.findFormField()?.getElement())).toContain("The emulator's IAM holds no roles.");
     });
-    const link = page.findFormField()?.find('a');
-    expect(text(link?.getElement())).toBe('Create a role');
-    expect(link?.getElement().getAttribute('href')).toBe('/aws/iam/roles/create');
   });
 
-  it('opens Create role in a new tab, so the form keeps what was written', async () => {
-    readRoles.mockResolvedValue({ roles: [] });
-    const page = renderField();
-    await waitFor(() => {
-      expect(text(page.findFormField()?.getElement())).toContain("The emulator's IAM holds no roles.");
-    });
-    const link = page.findFormField()?.find('a');
-    expect(link?.getElement().getAttribute('target')).toBe('_blank');
-    expect(link?.getElement().querySelector('[aria-label="(opens in a new tab)"]')).not.toBeNull();
-  });
-
-  it('with roles but none trusting Step Functions says so under the field, with a link to Create role', async () => {
+  it('with roles but none trusting Step Functions says so under the field', async () => {
     readRoles.mockResolvedValue({ roles: [FN] });
     const page = renderField();
     await waitFor(() => {
@@ -176,7 +162,7 @@ describe('the role field', () => {
         'No role in the emulator trusts Step Functions. Pass, Choice, Wait, Succeed and Fail states run; a Task state does not.',
       );
     });
-    expect(page.findFormField()?.find('a')?.getElement().getAttribute('href')).toBe('/aws/iam/roles/create');
+    expect(text(page.findFormField()?.getElement())).not.toContain('Create a role');
   });
 
   it('says nothing under the field when a role trusts Step Functions', async () => {
@@ -186,7 +172,6 @@ describe('the role field', () => {
       expect(readRoles).toHaveBeenCalled();
     });
     expect(text(page.findFormField()?.getElement())).not.toContain('No role in the emulator');
-    expect(page.findFormField()?.find('a')).toBeNull();
   });
 
   it('says nothing of an empty list when the emulator holds a role', async () => {

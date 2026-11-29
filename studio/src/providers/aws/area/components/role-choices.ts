@@ -103,7 +103,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Whether the trust policy `policy` allows `sts:AssumeRole` to the service principal `principal` in an `Allow`
+ * Whether the trust policy `policy` allows `sts:AssumeRole` (named, or by `sts:*` or `*`) to the service principal `principal` in an `Allow`
  * statement: its `Principal.Service` that string, or an array holding it. A text that parses neither as given nor
  * percent-decoded allows nothing.
  */
@@ -114,7 +114,9 @@ export function trustsService(policy: string | undefined, principal: string): bo
   return listOf(document.Statement).some((statement) => {
     if (!isRecord(statement) || statement.Effect !== 'Allow') return false;
     const actions = listOf(statement.Action);
-    if (!actions.some((action) => typeof action === 'string' && action.toLowerCase() === 'sts:assumerole')) {
+    const assumes = (action: unknown) =>
+      typeof action === 'string' && ['sts:assumerole', 'sts:*', '*'].includes(action.toLowerCase());
+    if (!actions.some(assumes)) {
       return false;
     }
     const principals = statement.Principal;
