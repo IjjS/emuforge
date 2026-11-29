@@ -133,7 +133,8 @@ export async function deleteUser(
   await sendCognito(
     endpoint,
     ADMIN_DELETE_USER,
-    (client, abortSignal) => client.send(new AdminDeleteUserCommand({ UserPoolId: poolId, Username: username }), { abortSignal }),
+    (client, abortSignal) =>
+      client.send(new AdminDeleteUserCommand({ UserPoolId: poolId, Username: username }), { abortSignal }),
     signal,
   );
 }
@@ -152,8 +153,10 @@ export type CreateUserRefusal =
 export function createUserRefusal(failure: RequestFailure): CreateUserRefusal | undefined {
   if (failure.kind !== 'other' || failure.operation !== ADMIN_CREATE_USER) return undefined;
   const { code, message } = failure;
-  if (code === 'UsernameExistsException') return message === undefined ? { kind: 'username-exists' } : { kind: 'username-exists', message };
-  if (code === 'InvalidPasswordException') return message === undefined ? { kind: 'password' } : { kind: 'password', message };
+  if (code === 'UsernameExistsException')
+    return message === undefined ? { kind: 'username-exists' } : { kind: 'username-exists', message };
+  if (code === 'InvalidPasswordException')
+    return message === undefined ? { kind: 'password' } : { kind: 'password', message };
   if (code === 'InvalidParameterException' && message?.startsWith('Username ')) return { kind: 'username', message };
   return undefined;
 }

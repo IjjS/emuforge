@@ -105,7 +105,12 @@ it('sends AdminDeleteUser with the pool and the username as listed, both buttons
 
 it('stays open with AdminDeleteUser and the reason when the user is gone, the word kept', async () => {
   remove.mockRejectedValueOnce(
-    new RequestError({ kind: 'other', operation: 'AdminDeleteUser', code: 'UserNotFoundException', message: 'User does not exist.' }),
+    new RequestError({
+      kind: 'other',
+      operation: 'AdminDeleteUser',
+      code: 'UserNotFoundException',
+      message: 'User does not exist.',
+    }),
   );
   const { deleted } = open();
   const { modal, field, action } = await controls();

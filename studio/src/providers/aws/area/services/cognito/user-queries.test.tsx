@@ -76,7 +76,7 @@ it('reads again from the emulator each time it is opened', async () => {
   expect(second.result.current.loading).toBe(true);
 });
 
-it('invalidates the pool\'s user lists after a delete', async () => {
+it("invalidates the pool's user lists after a delete", async () => {
   read.mockResolvedValueOnce({ items: [carol] }).mockResolvedValueOnce({ items: [] });
   const { result } = renderHook(
     () => ({ listing: useUserListing(ENDPOINT, POOL, undefined), remove: useDeleteUser(ENDPOINT) }),
@@ -90,7 +90,7 @@ it('invalidates the pool\'s user lists after a delete', async () => {
   expect(read).toHaveBeenCalledTimes(2);
 });
 
-it('invalidates the pool\'s user lists after a create, and gives the new username', async () => {
+it("invalidates the pool's user lists after a create, and gives the new username", async () => {
   read.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [{ username: 'dave' }] });
   const { result } = renderHook(
     () => ({ listing: useUserListing(ENDPOINT, POOL, undefined), make: useCreateUser(ENDPOINT) }),
@@ -99,7 +99,7 @@ it('invalidates the pool\'s user lists after a create, and gives the new usernam
   await waitFor(() => expect(result.current.listing.items).toEqual([]));
   const user = { username: 'Dave', attributes: [] };
   const signal = new AbortController().signal;
-  await expect(act(() => result.current.make(POOL, user, signal))).resolves.toBeUndefined();
+  await expect(act(() => result.current.make(POOL, user, signal))).resolves.toBe('dave');
   expect(create).toHaveBeenCalledExactlyOnceWith(ENDPOINT, POOL, user, signal);
   await waitFor(() => expect(result.current.listing.items).toEqual([{ username: 'dave' }]));
 });

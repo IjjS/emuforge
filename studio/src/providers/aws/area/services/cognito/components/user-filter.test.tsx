@@ -23,7 +23,12 @@ it('offers the ten attributes, and describes a text attribute by what it matches
   const { selects } = open();
   const attribute = selects()[0];
   attribute?.openDropdown();
-  expect(attribute?.findDropdown().findOptions().map((option) => option.getElement().textContent)).toEqual([
+  expect(
+    attribute
+      ?.findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().textContent),
+  ).toEqual([
     'Username',
     'Email',
     'Phone number',
@@ -69,13 +74,13 @@ it('a status is a choice of its four values, sent as their API names', () => {
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   const value = selects()[1];
   value?.openDropdown();
-  expect(value?.findDropdown().findOptions().map((option) => option.getElement().textContent)).toEqual([
-    'Unconfirmed',
-    'Confirmed',
-    'Force change password',
-    'Reset required',
-  ]);
-  choose(1, 'FORCE_CHANGE_PASSWORD');
+  expect(
+    value
+      ?.findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().textContent),
+  ).toEqual(['Unconfirmed', 'Confirmed', 'Force change password', 'Reset required']);
+  value?.selectOptionByValue('FORCE_CHANGE_PASSWORD');
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
   expect(onSearch).toHaveBeenCalledExactlyOnceWith({ attribute: 'status', value: 'FORCE_CHANGE_PASSWORD' });
 });
@@ -85,11 +90,13 @@ it('enabled is a choice of "Enabled" and "Disabled"', () => {
   choose(0, 'enabled');
   const value = selects()[1];
   value?.openDropdown();
-  expect(value?.findDropdown().findOptions().map((option) => option.getElement().textContent)).toEqual([
-    'Enabled',
-    'Disabled',
-  ]);
-  choose(1, 'Disabled');
+  expect(
+    value
+      ?.findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().textContent),
+  ).toEqual(['Enabled', 'Disabled']);
+  value?.selectOptionByValue('Disabled');
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
   expect(onSearch).toHaveBeenCalledExactlyOnceWith({ attribute: 'enabled', value: 'Disabled' });
 });

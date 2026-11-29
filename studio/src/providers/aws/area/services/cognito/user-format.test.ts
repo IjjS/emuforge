@@ -29,7 +29,7 @@ it('writes enabled as "Enabled" or "Disabled"', () => {
   expect(enabledText(undefined)).toBe('-');
 });
 
-describe('the username field by the pool\'s sign-in kind', () => {
+describe("the username field by the pool's sign-in kind", () => {
   it.each([
     [[], 'username', 'Username', '1 to 128 characters. No spaces.'],
     [['email'], 'email', 'Email address', /sign in with an email address\. The emulator gives each user an ID/],

@@ -74,7 +74,7 @@ it('gives each row its username, email, status, enabled and dates, and the answe
 });
 
 it('sends the filter with the token when there is one', async () => {
-  answer.mockReturnValue(Response.json({ Users: [] }));
+  answer.mockImplementation(() => Response.json({ Users: [] }));
   await listUsers(endpoint, POOL, { attribute: 'email', value: 'a"b' }, 'tok', signal());
   expect(requests).toEqual([
     {
@@ -86,16 +86,18 @@ it('sends the filter with the token when there is one', async () => {
   expect(requests[1]?.body).toEqual({ UserPoolId: POOL, Limit: 25 });
 });
 
-it('makes a user with the username as typed and gives the answer\'s Username', async () => {
+it("makes a user with the username as typed and gives the answer's Username", async () => {
   answer.mockReturnValue(Response.json({ User: { Username: 'sub-1' } }));
-  await expect(
-    createUser(endpoint, POOL, { username: 'Carol@Example.com', attributes: [] }, signal()),
-  ).resolves.toBe('sub-1');
-  expect(requests).toEqual([{ operation: 'AdminCreateUser', body: { UserPoolId: POOL, Username: 'Carol@Example.com' } }]);
+  await expect(createUser(endpoint, POOL, { username: 'Carol@Example.com', attributes: [] }, signal())).resolves.toBe(
+    'sub-1',
+  );
+  expect(requests).toEqual([
+    { operation: 'AdminCreateUser', body: { UserPoolId: POOL, Username: 'Carol@Example.com' } },
+  ]);
 });
 
 it('sends TemporaryPassword only when given, UserAttributes only when there are rows, and nothing else', async () => {
-  answer.mockReturnValue(Response.json({ User: { Username: 'carol' } }));
+  answer.mockImplementation(() => Response.json({ User: { Username: 'carol' } }));
   await createUser(
     endpoint,
     POOL,
@@ -110,7 +112,13 @@ it('sends TemporaryPassword only when given, UserAttributes only when there are 
     UserAttributes: [{ Name: 'email', Value: 'c@example.com' }],
   });
   expect(requests[1]?.body).toEqual({ UserPoolId: POOL, Username: 'carol' });
-  for (const member of ['MessageAction', 'DesiredDeliveryMediums', 'ValidationData', 'ClientMetadata', 'ForceAliasCreation']) {
+  for (const member of [
+    'MessageAction',
+    'DesiredDeliveryMediums',
+    'ValidationData',
+    'ClientMetadata',
+    'ForceAliasCreation',
+  ]) {
     expect(requests[0]?.body).not.toHaveProperty(member);
   }
 });
@@ -131,7 +139,7 @@ it('deletes the user by the username given', async () => {
 it.each([
   ['AdminCreateUser', () => createUser(endpoint, POOL, { username: 'u', attributes: [] }, signal())],
   ['AdminDeleteUser', () => deleteUser(endpoint, POOL, 'u', signal())],
-] as const)("carries %s, the code and the message in a refusal", async (operation, call) => {
+] as const)('carries %s, the code and the message in a refusal', async (operation, call) => {
   answer.mockReturnValue(refusal('InternalErrorException', 'Nope.'));
   await expect(call()).rejects.toMatchObject({
     failure: { kind: 'other', operation, code: 'InternalErrorException', message: 'Nope.' },
@@ -145,7 +153,7 @@ const other = (code: string, message?: string, operation = 'AdminCreateUser'): R
   ...(message === undefined ? {} : { message }),
 });
 
-it('tells a username the pool holds, and the password policy\'s refusal, apart', () => {
+it("tells a username the pool holds, and the password policy's refusal, apart", () => {
   expect(createUserRefusal(other('UsernameExistsException', 'User account already exists'))).toEqual({
     kind: 'username-exists',
     message: 'User account already exists',

@@ -81,9 +81,12 @@ it('does not offer an attribute already in a row to another row, and keeps it in
   const first = createWrapper(document.body).findAllSelects()[0];
   expect(first?.findTrigger().getElement()).toHaveTextContent('email');
   first?.openDropdown();
-  expect(first?.findDropdown().findOptions().map((option) => option.findLabel()?.getElement().textContent)).toContain(
-    'email',
-  );
+  expect(
+    first
+      ?.findDropdown()
+      .findOptions()
+      .map((option) => option.findLabel()?.getElement().textContent),
+  ).toContain('email');
 });
 
 it('"Add attribute" adds a row and "Remove" removes it', () => {

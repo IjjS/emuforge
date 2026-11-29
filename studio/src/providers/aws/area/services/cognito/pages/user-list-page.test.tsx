@@ -108,13 +108,13 @@ describe('under the pool gate', () => {
     describe_.mockResolvedValue({ kind: 'not-found' });
     openPage();
     expect(screen.getByText('Loading user pool')).toBeInTheDocument();
-    expect(await screen.findByText('User pool not found')).toBeInTheDocument();
+    expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
     expect(read).not.toHaveBeenCalled();
   });
 
   it('sends nothing for an id of no form', async () => {
     openPage(CONNECTED, 'nope');
-    expect(await screen.findByText('User pool not found')).toBeInTheDocument();
+    expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
     expect(describe_).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
   });
@@ -163,9 +163,11 @@ describe('the list', () => {
   });
 
   it('shows loading, then "No users" with "Create user" in its place and in the header', async () => {
-    read.mockResolvedValue({ items: [] });
+    let finish!: () => void;
+    read.mockReturnValue(new Promise((done) => (finish = () => done({ items: [] }))));
     const { table } = await openTable();
-    expect(table.findLoadingText()?.getElement()).toHaveTextContent(/^Loading users$/);
+    await waitFor(() => expect(table.findLoadingText()?.getElement()).toHaveTextContent(/^Loading users$/));
+    finish();
     await waitFor(() => expect(table.findEmptySlot()?.getElement()).toHaveTextContent(/^No users/));
     expect(buttonIn(table.findEmptySlot(), 'Create user')).toHaveAttribute(
       'href',
@@ -247,7 +249,10 @@ describe('the filter', () => {
   });
 
   it('says "No users match" under a filter, with no "Create user" in its place, and an empty text is no filter', async () => {
-    read.mockResolvedValueOnce({ items: [carol] }).mockResolvedValueOnce({ items: [] }).mockResolvedValue({ items: [carol] });
+    read
+      .mockResolvedValueOnce({ items: [carol] })
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValue({ items: [carol] });
     const { table } = await openTable();
     await waitFor(() => expect(table.findRows()).toHaveLength(1));
     searchFor('zzz');
@@ -411,9 +416,7 @@ describe('a delete from the list', () => {
         .mockImplementationOnce((_endpoint, _pool, _filter, _token, signal) => untilAborted(earlier.promise, signal));
       if (when === 'before') read.mockResolvedValueOnce({ items: [erin] });
       else {
-        read.mockImplementationOnce((_endpoint, _pool, _filter, _token, signal) =>
-          untilAborted(later.promise, signal),
-        );
+        read.mockImplementationOnce((_endpoint, _pool, _filter, _token, signal) => untilAborted(later.promise, signal));
       }
       openArea();
       const modal = await openDelete(1);

@@ -206,13 +206,13 @@ function CreateUserForm({ engineOrigin, pool }: { engineOrigin: string | undefin
                     }
                   />
                 </FormField>
-                <FormField
-                  label="Temporary password"
-                  description={NO_PASSWORD_SENTENCE}
-                  constraintText={policy === '' ? undefined : policy}
-                  errorText={passwordText}
-                >
-                  <SpaceBetween size="xs">
+                <SpaceBetween size="xs">
+                  <FormField
+                    label="Temporary password"
+                    description={NO_PASSWORD_SENTENCE}
+                    constraintText={policy === '' ? undefined : policy}
+                    errorText={passwordText}
+                  >
                     <Input
                       ref={passwordInput}
                       type={showPassword ? 'text' : 'password'}
@@ -227,11 +227,11 @@ function CreateUserForm({ engineOrigin, pool }: { engineOrigin: string | undefin
                         })
                       }
                     />
-                    <Checkbox checked={showPassword} onChange={({ detail }) => setShowPassword(detail.checked)}>
-                      Show password
-                    </Checkbox>
-                  </SpaceBetween>
-                </FormField>
+                  </FormField>
+                  <Checkbox checked={showPassword} onChange={({ detail }) => setShowPassword(detail.checked)}>
+                    Show password
+                  </Checkbox>
+                </SpaceBetween>
               </SpaceBetween>
             </Container>
             <Container header={<Header variant="h2">Attributes</Header>}>
