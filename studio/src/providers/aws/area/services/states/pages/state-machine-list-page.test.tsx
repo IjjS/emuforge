@@ -179,7 +179,9 @@ describe('the state machines page', () => {
     expect(link).toHaveAttribute('href', `/aws/states/state-machines/machine/${encodeURIComponent(ORDERS)}`);
     expect(screen.getByText('Standard')).toBeInTheDocument();
     expect(screen.getByText('Express')).toBeInTheDocument();
-    expect(screen.getByText(creationDateText(CREATED))).toBeInTheDocument();
+    const date = creationDateText(CREATED);
+    const fixed = Array.from(document.querySelectorAll('.aws-area-value-fixed')).find((el) => el.textContent === date);
+    expect(fixed).toBeDefined();
     expect(table().findHeaderSlot()?.findHeader()?.findHeadingText().getElement()).toHaveTextContent(/^State machines/);
     expect(resources).toHaveBeenCalledWith({ word: 'state machines' });
   });
@@ -194,6 +196,7 @@ describe('the state machines page', () => {
     vi.mocked(listStateMachines).mockResolvedValue({ items: [] });
     renderPage();
     await screen.findByText('No state machines');
+    expect(within(emptyState()).getByRole('link', { name: 'Create state machine' }).className).not.toMatch(/primary/);
     expect(within(emptyState()).getByRole('link', { name: 'Create state machine' })).toHaveAttribute(
       'href',
       CREATE_PATH,

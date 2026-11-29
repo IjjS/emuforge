@@ -147,12 +147,12 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
     {
       id: 'created',
       header: 'Creation time',
-      cell: (row) => <ValueText kind="text" value={creationDateText(row.creationDate)} />,
+      cell: (row) => <ValueText kind="fixed" value={creationDateText(row.creationDate)} />,
     },
   ];
 
-  const createButton = (
-    <Button variant="primary" href={CREATE_STATE_MACHINE_PATH} onFollow={handleFollow}>
+  const createButton = (primary: boolean) => (
+    <Button variant={primary ? 'primary' : 'normal'} href={CREATE_STATE_MACHINE_PATH} onFollow={handleFollow}>
       Create state machine
     </Button>
   );
@@ -166,7 +166,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
             No state machines
           </Box>
         </SpaceBetween>
-        <Box margin={{ top: 's' }}>{createButton}</Box>
+        <Box margin={{ top: 's' }}>{createButton(false)}</Box>
       </Box>
     );
   } else if (state.kind === 'failure') {
@@ -219,7 +219,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
                 >
                   Delete
                 </Button>
-                {createButton}
+                {createButton(true)}
               </SpaceBetween>
             }
           >
