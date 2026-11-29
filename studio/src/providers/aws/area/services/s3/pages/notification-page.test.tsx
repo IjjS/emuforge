@@ -58,7 +58,7 @@ class FakeEngine {
   functions = ['consumer'];
   /** The destination reads made, by operation; `holdList` answers one of them later. */
   listed: string[] = [];
-  holdList: ((operation: string) => Promise<void> | undefined) | undefined;
+  holdList: ((operation: string, request: Request) => Promise<void> | undefined) | undefined;
   read = (): Response | Promise<Response> => response(this.document);
   write = (body: string): Response | Promise<Response> => {
     this.document = body;
@@ -79,7 +79,7 @@ class FakeEngine {
       return undefined;
     }
     this.listed.push(operation);
-    await this.holdList?.(operation);
+    await this.holdList?.(operation, request);
     const queueArn = (name: string) => `arn:aws:sqs:us-east-1:000000000000:${name}`;
     switch (operation) {
       case 'ListQueues':
@@ -1072,18 +1072,20 @@ describe('the destination and the event types are chosen from what the emulator 
 
   it('shows the topics, not the queues, when the queues answer after the type changed', async () => {
     const queues = heldResponse();
-    let released = false;
-    engine.holdList = (operation) =>
-      operation === 'ListQueues'
-        ? queues.promise.then(() => {
-            released = true;
-          })
-        : undefined;
+    let held: AbortSignal | undefined;
+    engine.holdList = (operation, request) => {
+      if (operation !== 'ListQueues') return undefined;
+      held = request.signal;
+      return queues.promise.then(() => undefined);
+    };
     open();
     await loaded();
     selectOf('Destination').openDropdown();
-    await waitFor(() => expect(engine.listed).toContain('ListQueues'));
+    await waitFor(() => expect(held).toBeDefined());
+    expect(held?.aborted).toBe(false);
     fireEvent.click(radio('Destination type', 'SNS topic'));
+    // The queues' read is dropped with its type: its request is aborted before its answer comes.
+    await waitFor(() => expect(held?.aborted).toBe(true));
     const select = selectOf('Destination');
     select.openDropdown();
     await waitFor(() => expect(select.findDropdown().findOptionByValue(TOPIC_ARN)).not.toBeNull());
@@ -1091,11 +1093,7 @@ describe('the destination and the event types are chosen from what the emulator 
       queues.resolve(response());
       await queues.promise;
     });
-    // The late answer is let go and run to its end before the choices are looked at again.
-    await waitFor(() => expect(released).toBe(true));
-    // The late page is dropped with its type: it reads no queue's attributes, so nothing more is waited for.
-    expect(engine.listed.filter((operation) => operation === 'GetQueueAttributes')).toEqual([]);
-    await waitFor(() => expect(optionValues(select)).toEqual([TOPIC_ARN]));
+    expect(optionValues(select)).toEqual([TOPIC_ARN]);
   });
 
   it('describes each destination type and the destination field', async () => {
