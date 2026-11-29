@@ -1103,6 +1103,17 @@ describe('changing an object from its detail', () => {
   });
 
   it.each([
+    { id: 'copy', field: 'Destination key' },
+    { id: 'rename', field: 'New key' },
+  ] as const)('$field says a key is required, and starts empty', async ({ id, field }) => {
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog(id);
+    expect(formField(dialog, field).findConstraint()?.getElement()).toHaveTextContent('A key is required.');
+    expect(fieldInput(formField(dialog, field)).value).toBe('');
+  });
+
+  it.each([
     { id: 'copy', label: 'Copy object', field: 'Destination key' },
     { id: 'rename', label: 'Rename object', field: 'New key' },
   ] as const)('blocks $label with an empty key or the original location', async ({ id, label, field }) => {

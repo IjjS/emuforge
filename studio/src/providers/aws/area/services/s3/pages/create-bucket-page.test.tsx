@@ -578,6 +578,15 @@ describe('the create form, its messages', () => {
   });
 });
 
+describe('Block Public Access settings', () => {
+  it('each setting is a checkbox named by its API name, with a description that claims only that the emulator stores it', async () => {
+    await open();
+    for (const name of BLOCKS) {
+      expect(description(checkbox(name))).toContain('The emulator stores this setting for the bucket.');
+    }
+  });
+});
+
 describe('the create form, its requests', () => {
   it('a valid form, no such bucket → the name check, CreateBucket, the settings in order, then the list with the item', async () => {
     const router = await openWithName();

@@ -89,11 +89,19 @@ const OWNERSHIP_ITEMS: { value: ObjectOwnership; label: string; description: str
 ];
 
 /** The four settings of "Block Public Access settings for this bucket", named as the guide names them (R6.1). */
-const BLOCK_SETTINGS: { key: keyof PublicAccessBlock; label: string }[] = [
-  { key: 'blockPublicAcls', label: 'BlockPublicAcls' },
-  { key: 'ignorePublicAcls', label: 'IgnorePublicAcls' },
-  { key: 'blockPublicPolicy', label: 'BlockPublicPolicy' },
-  { key: 'restrictPublicBuckets', label: 'RestrictPublicBuckets' },
+const BLOCK_SETTINGS: { key: keyof PublicAccessBlock; label: string; description: string }[] = [
+  { key: 'blockPublicAcls', label: 'BlockPublicAcls', description: 'The emulator stores this setting for the bucket.' },
+  { key: 'ignorePublicAcls', label: 'IgnorePublicAcls', description: 'The emulator stores this setting for the bucket.' },
+  {
+    key: 'blockPublicPolicy',
+    label: 'BlockPublicPolicy',
+    description: 'The emulator stores this setting for the bucket.',
+  },
+  {
+    key: 'restrictPublicBuckets',
+    label: 'RestrictPublicBuckets',
+    description: 'The emulator stores this setting for the bucket.',
+  },
 ];
 
 /** The three encryption types, by the console's full names (R5.3, R6.1), each described by what an object put reports. */
@@ -382,18 +390,20 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
 
             <Container header={<Header variant="h2">Block Public Access settings for this bucket</Header>}>
               <SpaceBetween size="s">
-                {BLOCK_SETTINGS.map(({ key, label }) => (
-                  <FormField key={key} label={label}>
-                    <Checkbox
-                      checked={form.publicAccess[key]}
-                      onChange={({ detail }) => {
-                        change((current) => ({
-                          ...current,
-                          publicAccess: { ...current.publicAccess, [key]: detail.checked },
-                        }));
-                      }}
-                    />
-                  </FormField>
+                {BLOCK_SETTINGS.map(({ key, label, description }) => (
+                  <Checkbox
+                    key={key}
+                    checked={form.publicAccess[key]}
+                    description={description}
+                    onChange={({ detail }) => {
+                      change((current) => ({
+                        ...current,
+                        publicAccess: { ...current.publicAccess, [key]: detail.checked },
+                      }));
+                    }}
+                  >
+                    {label}
+                  </Checkbox>
                 ))}
               </SpaceBetween>
             </Container>
