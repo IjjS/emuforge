@@ -117,7 +117,7 @@ export function ParameterFields({
   const limit = valueLimit(draft.tier);
   const endpoint = connection.engineOrigin;
   const valueGuidance = [
-    editing && 'Enter a new value for every save. Saving creates a new version.',
+    editing && 'Leave it empty to keep the present value. Saving creates a new version.',
     draft.type === 'StringList' && 'Enter a comma-separated list.',
   ]
     .filter(Boolean)
@@ -127,29 +127,30 @@ export function ParameterFields({
     <SpaceBetween size="l">
       <Container header={<Header variant="h2">Name and value</Header>}>
         <SpaceBetween size="m">
-          {!editing ? (
-            <>
-              <FormField label="Name" constraintText={NAME_CONSTRAINT} errorText={errors.name}>
-                <Input
-                  value={draft.name}
-                  onChange={({ detail }) => onChange('name', detail.value)}
-                  autoComplete={false}
-                  disabled={disabled}
-                />
-              </FormField>
-              <FormField label="Type">
-                <Select
-                  selectedOption={chosen(TYPES, draft.type)}
-                  options={TYPES.map(({ value, description }) => ({ value, label: value, description }))}
-                  onChange={({ detail }) => {
-                    const type = TYPES.find(({ value }) => value === detail.selectedOption.value);
-                    if (type !== undefined) onChange('type', type.value);
-                  }}
-                  disabled={disabled}
-                />
-              </FormField>
-            </>
-          ) : (
+          {!editing && (
+            <FormField label="Name" constraintText={NAME_CONSTRAINT} errorText={errors.name}>
+              <Input
+                value={draft.name}
+                onChange={({ detail }) => onChange('name', detail.value)}
+                autoComplete={false}
+                disabled={disabled}
+              />
+            </FormField>
+          )}
+          {!editing && (
+            <FormField label="Type">
+              <Select
+                selectedOption={chosen(TYPES, draft.type)}
+                options={TYPES.map(({ value, description }) => ({ value, label: value, description }))}
+                onChange={({ detail }) => {
+                  const type = TYPES.find(({ value }) => value === detail.selectedOption.value);
+                  if (type !== undefined) onChange('type', type.value);
+                }}
+                disabled={disabled}
+              />
+            </FormField>
+          )}
+          {editing && (
             <KeyValuePairs
               columns={2}
               items={[
@@ -250,7 +251,7 @@ export function ParameterFields({
               />
             </FormField>
           )}
-          <FormField label="Description" constraintText="Optional">
+          <FormField label="Description" description="Optional.">
             <Textarea
               value={draft.description}
               onChange={({ detail }) => onChange('description', detail.value)}

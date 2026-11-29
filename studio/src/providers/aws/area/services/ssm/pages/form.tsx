@@ -41,7 +41,7 @@ import {
 } from '../components/form/parameter-draft';
 import { NAME_CONSTRAINT, ParameterFields, type ParameterErrors } from '../components/form/parameter-fields';
 import { useStartKey } from '../components/form/start-key';
-import { PUT_PARAMETER, putParameter } from '../form-api';
+import { GET_PARAMETER, getParameterValue, PUT_PARAMETER, putParameter } from '../form-api';
 import { PARAMETER_STORE_PATH, parameterName, parameterPath } from '../paths';
 import { useParameterMetadata, useRefreshParameterSave, useUnsupportedOperation } from '../queries';
 
@@ -78,7 +78,8 @@ function validate(draft: ParameterDraft, editing: boolean) {
   }
   if (!editing && draft.type === 'String' && draft.dataType === 'aws:ec2:image') {
     if (draft.image === undefined) errors.image = 'Choose an image.';
-  } else if (draft.value === '') {
+  } else if (draft.value === '' && !editing) {
+    // An edit may leave "New value" empty: the save then sends the value the emulator holds.
     errors.value = 'Enter a parameter value.';
   } else if ([...draft.value].length > valueLimit(draft.tier)) {
     errors.value = `Up to ${String(valueLimit(draft.tier))} characters.`;
@@ -211,6 +212,14 @@ function ParameterForm({
       } else {
         input = createInput(draft, keyChoice, policies, tagCheck.tags);
       }
+      if (editing && draft.value === '') {
+        // Read at the save, so a value changed elsewhere meanwhile is the one kept; it stays in this request only.
+        operation = GET_PARAMETER;
+        const present = await getParameterValue(endpoint, name, signal);
+        signal.throwIfAborted();
+        if (present === undefined) throw new Error('The emulator gave no value for the parameter.');
+        input = { ...input, Value: present };
+      }
       operation = PUT_PARAMETER;
       await putParameter(endpoint, input, signal);
       signal.throwIfAborted();
@@ -229,7 +238,7 @@ function ParameterForm({
     } catch (cause) {
       if (signal.aborted) return;
       const rejection = failureOf(cause, operation);
-      if (rejection.kind === 'not-implemented') {
+      if (rejection.kind === 'not-implemented' && operation !== GET_PARAMETER) {
         if (operation === PUT_PARAMETER) writes.markUnsupported(rejection);
         else reads.markUnsupported(rejection);
       } else {
