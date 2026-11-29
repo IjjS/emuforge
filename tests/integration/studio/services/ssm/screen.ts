@@ -3,9 +3,10 @@ import type { Locator, Page } from "@playwright/test";
 import { expect } from "../../support/check";
 
 export const ui = createWrapper();
-export const list = "/aws/ssm";
+/** The parameter list's own path; `/aws/ssm` is the service's landing page (issue 699, R3). */
+export const list = "/aws/ssm/parameters";
 export const detail = (name: string) =>
-  list + "/parameters/detail?" + new URLSearchParams({ name });
+  list + "/detail?" + new URLSearchParams({ name });
 export const button = (root: Locator | Page, name: string) =>
   root.getByRole("button", { name, exact: true });
 export const field = (root: Locator | Page, name: string) =>

@@ -168,7 +168,7 @@ async function expectRows(expected: string[][]) {
 describe('the topics list', () => {
   it('a row per topic with name, type and ARN; the name links to the topic’s page; the notice names "topics"', async () => {
     holdTopics({ '': { arns: [arnOf('orders'), arnOf('jobs.fifo')] } });
-    const router = open('/aws/sns');
+    const router = open('/aws/sns/topics');
     await expectRows([
       ['orders', 'Standard', arnOf('orders')],
       ['jobs.fifo', 'FIFO', arnOf('jobs.fifo')],

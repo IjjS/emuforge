@@ -181,7 +181,7 @@ function AvailableCount({ settings, deadLetters }: { settings: QueueSettings; de
 }
 
 /**
- * `/aws/sqs` and `/aws/sqs/queues`: the emulator's queues, read through the engine on every opening, refresh, search
+ * `/aws/sqs/queues`: the emulator's queues, read through the engine on every opening, refresh, search
  * and page. The table keeps its heading, controls and columns in every state and shows the state in its body. A
  * failed read, or a list shown while the connection was not connected, is read again by itself once the connection
  * is connected again (requirement, "States": after an emulator restart the list shows the empty emulator).

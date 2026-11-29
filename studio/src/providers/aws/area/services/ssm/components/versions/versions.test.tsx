@@ -15,7 +15,7 @@ import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CheckResult } from '../../../../../../../lib/engine/engine-client';
 import { creationDateText } from '../../../../components/format-date';
 import AwsArea from '../../../../index';
-import { PARAMETER_STORE_PATH, parameterPath } from '../../paths';
+import { PARAMETERS_PATH, parameterPath } from '../../paths';
 
 const NAME = '/app/database/password';
 const OTHER = '/app/database/host';
@@ -373,7 +373,7 @@ describe('Parameter Store values and versions', () => {
     expect(screen.queryByText(OLDER)).not.toBeInTheDocument();
 
     const left = await start(current, NAME);
-    await navigate(PARAMETER_STORE_PATH);
+    await navigate(PARAMETERS_PATH);
     await left.finish(value(CURRENT));
     await navigate(parameterPath(NAME));
     expect(namedButton('Show value', await currentRegion())).toBeEnabled();

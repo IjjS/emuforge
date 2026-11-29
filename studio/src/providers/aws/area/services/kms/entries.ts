@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Keys that encrypt, decrypt and sign, and the aliases that name them.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

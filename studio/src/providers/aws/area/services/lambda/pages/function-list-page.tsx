@@ -153,7 +153,7 @@ function TableBody({ state, onCreate, onClearFilter, onRetry }: TableBodyProps) 
 }
 
 /**
- * `/aws/lambda` and `/aws/lambda/functions`: the emulator's functions, read through the engine with `ListFunctions`
+ * `/aws/lambda/functions`: the emulator's functions, read through the engine with `ListFunctions`
  * on every opening and refresh, one page at a time (requirement R4). The table keeps its heading, actions and columns
  * in every state and shows the state in its body (R10.1). A failed read is read again by itself once the connection
  * is connected again (R10.2, in the listing's hook).

@@ -138,7 +138,7 @@ function ActiveInstanceListing() {
   return null;
 }
 
-function open(path = '/aws/rds', watchList = false) {
+function open(path = '/aws/rds/instances', watchList = false) {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },

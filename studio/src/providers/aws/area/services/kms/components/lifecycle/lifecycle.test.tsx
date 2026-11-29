@@ -29,7 +29,7 @@ import { creationDateText } from '../../../../components/format-date';
 import { PageFlashContext, type FlashResult } from '../../../../components/page-flash';
 import { useAreaFlash } from '../../../../components/use-area-flash';
 import { KeyPage } from '../../pages/key';
-import { keyPath, KEYS_PATH } from '../../paths';
+import { keyPath, KEY_LIST_PATH } from '../../paths';
 import { KMS_KEYS, useCustomerKeys } from '../../queries';
 
 const { send } = vi.hoisted(() => ({ send: vi.fn() }));
@@ -302,7 +302,7 @@ describe('Key detail panel lifetime', () => {
     );
     expect(await screen.findByText('Key not found')).toBeVisible();
     const back = screen.getByRole('link', { name: 'View customer managed keys' });
-    expect(back).toHaveAttribute('href', KEYS_PATH);
+    expect(back).toHaveAttribute('href', KEY_LIST_PATH);
     await waitFor(() => expect(back).toHaveFocus());
     expect(PAGE.findModal()).toBeNull();
     await user.tab({ shift: true });
@@ -708,7 +708,7 @@ describe('Key lifecycle', () => {
         );
         expect(await screen.findByText('Key not found')).toBeVisible();
         const back = screen.getByRole('link', { name: 'View customer managed keys' });
-        expect(back).toHaveAttribute('href', KEYS_PATH);
+        expect(back).toHaveAttribute('href', KEY_LIST_PATH);
         await waitFor(() => expect(back).toHaveFocus());
         expect(PAGE.findModal()).toBeNull();
         await user.tab({ shift: true });

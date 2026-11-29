@@ -797,7 +797,7 @@ describe('the counter, the description, the notice and the layout', () => {
     expect(h1Description()).toBe(description);
   });
 
-  it.each(['/aws/iam', '/aws/iam/roles'])(
+  it.each(['/aws/iam/roles'])(
     'at %s: the same screen, the path unchanged, the notice and (i), the side navigation and the crumbs',
     async (path) => {
       const { router } = await openLoaded(undefined, path);

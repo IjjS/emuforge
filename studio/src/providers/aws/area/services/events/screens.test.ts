@@ -10,16 +10,13 @@ it('registers distinct EventBridge paths with crumbs and meets the area registry
   expect(registryFaults(folders, (folder) => folder === 'events')).toEqual([]);
 });
 
-it.each(['/aws/events', '/aws/events/event-buses'])(
-  'opens the bus list at %s and marks Event buses current',
-  (path) => {
-    expect(areaPage(path)).toMatchObject({
-      kind: 'screen',
-      screen: {
-        title: 'Event buses',
-        crumbs: [{ text: 'Event buses' }],
-        navigation: { activeHref: '/aws/events/event-buses' },
-      },
-    });
-  },
-);
+it.each(['/aws/events/event-buses'])('opens the bus list at %s and marks Event buses current', (path) => {
+  expect(areaPage(path)).toMatchObject({
+    kind: 'screen',
+    screen: {
+      title: 'Event buses',
+      crumbs: [{ text: 'Event buses' }],
+      navigation: { activeHref: '/aws/events/event-buses' },
+    },
+  });
+});

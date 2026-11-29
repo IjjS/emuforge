@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
-import { keyPath, KEYS_PATH } from '../paths';
+import { keyPath, KEY_LIST_PATH } from '../paths';
 import { KEY_CREATE_PATH } from './create';
 
 const KEY_ID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
@@ -123,7 +123,7 @@ async function click(name: string) {
 
 async function expectList(router: ReturnType<typeof openCreate>['router']) {
   await waitFor(() => expect(heading('Customer managed keys')).toBeVisible());
-  expect(router.state.location.pathname).toBe(KEYS_PATH);
+  expect(router.state.location.pathname).toBe(KEY_LIST_PATH);
 }
 
 function area() {

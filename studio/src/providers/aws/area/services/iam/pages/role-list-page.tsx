@@ -130,7 +130,7 @@ function TableBody({ state, onCreate, onClearFilter, onRetry }: TableBodyProps) 
 }
 
 /**
- * `/aws/iam` and `/aws/iam/roles`: the emulator's roles, read through the engine with `ListRoles` and a `GetRole`
+ * `/aws/iam/roles`: the emulator's roles, read through the engine with `ListRoles` and a `GetRole`
  * per role on every opening and refresh, one page at a time (R4). The table keeps its heading, actions and columns in
  * every state and shows the state in its body (R10). A failed read while the connection is not connected repeats the
  * emulator line's status; once the connection is connected again the list is read again by itself.

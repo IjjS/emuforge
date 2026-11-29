@@ -10,7 +10,6 @@ import {
   CREATE_CLUSTER_CRUMBS,
   CREATE_CLUSTER_PATH,
   CREATE_CLUSTER_TITLE,
-  ECS_PATH,
 } from './format';
 import { ClusterListPage } from './pages/cluster-list-page';
 import { CreateClusterPage } from './pages/create-cluster-page';
@@ -25,9 +24,9 @@ import { TASK_SCREENS } from './task-screens';
 
 /** S1 and S2, the clusters (task 5). */
 const CLUSTER_SCREENS: readonly ServiceScreen[] = [
-  // S1: at the service's route and at its own, neither redirecting.
+  // S1: at its own path; the service's route is the landing page's.
   {
-    paths: [ECS_PATH, CLUSTERS_PATH],
+    paths: [CLUSTERS_PATH],
     title: CLUSTERS_TITLE,
     crumbs: CLUSTERS_CRUMBS,
     navigation: CLUSTERS_NAVIGATION,

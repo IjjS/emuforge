@@ -19,6 +19,7 @@ import type { Page } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
 import { connectedAt, crumbLink, crumbs, endpointPattern, expectLine } from './support/aws-area';
+import { expectLanding } from './support/aws-landing';
 import { ACTION, addressOf, heading } from './support/frame';
 import { markPage, stillSamePage } from './support/home';
 import {
@@ -145,12 +146,9 @@ test.describe(() => {
       },
     );
 
-    await lines.line('Open `/aws/lambda` → the same screen, and the address stays `/aws/lambda`', async () => {
+    await lines.line('Open `/aws/lambda` → the landing page (`h1` "AWS Lambda"), and the address stays `/aws/lambda`', async () => {
       await page.goto(LAMBDA_PATH);
-      await expectListAt(page, LAMBDA_PATH);
-      await expect(s.action(REFRESH), `"${REFRESH}"`).toBeVisible();
-      await expect(s.filter, 'the filter').toBeVisible();
-      await expect.poll(() => crumbs(page), { message: 'the crumbs' }).toEqual(CRUMBS);
+      await expectLanding(page, LAMBDA_PATH, SERVICE_LABEL);
       await expect(page).toHaveURL(addressOf(LAMBDA_PATH));
     });
 

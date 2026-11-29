@@ -1,6 +1,8 @@
 import type { EntryGroup } from '../../entries';
 import { ALARMS_PATH, CLOUDWATCH_PATH } from './paths';
 
+export const INTRODUCTION = 'Metrics of your resources, and alarms that watch them.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

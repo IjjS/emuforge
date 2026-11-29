@@ -6,8 +6,10 @@
 //   issue's confirmed table, never read from Studio's source. A service is named by its folder; its route is the
 //   first two segments of its entries' paths.
 // - The navigation is read through Cloudscape's selectors: its links, the sections around each link (a section's
-//   title is the text of its expand button) and what is current. The words "No screen yet" beside a link are tied
-//   to it as its description (`aria-describedby`), so they are read from the link.
+//   title is the text of its expand button) and what is current. A link without a screen carries a mark, an image
+//   in its own item of the list, and is described by the words "No screen yet" (`aria-describedby`), which are
+//   drawn only while the pointer or focus is on the entry (issue 699, requirement R5): the mark, the description
+//   and the words drawn beside the link are read from the link.
 // - The Cloudscape selectors made by `createWrapper()` start with `body `, so they are rooted at the page.
 
 import fs from 'node:fs';
@@ -91,7 +93,7 @@ export function entryAt(service: string, entryPath: string): InventoryEntry {
   return entry;
 }
 
-/** The words beside the link of an entry without a screen (R4.4). */
+/** The words an entry without a screen is described by (R4.4; issue 699, R5: its mark stands for them at rest). */
 export const NO_SCREEN_STATUS = 'No screen yet';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -116,6 +118,11 @@ export interface NavigationLink extends LinkPair {
   beside: string;
   /** Every element the link is described by is drawn, in the link's own item. */
   descriptionDrawn: boolean;
+  /**
+   * The link's own item of the list draws a mark: an image (`svg`, or an element of the role `img`) outside a list
+   * of the item's own (issue 699, R5.2).
+   */
+  mark: boolean;
   current: boolean;
   /**
    * The link's label is drawn, whole: no section around it is closed, and neither the link nor anything around it
@@ -212,6 +219,12 @@ export async function navigationTree(page: Page): Promise<NavigationTree> {
               beside.push(text);
             }
           }
+          const mark =
+            item !== null &&
+            [...item.querySelectorAll('svg, [role="img"]')].some((image) => {
+              const list = image.closest('ul, ol');
+              return !(list !== null && item.contains(list)) && drawn(image);
+            });
           return {
             text: clean(link.textContent),
             href: link.getAttribute('href') ?? '',
@@ -220,6 +233,7 @@ export async function navigationTree(page: Page): Promise<NavigationTree> {
             beside: beside.join(' '),
             descriptionDrawn:
               described.length > 0 && described.every((el) => drawn(el) && item !== null && item.contains(el)),
+            mark,
             current: link.getAttribute('aria-current') === 'page',
             shown: drawn(link) && drawnText(link) === clean(link.textContent) && drawnText(link) !== '',
           };

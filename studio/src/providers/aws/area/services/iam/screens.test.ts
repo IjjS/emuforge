@@ -21,13 +21,13 @@ function crumbsOf(screen: ServiceScreen, query = '') {
   return typeof screen.crumbs === 'function' ? screen.crumbs({}, new URLSearchParams(query)) : screen.crumbs;
 }
 
-const ROLE_SCREENS = ['/aws/iam', '/aws/iam/roles', '/aws/iam/roles/create', '/aws/iam/roles/details/{name}'];
+const ROLE_SCREENS = ['/aws/iam/roles', '/aws/iam/roles/create', '/aws/iam/roles/details/{name}'];
 const POLICY_SCREENS = ['/aws/iam/policies', '/aws/iam/policies/details', '/aws/iam/policies/create'];
 
 describe("IAM's screens", () => {
   it('registers S4, S5 and S6 at their paths', () => {
     expect(SCREENS.map((screen) => screen.paths)).toEqual([
-      ['/aws/iam', '/aws/iam/roles'],
+      ['/aws/iam/roles'],
       ['/aws/iam/roles/details/{name}'],
       ['/aws/iam/roles/create'],
       ['/aws/iam/policies'],
