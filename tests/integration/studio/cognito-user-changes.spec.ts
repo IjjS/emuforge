@@ -63,6 +63,7 @@ import {
   refusalDirect,
   SAVE,
   screen,
+  selectOf,
   SET_PASSWORD,
   shownAttributes,
   shownTexts,
@@ -339,9 +340,14 @@ test('studio.cognito-edit-user-attributes', async ({ ctx, page }) => {
         names.push(((await shownTexts(editor.control(row, 1)))[0] ?? '').replace(/\s+/g, ' ').trim());
       }
       expect(names.sort(), 'the attributes the rows name').toEqual(['email', 'email_verified', 'name', 'nickname']);
-      for (const name of ['email', 'email_verified', 'name', 'nickname']) {
+      for (const name of ['email', 'name', 'nickname']) {
         await expect(valueOf(dialog, name), `the value of ${name} can be changed`).toHaveCount(1);
       }
+      // A Boolean attribute's value is a select, which its label names more than once (its trigger and its list).
+      await expect(
+        selectOf(field(dialog, 'Value of email_verified')),
+        'the value of email_verified can be changed',
+      ).toBeVisible();
       await expect(
         dialog.getByRole('heading', { name: 'Attributes that cannot be changed', exact: true }),
         'the dialog lists what cannot be changed',
