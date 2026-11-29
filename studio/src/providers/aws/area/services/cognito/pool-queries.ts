@@ -2,7 +2,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
 import { noEndpoint, useTokenListing, type TokenListing } from '../../components/use-token-listing';
+import type { PoolSaveInput } from './pool-save';
 import { deleteUserPool, LIST_USER_POOLS, listUserPools, type PoolRow } from './pools-api';
+import { updateUserPool } from './update-pool-api';
 
 // The TanStack Query hooks of the user pools (issue 134, design section 1), and the roots of their keys, so a change
 // reads again, by a root, what a screen shows. Every read is a request of its own on every mount, "Refresh" and
@@ -38,6 +40,24 @@ export function useDeleteUserPool(
       await client.cancelQueries({ queryKey: COGNITO_KEYS.pools() });
       void client.invalidateQueries({ queryKey: COGNITO_KEYS.pools() });
       // The pool's own read is marked old, not sent again: the pool is gone, and S3 leaves for S1 without one.
+      void client.invalidateQueries({ queryKey: COGNITO_KEYS.pool(poolId), refetchType: 'none' });
+    },
+    [endpoint, client],
+  );
+}
+
+/** "Save changes" of S4. Once `UpdateUserPool` succeeds the pools' list and that pool's reads are read again. */
+export function useUpdateUserPool(
+  endpoint: string | undefined,
+): (poolId: string, input: PoolSaveInput, signal: AbortSignal) => Promise<void> {
+  const client = useQueryClient();
+  return useCallback(
+    async (poolId: string, input: PoolSaveInput, signal: AbortSignal) => {
+      if (endpoint === undefined) noEndpoint();
+      await updateUserPool(endpoint, poolId, input, signal);
+      await client.cancelQueries({ queryKey: COGNITO_KEYS.pools() });
+      void client.invalidateQueries({ queryKey: COGNITO_KEYS.pools() });
+      // The edit form's own read of the pool is marked old, not sent again: the save leaves for S3, which reads anew.
       void client.invalidateQueries({ queryKey: COGNITO_KEYS.pool(poolId), refetchType: 'none' });
     },
     [endpoint, client],

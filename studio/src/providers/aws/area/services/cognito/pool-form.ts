@@ -1,4 +1,5 @@
 import { MAX_TAGS, TAG_LIMIT_MESSAGE, validateTags, type Tag, type TagErrors } from '../../components/tags';
+import type { UserPool } from './pool-api';
 
 // The pool form's fields, their starting values and their rules (issue 134, requirement "The forms"): S2 builds a
 // pool from it, S4 fills it from a pool. A number is typed text until the form is checked.
@@ -42,6 +43,38 @@ export function initialPoolForm(): PoolForm {
     deletionProtection: false,
     tier: 'ESSENTIALS',
     tags: [],
+  };
+}
+
+const SIGN_IN_OF: Record<string, SignIn> = {
+  '': 'username',
+  email: 'email',
+  phone_number: 'phone',
+  'email phone_number': 'both',
+};
+
+/**
+ * The form S4 opens with, filled from `pool`: each field as the pool has it, the tags as rows in the order read. A
+ * member the read lacks takes the starting value of S2's form.
+ */
+export function poolFormOf(pool: UserPool): PoolForm {
+  const start = initialPoolForm();
+  const policy = pool.passwordPolicy;
+  const flag = (value: boolean | undefined, fallback: boolean) => value ?? fallback;
+  const number = (value: number | undefined, fallback: string) => (value === undefined ? fallback : String(value));
+  return {
+    name: pool.name ?? '',
+    signIn: SIGN_IN_OF[[...pool.usernameAttributes].sort().join(' ')] ?? start.signIn,
+    caseSensitive: flag(pool.caseSensitive, start.caseSensitive),
+    minimumLength: number(policy.minimumLength, start.minimumLength),
+    requireUppercase: flag(policy.requireUppercase, start.requireUppercase),
+    requireLowercase: flag(policy.requireLowercase, start.requireLowercase),
+    requireNumbers: flag(policy.requireNumbers, start.requireNumbers),
+    requireSymbols: flag(policy.requireSymbols, start.requireSymbols),
+    temporaryPasswordDays: number(policy.temporaryPasswordValidityDays, start.temporaryPasswordDays),
+    deletionProtection: pool.deletionProtection === 'ACTIVE',
+    tier: (pool.tier ?? start.tier) as Tier,
+    tags: Object.entries(pool.tags).map(([key, value]) => ({ key, value })),
   };
 }
 
