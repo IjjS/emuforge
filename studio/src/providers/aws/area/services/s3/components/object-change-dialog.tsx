@@ -375,6 +375,7 @@ export function ObjectChangeDialog({
                   things="buckets"
                   ariaLabel="Destination bucket"
                   value={destinationBucket}
+                  {...(pending && { held: 'The object is being copied.' })}
                   onChange={(choice) => {
                     if (choice !== undefined) setDestinationBucket(choice);
                   }}
