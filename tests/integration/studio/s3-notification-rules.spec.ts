@@ -4,6 +4,8 @@ import { expect, startStack, test } from './support';
 import { LocalNotifications, topicSettings } from './support/bucket-notifications';
 import {
   createLink,
+  destinationField,
+  eventsField,
   fillRule,
   nameField,
   openCreate,
@@ -12,6 +14,7 @@ import {
   success,
   wrappers,
 } from './support/bucket-notification-form';
+import { chosenOf, triggerOf } from './support/form-choices';
 import { markPage, stillSamePage } from './support/home';
 import { connectedAt, expectLine, notStartedOn, LINE_CHANGE_BOUND_MS } from './support/aws-area';
 
@@ -120,17 +123,17 @@ test('studio.s3-notification-refused-destination-keeps-draft', async ({ ctx, pag
   await expect(alert).toContainText('Unable to validate the following destination configurations');
   await expect(alert).toContainText('Check that the queue policy allows S3 to send messages from this bucket');
   await expect(nameField(page)).toHaveValue('denied');
-  await expect(page.getByRole('textbox', { name: 'Destination ARN' })).toHaveValue(arn);
+  await expect(triggerOf(destinationField(page)), 'the destination kept').toContainText(arn);
   await expect(nameField(page)).toBeEditable();
-  await expect(page.getByRole('textbox', { name: 'Destination ARN' })).toBeEditable();
+  await expect(triggerOf(destinationField(page)), 'the destination field').toBeEnabled();
   for (const name of ['Prefix (optional)', 'Suffix (optional)']) {
     await expect(page.getByRole('textbox', { name })).toBeEditable();
   }
-  for (const value of ['SQS queue', 's3:ObjectCreated:Put']) {
-    const selected = page.locator(wrappers.findRadioGroup().findInputByValue(value).toSelector());
-    await expect(selected).toBeChecked();
-    await expect(selected).toBeEnabled();
-  }
+  const type = page.locator(wrappers.findRadioGroup().findInputByValue('SQS queue').toSelector());
+  await expect(type).toBeChecked();
+  await expect(type).toBeEnabled();
+  await expect(chosenOf(eventsField(page)), 'the event kept').toHaveCount(1);
+  await expect(chosenOf(eventsField(page)), 'the event kept').toContainText('s3:ObjectCreated:Put');
   await expect(submitCreate(page)).toBeEnabled();
   expect(await f.read()).toEqual(initial);
 });
