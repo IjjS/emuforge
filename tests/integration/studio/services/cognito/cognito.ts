@@ -24,7 +24,7 @@ import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, SIDE_NAVIGATION } from '../../support/frame';
 import type { Lines } from '../../support/lines';
 import { register } from '../../support/secrets';
-import { creationDateText } from '../../support/service-screens';
+import { creationDateText, drawnText } from '../../support/service-screens';
 import { waitFor } from '../../support/wait';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1415,7 +1415,7 @@ export function screen(page: Page) {
     input: (label: string) => main.getByLabel(label, { exact: true }),
     field: (label: string) => field(main, label),
     /** A state the page shows in the place of its content: its words in strong type. */
-    state: (words: string) => main.getByText(words, { exact: true }),
+    state: (words: string) => main.getByRole('strong').and(main.getByText(words, { exact: true })),
   };
 }
 
@@ -1449,8 +1449,9 @@ export async function shownFlows(page: Page): Promise<string> {
   const container = main
     .locator(rel(wrapper.findContainer()))
     .filter({ has: page.locator(HEADING_TEXT).and(page.getByText('Authentication flows', { exact: true })) });
-  const texts = await shownTexts(container.locator(inside(wrapper.findContainer().findContent())));
-  return norm(texts.join(' '));
+  // The text as the browser lays it out: a flow's word and its value are two elements with no white space written
+  // between them, which the layout sets apart.
+  return norm(await drawnText(container.locator(inside(wrapper.findContainer().findContent()))));
 }
 
 /** What a client's page draws for the flows `flows`, in that order (`shownFlows`). */
