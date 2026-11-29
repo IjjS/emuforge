@@ -746,6 +746,19 @@ export function policySentence(minimum: number, required: string[]): string {
 }
 export const ALL_CHARACTER_KINDS = ['upper case letters', 'lower case letters', 'numbers', 'symbols'];
 
+/** The sentence a password field shows for the policy the emulator reports for `pool` (`policySentence`). */
+export function policyOf(pool: DirectPool): string {
+  const policy = pool.Policies?.PasswordPolicy ?? {};
+  const kinds = [
+    policy.RequireUppercase ? 'upper case letters' : null,
+    policy.RequireLowercase ? 'lower case letters' : null,
+    policy.RequireNumbers ? 'numbers' : null,
+    policy.RequireSymbols ? 'symbols' : null,
+  ].filter((kind): kind is string => kind !== null);
+  if (policy.MinimumLength === undefined) throw new EnvError('the emulator reports no minimum length for the pool');
+  return policySentence(policy.MinimumLength, kinds);
+}
+
 /** The status a screen shows for the `UserStatus` of a direct answer. */
 export function statusText(status: string | undefined): string {
   return (

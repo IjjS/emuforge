@@ -23,7 +23,6 @@ import {
   countSent,
   CREATE_USER,
   createUserPath,
-  type DirectPool,
   editorOf,
   errorOf,
   expectEmpty,
@@ -39,7 +38,7 @@ import {
   listOf,
   NO_USERS_MATCH,
   open,
-  policySentence,
+  policyOf,
   refusalDirect,
   screen,
   searchUsers,
@@ -57,19 +56,6 @@ import {
 const USERNAME = 'Username';
 const EMAIL_ADDRESS = 'Email address';
 const TEMPORARY_PASSWORD = 'Temporary password';
-
-/** The sentence a password field shows for the policy the emulator reports for `pool`. */
-function policyOf(pool: DirectPool): string {
-  const policy = pool.Policies?.PasswordPolicy ?? {};
-  const kinds = [
-    policy.RequireUppercase ? 'upper case letters' : null,
-    policy.RequireLowercase ? 'lower case letters' : null,
-    policy.RequireNumbers ? 'numbers' : null,
-    policy.RequireSymbols ? 'symbols' : null,
-  ].filter((kind): kind is string => kind !== null);
-  if (policy.MinimumLength === undefined) throw new Error('the emulator reports no minimum length for the pool');
-  return policySentence(policy.MinimumLength, kinds);
-}
 
 test('studio.cognito-users-made-outside-are-listed-and-found', async ({ ctx, page }) => {
   const stack = await startStack(ctx);
