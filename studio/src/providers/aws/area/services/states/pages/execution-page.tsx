@@ -42,7 +42,7 @@ export const NO_OUTPUT_YET = 'There is no output yet.';
 /** What the Output card says once an execution has ended in failure, a timeout or an abort without output. */
 export const ENDED_WITHOUT_OUTPUT = 'The execution ended without output.';
 
-function emptyOutputText(status: string): string | undefined {
+function emptyOutputText(status: string | undefined): string | undefined {
   if (status === 'RUNNING' || status === 'PENDING_REDRIVE') return NO_OUTPUT_YET;
   if (status === 'FAILED' || status === 'TIMED_OUT' || status === 'ABORTED') return ENDED_WITHOUT_OUTPUT;
   return undefined;
