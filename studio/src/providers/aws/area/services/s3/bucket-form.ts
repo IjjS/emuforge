@@ -1,4 +1,6 @@
 import { RequestError, type RequestFailure } from '../../../../../lib/aws/request';
+import type { KmsKeyChoice } from '../../components/kms-key-choices';
+import type { TagRowOptions } from '../../lib/tag-rows';
 import {
   createBucket,
   enableBucketVersioning,
@@ -17,7 +19,8 @@ import {
 
 // The create form's values, what it checks before it sends, and what it sends (issue 256, requirement R6). The
 // messages are EmuForge's own words (R6.3); each rule is one the emulator was seen to enforce, or the API model's
-// minimum, as R6.3 says. Nothing typed is kept anywhere but in the form's own state.
+// minimum, as R6.3 says. Nothing typed is kept anywhere but in the form's own state. Issue 679: the tags are checked by
+// the area's tags field (`S3_TAG_RULES`), and the key is a choice of the emulator's keys (`KmsKeyChoice`).
 
 /** "Encryption type", by the console's short names of the three types. */
 export type EncryptionChoice = 'SSE-S3' | 'SSE-KMS' | 'DSSE-KMS';
@@ -31,18 +34,24 @@ export interface BucketForm {
   versioning: boolean;
   tags: Tag[];
   encryption: EncryptionChoice;
-  /** "AWS KMS key", the ARN as typed. */
-  kmsKey: string;
+  /** "AWS KMS key", the key chosen from the emulator's; `undefined` is "Default key", which sends no key. */
+  kmsKey: KmsKeyChoice | undefined;
   /** "Bucket Key", for SSE-KMS. */
   bucketKey: boolean;
   objectLock: boolean;
 }
 
-/** A bucket can have up to this many tags; with that many, "Add tag" is disabled (R6.3). */
+/** A bucket can have up to this many tags; with that many, "Add tag" is unavailable (R6.3). */
 export const MAX_TAGS = 50;
 
-/** The reason "Add tag" is disabled. */
+/** The reason "Add tag" is unavailable. */
 export const MAX_TAGS_REASON = 'A bucket can have up to 50 tags.';
+
+/**
+ * The rules of the tags of "Create bucket" (R6.3), given to the area's tag rows: an `aws:` key, a key of 128 characters
+ * or fewer, a value of 256 or fewer, a blank row refused, and a key used by an earlier tag refused.
+ */
+export const S3_TAG_RULES: TagRowOptions = { awsPrefix: true, blankRows: true, lengths: true };
 
 /** The form as it opens: `?encryption=sse-kms` starts with SSE-KMS chosen, any other value is ignored (R6.2). */
 export function initialBucketForm(search: URLSearchParams = new URLSearchParams()): BucketForm {
@@ -58,7 +67,7 @@ export function initialBucketForm(search: URLSearchParams = new URLSearchParams(
     versioning: false,
     tags: [],
     encryption: search.get('encryption') === 'sse-kms' ? 'SSE-KMS' : 'SSE-S3',
-    kmsKey: '',
+    kmsKey: undefined,
     bucketKey: true,
     objectLock: false,
   };
@@ -84,23 +93,9 @@ export function bucketKeyShown(form: BucketForm): boolean {
   return form.encryption === 'SSE-KMS';
 }
 
-/** Whether "Add tag" is enabled. */
-export function canAddTag(form: BucketForm): boolean {
-  return form.tags.length < MAX_TAGS;
-}
-
-/** The messages of one tag. */
-export interface TagMessages {
-  key?: string;
-  value?: string;
-}
-
-/** The message under each field that has one (R6.3). */
+/** The message under each field that has one (R6.3). The tags' messages are the area's tag rows', not the form's. */
 export interface FormMessages {
   name?: string;
-  /** One entry per tag, in the form's order. */
-  tags: TagMessages[];
-  kmsKey?: string;
 }
 
 /** The length of a text in characters, as the API counts them. */
@@ -147,55 +142,14 @@ export function bucketNameMessage(name: string): string | undefined {
   return undefined;
 }
 
-function tagMessages(tags: readonly Tag[]): TagMessages[] {
-  return tags.map(({ key, value }, index) => {
-    const messages: TagMessages = {};
-    if (key === '') {
-      messages.key = 'Enter a key.';
-    } else if (characters(key) > 128) {
-      messages.key = 'A key can have up to 128 characters.';
-    } else if (key.startsWith('aws:')) {
-      messages.key = 'A key cannot begin with “aws:”.';
-    } else if (tags.slice(0, index).some((earlier) => earlier.key === key)) {
-      messages.key = 'This key is already used.';
-    }
-    if (characters(value) > 256) {
-      messages.value = 'A value can have up to 256 characters.';
-    }
-    return messages;
-  });
-}
-
-/** Every message of the form at "Create bucket". */
+/** Every message of the form at "Create bucket" that the form itself checks: the bucket name. */
 export function formMessages(form: BucketForm): FormMessages {
-  const messages: FormMessages = { tags: tagMessages(form.tags) };
+  const messages: FormMessages = {};
   const name = bucketNameMessage(form.name);
   if (name !== undefined) {
     messages.name = name;
   }
-  if (kmsKeyShown(form) && form.kmsKey.trim() === '') {
-    messages.kmsKey = 'Enter a KMS key ARN.';
-  }
   return messages;
-}
-
-/** A field of the form that can carry a message. */
-export type MessageField = { field: 'name' } | { field: 'tag-key' | 'tag-value'; index: number } | { field: 'kms-key' };
-
-/** The first field with a message, in the form's order, which gets focus; none when nothing is shown. */
-export function firstMessageField(messages: FormMessages): MessageField | undefined {
-  if (messages.name !== undefined) {
-    return { field: 'name' };
-  }
-  for (const [index, tag] of messages.tags.entries()) {
-    if (tag.key !== undefined) {
-      return { field: 'tag-key', index };
-    }
-    if (tag.value !== undefined) {
-      return { field: 'tag-value', index };
-    }
-  }
-  return messages.kmsKey === undefined ? undefined : { field: 'kms-key' };
 }
 
 /** A setting applied after `CreateBucket`, when it differs from what the emulator gives a new bucket (R6.4 step 3). */
@@ -233,13 +187,15 @@ export function bucketRequests(form: BucketForm): BucketRequests {
   if (form.versioning && !form.objectLock) {
     settings.push({ setting: 'versioning' });
   }
+  // "Default key" sends no key (issue 679, S1): the emulator then encrypts under `alias/aws/s3`.
+  const kmsKeyId = form.kmsKey === undefined ? {} : { kmsKeyId: form.kmsKey.arn };
   if (form.encryption === 'SSE-KMS') {
     settings.push({
       setting: 'encryption',
-      encryption: { algorithm: 'aws:kms', kmsKeyId: form.kmsKey.trim(), bucketKey: form.bucketKey },
+      encryption: { algorithm: 'aws:kms', ...kmsKeyId, bucketKey: form.bucketKey },
     });
   } else if (form.encryption === 'DSSE-KMS') {
-    settings.push({ setting: 'encryption', encryption: { algorithm: 'aws:kms:dsse', kmsKeyId: form.kmsKey.trim() } });
+    settings.push({ setting: 'encryption', encryption: { algorithm: 'aws:kms:dsse', ...kmsKeyId } });
   }
   return {
     create: {

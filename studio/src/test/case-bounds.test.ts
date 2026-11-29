@@ -169,7 +169,7 @@ describe('the repository', () => {
 
   it('the fifty-tag cases and the create-role page → no case bound above 5000 ms, commented or not', () => {
     for (const file of [
-      'src/providers/aws/area/services/s3/components/bucket-tags.test.tsx',
+      'src/providers/aws/area/components/tags-field.test.tsx',
       'src/providers/aws/area/services/iam/components/role-tags.test.tsx',
       'src/providers/aws/area/services/iam/pages/create-role-page.test.tsx',
     ]) {

@@ -94,6 +94,42 @@ class FakeEngine {
   channelPath: string | undefined = undefined;
   /** The URL of every request it was sent, as sent. */
   readonly urls: string[] = [];
+  /** The keys the emulator holds for the key field (issue 679, S1): each read by `ListKeys`, `ListAliases`, `DescribeKey`. */
+  kmsKeys: KmsKey[] = [
+    { id: 'alpha', spec: 'SYMMETRIC_DEFAULT', usage: 'ENCRYPT_DECRYPT', state: 'Enabled', aliases: ['alias/alpha'] },
+    { id: 'rsa', spec: 'RSA_2048', usage: 'ENCRYPT_DECRYPT', state: 'Enabled', aliases: ['alias/rsa'] },
+    { id: 'hmac', spec: 'HMAC_256', usage: 'GENERATE_VERIFY_MAC', state: 'Enabled', aliases: [] },
+    { id: 'signing', spec: 'RSA_2048', usage: 'SIGN_VERIFY', state: 'Enabled', aliases: ['alias/signing'] },
+    { id: 'off', spec: 'SYMMETRIC_DEFAULT', usage: 'ENCRYPT_DECRYPT', state: 'Disabled', aliases: ['alias/off'] },
+  ];
+
+  /** A KMS answer, by the operation the SDK names in `X-Amz-Target`. */
+  private kms(operation: string, body: { KeyId?: string }): Response {
+    const key = this.kmsKeys.find(({ id }) => id === body.KeyId);
+    switch (operation) {
+      case 'ListKeys':
+        return Response.json({ Keys: this.kmsKeys.map(({ id }) => ({ KeyId: id, KeyArn: keyArn(id) })) });
+      case 'ListAliases':
+        return Response.json({
+          Aliases: this.kmsKeys.flatMap(({ id, aliases }) => aliases.map((AliasName) => ({ AliasName, TargetKeyId: id }))),
+        });
+      case 'DescribeKey':
+        return key === undefined
+          ? Response.json({ __type: 'NotFoundException', message: 'no such key' }, { status: 400 })
+          : Response.json({
+              KeyMetadata: {
+                KeyId: key.id,
+                Arn: keyArn(key.id),
+                KeyState: key.state,
+                KeySpec: key.spec,
+                KeyUsage: key.usage,
+                KeyManager: 'CUSTOMER',
+              },
+            });
+      default:
+        return Response.json({ __type: 'UnknownOperation', message: operation }, { status: 400 });
+    }
+  }
 
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(String(input), init);
@@ -108,6 +144,11 @@ class FakeEngine {
     }
     if (url.pathname === '/__emuforge/session') {
       return new Response(JSON.stringify({ token: 'token-1' }), { status: 200 });
+    }
+    const target = request.headers.get('x-amz-target');
+    if (target !== null) {
+      const body = JSON.parse((await request.text()) || '{}') as { KeyId?: string };
+      return this.kms(target.split('.').at(-1) ?? '', body);
     }
     const operation = operationOf(request.method, url);
     this.sent.push({ operation, url, body: await request.text() });
@@ -249,6 +290,17 @@ const SECTIONS = [
   'Advanced settings',
 ];
 const KMS_ARN = 'arn:aws:kms:us-east-1:000000000000:key/k';
+
+/** A key the fake emulator holds (issue 679, S1). */
+interface KmsKey {
+  id: string;
+  spec: string;
+  usage: string;
+  state: 'Enabled' | 'Disabled';
+  aliases: string[];
+}
+
+const keyArn = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
 
 function main(): HTMLElement {
   return screen.getByRole('main');

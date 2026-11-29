@@ -13,6 +13,7 @@ import {
   GetBucketVersioningCommand,
   GetBucketWebsiteCommand,
   GetObjectCommand,
+  GetObjectLockConfigurationCommand,
   GetObjectTaggingCommand,
   HeadObjectCommand,
   ListBucketsCommand,
@@ -164,6 +165,7 @@ export const OPERATIONS = {
   getBucketNotificationConfiguration: 'GetBucketNotificationConfiguration',
   putBucketNotificationConfiguration: 'PutBucketNotificationConfiguration',
   getBucketWebsite: 'GetBucketWebsite',
+  getObjectLockConfiguration: 'GetObjectLockConfiguration',
   listObjectsV2: 'ListObjectsV2',
   listObjectVersions: 'ListObjectVersions',
   deleteObjects: 'DeleteObjects',
@@ -264,6 +266,44 @@ export async function readBucketVersioning(
     signal,
   );
   return { status: text(output.Status) ?? 'Disabled' };
+}
+
+/** The code with which `GetObjectLockConfiguration` says a bucket has no Object Lock configuration. */
+const NO_OBJECT_LOCK_CODE = 'ObjectLockConfigurationNotFoundError';
+
+/** Whether the bucket has Object Lock: its configuration is enabled (`GetObjectLockConfiguration`, S2). */
+export async function readObjectLockEnabled(endpoint: string, bucket: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const output = await sendRequest(
+      OPERATIONS.getObjectLockConfiguration,
+      (abortSignal) =>
+        s3Client(endpoint).send(new GetObjectLockConfigurationCommand({ Bucket: bucket }), { abortSignal }),
+      signal,
+    );
+    return text(output.ObjectLockConfiguration?.ObjectLockEnabled) === 'Enabled';
+  } catch (error) {
+    if (answeredCode(error) === NO_OBJECT_LOCK_CODE) return false;
+    throw error;
+  }
+}
+
+/** What the versioning editor reads: Bucket Versioning's status, and whether the bucket has Object Lock. */
+export interface VersioningEditor {
+  status: string;
+  objectLock: boolean;
+}
+
+/** The editor's read (S2): versioning and the Object Lock configuration of one bucket; a failure of either rejects. */
+export async function readVersioningEditor(
+  endpoint: string,
+  bucket: string,
+  signal: AbortSignal,
+): Promise<VersioningEditor> {
+  const [versioning, objectLock] = await Promise.all([
+    readBucketVersioning(endpoint, bucket, signal),
+    readObjectLockEnabled(endpoint, bucket, signal),
+  ]);
+  return { status: versioning.status, objectLock };
 }
 
 /** One tag of a bucket. */
@@ -767,9 +807,13 @@ export function enableBucketVersioning(endpoint: string, bucket: string, signal:
   return putBucketVersioning(endpoint, bucket, 'Enabled', signal);
 }
 
-/** A default encryption with a KMS key (R6.4 step 3); `bucketKey` is sent only for SSE-KMS. */
+/**
+ * A default encryption with KMS (R6.4 step 3); `bucketKey` is sent only for SSE-KMS. `kmsKeyId` is left out when the
+ * form chose "Default key", so the emulator encrypts under `alias/aws/s3`.
+ */
 export type KmsEncryption =
-  { algorithm: 'aws:kms'; kmsKeyId: string; bucketKey: boolean } | { algorithm: 'aws:kms:dsse'; kmsKeyId: string };
+  | { algorithm: 'aws:kms'; kmsKeyId?: string; bucketKey: boolean }
+  | { algorithm: 'aws:kms:dsse'; kmsKeyId?: string };
 
 export async function putBucketEncryption(
   endpoint: string,
@@ -784,7 +828,7 @@ export async function putBucketEncryption(
         {
           ApplyServerSideEncryptionByDefault: {
             SSEAlgorithm: encryption.algorithm,
-            KMSMasterKeyID: encryption.kmsKeyId,
+            ...(encryption.kmsKeyId === undefined ? {} : { KMSMasterKeyID: encryption.kmsKeyId }),
           },
           ...(encryption.algorithm === 'aws:kms' ? { BucketKeyEnabled: encryption.bucketKey } : {}),
         },
