@@ -6,7 +6,7 @@ import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import TextFilter from '@cloudscape-design/components/text-filter';
+import TextFilter, { type TextFilterProps } from '@cloudscape-design/components/text-filter';
 import {
   borderRadiusControlDefaultFocusRing,
   borderRadiusItem,
@@ -31,7 +31,7 @@ import {
   spaceScaledXxxs,
   spaceStaticXxxs,
 } from '@cloudscape-design/design-tokens';
-import { useState, type CSSProperties, type MouseEvent } from 'react';
+import { useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import type { LandingAreaPage } from '../area-page';
@@ -183,6 +183,12 @@ function PartList({ parts }: { parts: readonly Part[] }) {
  */
 export function LandingPage({ page }: { page: LandingAreaPage }) {
   const [filter, setFilter] = useState('');
+  const filterRef = useRef<TextFilterProps.Ref>(null);
+  // The empty state's action unmounts with the empty state: focus goes on to the filter it cleared.
+  const handleClear = () => {
+    setFilter('');
+    filterRef.current?.focus();
+  };
   const groups = partGroups(page);
   const total = groups.reduce((sum, { parts }) => sum + parts.length, 0);
   const text = filter.trim().toLowerCase();
@@ -211,6 +217,7 @@ export function LandingPage({ page }: { page: LandingAreaPage }) {
             <SpaceBetween size="l">
               {total >= FILTER_FROM && (
                 <TextFilter
+                  ref={filterRef}
                   filteringText={filter}
                   filteringAriaLabel="Find a resource kind"
                   filteringPlaceholder="Find a resource kind"
@@ -223,7 +230,7 @@ export function LandingPage({ page }: { page: LandingAreaPage }) {
                 <Box textAlign="center" color="inherit">
                   <SpaceBetween size="xs">
                     <Box variant="p">{`No resource kind matches "${filter}".`}</Box>
-                    <Button onClick={() => setFilter('')}>Clear filter</Button>
+                    <Button onClick={handleClear}>Clear filter</Button>
                   </SpaceBetween>
                 </Box>
               ) : (

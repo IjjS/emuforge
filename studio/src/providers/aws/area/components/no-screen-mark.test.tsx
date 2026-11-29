@@ -1,6 +1,6 @@
 import SideNavigation from '@cloudscape-design/components/side-navigation';
 import { colorBackgroundLayoutPanelContent, colorTextStatusError } from '@cloudscape-design/design-tokens';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -132,6 +132,60 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     await user.hover(tags());
     expect(root).toContainElement(words());
     expect([...document.body.children]).toEqual([container]);
+  });
+
+  it('one box of words at a time: focus on one entry, the pointer on another → only the latest shown; back → that one', async () => {
+    const user = userEvent.setup();
+    render(
+      <div className={AREA_ROOT_CLASS}>
+        <SideNavigation
+          items={[
+            { type: 'link', text: 'Tags', href: '/aws/example/tags', icon: <NoScreenMark />, info: <NoScreenWords /> },
+            {
+              type: 'link',
+              text: 'Notes',
+              href: '/aws/example/notes',
+              icon: <NoScreenMark />,
+              info: <NoScreenWords />,
+            },
+          ]}
+        />
+      </div>,
+    );
+    const wordsOf = (name: string) =>
+      within(screen.getByRole('link', { name }).closest('li') as HTMLElement).getByText('No screen yet', {
+        ignore: false,
+      });
+    const shownCount = () => screen.getAllByText('No screen yet').filter((element) => !element.hidden).length;
+    act(() => {
+      screen.getByRole('link', { name: 'Tags' }).focus();
+    });
+    expect(wordsOf('Tags')).toBeVisible();
+    await user.hover(screen.getByRole('link', { name: 'Notes' }));
+    expect(wordsOf('Notes')).toBeVisible();
+    expect(wordsOf('Tags')).not.toBeVisible();
+    expect(shownCount()).toBe(1);
+    await user.hover(screen.getByRole('link', { name: 'Tags' }));
+    expect(wordsOf('Tags')).toBeVisible();
+    expect(wordsOf('Notes')).not.toBeVisible();
+    expect(shownCount()).toBe(1);
+    expect(screen.getByRole('link', { name: 'Tags' })).toHaveFocus();
+  });
+
+  it("the shown words: on the entry's own row, at its inline end, never below it over the next entry; still hoverable", () => {
+    const css = readFileSync(path.join(import.meta.dirname, 'no-screen-mark.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const rule = /\.aws-area-no-screen-mark \.aws-area-no-screen-mark-words\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/inset-block-start:\s*50%;/);
+    expect(rule).toMatch(/inset-inline-end:\s*0;/);
+    expect(rule).toMatch(/transform:\s*translateY\(-50%\);/);
+    expect(css).not.toMatch(/100%/);
+    expect(css).not.toMatch(/pointer-events/);
+    // The landing page places the words as the side navigation does: no rule of its own moves them.
+    const landing = readFileSync(path.join(import.meta.dirname, '../styles/landing-page.css'), 'utf8');
+    expect(landing).not.toMatch(/aws-area-no-screen-mark/);
   });
 
   it("the mark's colour token, against the side navigation's background in the same mode: at least 3:1 in light and in dark", () => {

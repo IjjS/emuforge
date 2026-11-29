@@ -59,28 +59,34 @@ const WORDS_STYLE = {
 function watchEntry(item: HTMLElement, anchor: HTMLAnchorElement, onChange: (change: Partial<Shown>) => void) {
   const controller = new AbortController();
   const { signal } = controller;
-  item.addEventListener('mouseenter', () => onChange({ pointer: true }), { signal });
+  item.addEventListener('mouseenter', () => onChange({ pointer: true, superseded: false }), { signal });
   item.addEventListener('mouseleave', () => onChange({ pointer: false, dismissed: false }), { signal });
-  anchor.addEventListener('focus', () => onChange({ focus: true }), { signal });
+  anchor.addEventListener('focus', () => onChange({ focus: true, superseded: false }), { signal });
   anchor.addEventListener('blur', () => onChange({ focus: false, dismissed: false }), { signal });
   return () => controller.abort();
 }
 
+/** Sent on `window` when an entry's words are shown, with their id: every other entry's words hide. */
+const WORDS_SHOWN_EVENT = 'aws-area-no-screen-words-shown';
+
 interface Shown {
   pointer: boolean;
   focus: boolean;
+  /** Hidden by Esc, until the pointer leaves the entry or the link loses focus. */
   dismissed: boolean;
+  /** Hidden because another entry's words were shown after these, until the entry is entered or focused again. */
+  superseded: boolean;
 }
 
 /**
  * The words "No screen yet" of an entry without a screen, in the link's `info` slot (issue 699, R5.4, R5.5): the
  * link's accessible description at every moment, set on the link as the status was (`SideNavigation` has no
- * link-level ARIA prop); shown while the pointer is over the entry or the words, or the link has focus; hidden at rest
- * and by Esc while shown. They are drawn inside the entry, so they stay inside the area.
+ * link-level ARIA prop); shown while the pointer is over the entry or the words, or the link has focus; hidden at rest,
+ * by Esc while shown, and when another entry's words are shown. They are drawn inside the entry, so they stay inside the area.
  */
 export function NoScreenWords() {
   const id = useId();
-  const [shown, setShown] = useState<Shown>({ pointer: false, focus: false, dismissed: false });
+  const [shown, setShown] = useState<Shown>({ pointer: false, focus: false, dismissed: false, superseded: false });
   const change = useCallback((next: Partial<Shown>) => {
     setShown((current) => ({ ...current, ...next }));
   }, []);
@@ -102,7 +108,20 @@ export function NoScreenWords() {
     [id, change],
   );
 
-  const visible = (shown.pointer || shown.focus) && !shown.dismissed;
+  const visible = (shown.pointer || shown.focus) && !shown.dismissed && !shown.superseded;
+
+  // One box of words at a time (focus on one entry, the pointer on another): the one shown last hides the others.
+  useEffect(() => {
+    const handleShown = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== id) change({ superseded: true });
+    };
+    window.addEventListener(WORDS_SHOWN_EVENT, handleShown);
+    return () => window.removeEventListener(WORDS_SHOWN_EVENT, handleShown);
+  }, [id, change]);
+  useEffect(() => {
+    if (visible) window.dispatchEvent(new CustomEvent(WORDS_SHOWN_EVENT, { detail: id }));
+  }, [visible, id]);
+
   useEffect(() => {
     if (!visible) return;
     const handleKeyDown = (event: KeyboardEvent) => {

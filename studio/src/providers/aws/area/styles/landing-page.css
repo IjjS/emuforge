@@ -52,17 +52,6 @@
   max-inline-size: 100%;
 }
 
-/* The words of a part without a screen hang from the part's own item, below it and from its start, so they stay
-   inside the page at either edge. */
-.aws-area-landing .aws-area-landing-part .aws-area-no-screen-mark {
-  position: static;
-}
-
-.aws-area-landing .aws-area-landing-part .aws-area-no-screen-mark-words {
-  inset-inline-start: 0;
-  inset-inline-end: auto;
-}
-
 .aws-area-landing .aws-area-landing-part-link {
   display: flex;
   flex: 1;

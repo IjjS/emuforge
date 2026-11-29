@@ -1,17 +1,20 @@
-/* The words of an entry without a screen (issue 699, R5.4): a small label just below the entry's info slot, over the
-   entries after it and touching the entry, so the pointer reaches it without leaving the entry; shown while the
-   pointer is over the entry or the words, or the link has focus. Every rule starts at the mark's own element, which the area puts in `SideNavigation`'s `info` slot; none reaches the navigation's
-   markup around it. Every colour, space, font and radius is a custom property the element sets from Cloudscape's
-   design tokens (`no-screen-mark.tsx`). */
+/* The words of an entry without a screen (issue 699, R5.4): a small label on the entry's own row, at its inline end
+   beside the label, so they never cover another entry; the pointer reaches them without leaving the entry. Shown while
+   the pointer is over the entry or the words, or the link has focus. Every rule starts at the mark's own element,
+   which the area puts after the entry's link (`SideNavigation`'s `info` slot, or the landing page's part); none
+   reaches the markup around it. Every colour, space, font and radius is a custom property the element sets from
+   Cloudscape's design tokens (`no-screen-mark.tsx`). */
 .aws-area-no-screen-mark {
   position: relative;
   display: inline-block;
+  vertical-align: middle;
 }
 
 .aws-area-no-screen-mark .aws-area-no-screen-mark-words {
   position: absolute;
-  inset-block-start: 100%;
+  inset-block-start: 50%;
   inset-inline-end: 0;
+  transform: translateY(-50%);
   z-index: 1;
   padding-block: var(--aws-area-no-screen-mark-padding-block);
   padding-inline: var(--aws-area-no-screen-mark-padding-inline);

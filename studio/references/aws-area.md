@@ -105,9 +105,9 @@ On every screen and area page of the service, the side navigation carries a link
 a screen carries the mark (`components/no-screen-mark.tsx`, issue 699): Cloudscape's "not started" status icon in
 the status-error red, in the link's `icon` slot, so `SideNavigation` draws it at the far left, before the name. The
 words "No screen yet" are the link's accessible description at every moment (set on the link from the `info` slot,
-since `SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown,
-inside the entry and so inside the area, while the pointer is over the entry or the words or the link has focus, and
-Esc hides them. No entry shows the words beside its name at rest. An entry with a screen carries no mark. The mark's
+since `SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown on
+the entry's own row, at its inline end beside the name, so they never cover another entry, while the pointer is over
+the entry or the words or the link has focus; Esc hides them, and only one entry's words are shown at a time. No entry shows the words beside its name at rest. An entry with a screen carries no mark. The mark's
 red is the lightest status-error token that keeps 3:1 against the navigation's background in both modes, and a unit
 test holds the ratio. Show each sub-service's link alongside its kinds in
 its group. Group headings are controls or text. Mark at most one link current, including the header. A screen
