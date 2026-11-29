@@ -103,6 +103,17 @@ describe("a machine's executions", () => {
     expect(calls()[0]?.slice(0, 4)).toEqual([ENGINE, MACHINE, undefined, undefined]);
   });
 
+  it('keeps a status and a time from breaking inside a word: a minimum width on every column', async () => {
+    vi.mocked(listExecutions).mockResolvedValue({ items: ROWS });
+    renderTable();
+    await screen.findByRole('link', { name: 'ok' });
+    const headers = table().findColumnHeaders();
+    expect(headers).toHaveLength(4);
+    for (const header of headers) {
+      expect(Number.parseFloat(header.getElement().style.minWidth)).toBeGreaterThan(0);
+    }
+  });
+
   it('shows "Loading executions" while read, "No executions" for none', async () => {
     let answer: (page: { items: ExecutionRow[] }) => void = () => undefined;
     vi.mocked(listExecutions).mockReturnValueOnce(
