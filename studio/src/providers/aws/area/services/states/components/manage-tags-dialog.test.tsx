@@ -9,6 +9,11 @@ import { AreaRootContext } from '../../../area-root';
 import { saveMachineTags, type TagWriteOperation } from '../machine-api';
 import { ManageTagsDialog } from './manage-tags-dialog';
 
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error('Expected an element');
+  return value;
+}
+
 vi.mock('../machine-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../machine-api')>();
   return { ...real, saveMachineTags: vi.fn() };
@@ -66,7 +71,7 @@ async function renderDialog(initialTags: Record<string, string>) {
       </QueryClientProvider>
     </Root>,
   );
-  await waitFor(() => modal().findContent().findAttributeEditor()!.getElement());
+  await waitFor(() => must(modal().findContent().findAttributeEditor()).getElement());
   return { saved };
 }
 
@@ -81,9 +86,11 @@ function editor() {
   return found;
 }
 const input = (row: number, column: number) =>
-  editor().findRow(row)!.findField(column)!.findControl()!.findInput()!.findNativeInput().getElement();
-const saveButton = () => modal().findFooter()!.findAllButtons()[1]!.getElement();
-const cancelButton = () => modal().findFooter()!.findAllButtons()[0]!.getElement();
+  must(must(must(must(editor().findRow(row)).findField(column)).findControl()).findInput())
+    .findNativeInput()
+    .getElement();
+const saveButton = () => must(must(modal().findFooter()).findAllButtons()[1]).getElement();
+const cancelButton = () => must(must(modal().findFooter()).findAllButtons()[0]).getElement();
 const contentText = () => modal().findContent().getElement().textContent ?? '';
 function typeInto(row: number, column: number, value: string) {
   fireEvent.change(input(row, column), { target: { value } });
@@ -148,7 +155,7 @@ describe('Manage tags', () => {
   it('saves a key removed, one changed and one added: the removed key to untag, the others to tag', async () => {
     vi.mocked(saveMachineTags).mockResolvedValue(undefined);
     const { saved } = await renderDialog({ a: '1', b: '2' });
-    editor().findRow(1)!.findRemoveButton()!.click();
+    must(must(editor().findRow(1)).findRemoveButton()).click();
     typeInto(1, 2, '3');
     editor().findAddButton().click();
     typeInto(2, 1, 'c');
@@ -173,32 +180,32 @@ describe('Manage tags', () => {
     expect(saved).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['UntagResource', { remove: true }],
-    ['TagResource', { remove: false }],
-  ] as const)('refused by %s: stays open with the operation and the reason, what was entered kept', async (operation) => {
-    const failure: RequestFailure = { kind: 'other', operation, code: 'ResourceNotFound', message: 'Gone away' };
-    vi.mocked(saveMachineTags).mockRejectedValue(new RequestError(failure));
-    const { saved } = await renderDialog({ a: '1' });
-    if (operation === 'UntagResource') editor().findRow(1)!.findRemoveButton()!.click();
-    else typeInto(1, 2, 'changed');
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(contentText()).toContain(`${operation} failed`);
-    });
-    expect(contentText()).toContain('ResourceNotFound');
-    expect(contentText()).toContain('Gone away');
-    expect(saved).not.toHaveBeenCalled();
-    if (operation === 'TagResource') expect(input(1, 2)).toHaveValue('changed');
-    else expect(editor().findRows()).toHaveLength(0);
-  });
+  it.each(['UntagResource', 'TagResource'] as const)(
+    'refused by %s: stays open with the operation and the reason, what was entered kept',
+    async (operation) => {
+      const failure: RequestFailure = { kind: 'other', operation, code: 'ResourceNotFound', message: 'Gone away' };
+      vi.mocked(saveMachineTags).mockRejectedValue(new RequestError(failure));
+      const { saved } = await renderDialog({ a: '1' });
+      if (operation === 'UntagResource') must(must(editor().findRow(1)).findRemoveButton()).click();
+      else typeInto(1, 2, 'changed');
+      fireEvent.click(saveButton());
+      await waitFor(() => {
+        expect(contentText()).toContain(`${operation} failed`);
+      });
+      expect(contentText()).toContain('ResourceNotFound');
+      expect(contentText()).toContain('Gone away');
+      expect(saved).not.toHaveBeenCalled();
+      if (operation === 'TagResource') expect(input(1, 2)).toHaveValue('changed');
+      else expect(editor().findRows()).toHaveLength(0);
+    },
+  );
 
   it('a TagResource refusal after the untag says the removed tags were saved', async () => {
     vi.mocked(saveMachineTags).mockRejectedValue(
       new RequestError({ kind: 'other', operation: 'TagResource', code: 'Boom', message: 'No' }),
     );
     await renderDialog({ a: '1', b: '2' });
-    editor().findRow(1)!.findRemoveButton()!.click();
+    must(must(editor().findRow(1)).findRemoveButton()).click();
     typeInto(1, 2, '3');
     fireEvent.click(saveButton());
     await waitFor(() => {
@@ -211,7 +218,7 @@ describe('Manage tags', () => {
     async (operation) => {
       vi.mocked(saveMachineTags).mockRejectedValue(new RequestError({ kind: 'not-implemented', operation }));
       const { saved } = await renderDialog({ a: '1' });
-      if (operation === 'UntagResource') editor().findRow(1)!.findRemoveButton()!.click();
+      if (operation === 'UntagResource') must(must(editor().findRow(1)).findRemoveButton()).click();
       else typeInto(1, 2, 'changed');
       fireEvent.click(saveButton());
       await waitFor(() => {

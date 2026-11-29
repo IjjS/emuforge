@@ -12,6 +12,11 @@ import { creationDateText } from '../../../components/format-date';
 import { listExecutions, type ExecutionRow } from '../machine-api';
 import { ExecutionsTable, type ExecutionsTableRef } from './executions-table';
 
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error('Expected an element');
+  return value;
+}
+
 vi.mock('../machine-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../machine-api')>();
   return { ...real, listExecutions: vi.fn() };
@@ -139,7 +144,7 @@ describe("a machine's executions", () => {
     ]);
     select().selectOptionByValue('all');
     // On the second page, a status starts again at the first.
-    fireEvent.click(table().findPagination()!.findNextPageButton().getElement());
+    fireEvent.click(must(table().findPagination()).findNextPageButton().getElement());
     await waitFor(() => {
       expect(calls()).toHaveLength(2);
     });
@@ -165,7 +170,7 @@ describe("a machine's executions", () => {
     vi.mocked(listExecutions).mockResolvedValue({ items: [{ arn: RUN, name: 'run' }] });
     const ref = renderTable();
     await screen.findByRole('link', { name: 'ok' });
-    fireEvent.click(table().findPagination()!.findNextPageButton().getElement());
+    fireEvent.click(must(table().findPagination()).findNextPageButton().getElement());
     await screen.findByRole('link', { name: 'run' });
     expect(calls()[1]?.[3]).toBe('page-2');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh executions' }));
@@ -221,17 +226,20 @@ describe("a machine's executions", () => {
     },
   ];
 
-  it.each(READ_CASES)('a read that $name shows its state, and "Retry" reads again', async ({ connection, failure, shown }) => {
-    vi.mocked(listExecutions).mockRejectedValueOnce(new RequestError(failure)).mockResolvedValue({ items: ROWS });
-    renderTable(connection);
-    await waitFor(() => {
-      expect(emptyText()).toContain(shown[0]);
-    });
-    for (const text of shown) expect(emptyText()).toContain(text);
-    if (connection !== NOT_STARTED) expect(emptyText()).not.toContain('Not started');
-    if (connection !== NOT_ANSWERING) expect(emptyText()).not.toContain('Not answering at');
-    fireEvent.click(within(table().findEmptySlot()!.getElement()).getByRole('button', { name: 'Retry' }));
-    await screen.findByRole('link', { name: 'ok' });
-    expect(calls()).toHaveLength(2);
-  });
+  it.each(READ_CASES)(
+    'a read that $name shows its state, and "Retry" reads again',
+    async ({ connection, failure, shown }) => {
+      vi.mocked(listExecutions).mockRejectedValueOnce(new RequestError(failure)).mockResolvedValue({ items: ROWS });
+      renderTable(connection);
+      await waitFor(() => {
+        expect(emptyText()).toContain(shown[0]);
+      });
+      for (const text of shown) expect(emptyText()).toContain(text);
+      if (connection !== NOT_STARTED) expect(emptyText()).not.toContain('Not started');
+      if (connection !== NOT_ANSWERING) expect(emptyText()).not.toContain('Not answering at');
+      fireEvent.click(within(must(table().findEmptySlot()).getElement()).getByRole('button', { name: 'Retry' }));
+      await screen.findByRole('link', { name: 'ok' });
+      expect(calls()).toHaveLength(2);
+    },
+  );
 });

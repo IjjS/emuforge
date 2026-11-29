@@ -31,7 +31,10 @@ function details(machine: StateMachine): Map<string, string> {
   return new Map(
     pairs
       .findItems()
-      .map((item) => [item.findLabel()?.getElement().textContent ?? '', item.findValue()?.getElement().textContent ?? '']),
+      .map((item) => [
+        item.findLabel()?.getElement().textContent ?? '',
+        item.findValue()?.getElement().textContent ?? '',
+      ]),
   );
 }
 

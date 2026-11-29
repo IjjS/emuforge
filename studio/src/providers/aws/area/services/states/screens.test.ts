@@ -10,7 +10,7 @@ function screenAt(path: string) {
 }
 
 describe("Step Functions' screens", () => {
-  it('register S1 at the service route and at its own path, and S3 at a machine\'s address', () => {
+  it("register S1 at the service route and at its own path, and S3 at a machine's address", () => {
     expect(SCREENS.map((screen) => screen.paths)).toEqual([
       ['/aws/states', '/aws/states/state-machines'],
       ['/aws/states/state-machines/machine/{arn}'],
