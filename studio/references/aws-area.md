@@ -148,8 +148,10 @@ introduction keeps every page it has, its route included.
   entry current; the first group is open.
 - Under the `h1`: the introduction, then "Resource kinds" with every entry as a link to its path, by group in a
   service of several groups (a sub-service's own entry with its group's kinds), in the navigation's order (those
-  with a screen first, as written, then the others by label). A part without a screen carries the mark and is
-  described by "No screen yet". Choosing a part is a route change. The heading's description counts the resource
+  with a screen first, as written, then the others by label). In each group the parts with a screen are a grid of
+  cards; those without follow as a compact run of small links, so the usable parts stand out and the rest take a
+  line for several. A part without a screen carries the mark and is described by "No screen yet", the words shown
+  on hover and focus as in the side navigation (`NoScreenWords`). Choosing a part is a route change. The heading's description counts the resource
   kinds with a screen ("{n} of {m} resource kinds have a screen.", a sub-service's own entry not counted); from 12
   parts a filter "Find a resource kind" narrows them, announcing "{n} matches", with "No resource kind matches
   "{text}"." and "Clear filter" when none does. No other text is on the page but the labels and the group names.
