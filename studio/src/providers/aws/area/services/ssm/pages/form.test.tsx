@@ -1084,6 +1084,55 @@ describe('Parameter Store forms', () => {
       expect(sent()).toMatchObject({ Description: '' });
     });
 
+    it('P2 shows the present value of a String parameter beside Name, Type and Data type', async () => {
+      reportedAs(STANDARD);
+      await openEdit();
+      await waitFor(() => expect(detailValue('Present value')).toHaveTextContent(PRESENT_VALUE));
+      expect(detailValue('Type')).toHaveTextContent('String');
+      expect(getParameter).toHaveBeenCalledExactlyOnceWith({ Name: NAME, WithDecryption: true });
+      expect(field('New value')).toHaveValue('');
+    });
+
+    it('P2 shows the present value of a StringList parameter', async () => {
+      reportedAs({ ...STANDARD, Type: 'StringList' });
+      await openEdit();
+      await waitFor(() => expect(detailValue('Present value')).toHaveTextContent(PRESENT_VALUE));
+    });
+
+    it('P2 says when the present value cannot be read', async () => {
+      reportedAs(STANDARD);
+      getParameter.mockImplementation(() => answer({ __type: 'NotImplemented' }, 501));
+      await openEdit();
+      await waitFor(() =>
+        expect(detailValue('Present value')).toHaveTextContent('Not implemented by the emulator: GetParameter'),
+      );
+    });
+
+    it("P2 shows a SecureString's value nowhere in the page and reads none on opening", async () => {
+      await openEdit();
+      await waitFor(() => expect(shown('KMS key')).toHaveTextContent('alias/app-key'));
+      expect(detailValue('Present value')).toBeUndefined();
+      expect(getParameter).not.toHaveBeenCalled();
+      expect(document.body).not.toHaveTextContent(PRESENT_VALUE);
+    });
+
+    it('P2 keeps Save changes unavailable until something is changed', async () => {
+      await openEdit();
+      expect(save()).toBeDisabled();
+      change('Description', 'Another description');
+      expect(save()).toBeEnabled();
+      change('Description', PARAMETER.Description);
+      expect(save()).toBeDisabled();
+      change('New value', 'typed');
+      expect(save()).toBeEnabled();
+      change('New value', '');
+      await choose('KMS key', keyArn(OTHER_KEY.id));
+      expect(save()).toBeEnabled();
+      await choose('KMS key', keyArn(APP_KEY.id));
+      expect(save()).toBeDisabled();
+      expect(putParameter).not.toHaveBeenCalled();
+    });
+
     it('P2 sends the present value read at the save when "New value" is left empty', async () => {
       await openEdit();
       change('Description', 'Another description');
