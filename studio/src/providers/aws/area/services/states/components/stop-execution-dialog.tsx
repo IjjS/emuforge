@@ -62,7 +62,9 @@ export function StopExecutionDialog({
 
   const errorText = tooLong(error, ERROR_LIMIT);
   const causeText = tooLong(cause, CAUSE_LIMIT);
-  const shown: RequestFailure | undefined = unavailable
+  // A 501 on this opening disables "Stop" at once, as one on an earlier opening does (`unavailable`).
+  const down = unavailable || failure?.kind === 'not-implemented';
+  const shown: RequestFailure | undefined = down
     ? { kind: 'not-implemented', operation: EXECUTION_OPERATIONS.stopExecution }
     : failure;
   const item = shown === undefined ? undefined : actionFailureItem(shown, EXECUTION_OPERATIONS.stopExecution, endpoint);
@@ -70,13 +72,13 @@ export function StopExecutionDialog({
   const namesNoOperation = shown?.kind === 'emulator-did-not-answer' || shown?.kind === 'engine-did-not-answer';
 
   async function handleStop() {
-    if (busy.current || unavailable || errorText !== undefined || causeText !== undefined) return;
+    if (busy.current || down || errorText !== undefined || causeText !== undefined) return;
     const signal = pageSignal();
     busy.current = true;
     setPending(true);
     setFailure(undefined);
     try {
-      await stop(arn, { error, cause }, signal);
+      await stop(arn, { ...(error === '' ? {} : { error }), ...(cause === '' ? {} : { cause }) }, signal);
     } catch (reason) {
       if (signal.aborted) return;
       const refusal = failureOf(reason, EXECUTION_OPERATIONS.stopExecution);
@@ -109,7 +111,7 @@ export function StopExecutionDialog({
             <Button variant="link" disabled={pending} onClick={handleDismiss}>
               Cancel
             </Button>
-            <Button variant="primary" loading={pending} disabled={unavailable} onClick={() => void handleStop()}>
+            <Button variant="primary" loading={pending} disabled={down} onClick={() => void handleStop()}>
               Stop
             </Button>
           </SpaceBetween>

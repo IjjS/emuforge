@@ -13,6 +13,7 @@ import {
   encryptionTypeWord,
   executionHref,
   executionName,
+  executionPageTitle,
   executionStatusWord,
   loggingLevelWord,
   machineHref,
@@ -99,6 +100,11 @@ describe('names read off the ARNs', () => {
   it('a text that is no execution ARN gives no name', () => {
     expect(executionName('run-1')).toBeUndefined();
     expect(executionName(machineArn('orders'))).toBeUndefined();
+  });
+
+  it("S6's title is the execution's name, or the address's text when it is no execution ARN", () => {
+    expect(executionPageTitle(executionArn('orders', 'run-1'))).toBe('run-1');
+    expect(executionPageTitle('not-an-arn')).toBe('not-an-arn');
   });
 });
 
