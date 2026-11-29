@@ -10,10 +10,11 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
 import { SECRET_CREATE_PATH, SECRETS_PATH, secretPath } from '../paths';
 import { useSecretDetail, useSecretListing } from '../queries';
+import { answerChoice, choose, heldChoices, keyArn, type Held } from '../engine-fakes.test';
 
 const NAME = 'dev/key';
 const STRING_VALUE = '  synthetic value\nwith whitespace  ';
-const NEW_KEY = 'arn:aws:kms:us-east-1:000000000000:key/replacement';
+const NEW_KEY = keyArn('beta');
 const REFUSED = 'Local policy refused this operation.';
 const STORED = `Secret ${NAME} was stored.`;
 const PAGE = createWrapper(document.body);
@@ -49,7 +50,11 @@ function ReadObservers({ connection }: { connection: AreaConnection }) {
   );
 }
 
-function openCreate({ handler, observe = false }: { handler?: Handler; observe?: boolean } = {}) {
+function openCreate({
+  handler,
+  observe = false,
+  adjust = () => undefined,
+}: { handler?: Handler; observe?: boolean; adjust?: (held: Held) => void } = {}) {
   const connection: AreaConnection = {
     engineOrigin: `http://127.0.0.1:${String(nextPort++)}`,
     result: {
@@ -59,11 +64,18 @@ function openCreate({ handler, observe = false }: { handler?: Handler; observe?:
     },
   };
   const calls = vi.fn<(operation: string, body: unknown) => void>();
+  const held = heldChoices();
+  adjust(held);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
     const reply = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/x-amz-json-1.1' } });
     if (new URL(request.url).pathname === '/__emuforge/session') return reply({ token: 'test-session' });
+    const choice = await answerChoice(held, request);
+    if (choice !== undefined) {
+      calls(choice.operation, {});
+      return choice.response;
+    }
     const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
     calls(operation, await request.json());
     const answer = await handler?.(operation);
@@ -98,6 +110,7 @@ function openCreate({ handler, observe = false }: { handler?: Handler; observe?:
   );
   return {
     calls,
+    held,
     count: (operation: string) => calls.mock.calls.filter(([name]) => name === operation).length,
     router,
   };
@@ -115,6 +128,12 @@ function input(label: string) {
     found.findControl()?.findInput()?.findNativeInput() ?? found.findControl()?.findTextarea()?.findNativeTextarea();
   if (!control) throw new Error(`Missing input for ${label}`);
   return control.getElement();
+}
+
+function select(label: string) {
+  const found = field(label).findControl()?.findSelect();
+  if (!found) throw new Error(`Missing choice ${label}`);
+  return found;
 }
 
 function enter(label: string, value: string) {
@@ -233,12 +252,12 @@ describe('Store a secret', () => {
     const { calls, count } = openCreate();
     fill();
     enter('Description', 'Development credentials');
-    enter('KMS key ARN', NEW_KEY);
+    await choose(select('KMS key'), NEW_KEY);
     const tagEditor = PAGE.findAttributeEditor();
     if (!tagEditor) throw new Error('Missing tags editor');
     fireEvent.click(tagEditor.findAddButton().getElement());
     enter('Key', 'project');
-    enter('Value', 'local');
+    enter('Value - optional', 'local');
     await click('Store a secret');
     await waitFor(() =>
       expect(calls).toHaveBeenCalledWith('CreateSecret', {
@@ -252,6 +271,102 @@ describe('Store a secret', () => {
     );
     expect(count('CreateSecret')).toBe(1);
     await waitFor(() => expect(successFlash()).toBeVisible());
+  });
+
+  it('offers "Default key" first with its sentence and only enabled symmetric keys', async () => {
+    openCreate();
+    const keyField = field('KMS key');
+    expect(keyField.findDescription()?.getElement()).toHaveTextContent(
+      'Only enabled symmetric keys can encrypt a secret in the emulator.',
+    );
+    const keySelect = select('KMS key');
+    keySelect.openDropdown();
+    await waitFor(() => expect(keySelect.findDropdown().findOptionByValue(keyArn('alpha'))).not.toBeNull());
+    const dropdown = keySelect.findDropdown();
+    expect(dropdown.findOptions().map((option) => option.getElement().getAttribute('data-value'))).toEqual([
+      '',
+      keyArn('alpha'),
+      keyArn('beta'),
+    ]);
+    expect(dropdown.findOptionByValue('')?.findDescription()?.getElement()).toHaveTextContent(
+      'No key is sent. The secret reports no key.',
+    );
+    expect(dropdown.findOptionByValue(keyArn('alpha'))?.findLabel()?.getElement()).toHaveTextContent('alias/alpha');
+  });
+
+  it('stores with "Default key" without KmsKeyId', async () => {
+    const { calls, count } = openCreate();
+    fill();
+    await click('Store a secret');
+    await waitFor(() => expect(count('CreateSecret')).toBe(1));
+    expect(calls.mock.calls.find(([operation]) => operation === 'CreateSecret')?.[1]).not.toHaveProperty('KmsKeyId');
+  });
+
+  it('stores with a chosen key by its ARN', async () => {
+    const { calls } = openCreate();
+    fill();
+    await choose(select('KMS key'), keyArn('alpha'));
+    await click('Store a secret');
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith('CreateSecret', expect.objectContaining({ KmsKeyId: keyArn('alpha') })),
+    );
+  });
+
+  it.each([
+    ['a space', 'a b'],
+    ['513 characters', 'a'.repeat(513)],
+    ['a #', 'a#b'],
+  ])('refuses a name with %s before sending anything', async (_, name) => {
+    const { count } = openCreate();
+    enter('Secret name', name);
+    enter('Secret value', STRING_VALUE);
+    await click('Store a secret');
+    await waitFor(() =>
+      expect(field('Secret name').findError()?.getElement()).toHaveTextContent(
+        '1 to 512 characters: letters, digits and /_+=.@-!',
+      ),
+    );
+    expect(count('CreateSecret')).toBe(0);
+  });
+
+  it('shows the constraint beside the name and stores a name of every allowed character', async () => {
+    const { calls } = openCreate();
+    expect(field('Secret name').findConstraint()?.getElement()).toHaveTextContent(
+      '1 to 512 characters: letters, digits and /_+=.@-!',
+    );
+    enter('Secret name', 'a/b_c+d=e.f@g-h!');
+    enter('Secret value', STRING_VALUE);
+    await click('Store a secret');
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith('CreateSecret', expect.objectContaining({ Name: 'a/b_c+d=e.f@g-h!' })),
+    );
+  });
+
+  it('refuses a tag key beginning aws: and a key used twice, sending nothing', async () => {
+    const { count } = openCreate();
+    fill();
+    const editor = PAGE.findAttributeEditor();
+    if (!editor) throw new Error('Missing tags editor');
+    fireEvent.click(editor.findAddButton().getElement());
+    fireEvent.click(editor.findAddButton().getElement());
+    fireEvent.click(editor.findAddButton().getElement());
+    const rows = editor.findRows();
+    const setKey = (row: number, value: string) => {
+      const input = rows[row]?.findField(1)?.findControl()?.findInput();
+      if (!input) throw new Error('Missing tag key');
+      fireEvent.change(input.findNativeInput().getElement(), { target: { value } });
+    };
+    setKey(0, 'aws:x');
+    setKey(1, 'a');
+    setKey(2, 'a');
+    await click('Store a secret');
+    await waitFor(() => {
+      expect(editor.findRow(1)?.findField(1)?.findError()?.getElement()).toHaveTextContent(
+        'A key cannot begin with “aws:”.',
+      );
+      expect(editor.findRow(3)?.findField(1)?.findError()?.getElement()).toHaveTextContent('This key is already used.');
+    });
+    expect(count('CreateSecret')).toBe(0);
   });
 
   it('stores the original file bytes through the binary field only', async () => {

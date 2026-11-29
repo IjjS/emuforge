@@ -407,6 +407,7 @@ function SecretDetails({ connection, name }: { connection: AreaConnection; name:
           <Replication
             action={action}
             compact={compact}
+            arn={details.ARN}
             connection={connection}
             name={name}
             replicas={details.ReplicationStatus ?? []}

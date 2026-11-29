@@ -63,13 +63,25 @@ export function validateResourcePolicy(endpoint: string, name: string, document:
 
 export const PUT_RESOURCE_POLICY = 'PutResourcePolicy';
 
-export function putResourcePolicy(endpoint: string, name: string, document: string, signal: AbortSignal) {
+/** `blockPublicPolicy` is sent only when on: the emulator then refuses a policy that lets any principal use the secret. */
+export function putResourcePolicy(
+  endpoint: string,
+  name: string,
+  document: string,
+  blockPublicPolicy: boolean,
+  signal: AbortSignal,
+) {
   return sendRequest(
     PUT_RESOURCE_POLICY,
     (abortSignal) =>
-      secretsManagerClient(endpoint).send(new PutResourcePolicyCommand({ SecretId: name, ResourcePolicy: document }), {
-        abortSignal,
-      }),
+      secretsManagerClient(endpoint).send(
+        new PutResourcePolicyCommand({
+          SecretId: name,
+          ResourcePolicy: document,
+          ...(blockPublicPolicy && { BlockPublicPolicy: true }),
+        }),
+        { abortSignal },
+      ),
     signal,
   );
 }
