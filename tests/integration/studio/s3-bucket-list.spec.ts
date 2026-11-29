@@ -21,6 +21,7 @@ import { expect, startStack, test } from './support';
 import { CacheRecord } from './support/aws-clients';
 import { connectedAt, crumbLink, crumbs, endpointPattern, expectLine } from './support/aws-area';
 import { hasFocus } from './support/focus';
+import { expectLanding, landingPart } from './support/aws-landing';
 import { ACTION, addressOf, heading, providersSection, SIDE_NAVIGATION, SIDE_NAVIGATION_ACTIVE } from './support/frame';
 import { markPage, stillSamePage } from './support/home';
 import { Lines } from './support/lines';
@@ -111,11 +112,13 @@ test.describe(() => {
     await seeded.bucket(`${p}-c`);
 
     await lines.line(
-      'With three buckets `<p>-…` made directly, one of them in `ap-northeast-2`, open `/` and choose "Amazon Simple Storage Service" → the address is `/aws/s3`, the `h1` is "Buckets", the crumbs are "EmuForge", "AWS", "S3", "Buckets", and the side navigation\'s link "General purpose buckets" is current',
+      'With three buckets `<p>-…` made directly, one of them in `ap-northeast-2`, open `/` and choose "Amazon Simple Storage Service" → the address is `/aws/s3`, the landing page; "General purpose buckets" on it → the address is `/aws/s3/buckets`, the `h1` is "Buckets", the crumbs are "EmuForge", "AWS", "S3", "Buckets", and the side navigation\'s link "General purpose buckets" is current',
       async () => {
         await page.goto('/');
         await providersSection(page).getByRole('link', { name: SERVICE_LABEL, exact: true }).click(ACTION);
-        await expect(page).toHaveURL(addressOf(S3_PATH));
+        await expectLanding(page, S3_PATH, SERVICE_LABEL);
+        await landingPart(page, BUCKETS_PATH).click(ACTION);
+        await expect(page).toHaveURL(addressOf(BUCKETS_PATH));
         await expect(heading(page, H1), `the h1 "${H1}"`).toBeVisible();
         await expect.poll(() => crumbs(page), { message: 'the crumbs' }).toEqual(CRUMBS);
         await expect

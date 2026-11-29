@@ -89,8 +89,11 @@ test('studio.apigateway-entries-lead-to-a-screen-or-no-screen-yet', async ({ ctx
   ).toEqual([]);
   expect(tree.links.length, 'a link for each of the 33 entries and for the sub-service').toBe(ENTRIES.length + 1);
   for (const entry of ENTRIES) {
-    const beside = tree.links.find((link) => link.href === entry.path)?.beside;
-    expect(beside, `beside "${entry.label}"`).toBe(entry.screen ? '' : NO_SCREEN_STATUS);
+    const link = tree.links.find((found) => found.href === entry.path);
+    expect(
+      { mark: link?.mark, description: link?.description, beside: link?.beside },
+      `the mark of "${entry.label}", what describes it and the words drawn beside it`,
+    ).toEqual({ mark: !entry.screen, description: entry.screen ? '' : NO_SCREEN_STATUS, beside: '' });
   }
   await expectOneCurrent(page, 'APIs');
 

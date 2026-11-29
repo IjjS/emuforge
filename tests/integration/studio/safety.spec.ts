@@ -30,7 +30,7 @@ test('studio.app-talks-only-to-engine-and-own-origin', async ({ ctx, page, conte
     throw new EnvError(`the emulator files under ${emulatorDir(ctx.home, stack.emulatorPort)} are incomplete`);
   const traffic = Traffic.attach(ctx, context, page, { bodies: true });
 
-  // Open `/`, wait for "Connected", choose "Refresh", open `/aws`, `/aws/s3` (until the bucket list's `h1` and the
+  // Open `/`, wait for "Connected", choose "Refresh", open `/aws`, `/aws/s3/buckets` (until the bucket list's `h1` and the
   // table's first answer) and `/does-not-exist`.
   await page.goto('/');
   await expect
@@ -44,7 +44,7 @@ test('studio.app-talks-only-to-engine-and-own-origin', async ({ ctx, page, conte
   const listed = page.waitForResponse((r) => isListBuckets(r.url(), r.request().method(), stack.engine.url), {
     timeout: 10_000,
   });
-  await page.goto('/aws/s3');
+  await page.goto('/aws/s3/buckets');
   await expect(page.getByRole('heading', { level: 1, name: 'Buckets', exact: true })).toBeVisible();
   await listed;
   await page.goto('/does-not-exist');

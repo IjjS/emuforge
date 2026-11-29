@@ -22,7 +22,7 @@ import {
 import { Lines } from './support/lines';
 
 // Issue 496 (decisions.md, Review decisions of 2026-11-19, as issue 72 had decided): the lines that opened DynamoDB's paths open the path below the example
-// service, which has no screen, since `/aws/dynamodb` and `/aws/dynamodb/tables` show DynamoDB's table list.
+// service, which has no screen, since `/aws/dynamodb` shows DynamoDB's landing page and `/aws/dynamodb/tables` its table list (issue 699).
 const SERVICE = NO_SCREEN_SERVICE.label;
 
 test('studio.service-routes-say-no-screen-yet', async ({ ctx, page }) => {

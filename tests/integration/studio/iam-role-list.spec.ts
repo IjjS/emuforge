@@ -18,6 +18,7 @@ import type { BrowserContext, CDPSession, Locator, Page } from '@playwright/test
 
 import { expect, startStack, test, type Ctx } from './support';
 import { crumbLink } from './support/aws-area';
+import { expectLanding, landingPart } from './support/aws-landing';
 import { ACTION, addressOf, expectHome, heading, providersSection } from './support/frame';
 import {
   accountTrust,
@@ -425,20 +426,20 @@ test('studio.iam-role-list-shows-what-the-emulator-holds', async ({ ctx, page, c
     },
   );
 
-  await lines.line('Open `/aws/iam` → the same screen, the address unchanged', async () => {
-    await openList(page, IAM_PATH);
-    await expect(page).toHaveURL(addressOf(IAM_PATH));
-    await applyFilter(page, p);
-    await expectThreeRows();
+  await lines.line('Open `/aws/iam` → the landing page (`h1` "AWS Identity and Access Management"), the address unchanged', async () => {
+    await page.goto(IAM_PATH);
+    await expectLanding(page, IAM_PATH, SERVICE_LABEL);
     await expect(page).toHaveURL(addressOf(IAM_PATH));
   });
 
-  await lines.line('From Home, the link "AWS Identity and Access Management" → the role list', async () => {
+  await lines.line('From Home, the link "AWS Identity and Access Management" → the landing page at `/aws/iam`; "Roles" on it → the role list at `/aws/iam/roles`', async () => {
     await page.goto('/');
     await expectHome(page);
     await providersSection(page).getByRole('link', { name: SERVICE_LABEL, exact: true }).click(ACTION);
+    await expectLanding(page, IAM_PATH, SERVICE_LABEL);
+    await landingPart(page, ROLES_PATH).click(ACTION);
     await expect(s.h1, `the role list's h1 "${H1}…"`).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`${addressOf(IAM_PATH).source.slice(0, -1)}(/roles)?$`));
+    await expect(page).toHaveURL(addressOf(ROLES_PATH));
     await applyFilter(page, p);
     await expectThreeRows();
   });

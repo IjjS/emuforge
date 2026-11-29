@@ -13,7 +13,7 @@ import {
 test("studio.ssm-parameter-save", async ({ ctx, page }) => {
   const f = await fixture(ctx, true);
   const key = await localKey(ctx, f.emulatorPort);
-  await page.goto(list + "/parameters/create");
+  await page.goto(list + "/create");
   await field(page, "Name").fill(f.name);
   const formField = ui.findFormField();
   const fields = page.locator(formField.toSelector()).and(page.locator("form").locator("*"));
@@ -88,7 +88,7 @@ test("studio.ssm-parameter-save", async ({ ctx, page }) => {
 test("studio.ssm-parameter-duplicate", async ({ ctx, page }) => {
   const f = await fixture(ctx);
   await f.seed();
-  await page.goto(list + "/parameters/create");
+  await page.goto(list + "/create");
   await field(page, "Name").fill(f.name);
   await field(page, "Value").fill("replacement");
   const rejection = page.waitForResponse(

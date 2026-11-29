@@ -75,13 +75,13 @@ const HOME: PageOf = { path: '/', h1: 'Home', firstStop: 'Refresh', home: true }
 const INDEX: PageOf = { path: '/aws', h1: AWS, firstStop: INDEX_FIRST_LINK };
 const SERVICE_PAGE: PageOf = { path: NO_SCREEN_SERVICE.path, h1: SERVICE, firstStop: GO_HOME };
 const SERVICE_BELOW: PageOf = { path: NO_SCREEN_SERVICE.below, h1: SERVICE, firstStop: GO_HOME };
-// Issue 496: `/aws/dynamodb` is DynamoDB's table list, whose `h1` is "Tables" and whose first content stop is the
-// local-emulator notice's (i) control.
-const DYNAMODB: PageOf = { path: '/aws/dynamodb', h1: 'Tables', firstStop: 'About the local emulator', counted: true };
-// Issue 69: `/aws/apigateway` is API Gateway's APIs list, whose `h1` is "APIs" and whose first content stop is the
-// local-emulator notice's (i) control, as on DynamoDB's list; the index's link to it keeps the service's name.
+// Issue 699: `/aws/dynamodb` is DynamoDB's landing page, whose `h1` is the service's label and whose first content
+// stop is its first part, "Tables": the page reads nothing and has no local-emulator notice.
+const DYNAMODB: PageOf = { path: '/aws/dynamodb', h1: 'Amazon DynamoDB', firstStop: 'Tables' };
+// Issue 699: `/aws/apigateway` is API Gateway's landing page, whose `h1` is the service's label; a landing page of
+// twelve parts or more has the filter "Find a resource kind" above its parts, the first content stop here.
 const API_GATEWAY_LINK = 'Amazon API Gateway';
-const API_GATEWAY: PageOf = { path: '/aws/apigateway', h1: 'APIs', firstStop: 'About the local emulator' };
+const API_GATEWAY: PageOf = { path: '/aws/apigateway', h1: 'Amazon API Gateway', firstStop: 'Find a resource kind' };
 const AREA_NOT_FOUND: PageOf = { path: '/aws/does-not-exist', h1: NOT_FOUND, firstStop: GO_HOME };
 const STUDIO_NOT_FOUND: PageOf = { path: '/does-not-exist', h1: NOT_FOUND, firstStop: GO_HOME };
 
@@ -382,7 +382,7 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   }
 
   await lines.line(
-    '(changed, issue 496) Fresh load of `/`, focus "Amazon DynamoDB" in Home\'s "Providers", Enter → the address is `/aws/dynamodb`, focus is on the content target named "Tables", and the next Tab, read once the emulator line shows "Connected at <endpoint>", reaches "About the local emulator" (regression)',
+    '(changed, issue 699) Fresh load of `/`, focus "Amazon DynamoDB" in Home\'s "Providers", Enter → the address is `/aws/dynamodb`, focus is on the content target named "Amazon DynamoDB", and the next Tab reaches "Tables", the landing page\'s first part (regression)',
     async () => {
       await openFresh(page, HOME);
       await follow(page, providersLink(page, 'Amazon DynamoDB'));
@@ -436,7 +436,7 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    '(changed, issue 69) Fresh load of `/aws`, focus "Amazon API Gateway" in "Services", Enter → the address is `/aws/apigateway`, focus is on the content target named "APIs", and the next Tab reaches "About the local emulator"',
+    '(changed, issue 699) Fresh load of `/aws`, focus "Amazon API Gateway" in "Services", Enter → the address is `/aws/apigateway`, focus is on the content target named "Amazon API Gateway", and the next Tab reaches "Find a resource kind", the filter above the landing page\'s parts',
     async () => {
       await openFresh(page, INDEX);
       await follow(page, servicesLink(page, API_GATEWAY_LINK));

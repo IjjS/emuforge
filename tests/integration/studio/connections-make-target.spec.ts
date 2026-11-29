@@ -6,6 +6,7 @@
 
 import { expect, OwnEmulator, startStack, test } from './support';
 import { connectedAt, expectLine, lineText } from './support/aws-area';
+import { landingPart } from './support/aws-landing';
 import {
   addTarget,
   BUCKETS_PATH,
@@ -52,9 +53,12 @@ test('studio.connections-make-target-switches-aws-screens', async ({ page, ctx }
 
   await test.step("Open the bucket list through the navigation, same document: B's buckets, never A's", async () => {
     await studioNav(page).getByRole('link', { name: 'AWS', exact: true }).click(ACTION);
-    // The area's navigation names the service; its route and /aws/s3/buckets are the same bucket list (screens.ts).
+    // The area's index names the service; its route is its landing page, whose part "General purpose buckets" opens
+    // the bucket list at /aws/s3/buckets (issue 699, rule L).
     await page.getByRole('link', { name: 'Amazon Simple Storage Service', exact: true }).first().click(ACTION);
-    await expect(page).toHaveURL(/\/aws\/s3(\/buckets)?$/, ACTION);
+    await expect(page).toHaveURL(/\/aws\/s3$/, ACTION);
+    await landingPart(page, '/aws/s3/buckets').click(ACTION);
+    await expect(page).toHaveURL(/\/aws\/s3\/buckets$/, ACTION);
     await expectLine(page, connectedAt(b.port));
     await expect.poll(async () => (await lineText(page)) ?? '', ACTION).toContain(`Target ${second}`);
     await expect.poll(() => shownBuckets(page, [onA, onB]), ACTION).toEqual([onB]);

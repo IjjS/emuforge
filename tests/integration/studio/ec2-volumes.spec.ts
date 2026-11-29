@@ -46,7 +46,7 @@ test('studio.ec2-create-and-delete-a-volume', async ({ ctx, page }) => {
   expect(zones.status).toBe(200);
   const zone = textAt(items(zones.root, 'availabilityZoneInfo')[0], 'zoneName');
   if (!zone) throw new Error('The emulator returned no zone');
-  await open(page, '/aws/ec2', 'Instances');
+  await open(page, '/aws/ec2/instances', 'Instances');
   await page.locator(ui.findSideNavigation().findLinkByHref(volumesPath).toSelector()).click(ACTION);
   const main = page.getByRole('main');
   await volumeTable(page).getByRole('link', { name: 'Create volume' }).click(ACTION);
