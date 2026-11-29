@@ -7,7 +7,7 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
@@ -38,7 +38,13 @@ import {
   ADMIN_UPDATE_USER_ATTRIBUTES,
   type User,
 } from '../user-api';
-import { enabledText, ONLY_UNCONFIRMED_REASON, statusText } from '../user-format';
+import {
+  enabledIndicatorType,
+  enabledText,
+  ONLY_UNCONFIRMED_REASON,
+  statusIndicatorType,
+  statusText,
+} from '../user-format';
 import { useUser, useUserActions } from '../user-queries';
 import { ADMIN_DELETE_USER } from '../users-api';
 
@@ -61,25 +67,6 @@ export function UserPage({ connection, params }: ScreenPageProps) {
 }
 
 type Dialog = 'password' | 'attributes' | 'delete';
-
-/** The indicator of a status: a settled one is success, one waiting for the user a warning, any other plain. */
-function statusType(status: string | undefined): StatusIndicatorProps.Type {
-  switch (status) {
-    case 'CONFIRMED':
-      return 'success';
-    case 'UNCONFIRMED':
-    case 'FORCE_CHANGE_PASSWORD':
-    case 'RESET_REQUIRED':
-      return 'warning';
-    default:
-      return 'info';
-  }
-}
-
-function enabledType(enabled: boolean | undefined): StatusIndicatorProps.Type {
-  if (enabled === undefined) return 'info';
-  return enabled ? 'success' : 'stopped';
-}
 
 function Pair({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -233,6 +220,8 @@ function UserContent({ engineOrigin, pool, username, user, refresh, refreshing }
   const feedback = refusal && actionFailureItem(refusal, refusal.operation, engineOrigin);
   const attributes = user.attributes;
   const email = attributes.find(({ name }) => name === 'email')?.value;
+  const statusKind = statusIndicatorType(user.status);
+  const enabledKind = enabledIndicatorType(user.enabled);
   const shownEmail = email === undefined || email === '' ? undefined : email;
 
   return (
@@ -307,10 +296,18 @@ function UserContent({ engineOrigin, pool, username, user, refresh, refreshing }
               <CopyValue label="Sub" kind="name" value={user.sub} none="-" />
             </Pair>
             <Pair label="Status">
-              <StatusIndicator type={statusType(user.status)}>{statusText(user.status)}</StatusIndicator>
+              {statusKind ? (
+                <StatusIndicator type={statusKind}>{statusText(user.status)}</StatusIndicator>
+              ) : (
+                <ValueText kind="fixed" value={statusText(user.status)} />
+              )}
             </Pair>
             <Pair label="Enabled">
-              <StatusIndicator type={enabledType(user.enabled)}>{enabledText(user.enabled)}</StatusIndicator>
+              {enabledKind ? (
+                <StatusIndicator type={enabledKind}>{enabledText(user.enabled)}</StatusIndicator>
+              ) : (
+                <ValueText kind="fixed" value={enabledText(user.enabled)} />
+              )}
             </Pair>
             <Pair label="Created">
               <ValueText kind="fixed" value={creationDateText(user.created)} />
@@ -395,6 +392,7 @@ function UserContent({ engineOrigin, pool, username, user, refresh, refreshing }
         <DeleteUserDialog
           endpoint={engineOrigin}
           poolId={pool.id}
+          email={shownEmail}
           username={username}
           unavailable={unavailable.has(ADMIN_DELETE_USER)}
           onUnavailable={() => markUnavailable(ADMIN_DELETE_USER)}
