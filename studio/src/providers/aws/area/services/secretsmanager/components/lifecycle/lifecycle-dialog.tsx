@@ -121,6 +121,7 @@ export function LifecycleDialog({ edit, action, connection, name, details, onClo
             ariaLabel="KMS key"
             fixed="Default key"
             fixedDescription={RESET_KEY_DESCRIPTION}
+            held={busy ? 'The key is being saved.' : undefined}
             triggerVariant={keyChoice.missing ? 'option' : undefined}
             value={keyChoice.value}
             onChange={keyChoice.choose}

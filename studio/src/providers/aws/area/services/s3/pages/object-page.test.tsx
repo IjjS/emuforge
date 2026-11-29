@@ -1394,6 +1394,25 @@ describe('changing an object from its detail', () => {
     expect(flash('success').findContent()?.getElement()).toHaveTextContent('Object properties updated.');
   });
 
+  it('holds the destination bucket choice while the copy is pending', async () => {
+    engine.buckets.push('beta');
+    const copy = delayed<undefined>();
+    engine.beforeCopy = () => copy.promise;
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog('copy');
+    changeInput(dialog, 'Destination key', DESTINATION_KEY);
+    fireEvent.click(dialogButton(dialog, 'Copy object'));
+    await waitFor(() => expect(engine.requests('PUT')).toHaveLength(1));
+    bucketChoice(dialog).openDropdown();
+    await waitFor(() => expect(dialogBody(dialog)).toHaveTextContent('The object is being copied.'));
+    await waitFor(() => expect(bucketChoice(dialog).findDropdown().findOptionByValue('beta')).not.toBeNull());
+    bucketChoice(dialog).selectOptionByValue('beta');
+    expect(bucketChoice(dialog).findTrigger().getElement()).toHaveTextContent('alpha');
+    expect(bucketChoice(dialog).findTrigger().getElement()).not.toHaveTextContent('beta');
+    await act(async () => copy.finish(undefined));
+  });
+
   it('sends only one write when Save changes is clicked repeatedly', async () => {
     const copy = delayed<undefined>();
     engine.beforeCopy = () => copy.promise;

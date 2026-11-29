@@ -1105,9 +1105,11 @@ describe('the create form, its tags (issue 679, S3)', () => {
 
   it('fifty rows → "Add tag" unavailable with the reason; the rows stay fifty', async () => {
     await open();
-    addTagRows(Array.from({ length: 49 }, () => ['', '']));
-    expect(button('Add tag')).not.toBeDisabled();
-    addTagRows([['', '']]);
+    // One lookup of the button: finding it by role on each of fifty presses is what made the case slow.
+    const add = button('Add tag');
+    for (let row = 0; row < 49; row += 1) fireEvent.click(add);
+    expect(add).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(add);
 
     expect(keys()).toHaveLength(50);
     expect(button('Add tag')).toHaveAttribute('aria-disabled', 'true');
