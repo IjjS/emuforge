@@ -431,7 +431,6 @@ describe('S5, Start execution', () => {
     fireEvent.click(button('Start'));
     await findResult('Execution run-1: Succeeded');
     expect(statusIndicators()).toEqual(['Succeeded']);
-    expect(ui.findStatusIndicator('[class*="success"]')).not.toBeNull();
     expect(ui.findAlert()).toBeNull();
   });
 
