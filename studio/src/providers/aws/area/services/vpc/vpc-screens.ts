@@ -7,7 +7,7 @@ import { VpcPage } from './pages/vpc-page';
 
 /** VPC's screens of S1 to S3, the VPCs, which `screens.ts` collects. */
 export const VPC_SCREENS: readonly ServiceScreen[] = [
-  // S1: at the service's route and at its own, neither redirecting.
+  // S1: at its own path; the service's route is the landing page's.
   {
     paths: [VPCS_PATH],
     title: VPCS_TITLE,

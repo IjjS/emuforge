@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import { creationDateText } from '../../../components/format-date';
 import AwsArea from '../../../index';
-import { PARAMETER_STORE_PATH, parameterPath } from '../paths';
+import { PARAMETERS_PATH, parameterPath } from '../paths';
 
 const NAME = '/app/database/password';
 const ARN = 'arn:aws:ssm:us-east-1:000000000000:parameter/app/database/password';
@@ -106,7 +106,7 @@ function open(waitForList?: () => Promise<unknown>, initialName = NAME) {
       <AwsArea
         connection={{ engineOrigin, result }}
         headerSelector="#top-bar"
-        routeChanges={pathname === PARAMETER_STORE_PATH ? 1 : 0}
+        routeChanges={pathname === PARAMETERS_PATH ? 1 : 0}
         onPageTitle={() => undefined}
         onContentTarget={() => undefined}
       />
@@ -120,7 +120,7 @@ function open(waitForList?: () => Promise<unknown>, initialName = NAME) {
         HydrateFallback: () => null,
         shouldRevalidate: () => true,
         loader: ({ request }) =>
-          new URL(request.url).pathname === PARAMETER_STORE_PATH && waitForList ? waitForList() : null,
+          new URL(request.url).pathname === PARAMETERS_PATH && waitForList ? waitForList() : null,
       },
     ],
     { initialEntries: [parameterPath(initialName)] },
@@ -465,7 +465,7 @@ describe('Parameter Store detail', () => {
         (_, element) => element?.tagName === 'P' && element.textContent === `Parameter ${NAME} was not found.`,
       ),
     ).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Back to Parameter Store' })).toHaveAttribute('href', PARAMETER_STORE_PATH);
+    expect(screen.getByRole('link', { name: 'Back to Parameter Store' })).toHaveAttribute('href', PARAMETERS_PATH);
 
     connect({ kind: 'engine-unreachable', checkedAt: 2, lastEmulatorPort: emulator.port });
     expectDetailReadFailure(`The EmuForge engine at ${engineOrigin} is not answering`);
@@ -505,7 +505,7 @@ describe('Parameter Store detail', () => {
         (_, element) => element?.tagName === 'P' && element.textContent === `Parameter ${NAME} was not found.`,
       ),
     ).toBeVisible();
-    expect(router.state.location.pathname).not.toBe(PARAMETER_STORE_PATH);
+    expect(router.state.location.pathname).not.toBe(PARAMETERS_PATH);
     await act(async () => finishNavigation(null));
     await waitFor(() => {
       const header = ui.findTable()?.findHeaderSlot()?.findHeader();
@@ -534,7 +534,7 @@ describe('Parameter Store detail', () => {
 
     confirm(await openDelete(), NAME);
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe(PARAMETER_STORE_PATH);
+      expect(router.state.location.pathname).toBe(PARAMETERS_PATH);
       expect(flash('success')?.findContent()?.getElement()).toHaveTextContent(`Parameter ${NAME} deleted.`);
     });
 
@@ -580,7 +580,7 @@ describe('Parameter Store detail', () => {
     await visitDetails(deletedName);
     await waitFor(() => expectResourceRows(true));
     await blockResourceReads();
-    await act(() => router.navigate(PARAMETER_STORE_PATH));
+    await act(() => router.navigate(PARAMETERS_PATH));
 
     connect({ ...connected, checkedAt: 3 });
     seedResourceReads();
@@ -589,7 +589,7 @@ describe('Parameter Store detail', () => {
       await waitFor(() => expectResourceRows(true));
     }
     await blockResourceReads();
-    await act(() => router.navigate(PARAMETER_STORE_PATH));
+    await act(() => router.navigate(PARAMETERS_PATH));
 
     const selected = [deletedName, rejected, unconfirmed];
     for (const name of selected) {
@@ -634,7 +634,7 @@ describe('Parameter Store detail', () => {
       expectBlockedResourceReads();
       expectResourceRows(true);
     }
-    await act(() => router.navigate(PARAMETER_STORE_PATH));
+    await act(() => router.navigate(PARAMETERS_PATH));
     connect({ ...otherTarget, checkedAt: 4 });
     await visitDetails(deletedName);
     expectBlockedResourceReads();
@@ -676,7 +676,7 @@ describe('Parameter Store detail', () => {
     describeParameters.mockImplementation(({ ParameterFilters }) =>
       answer({ Parameters: ParameterFilters ? [PARAMETER] : [PARAMETER, { ...PARAMETER, Name: otherName }] }),
     );
-    await act(() => router.navigate(PARAMETER_STORE_PATH));
+    await act(() => router.navigate(PARAMETERS_PATH));
     const table = await waitFor(() => {
       const list = ui.findTable();
       expect(list?.findRows()).toHaveLength(2);
@@ -759,7 +759,7 @@ describe('Parameter Store detail', () => {
     expect(deleteButton()).toBeEnabled();
     confirm(await openDelete(), NAME);
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe(PARAMETER_STORE_PATH);
+      expect(router.state.location.pathname).toBe(PARAMETERS_PATH);
       expect(flash('success')?.findContent()?.getElement()).toHaveTextContent(`Parameter ${NAME} deleted.`);
     });
     expect(deleteParameter.mock.calls).toEqual([[{ Name: NAME }]]);

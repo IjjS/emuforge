@@ -10,7 +10,7 @@ import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { creationDateText } from '../../../components/format-date';
 import AwsArea from '../../../index';
-import { PARAMETER_STORE_PATH } from '../paths';
+import { PARAMETERS_PATH } from '../paths';
 import { useParameterMetadata } from '../queries';
 
 const FIRST = '/app/database';
@@ -102,7 +102,7 @@ function open(observeMetadata = false) {
       </>
     );
   }
-  const router = createMemoryRouter([{ path: '/aws/*', Component: Frame }], { initialEntries: [PARAMETER_STORE_PATH] });
+  const router = createMemoryRouter([{ path: '/aws/*', Component: Frame }], { initialEntries: [PARAMETERS_PATH] });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <RouterProvider router={router} />
@@ -357,7 +357,7 @@ describe('Parameter Store list', () => {
 
     await act(() => router.navigate('/aws'));
     metadata = returned;
-    await act(() => router.navigate(PARAMETER_STORE_PATH));
+    await act(() => router.navigate(PARAMETERS_PATH));
     await expectMetadata(returned);
     fireEvent.click(button('Next page'));
     await row(SECOND);
@@ -564,7 +564,7 @@ describe('Parameter Store list', () => {
     await waitFor(() => expect(flash('Not implemented by the emulator')).toBeUndefined());
     expect(actions()).toHaveTextContent(message);
     await act(() => router.navigate('/aws'));
-    await act(() => router.navigate(PARAMETER_STORE_PATH));
+    await act(() => router.navigate(PARAMETERS_PATH));
     for (const name of remaining) {
       await row(name);
       select(name);

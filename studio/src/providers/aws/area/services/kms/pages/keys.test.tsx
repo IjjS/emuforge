@@ -10,7 +10,7 @@ import { FakeEngine, renderApp } from '../../../../../../test/home-test-kit';
 import { AWS_PROVIDER } from '../../../../provider';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { KEY_PAGE_SIZE } from '../api';
-import { KEYS_PATH } from '../paths';
+import { KEY_LIST_PATH } from '../paths';
 import { KeysPage } from './keys';
 
 await preloadArea(AWS_PROVIDER.loadArea);
@@ -302,7 +302,7 @@ describe('customer managed keys', () => {
       removeEventListener: () => undefined,
     }));
     send.mockRejectedValue(failure);
-    renderApp(KEYS_PATH);
+    renderApp(KEY_LIST_PATH);
 
     const frame = createWrapper(
       await screen.findByRole('group', { name: 'Local emulator, not AWS' }, { timeout: 4000 }),

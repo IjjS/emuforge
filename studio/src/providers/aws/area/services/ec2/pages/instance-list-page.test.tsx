@@ -97,7 +97,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path = '/aws/ec2') {
+function open(path = '/aws/ec2/instances') {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
@@ -239,7 +239,7 @@ describe('the instances list', () => {
         ],
       },
     });
-    const router = open('/aws/ec2');
+    const router = open('/aws/ec2/instances');
     await expectRows([
       ['web', 'i-1', 'running', 't3.micro', 'us-east-1a', '54.0.0.1', '172.31.0.5', launched],
       ['-', 'i-2', 'stopped', 't3.micro', 'us-east-1a', '-', '172.31.0.5', launched],

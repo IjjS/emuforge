@@ -12,7 +12,7 @@ const NAVIGATION: ScreenNavigation = {
 
 /** DynamoDB's screens, which the area collects (issue 386, R3.1). */
 export const SCREENS: readonly ServiceScreen[] = [
-  // S1, the table list (issue 496, tasks 1 and 5): at the service's route and at its own, neither redirecting.
+  // S1, the table list (issue 496, tasks 1 and 5): at its own path; the service's route is the landing page's.
   {
     paths: [TABLES_PATH],
     title: TABLES_TITLE,

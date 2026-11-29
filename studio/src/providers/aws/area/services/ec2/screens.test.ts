@@ -24,10 +24,10 @@ function crumbs(path: string, params: Record<string, string> = {}) {
 }
 
 describe("EC2's screens", () => {
-  it('S1 at /aws/ec2 and /aws/ec2/instances, S3 at its instance path, with titles, crumbs and "Instances" active', () => {
-    expect(screenAt('/aws/ec2')).toBe(screenAt('/aws/ec2/instances'));
-    expect(title('/aws/ec2')).toBe('Instances');
-    expect(crumbs('/aws/ec2')).toEqual([{ text: 'Instances' }]);
+  it('S1 at /aws/ec2/instances only (the route is the landing page\'s), S3 at its instance path, with titles, crumbs and "Instances" active', () => {
+    expect(SCREENS.some(({ paths }) => paths.includes('/aws/ec2'))).toBe(false);
+    expect(title('/aws/ec2/instances')).toBe('Instances');
+    expect(crumbs('/aws/ec2/instances')).toEqual([{ text: 'Instances' }]);
 
     const instance = '/aws/ec2/instances/instance/{id}';
     expect(title(instance, { id: 'i-0abc' })).toBe('i-0abc');
@@ -35,7 +35,7 @@ describe("EC2's screens", () => {
       { text: 'Instances', href: '/aws/ec2/instances' },
       { text: 'i-0abc' },
     ]);
-    for (const path of ['/aws/ec2', instance]) {
+    for (const path of ['/aws/ec2/instances', instance]) {
       expect(screenAt(path).navigation.activeHref).toBe('/aws/ec2/instances');
       expect(screenAt(path).navigation.header).toEqual({ text: 'EC2', href: '/aws/ec2' });
     }

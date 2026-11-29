@@ -266,7 +266,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path = '/aws/dynamodb') {
+function open(path = '/aws/dynamodb/tables') {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
@@ -429,7 +429,7 @@ describe('the table list, loaded', () => {
     expect(screen.getByText('These tables are in your local emulator')).toBeInTheDocument();
   });
 
-  it.each(['/aws/dynamodb', '/aws/dynamodb/tables'])(
+  it.each(['/aws/dynamodb/tables'])(
     'at %s: the list, the side navigation "DynamoDB" with "Tables" current, the crumbs',
     async (path) => {
       const { router } = await openLoaded(undefined, path);

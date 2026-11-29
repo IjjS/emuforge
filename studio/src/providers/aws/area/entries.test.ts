@@ -169,3 +169,35 @@ describe("a service's introduction (issue 699, R7)", () => {
     expect(entryFaults([{ folder: 'example', groups: entries }], [atRoute])).toEqual([]);
   });
 });
+
+describe("the real services' introductions (issue 699, R1.1)", () => {
+  const SERVICES = [
+    'apigateway',
+    'cloudformation',
+    'cloudwatch',
+    'dynamodb',
+    'ec2',
+    'ecs',
+    'events',
+    'iam',
+    'kms',
+    'lambda',
+    'logs',
+    'rds',
+    's3',
+    'secretsmanager',
+    'sns',
+    'sqs',
+    'ssm',
+    'vpc',
+  ];
+
+  it('the real folders: the area’s check of the entries names no fault, and each of the 18 gives an introduction', () => {
+    expect(entryFaults(ENTRY_FOLDERS, SCREENS)).toEqual([]);
+    for (const service of SERVICES) {
+      const folder = ENTRY_FOLDERS.find((candidate) => candidate.folder === service);
+      expect(folder?.introduction, service).toEqual(expect.any(String));
+      expect(folder?.introduction?.trim(), service).not.toBe('');
+    }
+  });
+});

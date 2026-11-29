@@ -255,8 +255,15 @@ describe('routes', () => {
     await expectNoScreenYet(label);
   });
 
+  it('opens /aws/iam as the landing page of AWS Identity and Access Management, not the role list', async () => {
+    stubRoleEngine(['abc']);
+    open('/aws/iam');
+
+    expect(inCloudscape(await heading('AWS Identity and Access Management'))).toBe(true);
+    expect(screen.queryByRole('heading', { level: 1, name: 'Roles' })).toBeNull();
+  });
+
   it.each([
-    ['/aws/iam', 'Roles'],
     ['/aws/iam/roles', 'Roles'],
     ['/aws/iam/roles/create', 'Select trusted entity'],
     ['/aws/iam/roles/details/abc', 'abc'],
@@ -326,7 +333,20 @@ describe('routes', () => {
     expect(sent).toEqual([]);
   });
 
-  it.each(['/aws/s3', '/aws/s3/buckets'])(
+  it('opens /aws/s3 as the landing page of S3: the h1 "Amazon Simple Storage Service", the address unchanged', async () => {
+    const router = createMemoryRouter(routes, { initialEntries: ['/aws/s3'] });
+    render(
+      <Providers>
+        <RouterProvider router={router} />
+      </Providers>,
+    );
+
+    expect(inCloudscape(await heading('Amazon Simple Storage Service'))).toBe(true);
+    expect(router.state.location.pathname).toBe('/aws/s3');
+    expect(screen.queryByRole('heading', { level: 1, name: 'Buckets' })).toBeNull();
+  });
+
+  it.each(['/aws/s3/buckets'])(
     'opens %s as the S3 bucket list: the h1 "Buckets", the address unchanged, the title "Buckets | EmuForge Studio"',
     async (path) => {
       const router = createMemoryRouter(routes, { initialEntries: [path] });
@@ -504,7 +524,20 @@ describe('routes', () => {
     expect(screen.queryByRole('button', { name: 'Open help panel' })).toBeNull();
   });
 
-  it.each(['/aws/lambda', '/aws/lambda/functions'])(
+  it('opens /aws/lambda as the landing page of Lambda: the h1 "AWS Lambda", the address unchanged', async () => {
+    const router = createMemoryRouter(routes, { initialEntries: ['/aws/lambda'] });
+    render(
+      <Providers>
+        <RouterProvider router={router} />
+      </Providers>,
+    );
+
+    expect(inCloudscape(await heading('AWS Lambda'))).toBe(true);
+    expect(router.state.location.pathname).toBe('/aws/lambda');
+    expect(screen.queryByRole('heading', { level: 1, name: 'Event Functions' })).toBeNull();
+  });
+
+  it.each(['/aws/lambda/functions'])(
     'opens %s as the Lambda function list: the h1 "Event Functions", the address unchanged',
     async (path) => {
       const router = createMemoryRouter(routes, { initialEntries: [path] });
@@ -620,7 +653,7 @@ describe('routes', () => {
     },
   );
 
-  it('opens /aws/s3/no-such-part, then "Go to Buckets": the address /aws/s3 and the h1 "Buckets", without a document load', async () => {
+  it('opens /aws/s3/no-such-part, then "Go to S3": the address /aws/s3 and the h1 "Amazon Simple Storage Service", without a document load', async () => {
     const router = createMemoryRouter(routes, { initialEntries: ['/aws/s3/no-such-part'] });
     render(
       <Providers>
@@ -631,12 +664,12 @@ describe('routes', () => {
 
     let followed = true;
     act(() => {
-      followed = fireEvent.click(within(main()).getByRole('link', { name: 'Go to Buckets' }));
+      followed = fireEvent.click(within(main()).getByRole('link', { name: 'Go to S3' }));
     });
 
     expect(followed).toBe(false);
     expect(router.state.location.pathname).toBe('/aws/s3');
-    expect(inCloudscape(await heading('Buckets'))).toBe(true);
+    expect(inCloudscape(await heading('Amazon Simple Storage Service'))).toBe(true);
   });
 
   it('opens /aws/kinesis: the document title "Amazon Kinesis | EmuForge Studio" and the sentence that Studio has no screen for it, as before', async () => {

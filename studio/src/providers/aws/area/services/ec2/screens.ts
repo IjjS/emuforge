@@ -14,7 +14,7 @@ import { VOLUME_SCREENS } from './volume-screens';
 
 /** S1 and S3, the instances (tasks 1, 3). */
 const INSTANCE_SCREENS: readonly ServiceScreen[] = [
-  // S1: at the service's route and at its own, neither redirecting.
+  // S1: at its own path; the service's route is the landing page's.
   {
     paths: [INSTANCES_PATH],
     title: INSTANCES_TITLE,

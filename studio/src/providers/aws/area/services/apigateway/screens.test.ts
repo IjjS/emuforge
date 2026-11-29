@@ -18,7 +18,7 @@ it('collects the service screens without custom navigation items or leadsTo path
   }
 });
 
-it.each(['/aws/apigateway/apis', '/aws/apigateway', '/aws/apigateway/rest-apis'])(
+it.each(['/aws/apigateway/apis', '/aws/apigateway/rest-apis'])(
   'opens the combined APIs list at %s with APIs current',
   (path) => {
     expect(areaPage(path)).toMatchObject({
