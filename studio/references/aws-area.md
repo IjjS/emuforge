@@ -101,21 +101,22 @@ emulator's answers and the API models, independently of the AWS console's naviga
    exports `INTRODUCTION`, the service's one sentence for its landing page (issue 699); a new service's issue writes
    it and registers its list at the list's own path only.
 
-On every screen and area page of the service, the side navigation carries a link for each entry. An entry without
-a screen carries the mark (`components/no-screen-mark.tsx`, issue 699): Cloudscape's "not started" status icon in
-the status-error red, in the link's `icon` slot, so `SideNavigation` draws it at the far left, before the name. The
-words "No screen yet" are the link's accessible description at every moment (set on the link from the `info` slot,
-since `SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown
-while the pointer is over the entry or the words or the link has focus; Esc hides them, and only one entry's words
-are shown at a time. They are drawn in the area's root, out of the rows' flow, at the entry's height where they
-cover no link's text: after the name when its row has room, else just past the row's end (the panel at 1280); below
-Cloudscape's small breakpoint, where the navigation is a drawer as wide as the window, each such row keeps that room
-at its end. Showing them moves no entry, and a press on them follows the entry's link. No entry shows the words beside
-its name at rest. An entry with a screen carries no mark. The mark's red is the lightest status-error token that keeps
-3:1 against the navigation's background in both modes, and a unit test holds the ratio. Show each sub-service's link alongside its kinds in
-its group. Group headings are controls or text. Mark at most one link current, including the header. A screen
-uses its `activeHref`, an entry page uses its path, and a generic page uses the screen above the path when
-there is one. Open the group containing the current entry.
+On every screen and area page of the service, the side navigation carries a link for each entry. An entry without a
+screen carries the mark (`components/no-screen-mark.tsx`, issue 699): Cloudscape's "not started" status icon in the
+status-error red, in the link's `icon` slot, so `SideNavigation` draws it at the far left, before the name. The words
+"No screen yet" are the link's accessible description at every moment (set on the link from the `info` slot, since
+`SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown while the
+pointer is over the entry or the words or the link has focus; Esc hides them until the pointer leaves both the entry and
+the words or the link loses focus, and only one entry's words are shown at a time. They are drawn in the area's root,
+out of the rows' flow, at the entry's height where they cover no link's text: after the name when its row has room, else
+wholly past the navigation panel's edge with a transparent bridge back to the row (at 1280); below Cloudscape's small
+breakpoint, where the navigation is a drawer as wide as the window, each such row keeps that room at its end. Showing
+them moves no entry, and a press on them follows the entry's link. No entry shows the words beside its name at rest. An
+entry with a screen carries no mark. The mark's red is the lightest status-error token that keeps 3:1 against the
+navigation's background in both modes, and a unit test holds the ratio. Show each sub-service's link alongside its kinds
+in its group. Group headings are controls or text. Mark at most one link current, including the header. A screen uses
+its `activeHref`, an entry page uses its path, and a generic page uses the screen above the path when there is one. Open
+the group containing the current entry.
 
 A registered screen takes precedence. At an exact entry path without a screen, the area's entry page calls
 nothing and shows the emulator line, with no notice, (i) control or help toggle. Its title, `h1` and final crumb

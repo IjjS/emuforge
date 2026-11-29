@@ -227,6 +227,59 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     expect(css).not.toMatch(/pointer-events/);
   });
 
+  it('Esc with the pointer on the words: hidden, and still hidden as the entry comes under the still pointer; shown again once the pointer has left both and come back', async () => {
+    const user = userEvent.setup();
+    renderNavigation();
+    const item = tags().closest('li') as HTMLElement;
+    await user.hover(tags());
+    await user.hover(words());
+    expect(words()).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(words()).not.toBeVisible();
+    // The words hide under the pointer: it leaves them for the entry, which it enters.
+    fireEvent.mouseLeave(words(), { relatedTarget: item });
+    fireEvent.mouseEnter(item, { relatedTarget: words() });
+    expect(words()).not.toBeVisible();
+    // The pointer leaves the entry for the page, then comes back.
+    fireEvent.mouseLeave(item, { relatedTarget: screen.getByRole('heading', { name: 'Elsewhere' }) });
+    expect(words()).not.toBeVisible();
+    fireEvent.mouseEnter(item);
+    expect(words()).toBeVisible();
+  });
+
+  it("no room in the row at 1280: the words wholly past the navigation panel's edge, a bridge back to the row's end", async () => {
+    const user = userEvent.setup();
+    const { container } = renderNavigation();
+    const item = tags().closest('li') as HTMLElement;
+    const nav = container.querySelector('nav') ?? item.closest('ul')?.parentElement;
+    const box = (left: number, top: number, width: number, height: number) =>
+      DOMRect.fromRect({ x: left, y: top, width, height });
+    const panel = document.createElement('nav');
+    (nav ?? item).parentElement?.insertBefore(panel, nav ?? item);
+    panel.appendChild(nav ?? item);
+    const original = Element.prototype.getBoundingClientRect;
+    const originalRange = document.createRange;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('aws-area-no-screen-mark-words')) return box(0, 0, 97, 20);
+      if (this === item || this === tags()) return box(0, 40, 248, 24);
+      if (this.tagName === 'NAV' && this.contains(item)) return box(0, 0, 281, 800);
+      return original.call(this);
+    });
+    vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const range = originalRange.call(document);
+      range.getBoundingClientRect = () => box(16, 42, 200, 20);
+      return range;
+    });
+    await user.hover(tags());
+    const shown = words();
+    expect(parseFloat(shown.style.left)).toBe(281);
+    expect(shown.style.getPropertyValue('--aws-area-no-screen-mark-bridge')).toBe('37px');
+    const css = readFileSync(path.join(import.meta.dirname, 'no-screen-mark.css'), 'utf8');
+    expect(css).toMatch(
+      /\.aws-area-no-screen-mark-words::before\s*\{[^}]*inline-size:\s*var\(--aws-area-no-screen-mark-bridge/,
+    );
+  });
+
   it("a press on the shown words: follows the entry's link", async () => {
     const user = userEvent.setup();
     renderNavigation();
