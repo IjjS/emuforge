@@ -40,10 +40,16 @@ it.each([
   'x'.repeat(128),
 ])('passes the name %j, which is kept as typed', (name) => expect(poolNameError(name)).toBeUndefined());
 
-it.each(['', 'x'.repeat(129), 'a/b', 'a:b', 'a#b', 'rocket 🚀', 'tab\tname', 'line\nbreak'])(
-  "refuses the name %j with the rule's message",
-  (name) => expect(poolNameError(name)).toEqual(expect.any(String)),
-);
+it.each([
+  ['', 'Enter a user pool name.'],
+  ['x'.repeat(129), 'Enter a name of up to 128 characters.'],
+  ['a/b', 'Use letters, digits, spaces and _ + = , . @ - only.'],
+  ['a:b', 'Use letters, digits, spaces and _ + = , . @ - only.'],
+  ['a#b', 'Use letters, digits, spaces and _ + = , . @ - only.'],
+  ['rocket 🚀', 'Use letters, digits, spaces and _ + = , . @ - only.'],
+  ['tab\tname', 'Use letters, digits, spaces and _ + = , . @ - only.'],
+  ['line\nbreak', 'Use letters, digits, spaces and _ + = , . @ - only.'],
+])("refuses the name %j with the rule's message", (name, message) => expect(poolNameError(name)).toBe(message));
 
 it('counts a name by characters, not by code units', () => {
   expect(poolNameError('é'.repeat(128))).toBeUndefined();

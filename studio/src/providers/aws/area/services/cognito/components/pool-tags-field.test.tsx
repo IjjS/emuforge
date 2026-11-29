@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it } from 'vitest';
@@ -23,8 +24,11 @@ it('adds a row with "Add tag" and removes it with "Remove"', () => {
   expect(screen.queryAllByRole('textbox')).toHaveLength(0);
 });
 
+const errorAt = (container: HTMLElement, row: number, field: number) =>
+  createWrapper(container).findAttributeEditor()?.findRow(row)?.findField(field)?.findError()?.getElement().textContent;
+
 it("shows a row's error at its key or at its value", () => {
-  render(
+  const { container } = render(
     <Harness
       initial={[
         { key: 'aws:x', value: '' },
@@ -32,12 +36,14 @@ it("shows a row's error at its key or at its value", () => {
       ]}
     />,
   );
-  expect(screen.getByText('A tag key cannot start with aws:.')).toBeInTheDocument();
-  expect(screen.getByText('Enter a value of up to 256 characters.')).toBeInTheDocument();
+  expect(errorAt(container, 1, 1)).toBe('A tag key cannot start with aws:.');
+  expect(errorAt(container, 1, 2)).toBeUndefined();
+  expect(errorAt(container, 2, 1)).toBeUndefined();
+  expect(errorAt(container, 2, 2)).toBe('Enter a value of up to 256 characters.');
 });
 
 it("shows a key twice as the second key's error", () => {
-  render(
+  const { container } = render(
     <Harness
       initial={[
         { key: 'a', value: '' },
@@ -45,7 +51,8 @@ it("shows a key twice as the second key's error", () => {
       ]}
     />,
   );
-  expect(screen.getAllByText('Enter a unique tag key.')).toHaveLength(1);
+  expect(errorAt(container, 1, 1)).toBeUndefined();
+  expect(errorAt(container, 2, 1)).toBe('Enter a unique tag key.');
 });
 
 it("shows the limit's message when there are more than 50 tags", () => {
@@ -54,6 +61,6 @@ it("shows the limit's message when there are more than 50 tags", () => {
 });
 
 it('shows no message before the form is tried', () => {
-  render(<Harness initial={[{ key: 'aws:x', value: '' }]} showErrors={false} />);
-  expect(screen.queryByText('A tag key cannot start with aws:.')).not.toBeInTheDocument();
+  const { container } = render(<Harness initial={[{ key: 'aws:x', value: '' }]} showErrors={false} />);
+  expect(errorAt(container, 1, 1)).toBeUndefined();
 });
