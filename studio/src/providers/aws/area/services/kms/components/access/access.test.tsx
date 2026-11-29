@@ -8,6 +8,7 @@ import {
   PutKeyPolicyCommand,
   RevokeGrantCommand,
 } from '@aws-sdk/client-kms';
+import { ListRolesCommand, ListUsersCommand } from '@aws-sdk/client-iam';
 import Flashbar, { type FlashbarProps } from '@cloudscape-design/components/flashbar';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -38,6 +39,12 @@ const SYMMETRIC_KEY = {
   KeyState: 'Enabled',
   KeySpec: 'SYMMETRIC_DEFAULT',
   KeyUsage: 'ENCRYPT_DECRYPT',
+};
+const ROLE = {
+  RoleName: 'log-writer',
+  Arn: 'arn:aws:iam::123456789012:role/log-writer',
+  Path: '/',
+  Description: 'Writes logs',
 };
 const GRANTEE = 'arn:aws:iam::123456789012:role/log-writer';
 const REFUSAL = 'The local emulator refused the change.';
@@ -149,11 +156,13 @@ function holdMissingKeyAndSave(refused = false) {
   return { metadata, save, saveSignal: () => saveSignal };
 }
 
-function fallback(command: unknown) {
+function fallback(command: unknown, key: object = SYMMETRIC_KEY) {
+  if (command instanceof ListRolesCommand) return { Roles: [ROLE] };
+  if (command instanceof ListUsersCommand) return { Users: [] };
   if (command instanceof ListKeyPoliciesCommand) return { PolicyNames: ['default'] };
   if (command instanceof GetKeyPolicyCommand) return { Policy: OLD_POLICY };
   if (command instanceof ListGrantsCommand) return { Grants: [] };
-  if (command instanceof DescribeKeyCommand) return { KeyMetadata: SYMMETRIC_KEY };
+  if (command instanceof DescribeKeyCommand) return { KeyMetadata: key };
   throw new Error('Unexpected command');
 }
 
@@ -226,6 +235,50 @@ async function editPolicy() {
 
 function expectCommand(command: object) {
   expect(send).toHaveBeenCalledWith(command, { abortSignal: expect.any(AbortSignal) });
+}
+
+type GrantDialog = Awaited<ReturnType<typeof modalSections>>;
+
+/** Opens the create-grant dialog of the page once the key has been read. */
+async function openGrantDialog(): Promise<GrantDialog> {
+  const create = await screen.findByRole('button', { name: 'Create grant' });
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.click(create);
+  return modalSections('Create grant');
+}
+
+function granteeSelect(dialog: GrantDialog) {
+  const select = dialog.body.findAllSelects()[0];
+  if (select === undefined) throw new Error('Expected the grantee field.');
+  return select;
+}
+
+function retiringSelect(dialog: GrantDialog) {
+  const select = dialog.body.findAllSelects()[1];
+  if (select === undefined) throw new Error('Expected the retiring principal field.');
+  return select;
+}
+
+async function choose(select: ReturnType<typeof granteeSelect>, value: string) {
+  act(() => select.openDropdown());
+  await waitFor(() => expect(select.findDropdown().findOptionByValue(value)).not.toBeNull());
+  act(() => select.selectOptionByValue(value));
+}
+
+const chooseGrantee = (dialog: GrantDialog, arn: string) => choose(granteeSelect(dialog), arn);
+
+async function chooseOperations(dialog: GrantDialog, names: string[]) {
+  const operations = dialog.body.findMultiselect();
+  if (operations === null) throw new Error('Expected the allowed operations field.');
+  act(() => operations.openDropdown());
+  for (const name of names) {
+    await waitFor(() => expect(operations.findDropdown().findOptionByValue(name)).not.toBeNull());
+    act(() => operations.selectOptionByValue(name));
+  }
+}
+
+function keyOf(KeySpec: string, KeyUsage: string, KeyState = 'Enabled') {
+  return { ...SYMMETRIC_KEY, KeySpec, KeyUsage, KeyState };
 }
 
 const grant = { GrantId: 'grant-on-page-two', GranteePrincipal: GRANTEE, Operations: ['Encrypt', 'DescribeKey'] };
@@ -633,20 +686,14 @@ describe('KMS key access', () => {
       return fallback(command);
     });
     const { published } = openRefreshableAccess();
-    fireEvent.click(screen.getByRole('button', { name: 'Create grant' }));
-    const dialog = await modalSections('Create grant');
-    const grantee = dialog.content.getByRole('textbox', { name: 'Grantee principal ARN' });
-    fireEvent.change(grantee, { target: { value: GRANTEE } });
-    const operations = dialog.body.findMultiselect();
-    if (operations === null) throw new Error('Expected the allowed operations field.');
-    act(() => operations.openDropdown());
-    await waitFor(() => expect(operations.findDropdown().findOptionByValue('Encrypt')).not.toBeNull());
-    act(() => operations.selectOptionByValue('Encrypt'));
+    const dialog = await openGrantDialog();
+    await chooseGrantee(dialog, GRANTEE);
+    await chooseOperations(dialog, ['Encrypt']);
     fireEvent.click(dialog.footer.getByRole('button', { name: 'Create grant' }));
 
     await expectOpenRefusal(dialog, 'CreateGrant', published);
-    expect(grantee).toHaveValue(GRANTEE);
     expect(dialog.content.getByRole('button', { name: 'Remove Encrypt' })).toBeVisible();
+    expect(dialog.body.findSelect()?.findTrigger().getElement()).toHaveTextContent('log-writer');
     expectCommand(
       expect.objectContaining({ input: { KeyId: KEY_ID, GranteePrincipal: GRANTEE, Operations: ['Encrypt'] } }),
     );
@@ -928,5 +975,270 @@ describe('KMS key access', () => {
     // The AWS area's target generation remounts the page even when the engine origin and key ID are unchanged.
     update({ keyId: nextKey }, 1);
     expect(await screen.findByRole('button', { name: revokeName })).toBeEnabled();
+  });
+
+  describe('create grant', () => {
+    it.each(['Disabled', 'PendingDeletion'])('is unavailable on a key that is %s, and says why', async (state) => {
+      send.mockImplementation(async (command: unknown) =>
+        fallback(command, keyOf('SYMMETRIC_DEFAULT', 'ENCRYPT_DECRYPT', state)),
+      );
+      open();
+
+      const create = await screen.findByRole('button', { name: 'Create grant' });
+      await waitFor(() => expect(create).toHaveAttribute('aria-disabled', 'true'));
+      await userEvent.hover(create);
+      const reason = await waitFor(() => {
+        const found = createWrapper()
+          .findAllButtons()
+          .find((button) => button.getElement() === create)
+          ?.findDisabledReason();
+        expect(found).toBeTruthy();
+        return found?.getElement();
+      });
+      expect(reason).toHaveTextContent('A disabled key or a key pending deletion cannot take a grant.');
+    });
+
+    it('offers the account first, then the roles, then the users, each page read by its marker', async () => {
+      const role = (name: string) => ({
+        RoleName: name,
+        Arn: `arn:aws:iam::000000000000:role/${name}`,
+        Path: '/',
+        Description: `The ${name}`,
+      });
+      send.mockImplementation(async (command: unknown) => {
+        if (command instanceof ListRolesCommand) {
+          return command.input.Marker === 'more-roles'
+            ? { Roles: [role('second')], IsTruncated: false }
+            : { Roles: [role('first')], IsTruncated: true, Marker: 'more-roles' };
+        }
+        if (command instanceof ListUsersCommand) {
+          return {
+            Users: [{ UserName: 'emulator', Arn: 'arn:aws:iam::000000000000:user/team/emulator', Path: '/team/' }],
+          };
+        }
+        return fallback(command, { ...SYMMETRIC_KEY, Arn: 'arn:aws:kms:us-east-1:000000000000:key/k' });
+      });
+      open();
+
+      const dialog = await openGrantDialog();
+      const select = granteeSelect(dialog);
+      act(() => select.openDropdown());
+      const labels = () =>
+        select
+          .findDropdown()
+          .findOptions()
+          .map((option) => option.findLabel().getElement().textContent);
+      await waitFor(() => expect(labels()).toEqual(['This account', 'first']));
+      const account = select.findDropdown().findOptionByValue('arn:aws:iam::000000000000:root');
+      expect(account?.findDescription()?.getElement()).toHaveTextContent('arn:aws:iam::000000000000:root');
+      expect(
+        select
+          .findDropdown()
+          .findOptionByValue('arn:aws:iam::000000000000:role/first')
+          ?.findDescription()
+          ?.getElement(),
+      ).toHaveTextContent('Role · / · The first');
+
+      const more = () => within(select.findDropdown().getElement()).getByRole('button', { name: 'Load more' });
+      fireEvent.click(more());
+      await waitFor(() => expect(labels()).toEqual(['This account', 'first', 'second']));
+      fireEvent.click(more());
+      await waitFor(() => expect(labels()).toEqual(['This account', 'first', 'second', 'emulator']));
+      expect(
+        select
+          .findDropdown()
+          .findOptionByValue('arn:aws:iam::000000000000:user/team/emulator')
+          ?.findDescription()
+          ?.getElement(),
+      ).toHaveTextContent('User · /team/');
+      const markers = send.mock.calls.flatMap(([command]) =>
+        command instanceof ListRolesCommand ? [command.input.Marker] : [],
+      );
+      expect(markers).toEqual([undefined, 'more-roles']);
+    });
+
+    it.each([
+      [
+        'a symmetric key',
+        ['SYMMETRIC_DEFAULT', 'ENCRYPT_DECRYPT'],
+        [
+          'CreateGrant',
+          'Decrypt',
+          'DescribeKey',
+          'Encrypt',
+          'GenerateDataKey',
+          'GenerateDataKeyPair',
+          'GenerateDataKeyPairWithoutPlaintext',
+          'GenerateDataKeyWithoutPlaintext',
+          'ReEncryptFrom',
+          'ReEncryptTo',
+          'RetireGrant',
+        ],
+      ],
+      [
+        'an RSA encryption key',
+        ['RSA_2048', 'ENCRYPT_DECRYPT'],
+        [
+          'CreateGrant',
+          'Decrypt',
+          'DescribeKey',
+          'Encrypt',
+          'GetPublicKey',
+          'ReEncryptFrom',
+          'ReEncryptTo',
+          'RetireGrant',
+        ],
+      ],
+      [
+        'an SM2 encryption key',
+        ['SM2', 'ENCRYPT_DECRYPT'],
+        [
+          'CreateGrant',
+          'Decrypt',
+          'DescribeKey',
+          'Encrypt',
+          'GetPublicKey',
+          'ReEncryptFrom',
+          'ReEncryptTo',
+          'RetireGrant',
+        ],
+      ],
+      [
+        'a signing key',
+        ['ECC_NIST_P256', 'SIGN_VERIFY'],
+        ['CreateGrant', 'DescribeKey', 'GetPublicKey', 'RetireGrant', 'Sign', 'Verify'],
+      ],
+      [
+        'an HMAC key',
+        ['HMAC_256', 'GENERATE_VERIFY_MAC'],
+        ['CreateGrant', 'DescribeKey', 'GenerateMac', 'RetireGrant', 'VerifyMac'],
+      ],
+      [
+        'a key agreement key',
+        ['ECC_NIST_P384', 'KEY_AGREEMENT'],
+        ['CreateGrant', 'DeriveSharedSecret', 'DescribeKey', 'GetPublicKey', 'RetireGrant'],
+      ],
+      [
+        'an ML-KEM key',
+        ['ML_KEM_768', 'ENCAPSULATE_DECAPSULATE'],
+        ['CreateGrant', 'Decapsulate', 'DescribeKey', 'Encapsulate', 'GetPublicKey', 'RetireGrant'],
+      ],
+    ] as const)(
+      'offers for %s exactly the operations the emulator permits, each described',
+      async (_kind, [spec, usage], expected) => {
+        send.mockImplementation(async (command: unknown) => fallback(command, keyOf(spec, usage)));
+        open();
+
+        const dialog = await openGrantDialog();
+        const operations = dialog.body.findMultiselect();
+        if (operations === null) throw new Error('Expected the allowed operations field.');
+        act(() => operations.openDropdown());
+        await waitFor(() =>
+          expect(
+            operations
+              .findDropdown()
+              .findOptions()
+              .map((option) => option.findLabel().getElement().textContent),
+          ).toEqual(expected),
+        );
+        expect(
+          operations.findDropdown().findOptionByValue(expected[0])?.findDescription()?.getElement(),
+        ).toHaveTextContent(`The grant lets the grantee call ${expected[0]} with this key.`);
+      },
+    );
+
+    it('sends the grantee, the retiring principal, the operations and the name, and sends none of the two optional ones left empty', async () => {
+      send.mockImplementation(async (command: unknown) =>
+        command instanceof CreateGrantCommand ? {} : fallback(command),
+      );
+      open();
+
+      let dialog = await openGrantDialog();
+      await chooseGrantee(dialog, 'arn:aws:iam::000000000000:root');
+      await choose(retiringSelect(dialog), GRANTEE);
+      await chooseOperations(dialog, ['Encrypt', 'Decrypt']);
+      fireEvent.change(dialog.content.getByRole('textbox', { name: 'Grant name - optional' }), {
+        target: { value: 'app:grant/1_a-b' },
+      });
+      fireEvent.click(dialog.footer.getByRole('button', { name: 'Create grant' }));
+      await waitFor(() => expect(successFlash('Grant created.')).toBeVisible());
+      expectCommand(
+        expect.objectContaining({
+          input: {
+            KeyId: KEY_ID,
+            GranteePrincipal: 'arn:aws:iam::000000000000:root',
+            Operations: ['Encrypt', 'Decrypt'],
+            RetiringPrincipal: GRANTEE,
+            Name: 'app:grant/1_a-b',
+          },
+        }),
+      );
+
+      dialog = await openGrantDialog();
+      expect(retiringSelect(dialog).findTrigger().getElement()).toHaveTextContent('None');
+      expect(dialog.body.getElement()).toHaveTextContent('No retiring principal is sent.');
+      await chooseGrantee(dialog, GRANTEE);
+      await chooseOperations(dialog, ['Encrypt']);
+      fireEvent.click(dialog.footer.getByRole('button', { name: 'Create grant' }));
+      await waitFor(() =>
+        expect(send.mock.calls.filter(([command]) => command instanceof CreateGrantCommand)).toHaveLength(2),
+      );
+      const second = send.mock.calls.filter(
+        ([command]) => command instanceof CreateGrantCommand,
+      )[1]?.[0] as CreateGrantCommand;
+      expect(second.input).toEqual({ KeyId: KEY_ID, GranteePrincipal: GRANTEE, Operations: ['Encrypt'] });
+    });
+
+    it('refuses a grant with no grantee, no operation or a name outside the pattern, with no request', async () => {
+      send.mockImplementation(async (command: unknown) => fallback(command));
+      open();
+
+      const dialog = await openGrantDialog();
+      const submit = () => fireEvent.click(dialog.footer.getByRole('button', { name: 'Create grant' }));
+      submit();
+      expect(await dialog.content.findByText('Choose a grantee principal.')).toBeVisible();
+      expect(dialog.content.getByText('Choose at least one operation.')).toBeVisible();
+
+      await chooseGrantee(dialog, GRANTEE);
+      submit();
+      expect(dialog.content.queryByText('Choose a grantee principal.')).toBeNull();
+      expect(dialog.content.getByText('Choose at least one operation.')).toBeVisible();
+
+      await chooseOperations(dialog, ['Encrypt']);
+      fireEvent.change(dialog.content.getByRole('textbox', { name: 'Grant name - optional' }), {
+        target: { value: 'a b' },
+      });
+      submit();
+      await waitFor(() =>
+        expect(dialog.content.getAllByText('Letters, digits, :, /, _ and -.').length).toBeGreaterThan(1),
+      );
+      expect(send.mock.calls.some(([command]) => command instanceof CreateGrantCommand)).toBe(false);
+    });
+
+    it.each([
+      ['ListRoles', ListRolesCommand],
+      ['ListUsers', ListUsersCommand],
+    ] as const)('says the emulator does not implement %s when its read answers 501', async (operation, commandType) => {
+      send.mockImplementation(async (command: unknown) => {
+        if (command instanceof commandType)
+          throw { name: 'NotImplemented', $fault: 'server', $metadata: { httpStatusCode: 501 } };
+        return fallback(command);
+      });
+      open();
+
+      const dialog = await openGrantDialog();
+      const select = granteeSelect(dialog);
+      act(() => select.openDropdown());
+      if (operation === 'ListUsers') {
+        await waitFor(() => expect(select.findDropdown().findOptionByValue(GRANTEE)).not.toBeNull());
+        fireEvent.click(within(select.findDropdown().getElement()).getByRole('button', { name: 'Load more' }));
+      }
+      const footer = await waitFor(() => {
+        const found = select.findDropdown().findFooterRegion()?.getElement();
+        expect(found).toHaveTextContent('Not implemented by the emulator');
+        return found;
+      });
+      expect(footer).toHaveTextContent(operation);
+    });
   });
 });
