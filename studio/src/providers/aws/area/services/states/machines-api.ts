@@ -1,7 +1,6 @@
 import { DeleteStateMachineCommand, ListStateMachinesCommand } from '@aws-sdk/client-sfn';
 
 import { sendStates } from './clients';
-import { machineName } from './format';
 
 // The calls of the state machines list (issue 86, design task 1 and task 6), through the engine: `ListStateMachines`
 // a page at a time on the API's own token, and `DeleteStateMachine`. Every value is the emulator's, as it came; a
@@ -16,10 +15,10 @@ export const OPERATIONS = {
 /** The machines a page of `ListStateMachines` asks for. */
 export const PAGE_SIZE = 25;
 
-/** One row of the list: its ARN, its name (the emulator's, else the one its ARN ends with) and what the answer gave. */
+/** One row of the list: its ARN and what the answer gave for it; an absent member is absent. */
 export interface StateMachineRow {
   arn: string;
-  name: string;
+  name?: string;
   type?: string;
   creationDate?: Date;
 }
@@ -58,11 +57,12 @@ export async function listStateMachines(
     if (arn === undefined) {
       return [];
     }
+    const name = text(machine.name);
     const type = text(machine.type);
     return [
       {
         arn,
-        name: text(machine.name) ?? machineName(arn) ?? arn,
+        ...(name === undefined ? {} : { name }),
         ...(type === undefined ? {} : { type }),
         ...(machine.creationDate === undefined ? {} : { creationDate: machine.creationDate }),
       },
