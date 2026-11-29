@@ -93,6 +93,14 @@ describe('the list', () => {
     expect(read).toHaveBeenCalledExactlyOnceWith(ENGINE, undefined, expect.any(AbortSignal));
   });
 
+  it('keeps the user pool ID column wide enough for a whole id, broken only past that width', async () => {
+    read.mockResolvedValue({ items: [first] });
+    const { table } = openPage();
+    await waitFor(() => expect(table.findRows()).toHaveLength(1));
+    expect(table.findColumnHeaders()[2]?.getElement().style.minWidth).toBe('calc(24ch + 40px)');
+    expect(table.findBodyCell(1, 3)?.find('.aws-area-value-name')?.getElement()).toHaveTextContent(first.id);
+  });
+
   it('shows loading, then "No user pools" with "Create user pool" still there', async () => {
     read.mockResolvedValue({ items: [] });
     const { table } = openPage();
