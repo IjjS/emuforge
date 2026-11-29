@@ -50,6 +50,7 @@ const DATA_TYPE_DESCRIPTIONS: Record<ParameterDataType, string> = {
   'aws:ec2:image': 'The value is an image the emulator holds.',
 };
 
+const SAVING = 'The parameter is being saved.';
 const KEY_DESCRIPTION = 'Only enabled symmetric keys can encrypt a parameter in the emulator.';
 const CREATE_DEFAULT_KEY = 'No key is sent. The parameter reports the key alias/aws/ssm.';
 const EDIT_DEFAULT_KEY = 'The parameter is set back to its default key, alias/aws/ssm.';
@@ -202,6 +203,7 @@ export function ParameterFields({
                 ariaLabel="KMS key"
                 fixed="Default key"
                 fixedDescription={editing ? EDIT_DEFAULT_KEY : CREATE_DEFAULT_KEY}
+                held={disabled ? SAVING : undefined}
                 value={keyChoice}
                 triggerVariant={startKey?.unlisted === true && keyChoice === startKey.choice ? 'option' : undefined}
                 onChange={onKeyChange}
@@ -240,6 +242,7 @@ export function ParameterFields({
                 none="No images in the emulator"
                 invalid={errors.image !== undefined}
                 selectRef={imageRef}
+                held={disabled ? SAVING : undefined}
                 value={draft.image}
                 onChange={(image) => onChange('image', image)}
               />

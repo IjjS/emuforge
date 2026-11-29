@@ -847,14 +847,37 @@ describe('Parameter Store forms', () => {
       await waitFor(() =>
         expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn(APP_KEY.id))).not.toBeNull(),
       );
-      expect(selectField('KMS key').findDropdown().findOptions()).toHaveLength(3);
-      expect(selectField('KMS key').findDropdown().findOptionByValue('')).not.toBeNull();
-      expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn(OTHER_KEY.id))).not.toBeNull();
-      expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn('key-rsa'))).toBeNull();
-      expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn('key-off'))).toBeNull();
+      const dropdown = selectField('KMS key').findDropdown();
+      expect(dropdown.findOptions().map((option) => option.getElement().getAttribute('data-value'))).toEqual([
+        '',
+        keyArn(APP_KEY.id),
+        keyArn(OTHER_KEY.id),
+      ]);
       expect(optionDescription('KMS key', '')).toHaveTextContent(
         'No key is sent. The parameter reports the key alias/aws/ssm.',
       );
+    });
+
+    it('P1 holds the key and image choices while the save is pending', async () => {
+      const write = pendingResponse();
+      putParameter.mockReturnValueOnce(write.response);
+      open(PARAMETER_CREATE_PATH);
+      fillCreate();
+      select('Type', 'SecureString');
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(formField('KMS key')?.getElement()).toHaveTextContent('The parameter is being saved.');
+      act(() => selectField('KMS key').openDropdown());
+      await waitFor(() =>
+        expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn(APP_KEY.id))).not.toBeNull(),
+      );
+      const option = selectField('KMS key')
+        .findDropdown()
+        .findOptionByValue(keyArn(APP_KEY.id))
+        ?.getElement()
+        .closest('[role="option"]');
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      await act(async () => write.resolve(answer({ Version: 1 })));
     });
 
     it('P1 sends no KeyId for "Default key"', async () => {
