@@ -450,6 +450,28 @@ it('holds the destination and the event types while the save is pending, and say
   await waitFor(() => expect(engine.writes).toHaveLength(1));
 });
 
+it('holds the destination and the event types, and says why, when the rule changed elsewhere', async () => {
+  engine.document = documentOf(SAVED_RULE);
+  open(editEventNotificationPath(BUCKET, 'saved'));
+  await loaded();
+  changeValue(input('Prefix (optional)'), 'mine/');
+  engine.read = () => response(engine.document.replace('logs/', 'elsewhere/'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() =>
+    expect(field('Destination').getElement()).toHaveTextContent('The notification cannot be changed now.'),
+  );
+  expect(field('Event types').getElement()).toHaveTextContent('The notification cannot be changed now.');
+  expect(engine.writes).toEqual([]);
+  const disabled = (option: { getElement: () => Element } | null | undefined) =>
+    option?.getElement().closest('[role="option"]')?.getAttribute('aria-disabled');
+  selectOf('Destination').openDropdown();
+  await waitFor(() => expect(selectOf('Destination').findDropdown().findOptionByValue(QUEUE)).not.toBeNull());
+  expect(disabled(selectOf('Destination').findDropdown().findOptionByValue(QUEUE))).toBe('true');
+  eventsField().openDropdown();
+  await waitFor(() => expect(eventsField().findDropdown().findOptions()).toHaveLength(31));
+  expect(disabled(eventsField().findDropdown().findOptionByValue('s3:ObjectRemoved:Delete'))).toBe('true');
+});
+
 it.each(['clean', 'restored', 'discarded'])('cancels a %s create without writing', async (mode) => {
   const router = open();
   await loaded();
@@ -1071,9 +1093,8 @@ describe('the destination and the event types are chosen from what the emulator 
     });
     // The late answer is let go and run to its end before the choices are looked at again.
     await waitFor(() => expect(released).toBe(true));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    // The late page is dropped with its type: it reads no queue's attributes, so nothing more is waited for.
+    expect(engine.listed.filter((operation) => operation === 'GetQueueAttributes')).toEqual([]);
     await waitFor(() => expect(optionValues(select)).toEqual([TOPIC_ARN]));
   });
 

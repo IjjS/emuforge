@@ -880,6 +880,27 @@ describe('Parameter Store forms', () => {
       await act(async () => write.resolve(answer({ Version: 1 })));
     });
 
+    it('P1 holds the image choice while the save is pending', async () => {
+      const write = pendingResponse();
+      putParameter.mockReturnValueOnce(write.response);
+      open(PARAMETER_CREATE_PATH);
+      select('Data type', 'aws:ec2:image');
+      change('Name', NAME);
+      await choose('Value', 'ami-0001');
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(formField('Value')?.getElement()).toHaveTextContent('The parameter is being saved.');
+      act(() => selectField('Value').openDropdown());
+      await waitFor(() => expect(selectField('Value').findDropdown().findOptionByValue('ami-0002')).not.toBeNull());
+      const option = selectField('Value')
+        .findDropdown()
+        .findOptionByValue('ami-0002')
+        ?.getElement()
+        .closest('[role="option"]');
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      await act(async () => write.resolve(answer({ Version: 1 })));
+    });
+
     it('P1 sends no KeyId for "Default key"', async () => {
       open(PARAMETER_CREATE_PATH);
       fillCreate();
