@@ -176,7 +176,14 @@ describe('the list', () => {
     expect(indicator(2, 5)?.className).not.toBe(indicator(1, 5)?.className);
     expect(indicator(3, 4)).toHaveTextContent('Force change password');
     expect(indicator(3, 5)).toBeUndefined();
-    expect(table.findColumnHeaders()[2]?.getElement().style.minWidth).not.toBe('');
+    const minWidth = (header: string) =>
+      table
+        .findColumnHeaders()
+        .find((cell) => cell.getElement().textContent === header)
+        ?.getElement().style.minWidth;
+    expect(minWidth('Email')).not.toBe('');
+    expect(minWidth('Status')).toBe('24ch');
+    expect(minWidth('Enabled')).toBe('12ch');
   });
 
   it('shows loading, then "No users" with "Create user" in its place and in the header', async () => {
