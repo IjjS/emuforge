@@ -117,6 +117,7 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
     {
       id: 'status',
       header: 'Status',
+      minWidth: '24ch',
       cell: (user) => {
         const type = statusIndicatorType(user.status);
         return type ? (
@@ -129,6 +130,7 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
     {
       id: 'enabled',
       header: 'Enabled',
+      minWidth: '12ch',
       cell: (user) => {
         const type = enabledIndicatorType(user.enabled);
         return type ? (
