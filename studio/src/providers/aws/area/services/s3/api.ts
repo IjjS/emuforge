@@ -812,8 +812,7 @@ export function enableBucketVersioning(endpoint: string, bucket: string, signal:
  * form chose "Default key", so the emulator encrypts under `alias/aws/s3`.
  */
 export type KmsEncryption =
-  | { algorithm: 'aws:kms'; kmsKeyId?: string; bucketKey: boolean }
-  | { algorithm: 'aws:kms:dsse'; kmsKeyId?: string };
+  { algorithm: 'aws:kms'; kmsKeyId?: string; bucketKey: boolean } | { algorithm: 'aws:kms:dsse'; kmsKeyId?: string };
 
 export async function putBucketEncryption(
   endpoint: string,

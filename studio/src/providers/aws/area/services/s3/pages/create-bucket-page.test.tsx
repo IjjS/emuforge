@@ -114,7 +114,9 @@ class FakeEngine {
         return Response.json({ Keys: this.kmsKeys.map(({ id }) => ({ KeyId: id, KeyArn: keyArn(id) })) });
       case 'ListAliases':
         return Response.json({
-          Aliases: this.kmsKeys.flatMap(({ id, aliases }) => aliases.map((AliasName) => ({ AliasName, TargetKeyId: id }))),
+          Aliases: this.kmsKeys.flatMap(({ id, aliases }) =>
+            aliases.map((AliasName) => ({ AliasName, TargetKeyId: id })),
+          ),
         });
       case 'DescribeKey':
         return key === undefined
@@ -1042,7 +1044,16 @@ describe('the create form, its tags (issue 679, S3)', () => {
     ['a key of 129 characters', [['k'.repeat(129), 'v']], 0, 'key', 'A key can have up to 128 characters.'],
     ['a value of 257 characters', [['k', 'v'.repeat(257)]], 0, 'value', 'A value can have up to 256 characters.'],
     ['a key beginning "aws:"', [['aws:x', 'v']], 0, 'key', 'A key cannot begin with “aws:”.'],
-    ['a key used twice', [['a', '1'], ['a', '2']], 1, 'key', 'This key is already used.'],
+    [
+      'a key used twice',
+      [
+        ['a', '1'],
+        ['a', '2'],
+      ],
+      1,
+      'key',
+      'This key is already used.',
+    ],
   ])('%s → its message at its field, and no request', async (_, rows, row, where, message) => {
     await openWithName();
     addTagRows(rows);
@@ -1115,8 +1126,12 @@ describe('the create form, the option sentences (issue 679, section 8)', () => {
   it('Bucket Key: both sentences under SSE-KMS', async () => {
     await open();
     fireEvent.click(radio('Encryption type', SSE_KMS));
-    expect(within(group('Bucket Key')).getByText("The bucket's encryption reads Bucket Key disabled.")).toBeInTheDocument();
-    expect(within(group('Bucket Key')).getByText("The bucket's encryption reads Bucket Key enabled.")).toBeInTheDocument();
+    expect(
+      within(group('Bucket Key')).getByText("The bucket's encryption reads Bucket Key disabled."),
+    ).toBeInTheDocument();
+    expect(
+      within(group('Bucket Key')).getByText("The bucket's encryption reads Bucket Key enabled."),
+    ).toBeInTheDocument();
   });
 });
 

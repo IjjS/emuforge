@@ -981,7 +981,9 @@ describe('the copy dialog’s destination bucket (issue 679, S4)', () => {
     expect(bucketOption(dialog, 'alpha').findDescription()?.getElement()).toHaveTextContent(
       'US East (N. Virginia) us-east-1',
     );
-    expect(bucketOption(dialog, 'beta').findDescription()?.getElement()).toHaveTextContent('US West (Oregon) us-west-2');
+    expect(bucketOption(dialog, 'beta').findDescription()?.getElement()).toHaveTextContent(
+      'US West (Oregon) us-west-2',
+    );
     expect(bucketOption(dialog, 'gamma').findDescription()?.getElement()).toHaveTextContent(/^mars-1$/);
   });
 
@@ -1003,7 +1005,10 @@ describe('the copy dialog’s destination bucket (issue 679, S4)', () => {
 
     const reads = engine
       .requests('GET', (seen) => seen.url.searchParams.get('x-id') === 'ListBuckets')
-      .map(({ url }) => ({ prefix: url.searchParams.get('prefix'), token: url.searchParams.get('continuation-token') }));
+      .map(({ url }) => ({
+        prefix: url.searchParams.get('prefix'),
+        token: url.searchParams.get('continuation-token'),
+      }));
     expect(reads).toContainEqual({ prefix: 'b-', token: null });
     expect(reads).toContainEqual({ prefix: 'b-', token: '100' });
   });
