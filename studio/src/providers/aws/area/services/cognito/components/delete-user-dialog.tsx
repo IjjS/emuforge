@@ -24,7 +24,7 @@ export interface DeleteUserDialogProps {
   /** The user's `Username` as listed or read: what the call names the user by. */
   username: string;
   /** The user's email, when the pool holds one: what tells users apart when the username is a UUID. */
-  email?: string;
+  email?: string | undefined;
   /** `AdminDeleteUser` answered 501 before, in this page. */
   unavailable: boolean;
   onUnavailable: () => void;
