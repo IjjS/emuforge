@@ -17,6 +17,19 @@ function must<T>(value: T | null | undefined): T {
   return value;
 }
 
+const indicators: { wrapText?: boolean }[] = [];
+vi.mock('@cloudscape-design/components/status-indicator', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@cloudscape-design/components/status-indicator')>();
+  const Real = real.default;
+  return {
+    ...real,
+    default: (props: React.ComponentProps<typeof Real>) => {
+      indicators.push({ wrapText: props.wrapText });
+      return <Real {...props} />;
+    },
+  };
+});
+
 vi.mock('../machine-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../machine-api')>();
   return { ...real, listExecutions: vi.fn() };
@@ -86,6 +99,7 @@ function choose(value: string) {
 
 beforeEach(() => {
   vi.mocked(listExecutions).mockReset();
+  indicators.length = 0;
 });
 
 describe("a machine's executions", () => {
@@ -112,6 +126,17 @@ describe("a machine's executions", () => {
     for (const header of headers) {
       expect(Number.parseFloat(header.getElement().style.minWidth)).toBeGreaterThan(0);
     }
+  });
+
+  it('renders each status word on one line: the indicator does not wrap', async () => {
+    const statuses = ['RUNNING', 'SUCCEEDED', 'FAILED', 'TIMED_OUT', 'ABORTED', 'PENDING_REDRIVE'];
+    vi.mocked(listExecutions).mockResolvedValue({
+      items: statuses.map((status) => ({ arn: `${ACCOUNT}:execution:orders:${status}`, name: status, status })),
+    });
+    renderTable();
+    await screen.findByRole('link', { name: 'RUNNING' });
+    expect(indicators).toHaveLength(statuses.length);
+    for (const props of indicators) expect(props.wrapText).toBe(false);
   });
 
   it('shows "Loading executions" while read, "No executions" for none', async () => {
