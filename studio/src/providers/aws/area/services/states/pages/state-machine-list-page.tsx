@@ -163,10 +163,10 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
       <Box textAlign="center" color="inherit">
         <SpaceBetween size="xxs">
           <Box variant="strong" color="inherit">
-            No state machines
+            {listing.pastEnd ? 'No more state machines' : 'No state machines'}
           </Box>
         </SpaceBetween>
-        <Box margin={{ top: 's' }}>{createButton(false)}</Box>
+        {!listing.pastEnd && <Box margin={{ top: 's' }}>{createButton(false)}</Box>}
       </Box>
     );
   } else if (state.kind === 'failure') {
