@@ -104,7 +104,13 @@ describe('navigation from service entries (issue 650, D2)', () => {
         text: 'Second',
         items: [
           { type: 'link', text: bins.label, href: bins.path },
-          { type: 'link', text: subService.name, href: subService.path, info: expect.any(Object) },
+          {
+            type: 'link',
+            text: subService.name,
+            href: subService.path,
+            icon: expect.any(Object),
+            info: expect.any(Object),
+          },
         ],
       }),
       expect.objectContaining({ type: 'section', text: 'Third' }),
