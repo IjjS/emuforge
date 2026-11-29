@@ -291,10 +291,10 @@ const eventsField = () => {
   if (found === null) throw new Error('Missing the event types field');
   return found;
 };
-/** The label the closed destination field shows. */
+/** What the closed destination field shows: its placeholder, or the name chosen with the description under it. */
 const destinationText = () => {
-  const trigger = selectOf('Destination').findTrigger().getElement();
-  return (trigger.querySelector('[class*="awsui_label_"]') ?? trigger).textContent ?? '';
+  const select = selectOf('Destination');
+  return (select.findPlaceholder() ?? select.findTrigger()).getElement().textContent ?? '';
 };
 /** The names of the event types chosen, as the field's tokens show them. */
 const chosenEvents = () =>
@@ -337,7 +337,7 @@ it('creates an empty draft and preloads every field and all saved events for dir
   expect(await loaded()).toHaveValue('saved');
   expect(nameField()).toHaveAttribute('readonly');
   expect(radio('Destination type', 'SQS queue')).toBeChecked();
-  expect(destinationText()).toBe('jobs');
+  expect(destinationText()).toMatch(/^jobs/);
   expect(input('Prefix (optional)')).toHaveValue('logs/');
   expect(input('Suffix (optional)')).toHaveValue('.txt');
   expect(chosenEvents()).toEqual(['s3:ObjectCreated:Copy', 's3:ObjectCreated:Put']);
@@ -387,6 +387,7 @@ it('marks a missing name, destination and event, and a name another rule has, be
   fireEvent.click(createButton());
   expect(field('Notification name').findError()).toBeNull();
   expect(field('Destination').findError()?.getElement()).toHaveTextContent('Choose a queue.');
+  await waitFor(() => expect(selectOf('Destination').findTrigger().getElement()).toHaveFocus());
   fireEvent.click(radio('Destination type', 'SNS topic'));
   fireEvent.click(createButton());
   expect(field('Destination').findError()?.getElement()).toHaveTextContent('Choose a topic.');
@@ -397,6 +398,7 @@ it('marks a missing name, destination and event, and a name another rule has, be
   fireEvent.click(createButton());
   expect(field('Destination').findError()).toBeNull();
   expect(field('Event types').findError()?.getElement()).toHaveTextContent('Choose at least one event type.');
+  await waitFor(() => expect(eventsField().findTrigger().getElement()).toHaveFocus());
   expect(engine.reads).toHaveLength(1);
   expect(engine.writes).toEqual([]);
 });
@@ -424,6 +426,28 @@ it.each([
   expect(engine.writes[0]).toContain(arn);
   expect(engine.writes[0]).toContain('<Name>prefix</Name><Value>logs/</Value>');
   expect(engine.writes[0]).toContain('<Name>suffix</Name><Value>.txt</Value>');
+});
+
+it('holds the destination and the event types while the save is pending, and says why', async () => {
+  const hold = heldResponse();
+  open();
+  await loaded();
+  engine.read = () => (engine.writes.length === 0 ? hold.promise : response(engine.document));
+  await fill(QUEUE, 'new', ['s3:ObjectCreated:Put']);
+  const disabled = (option: { getElement: () => Element } | null | undefined) =>
+    option?.getElement().closest('[role="option"]')?.getAttribute('aria-disabled');
+  fireEvent.click(createButton());
+  expect(createButton()).toBeDisabled();
+  expect(field('Destination').getElement()).toHaveTextContent('The notification is being saved.');
+  expect(field('Event types').getElement()).toHaveTextContent('The notification is being saved.');
+  selectOf('Destination').openDropdown();
+  await waitFor(() => expect(selectOf('Destination').findDropdown().findOptionByValue(QUEUE)).not.toBeNull());
+  expect(disabled(selectOf('Destination').findDropdown().findOptionByValue(QUEUE))).toBe('true');
+  eventsField().openDropdown();
+  await waitFor(() => expect(eventsField().findDropdown().findOptions()).toHaveLength(31));
+  expect(disabled(eventsField().findDropdown().findOptionByValue('s3:ObjectRemoved:Delete'))).toBe('true');
+  hold.resolve(response());
+  await waitFor(() => expect(engine.writes).toHaveLength(1));
 });
 
 it.each(['clean', 'restored', 'discarded'])('cancels a %s create without writing', async (mode) => {
@@ -477,7 +501,7 @@ it.each(['Keep editing', 'Escape', 'Close'])('%s restores the draft and Cancel f
   await waitFor(() => expect(page.findModal()).toBeNull());
   await waitFor(() => expect(cancelButton()).toHaveFocus());
   expect(nameField()).toHaveValue('new');
-  expect(destinationText()).toBe('jobs');
+  expect(destinationText()).toMatch(/^jobs/);
   expect(chosenEvents()).toEqual(['s3:ObjectCreated:*']);
   expect(engine.writes).toEqual([]);
 });
@@ -497,7 +521,7 @@ it.each([
     expect(message).toHaveTextContent(hint);
     expect(message).toHaveTextContent('InvalidArgument: Unable to validate destination');
   });
-  expect(destinationText()).toBe(arn.split(/:function:|:/).at(-1));
+  expect(destinationText().startsWith(arn.split(/:function:|:/).at(-1) ?? '')).toBe(true);
   expect(nameField()).toHaveValue('new');
 });
 
@@ -517,7 +541,7 @@ it.each([
   } else {
     expect(createButton()).toBeEnabled();
   }
-  expect(destinationText()).toBe('jobs');
+  expect(destinationText()).toMatch(/^jobs/);
 });
 
 it('shows the loading state, retries a failed read, and handles a missing bucket', async () => {
@@ -1004,7 +1028,7 @@ describe('the destination and the event types are chosen from what the emulator 
     open();
     await loaded();
     await chooseDestination(QUEUE);
-    expect(destinationText()).toBe('jobs');
+    expect(destinationText()).toMatch(/^jobs/);
     fireEvent.click(radio('Destination type', 'SNS topic'));
     expect(destinationText()).toBe('Choose a topic');
     let select = selectOf('Destination');
@@ -1012,7 +1036,7 @@ describe('the destination and the event types are chosen from what the emulator 
     await waitFor(() => expect(select.findDropdown().findOptionByValue(TOPIC_ARN)).not.toBeNull());
     expect(optionValues(select)).toEqual([TOPIC_ARN]);
     select.selectOptionByValue(TOPIC_ARN);
-    expect(destinationText()).toBe('topic');
+    expect(destinationText()).toMatch(/^topic/);
     fireEvent.click(radio('Destination type', 'Lambda function'));
     expect(destinationText()).toBe('Choose a function');
     select = selectOf('Destination');
@@ -1039,7 +1063,9 @@ describe('the destination and the event types are chosen from what the emulator 
       queues.resolve(response());
       await queues.promise;
     });
-    expect(optionValues(select)).toEqual([TOPIC_ARN]);
+    // The late answer is read to its end (each queue's attributes) before the choices are looked at again.
+    await waitFor(() => expect(engine.listed).toContain('GetQueueAttributes'));
+    await waitFor(() => expect(optionValues(select)).toEqual([TOPIC_ARN]));
   });
 
   it('describes each destination type and the destination field', async () => {
@@ -1166,7 +1192,7 @@ describe('a rule of any destination type is saved and edited', () => {
     const router = open(editEventNotificationPath(BUCKET, 'topic'));
     expect(await loaded()).toHaveValue('topic');
     expect(radio('Destination type', 'SNS topic')).toBeChecked();
-    expect(destinationText()).toBe('topic');
+    expect(destinationText()).toMatch(/^topic/);
     expect(chosenEvents()).toEqual(['s3:ObjectCreated:*', 's3:ObjectRemoved:Delete']);
     expect(input('Prefix (optional)')).toHaveValue('in/');
     changeValue(input('Prefix (optional)'), 'out/');
@@ -1182,7 +1208,7 @@ describe('a rule of any destination type is saved and edited', () => {
     engine.queues = ['other'];
     open(editEventNotificationPath(BUCKET, 'saved'));
     await loaded();
-    expect(destinationText()).toBe('jobs');
+    expect(destinationText()).toMatch(/^jobs/);
     const select = selectOf('Destination');
     select.openDropdown();
     await waitFor(() => expect(select.findTrigger().getElement()).toHaveTextContent("Not in the emulator's list"));
@@ -1190,7 +1216,7 @@ describe('a rule of any destination type is saved and edited', () => {
     fireEvent.click(radio('Destination type', 'SNS topic'));
     expect(destinationText()).toBe('Choose a topic');
     fireEvent.click(radio('Destination type', 'SQS queue'));
-    expect(destinationText()).toBe('jobs');
+    expect(destinationText()).toMatch(/^jobs/);
   });
 
   it('writes a queue rule changed to a function under the function rules and not under the queue rules', async () => {
@@ -1221,7 +1247,7 @@ describe('a rule of any destination type is saved and edited', () => {
       ),
     );
     expect(nameField()).toHaveValue('new');
-    expect(destinationText()).toBe('jobs');
+    expect(destinationText()).toMatch(/^jobs/);
     expect(chosenEvents()).toEqual(['s3:ObjectCreated:*']);
   });
 });

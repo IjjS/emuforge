@@ -102,7 +102,7 @@ export function eventChoices(endpoint: string | undefined, chosen: readonly stri
   return {
     key: ['aws', 's3', 'event-types'],
     endpoint,
-    operation: 'ListEventTypes',
+    operation: 'the event types',
     filtering: 'local',
     read: () => Promise.resolve({ items: [...EVENT_TYPES] }),
     optionOf: (type) => {
