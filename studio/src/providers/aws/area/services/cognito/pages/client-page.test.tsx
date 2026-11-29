@@ -1,16 +1,26 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
-import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, useLocation } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
+import { AreaLayout } from '../../../area-layout';
 import { AreaRootContext } from '../../../area-root';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { creationDateText } from '../../../components/format-date';
 import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
 import { PageResourcesContext } from '../../../components/page-resources';
-import { deleteUserPoolClient, describeUserPoolClient, type ClientRead, type UserPoolClient } from '../clients-api';
+import type { TokenPage } from '../../../components/use-token-listing';
+import {
+  deleteUserPoolClient,
+  describeUserPoolClient,
+  listUserPoolClients,
+  type ClientRead,
+  type ClientRow,
+  type UserPoolClient,
+} from '../clients-api';
 import { describeUserPool, type PoolRead } from '../pool-api';
 import { ClientPage } from './client-page';
 
@@ -18,6 +28,7 @@ vi.mock('../clients-api', async (load) => ({
   ...(await load<typeof import('../clients-api')>()),
   describeUserPoolClient: vi.fn(),
   deleteUserPoolClient: vi.fn(),
+  listUserPoolClients: vi.fn(),
 }));
 vi.mock('../pool-api', async (load) => ({
   ...(await load<typeof import('../pool-api')>()),
@@ -33,6 +44,8 @@ const SECRET = 'S3cr3t-0123456789-value';
 const describeClient = vi.mocked(describeUserPoolClient);
 const remove = vi.mocked(deleteUserPoolClient);
 const describePool = vi.mocked(describeUserPool);
+const listClients = vi.mocked(listUserPoolClients);
+const ui = createWrapper();
 const poolFound: PoolRead = {
   kind: 'found',
   pool: {
@@ -68,9 +81,10 @@ beforeEach(() => {
   describeClient.mockReset();
   remove.mockReset().mockResolvedValue(undefined);
   describePool.mockReset().mockResolvedValue(poolFound);
+  listClients.mockReset().mockResolvedValue({ items: [] });
 });
 
-function openPage(clientId = ID, result: AreaConnection['result'] = CONNECTED) {
+function openPage(clientId = ID, result: AreaConnection['result'] = CONNECTED, poolId = POOL) {
   const resources = vi.fn();
   const handOver = vi.fn<PageFlash['handOver']>();
   function Area() {
@@ -82,7 +96,7 @@ function openPage(clientId = ID, result: AreaConnection['result'] = CONNECTED) {
             <PageFlashContext.Provider value={{ show: vi.fn(), handOver }}>
               <ClientPage
                 connection={{ engineOrigin: ENGINE, result }}
-                params={{ pool_id: POOL, client_id: clientId }}
+                params={{ pool_id: poolId, client_id: clientId }}
               />
             </PageFlashContext.Provider>
           </PageResourcesContext.Provider>
@@ -100,8 +114,26 @@ function openPage(clientId = ID, result: AreaConnection['result'] = CONNECTED) {
   return { ...view, resources, handOver };
 }
 
-const heading = () => screen.findByRole('heading', { level: 1, name: 'Web app' });
+const headerOf = () => ui.findContentLayout()?.findHeader()?.findHeader();
+const heading = () =>
+  waitFor(() => {
+    const text = headerOf()?.findHeadingText().getElement();
+    if (text?.textContent !== 'Web app') throw new Error('The client is not shown');
+    return text;
+  });
 const button = (name: string) => screen.getByRole('button', { name });
+
+function headerButton(label: string) {
+  const found = headerOf()
+    ?.findActions()
+    ?.findAllButtons()
+    .find(
+      (candidate) =>
+        (candidate.getElement().getAttribute('aria-label') ?? candidate.getElement().textContent) === label,
+    );
+  if (!found) throw new Error(`The header has no ${label}`);
+  return found.getElement();
+}
 
 describe('the client', () => {
   it('shows loading, then the client titled by its name, with the notice word "user pool clients"', async () => {
@@ -217,7 +249,6 @@ describe('the secret', () => {
     await heading();
     expect(container).toHaveTextContent('Client secretHidden');
     expect(container).not.toHaveTextContent(SECRET);
-    expect(document.title).not.toContain(SECRET);
     fireEvent.click(button('Show'));
     expect(container).toHaveTextContent(SECRET);
     fireEvent.click(button('Hide'));
@@ -264,11 +295,28 @@ describe('what is not a client', () => {
     expect(describeClient).not.toHaveBeenCalled();
   });
 
-  it('says "User pool not found" when the pool is gone, and reads no client', async () => {
+  it('says "User pool not found" when the emulator does not hold the pool, and reads no client', async () => {
     describePool.mockResolvedValue({ kind: 'not-found' });
     openPage();
     expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
     expect(describeClient).not.toHaveBeenCalled();
+  });
+
+  it('says "User pool not found" for a pool id of no form, with nothing read', async () => {
+    openPage(ID, CONNECTED, 'create');
+    expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
+    expect(describePool).not.toHaveBeenCalled();
+    expect(describeClient).not.toHaveBeenCalled();
+  });
+
+  it('shows "Loading user pool" while the pool is read and the pool read\'s failure with "Retry"', async () => {
+    describePool.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'DescribeUserPool' }));
+    describeClient.mockResolvedValue(found());
+    openPage();
+    expect(screen.getByText('Loading user pool')).toBeInTheDocument();
+    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await heading();
   });
 });
 
@@ -319,32 +367,49 @@ it.each(failures)('shows %s in the read\'s place and "Retry" reads again', async
 });
 
 describe('"Delete"', () => {
-  async function confirmDelete() {
+  async function openDelete() {
     await heading();
-    fireEvent.click(button('Delete'));
-    const input = await screen.findByPlaceholderText('delete');
-    fireEvent.change(input, { target: { value: 'delete' } });
-    const dialogDelete = screen.getAllByRole('button', { name: 'Delete' }).at(-1);
-    if (dialogDelete === undefined) throw new Error('No delete button');
-    fireEvent.click(dialogDelete);
+    fireEvent.click(headerButton('Delete'));
+    return waitFor(() => {
+      const modal = ui.findModal();
+      if (!modal?.isVisible()) throw new Error('Delete confirmation is missing');
+      return modal;
+    });
+  }
+
+  type DeleteModal = Awaited<ReturnType<typeof openDelete>>;
+
+  function modalButton(modal: DeleteModal, label: string) {
+    const found = modal
+      .findFooter()
+      ?.findAllButtons()
+      .find((candidate) => candidate.findTextRegion()?.getElement().textContent === label);
+    if (!found) throw new Error(`Delete confirmation has no ${label}`);
+    return found.getElement();
+  }
+
+  function confirm(modal: DeleteModal) {
+    const field = modal.findContent().findInput()?.findNativeInput().getElement();
+    if (!field) throw new Error('Delete confirmation field is missing');
+    fireEvent.change(field, { target: { value: 'delete' } });
+    fireEvent.click(modalButton(modal, 'Delete'));
   }
 
   it('names the client and its id, and "Cancel" closes the dialog', async () => {
     describeClient.mockResolvedValue(found());
     openPage();
-    await heading();
-    fireEvent.click(button('Delete'));
-    expect(await screen.findByText(/To confirm, type delete\./)).toBeInTheDocument();
-    expect(document.body).toHaveTextContent(`Client ID ${ID}`);
-    expect(document.body).toHaveTextContent('Delete user pool client Web app?');
-    fireEvent.click(button('Cancel'));
-    await waitFor(() => expect(screen.queryByPlaceholderText('delete')).not.toBeInTheDocument());
+    const modal = await openDelete();
+    expect(modal.getElement()).toHaveAccessibleName('Delete user pool client Web app?');
+    expect(modal.findContent().getElement()).toHaveTextContent(`Client ID ${ID}`);
+    expect(modal.findContent().getElement()).toHaveTextContent('To confirm, type delete.');
+    fireEvent.click(modalButton(modal, 'Cancel'));
+    await waitFor(() => expect(ui.findModal()).toBeNull());
   });
 
   it('deleted, hands S8 of the pool over with "User pool client {name} deleted." and asks for no read of the client after it', async () => {
     describeClient.mockResolvedValue(found());
     const { handOver } = openPage();
-    await confirmDelete();
+    confirm(await openDelete());
     await waitFor(() => expect(handOver).toHaveBeenCalledOnce());
     expect(remove).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, ID, expect.any(AbortSignal));
     const [path, items] = handOver.mock.calls[0] ?? [];
@@ -367,26 +432,168 @@ describe('"Delete"', () => {
       }),
     );
     const { handOver } = openPage();
-    await confirmDelete();
-    expect(await screen.findByText(/Could not delete\./)).toBeInTheDocument();
+    const modal = await openDelete();
+    confirm(modal);
+    await waitFor(() => expect(modal.findContent().findAlert()?.getElement()).toHaveTextContent('Could not delete.'));
+    expect(modal.findContent().findAlert()?.getElement()).toHaveTextContent('DeleteUserPoolClient failed');
     expect(handOver).not.toHaveBeenCalled();
-    expect(screen.getByRole('heading', { level: 1, name: 'Web app' })).toBeInTheDocument();
+    expect(headerOf()?.findHeadingText().getElement()).toHaveTextContent('Web app');
   });
 
   it('(501) keeps the dialog with "Not implemented by the emulator" and DeleteUserPoolClient, the action disabled, "Delete" still on the page, and disabled when opened again', async () => {
     describeClient.mockResolvedValue(found());
     remove.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'DeleteUserPoolClient' }));
     const { handOver } = openPage();
-    await confirmDelete();
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(screen.getByText(/DeleteUserPoolClient/)).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Delete' }).at(-1)).toBeDisabled();
+    const first = await openDelete();
+    confirm(first);
+    await waitFor(() =>
+      expect(first.findContent().findAlert()?.findHeader()?.getElement()).toHaveTextContent(
+        'Not implemented by the emulator',
+      ),
+    );
+    expect(first.findContent().findAlert()?.getElement()).toHaveTextContent('DeleteUserPoolClient');
+    expect(modalButton(first, 'Delete')).toBeDisabled();
     expect(handOver).not.toHaveBeenCalled();
-    fireEvent.click(button('Cancel'));
-    await waitFor(() => expect(screen.queryByPlaceholderText('delete')).not.toBeInTheDocument());
-    fireEvent.click(button('Delete'));
-    await screen.findByText('Not implemented by the emulator');
-    expect(screen.getAllByRole('button', { name: 'Delete' }).at(-1)).toBeDisabled();
+    fireEvent.click(modalButton(first, 'Cancel'));
+    await waitFor(() => expect(ui.findModal()).toBeNull());
+    expect(headerButton('Delete')).toBeEnabled();
+    fireEvent.click(headerButton('Delete'));
+    const again = await waitFor(() => {
+      const modal = ui.findModal();
+      if (!modal?.isVisible()) throw new Error('Delete confirmation is missing');
+      return modal;
+    });
+    expect(again.findContent().findAlert()?.getElement()).toHaveTextContent(
+      'The emulator answered 501 Not Implemented for DeleteUserPoolClient.',
+    );
+    expect(modalButton(again, 'Delete')).toBeDisabled();
+    confirm(again);
     expect(remove).toHaveBeenCalledTimes(1);
+    expect(handOver).not.toHaveBeenCalled();
+  });
+});
+
+describe('in the area: the hand-over of a deleted client and the secret', () => {
+  const NEXT = { items: [{ id: 'zzz999', name: 'Other app' }] satisfies ClientRow[] };
+
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media,
+      matches: false,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function openArea() {
+    const titles = vi.fn<(title: string) => void>();
+    const start = `/aws/cognito/user-pools/${POOL}/clients/${ID}`;
+    function Area() {
+      const { pathname } = useLocation();
+      return (
+        <AreaLayout
+          connection={{ engineOrigin: ENGINE, result: CONNECTED }}
+          headerSelector="#studio-header"
+          onContentTarget={vi.fn()}
+          onPageTitle={titles}
+          routeChanges={pathname === start ? 0 : 1}
+        />
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={[start]}>
+        <QueryClientProvider client={new QueryClient()}>
+          <Area />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    return titles;
+  }
+
+  const flash = () => ui.findFlashbar()?.findItemsByType('success')[0]?.findContent()?.getElement();
+  const crumbs = () => ui.findBreadcrumbGroup()?.getElement().textContent;
+  const lastCrumb = () => ui.findBreadcrumbGroup()?.findBreadcrumbLinks().at(-1)?.getElement().textContent;
+
+  async function deleteIt() {
+    await heading();
+    fireEvent.click(headerButton('Delete'));
+    const modal = await waitFor(() => {
+      const open = ui.findModal();
+      if (!open?.isVisible()) throw new Error('Delete confirmation is missing');
+      return open;
+    });
+    const field = modal.findContent().findInput()?.findNativeInput().getElement();
+    const action = modal
+      .findFooter()
+      ?.findAllButtons()
+      .find((candidate) => candidate.findTextRegion()?.getElement().textContent === 'Delete');
+    if (!field || !action) throw new Error('Delete confirmation controls are missing');
+    fireEvent.change(field, { target: { value: 'delete' } });
+    fireEvent.click(action.getElement());
+  }
+
+  it('deleted: S8 opens with the flash, which stays while the pool answers and then the list', async () => {
+    describeClient.mockResolvedValue(found());
+    const pool = deferred<PoolRead>();
+    const list = deferred<TokenPage<ClientRow>>();
+    describePool.mockResolvedValueOnce(poolFound).mockReturnValueOnce(pool.promise);
+    listClients.mockReturnValueOnce(list.promise);
+    openArea();
+    await deleteIt();
+    await waitFor(() => expect(lastCrumb()).toBe('User pool clients'));
+    await waitFor(() => expect(describePool).toHaveBeenCalledTimes(2));
+    expect(remove).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, ID, expect.any(AbortSignal));
+    expect(flash()).toHaveTextContent('User pool client Web app deleted.');
+    expect(ui.findModal()).toBeNull();
+    expect(listClients).not.toHaveBeenCalled();
+    await act(async () => pool.resolve(poolFound));
+    await waitFor(() => expect(listClients).toHaveBeenCalledOnce());
+    expect(flash()).toHaveTextContent('User pool client Web app deleted.');
+    await act(async () => list.resolve(NEXT));
+    await waitFor(() => expect(ui.findTable()?.findRows()).toHaveLength(1));
+    expect(flash()).toHaveTextContent('User pool client Web app deleted.');
+  });
+
+  it('deleted while the list read refuses: the flash stays with the failure shown', async () => {
+    describeClient.mockResolvedValue(found());
+    listClients.mockRejectedValueOnce(
+      new RequestError({ kind: 'access-denied', operation: 'ListUserPoolClients', message: 'Read refused' }),
+    );
+    openArea();
+    await deleteIt();
+    await waitFor(() => expect(ui.findTable()?.findEmptySlot()?.getElement()).toHaveTextContent('Read refused'));
+    expect(flash()).toHaveTextContent('User pool client Web app deleted.');
+  });
+
+  it('holds the secret in no title, no crumb and no flash, shown or hidden, before and after the delete', async () => {
+    describeClient.mockResolvedValue(found({ secret: SECRET }));
+    const titles = openArea();
+    await heading();
+    expect(titles).toHaveBeenCalled();
+    expect(crumbs()).toContain(ID);
+    fireEvent.click(button('Show'));
+    expect(document.body).toHaveTextContent(SECRET);
+    for (const title of titles.mock.calls.map(([text]) => text)) expect(title).not.toContain(SECRET);
+    expect(crumbs()).not.toContain(SECRET);
+    expect(ui.findFlashbar()).toBeNull();
+    await deleteIt();
+    await waitFor(() => expect(flash()).toHaveTextContent('User pool client Web app deleted.'));
+    expect(flash()?.textContent).not.toContain(SECRET);
+    expect(crumbs()).not.toContain(SECRET);
+    for (const title of titles.mock.calls.map(([text]) => text)) expect(title).not.toContain(SECRET);
+    expect(document.body).not.toHaveTextContent(SECRET);
   });
 });

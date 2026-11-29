@@ -95,6 +95,81 @@ it('reads one client with both ids; the secret is among its members only when th
   expect(open.kind === 'found' && 'secret' in open.client).toBe(false);
 });
 
+it('gives every member of a full answer as the screens use it', async () => {
+  answer.mockReturnValueOnce(
+    Response.json({
+      UserPoolClient: {
+        UserPoolId: POOL,
+        ClientId: 'a1',
+        ClientName: 'app',
+        ClientSecret: 'shh',
+        CreationDate: 1_700_000_000,
+        LastModifiedDate: 1_700_000_100,
+        ExplicitAuthFlows: ['ALLOW_USER_SRP_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH'],
+        AccessTokenValidity: 10,
+        IdTokenValidity: 2,
+        RefreshTokenValidity: 30,
+        TokenValidityUnits: { AccessToken: 'minutes', IdToken: 'hours', RefreshToken: 'days' },
+        CallbackURLs: ['https://example.com/cb'],
+        LogoutURLs: ['https://example.com/out'],
+        DefaultRedirectURI: 'https://example.com/cb',
+        AllowedOAuthFlows: ['code'],
+        AllowedOAuthScopes: ['openid', 'email'],
+        AllowedOAuthFlowsUserPoolClient: true,
+        SupportedIdentityProviders: ['COGNITO'],
+        AuthSessionValidity: 5,
+        EnableTokenRevocation: true,
+        RefreshTokenRotation: { Feature: 'ENABLED', RetryGracePeriodSeconds: 30 },
+      },
+    }),
+  );
+  const read = await describeUserPoolClient(endpoint, POOL, 'a1', signal());
+  expect(read).toEqual({
+    kind: 'found',
+    client: {
+      id: 'a1',
+      name: 'app',
+      secret: 'shh',
+      created: new Date(1_700_000_000_000),
+      lastModified: new Date(1_700_000_100_000),
+      flows: ['ALLOW_USER_SRP_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH'],
+      accessTokenValidity: 10,
+      idTokenValidity: 2,
+      refreshTokenValidity: 30,
+      units: { accessToken: 'minutes', idToken: 'hours', refreshToken: 'days' },
+      callbackUrls: ['https://example.com/cb'],
+      logoutUrls: ['https://example.com/out'],
+      defaultRedirectUri: 'https://example.com/cb',
+      oauthFlows: ['code'],
+      oauthScopes: ['openid', 'email'],
+      oauthEnabled: true,
+      identityProviders: ['COGNITO'],
+      authSessionValidity: 5,
+      tokenRevocation: true,
+      rotation: 'ENABLED',
+      rotationGraceSeconds: 30,
+    },
+  });
+});
+
+it('gives a client the answer holds little of with its sets empty and nothing else', async () => {
+  answer.mockReturnValueOnce(Response.json({ UserPoolClient: { ClientName: 'bare', ClientSecret: '' } }));
+  await expect(describeUserPoolClient(endpoint, POOL, 'a9', signal())).resolves.toEqual({
+    kind: 'found',
+    client: {
+      id: 'a9',
+      name: 'bare',
+      flows: [],
+      units: {},
+      callbackUrls: [],
+      logoutUrls: [],
+      oauthFlows: [],
+      oauthScopes: [],
+      identityProviders: [],
+    },
+  });
+});
+
 it.each(['', 'a b', 'a/b', 'x'.repeat(129)])('says "client not found" for the id %j with nothing sent', async (id) => {
   await expect(describeUserPoolClient(endpoint, POOL, id, signal())).resolves.toEqual({ kind: 'not-found' });
   expect(requests).toEqual([]);
@@ -108,7 +183,24 @@ it('says "client not found" for ResourceNotFoundException, and rejects any other
   });
   answer.mockReturnValueOnce(refusal('InternalErrorException', 'no'));
   await expect(describeUserPoolClient(endpoint, POOL, 'a1', signal())).rejects.toMatchObject({
-    failure: { kind: 'other', operation: 'DescribeUserPoolClient', code: 'InternalErrorException' },
+    failure: {
+      kind: 'other',
+      operation: 'DescribeUserPoolClient',
+      code: 'InternalErrorException',
+      message: 'no',
+    },
+  });
+});
+
+it("carries ListUserPoolClients and the emulator's code and message in a refusal", async () => {
+  answer.mockReturnValue(refusal('ResourceNotFoundException', 'User pool does not exist.'));
+  await expect(listUserPoolClients(endpoint, POOL, undefined, signal())).rejects.toMatchObject({
+    failure: {
+      kind: 'other',
+      operation: 'ListUserPoolClients',
+      code: 'ResourceNotFoundException',
+      message: 'User pool does not exist.',
+    },
   });
 });
 

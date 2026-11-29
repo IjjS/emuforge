@@ -88,15 +88,25 @@ it('keeps a flow outside the enumeration among the options when the client has i
   expect(multiselect?.findDropdown().findOptionByValue('SOMETHING_NEW')).not.toBeNull();
 });
 
-it("shows the field's message under it once the form is tried", () => {
-  render(
+function errorOf(container: HTMLElement, label: string) {
+  const field = createWrapper(container)
+    .findAllFormFields()
+    .find((candidate) => candidate.findLabel()?.getElement().textContent === label);
+  if (!field) throw new Error(`No field labelled ${label}`);
+  return field.findError()?.getElement().textContent;
+}
+
+it("shows the field's message under it once the form is tried, and under no other field", () => {
+  const { container } = render(
     <Harness
       showErrors
       initial={{ ...initialClientForm(), name: 'a/b', accessToken: { amount: '4', unit: 'minutes' } }}
     />,
   );
-  expect(screen.getByText('Use letters, digits, spaces and _ + = , . @ - only.')).toBeInTheDocument();
-  expect(screen.getByText('Enter a whole number that is from 5 minutes to 1 day.')).toBeInTheDocument();
+  expect(errorOf(container, 'User pool client name')).toBe('Use letters, digits, spaces and _ + = , . @ - only.');
+  expect(errorOf(container, 'Access token validity')).toBe('Enter a whole number that is from 5 minutes to 1 day.');
+  expect(errorOf(container, 'ID token validity')).toBeUndefined();
+  expect(errorOf(container, 'Refresh token validity')).toBeUndefined();
 });
 
 it('changes a validity by its number and by its unit', () => {
