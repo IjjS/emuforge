@@ -77,7 +77,7 @@ describe('the list', () => {
     const { table, resources } = openPage();
     expect(resources).toHaveBeenCalledWith({ word: 'user pools' });
     await waitFor(() => expect(table.findRows()).toHaveLength(2));
-    expect(header(table)?.findHeader()?.find('h1')?.getElement()).toHaveTextContent(/^User pools/);
+    expect(header(table)?.findHeader()?.findHeadingText().getElement()).toHaveTextContent(/^User pools/);
     expect(
       table
         .findColumnHeaders()
