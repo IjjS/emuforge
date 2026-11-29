@@ -21,11 +21,21 @@ let latest: string;
 
 function Field({ start, type }: { start: string; type: StateMachineType }) {
   const [value, setValue] = useState(start);
-  latest = value;
-  return <DefinitionField engineOrigin={ENGINE} value={value} onChange={setValue} type={type} />;
+  return (
+    <DefinitionField
+      engineOrigin={ENGINE}
+      value={value}
+      onChange={(next) => {
+        latest = next;
+        setValue(next);
+      }}
+      type={type}
+    />
+  );
 }
 
 function renderField(start = COMPACT, type: StateMachineType = 'STANDARD') {
+  latest = start;
   const view = render(<Field start={start} type={type} />);
   return {
     page: createWrapper(view.container),
@@ -43,7 +53,9 @@ function button(page: Page, label: string) {
 }
 
 function textarea(page: Page) {
-  return page.findTextarea()!.findNativeTextarea().getElement();
+  const found = page.findTextarea();
+  if (found === null) throw new Error('Expected the definition textarea');
+  return found.findNativeTextarea().getElement();
 }
 
 /** The alert's header and content, a space between. */

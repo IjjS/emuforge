@@ -1,8 +1,4 @@
-import {
-  AttachRolePolicyCommand,
-  CreateRoleCommand,
-  IAMClient,
-} from '@aws-sdk/client-iam';
+import { AttachRolePolicyCommand, CreateRoleCommand, IAMClient } from '@aws-sdk/client-iam';
 import {
   CreateFunctionCommand,
   CreateFunctionUrlConfigCommand,

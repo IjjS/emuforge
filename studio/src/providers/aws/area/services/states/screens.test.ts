@@ -10,11 +10,22 @@ function screenAt(path: string) {
 }
 
 describe("Step Functions' screens", () => {
-  it("register S1 at the service route and at its own path, and S3 at a machine's address", () => {
+  it("register S1 at the service route and at its own path, S2 below it, and S3 at a machine's address", () => {
     expect(SCREENS.map((screen) => screen.paths)).toEqual([
       ['/aws/states', '/aws/states/state-machines'],
+      ['/aws/states/state-machines/create'],
       ['/aws/states/state-machines/machine/{arn}'],
     ]);
+  });
+
+  it('title S2 "Create state machine" with the crumbs State machines > Create state machine', () => {
+    const screen = screenAt('/aws/states/state-machines/create');
+    expect(screen.title).toBe('Create state machine');
+    expect(screen.crumbs).toEqual([
+      { text: 'State machines', href: '/aws/states/state-machines' },
+      { text: 'Create state machine' },
+    ]);
+    expect(screen.navigation).toBe(NAVIGATION);
   });
 
   it("title S3 by the machine's name off the ARN, with the crumbs State machines > {name}", () => {

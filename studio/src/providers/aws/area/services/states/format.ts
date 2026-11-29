@@ -200,3 +200,17 @@ export function reusePeriodError(typed: string): string | undefined {
     ? `Enter a whole number of seconds from ${String(REUSE_PERIOD_MIN)} to ${String(REUSE_PERIOD_MAX)}.`
     : undefined;
 }
+
+/** The page's title, its `h1` and its crumb. */
+export const CREATE_STATE_MACHINE_TITLE = 'Create state machine';
+
+/** The definition the form opens with: one `Pass` state that ends, which the emulator accepts. */
+export const START_DEFINITION = JSON.stringify(
+  {
+    Comment: 'One Pass state that ends the execution.',
+    StartAt: 'Hello',
+    States: { Hello: { Type: 'Pass', End: true } },
+  },
+  null,
+  2,
+);

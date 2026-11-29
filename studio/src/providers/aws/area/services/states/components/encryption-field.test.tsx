@@ -34,11 +34,21 @@ let latest: EncryptionValue;
 
 function Field({ connection, start }: { connection: AreaConnection; start: EncryptionValue }) {
   const [value, setValue] = useState(start);
-  latest = value;
-  return <EncryptionField connection={connection} value={value} onChange={setValue} showErrors />;
+  return (
+    <EncryptionField
+      connection={connection}
+      value={value}
+      onChange={(next) => {
+        latest = next;
+        setValue(next);
+      }}
+      showErrors
+    />
+  );
 }
 
 function renderField(start: EncryptionValue = AWS_OWNED, connection = CONNECTED) {
+  latest = start;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>

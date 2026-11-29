@@ -118,7 +118,7 @@ export function DefinitionField({
         onChange={onChange}
         disabled={disabled}
         rows={16}
-        textareaRef={textareaRef}
+        {...(textareaRef === undefined ? {} : { textareaRef })}
       />
       <SpaceBetween direction="horizontal" size="xs">
         <Button formAction="none" disabled={disabled} onClick={handleFormat}>

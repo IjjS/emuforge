@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { ChoiceOption, ChoiceSource } from '../../../components/use-paged-choices';
 import { NOT_IN_LIST } from '../format';
@@ -9,6 +9,16 @@ import { NOT_IN_LIST } from '../format';
 
 type Page<T> = Awaited<ReturnType<ChoiceSource<T>['read']>>;
 
+/** `page`, its values added to `seen`, `ended` called at the list's end; each further page it reads watched alike. */
+function watchedPage<T>(page: Page<T>, valueOf: (item: T) => string, seen: Set<string>, ended: () => void): Page<T> {
+  for (const item of page.items) seen.add(valueOf(item));
+  if (page.next === undefined) ended();
+  const { readNext } = page;
+  return readNext === undefined
+    ? page
+    : { ...page, readNext: async (signal) => watchedPage(await readNext(signal), valueOf, seen, ended) };
+}
+
 /** `source` watched for the values its last whole read held, and whether `chosen` was missing from them. */
 export function useListedChoice<T>(
   source: ChoiceSource<T>,
@@ -17,15 +27,15 @@ export function useListedChoice<T>(
   const seen = useRef(new Set<string>());
   const [listed, setListed] = useState<ReadonlySet<string>>();
 
-  const watch = useCallback(
-    (page: Page<T>): Page<T> => {
-      for (const item of page.items) seen.current.add(source.optionOf(item).value);
-      if (page.next === undefined) setListed(new Set(seen.current));
-      const { readNext } = page;
-      return readNext === undefined ? page : { ...page, readNext: async (signal) => watch(await readNext(signal)) };
-    },
-    [source],
-  );
+  const watch = (page: Page<T>): Page<T> =>
+    watchedPage(
+      page,
+      (item) => source.optionOf(item).value,
+      seen.current,
+      () => {
+        setListed(new Set(seen.current));
+      },
+    );
 
   const chosenValue = chosen === undefined ? undefined : source.optionOf(chosen).value;
   const missing = chosenValue !== undefined && listed !== undefined && !listed.has(chosenValue);
@@ -41,8 +51,9 @@ export function useListedChoice<T>(
       optionOf: (choice): ChoiceOption => {
         const option = source.optionOf(choice);
         if (!missing || option.value !== chosenValue) return option;
-        const { tags: _tags, ...rest } = option;
-        return { ...rest, description: NOT_IN_LIST };
+        const marked: ChoiceOption = { ...option, description: NOT_IN_LIST };
+        delete marked.tags;
+        return marked;
       },
     },
   };

@@ -1,5 +1,13 @@
 import type { ScreenNavigation, ServiceScreen } from '../../screens';
-import { MACHINE_PATH, machinePageTitle, STATE_MACHINES_PATH, STATES_PATH } from './format';
+import {
+  CREATE_STATE_MACHINE_PATH,
+  CREATE_STATE_MACHINE_TITLE,
+  MACHINE_PATH,
+  machinePageTitle,
+  STATE_MACHINES_PATH,
+  STATES_PATH,
+} from './format';
+import { CreateStateMachinePage } from './pages/create-state-machine-page';
 import { STATE_MACHINES_TITLE, StateMachineListPage } from './pages/state-machine-list-page';
 import { StateMachinePage } from './pages/state-machine-page';
 
@@ -18,6 +26,14 @@ export const SCREENS: readonly ServiceScreen[] = [
     crumbs: [{ text: STATE_MACHINES_TITLE }],
     navigation: NAVIGATION,
     Page: StateMachineListPage,
+  },
+  // S2, "Create state machine" (task 2).
+  {
+    paths: [CREATE_STATE_MACHINE_PATH],
+    title: CREATE_STATE_MACHINE_TITLE,
+    crumbs: [{ text: STATE_MACHINES_TITLE, href: STATE_MACHINES_PATH }, { text: CREATE_STATE_MACHINE_TITLE }],
+    navigation: NAVIGATION,
+    Page: CreateStateMachinePage,
   },
   // S3, a state machine (tasks 1, 6): addressed by its ARN as one segment, its name off the ARN before any read.
   {
