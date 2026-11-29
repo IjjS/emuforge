@@ -1,0 +1,116 @@
+import type { PasswordPolicy } from './pool-api';
+import type { UserAttribute } from './users-api';
+
+// The words of a user and the username's rule by the pool's sign-in kind (issue 134, requirement sections 3 and 4).
+
+const STATUSES: Record<string, string> = {
+  FORCE_CHANGE_PASSWORD: 'Force change password',
+  CONFIRMED: 'Confirmed',
+  UNCONFIRMED: 'Unconfirmed',
+  RESET_REQUIRED: 'Reset required',
+};
+
+/** A user's status in words; another status as the emulator gave it, an absent one "-". */
+export function statusText(status: string | undefined): string {
+  if (status === undefined || status === '') return '-';
+  return Object.hasOwn(STATUSES, status) ? (STATUSES[status] as string) : status;
+}
+
+/** "Enabled" or "Disabled"; an absent value "-". */
+export function enabledText(enabled: boolean | undefined): string {
+  if (enabled === undefined) return '-';
+  return enabled ? 'Enabled' : 'Disabled';
+}
+
+/** How the pool's users sign in, as S6's username field follows it. */
+export type SignInKind = 'username' | 'email' | 'phone' | 'both';
+
+/** The sign-in kind of a pool's `UsernameAttributes`; any set that is none of the four is a plain username. */
+export function signInKind(usernameAttributes: readonly string[]): SignInKind {
+  const set = new Set(usernameAttributes);
+  if (set.size === 1 && set.has('email')) return 'email';
+  if (set.size === 1 && set.has('phone_number')) return 'phone';
+  if (set.size === 2 && set.has('email') && set.has('phone_number')) return 'both';
+  return 'username';
+}
+
+export const USERNAME_RULE = '1 to 128 characters. No spaces.';
+export const LOWER_CASE_SENTENCE = 'This pool stores usernames in lower case.';
+
+const FIELDS: Record<SignInKind, { label: string; rule: string }> = {
+  username: { label: 'Username', rule: USERNAME_RULE },
+  email: {
+    label: 'Email address',
+    rule: 'Users of this pool sign in with an email address. The emulator gives each user an ID as its username.',
+  },
+  phone: {
+    label: 'Phone number',
+    rule: 'Users of this pool sign in with a phone number. The emulator gives each user an ID as its username.',
+  },
+  both: {
+    label: 'Email address or phone number',
+    rule: 'Users of this pool sign in with an email address or a phone number. The emulator gives each user an ID as its username.',
+  },
+};
+
+/** S6's username field for a pool: its label, the rule or sentence under it, and the lower case sentence when it applies. */
+export function usernameField(
+  usernameAttributes: readonly string[],
+  caseSensitive: boolean | undefined,
+): { label: string; constraint: string[] } {
+  const { label, rule } = FIELDS[signInKind(usernameAttributes)];
+  return { label, constraint: caseSensitive === false ? [rule, LOWER_CASE_SENTENCE] : [rule] };
+}
+
+/** The username's own rule: 1 to 128 characters, no white space. Its message, or `undefined` when it passes. */
+export function usernameError(username: string, label = 'username'): string | undefined {
+  const word = label.charAt(0).toLowerCase() + label.slice(1);
+  if (username === '') return `Enter ${word.startsWith('email') ? 'an' : 'a'} ${word}.`;
+  if ([...username].length > 128) return `Enter a ${word} of up to 128 characters.`;
+  if (/\s/u.test(username)) return `A ${word} cannot hold a space.`;
+  return undefined;
+}
+
+/** One row of the attributes a user is made with: the schema's attribute chosen, and its value. */
+export interface AttributeRow {
+  attribute: string;
+  value: string;
+}
+
+export interface AttributeRowError {
+  attribute?: string;
+  value?: string;
+}
+
+const emptyRow = ({ attribute, value }: AttributeRow) => attribute === '' && value === '';
+
+/** The rows that are sent: a row with no attribute and no value is not one. */
+export function sentAttributes(rows: readonly AttributeRow[]): UserAttribute[] {
+  return rows.filter((row) => !emptyRow(row)).map(({ attribute, value }) => ({ name: attribute, value }));
+}
+
+/** Each row's messages, at the row's own place: a value without an attribute, an attribute without a value. */
+export function attributeRowErrors(rows: readonly AttributeRow[]): AttributeRowError[] {
+  return rows.map((row) => {
+    if (emptyRow(row)) return {};
+    if (row.attribute === '') return { attribute: 'Choose an attribute.' };
+    if (row.value === '') return { value: `Enter a value for ${row.attribute}.` };
+    return {};
+  });
+}
+
+/** The pool's password policy as one sentence for the password field; empty when the read gave none of it. */
+export function passwordPolicyText(policy: PasswordPolicy): string {
+  const parts: string[] = [];
+  if (policy.minimumLength !== undefined) parts.push(`Minimum length ${String(policy.minimumLength)}.`);
+  const required = [
+    policy.requireUppercase === true ? 'upper case letters' : undefined,
+    policy.requireLowercase === true ? 'lower case letters' : undefined,
+    policy.requireNumbers === true ? 'numbers' : undefined,
+    policy.requireSymbols === true ? 'symbols' : undefined,
+  ].filter((word) => word !== undefined);
+  const known = [policy.requireUppercase, policy.requireLowercase, policy.requireNumbers, policy.requireSymbols];
+  if (required.length > 0) parts.push(`Requires ${required.join(', ')}.`);
+  else if (known.some((flag) => flag !== undefined)) parts.push('No character types are required.');
+  return parts.join(' ');
+}
