@@ -4,27 +4,46 @@ import Header from '@cloudscape-design/components/header';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import { useImperativeHandle, useRef, type Ref } from 'react';
 
-import type { TagRow, TagRowError } from '../lib/tag-rows';
+import type { TagRow, TagRowError, TagValueError } from '../lib/tag-rows';
 
 export interface TagsFieldRef {
   focusKey: (index: number) => void;
+  focusValue: (index: number) => void;
 }
 
 interface TagsFieldProps {
   rows: readonly TagRow[];
   onChange: (rows: TagRow[]) => void;
   errors?: readonly (TagRowError | undefined)[] | undefined;
+  valueErrors?: readonly (TagValueError | undefined)[] | undefined;
   disabled?: boolean | undefined;
+  /** The most rows the field takes; with that many "Add tag" is unavailable and `maxRowsReason` says why. */
+  maxRows?: number | undefined;
+  maxRowsReason?: string | undefined;
   ref?: Ref<TagsFieldRef> | undefined;
 }
 
-/** The optional tags section. The form validates its rows on submit and focuses the first failing key. */
-export function TagsField({ rows, onChange, errors, disabled, ref }: TagsFieldProps) {
+/**
+ * The optional tags section. The form validates its rows on submit, shows each key's and each value's message at its
+ * field and focuses the first failing field.
+ */
+export function TagsField({
+  rows,
+  onChange,
+  errors,
+  valueErrors,
+  disabled,
+  maxRows,
+  maxRowsReason,
+  ref,
+}: TagsFieldProps) {
   const keys = useRef(new Map<number, InputProps.Ref>());
+  const values = useRef(new Map<number, InputProps.Ref>());
   useImperativeHandle(
     ref,
     () => ({
       focusKey: (index) => keys.current.get(index)?.focus(),
+      focusValue: (index) => values.current.get(index)?.focus(),
     }),
     [],
   );
@@ -33,13 +52,16 @@ export function TagsField({ rows, onChange, errors, disabled, ref }: TagsFieldPr
     onChange(rows.map((row, rowIndex) => (index === rowIndex ? { ...row, ...changes } : row)));
   };
 
+  const atLimit = maxRows !== undefined && rows.length >= maxRows;
+
   return (
     <Container header={<Header variant="h2">Tags - optional</Header>}>
       <AttributeEditor
         items={rows}
         addButtonText="Add tag"
         removeButtonText="Remove"
-        disableAddButton={disabled === true}
+        disableAddButton={disabled === true || atLimit}
+        {...(atLimit && maxRowsReason !== undefined && { additionalInfo: maxRowsReason })}
         isItemRemovable={() => disabled !== true}
         onAddButtonClick={() => onChange([...rows, { key: '', value: '' }])}
         onRemoveButtonClick={({ detail }) => onChange(rows.filter((_, index) => index !== detail.itemIndex))}
@@ -64,8 +86,16 @@ export function TagsField({ rows, onChange, errors, disabled, ref }: TagsFieldPr
           },
           {
             label: 'Value - optional',
+            errorText: (_, index) => valueErrors?.[index],
             control: (row, index) => (
               <Input
+                ref={(value) => {
+                  if (value === null) {
+                    values.current.delete(index);
+                  } else {
+                    values.current.set(index, value);
+                  }
+                }}
                 value={row.value}
                 disabled={disabled === true}
                 onChange={({ detail }) => changeRow(index, { value: detail.value })}

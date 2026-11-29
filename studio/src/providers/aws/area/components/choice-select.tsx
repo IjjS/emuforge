@@ -16,6 +16,9 @@ import { usePagedChoices, type ChoiceSource, type PagedChoices } from './use-pag
 // source that sends it, starts the choices again; a failed page says so with "Retry" and keeps the choices shown. A
 // choice made stays shown as chosen whatever the list then shows. It names no service.
 
+/** The description of a value a modify form starts on that the emulator's list no longer holds (C2a), for the four services. */
+export const NOT_IN_LIST = "Not in the emulator's list";
+
 /** The option value of the fixed first choice; no source's value is empty. */
 const FIXED = '';
 
