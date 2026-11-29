@@ -1,4 +1,6 @@
-import { expect, test } from './support';
+import { EnvError, expect, test } from './support';
+import { directIam } from './support/aws-clients-general';
+import { formField, openSelect } from './support/form-choices';
 import { SEOUL } from './support/service-screens';
 import { fixture } from './services/kms/fixture';
 import { button, content, dateText, field, flash, footer, openModal, openTab, expectEmptyTable, expectTableRows, rotationHistoryView, submit, ui } from './services/kms/screen';
@@ -18,9 +20,8 @@ test('studio.kms-manage-aliases', async ({ ctx, page }) => {
   expect(await directAlias()).toMatchObject({ AliasName: alias, TargetKeyId: first });
   await expectTableRows(page, 'Aliases', [1], [[alias]]);
   await openModal(page, 'Reassign alias ' + alias, 'Reassign alias');
-  const picker = ui.findModal().findContent().findSelect();
-  await page.locator(picker.findTrigger().toSelector()).click();
-  await page.locator(picker.findDropdown().findOptionByValue(second).toSelector()).click();
+  const secondArn = (await f.kms.describeKey({ KeyId: second })).KeyMetadata!.Arn!;
+  await (await openSelect(formField(content(page), 'Target key'))).choose(secondArn);
   await submit(page, 'Reassign alias', 'Alias reassigned.');
   expect(await directAlias()).toMatchObject({ AliasName: alias, TargetKeyId: second });
   await expectEmptyTable(page, 'Aliases', 'No aliases');
@@ -93,11 +94,19 @@ test('studio.kms-edit-policy', async ({ ctx, page }) => {
 test('studio.kms-manage-grants', async ({ ctx, page }) => {
   const f = await fixture(ctx);
   const id = await f.seed('grant');
-  const principal = 'arn:aws:iam::000000000000:role/' + f.prefix;
+  const role = await directIam(ctx, f.emulatorPort, 'CreateRole', {
+    RoleName: f.prefix,
+    AssumeRolePolicyDocument: JSON.stringify({
+      Version: '2012-10-17',
+      Statement: [{ Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' }],
+    }),
+  });
+  const principal = 'error' in role ? undefined : /<Arn>([^<]+)<\/Arn>/.exec(role.body)?.[1];
+  if (principal === undefined) throw new EnvError('direct CreateRole gave no role ARN');
   const grants = async () => (await f.kms.listGrants({ KeyId: id })).Grants!;
   await openTab(page, id, 'Access');
   await openModal(page, 'Create grant');
-  await field(page, 'Grantee principal ARN').fill(principal);
+  await (await openSelect(formField(content(page), 'Grantee principal'))).choose(principal);
   const picker = ui.findModal().findContent().findMultiselect();
   await page.locator(picker.findTrigger().toSelector()).click();
   await page.locator(picker.findDropdown().findOptionByValue('Encrypt').toSelector()).click();
