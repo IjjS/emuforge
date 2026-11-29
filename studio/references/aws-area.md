@@ -164,7 +164,8 @@ introduction keeps every page it has, its route included.
   heading's description counts the resource
   kinds with a screen ("{n} of {m} resource kinds have a screen.", a sub-service's own entry not counted); from 12
   parts a filter "Find a resource kind" narrows them, announcing "{n} matches", with "No resource kind matches
-  "{text}"." and "Clear filter" when none does. No other text is on the page but the labels and the group names.
+  "{text}"." and "Clear filter" when none does. No other text is on the page but the labels, the group names and the
+  sub-services' names.
 
 ## The emulator line
 
