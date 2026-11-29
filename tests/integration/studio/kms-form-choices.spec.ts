@@ -20,6 +20,7 @@ import {
 } from './support/form-choices';
 import { ACTION } from './support/frame';
 import { Lines } from './support/lines';
+import { checkPrefix } from './support/service-screens';
 import { fixture } from './services/kms/fixture';
 import { button, content, footer, list, openModal, openTab, submit } from './services/kms/screen';
 
@@ -111,8 +112,10 @@ test('studio.kms-alias-and-grant-choose-from-the-emulator', async ({ ctx, page }
   const c = await key({ description: `${f.prefix} C`, spec: 'RSA_2048', usage: 'ENCRYPT_DECRYPT' });
   const e = await key({ description: `${f.prefix} E`, pendingDeletion: true });
   const s = await key({ description: `${f.prefix} S`, spec: 'RSA_2048', usage: 'SIGN_VERIFY' });
-  const role = await principal(ctx, port, 'role', `${f.prefix}-role`);
-  const user = await principal(ctx, port, 'user', `${f.prefix}-user`);
+  // IAM names take 64 characters at most: the principals carry a prefix shorter than the check's.
+  const names = checkPrefix(ctx, 'grant');
+  const role = await principal(ctx, port, 'role', `${names}-role`);
+  const user = await principal(ctx, port, 'user', `${names}-user`);
   const account = a.arn.split(':')[4] ?? '';
 
   await lines.line(
@@ -149,8 +152,8 @@ test('studio.kms-alias-and-grant-choose-from-the-emulator', async ({ ctx, page }
       const dialog = content(page);
       const grantees = await openSelect(formField(dialog, 'Grantee principal'));
       await grantees.expectOption(`arn:aws:iam::${account}:root`, 'This account');
-      await grantees.expectOption(role, `${f.prefix}-role`);
-      await grantees.expectOption(user, `${f.prefix}-user`);
+      await grantees.expectOption(role, `${names}-role`);
+      await grantees.expectOption(user, `${names}-user`);
       await grantees.choose(role);
       await (await openSelect(formField(dialog, 'Retiring principal - optional'))).choose(user);
       const operations = await openMultiselect(formField(dialog, 'Allowed operations'));
@@ -177,9 +180,9 @@ test('studio.kms-alias-and-grant-choose-from-the-emulator', async ({ ctx, page }
     const first = await openSelect(grantee);
     await first.expectOption(role);
     await first.close();
-    const later = await principal(ctx, port, 'role', `${f.prefix}-later`);
+    const later = await principal(ctx, port, 'role', `${names}-later`);
     const again = await openSelect(grantee);
-    await again.expectOption(later, `${f.prefix}-later`);
+    await again.expectOption(later, `${names}-later`);
     await again.close();
     await button(footer(page), 'Cancel').click(ACTION);
   });

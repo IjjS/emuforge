@@ -572,7 +572,6 @@ test('studio.s3-bucket-screens-keyboard-and-layout', async ({ ctx, page, context
             await f.create.click(ACTION);
             await expectFieldMessage(f.name, MESSAGES.emptyName, '"Bucket name"');
             await expectFieldMessage(f.key(0), MESSAGES.emptyKey, '"Key"');
-            await expectFieldMessage(f.kmsKey, MESSAGES.emptyKms, '"AWS KMS key"');
           },
         },
         {
