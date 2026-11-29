@@ -45,9 +45,7 @@ export async function listUserPools(
           },
         ],
   );
-  return answer.NextToken === undefined || answer.NextToken === ''
-    ? { items }
-    : { items, next: answer.NextToken };
+  return answer.NextToken === undefined || answer.NextToken === '' ? { items } : { items, next: answer.NextToken };
 }
 
 /** Deletes the pool `poolId`. */

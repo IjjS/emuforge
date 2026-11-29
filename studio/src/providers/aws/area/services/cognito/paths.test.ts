@@ -85,9 +85,7 @@ const screens: AreaScreen[] = Object.entries(PATTERNS).map(([name, pattern]) => 
 
 /** The screen the area opens at `pathname`: of those matching, the one with a literal segment first. */
 function screenAt(pathname: string): string | undefined {
-  const [match] = matchingScreens(screens, '/cognito', pathname).sort((a, b) =>
-    comparePatterns(a.pattern, b.pattern),
-  );
+  const [match] = matchingScreens(screens, '/cognito', pathname).sort((a, b) => comparePatterns(a.pattern, b.pattern));
   return match?.screen.title as string | undefined;
 }
 

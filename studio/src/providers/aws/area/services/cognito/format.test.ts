@@ -2,13 +2,13 @@ import { expect, it } from 'vitest';
 
 import { deletionProtectionText, mfaText, signInText, tierText } from './format';
 
-it('writes deletion protection, MFA and a tier in the requirement\'s words', () => {
+it("writes deletion protection, MFA and a tier in the requirement's words", () => {
   expect([deletionProtectionText('ACTIVE'), deletionProtectionText('INACTIVE')]).toEqual(['On', 'Off']);
   expect([mfaText('OFF'), mfaText('OPTIONAL'), mfaText('ON')]).toEqual(['Off', 'Optional', 'Required']);
   expect([tierText('LITE'), tierText('ESSENTIALS'), tierText('PLUS')]).toEqual(['Lite', 'Essentials', 'Plus']);
 });
 
-it('writes the sign-in kind from the pool\'s username attributes', () => {
+it("writes the sign-in kind from the pool's username attributes", () => {
   expect(signInText(undefined)).toBe('Username');
   expect(signInText([])).toBe('Username');
   expect(signInText(['email'])).toBe('Email');

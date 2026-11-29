@@ -33,6 +33,9 @@ export function useDeleteUserPool(
     async (poolId: string, signal: AbortSignal) => {
       if (endpoint === undefined) noEndpoint();
       await deleteUserPool(endpoint, poolId, signal);
+      // A read of the list already out began before the delete: it is ended, not joined, so the list's read again
+      // is a request sent after the delete and an earlier answer never shows the pool again.
+      await client.cancelQueries({ queryKey: COGNITO_KEYS.pools() });
       void client.invalidateQueries({ queryKey: COGNITO_KEYS.pools() });
       void client.invalidateQueries({ queryKey: COGNITO_KEYS.pool(poolId) });
     },

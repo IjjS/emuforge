@@ -24,8 +24,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const refusal = (code: string, message: string) =>
-  Response.json({ __type: code, message }, { status: 400 });
+const refusal = (code: string, message: string) => Response.json({ __type: code, message }, { status: 400 });
 
 it('reads the first page with MaxResults 25 and no token', async () => {
   answer.mockReturnValue(Response.json({ UserPools: [] }));
@@ -60,7 +59,7 @@ it('reads a page with the token given and gives its rows and the next token', as
   expect(requests).toEqual([{ operation: 'ListUserPools', body: { MaxResults: 25, NextToken: 'page-2' } }]);
 });
 
-it('carries ListUserPools and the emulator\'s code and message in a refusal', async () => {
+it("carries ListUserPools and the emulator's code and message in a refusal", async () => {
   answer.mockReturnValue(refusal('InternalErrorException', 'Could not list.'));
   await expect(listUserPools(endpoint, undefined, signal())).rejects.toMatchObject({
     failure: { kind: 'other', operation: 'ListUserPools', code: 'InternalErrorException', message: 'Could not list.' },
@@ -73,7 +72,7 @@ it('deletes the pool by the id given', async () => {
   expect(requests).toEqual([{ operation: 'DeleteUserPool', body: { UserPoolId: 'us-east-1_a' } }]);
 });
 
-it('carries DeleteUserPool and the emulator\'s code and message in a refusal', async () => {
+it("carries DeleteUserPool and the emulator's code and message in a refusal", async () => {
   answer.mockReturnValue(refusal('InvalidParameterException', 'Deletion protection is active.'));
   await expect(deleteUserPool(endpoint, 'us-east-1_a', signal())).rejects.toMatchObject({
     failure: {
