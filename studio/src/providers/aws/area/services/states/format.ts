@@ -73,6 +73,11 @@ export function machinePageTitle(arn: string): string {
   return machineName(arn) ?? arn;
 }
 
+/** S6's title and last crumb: the execution's name off its ARN, or the address's text when it is no execution's ARN. */
+export function executionPageTitle(arn: string): string {
+  return executionName(arn)?.name ?? arn;
+}
+
 /**
  * A machine as a list shows it: the name the answer gave, else the one its ARN ends with, else the ARN as given.
  * Nothing is built from a name: an ARN the emulator returned is shown as it came.

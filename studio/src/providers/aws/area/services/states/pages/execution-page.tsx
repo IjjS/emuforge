@@ -1,0 +1,237 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Container from '@cloudscape-design/components/container';
+import ContentLayout from '@cloudscape-design/components/content-layout';
+import Header from '@cloudscape-design/components/header';
+import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useEffect, useRef, useState } from 'react';
+
+import { actionFailureItem, readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
+import { NameText } from '../../../components/name-text';
+import { usePageFlash, type FlashItem } from '../../../components/page-flash';
+import { useShowsResources } from '../../../components/page-resources';
+import { useFollow } from '../../../components/use-follow';
+import { failureOf, usePageSignal } from '../../../components/use-token-listing';
+import { ValueText } from '../../../components/value-text';
+import type { ScreenPageProps } from '../../../screens';
+import { ExecutionDetails, ExecutionText } from '../components/execution-details';
+import { HistoryTable, type HistoryTableRef } from '../components/history-table';
+import { StopExecutionDialog } from '../components/stop-execution-dialog';
+import { EXECUTION_OPERATIONS } from '../execution-api';
+import { executionPageTitle, STATE_MACHINES_PATH } from '../format';
+import { isRunning, useExecution, useRedriveExecution } from '../queries';
+import { STATE_MACHINES_TITLE } from './state-machine-list-page';
+
+// An execution's page, S6 (issue 86, requirement S6; design tasks 3 and 5): the execution from `DescribeExecution` with
+// its input and output for reading, and its history a page at a time. While it is running the screen reads it and its
+// history again every 2 seconds. From here: "Stop" (only while running), "Redrive" (available only while the emulator
+// says `REDRIVABLE`) and "Refresh". The result of a stop or a redrive is the area's flash, which no read takes away;
+// after either the screen reads again, and what is shown is the read started after the change.
+
+/** What "Redrive" says when it is unavailable and the emulator gave no reason. */
+export const NO_REDRIVE_REASON = 'The emulator does not redrive this execution.';
+
+/** Why "Redrive" is unavailable after the emulator answered 501. */
+export const REDRIVE_NOT_IMPLEMENTED = `The emulator answered 501 Not Implemented for ${EXECUTION_OPERATIONS.redriveExecution}.`;
+
+export function ExecutionPage({ connection, params }: ScreenPageProps) {
+  useShowsResources('executions');
+  const arn = params['arn'] ?? '';
+  const name = executionPageTitle(arn);
+  const handleFollow = useFollow();
+  const flash = usePageFlash();
+  const pageSignal = usePageSignal();
+  const { engineOrigin } = connection;
+  const history = useRef<HistoryTableRef>(null);
+  const redrive = useRedriveExecution(engineOrigin);
+
+  const read = useExecution(engineOrigin, arn);
+  const found = read.value?.kind === 'found' ? read.value.execution : undefined;
+  const missing = read.value?.kind === 'not-found' ? read.value : undefined;
+  const running = isRunning(read.value);
+  const failure = read.failure ? readFailureState(read.failure, connection, 'execution') : undefined;
+
+  const [stopOpen, setStopOpen] = useState(false);
+  const [stopUnavailable, setStopUnavailable] = useState(false);
+  const [redriving, setRedriving] = useState(false);
+  const [redriveUnavailable, setRedriveUnavailable] = useState(false);
+  const stopButton = useRef<{ focus: () => void }>(null);
+
+  const [announcement, announce] = useAnnouncer();
+  const message = failure?.firstText ?? (missing ? 'Execution not found' : '');
+  useEffect(() => {
+    announce(message);
+  }, [announce, message]);
+
+  // Both reads start again, each under a key of its own: an answer of a read that was out before is never shown after.
+  const readAgain = () => {
+    read.refresh();
+    history.current?.refresh();
+  };
+
+  const handleRedrive = () => {
+    if (found === undefined || redriving || redriveUnavailable) return;
+    const signal = pageSignal();
+    setRedriving(true);
+    redrive(found.arn, signal).then(
+      () => {
+        if (signal.aborted) return;
+        setRedriving(false);
+        flash.show([
+          {
+            type: 'success',
+            content: (
+              <>
+                Execution <NameText name={name} /> redriven.
+              </>
+            ),
+          },
+        ]);
+        readAgain();
+      },
+      (error: unknown) => {
+        if (signal.aborted) return;
+        setRedriving(false);
+        const reason = failureOf(error, EXECUTION_OPERATIONS.redriveExecution);
+        if (reason.kind === 'not-implemented') setRedriveUnavailable(true);
+        const item = actionFailureItem(reason, EXECUTION_OPERATIONS.redriveExecution, engineOrigin);
+        const namesNoOperation = reason.kind === 'emulator-did-not-answer' || reason.kind === 'engine-did-not-answer';
+        const shown: FlashItem = namesNoOperation
+          ? {
+              ...item,
+              content: (
+                <>
+                  {EXECUTION_OPERATIONS.redriveExecution} failed. {item.content}
+                </>
+              ),
+            }
+          : item;
+        flash.show([shown]);
+      },
+    );
+  };
+
+  let redriveReason: string | undefined;
+  if (redriveUnavailable) {
+    redriveReason = REDRIVE_NOT_IMPLEMENTED;
+  } else if (found?.redriveStatus !== 'REDRIVABLE') {
+    redriveReason = found?.redriveStatusReason ?? NO_REDRIVE_REASON;
+  }
+
+  return (
+    <ContentLayout
+      header={
+        <Header
+          variant="h1"
+          actions={
+            found !== undefined && (
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  disabled={read.fetching && !running}
+                  disabledReason="Reading the execution"
+                  onClick={readAgain}
+                />
+                {running && (
+                  <Button
+                    ref={stopButton}
+                    onClick={() => {
+                      setStopOpen(true);
+                    }}
+                  >
+                    Stop
+                  </Button>
+                )}
+                <Button
+                  loading={redriving}
+                  disabled={redriveReason !== undefined}
+                  disabledReason={redriveReason}
+                  onClick={handleRedrive}
+                >
+                  Redrive
+                </Button>
+              </SpaceBetween>
+            )
+          }
+        >
+          <ValueText kind="name" value={name} />
+        </Header>
+      }
+    >
+      <SpaceBetween size="l">
+        {found === undefined && read.loading && (
+          <Container>
+            <Box textAlign="center">
+              <StatusIndicator type="loading">Loading execution</StatusIndicator>
+            </Box>
+          </Container>
+        )}
+        {failure !== undefined && (
+          <Container>
+            <ReadFailure state={failure} onRetry={read.refresh} />
+          </Container>
+        )}
+        {missing !== undefined && (
+          <Container>
+            <Box textAlign="center" color="inherit">
+              <SpaceBetween size="xxs">
+                <Box variant="strong" color="inherit">
+                  Execution not found
+                </Box>
+                {missing.message !== undefined && (
+                  <Box variant="p" color="inherit">
+                    <ValueText kind="text" value={missing.message} />
+                  </Box>
+                )}
+                <Link href={STATE_MACHINES_PATH} onFollow={handleFollow}>
+                  View {STATE_MACHINES_TITLE.toLowerCase()}
+                </Link>
+              </SpaceBetween>
+            </Box>
+          </Container>
+        )}
+        {found !== undefined && (
+          <>
+            <ExecutionDetails execution={found} />
+            <ExecutionText title="Input" text={found.input} />
+            <ExecutionText title="Output" text={found.output} />
+            <HistoryTable ref={history} connection={connection} arn={found.arn} running={running} />
+          </>
+        )}
+        {engineOrigin !== undefined && found !== undefined && stopOpen && (
+          <StopExecutionDialog
+            endpoint={engineOrigin}
+            arn={found.arn}
+            name={name}
+            unavailable={stopUnavailable}
+            onUnavailable={() => {
+              setStopUnavailable(true);
+            }}
+            onDismiss={() => {
+              setStopOpen(false);
+              stopButton.current?.focus();
+            }}
+            onStopped={() => {
+              setStopOpen(false);
+              flash.show([
+                {
+                  type: 'success',
+                  content: (
+                    <>
+                      Execution <NameText name={name} /> stopped.
+                    </>
+                  ),
+                },
+              ]);
+              readAgain();
+            }}
+          />
+        )}
+        {announcement}
+      </SpaceBetween>
+    </ContentLayout>
+  );
+}
