@@ -31,13 +31,16 @@ import type { UserRow } from '../users-api';
 // emulator as `Filter`, and the selected user deleted from here.
 
 /**
- * The minimum widths that keep six columns inside the table at 1280 beside the open navigation: a status or enabled word
- * after its icon holds the longest ("Force change password", "Disabled") on one line, a date holds two lines
- * ("November 30, 2026," over "00:05:34 (UTC+09:00)"), and Username and Email give up the rest and wrap.
+ * The minimum widths that keep six columns inside the table at 1280 beside the open navigation without a value broken
+ * inside a word: Email holds a common address ("alice@example.com") on one line, Username a UUID broken only at its
+ * hyphens, Status wraps at its spaces ("Force change" over "password"), Enabled holds "Disabled", and a date wraps
+ * at its spaces, at most three lines ("November 30," over "2026, 00:05:34" over "(UTC+09:00)").
  */
-const STATUS_MIN_WIDTH = 'calc(20ch + 54px)';
+const USERNAME_MIN_WIDTH = 'calc(15ch + 32px)';
+const EMAIL_MIN_WIDTH = 'calc(17ch + 40px)';
+const STATUS_MIN_WIDTH = 'calc(12ch + 54px)';
 const ENABLED_MIN_WIDTH = 'calc(8ch + 56px)';
-const DATE_MIN_WIDTH = 'calc(17ch + 44px)';
+const DATE_MIN_WIDTH = 'calc(14ch + 44px)';
 
 export function UserListPage({ connection, params }: ScreenPageProps) {
   useShowsResources('users');
@@ -110,7 +113,7 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
       id: 'username',
       header: 'Username',
       isRowHeader: true,
-      minWidth: 'calc(8ch + 32px)',
+      minWidth: USERNAME_MIN_WIDTH,
       cell: (user) => (
         <Link href={userPath(pool.id, user.username)} onFollow={handleFollow}>
           <ValueText kind="name" value={user.username} />
@@ -120,7 +123,7 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
     {
       id: 'email',
       header: 'Email',
-      minWidth: 'calc(6ch + 40px)',
+      minWidth: EMAIL_MIN_WIDTH,
       cell: (user) => <ValueText kind="name" value={user.email} none="-" />,
     },
     {
