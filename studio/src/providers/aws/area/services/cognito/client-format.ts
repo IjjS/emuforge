@@ -9,6 +9,9 @@ export type ValidityUnit = 'seconds' | 'minutes' | 'hours' | 'days';
 
 export const VALIDITY_UNITS: readonly ValidityUnit[] = ['seconds', 'minutes', 'hours', 'days'];
 
+/** What a flow no probe signed in with says: only that it is stored (requirement section 4). */
+const STORED = 'The emulator stores this flow.';
+
 interface FlowWords {
   word: string;
   sentence: string;
@@ -18,7 +21,7 @@ interface FlowWords {
 const FLOWS: Readonly<Record<string, FlowWords>> = {
   ALLOW_USER_SRP_AUTH: {
     word: 'User SRP',
-    sentence: 'A user signs in with a password proved by the secure remote password protocol.',
+    sentence: STORED,
   },
   ALLOW_USER_PASSWORD_AUTH: {
     word: 'User password',
@@ -30,31 +33,31 @@ const FLOWS: Readonly<Record<string, FlowWords>> = {
   },
   ALLOW_CUSTOM_AUTH: {
     word: 'Custom authentication',
-    sentence: 'A sign-in follows a custom challenge flow. The emulator stores this flow.',
+    sentence: STORED,
   },
   ALLOW_REFRESH_TOKEN_AUTH: {
     word: 'Refresh token',
-    sentence: 'A signed-in user gets new tokens with a refresh token.',
+    sentence: STORED,
   },
   ALLOW_USER_AUTH: {
     word: 'Choice-based sign-in',
-    sentence: 'The user chooses how to sign in. The emulator stores this flow.',
+    sentence: STORED,
   },
   ALLOW_CLIENT_TOKEN_AUTH: {
     word: 'Client token',
-    sentence: 'The emulator stores this flow.',
+    sentence: STORED,
   },
   ADMIN_NO_SRP_AUTH: {
     word: 'Admin without SRP (legacy)',
-    sentence: 'The legacy name of the administrator’s sign-in with a password. The emulator stores this flow.',
+    sentence: STORED,
   },
   USER_PASSWORD_AUTH: {
     word: 'User password (legacy)',
-    sentence: 'The legacy name of the user’s sign-in with a password. The emulator stores this flow.',
+    sentence: STORED,
   },
   CUSTOM_AUTH_FLOW_ONLY: {
     word: 'Custom authentication only (legacy)',
-    sentence: 'The legacy name of the custom challenge flow. The emulator stores this flow.',
+    sentence: STORED,
   },
 };
 

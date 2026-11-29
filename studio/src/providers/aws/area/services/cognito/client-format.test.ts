@@ -20,6 +20,20 @@ it('gives each flow of the enumeration its word and its one sentence', () => {
   expect(flowWord('ALLOW_ADMIN_USER_PASSWORD_AUTH')).toBe('Admin user password');
 });
 
+it('says of a flow no probe signed in with only that the emulator stores it, and of the two password flows what they do', () => {
+  expect(flowSentence('ALLOW_USER_PASSWORD_AUTH')).toBe('A user signs in by sending the username and the password.');
+  expect(flowSentence('ALLOW_ADMIN_USER_PASSWORD_AUTH')).toBe(
+    'An administrator signs a user in with the username and the password (AdminInitiateAuth).',
+  );
+  const others = FLOW_VALUES.filter(
+    (flow) => flow !== 'ALLOW_USER_PASSWORD_AUTH' && flow !== 'ALLOW_ADMIN_USER_PASSWORD_AUTH',
+  );
+  expect(others).toHaveLength(8);
+  for (const flow of others) expect(flowSentence(flow)).toBe('The emulator stores this flow.');
+  expect(flowWord('ALLOW_USER_SRP_AUTH')).toBe('User SRP');
+  expect(flowWord('ALLOW_REFRESH_TOKEN_AUTH')).toBe('Refresh token');
+});
+
 it('shows a flow outside the enumeration as given, with no sentence', () => {
   expect(flowWord('SOMETHING_NEW')).toBe('SOMETHING_NEW');
   expect(flowSentence('SOMETHING_NEW')).toBeUndefined();
