@@ -123,7 +123,11 @@ export function ExecutionsTable({ connection, arn, enabled = true, ref }: Execut
     empty = (
       <Box textAlign="center" color="inherit">
         <Box variant="strong" color="inherit">
-          {status === undefined ? 'No executions' : 'No executions with this status'}
+          {listing.pastEnd
+            ? 'No more executions'
+            : status === undefined
+              ? 'No executions'
+              : 'No executions with this status'}
         </Box>
       </Box>
     );
