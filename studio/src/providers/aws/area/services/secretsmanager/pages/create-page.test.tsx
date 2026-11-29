@@ -312,6 +312,7 @@ describe('Store a secret', () => {
       keyArn('alpha'),
       keyArn('beta'),
     ]);
+    expect(dropdown.findOptionByValue('')?.findLabel()?.getElement()).toHaveTextContent('Default key');
     expect(dropdown.findOptionByValue('')?.findDescription()?.getElement()).toHaveTextContent(
       'No key is sent. The secret reports no key.',
     );

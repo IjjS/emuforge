@@ -54,6 +54,7 @@ function AddReplicaDialog({
           things="Regions"
           none="No other Region of the emulator"
           placeholder="Choose a Region"
+          held={pending ? 'The replica is being added.' : undefined}
           ariaLabel="Replica Region"
           invalid={tried && region === undefined}
           value={region}
