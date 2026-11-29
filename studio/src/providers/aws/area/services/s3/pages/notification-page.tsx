@@ -31,11 +31,10 @@ import {
   type TopicChoice,
 } from '../../../components/queue-topic-choices';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
-import { CREATE_FUNCTION_PATH, CREATE_QUEUE_PATH } from '../../../components/resource-paths';
+import { CREATE_FUNCTION_PATH, CREATE_QUEUE_PATH, CREATE_TOPIC_PATH } from '../../../components/resource-paths';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import { CREATE_TOPIC_PATH } from '../../sns/format';
 import { NO_SUCH_BUCKET, type NotificationConfiguration, type NoSuchBucket } from '../api';
 import { connectionStatus, pageFailure } from '../components/bucket-read';
 import { BucketNotFound, BucketReadFailure } from '../components/bucket-read-state';
@@ -575,9 +574,7 @@ function NotificationForm({
               </FormField>
               <FormField
                 label="Destination"
-                description={
-                  draft.type === 'Lambda function' ? POLICY : `${POLICY} ${STANDARD_ONLY}`
-                }
+                description={draft.type === 'Lambda function' ? POLICY : `${POLICY} ${STANDARD_ONLY}`}
                 constraintText={
                   <Link href={CREATING[draft.type].href} onFollow={follow}>
                     {CREATING[draft.type].text}

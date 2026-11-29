@@ -31,3 +31,6 @@ export const CREATE_FUNCTION_PATH = `${FUNCTIONS_PATH}/create`;
 export function functionPath(name: string): string {
   return `${FUNCTIONS_PATH}/function/${encodeURIComponent(name)}`;
 }
+
+/** SNS's "Create topic", beside the queue's and the function's for the forms that send a developer to create one. */
+export const CREATE_TOPIC_PATH = `${AWS_PATH}/sns/topics/create`;

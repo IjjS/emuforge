@@ -110,7 +110,8 @@ function LocalFilterText({ text, onChange }: { text: string; onChange: (text: st
 
 /** An option as Cloudscape takes it, without the heading the source named for it. */
 function withoutGroup(option: SelectProps.Option & { group?: string }): SelectProps.Option {
-  const { group: _group, ...rest } = option;
+  const rest = { ...option };
+  delete rest.group;
   return rest;
 }
 

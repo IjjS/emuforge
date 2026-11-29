@@ -586,11 +586,8 @@ describe('option groups', () => {
     select().openDropdown();
     await waitFor(() => expect(select().findDropdown().findGroups()).toHaveLength(2));
     const dropdown = select().findDropdown();
-    expect(dropdown.findGroups().map((group) => text(group.getElement()))).toEqual([
-      expect.stringMatching(/^A\s*a1\s*a2/),
-      expect.stringMatching(/^B\s*b1\s*b2/),
-    ]);
-    expect(dropdown.findOptions()).toHaveLength(4);
+    expect(dropdown.findGroups().map((group) => text(group.getElement()))).toEqual(['A', 'B']);
+    expect(shown()).toEqual(['a1', 'a2', 'b1', 'b2']);
     select().selectOptionByValue('b2');
     expect(chosen.map((each) => each?.id)).toEqual(['b2']);
   });
