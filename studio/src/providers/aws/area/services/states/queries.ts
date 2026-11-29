@@ -23,8 +23,10 @@ export function useStateMachineListing(endpoint: string | undefined): TokenListi
 }
 
 /**
- * "Delete" of a state machine, from S1 or S3. On success the service's reads are invalidated, so the list reads again;
- * a failure rejects with its `RequestError` and changes nothing that is read.
+ * "Delete" of a state machine, from S1 or S3. On success the service's reads already out are cancelled, and the
+ * service's reads are invalidated, so the list reads again: a read out before the delete may answer from before it,
+ * and an invalidation does not start a read of a query that has no data yet while one is out. A failure rejects with
+ * its `RequestError` and changes nothing that is read.
  */
 export function useDeleteStateMachine(
   endpoint: string | undefined,
@@ -36,6 +38,7 @@ export function useDeleteStateMachine(
         noEndpoint();
       }
       await deleteStateMachine(endpoint, arn, signal);
+      await client.cancelQueries({ queryKey: STATES_KEY });
       void client.invalidateQueries({ queryKey: STATES_KEY });
     },
     [client, endpoint],

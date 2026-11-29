@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
@@ -29,8 +29,13 @@ beforeEach(() => {
 });
 
 describe("the state machines' listing", () => {
-  it('is read once the engine address is known, shown loading until the answer, then its rows', async () => {
-    vi.mocked(listStateMachines).mockResolvedValue(PAGE);
+  it('is read once the engine address is known, shown loading while the read is out, then its rows', async () => {
+    let answer: (page: MachinePage) => void = () => undefined;
+    vi.mocked(listStateMachines).mockReturnValueOnce(
+      new Promise<MachinePage>((resolve) => {
+        answer = resolve;
+      }),
+    );
     const { result, rerender } = renderHook(({ endpoint }) => useStateMachineListing(endpoint), {
       wrapper,
       initialProps: { endpoint: undefined as string | undefined },
@@ -40,11 +45,19 @@ describe("the state machines' listing", () => {
 
     rerender({ endpoint: ENDPOINT });
     await waitFor(() => {
-      expect(result.current.items).toEqual(PAGE.items);
+      expect(listStateMachines).toHaveBeenCalledTimes(1);
     });
-    expect(listStateMachines).toHaveBeenCalledTimes(1);
+    expect(result.current.loading).toBe(true);
+    expect(result.current.items).toBeUndefined();
     expect(vi.mocked(listStateMachines).mock.calls[0]?.[0]).toBe(ENDPOINT);
     expect(vi.mocked(listStateMachines).mock.calls[0]?.[1]).toBeUndefined();
+
+    act(() => {
+      answer(PAGE);
+    });
+    await waitFor(() => {
+      expect(result.current.items).toEqual(PAGE.items);
+    });
     expect(result.current.loading).toBe(false);
   });
 
@@ -101,6 +114,36 @@ describe('the delete', () => {
     await waitFor(() => {
       expect(listStateMachines).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('cancels a read out before it, so the list reads again, and an earlier answer is not shown', async () => {
+    let earlier: (page: MachinePage) => void = () => undefined;
+    vi.mocked(listStateMachines)
+      .mockReturnValueOnce(
+        new Promise<MachinePage>((resolve) => {
+          earlier = resolve;
+        }),
+      )
+      .mockResolvedValue({ items: [] });
+    vi.mocked(deleteStateMachine).mockResolvedValue(undefined);
+    const { result } = renderHook(
+      () => ({ listing: useStateMachineListing(ENDPOINT), remove: useDeleteStateMachine(ENDPOINT) }),
+      { wrapper },
+    );
+    await waitFor(() => {
+      expect(listStateMachines).toHaveBeenCalledTimes(1);
+    });
+
+    await result.current.remove(ARN, new AbortController().signal);
+    await waitFor(() => {
+      expect(result.current.listing.items).toEqual([]);
+    });
+    await act(async () => {
+      earlier(PAGE);
+    });
+
+    expect(listStateMachines).toHaveBeenCalledTimes(2);
+    expect(result.current.listing.items).toEqual([]);
   });
 
   it('a refusal rejects and invalidates nothing', async () => {
