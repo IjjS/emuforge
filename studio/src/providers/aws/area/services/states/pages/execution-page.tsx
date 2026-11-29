@@ -36,6 +36,9 @@ export const NO_REDRIVE_REASON = 'The emulator does not redrive this execution.'
 /** Why "Redrive" is unavailable after the emulator answered 501. */
 export const REDRIVE_NOT_IMPLEMENTED = `The emulator answered 501 Not Implemented for ${EXECUTION_OPERATIONS.redriveExecution}.`;
 
+/** What the Output card says while a running or failed execution has no output. */
+export const NO_OUTPUT_YET = 'There is no output yet.';
+
 export function ExecutionPage({ connection, params }: ScreenPageProps) {
   useShowsResources('executions');
   const arn = params['arn'] ?? '';
@@ -197,7 +200,11 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
           <>
             <ExecutionDetails execution={found} />
             <ExecutionText title="Input" text={found.input} />
-            <ExecutionText title="Output" text={found.output} />
+            <ExecutionText
+              title="Output"
+              text={found.output}
+              empty={found.status === 'RUNNING' || found.status === 'FAILED' ? NO_OUTPUT_YET : undefined}
+            />
             <HistoryTable ref={history} connection={connection} arn={found.arn} running={running} />
           </>
         )}

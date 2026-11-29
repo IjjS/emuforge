@@ -249,6 +249,20 @@ describe('S6, an execution', () => {
     });
   });
 
+  it('shows the error and cause of a failed run in an error alert above Details, and "no output yet" for an empty Output', async () => {
+    const rest: Execution = { ...FAILED };
+    delete rest.output;
+    vi.mocked(describeExecution).mockResolvedValue(found(rest));
+    renderPage();
+    await screen.findByText('Failed');
+    const alert = document.querySelector('[class*="awsui_alert"]');
+    expect(alert?.textContent).toContain('Boom');
+    expect(alert?.textContent).toContain('It broke');
+    const details = screen.getByRole('heading', { name: 'Details' });
+    expect(alert?.compareDocumentPosition(details)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText('There is no output yet.')).toBeInTheDocument();
+  });
+
   it("shows the history oldest first, read with the execution's ARN", async () => {
     vi.mocked(describeExecution).mockResolvedValue(found(FAILED));
     renderPage();

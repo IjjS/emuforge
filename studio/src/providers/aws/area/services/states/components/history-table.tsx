@@ -42,9 +42,11 @@ function Carried({ label, value, indent }: { label: string; value: string | unde
   return (
     <div>
       <Box variant="awsui-key-label">{label}</Box>
-      <span style={{ whiteSpace: 'pre-wrap' }}>
-        <ValueText kind="text" value={shown} />
-      </span>
+      <Box variant="code" display="block">
+        <span style={{ whiteSpace: 'pre-wrap' }}>
+          <ValueText kind="text" value={shown} />
+        </span>
+      </Box>
     </div>
   );
 }
@@ -65,15 +67,16 @@ function Details({ row }: { row: HistoryRow }) {
 }
 
 const COLUMNS: TableProps.ColumnDefinition<HistoryRow>[] = [
-  { id: 'id', header: 'ID', isRowHeader: true, cell: (row) => <ValueText kind="fixed" value={String(row.id)} /> },
-  { id: 'type', header: 'Type', cell: (row) => <ValueText kind="name" value={row.type} none={NONE} /> },
-  { id: 'state', header: 'State', cell: (row) => <ValueText kind="name" value={row.stateName} none={NONE} /> },
+  { id: 'id', header: 'ID', isRowHeader: true, width: 80, minWidth: 80, cell: (row) => <ValueText kind="fixed" value={String(row.id)} /> },
+  { id: 'type', header: 'Type', minWidth: 200, cell: (row) => <ValueText kind="name" value={row.type} none={NONE} /> },
+  { id: 'state', header: 'State', minWidth: 160, cell: (row) => <ValueText kind="name" value={row.stateName} none={NONE} /> },
   {
     id: 'time',
     header: 'Time',
+    minWidth: 200,
     cell: (row) => <ValueText kind="fixed" value={creationDateText(row.timestamp)} />,
   },
-  { id: 'details', header: 'Details', minWidth: '32ch', cell: (row) => <Details row={row} /> },
+  { id: 'details', header: 'Details', minWidth: 320, cell: (row) => <Details row={row} /> },
 ];
 
 export function HistoryTable({ connection, arn, running, enabled = true, ref }: HistoryTableProps) {
@@ -102,6 +105,7 @@ export function HistoryTable({ connection, arn, running, enabled = true, ref }: 
       trackBy="id"
       columnDefinitions={COLUMNS}
       wrapLines
+      stickyColumns={{ first: 1 }}
       loading={listing.loading}
       loadingText="Loading history"
       empty={empty}
