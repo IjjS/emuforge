@@ -136,16 +136,19 @@ describe('the client', () => {
     expect(container).toHaveTextContent('Admin user passwordALLOW_ADMIN_USER_PASSWORD_AUTH');
   });
 
-  it('shows a token validity the read lacks as "Not set", with no default claimed', async () => {
+  it("shows an unset validity as the emulator's default, the access token's with its 1 hour and no value for the others", async () => {
     const lacking: UserPoolClient = { ...base };
     delete lacking.accessTokenValidity;
+    delete lacking.refreshTokenValidity;
     describeClient.mockResolvedValue({ kind: 'found', client: lacking });
     const { container } = openPage();
     await heading();
-    expect(container).toHaveTextContent('Access token validityNot set');
-    expect(container).toHaveTextContent('ID token validityNot set');
-    expect(container).toHaveTextContent('Refresh token validity30 days');
-    expect(container).not.toHaveTextContent(/default/i);
+    expect(container).toHaveTextContent(
+      "Access token validityNot set: the emulator's default (tokens then expire in 1 hour)",
+    );
+    expect(container).toHaveTextContent("ID token validityNot set: the emulator's default");
+    expect(container).toHaveTextContent("Refresh token validityNot set: the emulator's default");
+    expect(container.textContent?.match(/expire in/g)).toHaveLength(1);
   });
 
   it('shows, when set, the URLs, OAuth flows and scopes, identity providers, session validity, revocation and rotation with its grace period', async () => {
