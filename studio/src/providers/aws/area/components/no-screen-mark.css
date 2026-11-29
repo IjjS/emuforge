@@ -1,10 +1,11 @@
 /* The words of an entry without a screen (issue 699, R5.4): a small label drawn in the area's root, out of the rows'
    flow, so showing it reflows nothing and the entry keeps its whole width at rest: after the name where its last line
-   has room, otherwise over the entry's own row at its inline end, inside the navigation and over no other entry
-   (`no-screen-mark.tsx` sets its place); shown while the pointer is over the entry or the words, or the link has
-   focus. Every rule starts at the mark's own elements: the empty slot the area puts after the entry's link
-   (`SideNavigation`'s `info` slot), and the words; none reaches the markup around them. Every colour, space, font and
-   radius is a custom property the words set from Cloudscape's design tokens (`no-screen-mark.tsx`). */
+   has room, otherwise wholly past the navigation panel's edge with a transparent bridge back to the row, never over
+   another entry (`no-screen-mark.tsx` sets its place and, while focus alone shows it, takes it out of the pointer's
+   way); shown while the pointer is over the entry or the words, or the link has focus. Every rule starts at the mark's
+   own elements: the empty slot the area puts after the entry's link (`SideNavigation`'s `info` slot), and the words;
+   none reaches the markup around them. Every colour, space, font and radius is a custom property the words set from
+   Cloudscape's design tokens (`no-screen-mark.tsx`). */
 .aws-area-no-screen-mark {
   display: inline-block;
 }
@@ -23,6 +24,16 @@
   font-size: var(--aws-area-no-screen-mark-font-size);
   line-height: var(--aws-area-no-screen-mark-line-height);
   white-space: nowrap;
+}
+
+/* The bridge from the row's end to the words past the panel's edge: part of the words for the pointer, drawn as
+   nothing; its width is set with the words' place (`no-screen-mark.tsx`). */
+.aws-area-no-screen-mark-words::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 100%;
+  inline-size: var(--aws-area-no-screen-mark-bridge, 0);
 }
 
 .aws-area-no-screen-mark-words[hidden] {
