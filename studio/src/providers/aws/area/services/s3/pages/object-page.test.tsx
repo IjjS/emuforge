@@ -152,7 +152,7 @@ class FakeEngine {
     const range = headers.get('range');
     if (url.pathname === '/' && url.searchParams.get('x-id') === 'ListBuckets') {
       const prefix = url.searchParams.get('prefix') ?? '';
-      const names = this.buckets.filter((name) => name.startsWith(prefix)).slice(0, 1);
+      const names = this.buckets.filter((name) => name.startsWith(prefix)).slice(0, Number(url.searchParams.get('max-buckets') ?? '1'));
       return ok(
         `<ListAllMyBucketsResult><Buckets>${names
           .map((name) => `<Bucket><Name>${xml(name)}</Name><BucketRegion>us-east-1</BucketRegion></Bucket>`)
@@ -874,6 +874,22 @@ function changeInput(dialog: ModalWrapper, name: string, value: string) {
   fireEvent.change(fieldInput(formField(dialog, name)), { target: { value } });
 }
 
+/** The "Destination bucket" choice of a copy dialog, its only select (issue 679, S4). */
+function bucketChoice(dialog: ModalWrapper) {
+  const select = createWrapper(dialogBody(dialog)).findSelect();
+  if (select === null) throw new Error('No destination bucket field');
+  return select;
+}
+
+/** Opens "Destination bucket" and chooses the bucket `name` from the list the emulator gives. */
+async function chooseBucket(dialog: ModalWrapper, name: string) {
+  bucketChoice(dialog).openDropdown();
+  await waitFor(() => {
+    expect(bucketChoice(dialog).findDropdown().findOptionByValue(name)).not.toBeNull();
+  });
+  bucketChoice(dialog).selectOptionByValue(name);
+}
+
 function dialogButton(dialog: ModalWrapper, name: string) {
   const footer = dialog.findFooter();
   if (footer === null) throw new Error('No dialog footer');
@@ -945,7 +961,7 @@ describe('changing an object from its detail', () => {
     const router = open(ORIGINAL_KEY);
     await shown();
     const dialog = await changeDialog('copy');
-    expect(fieldInput(formField(dialog, 'Destination bucket'))).toHaveValue('alpha');
+    expect(bucketChoice(dialog).findTrigger().getElement()).toHaveTextContent(/^alpha$/);
     changeInput(dialog, 'Destination key', DESTINATION_KEY);
     fireEvent.click(dialogButton(dialog, 'Copy object'));
 
@@ -1006,7 +1022,7 @@ describe('changing an object from its detail', () => {
     open(ORIGINAL_KEY);
     await shown();
     const form = await changeDialog('copy');
-    changeInput(form, 'Destination bucket', 'beta');
+    await chooseBucket(form, 'beta');
     changeInput(form, 'Destination key', DESTINATION_KEY);
     fireEvent.click(dialogButton(form, 'Copy object'));
     const dialog = await findDialog('Replace existing object?');
@@ -1331,7 +1347,7 @@ describe('changing an object from its detail', () => {
     const router = open(ORIGINAL_KEY);
     await shown();
     const dialog = await changeDialog('copy');
-    changeInput(dialog, 'Destination bucket', 'beta');
+    await chooseBucket(dialog, 'beta');
     changeInput(dialog, 'Destination key', DESTINATION_KEY);
     fireEvent.click(dialogButton(dialog, 'Copy object'));
     await waitFor(() => expectAddress(router, DESTINATION_KEY, 'beta'));

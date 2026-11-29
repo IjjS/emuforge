@@ -285,11 +285,11 @@ const SECTIONS = [
   'Object Ownership',
   'Block Public Access settings for this bucket',
   'Bucket Versioning',
-  'Tags',
+  'Tags - optional',
   'Default encryption',
   'Advanced settings',
 ];
-const KMS_ARN = 'arn:aws:kms:us-east-1:000000000000:key/k';
+const DEFAULT_KEY_SENTENCE = 'No key is sent. Objects put into the bucket report the key of alias/aws/s3.';
 
 /** A key the fake emulator holds (issue 679, S1). */
 interface KmsKey {
@@ -367,7 +367,35 @@ function keys(): HTMLInputElement[] {
 }
 
 function values(): HTMLInputElement[] {
-  return within(main()).queryAllByRole('textbox', { name: 'Value' }) as HTMLInputElement[];
+  return within(main()).queryAllByRole('textbox', { name: 'Value - optional' }) as HTMLInputElement[];
+}
+
+/** The page's one select, the "AWS KMS key" field, shown with SSE-KMS or DSSE-KMS (issue 679, S1). */
+function keySelect() {
+  const select = createWrapper(main()).findSelect();
+  if (select === null) {
+    throw new Error('no AWS KMS key field');
+  }
+  return select;
+}
+
+/** Whether the "AWS KMS key" field is in the form. */
+function kmsKeyShown(): boolean {
+  return formField('AWS KMS key') !== undefined;
+}
+
+/** The text of the key field's trigger: the chosen key's alias, or "Default key" with its sentence. */
+function keyText(): string {
+  return (keySelect().findTrigger().getElement().textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/** Opens the key list and chooses the emulator's key `id`, by its ARN. */
+async function chooseKey(id: string) {
+  keySelect().openDropdown();
+  await waitFor(() => {
+    expect(keySelect().findDropdown().findOptionByValue(keyArn(id))).not.toBeNull();
+  });
+  keySelect().selectOptionByValue(keyArn(id));
 }
 
 function create() {
@@ -438,7 +466,7 @@ describe('the create form, as opened', () => {
     expect(chosenLabel('Bucket Versioning')).toBe('Disable');
     expect(keys()).toHaveLength(0);
     expect(chosenLabel('Encryption type')).toBe(SSE_S3);
-    expect(within(main()).queryByRole('textbox', { name: 'AWS KMS key' })).toBeNull();
+    expect(kmsKeyShown()).toBe(false);
     expect(within(main()).queryByRole('radiogroup', { name: 'Bucket Key' })).toBeNull();
     const advanced = within(main()).getByRole('button', { name: 'Advanced settings' });
     expect(advanced).toHaveAttribute('aria-expanded', 'true');
@@ -451,14 +479,15 @@ describe('the create form, as opened', () => {
   it('?encryption=sse-kms → SSE-KMS, "AWS KMS key" empty, "Bucket Key" at "Enable"; ?encryption=other → as opened', async () => {
     await open(`${CREATE_PATH}?encryption=sse-kms`);
     expect(chosenLabel('Encryption type')).toBe(SSE_KMS);
-    expect(field('AWS KMS key').value).toBe('');
+    expect(keyText()).toContain('Default key');
+    expect(within(main()).getByText(DEFAULT_KEY_SENTENCE)).toBeInTheDocument();
     expect(chosenLabel('Bucket Key')).toBe('Enable');
   });
 
   it('?encryption=other → SSE-S3, neither "AWS KMS key" nor "Bucket Key"', async () => {
     await open(`${CREATE_PATH}?encryption=other`);
     expect(chosenLabel('Encryption type')).toBe(SSE_S3);
-    expect(within(main()).queryByRole('textbox', { name: 'AWS KMS key' })).toBeNull();
+    expect(kmsKeyShown()).toBe(false);
     expect(within(main()).queryByRole('radiogroup', { name: 'Bucket Key' })).toBeNull();
   });
 });
@@ -467,11 +496,11 @@ describe('the create form, its fields', () => {
   it('DSSE-KMS → "AWS KMS key" shown, "Bucket Key" not; SSE-S3 → neither', async () => {
     await open();
     fireEvent.click(radio('Encryption type', DSSE_KMS));
-    expect(field('AWS KMS key')).toBeInTheDocument();
-    expect(description(field('AWS KMS key'))).toContain('The ARN of a KMS key in the emulator.');
+    expect(kmsKeyShown()).toBe(true);
+    expect(keyText()).toContain('Default key');
     expect(within(main()).queryByRole('radiogroup', { name: 'Bucket Key' })).toBeNull();
     fireEvent.click(radio('Encryption type', SSE_S3));
-    expect(within(main()).queryByRole('textbox', { name: 'AWS KMS key' })).toBeNull();
+    expect(kmsKeyShown()).toBe(false);
     expect(within(main()).queryByRole('radiogroup', { name: 'Bucket Key' })).toBeNull();
   });
 
@@ -548,7 +577,7 @@ describe('the create form, its requests', () => {
     fireEvent.click(checkbox('BlockPublicPolicy'));
     fireEvent.click(radio('Bucket Versioning', 'Enable'));
     fireEvent.click(radio('Encryption type', SSE_KMS));
-    type(field('AWS KMS key'), KMS_ARN);
+    await chooseKey('alpha');
     create();
 
     await expectList(router);
@@ -674,7 +703,7 @@ describe('the create form, its requests', () => {
     const router = await openWithName();
     fireEvent.click(radio('Bucket Versioning', 'Enable'));
     fireEvent.click(radio('Encryption type', DSSE_KMS));
-    type(field('AWS KMS key'), KMS_ARN);
+    await chooseKey('alpha');
     create();
 
     await expectList(router);
@@ -697,7 +726,7 @@ describe('the create form, its requests', () => {
     fireEvent.click(checkbox('RestrictPublicBuckets'));
     fireEvent.click(radio('Bucket Versioning', 'Enable'));
     fireEvent.click(radio('Encryption type', SSE_KMS));
-    type(field('AWS KMS key'), KMS_ARN);
+    await chooseKey('alpha');
     create();
 
     await expectList(router);
@@ -834,7 +863,7 @@ describe('the create form, issue 467', () => {
       expect(keys()).toHaveLength(1);
     });
     expect(constraintOf('AWS KMS key')).toBeUndefined();
-    for (const input of [keys()[0], values()[0], field('AWS KMS key')]) {
+    for (const input of [keys()[0], values()[0], keySelect().findTrigger().getElement()]) {
       expect(description(input as HTMLElement)).not.toContain('characters');
     }
     // The rule is drawn once on the page, under "Bucket name".
