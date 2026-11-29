@@ -221,8 +221,8 @@ export function Rotation({
             type: 'group',
             items: [
               {
-                label: 'Rotation Lambda function',
-                value: <CopyValue label="Rotation Lambda function" value={details.RotationLambdaARN} none="-" />,
+                label: 'Rotation function',
+                value: <CopyValue label="Rotation function" value={details.RotationLambdaARN} none="-" />,
               },
               ...(details.RotationRules?.Duration === undefined
                 ? []

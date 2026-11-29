@@ -118,7 +118,7 @@ describe('Secret rotation', () => {
     await waitFor(() => expectField('Rotation status', 'Disabled'));
     expectField('Next rotation date', NO_NEXT);
     expectField('Rotation interval', '7 days');
-    expectField('Rotation Lambda function', FUNCTION);
+    expectField('Rotation function', FUNCTION);
     expect(calls).toHaveBeenCalledWith(CANCEL, { SecretId: NAME });
   });
 
