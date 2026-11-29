@@ -33,7 +33,11 @@ it('words the four units, and shows a validity with its unit, or in hours (days 
   expect(validityText(30, undefined, 'refresh')).toBe('30 days');
   expect(defaultUnit('access')).toBe('hours');
   expect(defaultUnit('refresh')).toBe('days');
-  expect(validityText(undefined, 'days', 'refresh')).toBe('Not set');
+  expect(validityText(undefined, 'days', 'refresh')).toBe("Not set: the emulator's default");
+  expect(validityText(undefined, undefined, 'id')).toBe("Not set: the emulator's default");
+  expect(validityText(undefined, undefined, 'access')).toBe(
+    "Not set: the emulator's default (tokens then expire in 1 hour)",
+  );
 });
 
 it('words rotation "On" and "Off"', () => {
