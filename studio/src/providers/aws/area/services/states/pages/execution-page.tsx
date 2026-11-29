@@ -20,7 +20,7 @@ import { ExecutionDetails, ExecutionText } from '../components/execution-details
 import { HistoryTable, type HistoryTableRef } from '../components/history-table';
 import { StopExecutionDialog } from '../components/stop-execution-dialog';
 import { EXECUTION_OPERATIONS } from '../execution-api';
-import { executionPageTitle, STATE_MACHINES_PATH } from '../format';
+import { executionPageTitle, executionStatusWord, STATE_MACHINES_PATH } from '../format';
 import { isRunning, useExecution, useRedriveExecution } from '../queries';
 import { STATE_MACHINES_TITLE } from './state-machine-list-page';
 
@@ -81,14 +81,41 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   // The history's own timer stops with the run, and its shown page may predate the end: when the execution turns from
   // running to not running, the shown page is read once more. An open stop dialog is not shown once the run has ended
   // (the "Stop" it came from is gone) and focus goes to "Refresh".
+  // Closed for good when the run ends, so a redrive that runs the execution again does not bring the dialog back; the
+  // effect below still sees that it was open, and says so, since the dialog would otherwise go without a word with what
+  // was typed in it.
   const wasRunning = useRef(false);
+  const stopWasOpen = useRef(false);
+  const [wasRunningShown, setWasRunningShown] = useState(running);
+  if (wasRunningShown !== running) {
+    setWasRunningShown(running);
+    if (!running) setStopOpen(false);
+  }
+  const foundStatus = found?.status;
   useEffect(() => {
     if (wasRunning.current && !running) {
       history.current?.refresh();
-      if (stopOpen) refreshButton.current?.focus();
+      if (stopWasOpen.current) {
+        const word = executionStatusWord(foundStatus);
+        announce(`Execution ${name} ended: ${word}. It can no longer be stopped.`);
+        flash.show([
+          {
+            type: 'info',
+            content: (
+              <>
+                Execution <NameText name={name} /> ended: {word}. It can no longer be stopped.
+              </>
+            ),
+          },
+        ]);
+        refreshButton.current?.focus();
+      }
     }
     wasRunning.current = running;
-  }, [running, stopOpen]);
+  }, [running, announce, flash, foundStatus, name]);
+  useEffect(() => {
+    stopWasOpen.current = stopOpen;
+  }, [stopOpen]);
 
   // Both reads start again, each under a key of its own: an answer of a read that was out before is never shown after.
   const readAgain = () => {
