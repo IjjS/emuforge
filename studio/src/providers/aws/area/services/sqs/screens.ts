@@ -14,7 +14,7 @@ const NAVIGATION: ScreenNavigation = {
 export const SCREENS: readonly ServiceScreen[] = [
   // S1, the queue list (issue 481, task 1): at the service's route and at its own, neither redirecting.
   {
-    paths: [SQS_PATH, QUEUES_PATH],
+    paths: [QUEUES_PATH],
     title: QUEUES_TITLE,
     crumbs: [{ text: QUEUES_TITLE }],
     navigation: NAVIGATION,

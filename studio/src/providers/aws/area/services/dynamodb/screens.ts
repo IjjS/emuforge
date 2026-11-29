@@ -14,7 +14,7 @@ const NAVIGATION: ScreenNavigation = {
 export const SCREENS: readonly ServiceScreen[] = [
   // S1, the table list (issue 496, tasks 1 and 5): at the service's route and at its own, neither redirecting.
   {
-    paths: [DYNAMODB_PATH, TABLES_PATH],
+    paths: [TABLES_PATH],
     title: TABLES_TITLE,
     crumbs: [{ text: TABLES_TITLE }],
     navigation: NAVIGATION,

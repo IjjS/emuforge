@@ -32,7 +32,7 @@ import {
 } from '../components/form/parameter-draft';
 import { ParameterFields, type ParameterErrors } from '../components/form/parameter-fields';
 import { PUT_PARAMETER, putParameter } from '../form-api';
-import { PARAMETER_STORE_PATH, parameterName, parameterPath } from '../paths';
+import { PARAMETERS_PATH, parameterName, parameterPath } from '../paths';
 import { useParameterMetadata, useRefreshParameterSave, useUnsupportedOperation } from '../queries';
 
 function MissingParameter({ name }: { name: string }) {
@@ -49,7 +49,7 @@ function MissingParameter({ name }: { name: string }) {
             'No parameter name was provided.'
           )}
         </Box>
-        <Link href={PARAMETER_STORE_PATH} onFollow={follow}>
+        <Link href={PARAMETERS_PATH} onFollow={follow}>
           Back to Parameter Store
         </Link>
       </SpaceBetween>
@@ -113,7 +113,7 @@ function ParameterForm({
   );
 
   const { errors, policies } = validate(draft);
-  const cancelPath = editing ? parameterPath(name) : PARAMETER_STORE_PATH;
+  const cancelPath = editing ? parameterPath(name) : PARAMETERS_PATH;
   const blocked = writes.failure ?? (editing ? reads.failure : undefined);
   const saveDisabled = !connected || endpoint === undefined || awaitingMetadata || pending || blocked !== undefined;
   const reason = writes.failure ?? failure;

@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Configuration values kept as parameters, and tools that operate on your resources.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Relational databases, as DB instances and DB clusters.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

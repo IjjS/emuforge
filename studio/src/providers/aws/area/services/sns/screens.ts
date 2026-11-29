@@ -15,7 +15,7 @@ export const NAVIGATION: ScreenNavigation = {
 export const SCREENS: readonly ServiceScreen[] = [
   // S1, the topics (tasks 1, 5): at the service's route and at its own, neither redirecting.
   {
-    paths: [SNS_PATH, TOPICS_PATH],
+    paths: [TOPICS_PATH],
     title: TOPICS_TITLE,
     crumbs: [{ text: TOPICS_TITLE }],
     navigation: NAVIGATION,

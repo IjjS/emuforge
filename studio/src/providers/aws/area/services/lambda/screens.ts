@@ -17,7 +17,7 @@ const NAVIGATION: ServiceScreen['navigation'] = {
 export const SCREENS: readonly ServiceScreen[] = [
   // S1, the function list (issue 84, R0): at the service's route and at its own, neither redirecting.
   {
-    paths: [LAMBDA_PATH, FUNCTIONS_PATH],
+    paths: [FUNCTIONS_PATH],
     title: FUNCTIONS_TITLE,
     crumbs: [{ text: FUNCTIONS_TITLE }],
     navigation: NAVIGATION,

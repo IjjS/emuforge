@@ -1,5 +1,5 @@
 import type { ServiceScreen } from '../../screens';
-import { INSTANCE_PATTERN, INSTANCES_PATH, INSTANCES_TITLE, EC2_PATH } from './format';
+import { INSTANCE_PATTERN, INSTANCES_PATH, INSTANCES_TITLE } from './format';
 import { GROUP_SCREENS } from './group-screens';
 import { KEY_PAIR_SCREENS } from './key-pair-screens';
 import { LAUNCH_SCREENS } from './launch-screens';
@@ -16,7 +16,7 @@ import { VOLUME_SCREENS } from './volume-screens';
 const INSTANCE_SCREENS: readonly ServiceScreen[] = [
   // S1: at the service's route and at its own, neither redirecting.
   {
-    paths: [EC2_PATH, INSTANCES_PATH],
+    paths: [INSTANCES_PATH],
     title: INSTANCES_TITLE,
     crumbs: [{ text: INSTANCES_TITLE }],
     navigation: INSTANCES_NAVIGATION,

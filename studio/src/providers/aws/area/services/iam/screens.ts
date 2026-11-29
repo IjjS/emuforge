@@ -48,7 +48,7 @@ const POLICIES_CRUMB = { text: POLICIES_TITLE, href: POLICIES_PATH };
 export const SCREENS: readonly ServiceScreen[] = [
   // S1, the role list (issue 82, R0, R4): at the service's route and at its own, neither redirecting.
   {
-    paths: [IAM_PATH, ROLES_PATH],
+    paths: [ROLES_PATH],
     title: ROLES_TITLE,
     crumbs: [{ text: 'Roles' }],
     navigation: IAM_NAVIGATION,

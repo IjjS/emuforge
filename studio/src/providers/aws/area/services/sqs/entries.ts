@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Queues that hold messages until a consumer receives them.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

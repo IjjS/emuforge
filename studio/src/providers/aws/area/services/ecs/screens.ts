@@ -27,7 +27,7 @@ import { TASK_SCREENS } from './task-screens';
 const CLUSTER_SCREENS: readonly ServiceScreen[] = [
   // S1: at the service's route and at its own, neither redirecting.
   {
-    paths: [ECS_PATH, CLUSTERS_PATH],
+    paths: [CLUSTERS_PATH],
     title: CLUSTERS_TITLE,
     crumbs: CLUSTERS_CRUMBS,
     navigation: CLUSTERS_NAVIGATION,

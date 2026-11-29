@@ -82,7 +82,7 @@ function uploadCrumbs(name: string, query: URLSearchParams): ScreenCrumbs {
 const OWN_SCREENS: readonly ServiceScreen[] = [
   // The general purpose bucket list (issue 56): at the service's route and at its own, neither redirecting.
   {
-    paths: [S3_PATH, BUCKETS_PATH],
+    paths: [BUCKETS_PATH],
     title: 'Buckets',
     crumbs: [{ text: 'Buckets' }],
     navigation: NAVIGATION,
