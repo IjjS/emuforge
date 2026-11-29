@@ -91,7 +91,11 @@ const OWNERSHIP_ITEMS: { value: ObjectOwnership; label: string; description: str
 /** The four settings of "Block Public Access settings for this bucket", named as the guide names them (R6.1). */
 const BLOCK_SETTINGS: { key: keyof PublicAccessBlock; label: string; description: string }[] = [
   { key: 'blockPublicAcls', label: 'BlockPublicAcls', description: 'The emulator stores this setting for the bucket.' },
-  { key: 'ignorePublicAcls', label: 'IgnorePublicAcls', description: 'The emulator stores this setting for the bucket.' },
+  {
+    key: 'ignorePublicAcls',
+    label: 'IgnorePublicAcls',
+    description: 'The emulator stores this setting for the bucket.',
+  },
   {
     key: 'blockPublicPolicy',
     label: 'BlockPublicPolicy',
