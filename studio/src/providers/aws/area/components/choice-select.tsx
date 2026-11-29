@@ -234,8 +234,6 @@ export interface ChoiceSelectProps<T> extends ChoiceFieldProps<T> {
   value: T | undefined;
   onChange: (choice: T | undefined) => void;
   selectRef?: Ref<SelectProps.Ref> | undefined;
-  /** The field is unavailable, as it is while its list is locked by another choice. */
-  disabled?: boolean | undefined;
   /**
    * What the closed field shows of the choice made: its label alone (`label`, the default), or its label with its
    * description and tags (`option`), for choices that differ only in a few characters of their label.
@@ -259,19 +257,7 @@ export function FixedChoiceDescription({ children }: { children: string }) {
 
 /** A field of one choice of `source`, read a page at a time. */
 export function ChoiceSelect<T>(props: ChoiceSelectProps<T>) {
-  const {
-    source,
-    value,
-    onChange,
-    placeholder,
-    invalid,
-    ariaLabel,
-    selectRef,
-    triggerVariant,
-    lockedBy,
-    held,
-    disabled,
-  } = props;
+  const { source, value, onChange, placeholder, invalid, ariaLabel, selectRef, triggerVariant, lockedBy, held } = props;
   const { fieldRef, fixedOption, items, options, props: parts } = useChoiceField(props);
   const shown = value === undefined ? fixedOption : source.optionOf(value);
   const selected = shown === undefined ? null : identityOption(shown);
@@ -282,7 +268,6 @@ export function ChoiceSelect<T>(props: ChoiceSelectProps<T>) {
       <Select
         ref={selectRef}
         {...parts}
-        disabled={parts.disabled === true || disabled === true}
         selectedOption={lockedBy === undefined ? selected : null}
         options={options}
         {...optional({

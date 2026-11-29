@@ -41,6 +41,7 @@ interface EncryptionFieldProps {
   showErrors?: boolean | undefined;
   keyRef?: Ref<SelectProps.Ref> | undefined;
   reusePeriodRef?: Ref<InputProps.Ref> | undefined;
+  /** Input is dropped, as while a create is in flight. */
   disabled?: boolean | undefined;
 }
 
@@ -60,27 +61,29 @@ export function EncryptionField({
       <FormField label="Encryption">
         <Tiles
           value={value.type}
-          items={ENCRYPTION_ITEMS.map((item) => ({ ...item, disabled }))}
+          items={ENCRYPTION_ITEMS}
+          readOnly={disabled}
           onChange={({ detail }) => onChange({ ...value, type: detail.value as EncryptionType })}
         />
       </FormField>
       {value.type === 'CUSTOMER_MANAGED_KMS_KEY' && (
         <>
           <FormField label="KMS key" errorText={errors?.key}>
-            <ChoiceSelect<KmsKeyChoice>
-              source={listed.source}
-              connection={connection}
-              things="KMS keys"
-              placeholder="Choose a KMS key"
-              none={NO_KEYS}
-              triggerVariant="option"
-              invalid={errors?.key !== undefined}
-              ariaLabel="KMS key"
-              selectRef={keyRef}
-              disabled={disabled}
-              value={value.key}
-              onChange={(key) => onChange({ ...value, key })}
-            />
+            <div {...(disabled ? { inert: true } : {})}>
+              <ChoiceSelect<KmsKeyChoice>
+                source={listed.source}
+                connection={connection}
+                things="KMS keys"
+                placeholder="Choose a KMS key"
+                none={NO_KEYS}
+                triggerVariant="option"
+                invalid={errors?.key !== undefined}
+                ariaLabel="KMS key"
+                selectRef={keyRef}
+                value={value.key}
+                onChange={(key) => onChange({ ...value, key })}
+              />
+            </div>
           </FormField>
           <FormField
             label="Data key reuse period - optional"
@@ -91,9 +94,9 @@ export function EncryptionField({
               ref={reusePeriodRef}
               value={value.reusePeriod}
               inputMode="numeric"
+              readOnly={disabled}
               invalid={errors?.reusePeriod !== undefined}
               autoComplete={false}
-              disabled={disabled}
               onChange={({ detail }) => onChange({ ...value, reusePeriod: detail.value })}
             />
           </FormField>

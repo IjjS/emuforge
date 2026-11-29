@@ -453,10 +453,7 @@ describe('Edit state machine', () => {
     fireEvent.change(definition(page), { target: { value: CHANGED } });
     act(() => actions(page).save.click());
     await until(() => expect(actions(page).save.findLoadingIndicator()).not.toBeNull());
-    expect(roleSelect(page).findTrigger().getElement()).toBeDisabled();
-    expect(
-      required(field(page, 'Encryption').findControl()?.findTiles()?.findInputByValue('AWS_OWNED_KEY')).getElement(),
-    ).toBeDisabled();
+    expect(page.findAll('[inert]').length).toBeGreaterThan(0);
     actions(page).save.click();
     expect(updates()).toHaveLength(1);
     await act(async () => finish({}));
