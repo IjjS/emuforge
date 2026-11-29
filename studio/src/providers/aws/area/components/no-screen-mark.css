@@ -1,0 +1,30 @@
+/* The words of an entry without a screen (issue 699, R5.4): a small label just below the entry's info slot, over the
+   entries after it and touching the entry, so the pointer reaches it without leaving the entry; shown while the
+   pointer is over the entry or the words, or the link has focus. Every rule starts at the mark's own element, which the area puts in `SideNavigation`'s `info` slot; none reaches the navigation's
+   markup around it. Every colour, space, font and radius is a custom property the element sets from Cloudscape's
+   design tokens (`no-screen-mark.tsx`). */
+.aws-area-no-screen-mark {
+  position: relative;
+  display: inline-block;
+}
+
+.aws-area-no-screen-mark .aws-area-no-screen-mark-words {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  z-index: 1;
+  padding-block: var(--aws-area-no-screen-mark-padding-block);
+  padding-inline: var(--aws-area-no-screen-mark-padding-inline);
+  border: var(--aws-area-no-screen-mark-border-width) solid var(--aws-area-no-screen-mark-border-colour);
+  border-radius: var(--aws-area-no-screen-mark-radius);
+  background-color: var(--aws-area-no-screen-mark-background);
+  color: var(--aws-area-no-screen-mark-colour);
+  font-family: var(--aws-area-no-screen-mark-font-family);
+  font-size: var(--aws-area-no-screen-mark-font-size);
+  line-height: var(--aws-area-no-screen-mark-line-height);
+  white-space: nowrap;
+}
+
+.aws-area-no-screen-mark .aws-area-no-screen-mark-words[hidden] {
+  display: none;
+}

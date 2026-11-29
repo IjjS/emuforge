@@ -1,0 +1,117 @@
+import './no-screen-mark.css';
+
+import Icon from '@cloudscape-design/components/icon';
+import {
+  borderRadiusPopover,
+  borderWidthPopover,
+  colorBackgroundPopover,
+  colorBorderPopover,
+  colorTextBodyDefault,
+  fontFamilyBase,
+  fontSizeBodyS,
+  lineHeightBodyS,
+  spaceStaticXs,
+  spaceStaticXxxs,
+} from '@cloudscape-design/design-tokens';
+import { useCallback, useEffect, useId, useState, type CSSProperties } from 'react';
+
+/** The status of an entry without a screen (issue 650): the mark's words, and the link's description (issue 699). */
+export const NO_SCREEN_WORDS = 'No screen yet';
+
+/**
+ * The mark's colour: Cloudscape's status-error text token, which `Icon`'s `error` variant draws with. Of the
+ * status-error tokens it is the lightest red that keeps 3:1 against the side navigation's background in both modes
+ * (issue 699, R5.2); `no-screen-mark.test.tsx` holds the ratio.
+ */
+export const NO_SCREEN_MARK_VARIANT = 'error';
+
+/**
+ * The mark of an entry without a screen (issue 699, R5.2, R5.3): Cloudscape's "not started" status icon in the link's
+ * `icon` slot, which `SideNavigation` draws at the far left of the link, before its name. Hidden from assistive
+ * technology: the link's description says it (R5.5).
+ */
+export function NoScreenMark() {
+  return <Icon name="status-not-started" variant={NO_SCREEN_MARK_VARIANT} />;
+}
+
+/** The words' own custom properties, from Cloudscape's tokens; `no-screen-mark.css` reads only these. */
+const WORDS_STYLE = {
+  '--aws-area-no-screen-mark-background': colorBackgroundPopover,
+  '--aws-area-no-screen-mark-border-colour': colorBorderPopover,
+  '--aws-area-no-screen-mark-border-width': borderWidthPopover,
+  '--aws-area-no-screen-mark-radius': borderRadiusPopover,
+  '--aws-area-no-screen-mark-colour': colorTextBodyDefault,
+  '--aws-area-no-screen-mark-font-family': fontFamilyBase,
+  '--aws-area-no-screen-mark-font-size': fontSizeBodyS,
+  '--aws-area-no-screen-mark-line-height': lineHeightBodyS,
+  '--aws-area-no-screen-mark-padding-block': spaceStaticXxxs,
+  '--aws-area-no-screen-mark-padding-inline': spaceStaticXs,
+} as CSSProperties;
+
+/** The listeners the words are shown and hidden by, on the entry's list item and its link. */
+function watchEntry(item: HTMLElement, anchor: HTMLAnchorElement, onChange: (change: Partial<Shown>) => void) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  item.addEventListener('mouseenter', () => onChange({ pointer: true }), { signal });
+  item.addEventListener('mouseleave', () => onChange({ pointer: false, dismissed: false }), { signal });
+  anchor.addEventListener('focus', () => onChange({ focus: true }), { signal });
+  anchor.addEventListener('blur', () => onChange({ focus: false, dismissed: false }), { signal });
+  return () => controller.abort();
+}
+
+interface Shown {
+  pointer: boolean;
+  focus: boolean;
+  dismissed: boolean;
+}
+
+/**
+ * The words "No screen yet" of an entry without a screen, in the link's `info` slot (issue 699, R5.4, R5.5): the
+ * link's accessible description at every moment, set on the link as the status was (`SideNavigation` has no
+ * link-level ARIA prop); shown while the pointer is over the entry or the words, or the link has focus; hidden at rest
+ * and by Esc while shown. They are drawn inside the entry, so they stay inside the area.
+ */
+export function NoScreenWords() {
+  const id = useId();
+  const [shown, setShown] = useState<Shown>({ pointer: false, focus: false, dismissed: false });
+  const change = useCallback((next: Partial<Shown>) => {
+    setShown((current) => ({ ...current, ...next }));
+  }, []);
+
+  const associate = useCallback(
+    (words: HTMLSpanElement | null) => {
+      const item = words?.closest('li');
+      const anchor = item?.querySelector('a');
+      if (!item || !anchor) return;
+      const previous = anchor.getAttribute('aria-describedby');
+      anchor.setAttribute('aria-describedby', previous ? `${previous} ${id}` : id);
+      const unwatch = watchEntry(item, anchor, change);
+      return () => {
+        unwatch();
+        if (previous === null) anchor.removeAttribute('aria-describedby');
+        else anchor.setAttribute('aria-describedby', previous);
+      };
+    },
+    [id, change],
+  );
+
+  const visible = (shown.pointer || shown.focus) && !shown.dismissed;
+  useEffect(() => {
+    if (!visible) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        change({ dismissed: true });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
+  }, [visible, change]);
+
+  return (
+    <span className="aws-area-no-screen-mark" style={WORDS_STYLE}>
+      <span ref={associate} id={id} className="aws-area-no-screen-mark-words" hidden={!visible}>
+        {NO_SCREEN_WORDS}
+      </span>
+    </span>
+  );
+}

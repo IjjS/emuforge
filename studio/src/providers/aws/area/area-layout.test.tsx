@@ -2851,7 +2851,12 @@ describe('a service that gives entries (issue 650, R4–R5)', () => {
     expect(unbuilt?.textContent).toBe(things.label);
     expect(unbuilt).toHaveAccessibleName(things.label);
     expect(unbuilt).toHaveAccessibleDescription('No screen yet');
-    expect(unbuilt?.closest('li')).toHaveTextContent('No screen yet');
+    // Issue 699, R5.1: the words may be in the document, as the link's description, but are not visible at rest.
+    const words = [...(unbuilt?.closest('li')?.querySelectorAll('*') ?? [])].filter(
+      (element) => element.textContent === 'No screen yet' && element.children.length === 0,
+    );
+    expect(words.length).toBeGreaterThan(0);
+    for (const element of words) expect(element).not.toBeVisible();
     expect(built).not.toHaveAccessibleDescription();
     expect(built).toHaveAttribute('aria-current', 'page');
     expect(nav?.getElement().querySelectorAll('a[aria-current="page"]')).toHaveLength(1);
@@ -2949,5 +2954,110 @@ describe('a service that gives entries (issue 650, R4–R5)', () => {
     const nav = wrapper.findSideNavigation();
     expect(nav?.findLinkByHref(things.path)?.getElement()).toBeInTheDocument();
     expect(nav?.findActiveLink()?.getElement()).toHaveAttribute('href', widgets.path);
+  });
+});
+
+describe("a service's landing page (issue 699, R2, R4)", () => {
+  const service = '/dynamodb';
+  const route = '/aws/dynamodb';
+  const label = 'Amazon DynamoDB';
+  const introduction = 'Tables of items that are read and written by key.';
+  const widgets = { label: 'Widgets', path: `${route}/widgets`, listedBy: 'ListWidgets' };
+  const things = { label: 'Things', path: `${route}/things`, listedBy: 'ListThings' };
+  const header = { text: 'DynamoDB', href: route };
+  const widgetScreen: AreaScreen = {
+    service,
+    paths: [widgets.path],
+    title: widgets.label,
+    crumbs: [{ text: widgets.label }],
+    navigation: { header, activeHref: widgets.path },
+    help: () => <HelpPanel header={<h2>Widgets help</h2>} />,
+    Page: () => <FlashPage title={widgets.label} />,
+  };
+
+  beforeEach(() => {
+    registry.screens.push(widgetScreen);
+    registry.entries.push({ service, groups: [{ entries: [widgets, things] }], introduction });
+    flashCase.result = [{ type: 'success', content: 'Thing created' }];
+    flashCase.handTo = route;
+    flashCase.thenTo = undefined;
+    flashCase.usePageFlash = usePageFlash;
+  });
+
+  afterEach(() => {
+    registry.screens.length = 0;
+    registry.entries.length = 0;
+  });
+
+  it("the crumbs: EmuForge (/), AWS (/aws), then the service's crumb, the current page and no link", () => {
+    const { wrapper } = open(route);
+    expect(breadcrumbs(wrapper)).toEqual([
+      ['EmuForge', '/'],
+      ['AWS', '/aws'],
+      ['DynamoDB', null],
+    ]);
+    expect(screen.getByRole('heading', { level: 1, name: label })).toBeInTheDocument();
+    expect(screen.getByText(introduction)).toBeInTheDocument();
+  });
+
+  it("the side navigation's header link is the current page and no entry link is", () => {
+    const { wrapper } = open(route);
+    const nav = wrapper.findSideNavigation();
+    const headerLink = nav?.findHeaderLink()?.getElement();
+    expect(headerLink).toHaveAttribute('href', route);
+    expect(headerLink).toHaveAttribute('aria-current', 'page');
+    for (const path of [widgets.path, things.path]) {
+      expect(nav?.findLinkByHref(path)?.getElement()).not.toHaveAttribute('aria-current');
+    }
+    expect(nav?.getElement().querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  });
+
+  it('the emulator line is shown; no local-emulator notice, no "About the local emulator", no help toggle', () => {
+    open(route);
+    const target = screen.getByRole('region', { name: label });
+    expect(target).toContainElement(emulatorLine());
+    expect(within(target).queryByText(/are in your local emulator/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Local emulator notice' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'About the local emulator' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open help panel' })).toBeNull();
+  });
+
+  it("a route change to the landing page: focus on the content target named by the service's label; the title reported is the label", async () => {
+    const { wrapper, router } = open(widgets.path);
+    const headerLink = wrapper.findSideNavigation()?.findHeaderLink()?.getElement();
+    fireEvent.click(headerLink as HTMLElement);
+    expect(router.state.location.pathname).toBe(route);
+    // The page's first content stop is its first part.
+    await expectFocusOnTarget(label, widgets.label);
+    expect(titles.at(-1)).toBe(label);
+  });
+
+  it("a result handed over to the landing page's path: no flash is shown there", () => {
+    const { wrapper, router } = open(widgets.path);
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hand over' }));
+    });
+    expect(router.state.location.pathname).toBe(route);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(label);
+    expect(wrapper.findFlashbar()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+  });
+
+  it('a change of target while the landing page is open: no flash; the emulator line announces it', () => {
+    const { wrapper } = open(route);
+    expect(liveRegionText()).toBe('');
+    connection.changeTarget(1, { result: connectedTo('second', 9302), engineOrigin: ENGINE_ORIGIN });
+    expect(liveRegionText()).toBe(`${LINE_LABEL} Connected at https://127.0.0.1:9302. Target second`);
+    expect(wrapper.findFlashbar()).toBeNull();
+  });
+
+  it('an entry page of the service: "Go to DynamoDB", to the landing page at the route', async () => {
+    const { router } = open(things.path);
+    const go = screen.getByRole('link', { name: 'Go to DynamoDB' });
+    expect(go).toHaveAttribute('href', route);
+    expect(screen.queryByRole('link', { name: 'Go to Widgets' })).toBeNull();
+    fireEvent.click(go);
+    expect(router.state.location.pathname).toBe(route);
+    await expectFocusOnTarget(label, widgets.label);
   });
 });
