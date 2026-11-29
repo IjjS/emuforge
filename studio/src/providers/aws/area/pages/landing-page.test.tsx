@@ -305,6 +305,16 @@ describe("a service's landing page (issue 699, R2)", () => {
     expect(screen.getAllByText('No screen yet')).toHaveLength(1);
   });
 
+  it("a part without a screen: the mark in Icon's quiet subtle variant, not the side navigation's red", () => {
+    registry.screens.push(...screenAt(instances));
+    open([{ entries: [instances, volumes, zones] }]);
+    for (const name of ['Volumes', 'Zones']) {
+      const icon = screen.getByRole('link', { name }).querySelector('svg')?.closest('[class*="awsui_icon"]');
+      expect(icon?.className).toMatch(/variant-subtle/);
+      expect(icon?.className).not.toMatch(/variant-error/);
+    }
+  });
+
   it('rendered: the page sends no request and creates no query (it renders with no query client at all)', () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
     registry.screens.push(...screenAt(instances));

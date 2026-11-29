@@ -119,7 +119,7 @@ function matchesText(text: string): string {
 }
 
 /**
- * A part as a link: a route change when followed (R2.7). One without a screen carries the mark before its label and
+ * A part as a link: a route change when followed (R2.7). One without a screen carries the quiet mark before its label and
  * the words "No screen yet", its description at every moment and shown on hover and focus, as in the side navigation.
  */
 function PartLink({ part }: { part: Part }) {
@@ -139,7 +139,7 @@ function PartLink({ part }: { part: Part }) {
       >
         {!part.hasScreen && (
           <span className="aws-area-landing-part-mark">
-            <NoScreenMark />
+            <NoScreenMark quiet />
           </span>
         )}
         <span className="aws-area-landing-part-label">{part.label}</span>

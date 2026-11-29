@@ -148,6 +148,23 @@ describe("the landing page's own CSS and Cloudscape's tokens (issue 699, R8.2)",
     );
   });
 
+  it("the quiet mark of a part without a screen: Icon's subtle colour, against the page's background, at least 3:1 in light and in dark", () => {
+    const iconCss = read(path.join(STUDIO, 'node_modules/@cloudscape-design/components/icon/styles.scoped.css'));
+    const mark = customProperty(tokens.colorTextIconSubtle);
+    expect(iconCss).toMatch(new RegExp(`variant-subtle[^{]*\\{\\s*color: var\\(${mark}[,)]`));
+    expect(read(path.join(AREA, 'pages/landing-page.tsx'))).toContain('<NoScreenMark quiet />');
+    expect(read(path.join(AREA, 'components/no-screen-mark.tsx'))).toContain(
+      "export const NO_SCREEN_QUIET_MARK_VARIANT = 'subtle';",
+    );
+    expect(ROOT_BLOCK.has(mark)).toBe(true);
+    for (const background of [tokens.colorBackgroundContainerContent, tokens.colorBackgroundLayoutMain]) {
+      for (const mode of ['light', 'dark'] as const) {
+        const ratio = contrast(resolve(mark, mode), resolve(customProperty(background), mode));
+        expect(ratio, `${background} in ${mode}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
   it("every rule starts at the page's own root class; none names an awsui class, an --st-* property or a hashed one", () => {
     const all = rules();
     expect(all.length).toBeGreaterThan(0);
