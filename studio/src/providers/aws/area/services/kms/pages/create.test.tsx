@@ -102,7 +102,7 @@ function openCreate(handler?: Handler) {
 function descriptionField() {
   const field = area()
     ?.findAllFormFields()
-    .find((item) => item.findLabel()?.getElement().textContent === 'Description');
+    .find((item) => item.findLabel()?.getElement().textContent === 'Description - optional');
   const control = field?.findControl()?.findTextarea()?.findNativeTextarea();
   if (!control) throw new Error('Missing description field');
   return control.getElement();

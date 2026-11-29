@@ -6,6 +6,11 @@ export interface SecretDraft {
 
 export const EMPTY_SECRET_DRAFT: SecretDraft = { format: 'string', text: '', file: undefined };
 
+/** The message of an empty value, by the kind of value. */
+export function missingValueMessage(draft: SecretDraft): string {
+  return draft.format === 'string' ? 'Enter a secret value.' : 'Choose a file.';
+}
+
 export function hasValue(draft: SecretDraft): boolean {
   return draft.format === 'string' ? draft.text !== '' : draft.file !== undefined;
 }

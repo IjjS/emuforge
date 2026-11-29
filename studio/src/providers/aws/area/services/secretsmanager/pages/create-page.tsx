@@ -6,7 +6,8 @@ import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Textarea from '@cloudscape-design/components/textarea';
+import type { FileUploadProps } from '@cloudscape-design/components/file-upload';
+import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
 import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -25,6 +26,7 @@ import {
   hasValue,
   isValidSecretName,
   KEY_FIELD_DESCRIPTION,
+  missingValueMessage,
   NAME_CONSTRAINT,
   secretValueInput,
   type SecretDraft,
@@ -48,14 +50,16 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
   // The checks show once "Store a secret" has been pressed.
   const [tried, setTried] = useState(false);
   const nameRef = useRef<InputProps.Ref>(null);
+  const textRef = useRef<TextareaProps.Ref>(null);
+  const fileRef = useRef<FileUploadProps.Ref>(null);
   const tagsRef = useRef<TagsFieldRef>(null);
   const tagCheck = checkTagRows(tags, undefined, { awsPrefix: true });
   const nameError = tried && !isValidSecretName(name) ? NAME_CONSTRAINT : undefined;
   const [draft, setDraft] = useState<SecretDraft>(EMPTY_SECRET_DRAFT);
+  const valueError = tried && !hasValue(draft) ? missingValueMessage(draft) : undefined;
   const [asking, setAsking] = useState(false);
 
   const busy = action.pending !== undefined;
-  const ready = name !== '' && hasValue(draft);
   const dirty =
     name !== '' ||
     description !== '' ||
@@ -72,10 +76,15 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!ready) return;
+    if (busy) return;
     setTried(true);
     if (!isValidSecretName(name)) {
       nameRef.current?.focus();
+      return;
+    }
+    if (!hasValue(draft)) {
+      if (draft.format === 'string') textRef.current?.focus();
+      else fileRef.current?.focus();
       return;
     }
     if (tagCheck.firstInvalid !== undefined) {
@@ -134,7 +143,7 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
               <Button
                 variant="primary"
                 loading={action.pending === CREATE_SECRET}
-                disabled={!ready || busy || action.disabled(CREATE_SECRET)}
+                disabled={busy || action.disabled(CREATE_SECRET)}
               >
                 Store a secret
               </Button>
@@ -157,6 +166,9 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
                   value={draft}
                   disabled={busy}
                   onChange={setDraft}
+                  error={valueError}
+                  textRef={textRef}
+                  fileRef={fileRef}
                   generate={
                     <Button
                       formAction="none"
@@ -170,7 +182,7 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
                 />
               </SpaceBetween>
             </Container>
-            <Container header={<Header variant="h2">Optional metadata</Header>}>
+            <Container header={<Header variant="h2">Description and key</Header>}>
               <SpaceBetween size="m">
                 <FormField label="Description" constraintText="Optional">
                   <Textarea
@@ -179,7 +191,7 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
                     onChange={({ detail }) => setDescription(detail.value)}
                   />
                 </FormField>
-                <FormField label="KMS key" description={KEY_FIELD_DESCRIPTION}>
+                <FormField label="KMS key" description={KEY_FIELD_DESCRIPTION} constraintText="Optional">
                   <ChoiceSelect<KmsKeyChoice>
                     source={kmsKeyChoices(connection.engineOrigin, { spec: 'SYMMETRIC_DEFAULT' })}
                     connection={connection}

@@ -158,7 +158,7 @@ async function openTargetPicker() {
   const select = content.findSelect();
   if (!select) throw new Error('Missing target key Select');
   select.openDropdown();
-  return { footer, select };
+  return { content, footer, select };
 }
 
 interface FakeKey {
@@ -845,6 +845,27 @@ describe('key labels', () => {
       if (!reopened) throw new Error('Missing target key Select');
       reopened.openDropdown();
       expect(await offeredTargets(reopened)).toEqual([keyId]);
+    });
+
+    it('states the narrowing in the target field and warns when the chosen key is disabled', async () => {
+      emulateKeys([
+        { id: keyId, aliases: [alias] },
+        { id: 'retired', metadata: { KeyState: 'Disabled' } },
+      ]);
+      open();
+
+      const { content, select } = await openTargetPicker();
+      expect(content.getElement()).toHaveTextContent(
+        'Keys with the same usage and kind as the key this alias names now. A key pending deletion is not offered.',
+      );
+      expect(content.getElement()).not.toHaveTextContent('This key is disabled.');
+      await waitFor(() =>
+        expect(select.findDropdown().findOptionByValue(arnOf('retired'))?.getElement()).toBeVisible(),
+      );
+      select.selectOptionByValue(arnOf('retired'));
+      expect(content.getElement()).toHaveTextContent(
+        'This key is disabled. The alias moves to it, but the key cannot be used until it is enabled.',
+      );
     });
 
     it('says the emulator does not implement the read that fails', async () => {

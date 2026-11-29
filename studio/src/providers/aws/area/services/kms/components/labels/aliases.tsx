@@ -1,3 +1,4 @@
+import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
@@ -31,6 +32,10 @@ import { useLabelAction } from './use-label-action';
 
 export const ALIAS_CONSTRAINT = 'Starts with alias/, not alias/aws/. Letters, digits, /, _, - and :.';
 export const PENDING_DELETION_NO_ALIAS = 'A key pending deletion cannot take an alias.';
+export const TARGET_KEY_DESCRIPTION =
+  'Keys with the same usage and kind as the key this alias names now. A key pending deletion is not offered.';
+export const DISABLED_TARGET_NOTE =
+  'This key is disabled. The alias moves to it, but the key cannot be used until it is enabled.';
 export const NO_TARGET_KEY = 'No other key the alias can move to in the emulator';
 
 type AliasEdit = { kind: 'create' } | { kind: 'reassign' | 'delete'; alias: string };
@@ -203,7 +208,7 @@ export function Aliases({
           <Box>
             Move <ValueText kind="address" value={edit.alias} /> to another customer managed key.
           </Box>
-          <FormField label="Target key" description="Choose the key that should receive this alias.">
+          <FormField label="Target key" description={TARGET_KEY_DESCRIPTION}>
             <ChoiceSelect<AliasTargetChoice>
               source={aliasTargetChoices(endpoint, edit.alias)}
               connection={connection}
@@ -214,6 +219,7 @@ export function Aliases({
               onChange={setTarget}
             />
           </FormField>
+          {target?.state === 'Disabled' && <Alert type="warning">{DISABLED_TARGET_NOTE}</Alert>}
         </LabelDialog>
       )}
       {edit?.kind === 'delete' && (
