@@ -36,8 +36,17 @@ export const NO_REDRIVE_REASON = 'The emulator does not redrive this execution.'
 /** Why "Redrive" is unavailable after the emulator answered 501. */
 export const REDRIVE_NOT_IMPLEMENTED = `The emulator answered 501 Not Implemented for ${EXECUTION_OPERATIONS.redriveExecution}.`;
 
-/** What the Output card says while a running or failed execution has no output. */
+/** What the Output card says while a running execution has no output. */
 export const NO_OUTPUT_YET = 'There is no output yet.';
+
+/** What the Output card says once an execution has ended in failure, a timeout or an abort without output. */
+export const ENDED_WITHOUT_OUTPUT = 'The execution ended without output.';
+
+function emptyOutputText(status: string | undefined): string | undefined {
+  if (status === 'RUNNING' || status === 'PENDING_REDRIVE') return NO_OUTPUT_YET;
+  if (status === 'FAILED' || status === 'TIMED_OUT' || status === 'ABORTED') return ENDED_WITHOUT_OUTPUT;
+  return undefined;
+}
 
 export function ExecutionPage({ connection, params }: ScreenPageProps) {
   useShowsResources('executions');
@@ -200,11 +209,7 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
           <>
             <ExecutionDetails execution={found} />
             <ExecutionText title="Input" text={found.input} />
-            <ExecutionText
-              title="Output"
-              text={found.output}
-              empty={found.status === 'RUNNING' || found.status === 'FAILED' ? NO_OUTPUT_YET : undefined}
-            />
+            <ExecutionText title="Output" text={found.output} empty={emptyOutputText(found.status)} />
             <HistoryTable ref={history} connection={connection} arn={found.arn} running={running} />
           </>
         )}
