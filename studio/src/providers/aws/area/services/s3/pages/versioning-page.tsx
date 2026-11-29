@@ -28,9 +28,17 @@ import { BucketReadFailure, StateLineText } from '../components/bucket-read-stat
 import { bucketPropertiesPath } from '../format';
 import { useVersioningEditorStatus } from '../queries';
 
+/** Why "Suspend" is off, or what it does: a bucket never versioned cannot be suspended. */
+function suspendDescription(status: string, objectLock: boolean): string {
+  if (objectLock) return OBJECT_LOCK_KEEPS_VERSIONING;
+  if (status === 'Disabled') return NEVER_VERSIONED;
+  return 'The emulator reports versioning as Suspended.';
+}
+
 export const VERSIONING_TITLE = 'Edit bucket versioning';
 
 /** Why "Suspend" is unavailable on a bucket with Object Lock: the emulator refuses that suspend (issue 679, S2). */
+const NEVER_VERSIONED = 'Versioning was never enabled on this bucket, so it cannot be suspended.';
 const OBJECT_LOCK_KEEPS_VERSIONING = 'A bucket with Object Lock keeps versioning on.';
 
 function refusalLine(code: string | undefined, message: string | undefined, context = ''): StateLine {
@@ -224,9 +232,7 @@ function VersioningForm({
                   {
                     value: 'Suspended',
                     label: 'Suspend',
-                    description: objectLock
-                      ? OBJECT_LOCK_KEEPS_VERSIONING
-                      : 'The emulator reports versioning as Suspended.',
+                    description: suspendDescription(status, objectLock),
                     disabled: pending || status === 'Disabled' || objectLock,
                   },
                 ]}

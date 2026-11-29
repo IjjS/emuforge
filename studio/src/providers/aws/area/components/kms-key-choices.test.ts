@@ -145,6 +145,11 @@ it('with the symmetric spec, offers only the symmetric keys and holds that spec 
   expect(kmsKeyChoices(endpoint).key).toEqual(['aws', 'area', 'kms-key-choices']);
 });
 
+it('filters the keys it read by the typed text, for the source of every service (issue 679, critique)', () => {
+  expect(kmsKeyChoices(endpoint).filtering).toBe('local');
+  expect(kmsKeyChoices(endpoint, { spec: 'SYMMETRIC_DEFAULT' }).filtering).toBe('local');
+});
+
 it('skips a narrowed first page with no symmetric key and reads the next page, keeping its marker', async () => {
   handlers.ListKeys = ({ Marker }) =>
     Marker === 'page-2'

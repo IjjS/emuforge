@@ -229,6 +229,30 @@ describe('Store a secret', () => {
     expect(count('CreateSecret')).toBe(0);
   });
 
+  it('offers "Store a secret" with an empty form and, pressed, shows the name and value errors and focuses the name', async () => {
+    const { count } = openCreate();
+    const store = screen.getByRole('button', { name: 'Store a secret' });
+    expect(store).toBeEnabled();
+    await click('Store a secret');
+    await waitFor(() => expect(field('Secret name').findError()).not.toBeNull());
+    expect(field('Secret name').findError()?.getElement()).toHaveTextContent(
+      '1 to 512 characters: letters, digits and /_+=.@-!',
+    );
+    expect(field('Secret value').findError()?.getElement()).toHaveTextContent('Enter a secret value.');
+    expect(input('Secret name')).toHaveFocus();
+    expect(count('CreateSecret')).toBe(0);
+  });
+
+  it('focuses the value when only the value is empty', async () => {
+    const { count } = openCreate();
+    enter('Secret name', NAME);
+    await click('Store a secret');
+    await waitFor(() => expect(field('Secret value').findError()).not.toBeNull());
+    expect(field('Secret name').findError()).toBeNull();
+    expect(input('Secret value')).toHaveFocus();
+    expect(count('CreateSecret')).toBe(0);
+  });
+
   it('keeps the edited form when the user chooses Keep editing', async () => {
     const { router } = openCreate();
     fill();

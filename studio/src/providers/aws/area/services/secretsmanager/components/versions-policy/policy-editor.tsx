@@ -20,11 +20,13 @@ import {
 } from '../../versions-policy-api';
 import { LifecycleFeedback } from '../lifecycle/lifecycle-feedback';
 import type { LifecycleAction } from '../lifecycle/use-lifecycle-action';
+import { examplePolicy } from './example-policy';
 
 export function PolicyEditor({
   action,
   connection,
   name,
+  arn,
   initial,
   onClose,
   onSaved,
@@ -32,6 +34,8 @@ export function PolicyEditor({
   action: LifecycleAction;
   connection: AreaConnection;
   name: string;
+  /** The secret's ARN, which the example policy is built from. */
+  arn: string | undefined;
   initial: string;
   onClose: () => void;
   onSaved: (origin: string) => void;
@@ -41,6 +45,7 @@ export function PolicyEditor({
   const [discard, setDiscard] = useState(false);
   const [blockPublic, setBlockPublic] = useState(false);
   const pending = action.pending !== undefined;
+  const example = document.trim() === '' ? examplePolicy(arn) : undefined;
   const passed = validation?.document === document && validation.result.PolicyValidationPassed === true;
   const canValidate = !pending && document.trim() !== '' && !action.disabled(VALIDATE_RESOURCE_POLICY);
   const canSave = passed && !pending && !action.disabled(PUT_RESOURCE_POLICY);
@@ -66,7 +71,7 @@ export function PolicyEditor({
 
   const handleDismiss = () => {
     if (pending) return;
-    if (document !== initial) setDiscard(true);
+    if (document !== initial || blockPublic) setDiscard(true);
     else onClose();
   };
 
@@ -116,6 +121,20 @@ export function PolicyEditor({
               action.clearFailure();
             }}
           />
+          {example !== undefined && (
+            <Box>
+              <Button
+                disabled={pending}
+                onClick={() => {
+                  setDocument(example);
+                  setValidation(undefined);
+                  action.clearFailure();
+                }}
+              >
+                Insert example
+              </Button>
+            </Box>
+          )}
           <Checkbox
             checked={blockPublic}
             disabled={pending}

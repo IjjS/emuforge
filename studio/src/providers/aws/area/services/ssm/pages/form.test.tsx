@@ -12,6 +12,7 @@ import { PARAMETER_CREATE_PATH, PARAMETER_STORE_PATH, parameterEditPath, paramet
 import { useParameterListing } from '../queries';
 
 const NAME = '/app/database/password';
+const PRESENT_VALUE = 'the-present-secret-value';
 const POLICY = { Type: 'Expiration', Attributes: { Timestamp: '2027-01-01T00:00:00Z' } };
 const OTHER_POLICY = { Type: 'NoChangeNotification', Attributes: { After: '14', Unit: 'Days' } };
 const NEXT_POLICY = { Type: 'Expiration', Attributes: { Timestamp: '2028-01-01T00:00:00Z' } };
@@ -67,6 +68,7 @@ const IMAGES = [
 ];
 
 const describeParameters = vi.fn<(input: DescribeParametersCommandInput) => Response | Promise<Response>>();
+const getParameter = vi.fn<(input: { Name: string; WithDecryption?: boolean }) => Response | Promise<Response>>();
 const describeImages = vi.fn<(params: URLSearchParams) => Response | Promise<Response>>();
 const reads: string[] = [];
 let keys: TestKey[];
@@ -108,6 +110,11 @@ beforeEach(() => {
   describeParameters.mockReset().mockImplementation(() => answer({ Parameters: [PARAMETER] }));
   putParameter.mockReset().mockImplementation(() => answer({ Version: 2, Tier: 'Advanced' }));
   describeImages.mockReset().mockImplementation(() => imagesAnswer(IMAGES));
+  getParameter
+    .mockReset()
+    .mockImplementation(({ Name }) =>
+      answer({ Parameter: { Name, Type: 'String', Value: PRESENT_VALUE, Version: 1 } }),
+    );
   vi.stubGlobal('matchMedia', (media: string) => ({
     media,
     matches: false,
@@ -130,6 +137,9 @@ beforeEach(() => {
       case 'DescribeParameters':
         requests.push(operation);
         return describeParameters((await request.json()) as DescribeParametersCommandInput);
+      case 'GetParameter':
+        requests.push(operation);
+        return getParameter((await request.json()) as { Name: string; WithDecryption?: boolean });
       case 'PutParameter':
         requests.push(operation);
         return putParameter((await request.json()) as PutParameterCommandInput);
@@ -310,7 +320,7 @@ describe('Parameter Store forms', () => {
     fireEvent.click(edit);
     await waitFor(() => expect(field('New value')).toHaveValue(''));
     expect(field('New value')).toHaveAccessibleDescription(
-      /Enter a new value for every save\. Saving creates a new version\./,
+      /Leave it empty to keep the present value\. Saving creates a new version\./,
     );
     expect(where()).toBe(parameterEditPath(NAME));
     expect(crumb(5)).toHaveTextContent(NAME);
@@ -393,6 +403,7 @@ describe('Parameter Store forms', () => {
     await openEdit();
     change('Description', 'Edited description');
     change('Parameter policies', '[');
+    change('New value', 'a'.repeat(8193));
     const value = field('New value');
     const revealValue = vi.fn();
     Object.defineProperty(value, 'scrollIntoView', { value: revealValue });
@@ -400,8 +411,8 @@ describe('Parameter Store forms', () => {
     fireEvent.click(save());
     expect(revealValue).toHaveBeenCalledWith({ block: 'center' });
     expect(value).toHaveFocus();
-    expect(fieldError('New value')).toHaveTextContent('Enter a parameter value.');
-    expect(value).toHaveAccessibleDescription(/Enter a parameter value\./);
+    expect(fieldError('New value')).toHaveTextContent('Up to 8192 characters.');
+    expect(value).toHaveAccessibleDescription(/Up to 8192 characters\./);
     expect(field('Description')).toHaveValue('Edited description');
     expect(field('Parameter policies')).toHaveValue('[');
     expect(requests).toEqual(['DescribeParameters']);
@@ -1071,6 +1082,60 @@ describe('Parameter Store forms', () => {
       fireEvent.click(save());
       await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
       expect(sent()).toMatchObject({ Description: '' });
+    });
+
+    it('P2 sends the present value read at the save when "New value" is left empty', async () => {
+      await openEdit();
+      change('Description', 'Another description');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(fieldError('New value')).toBeUndefined();
+      expect(getParameter).toHaveBeenCalledExactlyOnceWith({ Name: NAME, WithDecryption: true });
+      expect(requests.slice(0, 4)).toEqual([
+        'DescribeParameters',
+        'DescribeParameters',
+        'GetParameter',
+        'PutParameter',
+      ]);
+      expect(sent()).toEqual({
+        Name: NAME,
+        Value: PRESENT_VALUE,
+        Overwrite: true,
+        Description: 'Another description',
+      });
+    });
+
+    it('P2 keeps the present value of a SecureString out of the page when its key is changed', async () => {
+      await openEdit();
+      await choose('KMS key', keyArn(OTHER_KEY.id));
+      const write = pendingResponse();
+      putParameter.mockReturnValueOnce(write.response);
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({ Name: NAME, Value: PRESENT_VALUE, Overwrite: true, KeyId: keyArn(OTHER_KEY.id) });
+      expect(document.body).not.toHaveTextContent(PRESENT_VALUE);
+      expect(field('New value')).toHaveValue('');
+      await act(async () => write.resolve(answer({ Version: 2 })));
+    });
+
+    it('P2 sends a typed value without reading the present one', async () => {
+      await openEdit();
+      change('New value', 'typed');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(getParameter).not.toHaveBeenCalled();
+    });
+
+    it('P2 shows a GetParameter 501 and sends nothing', async () => {
+      getParameter.mockImplementation(() => answer({ __type: 'NotImplemented' }, 501));
+      await openEdit();
+      change('Description', 'Another description');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(alertContent()).toHaveTextContent('The emulator answered 501 Not Implemented for GetParameter.'),
+      );
+      expect(putParameter).not.toHaveBeenCalled();
+      expect(save()).toBeEnabled();
     });
 
     it('P2 makes the tier a choice on a Standard parameter, starting on Standard', async () => {
