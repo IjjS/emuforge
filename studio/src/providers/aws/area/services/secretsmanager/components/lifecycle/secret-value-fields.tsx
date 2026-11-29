@@ -1,9 +1,9 @@
-import FileUpload from '@cloudscape-design/components/file-upload';
+import FileUpload, { type FileUploadProps } from '@cloudscape-design/components/file-upload';
 import FormField from '@cloudscape-design/components/form-field';
 import RadioGroup from '@cloudscape-design/components/radio-group';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Textarea from '@cloudscape-design/components/textarea';
-import type { ReactNode } from 'react';
+import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
+import type { ReactNode, Ref } from 'react';
 
 import type { SecretDraft } from './secret-draft';
 
@@ -12,11 +12,18 @@ export function SecretValueFields({
   disabled,
   onChange,
   generate,
+  error,
+  textRef,
+  fileRef,
 }: {
   value: SecretDraft;
   disabled: boolean;
   onChange: (value: SecretDraft) => void;
   generate?: ReactNode;
+  /** The message of the value, shown beside it. */
+  error?: string;
+  textRef?: Ref<TextareaProps.Ref>;
+  fileRef?: Ref<FileUploadProps.Ref>;
 }) {
   return (
     <SpaceBetween size="m">
@@ -40,8 +47,10 @@ export function SecretValueFields({
               : undefined
           }
           secondaryControl={generate}
+          errorText={error}
         >
           <Textarea
+            ref={textRef}
             value={value.text}
             disabled={disabled}
             autoComplete={false}
@@ -50,8 +59,9 @@ export function SecretValueFields({
           />
         </FormField>
       ) : (
-        <FormField label="Secret file" description="The file is stored as binary data.">
+        <FormField label="Secret file" description="The file is stored as binary data." errorText={error}>
           <FileUpload
+            ref={fileRef}
             value={value.file ? [value.file] : []}
             onChange={({ detail }) => {
               if (!disabled) onChange({ ...value, file: detail.value[0] });

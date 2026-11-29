@@ -338,3 +338,55 @@ describe('Block public policy', () => {
     expect(policyField(dialog).getTextareaValue()).toBe(PUBLIC);
   });
 });
+
+describe('Example policy', () => {
+  const ARN = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:dev/key-AbCdEf';
+
+  function insertButton(dialog: PolicyDialog) {
+    return dialogContent(dialog)
+      .findAllButtons()
+      .find((button) => button.getElement().textContent === 'Insert example');
+  }
+
+  it('offers an example built from the secret ARN when the secret has no policy, and sends nothing for it', async () => {
+    const { calls } = openSecret({ metadata: { ARN } });
+    await openPolicy();
+    const dialog = await editPolicy();
+    const insert = insertButton(dialog);
+    expect(insert).toBeDefined();
+    fireEvent.click(insert!.getElement());
+    const written = JSON.parse(policyField(dialog).getTextareaValue()) as {
+      Statement: { Principal: { AWS: string }; Resource: string }[];
+    };
+    expect(written.Statement[0]?.Resource).toBe(ARN);
+    expect(written.Statement[0]?.Principal.AWS).toBe('arn:aws:iam::123456789012:root');
+    expect(insertButton(dialog)).toBeUndefined();
+    expect(calls.mock.calls.some(([operation]) => operation === PUT)).toBe(false);
+  });
+
+  it('is not offered when the secret already has a policy', async () => {
+    openSecret({
+      metadata: { ARN },
+      handler: (operation) => (operation === GET ? { body: { ResourcePolicy: ORIGINAL } } : undefined),
+    });
+    await openPolicy();
+    const dialog = await editPolicy();
+    expect(insertButton(dialog)).toBeUndefined();
+  });
+
+  it('is not offered when the emulator gave no ARN', async () => {
+    openSecret();
+    await openPolicy();
+    const dialog = await editPolicy();
+    expect(insertButton(dialog)).toBeUndefined();
+  });
+
+  it('asks before discarding when only Block public policy was turned on', async () => {
+    openSecret();
+    await openPolicy();
+    const dialog = await editPolicy();
+    required(dialogContent(dialog).findCheckbox(), 'Block public policy').findNativeInput().click();
+    press(dialog, 'Cancel');
+    expect(await findDialog('Discard what you entered?')).toBeDefined();
+  });
+});
