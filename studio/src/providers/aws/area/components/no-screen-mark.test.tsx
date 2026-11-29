@@ -213,20 +213,53 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     expect(css).not.toMatch(/pointer-events|::before|@media/);
   });
 
-  it("the slot's room at the row's end, at every width: the words' own width and the gap before them, no wider", () => {
+  it('at rest, nothing is reserved on the entry: its slot is empty and takes no width, so a label keeps its one-line width when the row could hold it', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() =>
+      DOMRect.fromRect({ x: 0, y: 0, width: 96.7, height: 20 }),
+    );
+    renderNavigation();
+    const item = tags().closest('li') as HTMLElement;
+    const slot = item.querySelector('.aws-area-no-screen-mark') as HTMLElement;
+    expect(slot.getAttribute('style')).toBeNull();
+    expect(slot.childNodes).toHaveLength(0);
+    expect(slot.textContent).toBe('');
+    const css = readFileSync(path.join(import.meta.dirname, 'no-screen-mark.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const rule = /\.aws-area-no-screen-mark\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).not.toMatch(/inline-size|width|padding|margin/);
+    expect(css).not.toMatch(/min-inline-size|min-width/);
+  });
+
+  it("a last line without room for the words: they lie over the entry's own row, at its inline end, inside it", async () => {
+    const user = userEvent.setup();
+    renderNavigation();
+    const item = tags().closest('li') as HTMLElement;
+    const box = (left: number, top: number, width: number, height: number) =>
+      DOMRect.fromRect({ x: left, y: top, width, height });
     const original = Element.prototype.getBoundingClientRect;
+    const originalRange = document.createRange;
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (this.classList.contains('aws-area-no-screen-mark-words') && !(this as HTMLElement).hidden) {
-        return DOMRect.fromRect({ x: 0, y: 0, width: 96.7, height: 20 });
-      }
+      if (this.classList.contains('aws-area-no-screen-mark-words')) return box(0, 0, 97, 24);
+      if (this === item) return box(20, 40, 228, 48);
       return original.call(this);
     });
-    renderNavigation();
-    const slot = (tags().closest('li') as HTMLElement).querySelector('.aws-area-no-screen-mark') as HTMLElement;
-    expect(slot.style.minInlineSize).toBe('105px');
-    // Measured out of sight: the words are still hidden at rest.
-    expect(words()).not.toBeVisible();
-    expect(words().style.visibility).toBe('');
+    vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const range = originalRange.call(document);
+      // Two lines; the last ends at 230, 18px before the row's end.
+      range.getClientRects = () => [box(36, 42, 200, 20), box(36, 64, 194, 20)] as unknown as DOMRectList;
+      range.getBoundingClientRect = () => box(36, 42, 200, 42);
+      return range;
+    });
+    await user.hover(tags());
+    const shown = words();
+    expect(parseFloat(shown.style.left)).toBe(248 - 97);
+    expect(parseFloat(shown.style.top)).toBe(62);
+    // Inside the row: over no other entry, and inside the navigation.
+    expect(parseFloat(shown.style.left)).toBeGreaterThanOrEqual(20);
+    expect(parseFloat(shown.style.top)).toBeGreaterThanOrEqual(40);
+    expect(parseFloat(shown.style.top) + 24).toBeLessThanOrEqual(88);
   });
 
   it('Esc with the pointer on the words: hidden, and still hidden as the entry comes under the still pointer; shown again once the pointer has left both and come back', async () => {

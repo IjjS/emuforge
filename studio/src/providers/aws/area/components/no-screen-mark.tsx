@@ -114,49 +114,39 @@ interface Entry {
   item: HTMLElement;
   anchor: HTMLAnchorElement;
   root: HTMLElement;
-  /** The empty slot after the link, which keeps the words' room at the row's end. */
-  slot: HTMLElement;
 }
 
-/** The box of the link's text: its name and the mark before it, not the link's whole row. */
+/**
+ * The box of the last line of the link's text, where its name ends: a long name wraps in the navigation, and the
+ * words go after its last line when that line has room.
+ */
 function textBox(anchor: HTMLAnchorElement): DOMRect {
   if (typeof document.createRange === 'function') {
     const range = document.createRange();
     range.selectNodeContents(anchor);
+    const lines = typeof range.getClientRects === 'function' ? [...range.getClientRects()] : [];
+    const last = lines.filter((line) => line.width > 0).at(-1);
+    if (last) return last;
     if (typeof range.getBoundingClientRect === 'function') return range.getBoundingClientRect();
   }
   return anchor.getBoundingClientRect();
 }
 
 /**
- * Where the shown words go: out of the rows' flow (fixed, in the area's root), at the entry's height, in the room the
- * entry's slot keeps at the row's end (`reserveRoom`), so they lie inside the navigation at every width and cover no
- * link's text: just after the name. A row with less room than the words (before the room is measured) puts them at
- * its own end, still inside the navigation.
+ * Where the shown words go: out of the rows' flow (fixed, in the area's root), so showing them reflows nothing and the
+ * entry keeps all its width at rest. After the name, at its last line's height, when that line has room for them;
+ * otherwise over the entry's own row, aligned to its inline end. Either way inside the row, so inside the navigation
+ * and over no other entry; a press on them follows the entry's link.
  */
 function wordsPosition(
   text: DOMRect,
   row: DOMRect,
   words: { width: number; height: number },
 ): { left: number; top: number } {
-  const top = text.top + (text.height - words.height) / 2;
+  const centred = text.top + (text.height - words.height) / 2;
+  const top = Math.min(Math.max(centred, row.top), Math.max(row.top, row.bottom - words.height));
   if (row.right - text.right >= words.width + WORDS_GAP) return { left: text.right + WORDS_GAP, top };
   return { left: Math.max(row.left, row.right - words.width), top };
-}
-
-/**
- * Keeps the words' room at the row's end: the slot as wide as the words and the gap before them, no wider, so a long
- * name wraps before it. The words are measured as they are drawn, hidden from sight for the measure.
- */
-function reserveRoom(slot: HTMLElement, words: HTMLElement) {
-  const { hidden } = words;
-  const { visibility } = words.style;
-  words.hidden = false;
-  words.style.visibility = 'hidden';
-  const width = words.getBoundingClientRect().width;
-  words.hidden = hidden;
-  words.style.visibility = visibility;
-  slot.style.minInlineSize = `${String(Math.ceil(width) + WORDS_GAP)}px`;
 }
 
 /**
@@ -191,7 +181,7 @@ export function NoScreenWords() {
       const previous = anchor.getAttribute('aria-describedby');
       anchor.setAttribute('aria-describedby', previous ? `${previous} ${id}` : id);
       const unwatch = watchEntry(item, anchor, () => wordsRef.current, change);
-      setEntry({ item, anchor, root, slot });
+      setEntry({ item, anchor, root });
       return () => {
         unwatch();
         setEntry(undefined);
@@ -226,21 +216,6 @@ export function NoScreenWords() {
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
   }, [visible, change]);
-
-  // The words' room, before paint, and again once the page's fonts have loaded.
-  useLayoutEffect(() => {
-    const words = wordsRef.current;
-    if (!entry || !words) return;
-    reserveRoom(entry.slot, words);
-    let active = true;
-    void document.fonts?.ready.then(() => {
-      if (active) reserveRoom(entry.slot, words);
-    });
-    return () => {
-      active = false;
-      entry.slot.style.removeProperty('min-inline-size');
-    };
-  }, [entry]);
 
   // Placed before paint, and again while the page or the navigation scrolls or the window is resized.
   useLayoutEffect(() => {

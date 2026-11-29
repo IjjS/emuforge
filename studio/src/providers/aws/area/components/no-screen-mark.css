@@ -1,10 +1,10 @@
 /* The words of an entry without a screen (issue 699, R5.4): a small label drawn in the area's root, out of the rows'
-   flow, at the entry's height in the room the entry's slot keeps at the row's end (sized to the words by
-   `no-screen-mark.tsx`, which sets their place), so it lies inside the navigation and covers no link's text; shown
-   while the pointer is over the entry or the words, or the link has focus. Every rule starts at the mark's own
-   elements: the empty slot the area puts after the entry's link (`SideNavigation`'s `info` slot), and the words; none
-   reaches the markup around them. Every colour, space, font and radius is a custom property the words set from
-   Cloudscape's design tokens (`no-screen-mark.tsx`). */
+   flow, so showing it reflows nothing and the entry keeps its whole width at rest: after the name where its last line
+   has room, otherwise over the entry's own row at its inline end, inside the navigation and over no other entry
+   (`no-screen-mark.tsx` sets its place); shown while the pointer is over the entry or the words, or the link has
+   focus. Every rule starts at the mark's own elements: the empty slot the area puts after the entry's link
+   (`SideNavigation`'s `info` slot), and the words; none reaches the markup around them. Every colour, space, font and
+   radius is a custom property the words set from Cloudscape's design tokens (`no-screen-mark.tsx`). */
 .aws-area-no-screen-mark {
   display: inline-block;
 }
