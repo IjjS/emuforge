@@ -104,7 +104,15 @@ export function ExecutionDetails({ execution }: { execution: Execution }) {
 }
 
 /** An input or an output on S6 (`empty` is what it says when there is none, "-" by default): indented for reading, its copy control giving the text as the emulator stores it. */
-export function ExecutionText({ title, text, empty }: { title: string; text: string | undefined; empty?: string }) {
+export function ExecutionText({
+  title,
+  text,
+  empty,
+}: {
+  title: string;
+  text: string | undefined;
+  empty?: string | undefined;
+}) {
   const lower = title.toLowerCase();
   const { shown, copied } = readingText(text ?? '');
   return (

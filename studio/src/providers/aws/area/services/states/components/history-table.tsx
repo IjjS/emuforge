@@ -67,9 +67,21 @@ function Details({ row }: { row: HistoryRow }) {
 }
 
 const COLUMNS: TableProps.ColumnDefinition<HistoryRow>[] = [
-  { id: 'id', header: 'ID', isRowHeader: true, width: 80, minWidth: 80, cell: (row) => <ValueText kind="fixed" value={String(row.id)} /> },
+  {
+    id: 'id',
+    header: 'ID',
+    isRowHeader: true,
+    width: 80,
+    minWidth: 80,
+    cell: (row) => <ValueText kind="fixed" value={String(row.id)} />,
+  },
   { id: 'type', header: 'Type', minWidth: 200, cell: (row) => <ValueText kind="name" value={row.type} none={NONE} /> },
-  { id: 'state', header: 'State', minWidth: 160, cell: (row) => <ValueText kind="name" value={row.stateName} none={NONE} /> },
+  {
+    id: 'state',
+    header: 'State',
+    minWidth: 160,
+    cell: (row) => <ValueText kind="name" value={row.stateName} none={NONE} />,
+  },
   {
     id: 'time',
     header: 'Time',
