@@ -181,14 +181,14 @@ describe('the list', () => {
         .findColumnHeaders()
         .find((cell) => cell.getElement().textContent === header)
         ?.getElement().style.minWidth;
-    expect(minWidth('Email')).not.toBe('');
-    // The six columns fit beside the open navigation at 1280: Status and Enabled hold their longest word on one line,
-    // each date column holds two lines, and Username and Email take what is left.
-    expect(minWidth('Status')).toBe('calc(20ch + 54px)');
+    // The six columns fit beside the open navigation at 1280 with no value broken inside a word: the width goes to Email
+    // and Username, Status wraps at its spaces and a date holds three lines.
+    expect(minWidth('Username')).toBe('calc(15ch + 32px)');
+    expect(minWidth('Email')).toBe('calc(17ch + 40px)');
+    expect(minWidth('Status')).toBe('calc(12ch + 54px)');
     expect(minWidth('Enabled')).toBe('calc(8ch + 56px)');
-    expect(minWidth('Created')).toBe('calc(17ch + 44px)');
-    expect(minWidth('Last changed')).toBe('calc(17ch + 44px)');
-    expect(minWidth('Username')).not.toBe('');
+    expect(minWidth('Created')).toBe('calc(14ch + 44px)');
+    expect(minWidth('Last changed')).toBe('calc(14ch + 44px)');
   });
 
   it('shows loading, then "No users" with "Create user" in its place and in the header', async () => {
