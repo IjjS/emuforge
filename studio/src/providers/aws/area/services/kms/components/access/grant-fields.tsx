@@ -3,6 +3,7 @@ import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
 import type { SelectProps } from '@cloudscape-design/components/select';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useImperativeHandle, type Ref, useRef } from 'react';
 
 import { ChoiceMultiselect } from '../../../../components/choice-multiselect';
@@ -75,7 +76,7 @@ export function GrantFields({
   const principals = principalChoices(endpoint, grantKey.account);
 
   return (
-    <>
+    <SpaceBetween size="m">
       <FormField label="Grantee principal" errorText={errors?.grantee} stretch>
         <ChoiceSelect<PrincipalChoice>
           source={principals}
@@ -123,6 +124,6 @@ export function GrantFields({
           onChange={({ detail }) => onChange({ ...draft, name: detail.value })}
         />
       </FormField>
-    </>
+    </SpaceBetween>
   );
 }
