@@ -137,7 +137,8 @@ describe('the client', () => {
   });
 
   it('shows a token validity the read lacks as "Not set", with no default claimed', async () => {
-    const { accessTokenValidity: _omitted, ...lacking } = base;
+    const lacking: UserPoolClient = { ...base };
+    delete lacking.accessTokenValidity;
     describeClient.mockResolvedValue({ kind: 'found', client: lacking });
     const { container } = openPage();
     await heading();
