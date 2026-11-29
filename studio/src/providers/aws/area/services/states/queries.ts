@@ -1,7 +1,19 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import type { ExecutionStatus } from '@aws-sdk/client-sfn';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useState } from 'react';
 
-import { noEndpoint, useTokenListing, type TokenListing } from '../../components/use-token-listing';
+import type { RequestFailure } from '../../../../../lib/aws/request';
+import type { tagChanges } from '../../components/tags';
+import { failureOf, noEndpoint, useTokenListing, type TokenListing } from '../../components/use-token-listing';
+import {
+  describeStateMachine,
+  listExecutions,
+  listMachineTags,
+  MACHINE_OPERATIONS,
+  saveMachineTags,
+  type ExecutionRow,
+  type MachineRead,
+} from './machine-api';
 import { deleteStateMachine, listStateMachines, OPERATIONS, type StateMachineRow } from './machines-api';
 
 // The TanStack Query hooks of the Step Functions screens (issue 86, design "The service's files"). Every read is a
@@ -40,6 +52,119 @@ export function useDeleteStateMachine(
       await deleteStateMachine(endpoint, arn, signal);
       await client.cancelQueries({ queryKey: STATES_KEY });
       void client.invalidateQueries({ queryKey: STATES_KEY });
+    },
+    [client, endpoint],
+  );
+}
+
+/** One read of a page that is not a list: its answer, its failure, whether it is out, and "Refresh". */
+export interface StatesRead<T> {
+  /** The answer; while a refresh is out, the answer before it. `undefined` until the first answer or on a failure. */
+  value: T | undefined;
+  failure: RequestFailure | undefined;
+  /** Nothing has been answered yet, or the engine's address is not known. */
+  loading: boolean;
+  /** A read is out, a refresh included. */
+  fetching: boolean;
+  /** Reads again; an answer of a read out before is never shown after it. */
+  refresh: () => void;
+}
+
+/**
+ * A read under `key`, made again on every mount and "Refresh": each visit is a key of its own, so a late answer of an
+ * earlier visit is never shown; while a visit is out the answer before it stays shown. Disabled, nothing is read.
+ */
+function useStatesRead<T>(
+  key: readonly unknown[],
+  endpoint: string | undefined,
+  enabled: boolean,
+  operation: string,
+  read: (endpoint: string, signal: AbortSignal) => Promise<T>,
+): StatesRead<T> {
+  const [visit, setVisit] = useState(0);
+  const active = enabled && endpoint !== undefined;
+  const query = useQuery({
+    queryKey: [...key, endpoint, visit],
+    queryFn: ({ signal }) => read(endpoint ?? noEndpoint(), signal),
+    enabled: active,
+    placeholderData: (previous) => previous,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnMount: 'always',
+  });
+  const refresh = useCallback(() => {
+    setVisit((current) => current + 1);
+  }, []);
+  return {
+    value: query.isError ? undefined : query.data,
+    failure: query.isError ? failureOf(query.error, operation) : undefined,
+    loading: enabled && (endpoint === undefined || (query.data === undefined && !query.isError)),
+    fetching: active && query.isFetching,
+    refresh,
+  };
+}
+
+/** S3: the state machine `arn`, `DescribeStateMachine`, found or not found. */
+export function useStateMachine(endpoint: string | undefined, arn: string, enabled = true): StatesRead<MachineRead> {
+  return useStatesRead(
+    [...STATES_KEY, 'machine', arn],
+    endpoint,
+    enabled,
+    MACHINE_OPERATIONS.describeStateMachine,
+    (at, signal) => describeStateMachine(at, arn, signal),
+  );
+}
+
+/** The key of a machine's tags; a tag save invalidates it. */
+function tagsKey(arn: string): readonly unknown[] {
+  return [...STATES_KEY, 'tags', arn];
+}
+
+/** S3: the tags of the machine `arn`, `ListTagsForResource`. */
+export function useMachineTags(
+  endpoint: string | undefined,
+  arn: string,
+  enabled = true,
+): StatesRead<Record<string, string>> {
+  return useStatesRead(tagsKey(arn), endpoint, enabled, MACHINE_OPERATIONS.listTagsForResource, (at, signal) =>
+    listMachineTags(at, arn, signal),
+  );
+}
+
+/** S3: the executions of the machine `arn`, a page of `ListExecutions` at a time; the status chosen, none for all. */
+export function useExecutionListing(
+  endpoint: string | undefined,
+  arn: string,
+  status: ExecutionStatus | undefined,
+  enabled = true,
+): TokenListing<ExecutionRow> {
+  return useTokenListing<ExecutionRow>({
+    key: [...STATES_KEY, 'executions', arn, status ?? null],
+    endpoint,
+    enabled,
+    operation: MACHINE_OPERATIONS.listExecutions,
+    read: (at, token, signal) => listExecutions(at, arn, status, token, signal),
+  });
+}
+
+/**
+ * "Save" of a machine's tags: `UntagResource`, then `TagResource`, each only with something to send. On success the
+ * machine's tags read again: a read of them already out is cancelled, so it never answers over the new one. A
+ * failure rejects with the `RequestError` of the call that failed and reads nothing.
+ */
+export function useSaveMachineTags(
+  endpoint: string | undefined,
+): (arn: string, changes: ReturnType<typeof tagChanges>, signal: AbortSignal) => Promise<void> {
+  const client = useQueryClient();
+  return useCallback(
+    async (arn, changes, signal) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      await saveMachineTags(endpoint, arn, changes, signal);
+      await client.cancelQueries({ queryKey: tagsKey(arn) });
+      void client.invalidateQueries({ queryKey: tagsKey(arn) });
     },
     [client, endpoint],
   );

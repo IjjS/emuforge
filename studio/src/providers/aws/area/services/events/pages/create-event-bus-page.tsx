@@ -29,7 +29,7 @@ import {
   INITIAL_BUS_FORM,
   type BusForm,
 } from '../bus-form';
-import { TagEditor, type TagEditorRef } from '../components/tag-editor';
+import { TagEditor, type TagEditorRef } from '../../../components/tag-editor';
 import { busPath, CREATE_EVENT_BUS_TITLE, EVENT_BUSES_PATH } from '../format';
 
 export function CreateEventBusPage({ connection }: ScreenPageProps) {

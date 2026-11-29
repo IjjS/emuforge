@@ -1,3 +1,5 @@
+import type { ExecutionStatus } from '@aws-sdk/client-sfn';
+
 import { AWS_PATH } from '../../../identity';
 
 // How the Step Functions screens address a state machine and an execution, and read their names and words (issue 86,
@@ -66,6 +68,11 @@ export function machineName(arn: string): string | undefined {
   return MACHINE_ARN.exec(arn)?.[1];
 }
 
+/** S3's title and crumb: the machine's name off its ARN, or the address's text when it is no machine's ARN. */
+export function machinePageTitle(arn: string): string {
+  return machineName(arn) ?? arn;
+}
+
 /**
  * A machine as a list shows it: the name the answer gave, else the one its ARN ends with, else the ARN as given.
  * Nothing is built from a name: an ARN the emulator returned is shown as it came.
@@ -127,6 +134,9 @@ const EXECUTION_STATUS_WORDS: ReadonlyMap<string, string> = new Map([
   ['ABORTED', 'Aborted'],
   ['PENDING_REDRIVE', 'Pending redrive'],
 ]);
+
+/** The six statuses an execution's list can be narrowed to, in the order the choice offers them. */
+export const EXECUTION_STATUSES = [...EXECUTION_STATUS_WORDS.keys()] as readonly ExecutionStatus[];
 
 /** An execution's status word. */
 export function executionStatusWord(status: string | undefined): string {
