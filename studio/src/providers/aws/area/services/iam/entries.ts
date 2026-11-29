@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Roles, users and policies that say who may call which operation.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

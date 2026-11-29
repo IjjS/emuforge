@@ -18,7 +18,7 @@ import { failureOf, usePageSignal } from '../../../components/use-token-listing'
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { createKey, LIFECYCLE_OPERATIONS } from '../lifecycle-api';
-import { keyPath, KEYS_PATH } from '../paths';
+import { KEY_LIST_PATH, keyPath, KEYS_PATH } from '../paths';
 import { KMS_KEYS } from '../queries';
 
 export const KEY_CREATE_PATH = `${KEYS_PATH}/keys/create`;
@@ -50,7 +50,7 @@ export function CreateKeyPage({ connection }: ScreenPageProps) {
 
   const handleCancel = () => {
     if (description !== '') setAsking(true);
-    else void navigate(KEYS_PATH);
+    else void navigate(KEY_LIST_PATH);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -131,7 +131,7 @@ export function CreateKeyPage({ connection }: ScreenPageProps) {
         visible={asking}
         onAnswer={(answer) => {
           setAsking(false);
-          if (answer === 'discard') void navigate(KEYS_PATH);
+          if (answer === 'discard') void navigate(KEY_LIST_PATH);
         }}
       />
     </SpaceBetween>

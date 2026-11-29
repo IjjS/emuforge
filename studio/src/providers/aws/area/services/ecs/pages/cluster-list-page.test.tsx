@@ -196,13 +196,6 @@ describe('the clusters list', () => {
     });
   });
 
-  it('at /aws/ecs too, with no redirect', async () => {
-    answer({ '': { clusters: [DEV] } });
-    const router = open('/aws/ecs');
-    await expectRows([['dev', 'Active', '1', '2', '0']]);
-    expect(router.state.location.pathname).toBe('/aws/ecs');
-  });
-
   it('no cluster → "No clusters", its sentence and "Create cluster"', async () => {
     answer({});
     const router = open();

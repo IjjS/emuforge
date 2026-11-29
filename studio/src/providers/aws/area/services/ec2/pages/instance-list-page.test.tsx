@@ -97,7 +97,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path = '/aws/ec2') {
+function open(path = '/aws/ec2/instances') {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
@@ -239,7 +239,7 @@ describe('the instances list', () => {
         ],
       },
     });
-    const router = open('/aws/ec2');
+    const router = open('/aws/ec2/instances');
     await expectRows([
       ['web', 'i-1', 'running', 't3.micro', 'us-east-1a', '54.0.0.1', '172.31.0.5', launched],
       ['-', 'i-2', 'stopped', 't3.micro', 'us-east-1a', '-', '172.31.0.5', launched],
@@ -263,6 +263,19 @@ describe('the instances list', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/aws/ec2/instances/instance/i-1');
     });
+  });
+
+  it('keeps an instance ID of 19 characters on one line: its cell never breaks at the hyphen', async () => {
+    const id = 'i-0123456789abcdef0';
+    answer({ '||': { instances: [instance(id, 'running')] } });
+    open();
+
+    await waitFor(() => expect(table().findRows()).toHaveLength(1));
+    const link = table().findBodyCell(1, 3)?.findLink()?.getElement();
+    expect(link).toHaveAccessibleName(id);
+    const whole = link?.querySelector('.aws-area-value-whole');
+    expect(whole?.textContent).toBe(id);
+    expect(link?.querySelector('.aws-area-value-name')).toBeNull();
   });
 
   it('distinguishes instance Name tags with repeated spaces and selects unnamed instances by ID', async () => {

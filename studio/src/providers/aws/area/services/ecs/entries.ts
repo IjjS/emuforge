@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Containers that run as tasks and services on clusters.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

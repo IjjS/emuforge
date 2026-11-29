@@ -80,9 +80,9 @@ function uploadCrumbs(name: string, query: URLSearchParams): ScreenCrumbs {
 
 /** S3's screens as written, before each page is made to show the uploads "Upload" could not abort. */
 const OWN_SCREENS: readonly ServiceScreen[] = [
-  // The general purpose bucket list (issue 56): at the service's route and at its own, neither redirecting.
+  // The general purpose bucket list (issue 56): at its own path; the service's route is the landing page's.
   {
-    paths: [S3_PATH, BUCKETS_PATH],
+    paths: [BUCKETS_PATH],
     title: 'Buckets',
     crumbs: [{ text: 'Buckets' }],
     navigation: NAVIGATION,

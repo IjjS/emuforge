@@ -100,7 +100,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path = '/aws/vpc') {
+function open(path = '/aws/vpc/vpcs') {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
@@ -256,7 +256,7 @@ describe('the VPC list', () => {
 
   it('a row per VPC with name ("-" without one), VPC ID, state, IPv4 CIDR and Yes or No under "Default"; the ID links to the VPC', async () => {
     answer({ '|': { items: [APP, DEFAULT] } });
-    const router = open('/aws/vpc');
+    const router = open('/aws/vpc/vpcs');
     await expectRows([APP_ROW, DEFAULT_ROW]);
     expect((table().findColumnHeaders() ?? []).map((header) => text(header.getElement())).slice(1)).toEqual([
       'Name',

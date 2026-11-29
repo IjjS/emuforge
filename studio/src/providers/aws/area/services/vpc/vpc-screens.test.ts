@@ -35,8 +35,8 @@ describe("VPC's VPC screens", () => {
     }
   });
 
-  it('S1 still answers at /aws/vpc and /aws/vpc/vpcs, with "VPCs" active', () => {
-    for (const path of ['/aws/vpc', '/aws/vpc/vpcs']) {
+  it('S1 still answers at /aws/vpc/vpcs, with "VPCs" active', () => {
+    for (const path of ['/aws/vpc/vpcs']) {
       expect(title(path)).toBe('VPCs');
       expect(crumbs(path)).toEqual([{ text: 'VPCs' }]);
       expect(screenAt(path).navigation.activeHref).toBe('/aws/vpc/vpcs');

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { areaPage } from '../../area-page';
 import { entryFaults, entryHasScreen } from '../../entries';
 import { collectScreens } from '../../screens';
-import { ENTRIES } from './entries';
+import { ENTRIES, INTRODUCTION } from './entries';
 import { SCREENS } from './screens';
 
 const FOLDER = 'rds';
@@ -30,6 +31,33 @@ describe("RDS's entries", () => {
     for (const { path } of preserved) {
       expect(path).not.toBe('/aws/rds');
       expect(entryHasScreen(SCREENS_WITH_SERVICE, `/${FOLDER}`, path)).toBe(true);
+    }
+  });
+});
+
+describe("RDS's landing page and list (issue 699)", () => {
+  const route = '/aws/rds';
+  const list = '/aws/rds/instances';
+  const listPaths = [list];
+
+  it('declares the introduction of its landing page', () => {
+    expect(INTRODUCTION).toBe('Relational databases, as DB instances and DB clusters.');
+  });
+
+  it('registers no screen at its route and its list at its own path', () => {
+    expect(SCREENS.filter((screen) => screen.paths.includes(route))).toEqual([]);
+    const own = SCREENS.filter((screen) => screen.paths.includes(list));
+    expect(own).toHaveLength(1);
+    expect(own[0]?.paths).toEqual(listPaths);
+  });
+
+  it('shows the landing page at its route and the list, with its title and crumbs, at its own path', () => {
+    expect(areaPage(route)).toMatchObject({ kind: 'landing', introduction: INTRODUCTION });
+    for (const path of listPaths) {
+      expect(areaPage(path)).toMatchObject({
+        kind: 'screen',
+        screen: { title: 'DB instances', crumbs: [{ text: 'DB instances' }] },
+      });
     }
   });
 });

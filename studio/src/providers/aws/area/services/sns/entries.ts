@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Topics that deliver each published message to their subscribers.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

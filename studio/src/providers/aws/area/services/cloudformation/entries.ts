@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Stacks of resources that are created, changed and deleted together from a template.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

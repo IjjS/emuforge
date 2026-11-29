@@ -26,14 +26,14 @@ function crumbs(path: string, params: Record<string, string> = {}) {
 describe("SNS's screens", () => {
   it("are registered at the requirement's routes, with their titles, crumbs and the navigation", () => {
     expect(SCREENS.map((screen) => screen.paths)).toEqual([
-      ['/aws/sns', '/aws/sns/topics'],
+      ['/aws/sns/topics'],
       ['/aws/sns/topics/create'],
       ['/aws/sns/topics/topic/{arn}'],
       ['/aws/sns/topics/topic/{arn}/subscribe'],
     ]);
 
-    expect(title('/aws/sns')).toBe('Topics');
-    expect(crumbs('/aws/sns')).toEqual([{ text: 'Topics' }]);
+    expect(title('/aws/sns/topics')).toBe('Topics');
+    expect(crumbs('/aws/sns/topics')).toEqual([{ text: 'Topics' }]);
 
     expect(title('/aws/sns/topics/create')).toBe('Create topic');
     expect(crumbs('/aws/sns/topics/create')).toEqual([

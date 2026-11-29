@@ -65,7 +65,7 @@ function open(initial: LabelView = {}) {
           <div ref={root}>
             <FlashAnnouncer announcement={flash.announcement} />
             {flash.shown && <AreaFlash result={flash.shown} onDismiss={flash.dismiss} onAnnounce={flash.announce} />}
-            {keyMissing && <a href="/aws/kms">View customer managed keys</a>}
+            {keyMissing && <a href="/aws/kms/keys">View customer managed keys</a>}
             <div hidden={keyMissing}>
               <Labels
                 key={targetGeneration}

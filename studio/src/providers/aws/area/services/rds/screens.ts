@@ -1,7 +1,7 @@
 import type { ServiceScreen } from '../../screens';
 import { CLUSTER_SCREENS } from './cluster-screens';
 import { CREATE_SCREENS } from './create-screens';
-import { INSTANCE_PATTERN, INSTANCES_PATH, INSTANCES_TITLE, RDS_PATH } from './format';
+import { INSTANCE_PATTERN, INSTANCES_PATH, INSTANCES_TITLE } from './format';
 import { INSTANCES_NAVIGATION } from './navigation';
 import { InstanceListPage } from './pages/instance-list-page';
 import { InstancePage } from './pages/instance-page';
@@ -12,9 +12,9 @@ import { InstancePage } from './pages/instance-page';
 
 /** S1 and S3, the DB instances (tasks 1, 3). */
 const INSTANCE_SCREENS: readonly ServiceScreen[] = [
-  // S1: at the service's route and at its own, neither redirecting.
+  // S1: at its own path; the service's route is the landing page's.
   {
-    paths: [RDS_PATH, INSTANCES_PATH],
+    paths: [INSTANCES_PATH],
     title: INSTANCES_TITLE,
     crumbs: [{ text: INSTANCES_TITLE }],
     navigation: INSTANCES_NAVIGATION,

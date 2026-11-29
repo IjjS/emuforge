@@ -25,12 +25,12 @@ function crumbs(path: string, params: Record<string, string> = {}) {
 }
 
 describe("VPC's screens", () => {
-  it('S1 answers at /aws/vpc and /aws/vpc/vpcs with the title "VPCs", the crumb "VPCs" and "VPCs" active', () => {
-    expect(screenAt('/aws/vpc')).toBe(screenAt('/aws/vpc/vpcs'));
-    expect(title('/aws/vpc')).toBe('VPCs');
-    expect(crumbs('/aws/vpc')).toEqual([{ text: 'VPCs' }]);
-    expect(screenAt('/aws/vpc').navigation.activeHref).toBe('/aws/vpc/vpcs');
-    expect(screenAt('/aws/vpc').navigation.header).toEqual({ text: 'VPC', href: '/aws/vpc' });
+  it('S1 answers at /aws/vpc/vpcs only (the route is the landing page\'s) with the title "VPCs", the crumb "VPCs" and "VPCs" active', () => {
+    expect(SCREENS.some(({ paths }) => paths.includes('/aws/vpc'))).toBe(false);
+    expect(title('/aws/vpc/vpcs')).toBe('VPCs');
+    expect(crumbs('/aws/vpc/vpcs')).toEqual([{ text: 'VPCs' }]);
+    expect(screenAt('/aws/vpc/vpcs').navigation.activeHref).toBe('/aws/vpc/vpcs');
+    expect(screenAt('/aws/vpc/vpcs').navigation.header).toEqual({ text: 'VPC', href: '/aws/vpc' });
   });
 
   it('every screen has a path below /aws/vpc, a title, crumbs and a navigation, and no path twice', () => {

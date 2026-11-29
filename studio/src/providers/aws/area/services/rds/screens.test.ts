@@ -24,10 +24,10 @@ function crumbs(path: string, params: Record<string, string> = {}) {
 }
 
 describe("RDS's screens", () => {
-  it('S1 at /aws/rds and /aws/rds/instances, S3 at its instance path, with titles, crumbs and "DB instances" active', () => {
-    expect(screenAt('/aws/rds')).toBe(screenAt('/aws/rds/instances'));
-    expect(title('/aws/rds')).toBe('DB instances');
-    expect(crumbs('/aws/rds')).toEqual([{ text: 'DB instances' }]);
+  it('S1 at /aws/rds/instances only (the route is the landing page\'s), S3 at its instance path, with titles, crumbs and "DB instances" active', () => {
+    expect(SCREENS.some(({ paths }) => paths.includes('/aws/rds'))).toBe(false);
+    expect(title('/aws/rds/instances')).toBe('DB instances');
+    expect(crumbs('/aws/rds/instances')).toEqual([{ text: 'DB instances' }]);
 
     const instance = '/aws/rds/instances/instance/{id}';
     expect(title(instance, { id: 'app-db' })).toBe('app-db');
@@ -35,7 +35,7 @@ describe("RDS's screens", () => {
       { text: 'DB instances', href: '/aws/rds/instances' },
       { text: 'app-db' },
     ]);
-    for (const path of ['/aws/rds', instance]) {
+    for (const path of ['/aws/rds/instances', instance]) {
       expect(screenAt(path).navigation.activeHref).toBe('/aws/rds/instances');
       expect(screenAt(path).navigation.header).toEqual({ text: 'RDS', href: '/aws/rds' });
     }
