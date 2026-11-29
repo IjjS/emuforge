@@ -15,7 +15,7 @@ it('registers both API models and the v2 sub-service with the area', () => {
     ['HTTP and WebSocket APIs', { name: 'HTTP and WebSocket APIs', path: '/aws/apigateway/v2' }],
   ]);
   const folders = ENTRY_FOLDERS.filter(({ folder }) => folder === 'apigateway');
-  expect(folders).toEqual([{ folder: 'apigateway', groups: ENTRIES }]);
+  expect(folders).toEqual([{ folder: 'apigateway', groups: ENTRIES, introduction: INTRODUCTION }]);
   expect(entryFaults(folders, SCREENS)).toEqual([]);
 });
 
