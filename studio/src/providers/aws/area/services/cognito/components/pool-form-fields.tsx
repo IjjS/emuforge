@@ -109,6 +109,7 @@ export function PoolFormFields({
                 <Box variant="awsui-key-label">Usernames</Box>
                 <div>{caseSensitivityText(form.caseSensitive)}</div>
               </div>
+              <Box color="text-body-secondary">These are set when the user pool is created and cannot be changed.</Box>
             </SpaceBetween>
           ) : (
             <SpaceBetween size="l">

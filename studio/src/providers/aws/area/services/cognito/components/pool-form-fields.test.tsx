@@ -106,4 +106,10 @@ it("shows the pool's own sign-in and case sensitivity as text, not as fields, wh
   expect(createWrapper(container).findAllSelects()).toHaveLength(1);
   expect(screen.getByText('Email')).toBeInTheDocument();
   expect(screen.getByText('Not case sensitive')).toBeInTheDocument();
+  expect(screen.getByText('These are set when the user pool is created and cannot be changed.')).toBeInTheDocument();
+});
+
+it('says nothing of sign-in being fixed while they are fields', () => {
+  render(<Harness />);
+  expect(screen.queryByText(/cannot be changed/)).not.toBeInTheDocument();
 });
