@@ -108,14 +108,15 @@ status-error red, in the link's `icon` slot, so `SideNavigation` draws it at the
 `SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown while the
 pointer is over the entry or the words or the link has focus; Esc hides them until the pointer leaves both the entry and
 the words or the link loses focus, and only one entry's words are shown at a time. They are drawn in the area's root,
-out of the rows' flow, at the entry's height, in the room each such entry's slot keeps at the end of its row at every
-width (as wide as the words and the gap before them, so a long name wraps before it): just after the name, wholly inside
-the navigation, over no link's text and nothing outside the panel. Showing them moves no entry, and a press on them
-follows the entry's link. No entry shows the words beside its name at rest. An entry with a screen carries no mark. The
-mark's red is the lightest status-error token that keeps 3:1 against the navigation's background in both modes, and a
-unit test holds the ratio. Show each sub-service's link alongside its kinds in its group. Group headings are controls or
-text. Mark at most one link current, including the header. A screen uses its `activeHref`, an entry page uses its path,
-and a generic page uses the screen above the path when there is one. Open the group containing the current entry.
+out of the rows' flow, so showing them reflows nothing, and nothing is reserved for them at rest: an entry keeps the
+whole width of the navigation for its name. Shown, they go after the name where its last line has room, otherwise over
+the entry's own row at its inline end; either way inside the row, so inside the navigation and over no other entry. A
+press on them follows the entry's link. No entry shows the words beside its name at rest. An entry with a screen carries
+no mark. The mark's red is the lightest status-error token that keeps 3:1 against the navigation's background in both
+modes, and a unit test holds the ratio. Show each sub-service's link alongside its kinds in its group. Group headings
+are controls or text. Mark at most one link current, including the header. A screen uses its `activeHref`, an entry page
+uses its path, and a generic page uses the screen above the path when there is one. Open the group containing the
+current entry.
 
 A registered screen takes precedence. At an exact entry path without a screen, the area's entry page calls
 nothing and shows the emulator line, with no notice, (i) control or help toggle. Its title, `h1` and final crumb
