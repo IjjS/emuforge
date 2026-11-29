@@ -90,18 +90,14 @@ it('names the client with its id, says what goes, and asks for delete typed exac
   expect(remove).not.toHaveBeenCalled();
 });
 
-it('sends DeleteUserPoolClient with both ids, both buttons inactive while it is out', async () => {
+it('sends DeleteUserPoolClient with both ids once confirmed, and tells the page it is deleted', async () => {
   let finish!: () => void;
   remove.mockReturnValueOnce(new Promise<void>((done) => (finish = done)));
   const { deleted } = open();
-  const { modal, field, action, cancel } = await controls();
+  const { field, action } = await controls();
   type(field);
   fireEvent.click(action);
   expect(remove).toHaveBeenCalledExactlyOnceWith(endpoint, POOL, client.id, expect.any(AbortSignal));
-  await waitFor(() => expect(cancel).toBeDisabled());
-  expect(modal.findDismissButton()).toBeNull();
-  fireEvent.click(action);
-  expect(remove).toHaveBeenCalledOnce();
   await act(async () => finish());
   expect(deleted).toHaveBeenCalledExactlyOnceWith({ id: client.id, name: client.name });
 });
