@@ -33,7 +33,7 @@ it('words the four units, and shows a validity with its unit, or in hours (days 
   expect(validityText(30, undefined, 'refresh')).toBe('30 days');
   expect(defaultUnit('access')).toBe('hours');
   expect(defaultUnit('refresh')).toBe('days');
-  expect(validityText(undefined, 'days', 'refresh')).toBe('-');
+  expect(validityText(undefined, 'days', 'refresh')).toBe('Not set');
 });
 
 it('words rotation "On" and "Off"', () => {
