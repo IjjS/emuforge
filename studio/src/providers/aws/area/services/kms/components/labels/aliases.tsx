@@ -2,19 +2,20 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
-import Input from '@cloudscape-design/components/input';
-import Select from '@cloudscape-design/components/select';
+import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
+import { ChoiceSelect } from '../../../../components/choice-select';
 import { useTokenListing } from '../../../../components/use-token-listing';
 import { ValueText } from '../../../../components/value-text';
+import { aliasTargetChoices, type AliasTargetChoice } from '../../alias-target-choices';
 import { KMS_OPERATIONS, listKeyAliases } from '../../api';
 import { createAlias, deleteAlias, LABEL_OPERATIONS, updateAlias } from '../../labels-api';
-import { KMS_KEYS, useCustomerKeys } from '../../queries';
+import { KMS_KEYS, useKmsKey } from '../../queries';
 import { LabelActionError } from './label-action-error';
 import {
   ConfirmLabelRemoval,
@@ -25,7 +26,12 @@ import {
   LabelRowActions,
   UnavailableActions,
 } from './label-controls';
+import { aliasNameIsValid } from './alias-names';
 import { useLabelAction } from './use-label-action';
+
+export const ALIAS_CONSTRAINT = 'Starts with alias/, not alias/aws/. Letters, digits, /, _, - and :.';
+export const PENDING_DELETION_NO_ALIAS = 'A key pending deletion cannot take an alias.';
+export const NO_TARGET_KEY = 'No other key the alias can move to in the emulator';
 
 type AliasEdit = { kind: 'create' } | { kind: 'reassign' | 'delete'; alias: string };
 
@@ -42,8 +48,9 @@ export function Aliases({
 }) {
   const [edit, setEdit] = useState<AliasEdit>();
   const [name, setName] = useState('');
-  const [targetId, setTargetId] = useState<string>();
-  const [targetsOpened, setTargetsOpened] = useState(false);
+  const [target, setTarget] = useState<AliasTargetChoice>();
+  const [tried, setTried] = useState(false);
+  const nameRef = useRef<InputProps.Ref>(null);
   const [generation, setGeneration] = useState(0);
   const client = useQueryClient();
   const endpoint = connection.engineOrigin;
@@ -53,33 +60,28 @@ export function Aliases({
     operation: KMS_OPERATIONS.listAliases,
     read: (origin, marker, signal) => listKeyAliases(origin, keyId, marker, signal),
   });
-  const targets = useCustomerKeys(endpoint, targetsOpened, 0);
+  const key = useKmsKey(endpoint, keyId, true);
+  const pendingDeletion = key.key?.KeyState === 'PendingDeletion';
 
   const action = useLabelAction(connection, writesEnabled, keyMissing, () => {
     setGeneration((current) => current + 1);
     void client.invalidateQueries({ queryKey: KMS_KEYS.list });
     void client.invalidateQueries({ queryKey: KMS_KEYS.detail(keyId) });
-    if (targetId !== undefined) {
-      void client.invalidateQueries({ queryKey: KMS_KEYS.detail(targetId) });
+    if (target !== undefined) {
+      void client.invalidateQueries({ queryKey: KMS_KEYS.detail(target.id) });
     }
   });
   if (keyMissing && edit !== undefined) setEdit(undefined);
 
   const handleOpen = (next: AliasEdit) => {
     setName('');
-    setTargetId(undefined);
+    setTarget(undefined);
+    setTried(false);
     action.clearFailure();
-    if (next.kind === 'reassign') {
-      setTargetsOpened(true);
-      targets.goToPage(1);
-    }
     setEdit(next);
   };
   const handleClose = () => setEdit(undefined);
-  const aliasName = name.startsWith('alias/') ? name : `alias/${name}`;
-  const targetOptions = (targets.items ?? []).flatMap(({ id, description, aliases }) =>
-    id === keyId ? [] : [{ label: id, value: id, ...(description ? { description } : {}), tags: aliases }],
-  );
+  const nameError = aliasNameIsValid(name) ? undefined : ALIAS_CONSTRAINT;
 
   return (
     <SpaceBetween size="s">
@@ -98,7 +100,8 @@ export function Aliases({
               variant="h2"
               actions={
                 <Button
-                  disabled={action.disabled(LABEL_OPERATIONS.createAlias)}
+                  disabled={action.disabled(LABEL_OPERATIONS.createAlias) || pendingDeletion}
+                  {...(pendingDeletion ? { disabledReason: PENDING_DELETION_NO_ALIAS } : {})}
                   onClick={() => handleOpen({ kind: 'create' })}
                 >
                   Create alias
@@ -149,25 +152,32 @@ export function Aliases({
         <LabelDialog
           title="Create alias"
           submit="Create alias"
-          disabled={aliasName === 'alias/' || action.disabled(LABEL_OPERATIONS.createAlias)}
+          disabled={action.disabled(LABEL_OPERATIONS.createAlias) || pendingDeletion}
           pending={action.pending}
           onDismiss={handleClose}
           onSubmit={() => {
+            if (nameError !== undefined) {
+              setTried(true);
+              nameRef.current?.focus();
+              return;
+            }
             void action.run(
               LABEL_OPERATIONS.createAlias,
-              (origin, signal) => createAlias(origin, aliasName, keyId, signal),
+              (origin, signal) => createAlias(origin, name, keyId, signal),
               'Alias created.',
               handleClose,
             );
           }}
         >
           <LabelActionError failure={action.failure} />
-          <FormField
-            label="Alias name"
-            description="Studio adds the alias/ prefix if you omit it."
-            constraintText="Use letters, numbers, slashes (/), underscores (_), hyphens (-), or colons (:). The prefix alias/aws/ is reserved."
-          >
-            <Input value={name} disabled={action.pending} onChange={({ detail }) => setName(detail.value)} />
+          <FormField label="Alias name" constraintText={ALIAS_CONSTRAINT} errorText={tried ? nameError : undefined}>
+            <Input
+              ref={nameRef}
+              value={name}
+              invalid={tried && nameError !== undefined}
+              disabled={action.pending}
+              onChange={({ detail }) => setName(detail.value)}
+            />
           </FormField>
         </LabelDialog>
       )}
@@ -175,14 +185,14 @@ export function Aliases({
         <LabelDialog
           title="Reassign alias"
           submit="Reassign alias"
-          disabled={targetId === undefined || action.disabled(LABEL_OPERATIONS.updateAlias)}
+          disabled={target === undefined || action.disabled(LABEL_OPERATIONS.updateAlias)}
           pending={action.pending}
           onDismiss={handleClose}
           onSubmit={() => {
-            if (targetId === undefined) return;
+            if (target === undefined) return;
             void action.run(
               LABEL_OPERATIONS.updateAlias,
-              (origin, signal) => updateAlias(origin, edit.alias, targetId, signal),
+              (origin, signal) => updateAlias(origin, edit.alias, target.id, signal),
               'Alias reassigned.',
               handleClose,
             );
@@ -191,24 +201,18 @@ export function Aliases({
           <LabelActionError failure={action.failure} />
           <Box>
             Move <ValueText kind="address" value={edit.alias} /> to another customer managed key.
-            <LabelReadAnnouncement failure={targets.failure} connection={connection} name="target keys" />
           </Box>
           <FormField label="Target key" description="Choose the key that should receive this alias.">
-            <Select
-              options={targetOptions}
-              selectedOption={targetId === undefined ? null : { label: targetId, value: targetId }}
+            <ChoiceSelect<AliasTargetChoice>
+              source={aliasTargetChoices(endpoint, edit.alias)}
+              connection={connection}
+              things="keys"
               placeholder="Choose a key"
-              disabled={action.pending || targets.failure !== undefined}
-              statusType={targets.loading ? 'loading' : 'finished'}
-              loadingText="Loading customer managed keys…"
-              empty="No other customer managed keys on this page"
-              onChange={({ detail }) => setTargetId(detail.selectedOption.value)}
+              none={NO_TARGET_KEY}
+              value={target}
+              onChange={setTarget}
             />
           </FormField>
-          {targets.failure !== undefined && (
-            <LabelListEmpty listing={targets} connection={connection} name="target keys" onRetry={targets.refresh} />
-          )}
-          <LabelPagination listing={targets} label="Target key pages" />
         </LabelDialog>
       )}
       {edit?.kind === 'delete' && (

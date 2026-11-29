@@ -7,22 +7,25 @@ import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useQueryClient } from '@tanstack/react-query';
-import { type RefObject, useEffect, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import { ReadFailure } from '../../../../components/failure-states';
 import { useTokenListing } from '../../../../components/use-token-listing';
 import { ValueText } from '../../../../components/value-text';
 import { ACCESS_OPERATIONS, createGrant, listGrants, revokeGrant, type KeyGrant } from '../../access-api';
-import { KMS_KEYS, connectionFailure, readFailureState } from '../../queries';
+import { accountOf } from '../../principal-choices';
+import { KMS_KEYS, connectionFailure, readFailureState, useKmsKey } from '../../queries';
 import { AccessDialog } from './access-dialog';
 import type { AccessProps } from './access';
 import { ActionNotice } from './action-notice';
-import { GrantFields, type GrantDraft } from './grant-fields';
+import { checkGrant, EMPTY_GRANT, type GrantDraft, type GrantKey } from './grant-draft';
+import { GrantFields, type GrantFieldsRef } from './grant-fields';
 import { useAccessAction } from './use-access-action';
 
 const operations = ACCESS_OPERATIONS;
 const COMPACT_BELOW = 720;
 const REVOKE_WORD = 'revoke';
+export const NO_GRANT_ON_THIS_KEY = 'A disabled key or a key pending deletion cannot take a grant.';
 
 function GrantOperations({ values }: { values: KeyGrant['operations'] }) {
   if (values.length === 0) return '–';
@@ -45,6 +48,17 @@ export function Grants({
   const [compact, setCompact] = useState(false);
   const [attemptedRetry, setAttemptedRetry] = useState(false);
   const [draft, setDraft] = useState<GrantDraft>();
+  const [tried, setTried] = useState(false);
+  const fields = useRef<GrantFieldsRef>(null);
+  const read = useKmsKey(connection.engineOrigin, keyId, true);
+  const metadata = read.key ?? undefined;
+  const keyRefusesGrants = metadata?.KeyState === 'Disabled' || metadata?.KeyState === 'PendingDeletion';
+  const grantKey: GrantKey = {
+    arn: metadata?.Arn,
+    account: accountOf(metadata?.Arn),
+    spec: metadata?.KeySpec,
+    usage: metadata?.KeyUsage,
+  };
   const [revoking, setRevoking] = useState<{ grant: KeyGrant; confirmation: string }>();
   if (keyMissing) {
     if (draft !== undefined) setDraft(undefined);
@@ -88,11 +102,26 @@ export function Grants({
   }
 
   function handleCreate() {
-    const grantee = draft?.grantee.trim();
-    if (!draft || !grantee || draft.operations.length === 0) return;
+    if (!draft) return;
+    const errors = checkGrant(draft);
+    if (errors.grantee !== undefined || errors.operations !== undefined || errors.name !== undefined) {
+      setTried(true);
+      if (errors.grantee !== undefined) fields.current?.focusGrantee();
+      else if (errors.operations !== undefined) fields.current?.focusOperations();
+      else fields.current?.focusName();
+      return;
+    }
+    const grantee = draft.grantee?.arn;
+    if (grantee === undefined) return;
     void action.run(
       operations.createGrant,
-      (endpoint, signal) => createGrant(endpoint, keyId, grantee, draft.operations, signal),
+      (endpoint, signal) =>
+        createGrant(
+          endpoint,
+          keyId,
+          { grantee, operations: draft.operations, retiring: draft.retiring?.arn, name: draft.name },
+          signal,
+        ),
       'Grant created.',
       () => {
         setDraft(undefined);
@@ -197,10 +226,12 @@ export function Grants({
             variant="h2"
             actions={
               <Button
-                disabled={action.disabled(operations.createGrant)}
+                disabled={action.disabled(operations.createGrant) || keyRefusesGrants}
+                {...(keyRefusesGrants ? { disabledReason: NO_GRANT_ON_THIS_KEY } : {})}
                 onClick={() => {
                   action.clearFailure();
-                  setDraft({ grantee: '', operations: [] });
+                  setTried(false);
+                  setDraft(EMPTY_GRANT);
                 }}
               >
                 Create grant
@@ -255,13 +286,19 @@ export function Grants({
           title="Create grant"
           submitLabel="Create grant"
           pending={action.pending === operations.createGrant}
-          disabled={
-            action.disabled(operations.createGrant) || draft.grantee.trim() === '' || draft.operations.length === 0
-          }
+          disabled={action.disabled(operations.createGrant) || keyRefusesGrants}
           onDismiss={() => setDraft(undefined)}
           onSubmit={handleCreate}
         >
-          <GrantFields draft={draft} disabled={action.pending === operations.createGrant} onChange={setDraft} />
+          <GrantFields
+            ref={fields}
+            draft={draft}
+            disabled={action.pending === operations.createGrant}
+            connection={connection}
+            grantKey={grantKey}
+            errors={tried ? checkGrant(draft) : undefined}
+            onChange={setDraft}
+          />
           {action.failure !== undefined && (
             <ActionNotice failure={action.failure} endpoint={connection.engineOrigin} focusOnFailure />
           )}
