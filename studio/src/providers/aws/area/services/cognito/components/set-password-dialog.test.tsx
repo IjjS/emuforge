@@ -28,7 +28,7 @@ const POLICY = {
 
 beforeEach(() => set.mockReset().mockResolvedValue(undefined));
 
-function open(username = 'carol') {
+function open(username = 'carol', email?: string) {
   const done = vi.fn();
   function Area() {
     const root = useRef<HTMLDivElement>(null);
@@ -45,6 +45,7 @@ function open(username = 'carol') {
               <SetPasswordDialog
                 endpoint={endpoint}
                 poolId={POOL}
+                email={email}
                 username={username}
                 policy={POLICY}
                 unavailable={unavailable}
@@ -92,13 +93,16 @@ it('shows the pool\'s policy, a masked password field with a control to show it,
   expect(field).toHaveAttribute('type', 'text');
   fireEvent.click(show?.findNativeInput().getElement() as HTMLElement);
   expect(field).toHaveAttribute('type', 'password');
-  const kind = modal.findContent().findSelect();
-  expect(kind?.findTrigger().getElement()).toHaveTextContent('Permanent');
-  kind?.openDropdown();
-  const options = kind?.findDropdown().findOptions() ?? [];
-  expect(options.map((option) => option.getElement().textContent)).toEqual([
-    expect.stringContaining('The user can sign in with this password.'),
-    expect.stringContaining('The user must choose a new password at the first sign-in.'),
+  const kind = modal.findContent().findRadioGroup();
+  const radios = kind?.findButtons() ?? [];
+  expect(radios.map((radio) => radio.findNativeInput().getElement().checked)).toEqual([true, false]);
+  expect(radios.map((radio) => radio.findLabel().getElement().textContent)).toEqual([
+    expect.stringMatching(/^Permanent/),
+    expect.stringMatching(/^Temporary/),
+  ]);
+  expect(radios.map((radio) => radio.findDescription()?.getElement().textContent)).toEqual([
+    "The user can sign in with this password. The user's status becomes Confirmed.",
+    "The user must choose a new password at the first sign-in. The user's status becomes Force change password.",
   ]);
 });
 
@@ -135,9 +139,7 @@ it('sends Permanent false for "Temporary"', async () => {
   const { done } = open();
   const { modal, field, action } = await controls();
   type(field, 'Correct-Horse-1');
-  const kind = modal.findContent().findSelect();
-  kind?.openDropdown();
-  kind?.selectOption(2);
+  modal.findContent().findRadioGroup()?.findButtons()[1]?.findNativeInput().click();
   fireEvent.click(action);
   await waitFor(() => expect(done).toHaveBeenCalledOnce());
   expect(set).toHaveBeenCalledExactlyOnceWith(
@@ -203,4 +205,18 @@ it('(501) keeps the dialog with AdminSetUserPassword named and its action disabl
   fireEvent.keyDown(again.field, { key: 'Enter' });
   await act(async () => undefined);
   expect(set).toHaveBeenCalledOnce();
+});
+
+it("names the user by its email as the body's first line when the user has one, and leaves the heading as it is", async () => {
+  open('carol', 'carol@example.com');
+  const { modal } = await controls();
+  expect(modal.getElement()).toHaveAccessibleName('Set password for carol');
+  const body = modal.findContent().getElement();
+  expect(body.firstElementChild).toHaveTextContent('carol@example.com');
+});
+
+it('has no email line for a user without an email', async () => {
+  open();
+  const { modal } = await controls();
+  expect(modal.findContent().getElement()).not.toHaveTextContent('@');
 });

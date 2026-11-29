@@ -132,3 +132,35 @@ it('draws a fixed attribute as text, not a choice, and gives a row that is not r
   expect(screen.queryByRole('button', { name: 'Remove attribute email' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Remove attribute name' })).toBeInTheDocument();
 });
+
+it("draws a Boolean attribute's value as a choice of true and false, and any other as free text", () => {
+  const onChange = vi.fn();
+  render(
+    <AttributeRows
+      rows={[
+        { attribute: 'email_verified', value: 'true' },
+        { attribute: 'name', value: 'A' },
+      ]}
+      schema={[...SCHEMA, { name: 'email_verified', type: 'Boolean', mutable: true }]}
+      onChange={onChange}
+    />,
+  );
+  expect(screen.getByRole('textbox', { name: 'Value of name' })).toHaveValue('A');
+  expect(screen.queryByRole('textbox', { name: 'Value of email_verified' })).not.toBeInTheDocument();
+  const choice = createWrapper(document.body)
+    .findAllSelects()
+    .find((select) => select.findTrigger().getElement().textContent === 'true');
+  if (!choice) throw new Error('No choice');
+  choice.openDropdown();
+  expect(
+    choice
+      .findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().textContent),
+  ).toEqual(['true', 'false']);
+  choice.selectOption(2);
+  expect(onChange).toHaveBeenLastCalledWith([
+    { attribute: 'email_verified', value: 'false' },
+    { attribute: 'name', value: 'A' },
+  ]);
+});
