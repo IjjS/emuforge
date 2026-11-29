@@ -16,6 +16,7 @@ import {
   executionStatusWord,
   loggingLevelWord,
   machineHref,
+  machineLabel,
   machineName,
   machineStatusWord,
   reusePeriodText,
@@ -65,9 +66,26 @@ describe('names read off the ARNs', () => {
     expect(machineName(machineArn('a/b'))).toBe('a/b');
   });
 
-  it('a text that is no machine ARN gives no name', () => {
-    expect(machineName('orders')).toBeUndefined();
-    expect(machineName(executionArn('orders', 'run-1'))).toBeUndefined();
+  it('a text that is no machine ARN gives no name, and the list shows the text as it is', () => {
+    for (const text of [
+      'orders',
+      executionArn('orders', 'run-1'),
+      `${machineArn('orders')}:3`,
+      `arn:aws:sns:us-east-1:000000000000:stateMachine:orders`,
+    ]) {
+      expect(machineName(text)).toBeUndefined();
+      expect(machineLabel({ arn: text })).toBe(text);
+    }
+  });
+
+  it('a version or an alias ARN of a machine is not read as the name of the machine', () => {
+    expect(machineName(`${machineArn('x')}:3`)).toBeUndefined();
+    expect(machineName(`${machineArn('x')}:live`)).toBeUndefined();
+  });
+
+  it('a machine label is the name the answer gave, else the name its ARN ends with', () => {
+    expect(machineLabel({ arn: machineArn('orders'), name: 'orders' })).toBe('orders');
+    expect(machineLabel({ arn: machineArn('orders') })).toBe('orders');
   });
 
   it("an execution's ARN gives its name, its machine's name and the machine's ARN it names", () => {
@@ -85,29 +103,35 @@ describe('names read off the ARNs', () => {
 });
 
 describe('the words of the answers', () => {
-  it('the types and machine statuses have their words; an unknown value is shown as given', () => {
+  it('each type, machine status and execution status has its word, and an unknown value is shown as given', () => {
     expect(typeWord('STANDARD')).toBe('Standard');
     expect(typeWord('EXPRESS')).toBe('Express');
     expect(typeWord('OTHER')).toBe('OTHER');
     expect(machineStatusWord('ACTIVE')).toBe('Active');
     expect(machineStatusWord('DELETING')).toBe('Deleting');
     expect(machineStatusWord('OTHER')).toBe('OTHER');
-  });
-
-  it('the execution statuses have their words', () => {
     expect(
       ['RUNNING', 'SUCCEEDED', 'FAILED', 'TIMED_OUT', 'ABORTED', 'PENDING_REDRIVE'].map(executionStatusWord),
     ).toEqual(['Running', 'Succeeded', 'Failed', 'Timed out', 'Aborted', 'Pending redrive']);
     expect(executionStatusWord('OTHER')).toBe('OTHER');
   });
 
-  it('the encryption types, the reuse period, the logging levels and tracing have their words', () => {
+  it('the encryption types, a reuse period, the logging levels and tracing have their words', () => {
     expect(encryptionTypeWord('AWS_OWNED_KEY')).toBe('AWS owned key');
     expect(encryptionTypeWord('CUSTOMER_MANAGED_KMS_KEY')).toBe('Customer managed KMS key');
     expect(reusePeriodText(300)).toBe('300 seconds');
     expect(['OFF', 'ALL', 'ERROR', 'FATAL'].map(loggingLevelWord)).toEqual(['Off', 'All', 'Error', 'Fatal']);
     expect(tracingWord(true)).toBe('On');
     expect(tracingWord(false)).toBe('Off');
+  });
+
+  it('every word of an absent value is "-"', () => {
+    expect(typeWord(undefined)).toBe('-');
+    expect(machineStatusWord(undefined)).toBe('-');
+    expect(executionStatusWord(undefined)).toBe('-');
+    expect(encryptionTypeWord(undefined)).toBe('-');
+    expect(reusePeriodText(undefined)).toBe('-');
+    expect(loggingLevelWord(undefined)).toBe('-');
     expect(tracingWord(undefined)).toBe('-');
   });
 });

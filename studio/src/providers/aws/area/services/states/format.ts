@@ -29,6 +29,12 @@ export const START_PATH = `${MACHINE_PATH}/start`;
 /** S6, an execution, its ARN as one segment below `executions/execution/`. */
 export const EXECUTION_PATH = `${STATES_PATH}/executions/execution/{arn}`;
 
+/** The entries of the service's other resource kinds, each shown by the list read of its own (`entries.ts`). */
+export const ACTIVITIES_PATH = `${STATES_PATH}/activities`;
+export const EXECUTIONS_PATH = `${STATES_PATH}/executions`;
+export const STATE_MACHINE_ALIASES_PATH = `${STATES_PATH}/state-machine-aliases`;
+export const STATE_MACHINE_VERSIONS_PATH = `${STATES_PATH}/state-machine-versions`;
+
 /** S3 of the state machine `arn`. */
 export function machineHref(arn: string): string {
   return `${STATE_MACHINES_PATH}/machine/${encodeURIComponent(arn)}`;
@@ -46,15 +52,26 @@ export function startHref(arn: string): string {
 
 /** S6 of the execution `arn`. */
 export function executionHref(arn: string): string {
-  return `${STATES_PATH}/executions/execution/${encodeURIComponent(arn)}`;
+  return `${EXECUTIONS_PATH}/execution/${encodeURIComponent(arn)}`;
 }
 
-const MACHINE_ARN = /:stateMachine:([^:]+)$/;
-const EXECUTION_ARN = /^(.*):execution:([^:]+):([^:]+)$/;
+// A state machine's ARN is `arn:{partition}:states:{region}:{account}:stateMachine:{name}`, an execution's
+// `arn:{partition}:states:{region}:{account}:execution:{machine}:{name}`. A version's or an alias's ARN carries more
+// after the name and is read as neither.
+const MACHINE_ARN = /^arn:[^:]+:states:[^:]*:[^:]*:stateMachine:([^:]+)$/;
+const EXECUTION_ARN = /^(arn:[^:]+:states:[^:]*:[^:]*):execution:([^:]+):([^:]+)$/;
 
 /** A state machine's name: the text after its ARN's `:stateMachine:`, or undefined for a text that is no such ARN. */
 export function machineName(arn: string): string | undefined {
   return MACHINE_ARN.exec(arn)?.[1];
+}
+
+/**
+ * A machine as a list shows it: the name the answer gave, else the one its ARN ends with, else the ARN as given.
+ * Nothing is built from a name: an ARN the emulator returned is shown as it came.
+ */
+export function machineLabel(machine: { arn: string; name?: string }): string {
+  return machine.name ?? machineName(machine.arn) ?? machine.arn;
 }
 
 /** An execution's name, its machine's name and the machine's ARN, which `:execution:{machine}:{name}` names. */
@@ -74,84 +91,76 @@ export function executionName(arn: string): ExecutionName | undefined {
   return { name, machine, machineArn: `${prefix}:stateMachine:${machine}` };
 }
 
-/** "Standard" or "Express"; any other value as given. */
-export function typeWord(type: string): string {
-  switch (type) {
-    case 'STANDARD':
-      return 'Standard';
-    case 'EXPRESS':
-      return 'Express';
-    default:
-      return type;
+/** The word of a value of the answer: its word when it has one, the value as given when it has none, "-" when absent. */
+function wordOf(value: string | undefined, words: ReadonlyMap<string, string>): string {
+  if (value === undefined) {
+    return NONE;
   }
+  return words.get(value) ?? value;
 }
 
-/** "Active" or "Deleting"; any other value as given. */
-export function machineStatusWord(status: string): string {
-  switch (status) {
-    case 'ACTIVE':
-      return 'Active';
-    case 'DELETING':
-      return 'Deleting';
-    default:
-      return status;
-  }
+const TYPE_WORDS: ReadonlyMap<string, string> = new Map([
+  ['STANDARD', 'Standard'],
+  ['EXPRESS', 'Express'],
+]);
+
+/** "Standard" or "Express". */
+export function typeWord(type: string | undefined): string {
+  return wordOf(type, TYPE_WORDS);
 }
 
-/** An execution's status word; any other value as given. */
-export function executionStatusWord(status: string): string {
-  switch (status) {
-    case 'RUNNING':
-      return 'Running';
-    case 'SUCCEEDED':
-      return 'Succeeded';
-    case 'FAILED':
-      return 'Failed';
-    case 'TIMED_OUT':
-      return 'Timed out';
-    case 'ABORTED':
-      return 'Aborted';
-    case 'PENDING_REDRIVE':
-      return 'Pending redrive';
-    default:
-      return status;
-  }
+const MACHINE_STATUS_WORDS: ReadonlyMap<string, string> = new Map([
+  ['ACTIVE', 'Active'],
+  ['DELETING', 'Deleting'],
+]);
+
+/** "Active" or "Deleting". */
+export function machineStatusWord(status: string | undefined): string {
+  return wordOf(status, MACHINE_STATUS_WORDS);
 }
 
-/** The encryption type's word; any other value as given. */
-export function encryptionTypeWord(type: string): string {
-  switch (type) {
-    case 'AWS_OWNED_KEY':
-      return 'AWS owned key';
-    case 'CUSTOMER_MANAGED_KMS_KEY':
-      return 'Customer managed KMS key';
-    default:
-      return type;
-  }
+const EXECUTION_STATUS_WORDS: ReadonlyMap<string, string> = new Map([
+  ['RUNNING', 'Running'],
+  ['SUCCEEDED', 'Succeeded'],
+  ['FAILED', 'Failed'],
+  ['TIMED_OUT', 'Timed out'],
+  ['ABORTED', 'Aborted'],
+  ['PENDING_REDRIVE', 'Pending redrive'],
+]);
+
+/** An execution's status word. */
+export function executionStatusWord(status: string | undefined): string {
+  return wordOf(status, EXECUTION_STATUS_WORDS);
+}
+
+const ENCRYPTION_WORDS: ReadonlyMap<string, string> = new Map([
+  ['AWS_OWNED_KEY', 'AWS owned key'],
+  ['CUSTOMER_MANAGED_KMS_KEY', 'Customer managed KMS key'],
+]);
+
+/** The encryption type's word. */
+export function encryptionTypeWord(type: string | undefined): string {
+  return wordOf(type, ENCRYPTION_WORDS);
 }
 
 /** A reuse period's text, "300 seconds". */
-export function reusePeriodText(seconds: number): string {
-  return `${String(seconds)} seconds`;
+export function reusePeriodText(seconds: number | undefined): string {
+  return seconds === undefined ? NONE : `${String(seconds)} seconds`;
 }
 
-/** The logging level's word; any other value as given. */
-export function loggingLevelWord(level: string): string {
-  switch (level) {
-    case 'OFF':
-      return 'Off';
-    case 'ALL':
-      return 'All';
-    case 'ERROR':
-      return 'Error';
-    case 'FATAL':
-      return 'Fatal';
-    default:
-      return level;
-  }
+const LOGGING_WORDS: ReadonlyMap<string, string> = new Map([
+  ['OFF', 'Off'],
+  ['ALL', 'All'],
+  ['ERROR', 'Error'],
+  ['FATAL', 'Fatal'],
+]);
+
+/** The logging level's word. */
+export function loggingLevelWord(level: string | undefined): string {
+  return wordOf(level, LOGGING_WORDS);
 }
 
-/** "On" or "Off" for tracing; "-" when the answer lacks it. */
+/** "On" or "Off" for tracing. */
 export function tracingWord(enabled: boolean | undefined): string {
   if (enabled === undefined) {
     return NONE;
