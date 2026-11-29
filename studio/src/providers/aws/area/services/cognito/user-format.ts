@@ -129,11 +129,16 @@ export function passwordError(password: string): string | undefined {
 
 /** The two kinds of password "Set password" offers, each with its sentence. */
 export const PASSWORD_KINDS = [
-  { value: 'permanent', label: 'Permanent', description: 'The user can sign in with this password.' },
+  {
+    value: 'permanent',
+    label: 'Permanent',
+    description: "The user can sign in with this password. The user's status becomes Confirmed.",
+  },
   {
     value: 'temporary',
     label: 'Temporary',
-    description: 'The user must choose a new password at the first sign-in.',
+    description:
+      "The user must choose a new password at the first sign-in. The user's status becomes Force change password.",
   },
 ] as const;
 

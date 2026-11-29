@@ -18,6 +18,8 @@ interface AttributeRowsProps {
   rows: readonly AttributeRow[];
   /** The pool's schema: the attributes offered are these but `sub`. */
   schema: readonly SchemaAttribute[];
+  /** Where a row's attribute type is read from, when it is not `schema` (S7's dialog offers fewer than it shows). */
+  typed?: readonly SchemaAttribute[];
   /** The messages to show, by row; shown only when `showErrors` is. */
   errors?: readonly AttributeRowError[] | undefined;
   showErrors?: boolean;
@@ -30,6 +32,11 @@ interface AttributeRowsProps {
   ref?: Ref<AttributeRowsRef> | undefined;
 }
 
+const BOOLEAN_OPTIONS: SelectProps.Option[] = [
+  { value: 'true', label: 'true' },
+  { value: 'false', label: 'false' },
+];
+
 /** Each option's own sentence: the attribute's type, and "Required" when the schema says so. */
 function describe({ type, required }: SchemaAttribute): string | undefined {
   const parts = [type, required === true ? 'Required' : undefined].filter((part) => part !== undefined);
@@ -39,6 +46,7 @@ function describe({ type, required }: SchemaAttribute): string | undefined {
 export function AttributeRows({
   rows,
   schema,
+  typed = schema,
   errors,
   showErrors = false,
   disabled = false,
@@ -50,6 +58,7 @@ export function AttributeRows({
   const controls = useRef(new Map<string, { focus: () => void }>());
   const addedRow = useRef<number>(undefined);
   const offered = schema.filter(({ name }) => name !== 'sub');
+  const isBoolean = (attribute: string) => typed.some(({ name, type }) => name === attribute && type === 'Boolean');
   const noneLeft = offered.every(({ name }) => rows.some((row) => row.attribute === name));
 
   const focus = useCallback((index: number, part: keyof AttributeRow) => {
@@ -116,17 +125,28 @@ export function AttributeRows({
         },
         {
           label: 'Value',
-          control: (row, index) => (
-            <Input
-              ref={register(`${String(index)}-value`) as Ref<InputProps.Ref>}
-              value={row.value}
-              readOnly={disabled}
-              autoComplete={false}
-              spellcheck={false}
-              ariaLabel={row.attribute === '' ? 'Value' : `Value of ${row.attribute}`}
-              onChange={({ detail }) => update(index, { value: detail.value })}
-            />
-          ),
+          control: (row, index) =>
+            isBoolean(row.attribute) ? (
+              <Select
+                ref={register(`${String(index)}-value`) as Ref<SelectProps.Ref>}
+                selectedOption={BOOLEAN_OPTIONS.find((option) => option.value === row.value) ?? null}
+                options={BOOLEAN_OPTIONS}
+                placeholder="Choose true or false"
+                ariaLabel={`Value of ${row.attribute}`}
+                disabled={disabled}
+                onChange={({ detail }) => update(index, { value: detail.selectedOption.value ?? '' })}
+              />
+            ) : (
+              <Input
+                ref={register(`${String(index)}-value`) as Ref<InputProps.Ref>}
+                value={row.value}
+                readOnly={disabled}
+                autoComplete={false}
+                spellcheck={false}
+                ariaLabel={row.attribute === '' ? 'Value' : `Value of ${row.attribute}`}
+                onChange={({ detail }) => update(index, { value: detail.value })}
+              />
+            ),
           errorText: (_, index) => (showErrors ? errors?.[index]?.value : undefined),
         },
       ]}

@@ -26,6 +26,8 @@ import { AttributeRows, type AttributeRowsRef } from './attribute-rows';
 export interface EditAttributesDialogProps {
   endpoint: string;
   poolId: string;
+  /** The user's email, when the pool holds one: the dialog's first line names the user by it. */
+  email?: string | undefined;
   /** The user's `Username` as listed or read: what the calls name the user by. */
   username: string;
   /** The user's attributes as read when the dialog opened; later reads do not change what it counts from. */
@@ -44,6 +46,7 @@ export interface EditAttributesDialogProps {
 export function EditAttributesDialog({
   endpoint,
   poolId,
+  email,
   username,
   attributes,
   schema,
@@ -173,6 +176,7 @@ export function EditAttributesDialog({
       }
     >
       <SpaceBetween size="m">
+        {email !== undefined && <Box variant="p">{email}</Box>}
         {feedback && (
           <div role="alert">
             <Alert ref={failureRef} type={feedback.type} header={halfway ? 'Attributes partly saved' : feedback.header}>
@@ -207,6 +211,7 @@ export function EditAttributesDialog({
             ref={rowsRef}
             rows={rows}
             schema={offered}
+            typed={schema}
             errors={rowErrors}
             showErrors={tried}
             disabled={pending}

@@ -46,7 +46,7 @@ beforeEach(() => {
   update.mockReset().mockResolvedValue(undefined);
 });
 
-function open(attributes: UserAttribute[] = ATTRIBUTES) {
+function open(attributes: UserAttribute[] = ATTRIBUTES, email?: string) {
   const saved = vi.fn();
   const halfway = vi.fn();
   const dismissed = vi.fn();
@@ -65,6 +65,7 @@ function open(attributes: UserAttribute[] = ATTRIBUTES) {
               <EditAttributesDialog
                 endpoint={endpoint}
                 poolId={POOL}
+                email={email}
                 username="carol"
                 attributes={attributes}
                 schema={SCHEMA}
@@ -122,9 +123,10 @@ it('shows a row for each mutable attribute the user has, `sub` and the immutable
   open();
   const modal = await dialog();
   const text = modal.findContent().getElement();
-  for (const name of ['email', 'email_verified', 'name', 'nickname']) {
+  for (const name of ['email', 'name', 'nickname']) {
     expect(valueInput(modal, name)).toBeInTheDocument();
   }
+  expect(modal.findContent().findSelect()?.findTrigger().getElement()).toHaveTextContent('true');
   expect(text).toHaveTextContent('subabc-1');
   expect(text).toHaveTextContent('birthdate2000-01-01');
   expect(() => valueInput(modal, 'sub')).toThrow();
@@ -140,7 +142,7 @@ it('"Add attribute" offers the mutable attributes the user lacks with type and "
   open();
   const modal = await dialog();
   fireEvent.click(modal.findContent().findAttributeEditor()?.findAddButton().getElement() as HTMLElement);
-  const select = modal.findContent().findAllSelects()[0];
+  const select = modal.findContent().findAllSelects()[1];
   select?.openDropdown();
   const labels = select
     ?.findDropdown()
@@ -150,7 +152,7 @@ it('"Add attribute" offers the mutable attributes the user lacks with type and "
   expect(select?.findDropdown().findOptions()[0]?.findDescription()?.getElement().textContent).toBe('String');
   select?.selectOption(1);
   fireEvent.click(modal.findContent().findAttributeEditor()?.findAddButton().getElement() as HTMLElement);
-  const second = modal.findContent().findAllSelects()[1];
+  const second = modal.findContent().findAllSelects()[2];
   second?.openDropdown();
   expect(
     second
@@ -293,3 +295,29 @@ it.each([
     expect(remove.mock.calls.length + update.mock.calls.length).toBe(1);
   },
 );
+
+it("names the user by its email as the body's first line when the user has one, and leaves the heading as it is", async () => {
+  open(ATTRIBUTES, 'carol@example.com');
+  const modal = await dialog();
+  expect(modal.getElement()).toHaveAccessibleName('Edit attributes of carol');
+  expect(modal.findContent().getElement().firstElementChild).toHaveTextContent('carol@example.com');
+});
+
+it('offers a Boolean attribute as a choice of true and false and saves the one chosen', async () => {
+  open();
+  const modal = await dialog();
+  const choice = modal.findContent().findSelect();
+  if (!choice) throw new Error('No choice for email_verified');
+  expect(choice.findTrigger().getElement()).toHaveTextContent('true');
+  choice.openDropdown();
+  expect(
+    choice
+      .findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().textContent),
+  ).toEqual(['true', 'false']);
+  choice.selectOption(2);
+  fireEvent.click(save(modal).getElement());
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  expect(update.mock.calls[0]?.[3]).toEqual([{ name: 'email_verified', value: 'false' }]);
+});

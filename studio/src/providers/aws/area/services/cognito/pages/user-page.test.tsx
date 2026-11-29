@@ -200,6 +200,24 @@ describe("under the pool gate and the user's read", () => {
     }
   });
 
+  it('describes the user by its email under the heading, and shows the status and enabled as indicators in the same words', async () => {
+    get.mockResolvedValue(found({ status: 'CONFIRMED', enabled: false }));
+    openArea();
+    await loaded();
+    const header = page.findHeader();
+    expect(header?.findDescription()?.getElement()).toHaveTextContent('carol@example.com');
+    expect(header?.findHeadingText().getElement()).toHaveTextContent('carol');
+    const indicators = page.findAllStatusIndicators().map((indicator) => indicator.getElement().textContent);
+    expect(indicators).toEqual(expect.arrayContaining(['Confirmed', 'Disabled']));
+  });
+
+  it('has no description for a user without an email', async () => {
+    get.mockResolvedValue(found({ attributes: [{ name: 'name', value: 'Carol' }] }));
+    openArea();
+    await loaded();
+    expect(page.findHeader()?.findDescription()).toBeNull();
+  });
+
   it('is "User not found" with nothing sent for the user when the address has no username', async () => {
     openArea(null);
     expect((await screen.findAllByText('User not found')).length).toBeGreaterThan(0);
