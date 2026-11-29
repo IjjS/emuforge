@@ -1,5 +1,11 @@
 import type { EntryGroup } from '../../entries';
-import { STATE_MACHINES_PATH } from './format';
+import {
+  ACTIVITIES_PATH,
+  EXECUTIONS_PATH,
+  STATE_MACHINE_ALIASES_PATH,
+  STATE_MACHINE_VERSIONS_PATH,
+  STATE_MACHINES_PATH,
+} from './format';
 
 // The service's entries (`aws-area.md`, "A service's entries"; requirement, "The service's entries"): the five resource
 // kinds of the emulator's Step Functions with a list read and a make operation. One unnamed group, in the rule's
@@ -16,12 +22,12 @@ export const ENTRIES: readonly EntryGroup[] = [
       },
       {
         label: 'Activities',
-        path: '/aws/states/activities',
+        path: ACTIVITIES_PATH,
         listedBy: 'ListActivities',
       },
       {
         label: 'Executions',
-        path: '/aws/states/executions',
+        path: EXECUTIONS_PATH,
         listedBy: 'ListExecutions',
         listedInside: STATE_MACHINES_PATH,
         shownIn: {
@@ -31,13 +37,13 @@ export const ENTRIES: readonly EntryGroup[] = [
       },
       {
         label: 'State machine aliases',
-        path: '/aws/states/state-machine-aliases',
+        path: STATE_MACHINE_ALIASES_PATH,
         listedBy: 'ListStateMachineAliases',
         listedInside: STATE_MACHINES_PATH,
       },
       {
         label: 'State machine versions',
-        path: '/aws/states/state-machine-versions',
+        path: STATE_MACHINE_VERSIONS_PATH,
         listedBy: 'ListStateMachineVersions',
         listedInside: STATE_MACHINES_PATH,
       },
