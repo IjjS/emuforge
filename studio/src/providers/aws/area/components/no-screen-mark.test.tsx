@@ -174,57 +174,59 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     expect(screen.getByRole('link', { name: 'Tags' })).toHaveFocus();
   });
 
-  it("the shown words: out of the rows' flow (fixed, in the area's root), not over the entry's name nor another entry; showing them moves no entry", async () => {
+  it("the shown words: out of the rows' flow (fixed, in the area's root), in the row's reserved room after the name, inside the navigation; showing them moves no entry", async () => {
     const user = userEvent.setup();
     const { container } = renderNavigation();
     const root = container.querySelector(`.${AREA_ROOT_CLASS}`) as HTMLElement;
     const item = tags().closest('li') as HTMLElement;
-    const widgets = screen.getByRole('link', { name: 'Widgets' }).closest('li') as HTMLElement;
-    // A navigation panel at 1280: rows 280 wide, Tags' name 60 wide, so no room for the words in its row.
     const box = (left: number, top: number, width: number, height: number) =>
       DOMRect.fromRect({ x: left, y: top, width, height });
-    const rects = new Map<Element, DOMRect>([
-      [item, box(0, 40, 280, 24)],
-      [widgets, box(0, 16, 280, 24)],
-      [tags(), box(0, 40, 280, 24)],
-    ]);
+    // A navigation panel at 1280: rows 248 wide; the name ends where the slot's room begins.
     const original = Element.prototype.getBoundingClientRect;
     const originalRange = document.createRange;
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (this.classList.contains('aws-area-no-screen-mark-words')) return box(0, 0, 250, 20);
-      return rects.get(this) ?? original.call(this);
+      if (this.classList.contains('aws-area-no-screen-mark-words')) return box(0, 0, 97, 20);
+      if (this === item) return box(20, 40, 228, 24);
+      return original.call(this);
     });
     vi.spyOn(document, 'createRange').mockImplementation(() => {
       const range = originalRange.call(document);
-      range.getBoundingClientRect = () => box(16, 42, 60, 20);
+      range.getBoundingClientRect = () => box(36, 42, 107, 20);
       return range;
     });
-    const before = item.innerHTML;
     await user.hover(tags());
     const shown = words();
     expect(shown).toBeVisible();
     expect(shown.parentElement).toBe(root);
     expect(item).not.toContainElement(shown);
-    expect(item.innerHTML).toBe(before);
+    const before = item.getBoundingClientRect();
     const left = parseFloat(shown.style.left);
     const top = parseFloat(shown.style.top);
-    // Past the row's end, touching it; at the row's height, so over no other entry.
-    expect(left).toBe(280);
+    // After the name (it ends at 143), wholly inside the row and so inside the navigation; at the row's height.
+    expect(left).toBe(151);
+    expect(left + 97).toBeLessThanOrEqual(248);
     expect(top).toBe(42);
-    expect(left).toBeGreaterThanOrEqual(76);
-    expect(top).toBeGreaterThanOrEqual(40);
     expect(top + 20).toBeLessThanOrEqual(64);
-    // A row with room after the name (the 390 drawer): the words just past the name, inside the row.
-    rects.set(item, box(0, 40, 390, 24));
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (this.classList.contains('aws-area-no-screen-mark-words')) return box(0, 0, 90, 20);
-      return rects.get(this) ?? original.call(this);
-    });
-    window.dispatchEvent(new Event('resize'));
-    expect(parseFloat(shown.style.left)).toBe(84);
+    expect(item.getBoundingClientRect()).toEqual(before);
     const css = readFileSync(path.join(import.meta.dirname, 'no-screen-mark.css'), 'utf8');
     expect(/\.aws-area-no-screen-mark-words\s*\{[^}]*position:\s*fixed;/.exec(css)).not.toBeNull();
-    expect(css).not.toMatch(/pointer-events/);
+    expect(css).not.toMatch(/pointer-events|::before|@media/);
+  });
+
+  it("the slot's room at the row's end, at every width: the words' own width and the gap before them, no wider", () => {
+    const original = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('aws-area-no-screen-mark-words') && !(this as HTMLElement).hidden) {
+        return DOMRect.fromRect({ x: 0, y: 0, width: 96.7, height: 20 });
+      }
+      return original.call(this);
+    });
+    renderNavigation();
+    const slot = (tags().closest('li') as HTMLElement).querySelector('.aws-area-no-screen-mark') as HTMLElement;
+    expect(slot.style.minInlineSize).toBe('105px');
+    // Measured out of sight: the words are still hidden at rest.
+    expect(words()).not.toBeVisible();
+    expect(words().style.visibility).toBe('');
   });
 
   it('Esc with the pointer on the words: hidden, and still hidden as the entry comes under the still pointer; shown again once the pointer has left both and come back', async () => {
@@ -245,39 +247,6 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     expect(words()).not.toBeVisible();
     fireEvent.mouseEnter(item);
     expect(words()).toBeVisible();
-  });
-
-  it("no room in the row at 1280: the words wholly past the navigation panel's edge, a bridge back to the row's end", async () => {
-    const user = userEvent.setup();
-    const { container } = renderNavigation();
-    const item = tags().closest('li') as HTMLElement;
-    const nav = container.querySelector('nav') ?? item.closest('ul')?.parentElement;
-    const box = (left: number, top: number, width: number, height: number) =>
-      DOMRect.fromRect({ x: left, y: top, width, height });
-    const panel = document.createElement('nav');
-    (nav ?? item).parentElement?.insertBefore(panel, nav ?? item);
-    panel.appendChild(nav ?? item);
-    const original = Element.prototype.getBoundingClientRect;
-    const originalRange = document.createRange;
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (this.classList.contains('aws-area-no-screen-mark-words')) return box(0, 0, 97, 20);
-      if (this === item || this === tags()) return box(0, 40, 248, 24);
-      if (this.tagName === 'NAV' && this.contains(item)) return box(0, 0, 281, 800);
-      return original.call(this);
-    });
-    vi.spyOn(document, 'createRange').mockImplementation(() => {
-      const range = originalRange.call(document);
-      range.getBoundingClientRect = () => box(16, 42, 200, 20);
-      return range;
-    });
-    await user.hover(tags());
-    const shown = words();
-    expect(parseFloat(shown.style.left)).toBe(281);
-    expect(shown.style.getPropertyValue('--aws-area-no-screen-mark-bridge')).toBe('37px');
-    const css = readFileSync(path.join(import.meta.dirname, 'no-screen-mark.css'), 'utf8');
-    expect(css).toMatch(
-      /\.aws-area-no-screen-mark-words::before\s*\{[^}]*inline-size:\s*var\(--aws-area-no-screen-mark-bridge/,
-    );
   });
 
   it("a press on the shown words: follows the entry's link", async () => {
