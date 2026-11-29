@@ -1,11 +1,14 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError, untilAborted, type RequestFailure } from '../../../../../../lib/aws/request';
+import { AreaRootContext } from '../../../area-root';
 import { AreaLayout } from '../../../area-layout';
+import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { creationDateText } from '../../../components/format-date';
 import { describeUserPool, type PoolRead, type UserPool } from '../pool-api';
@@ -21,6 +24,7 @@ import {
   type UserRead,
 } from '../user-api';
 import { deleteUser } from '../users-api';
+import { UserPage } from './user-page';
 
 vi.mock('../pool-api', async (load) => ({
   ...(await load<typeof import('../pool-api')>()),
@@ -713,14 +717,38 @@ describe('"Delete"', () => {
     );
   }
 
-  it('deletes the user and leads to the pool\'s Users with "User carol deleted."; the page reads no user afterwards', async () => {
+  it('deletes the user and hands "User carol deleted." over to the pool\'s Users; the page reads no user afterwards', async () => {
     get.mockResolvedValue(found());
-    openArea();
+    const handOver = vi.fn<PageFlash['handOver']>();
+    function Area() {
+      const root = useRef<HTMLDivElement>(null);
+      return (
+        <AreaRootContext.Provider value={root}>
+          <div ref={root}>
+            <PageFlashContext.Provider value={{ show: vi.fn(), handOver }}>
+              <UserPage connection={{ engineOrigin: ENGINE, result: CONNECTED }} params={{ pool_id: POOL }} />
+            </PageFlashContext.Provider>
+          </div>
+        </AreaRootContext.Provider>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={[`/aws/cognito/user-pools/${POOL}/users/user?username=carol`]}>
+        <QueryClientProvider client={new QueryClient()}>
+          <Area />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
     await loaded();
     await confirmDelete();
-    await heading('Users');
+    await waitFor(() => expect(handOver).toHaveBeenCalledOnce());
     expect(removeUser).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, 'carol', expect.any(AbortSignal));
-    expect(flash()).toBe('User carol deleted.');
+    const [to, items] = handOver.mock.calls[0] ?? [];
+    expect(to).toBe(`/aws/cognito/user-pools/${POOL}/users`);
+    expect(items).toHaveLength(1);
+    expect(items?.[0]?.type).toBe('success');
+    const text = render(<>{items?.[0]?.content}</>).container.textContent;
+    expect(text).toBe('User carol deleted.');
     expect(get).toHaveBeenCalledOnce();
   });
 
