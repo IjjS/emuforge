@@ -36,8 +36,28 @@ const MULTISELECT_TRIGGER = inside(wrapper.findMultiselect().findTrigger());
 const MULTISELECT_OPEN = inside(wrapper.findMultiselect().findDropdown().findOpenDropdown());
 const MULTISELECT_FILTER = inside(wrapper.findMultiselect().findFilteringInput().findNativeInput());
 const MULTISELECT_TOKENS = inside(wrapper.findMultiselect().findTokens());
+const FORM_FIELD = rel(wrapper.findFormField());
+const FORM_FIELD_LABEL = inside(wrapper.findFormField().findLabel());
+const FORM_FIELD_ERROR = inside(wrapper.findFormField().findError());
 function optionByValue(value: string): string {
   return inside(wrapper.findSelect().findDropdown().findOptionByValue(value));
+}
+
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** The form field inside `scope` whose label is exactly `label` (issue 679: the forms of S3, KMS, Secrets Manager, SSM). */
+export function formField(scope: Locator, label: string): Locator {
+  return scope
+    .locator(FORM_FIELD)
+    .filter({ has: scope.page().locator(FORM_FIELD_LABEL).filter({ hasText: new RegExp(`^${escaped(label)}$`) }) })
+    .last();
+}
+
+/** The error a form field shows. */
+export function fieldError(field: Locator): Locator {
+  return field.locator(FORM_FIELD_ERROR);
 }
 
 /** How long a list may take to show an option its read has to bring. */
@@ -164,7 +184,16 @@ export interface MadeKey {
 export async function makeKey(
   ctx: Ctx,
   port: number,
-  make: { alias?: string; description?: string; disabled?: boolean },
+  make: {
+    alias?: string;
+    description?: string;
+    disabled?: boolean;
+    /** `KeySpec` and `KeyUsage` of `CreateKey`; a symmetric encryption key when left out (issue 679). */
+    spec?: string;
+    usage?: string;
+    /** Scheduled for deletion in the shortest window, seven days: the key stays, pending deletion (issue 679). */
+    pendingDeletion?: boolean;
+  },
 ): Promise<MadeKey> {
   const call = async (action: string, input: object) => {
     const answer = await directKms(ctx, port, action, input);
@@ -173,11 +202,16 @@ export async function makeKey(
     if (answer.status !== 200) throw new EnvError(`direct ${action} answered ${String(answer.status)}`);
     return JSON.parse(answer.body === '' ? '{}' : answer.body) as { KeyMetadata?: { KeyId?: string; Arn?: string } };
   };
-  const created = await call('CreateKey', make.description === undefined ? {} : { Description: make.description });
+  const created = await call('CreateKey', {
+    ...(make.description === undefined ? {} : { Description: make.description }),
+    ...(make.spec === undefined ? {} : { KeySpec: make.spec }),
+    ...(make.usage === undefined ? {} : { KeyUsage: make.usage }),
+  });
   const id = created.KeyMetadata?.KeyId;
   const arn = created.KeyMetadata?.Arn;
   if (id === undefined || arn === undefined) throw new EnvError('the emulator gave the key no id or ARN');
   if (make.alias !== undefined) await call('CreateAlias', { AliasName: make.alias, TargetKeyId: id });
   if (make.disabled === true) await call('DisableKey', { KeyId: id });
+  if (make.pendingDeletion === true) await call('ScheduleKeyDeletion', { KeyId: id, PendingWindowInDays: 7 });
   return { id, arn };
 }

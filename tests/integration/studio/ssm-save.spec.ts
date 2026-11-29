@@ -1,4 +1,5 @@
 import { expect, test } from "./support";
+import { formField, openSelect } from "./support/form-choices";
 import { fixture, localKey } from "./services/ssm/fixture";
 import {
   button,
@@ -15,19 +16,13 @@ test("studio.ssm-parameter-save", async ({ ctx, page }) => {
   const key = await localKey(ctx, f.emulatorPort);
   await page.goto(list + "/parameters/create");
   await field(page, "Name").fill(f.name);
-  const formField = ui.findFormField();
-  const fields = page.locator(formField.toSelector()).and(page.locator("form").locator("*"));
-  for (const [index, label, value] of [
-    [1, "Type", "SecureString"],
-    [4, "Tier", "Advanced"],
-  ] as const) {
-    const descendants = fields.nth(index).locator("*");
-    await expect(page.locator(formField.findLabel().toSelector()).and(descendants)).toHaveText(label);
-    const select = formField.findControl().findSelect();
-    await page.locator(select.findTrigger().toSelector()).and(descendants).click();
-    await page.locator(select.findDropdown().findOptionByValue(value).toSelector()).and(descendants).click();
-  }
-  await field(page, "KMS key ID").fill(key);
+  const main = page.getByRole("main");
+  for (const [label, value] of [
+    ["Type", "SecureString"],
+    ["Tier", "Advanced"],
+  ] as const)
+    await (await openSelect(formField(main, label))).choose(value);
+  await (await openSelect(formField(main, "KMS key"))).choose(key);
   for (const version of [1, 2]) {
     const editing = version === 2;
     if (editing) await page.getByRole("link", { name: "Edit parameter", exact: true }).click();
