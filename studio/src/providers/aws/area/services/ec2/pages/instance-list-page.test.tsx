@@ -265,6 +265,19 @@ describe('the instances list', () => {
     });
   });
 
+  it('keeps an instance ID of 19 characters on one line: its cell never breaks at the hyphen', async () => {
+    const id = 'i-0123456789abcdef0';
+    answer({ '||': { instances: [instance(id, 'running')] } });
+    open();
+
+    await waitFor(() => expect(table().findRows()).toHaveLength(1));
+    const link = table().findBodyCell(1, 3)?.findLink()?.getElement();
+    expect(link).toHaveAccessibleName(id);
+    const whole = link?.querySelector('.aws-area-value-whole');
+    expect(whole?.textContent).toBe(id);
+    expect(link?.querySelector('.aws-area-value-name')).toBeNull();
+  });
+
   it('distinguishes instance Name tags with repeated spaces and selects unnamed instances by ID', async () => {
     const name = 'dev  instance';
     const identity = 'dev\\u0020\\u0020instance';
