@@ -47,6 +47,8 @@ function PoolView({
   refreshing: boolean;
 }) {
   const follow = useFollow();
+  // The emulator always gives `MfaConfiguration` (every probe's read shows it), so a read without it is not drawn
+  // differently: `isEditable` is false for it, as for a pool whose MFA is on.
   const editable = isEditable(pool);
   const flash = usePageFlash();
   const [deleting, setDeleting] = useState(false);

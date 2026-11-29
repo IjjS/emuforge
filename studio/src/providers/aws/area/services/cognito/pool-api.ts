@@ -116,7 +116,10 @@ export function poolOf(source: UserPoolType, fallbackId: string): UserPool {
   };
 }
 
-/** Whether S4 edits the pool: only a pool whose MFA is off (`MfaConfiguration` `OFF`). */
+/**
+ * Whether S4 edits the pool: only a pool whose MFA is off (`MfaConfiguration` `OFF`). The emulator always gives
+ * `MfaConfiguration` (every probe's read shows it), so a read without it is not a case the screens plan for.
+ */
 export function isEditable(pool: Pick<UserPool, 'mfa'>): boolean {
   return pool.mfa === 'OFF';
 }

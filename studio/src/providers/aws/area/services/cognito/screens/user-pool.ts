@@ -5,7 +5,7 @@ import { UserPoolPage } from '../pages/user-pool-page';
 import { CREATE_USER_POOL_PATH, PATTERNS, POOL_ID_PARAM, USER_POOLS_PATH, userPoolPath } from '../paths';
 
 // S2 Create user pool and S3 a user pool. The crumbs and the title of a screen come from its address alone, so S3's
-// show the pool's id; the pool's name is the page's own heading (issue 134, `decisions-needed.md`).
+// show the pool's id; the pool's name is the page's own heading (issue 134, `decisions.md`).
 
 export const SCREENS: readonly ServiceScreen[] = [
   {

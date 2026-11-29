@@ -1,14 +1,18 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
+import { AreaLayout } from '../../../area-layout';
 import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
 import { PageResourcesContext } from '../../../components/page-resources';
 import { createUserPool } from '../create-pool-api';
+import { userPoolPath } from '../paths';
+import { describeUserPool, type PoolRead } from '../pool-api';
 import { CreateUserPoolPage } from './create-user-pool-page';
 
 vi.mock('../create-pool-api', async (load) => ({
@@ -16,13 +20,41 @@ vi.mock('../create-pool-api', async (load) => ({
   createUserPool: vi.fn(),
 }));
 
+vi.mock('../pool-api', async (load) => ({
+  ...(await load<typeof import('../pool-api')>()),
+  describeUserPool: vi.fn(),
+}));
+
 const create = vi.mocked(createUserPool);
+const describe_ = vi.mocked(describeUserPool);
+const page = createWrapper();
 const ENGINE = 'http://127.0.0.1:8424';
 const CREATE_PATH = '/aws/cognito/user-pools/create';
+const EMULATOR = { port: 9424, endpoint: 'https://127.0.0.1:9424' };
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   create.mockReset();
+  describe_.mockReset();
 });
+
+afterEach(() => vi.unstubAllGlobals());
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
 
 function renderPage() {
   const resources = vi.fn();
@@ -70,41 +102,62 @@ it('opens with the title, the notice word and the starting values', () => {
   expect(screen.getByRole('checkbox', { name: /Deletion protection/ })).not.toBeChecked();
 });
 
+const errorOf = (container: HTMLElement, label: string) =>
+  createWrapper(container)
+    .findAllFormFields()
+    .find((field) => field.findLabel()?.getElement().textContent?.includes(label))
+    ?.findError()
+    ?.getElement().textContent;
+
 it.each([
-  ['a name the rule refuses', () => fireEvent.change(name(), { target: { value: 'a/b' } }), () => name()],
-  [
-    'a minimum length out of range',
-    () => {
-      fireEvent.change(name(), { target: { value: 'ok' } });
-      fireEvent.change(minimumLength(), { target: { value: '100' } });
-    },
-    () => minimumLength(),
-  ],
-])("shows each field's message, focuses the first and sends nothing for %s", (_, fill, focused) => {
-  renderPage();
-  fill();
+  ['a name the rule refuses', 'a/b', '8', 'Use letters, digits, spaces and _ + = , . @ - only.', undefined],
+  ['no name', '', '8', 'Enter a user pool name.', undefined],
+  ['a minimum length out of range', 'ok', '100', undefined, 'Enter a whole number from 6 to 99.'],
+])(
+  "shows each field's message at its field, focuses it and sends nothing for %s",
+  (_, nameText, length, nameMessage, lengthMessage) => {
+    const { container } = renderPage();
+    fireEvent.change(name(), { target: { value: nameText } });
+    fireEvent.change(minimumLength(), { target: { value: length } });
+    fireEvent.click(submit());
+    expect(errorOf(container, 'User pool name')).toBe(nameMessage);
+    expect(errorOf(container, 'Minimum length')).toBe(lengthMessage);
+    expect(nameMessage === undefined ? minimumLength() : name()).toHaveFocus();
+    expect(create).not.toHaveBeenCalled();
+  },
+);
+
+it('with the name and the minimum length both wrong shows both messages and focuses the name', () => {
+  const { container } = renderPage();
+  fireEvent.change(name(), { target: { value: 'a/b' } });
+  fireEvent.change(minimumLength(), { target: { value: '100' } });
   fireEvent.click(submit());
-  expect(focused()).toHaveFocus();
+  expect(errorOf(container, 'User pool name')).toBe('Use letters, digits, spaces and _ + = , . @ - only.');
+  expect(errorOf(container, 'Minimum length')).toBe('Enter a whole number from 6 to 99.');
+  expect(name()).toHaveFocus();
   expect(create).not.toHaveBeenCalled();
-  expect(document.body).toHaveTextContent(/Use letters, digits|Enter a whole number from 6 to 99\./);
 });
 
-it('shows a tag row in error and focuses it, sending nothing', () => {
+it('with the temporary password days out of range shows the days message at its field', () => {
+  const { container } = renderPage();
+  fireEvent.change(name(), { target: { value: 'ok' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /Temporary password valid for/ }), { target: { value: '366' } });
+  fireEvent.click(submit());
+  expect(errorOf(container, 'Temporary password valid for')).toBe('Enter a whole number from 1 to 365.');
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('shows a tag row in error at its key and focuses it, sending nothing', () => {
   const { container } = renderPage();
   fireEvent.change(name(), { target: { value: 'ok' } });
   createWrapper(container).findAttributeEditor()?.findAddButton().click();
-  const key = createWrapper(container)
-    .findAttributeEditor()
-    ?.findRow(1)
-    ?.findField(1)
-    ?.findControl()
-    ?.findInput()
-    ?.findNativeInput()
-    .getElement();
+  const row = () => createWrapper(container).findAttributeEditor()?.findRow(1);
+  const key = row()?.findField(1)?.findControl()?.findInput()?.findNativeInput().getElement();
   if (key === undefined) throw new Error('No tag row');
   fireEvent.change(key, { target: { value: 'aws:x' } });
   fireEvent.click(submit());
-  expect(screen.getByText('A tag key cannot start with aws:.')).toBeInTheDocument();
+  expect(row()?.findField(1)?.findError()?.getElement().textContent).toBe('A tag key cannot start with aws:.');
+  expect(row()?.findField(2)?.findError()).toBeNull();
   expect(key).toHaveFocus();
   expect(create).not.toHaveBeenCalled();
 });
@@ -180,3 +233,74 @@ it('asks before "Cancel" discards a change: "Keep editing" keeps the form, "Disc
   fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
   await waitFor(() => expect(path()).toBe('/aws/cognito/user-pools'));
 });
+
+it.each(['answers', 'is not found', 'fails'])(
+  'under the area, S3 of the new pool opens with its flash, which stays while its read %s',
+  async (outcome) => {
+    create.mockResolvedValue('us-east-1_new123');
+    const reading = deferred<PoolRead>();
+    describe_.mockReturnValueOnce(reading.promise);
+    function Area() {
+      const { pathname } = useLocation();
+      const changes = useRef({ path: pathname, count: 0 });
+      if (changes.current.path !== pathname) changes.current = { path: pathname, count: changes.current.count + 1 };
+      return (
+        <>
+          <output aria-label="Address">{pathname}</output>
+          <AreaLayout
+            connection={{ engineOrigin: ENGINE, result: { kind: 'connected', checkedAt: 0, emulator: EMULATOR } }}
+            headerSelector="#studio-header"
+            onContentTarget={vi.fn()}
+            onPageTitle={vi.fn()}
+            routeChanges={changes.current.count}
+          />
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={[CREATE_PATH]}>
+        <QueryClientProvider client={new QueryClient()}>
+          <Area />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.change(name(), { target: { value: 'Orders pool' } });
+    fireEvent.click(submit());
+    await waitFor(() => expect(screen.getByLabelText('Address').textContent).toBe(userPoolPath('us-east-1_new123')));
+    const flash = () => page.findFlashbar()?.findItemsByType('success')[0]?.findContent()?.getElement().textContent;
+    await waitFor(() => expect(screen.getByText('Loading user pool')).toBeInTheDocument());
+    expect(flash()).toBe('User pool Orders pool created.');
+    if (outcome === 'answers') {
+      await act(async () =>
+        reading.resolve({
+          kind: 'found',
+          pool: {
+            id: 'us-east-1_new123',
+            name: 'Orders pool',
+            mfa: 'OFF',
+            passwordPolicy: {},
+            usernameAttributes: [],
+            aliasAttributes: [],
+            autoVerifiedAttributes: [],
+            tags: {},
+            schema: [],
+          },
+        }),
+      );
+      await waitFor(() =>
+        expect(page.findContentLayout()?.findHeader()?.findHeader()?.findHeadingText()?.getElement()).toHaveTextContent(
+          'Orders pool',
+        ),
+      );
+    } else if (outcome === 'is not found') {
+      await act(async () => reading.resolve({ kind: 'not-found' }));
+      await waitFor(() => expect(screen.getAllByText('User pool not found')[0]).toBeInTheDocument());
+    } else {
+      await act(async () =>
+        reading.reject(new RequestError({ kind: 'access-denied', operation: 'DescribeUserPool', message: 'No.' })),
+      );
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument());
+    }
+    expect(flash()).toBe('User pool Orders pool created.');
+  },
+);
