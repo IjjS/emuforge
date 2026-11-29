@@ -53,6 +53,7 @@ import {
 } from './support/aws-entries';
 import { ACTION, addressOf, expectHome, heading, SIDE_NAVIGATION_ACTIVE, titleOf } from './support/frame';
 import { markPage, stillSamePage } from './support/home';
+import { RESOURCE_KINDS } from './support/aws-landing';
 import { Lines } from './support/lines';
 import {
   action,
@@ -140,8 +141,11 @@ test('studio.aws-entries-navigation-holds-every-entry-of-the-inventory', async (
       for (const service of Object.keys(INVENTORY)) {
         const route = routeOf(service);
         await page.goto(route);
-        // The service's navigation is there once its current entry is: the first entry, whose screen the route opens.
-        await expect(page.locator(SIDE_NAVIGATION_ACTIVE), `the current link at ${route}`).toHaveCount(1);
+        // The service's navigation is there once it shows links: the route opens the landing page (issue 699), on
+        // which no entry is current.
+        await expect
+          .poll(async () => (await navigationTree(page)).links.length, { message: `the navigation at ${route}`, ...ACTION })
+          .toBeGreaterThan(0);
         await openEverySection(page);
         const tree = await navigationTree(page);
         const found = entryLinkProblems(tree, service);
@@ -174,9 +178,9 @@ test('studio.aws-entries-navigation-names-groups-and-marks-entries-without-a-scr
   const elb = ec2Groups.find((group) => group.name === ELB);
 
   await lines.line(
-    'Open `/aws/ec2` → the navigation shows the group names "Amazon EC2", "Elastic Load Balancing", "Classic Load Balancing" and "EC2 Auto Scaling"; the entry "Elastic Load Balancing" and "Load balancers", "Target groups", "Trust stores" and "Listeners" are in the group of that name; "Instances" is the one current link and its group is open',
+    'Open `/aws/ec2/instances` → the navigation shows the group names "Amazon EC2", "Elastic Load Balancing", "Classic Load Balancing" and "EC2 Auto Scaling"; the entry "Elastic Load Balancing" and "Load balancers", "Target groups", "Trust stores" and "Listeners" are in the group of that name; "Instances" is the one current link and its group is open',
     async () => {
-      await page.goto('/aws/ec2');
+      await page.goto(EC2_INSTANCES);
       await expectOneCurrent(page, 'Instances');
       const tree = await navigationTree(page);
       ctx.log(`sections: ${JSON.stringify(tree.sections)}`);
@@ -205,9 +209,9 @@ test('studio.aws-entries-navigation-names-groups-and-marks-entries-without-a-scr
   );
 
   await lines.line(
-    'On the same navigation → "Load balancers" (no screen) is followed by the text "No screen yet"; "Volumes" (a screen) is not',
+    'On the same navigation → "Load balancers" (no screen) carries the mark and is described by "No screen yet", with no words drawn beside it; "Volumes" (a screen) has neither',
     async () => {
-      await page.goto('/aws/ec2');
+      await page.goto(EC2_INSTANCES);
       await expectOneCurrent(page, 'Instances');
       await openSection(page, ELB);
       const loadBalancers = navigationLink(page, EC2_LOAD_BALANCERS);
@@ -223,21 +227,21 @@ test('studio.aws-entries-navigation-names-groups-and-marks-entries-without-a-scr
         tree.links.filter((link) => link.href === EC2_LOAD_BALANCERS || link.href === EC2_VOLUMES),
         'the two links as read from the navigation',
       ).toEqual([
-        expect.objectContaining({ href: EC2_VOLUMES, description: '', beside: '' }),
+        expect.objectContaining({ href: EC2_VOLUMES, description: '', beside: '', mark: false }),
         expect.objectContaining({
           href: EC2_LOAD_BALANCERS,
           description: NO_SCREEN_STATUS,
-          beside: NO_SCREEN_STATUS,
-          descriptionDrawn: true,
+          beside: '',
+          mark: true,
         }),
       ]);
     },
   );
 
   await lines.line(
-    'Open `/aws/sqs` → the navigation shows no group name; its links are "Queues" (current) and "Message move tasks", the second with "No screen yet"',
+    'Open `/aws/sqs/queues` → the navigation shows no group name; its links are "Queues" (current) and "Message move tasks", the second with the mark and described by "No screen yet"',
     async () => {
-      await page.goto('/aws/sqs');
+      await page.goto('/aws/sqs/queues');
       await expectOneCurrent(page, 'Queues');
       const tree = await navigationTree(page);
       ctx.log(`side navigation: ${JSON.stringify(tree)}`);
@@ -247,17 +251,17 @@ test('studio.aws-entries-navigation-names-groups-and-marks-entries-without-a-scr
           text: link.text,
           description: link.description,
           beside: link.beside,
-          descriptionDrawn: link.descriptionDrawn,
+          mark: link.mark,
           current: link.current,
         })),
         'the links',
       ).toEqual([
-        { text: 'Queues', description: '', beside: '', descriptionDrawn: false, current: true },
+        { text: 'Queues', description: '', beside: '', mark: false, current: true },
         {
           text: 'Message move tasks',
           description: NO_SCREEN_STATUS,
-          beside: NO_SCREEN_STATUS,
-          descriptionDrawn: true,
+          beside: '',
+          mark: true,
           current: false,
         },
       ]);
@@ -288,8 +292,11 @@ test('studio.aws-entries-entry-with-a-screen-opens-it-from-another-screen', asyn
     },
   );
 
-  /** A service whose list screen has a second path: the route opens the list, the entry takes the second path. */
-  async function listWithSecondPath(
+  /**
+   * A service whose list has its own path (issue 699): the route opens the landing page, on which no entry is current,
+   * and the entry leads to the list at its own path.
+   */
+  async function landingThenList(
     route: string,
     entryPath: string,
     entry: string,
@@ -298,24 +305,30 @@ test('studio.aws-entries-entry-with-a-screen-opens-it-from-another-screen', asyn
   ) {
     await page.goto(route);
     await expect(page).toHaveURL(addressOf(route));
-    const atRoute = await expectListByCrumbs(page, trail, identity);
+    await expect(
+      page.getByRole('main').getByRole('heading', { level: 2, name: RESOURCE_KINDS, exact: true }),
+      `the landing page at ${route}: its heading "${RESOURCE_KINDS}"`,
+    ).toBeVisible();
     const link = navigationLink(page, entryPath);
     await expect(link, `the link at ${entryPath}`).toHaveText(entry);
-    await expectOneCurrent(page, entry);
+    const atRoute = await navigationTree(page);
+    expect(
+      atRoute.links.filter((shown) => shown.current).map((shown) => shown.text),
+      'no entry is current on the landing page',
+    ).toEqual([]);
+    expect(atRoute.headerCurrent, "the navigation's header is the current link").toBe(true);
     await markPage(page);
     await link.click(ACTION);
     await expect(page).toHaveURL(addressOf(entryPath));
-    expect(await expectListByCrumbs(page, trail, identity), 'the same list: its heading and its columns').toEqual(
-      atRoute,
-    );
+    await expectListByCrumbs(page, trail, identity);
     await expectOneCurrent(page, entry);
     expect(await stillSamePage(page), 'no document was loaded').toBe(true);
   }
 
   await lines.line(
-    'Open `/aws/kms` → the key list; the navigation\'s "Customer managed keys" has the address `/aws/kms/keys` and is current, and exactly one link of the whole navigation, its header included, is current; follow it → the address is `/aws/kms/keys` and the same list is shown, the same one link current',
+    'Open `/aws/kms` → the landing page; the navigation\'s "Customer managed keys" has the address `/aws/kms/keys`, no entry is current and the header is; follow it → the address is `/aws/kms/keys`, the key list is shown, and exactly one link of the whole navigation, its header included, is current, "Customer managed keys"',
     async () => {
-      await listWithSecondPath(
+      await landingThenList(
         '/aws/kms',
         '/aws/kms/keys',
         'Customer managed keys',
@@ -326,9 +339,9 @@ test('studio.aws-entries-entry-with-a-screen-opens-it-from-another-screen', asyn
   );
 
   await lines.line(
-    'Open `/aws/ssm` → the parameter list; "Parameter Store" has the address `/aws/ssm/parameters` and is current, exactly one link of the whole navigation, its header included; follow it → `/aws/ssm/parameters`, the same list',
+    'Open `/aws/ssm` → the landing page; "Parameter Store" has the address `/aws/ssm/parameters`, no entry is current and the header is; follow it → `/aws/ssm/parameters`, the parameter list, "Parameter Store" the one current link of the whole navigation, its header included',
     async () => {
-      await listWithSecondPath(
+      await landingThenList(
         '/aws/ssm',
         '/aws/ssm/parameters',
         'Parameter Store',
@@ -363,7 +376,7 @@ test('studio.aws-entries-kind-without-a-screen-opens-its-page', async ({ ctx, pa
   }
 
   await lines.line(
-    'On `/aws/ec2/instances`, open the group "Elastic Load Balancing" in the navigation and follow "Load balancers" → the address is `/aws/ec2/load-balancers`; the `h1` is "Load balancers"; the document title is "Load balancers | EmuForge Studio"; the crumbs are "EmuForge", "AWS", "EC2", "Load balancers"; the statement "Studio has no screen for this yet."; the values "Resource kind" "Load balancers", "Part of" "Elastic Load Balancing", "Listed by" `DescribeLoadBalancers`; the sentence "Opening this page changed nothing in your local emulator."; the actions "Go to Instances" and "Go to Home"; "Load balancers" is the one current link and its group is open',
+    'On `/aws/ec2/instances`, open the group "Elastic Load Balancing" in the navigation and follow "Load balancers" → the address is `/aws/ec2/load-balancers`; the `h1` is "Load balancers"; the document title is "Load balancers | EmuForge Studio"; the crumbs are "EmuForge", "AWS", "EC2", "Load balancers"; the statement "Studio has no screen for this yet."; the values "Resource kind" "Load balancers", "Part of" "Elastic Load Balancing", "Listed by" `DescribeLoadBalancers`; the sentence "Opening this page changed nothing in your local emulator."; the actions "Go to EC2" and "Go to Home"; "Load balancers" is the one current link and its group is open',
     async () => {
       await page.goto(EC2_INSTANCES);
       await expectList(page, EC2_INSTANCES, 'Instances', LISTS.instances);
@@ -383,7 +396,7 @@ test('studio.aws-entries-kind-without-a-screen-opens-its-page', async ({ ctx, pa
       expect(
         (await actions(page)).map((shown) => shown.name),
         'the actions',
-      ).toEqual([goTo('Instances'), GO_HOME]);
+      ).toEqual([goTo('EC2'), GO_HOME]);
       await expectOneCurrent(page, 'Load balancers');
       const tree = await navigationTree(page);
       expect(
@@ -423,12 +436,17 @@ test('studio.aws-entries-kind-without-a-screen-opens-its-page', async ({ ctx, pa
   );
 
   await lines.line(
-    '"Go to Instances" → the address is `/aws/ec2` (the service\'s first screen, at its route) and the instance list is shown',
+    '"Go to EC2" → the address is `/aws/ec2` (the service\'s route) and the landing page is shown',
     async () => {
       await page.goto(EC2_LOAD_BALANCERS);
       await expectEntryPage(page, EC2_LOAD_BALANCERS, 'Load balancers');
-      await action(page, goTo('Instances')).click(ACTION);
-      await expectList(page, '/aws/ec2', 'Instances', LISTS.instances);
+      await action(page, goTo('EC2')).click(ACTION);
+      await expect(page).toHaveURL(addressOf('/aws/ec2'));
+      await expect(heading(page, 'Amazon Elastic Compute Cloud'), 'the h1 of the landing page').toBeVisible();
+      await expect(
+        page.getByRole('main').getByRole('heading', { level: 2, name: RESOURCE_KINDS, exact: true }),
+        `the landing page's heading "${RESOURCE_KINDS}"`,
+      ).toBeVisible();
     },
   );
 
@@ -453,11 +471,11 @@ test('studio.aws-entries-kind-without-a-screen-opens-its-page', async ({ ctx, pa
   });
 
   await lines.line(
-    'On `/aws/s3`, follow "Directory buckets" in the navigation (the link issue 480 took out, an entry again) → the address is `/aws/s3/directory-buckets`, the `h1` is "Directory buckets", the value "Listed by" is `ListDirectoryBuckets`, and "Directory buckets" is the one current link',
+    'On `/aws/s3/buckets`, follow "Directory buckets" in the navigation (the link issue 480 took out, an entry again) → the address is `/aws/s3/directory-buckets`, the `h1` is "Directory buckets", the value "Listed by" is `ListDirectoryBuckets`, and "Directory buckets" is the one current link',
     async () => {
       const path = '/aws/s3/directory-buckets';
-      await page.goto('/aws/s3');
-      await expectList(page, '/aws/s3', 'Buckets', LISTS.buckets);
+      await page.goto('/aws/s3/buckets');
+      await expectList(page, '/aws/s3/buckets', 'Buckets', LISTS.buckets);
       const link = navigationLink(page, path);
       await expect(link, 'the link "Directory buckets"').toHaveText('Directory buckets');
       await link.click(ACTION);
@@ -605,13 +623,15 @@ test('studio.aws-entries-sub-service-page-links-its-kinds', async ({ ctx, page, 
   );
 
   await lines.line(
-    'Open `/aws/dynamodb/dax` → `h1` "DynamoDB Accelerator (DAX)"; "Go to Tables" leads to the table list',
+    'Open `/aws/dynamodb/dax` → `h1` "DynamoDB Accelerator (DAX)"; "Go to DynamoDB" leads to `/aws/dynamodb`, the landing page, whose part "Tables" leads to the table list',
     async () => {
       const path = '/aws/dynamodb/dax';
       await page.goto(path);
       await expectEntryPage(page, path, 'DynamoDB Accelerator (DAX)');
-      await action(page, goTo('Tables')).click(ACTION);
-      await expectList(page, null, 'Tables', LISTS.tables);
+      await action(page, goTo('DynamoDB')).click(ACTION);
+      await expect(page).toHaveURL(addressOf('/aws/dynamodb'));
+      await resourceKinds(page).getByRole('link', { name: 'Tables', exact: true }).click(ACTION);
+      await expectList(page, '/aws/dynamodb/tables', 'Tables', LISTS.tables);
       await expect
         .poll(() => crumbs(page), { message: 'the crumbs of the table list', ...ACTION })
         .toEqual(['EmuForge', 'AWS', 'DynamoDB', 'Tables']);
