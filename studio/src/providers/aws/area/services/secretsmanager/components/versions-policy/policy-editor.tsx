@@ -22,6 +22,8 @@ import { LifecycleFeedback } from '../lifecycle/lifecycle-feedback';
 import type { LifecycleAction } from '../lifecycle/use-lifecycle-action';
 import { examplePolicy } from './example-policy';
 
+const PUBLIC_CHECK = 'BlockPublicPolicyCheck';
+
 export function PolicyEditor({
   action,
   connection,
@@ -47,8 +49,15 @@ export function PolicyEditor({
   const pending = action.pending !== undefined;
   const example = document.trim() === '' ? examplePolicy(arn) : undefined;
   const passed = validation?.document === document && validation.result.PolicyValidationPassed === true;
+  const errors = validation?.document === document ? (validation.result.ValidationErrors ?? []) : [];
+  // A validation that fails only the public-access check does not hold Save back: the box decides what the emulator does.
+  const onlyPublic =
+    validation?.document === document &&
+    validation.result.PolicyValidationPassed !== true &&
+    errors.length > 0 &&
+    errors.every(({ CheckName }) => CheckName === PUBLIC_CHECK);
   const canValidate = !pending && document.trim() !== '' && !action.disabled(VALIDATE_RESOURCE_POLICY);
-  const canSave = passed && !pending && !action.disabled(PUT_RESOURCE_POLICY);
+  const canSave = (passed || onlyPublic) && !pending && !action.disabled(PUT_RESOURCE_POLICY);
 
   const handleValidate = () => {
     if (!canValidate) return;
@@ -147,11 +156,17 @@ export function PolicyEditor({
             (passed ? (
               <StatusIndicator type="success">Policy validation passed.</StatusIndicator>
             ) : (
-              <Alert type="error" header="Policy validation failed">
+              <Alert type={onlyPublic ? 'warning' : 'error'} header="Policy validation failed">
                 <SpaceBetween size="xs">
                   {validation.result.ValidationErrors?.map(({ CheckName, ErrorMessage }, index) => (
                     <Box key={index}>{[CheckName, ErrorMessage].filter(Boolean).join(': ')}</Box>
                   ))}
+                  {onlyPublic && (
+                    <Box>
+                      This policy grants public access. You can still save it: with Block public policy on, the emulator
+                      refuses it when you save; with it off, the emulator takes it.
+                    </Box>
+                  )}
                 </SpaceBetween>
               </Alert>
             ))}
