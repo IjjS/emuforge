@@ -198,7 +198,12 @@ function ClientView({
             <SpaceBetween size="xxs">
               {client.flows.map((flow, index) => (
                 // A value the emulator holds twice is shown twice: its place is its identity.
-                <ValueText key={`${flow}-${String(index)}`} kind="fixed" value={flowWord(flow)} />
+                <SpaceBetween key={`${flow}-${String(index)}`} direction="horizontal" size="xs">
+                  <ValueText kind="fixed" value={flowWord(flow)} />
+                  <Box color="text-body-secondary">
+                    <ValueText kind="name" value={flow} />
+                  </Box>
+                </SpaceBetween>
               ))}
             </SpaceBetween>
           )}
