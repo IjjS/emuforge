@@ -24,7 +24,7 @@ import { ParameterResourcePolicies } from '../components/policies/policies';
 import { ParameterTags } from '../components/tags/tags';
 import { ValueReveal } from '../components/versions/value-reveal';
 import { VersionHistory } from '../components/versions/version-history';
-import { PARAMETER_STORE_PATH, parameterEditPath, parameterName } from '../paths';
+import { PARAMETERS_PATH, parameterEditPath, parameterName } from '../paths';
 import { useParameterMetadata } from '../queries';
 
 function formatPolicyText(text: string | undefined) {
@@ -115,7 +115,7 @@ function ParameterDetail({ connection, name }: { connection: AreaConnection; nam
               names={parameter === undefined ? [] : [name]}
               connection={connection}
               disabled={disconnected || parameter === undefined}
-              onDeleted={(_, result) => flash.handOver(PARAMETER_STORE_PATH, [result])}
+              onDeleted={(_, result) => flash.handOver(PARAMETERS_PATH, [result])}
             />
             <Button href={parameterEditPath(name)} onFollow={follow} disabled={disconnected || !metadata}>
               Edit parameter
@@ -193,7 +193,7 @@ function ParameterDetail({ connection, name }: { connection: AreaConnection; nam
                 'No parameter name was provided.'
               )}
             </Box>
-            <Link href={PARAMETER_STORE_PATH} onFollow={follow}>
+            <Link href={PARAMETERS_PATH} onFollow={follow}>
               Back to Parameter Store
             </Link>
           </SpaceBetween>

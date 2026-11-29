@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Tables of items that are read and written by key.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     name: 'DynamoDB',

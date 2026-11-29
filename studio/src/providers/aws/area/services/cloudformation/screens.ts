@@ -6,7 +6,7 @@ const STACKS_PATH = '/aws/cloudformation/stacks';
 
 export const SCREENS: readonly ServiceScreen[] = [
   {
-    paths: [SERVICE_PATH, STACKS_PATH],
+    paths: [STACKS_PATH],
     title: STACKS_TITLE,
     crumbs: [{ text: STACKS_TITLE }],
     navigation: {

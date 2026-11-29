@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: studio|aws-area.service-frame|landing-and-navigation
-Issue-Check-Ids:
+Issue-Check-Ids: studio.aws-landing-leads-to-the-parts-of-a-service studio.aws-landing-every-declared-service-has-its-parts studio.aws-landing-calls-nothing studio.aws-navigation-marks-entries-without-a-screen
 Issue-Commit: 9dafb7f9a142288a761bd730aca8a7f59143ccba
 
 # Give every service a landing page that leads to its parts, and mark side navigation entries without a screen by an icon

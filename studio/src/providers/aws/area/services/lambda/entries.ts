@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Functions that run your code each time they are invoked.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

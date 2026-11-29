@@ -1,6 +1,8 @@
 import type { EntryGroup } from '../../entries';
 import { EVENT_BUSES_PATH, EVENTS_PATH, RULES_PATH } from './format';
 
+export const INTRODUCTION = 'Event buses that receive events, and rules that route them to targets.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     name: 'EventBridge',

@@ -32,7 +32,7 @@ import {
   usagesOf,
 } from '../key-kinds';
 import { LIFECYCLE_OPERATIONS } from '../lifecycle-api';
-import { keyPath, KEYS_PATH } from '../paths';
+import { KEY_LIST_PATH, keyPath, KEYS_PATH } from '../paths';
 import { KMS_KEYS } from '../queries';
 
 export const KEY_CREATE_PATH = `${KEYS_PATH}/keys/create`;
@@ -88,7 +88,7 @@ export function CreateKeyPage({ connection }: ScreenPageProps) {
   const handleCancel = () => {
     const touched = description !== '' || spec !== DEFAULT_KEY_SPEC || multiRegion || tags.length > 0;
     if (touched) setAsking(true);
-    else void navigate(KEYS_PATH);
+    else void navigate(KEY_LIST_PATH);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -219,7 +219,7 @@ export function CreateKeyPage({ connection }: ScreenPageProps) {
         visible={asking}
         onAnswer={(answer) => {
           setAsking(false);
-          if (answer === 'discard') void navigate(KEYS_PATH);
+          if (answer === 'discard') void navigate(KEY_LIST_PATH);
         }}
       />
     </SpaceBetween>

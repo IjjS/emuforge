@@ -16,7 +16,7 @@ test("studio.cloudformation-external-stacks", async ({ ctx, page }) => {
   const screen = stacksScreen(page);
   const prefix = checkPrefix(ctx, "cfn-external");
   expect((await direct.list()).rows).toEqual([]);
-  await page.goto("/aws/cloudformation");
+  await page.goto("/aws/cloudformation/stacks");
   await expect(screen.title).toHaveText("Stacks");
   await expect(screen.empty).toContainText("No stacks");
 

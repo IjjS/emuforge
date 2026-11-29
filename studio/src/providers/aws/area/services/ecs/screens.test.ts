@@ -24,10 +24,10 @@ function crumbs(path: string) {
 }
 
 describe("ECS's screens", () => {
-  it('S1 at /aws/ecs and /aws/ecs/clusters, S2 at /aws/ecs/clusters/create, with the crumbs of R3 and "Clusters" current', () => {
-    expect(screenAt('/aws/ecs')).toBe(screenAt('/aws/ecs/clusters'));
-    expect(title('/aws/ecs')).toBe('Clusters');
-    expect(crumbs('/aws/ecs')).toEqual([{ text: 'Clusters' }]);
+  it('S1 at /aws/ecs/clusters only (the route is the landing page\'s), S2 at /aws/ecs/clusters/create, with the crumbs of R3 and "Clusters" current', () => {
+    expect(SCREENS.some(({ paths }) => paths.includes('/aws/ecs'))).toBe(false);
+    expect(title('/aws/ecs/clusters')).toBe('Clusters');
+    expect(crumbs('/aws/ecs/clusters')).toEqual([{ text: 'Clusters' }]);
     expect(crumbs('/aws/ecs/clusters')).toEqual([{ text: 'Clusters' }]);
 
     expect(title('/aws/ecs/clusters/create')).toBe('Create cluster');
@@ -35,7 +35,7 @@ describe("ECS's screens", () => {
       { text: 'Clusters', href: '/aws/ecs/clusters' },
       { text: 'Create cluster' },
     ]);
-    for (const path of ['/aws/ecs', '/aws/ecs/clusters/create']) {
+    for (const path of ['/aws/ecs/clusters', '/aws/ecs/clusters/create']) {
       expect(screenAt(path).navigation.activeHref).toBe('/aws/ecs/clusters');
       expect(screenAt(path).navigation.header).toEqual({ text: 'ECS', href: '/aws/ecs' });
     }

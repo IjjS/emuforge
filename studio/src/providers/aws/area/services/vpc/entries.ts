@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Private networks: VPCs with their subnets, route tables and gateways.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

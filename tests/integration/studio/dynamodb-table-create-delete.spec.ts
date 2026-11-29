@@ -19,7 +19,6 @@ import {
   countRequests,
   CREATE_TABLE,
   CREATE_TABLE_PATH,
-  DYNAMODB_PATH,
   DynamoDbSeeded,
   expectFlash,
   expectRows,
@@ -154,7 +153,7 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
   await lines.line(
     'Select D1 in the list, "Delete", type its name → "Table D1 is being deleted.", the row "Deleting" then gone without "Refresh"; the emulator reports no D1',
     async () => {
-      await open(page, DYNAMODB_PATH, LIST_H1);
+      await open(page, TABLES_PATH, LIST_H1);
       await search(page, p);
       await expectRows(s.table, (r) => r.Name, [d1, d2, protectedName], 'the three tables');
       await s.select(d1).check(ACTION);
@@ -207,7 +206,7 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
   await lines.line(
     'Select P, "Delete" → the dialog warns that deletion protection is on; confirm → `ValidationException` and the emulator\'s message; the emulator reports P',
     async () => {
-      await open(page, DYNAMODB_PATH, LIST_H1);
+      await open(page, TABLES_PATH, LIST_H1);
       await search(page, protectedName);
       await expectRows(s.table, (r) => r.Name, [protectedName], 'P is listed');
       await s.select(protectedName).check(ACTION);

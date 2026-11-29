@@ -29,6 +29,7 @@ import { TargetChangeFlashContext } from './components/target-change-flash';
 import { useTargetChange } from './components/use-target-change';
 import { EntryPage } from './pages/entry-page';
 import { IndexPage } from './pages/index-page';
+import { LandingPage } from './pages/landing-page';
 import { NoScreenPage } from './pages/no-screen-page';
 import { NotFoundPage } from './pages/not-found-page';
 
@@ -115,6 +116,7 @@ function breadcrumbs(page: AreaPage, pathname: string, query: URLSearchParams): 
         { text: page.service.crumb, href: servicePath(page.service) },
         { text: page.label, href: pathname },
       ];
+    case 'landing':
     case 'service':
       return [...AREA_CRUMBS, { text: page.service.crumb, href: servicePath(page.service) }];
     case 'part': {
@@ -139,10 +141,10 @@ function breadcrumbs(page: AreaPage, pathname: string, query: URLSearchParams): 
 
 /**
  * The side navigation: a screen's own (R5.1); below a service that has screens, the one the page chose (issue 57,
- * R4.4); else the area's header and services with the page's service active.
+ * R4.4), its landing page's included (issue 699, R2.5); else the area's header and services with the page's service active.
  */
 function navigation(page: AreaPage): SideNavigationProps {
-  if (page.kind === 'screen' || page.kind === 'part' || page.kind === 'entry') {
+  if (page.kind === 'screen' || page.kind === 'part' || page.kind === 'entry' || page.kind === 'landing') {
     return page.navigation;
   }
   return {
@@ -160,6 +162,8 @@ function PageContent({ page, pathname, connection }: { page: AreaPage; pathname:
       return <page.screen.Page connection={connection} params={page.params} />;
     case 'entry':
       return <EntryPage page={page} />;
+    case 'landing':
+      return <LandingPage page={page} />;
     case 'service':
       return <NoScreenPage service={page.service} />;
     case 'part':

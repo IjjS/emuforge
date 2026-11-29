@@ -1,29 +1,12 @@
 import type { SideNavigationProps } from '@cloudscape-design/components/side-navigation';
-import { createElement, useCallback, useId } from 'react';
+import { createElement } from 'react';
 
+import { NoScreenMark, NoScreenWords, NO_SCREEN_WORDS } from './components/no-screen-mark';
 import { entryHasScreen, type EntryGroup, type ResourceEntry } from './entries';
 import type { AreaScreen, ScreenNavigation } from './screens';
 
-export const NO_SCREEN_ENTRY_STATUS = 'No screen yet';
-
-function NavigationEntryStatus() {
-  const id = useId();
-  // SideNavigation renders its info slot beside the anchor and has no link-level ARIA prop.
-  const associate = useCallback(
-    (status: HTMLSpanElement | null) => {
-      const anchor = status?.closest('li')?.querySelector('a');
-      if (!anchor) return;
-      const previous = anchor.getAttribute('aria-describedby');
-      anchor.setAttribute('aria-describedby', previous ? `${previous} ${id}` : id);
-      return () => {
-        if (previous === null) anchor.removeAttribute('aria-describedby');
-        else anchor.setAttribute('aria-describedby', previous);
-      };
-    },
-    [id],
-  );
-  return createElement('span', { id, ref: associate }, NO_SCREEN_ENTRY_STATUS);
-}
+/** The status of an entry without a screen, as `entryLinks` gives it (what a sub-service's page shows, R4.2). */
+export const NO_SCREEN_ENTRY_STATUS = NO_SCREEN_WORDS;
 
 /** Links with screens in written order, followed by links without screens in label order. */
 export function entryLinks(
@@ -44,12 +27,15 @@ export function entryLinks(
   return [...built, ...unbuilt.sort((a, b) => a.text.localeCompare(b.text, 'en'))];
 }
 
-/** Keep existing screens in reach and split long lists of unbuilt kinds into alphabetical ranges. */
+/**
+ * Keep existing screens in reach and split long lists of unbuilt kinds into alphabetical ranges. An unbuilt kind
+ * carries the mark at the far left of its link and the words, its description, in the info slot (issue 699, R5).
+ */
 function navigationItems(links: SideNavigationProps.Link[], activeHref: string): SideNavigationProps.Item[] {
   const built = links.filter((link) => link.info === undefined);
   const unbuilt = links
     .filter((link) => link.info !== undefined)
-    .map((link) => ({ ...link, info: createElement(NavigationEntryStatus) }));
+    .map((link) => ({ ...link, icon: createElement(NoScreenMark), info: createElement(NoScreenWords) }));
   if (unbuilt.length <= 24) return [...built, ...unbuilt];
 
   const ranges: { first: string; last: string; items: SideNavigationProps.Link[] }[] = [];

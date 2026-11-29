@@ -20,7 +20,7 @@ test('studio.secretsmanager-external-metadata', async ({ ctx, page }) => {
   await f.seed({ Description: 'Metadata from outside Studio' });
   const record = await f.describe();
   const reads = valueRequests(page);
-  await page.goto('/aws/secretsmanager');
+  await page.goto('/aws/secretsmanager/secrets');
   const link = secretLink(page, f.name);
   const cell = await namedRowCell(page, page.getByRole('link', { name: f.name, exact: true }), 2);
   await expect(cell).toBeVisible();

@@ -9,7 +9,6 @@ it('registers distinct CloudWatch paths with crumbs and meets the area registry 
   const folders = SCREEN_FOLDERS.filter(({ folder }) => folder === 'cloudwatch');
   expect(folders).toEqual([{ folder: 'cloudwatch', screens: SCREENS }]);
   expect(registryFaults(folders, (folder) => folder === 'cloudwatch')).toEqual([]);
-  for (const path of ['/aws/cloudwatch', '/aws/cloudwatch/alarms']) {
-    expect(areaPage(path)).toMatchObject({ kind: 'screen', screen: { title: 'Alarms' } });
-  }
+  expect(areaPage('/aws/cloudwatch')).toMatchObject({ kind: 'landing' });
+  expect(areaPage('/aws/cloudwatch/alarms')).toMatchObject({ kind: 'screen', screen: { title: 'Alarms' } });
 });

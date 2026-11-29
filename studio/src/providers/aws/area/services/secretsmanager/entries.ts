@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Secrets, such as passwords and keys, stored and read by name.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

@@ -1,6 +1,8 @@
 import type { EntryGroup } from '../../entries';
 import { LOG_GROUPS_PATH, LOG_STREAMS_PATH } from './format';
 
+export const INTRODUCTION = 'Log groups and log streams that hold the lines your resources write.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [

@@ -72,7 +72,7 @@ test('studio.kms-missing-key', async ({ ctx, page }) => {
   await page.goto(detail(id));
   await expect(page.getByText('Key not found', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'View customer managed keys' }).click();
-  await expect(page).toHaveURL(/\/aws\/kms$/);
+  await expect(page).toHaveURL(/\/aws\/kms\/keys$/);
   await expect(empty(page)).toHaveText('No customer managed keys');
 });
 
