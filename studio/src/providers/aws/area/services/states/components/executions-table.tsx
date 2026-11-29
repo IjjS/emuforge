@@ -62,7 +62,9 @@ function ExecutionStatusText({ status }: { status: string | undefined }) {
   return type === undefined ? (
     <ValueText kind="fixed" value={word} />
   ) : (
-    <StatusIndicator type={type}>{word}</StatusIndicator>
+    <StatusIndicator type={type} wrapText={false}>
+      {word}
+    </StatusIndicator>
   );
 }
 
@@ -92,7 +94,7 @@ export function ExecutionsTable({ connection, arn, enabled = true, ref }: Execut
         </Link>
       ),
     },
-    { id: 'status', header: 'Status', minWidth: '16ch', cell: (row) => <ExecutionStatusText status={row.status} /> },
+    { id: 'status', header: 'Status', minWidth: '20ch', cell: (row) => <ExecutionStatusText status={row.status} /> },
     {
       id: 'started',
       header: 'Start time',

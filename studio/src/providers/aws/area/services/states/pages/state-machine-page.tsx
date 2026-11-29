@@ -213,6 +213,7 @@ export function StateMachinePage({ connection, params }: ScreenPageProps) {
                 <Button
                   ref={deleteRef}
                   disabled={!canAct && held === undefined}
+                  disabledReason="Reading the state machine."
                   onClick={() => {
                     setDeleteFailure(undefined);
                     setDeleteOpen(true);
