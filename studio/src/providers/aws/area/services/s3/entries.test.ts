@@ -64,4 +64,11 @@ describe("S3's landing page and list (issue 699)", () => {
       });
     }
   });
+
+  it("keeps the navigation header of every screen at the service's route", () => {
+    expect(SCREENS.length).toBeGreaterThan(0);
+    for (const { navigation } of SCREENS) {
+      expect(navigation.header.href).toBe(route);
+    }
+  });
 });
