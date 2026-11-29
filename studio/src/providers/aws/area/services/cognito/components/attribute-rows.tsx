@@ -1,4 +1,5 @@
 import AttributeEditor from '@cloudscape-design/components/attribute-editor';
+import Box from '@cloudscape-design/components/box';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import { useCallback, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
@@ -21,6 +22,10 @@ interface AttributeRowsProps {
   errors?: readonly AttributeRowError[] | undefined;
   showErrors?: boolean;
   disabled?: boolean;
+  /** S7's dialog: a row of an attribute the user has shows its name as text, not as a choice. Default: none does. */
+  isFixed?: (attribute: string) => boolean;
+  /** S7's dialog: a required attribute has no remove control. Default: every row has one. */
+  isRemovable?: (attribute: string) => boolean;
   onChange: (rows: AttributeRow[]) => void;
   ref?: Ref<AttributeRowsRef> | undefined;
 }
@@ -37,6 +42,8 @@ export function AttributeRows({
   errors,
   showErrors = false,
   disabled = false,
+  isFixed,
+  isRemovable,
   onChange,
   ref,
 }: AttributeRowsProps) {
@@ -80,7 +87,7 @@ export function AttributeRows({
       removeButtonAriaLabel={(row) => (row.attribute === '' ? 'Remove attribute' : `Remove attribute ${row.attribute}`)}
       empty="No attributes"
       disableAddButton={disabled || noneLeft}
-      isItemRemovable={() => !disabled}
+      isItemRemovable={(row) => !disabled && (isRemovable?.(row.attribute) ?? true)}
       onAddButtonClick={() => {
         if (disabled) return;
         addedRow.current = rows.length;
@@ -92,16 +99,19 @@ export function AttributeRows({
       definition={[
         {
           label: 'Attribute',
-          control: (row, index) => (
-            <Select
-              ref={register(`${String(index)}-attribute`) as Ref<SelectProps.Ref>}
-              selectedOption={optionsFor(index).find((option) => option.value === row.attribute) ?? null}
-              options={optionsFor(index)}
-              placeholder="Choose an attribute"
-              disabled={disabled}
-              onChange={({ detail }) => update(index, { attribute: detail.selectedOption.value ?? '' })}
-            />
-          ),
+          control: (row, index) =>
+            isFixed?.(row.attribute) === true ? (
+              <Box padding={{ top: 'xxs' }}>{row.attribute}</Box>
+            ) : (
+              <Select
+                ref={register(`${String(index)}-attribute`) as Ref<SelectProps.Ref>}
+                selectedOption={optionsFor(index).find((option) => option.value === row.attribute) ?? null}
+                options={optionsFor(index)}
+                placeholder="Choose an attribute"
+                disabled={disabled}
+                onChange={({ detail }) => update(index, { attribute: detail.selectedOption.value ?? '' })}
+              />
+            ),
           errorText: (_, index) => (showErrors ? errors?.[index]?.attribute : undefined),
         },
         {

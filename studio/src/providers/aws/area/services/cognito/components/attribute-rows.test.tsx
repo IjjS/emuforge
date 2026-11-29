@@ -113,3 +113,22 @@ it('types a value into its row', () => {
   fireEvent.change(screen.getByRole('textbox', { name: 'Value of name' }), { target: { value: 'Ann' } });
   expect(onRows).toHaveBeenLastCalledWith([{ attribute: 'name', value: 'Ann' }]);
 });
+
+it('draws a fixed attribute as text, not a choice, and gives a row that is not removable no remove control', () => {
+  render(
+    <AttributeRows
+      rows={[
+        { attribute: 'email', value: 'a@example.com' },
+        { attribute: 'name', value: 'A' },
+      ]}
+      schema={SCHEMA}
+      isFixed={(attribute) => attribute === 'email' || attribute === 'name'}
+      isRemovable={(attribute) => attribute !== 'email'}
+      onChange={vi.fn()}
+    />,
+  );
+  expect(createWrapper(document.body).findAllSelects()).toHaveLength(0);
+  expect(screen.getByText('email')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Remove attribute email' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Remove attribute name' })).toBeInTheDocument();
+});
