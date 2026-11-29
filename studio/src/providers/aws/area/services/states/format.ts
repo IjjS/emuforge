@@ -1,3 +1,5 @@
+import type { ExecutionStatus } from '@aws-sdk/client-sfn';
+
 import { AWS_PATH } from '../../../identity';
 
 // How the Step Functions screens address a state machine and an execution, and read their names and words (issue 86,
@@ -127,6 +129,9 @@ const EXECUTION_STATUS_WORDS: ReadonlyMap<string, string> = new Map([
   ['ABORTED', 'Aborted'],
   ['PENDING_REDRIVE', 'Pending redrive'],
 ]);
+
+/** The six statuses an execution's list can be narrowed to, in the order the choice offers them. */
+export const EXECUTION_STATUSES = [...EXECUTION_STATUS_WORDS.keys()] as readonly ExecutionStatus[];
 
 /** An execution's status word. */
 export function executionStatusWord(status: string | undefined): string {
