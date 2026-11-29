@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './support';
+import { formField, openSelect } from './support/form-choices';
 import { creationDateText, SEOUL } from './support/service-screens';
 import { direct, fixture, localKey, rotationFunction, WEST } from './services/secretsmanager/fixture';
 import { button, detail, modal, namedRowCell, submit, success, textbox, ui } from './services/secretsmanager/screen';
@@ -8,8 +9,8 @@ test.use({ timezoneId: SEOUL.timeZone });
 
 async function configure(page: Page, arn: string) {
   await button(page, 'Configure rotation').click();
-  await textbox(modal(page), 'Rotation Lambda function ARN').fill(arn);
-  await modal(page).getByRole('spinbutton').fill('30');
+  await (await openSelect(formField(modal(page), 'Rotation function'))).choose(arn);
+  await formField(modal(page), 'Rotation interval (days)').getByRole('textbox').fill('30');
   await button(modal(page), 'Save schedule').click();
 }
 
@@ -126,8 +127,8 @@ test('studio.secretsmanager-replica-add', async ({ ctx, page }) => {
   await detail(page, f.name);
   await expect(page.getByText('This secret has no replicas.')).toBeVisible();
   await button(page, 'Add').click();
-  await textbox(modal(page), 'Target Region').fill(WEST);
-  await textbox(modal(page), 'KMS key ARN (optional)').fill(key);
+  await (await openSelect(formField(modal(page), 'Replica Region'))).choose(WEST);
+  await textbox(modal(page), 'KMS key of the replica - optional').fill(key);
   await submit(page, 'Add replica');
   const replica = (await f.describe()).ReplicationStatus?.find((r) => r.Region === WEST);
   expect(replica?.KmsKeyId).toBe(key);

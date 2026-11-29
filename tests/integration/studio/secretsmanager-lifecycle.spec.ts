@@ -1,4 +1,5 @@
 import { test, expect } from './support';
+import { formField, openSelect } from './support/form-choices';
 import { creationDateText, SEOUL } from './support/service-screens';
 import { fixture, localKey, waitForPurge } from './services/secretsmanager/fixture';
 import {
@@ -30,7 +31,7 @@ test('studio.secretsmanager-store-generated', async ({ ctx, page }) => {
   await expect(input).not.toHaveValue('');
   const generated = await input.inputValue();
   await textbox(page, 'Description').fill('Generated fixture');
-  await textbox(page, 'KMS key ARN').fill(key);
+  await (await openSelect(formField(page.getByRole('main'), 'KMS key'))).choose(key);
   const tags = ui.findAttributeEditor();
   await page.locator(tags.findAddButton().toSelector()).click();
   for (const [i, value] of ['purpose', 'test'].entries()) {
@@ -139,7 +140,7 @@ test('studio.secretsmanager-change-key', async ({ ctx, page }) => {
   await f.seed({ KmsKeyId: first });
   await detail(page, f.name);
   await button(page, 'Change encryption key').click();
-  await textbox(modal(page), 'KMS key ARN').fill(second);
+  await (await openSelect(formField(modal(page), 'KMS key'))).choose(second);
   await submit(page, 'Save changes');
   expect((await f.describe()).KmsKeyId).toBe(second);
   await expect(page.getByText(second, { exact: true })).toBeVisible();
