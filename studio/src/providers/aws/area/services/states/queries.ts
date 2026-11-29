@@ -22,6 +22,7 @@ import {
   type MachineRead,
 } from './machine-api';
 import { deleteStateMachine, listStateMachines, OPERATIONS, type StateMachineRow } from './machines-api';
+import { updateStateMachine, type MachineChanges } from './update-api';
 
 // The TanStack Query hooks of the Step Functions screens (issue 86, design "The service's files"). Every read is a
 // request of its own on every mount, "Refresh" and "Retry", under a key that begins with the service's key and the
@@ -217,5 +218,25 @@ export function useCheckDefinition(
       return checkDefinition(endpoint, definition, type, signal);
     },
     [endpoint],
+  );
+}
+
+/**
+ * S4's "Save": `UpdateStateMachine` of `arn` with `changes`. On success the service's reads are invalidated, so the
+ * machine's page reads what was saved; a refusal rejects with its `RequestError`.
+ */
+export function useUpdateStateMachine(
+  endpoint: string | undefined,
+): (arn: string, changes: MachineChanges, signal: AbortSignal) => Promise<void> {
+  const client = useQueryClient();
+  return useCallback(
+    async (arn, changes, signal) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      await updateStateMachine(endpoint, arn, changes, signal);
+      void client.invalidateQueries({ queryKey: STATES_KEY });
+    },
+    [client, endpoint],
   );
 }

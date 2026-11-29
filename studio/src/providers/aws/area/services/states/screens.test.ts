@@ -15,6 +15,7 @@ describe("Step Functions' screens", () => {
       ['/aws/states', '/aws/states/state-machines'],
       ['/aws/states/state-machines/create'],
       ['/aws/states/state-machines/machine/{arn}'],
+      ['/aws/states/state-machines/machine/{arn}/edit'],
     ]);
   });
 
@@ -38,6 +39,19 @@ describe("Step Functions' screens", () => {
       { text: 'orders' },
     ]);
     expect(typeof screen.title === 'function' && screen.title({ arn: 'not-an-arn' }, query)).toBe('not-an-arn');
+    expect(screen.navigation).toBe(NAVIGATION);
+  });
+
+  it('title S4 "Edit {name}" with the crumbs State machines > {name} > Edit, the name leading back to S3', () => {
+    const screen = screenAt('/aws/states/state-machines/machine/{arn}/edit');
+    const arn = 'arn:aws:states:us-east-1:000000000000:stateMachine:orders';
+    const query = new URLSearchParams();
+    expect(typeof screen.title === 'function' && screen.title({ arn }, query)).toBe('Edit orders');
+    expect(typeof screen.crumbs === 'function' && screen.crumbs({ arn }, query)).toEqual([
+      { text: 'State machines', href: '/aws/states/state-machines' },
+      { text: 'orders', href: `/aws/states/state-machines/machine/${encodeURIComponent(arn)}` },
+      { text: 'Edit' },
+    ]);
     expect(screen.navigation).toBe(NAVIGATION);
   });
 

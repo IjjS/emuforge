@@ -2,12 +2,16 @@ import type { ScreenNavigation, ServiceScreen } from '../../screens';
 import {
   CREATE_STATE_MACHINE_PATH,
   CREATE_STATE_MACHINE_TITLE,
+  EDIT_PATH,
+  EDIT_TITLE,
   MACHINE_PATH,
+  machineHref,
   machinePageTitle,
   STATE_MACHINES_PATH,
   STATES_PATH,
 } from './format';
 import { CreateStateMachinePage } from './pages/create-state-machine-page';
+import { EditStateMachinePage } from './pages/edit-state-machine-page';
 import { STATE_MACHINES_TITLE, StateMachineListPage } from './pages/state-machine-list-page';
 import { StateMachinePage } from './pages/state-machine-page';
 
@@ -45,5 +49,17 @@ export const SCREENS: readonly ServiceScreen[] = [
     ],
     navigation: NAVIGATION,
     Page: StateMachinePage,
+  },
+  // S4, "Edit state machine" (task 4): below the machine's own address, its name off the ARN before any read.
+  {
+    paths: [EDIT_PATH],
+    title: ({ arn }) => `${EDIT_TITLE} ${machinePageTitle(arn ?? '')}`,
+    crumbs: ({ arn }) => [
+      { text: STATE_MACHINES_TITLE, href: STATE_MACHINES_PATH },
+      { text: machinePageTitle(arn ?? ''), href: machineHref(arn ?? '') },
+      { text: EDIT_TITLE },
+    ],
+    navigation: NAVIGATION,
+    Page: EditStateMachinePage,
   },
 ];

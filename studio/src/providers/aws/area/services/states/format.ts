@@ -204,6 +204,9 @@ export function reusePeriodError(typed: string): string | undefined {
 /** The page's title, its `h1` and its crumb. */
 export const CREATE_STATE_MACHINE_TITLE = 'Create state machine';
 
+/** S4's title is "Edit {name}"; its last crumb is the word alone. */
+export const EDIT_TITLE = 'Edit';
+
 /** The definition the form opens with: one `Pass` state that ends, which the emulator accepts. */
 export const START_DEFINITION = JSON.stringify(
   {
