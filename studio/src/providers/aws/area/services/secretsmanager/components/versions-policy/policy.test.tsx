@@ -349,13 +349,13 @@ describe('Public-access validation failure', () => {
     body: { PolicyValidationPassed: false, ValidationErrors: errors },
   });
 
-  async function validated(handler: (operation: string) => unknown) {
+  async function validated(handler: (operation: string) => unknown, shown = 'BlockPublicPolicyCheck') {
     const secret = openSecret({ handler: handler as never });
     await openPolicy();
     const dialog = await editPolicy();
     enter(dialog, PUBLIC);
     press(dialog, 'Validate policy');
-    await expectAlert(dialogContent(dialog), 'BlockPublicPolicyCheck');
+    await expectAlert(dialogContent(dialog), shown);
     return { ...secret, dialog };
   }
 
@@ -394,7 +394,10 @@ describe('Public-access validation failure', () => {
     ['alone', [OTHER]],
     ['with the public one', [PUBLIC_CHECK, OTHER]],
   ])('holds Save back when another check failed %s', async (_, errors) => {
-    const { dialog } = await validated((operation) => (operation === VALIDATE ? failing(...errors) : undefined));
+    const { dialog } = await validated(
+      (operation) => (operation === VALIDATE ? failing(...errors) : undefined),
+      errors[0].CheckName,
+    );
     expect(dialogButton(dialog, 'Save policy').isDisabled()).toBe(true);
   });
 
