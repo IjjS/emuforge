@@ -54,6 +54,7 @@ export async function createUserPool(endpoint: string, form: PoolForm, signal: A
   );
   const id = answer.UserPool?.Id;
   if (id === undefined || id === '') {
+    // `NoUserPoolId` is Studio's own code, not one the emulator sends: it marks an answer that holds no pool id.
     throw new RequestError({
       kind: 'other',
       operation: CREATE_USER_POOL,

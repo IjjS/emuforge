@@ -91,12 +91,17 @@ it('changes the case sensitivity, the protection and the four requirements', () 
   expect(formValue()).toMatchObject({ deletionProtection: true, requireSymbols: false, requireNumbers: true });
 });
 
-it("shows a field's message once errors are given", () => {
-  render(<Harness initial={{ ...initialPoolForm(), minimumLength: '5' }} showErrors />);
-  expect(screen.getByText('Enter a user pool name.')).toBeInTheDocument();
-  expect(
-    screen.getByText('Enter a whole number from 6 to 99.', { selector: '[class*="error"] *' }),
-  ).toBeInTheDocument();
+it("shows a field's message at its field once errors are given", () => {
+  const { container } = render(<Harness initial={{ ...initialPoolForm(), minimumLength: '5' }} showErrors />);
+  const errorOf = (label: string) =>
+    createWrapper(container)
+      .findAllFormFields()
+      .find((field) => field.findLabel()?.getElement().textContent?.includes(label))
+      ?.findError()
+      ?.getElement().textContent;
+  expect(errorOf('User pool name')).toBe('Enter a user pool name.');
+  expect(errorOf('Minimum length')).toBe('Enter a whole number from 6 to 99.');
+  expect(errorOf('Temporary password valid for')).toBeUndefined();
 });
 
 it("shows the pool's own sign-in and case sensitivity as text, not as fields, when told they cannot be changed", () => {
