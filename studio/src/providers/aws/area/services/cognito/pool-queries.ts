@@ -37,7 +37,8 @@ export function useDeleteUserPool(
       // is a request sent after the delete and an earlier answer never shows the pool again.
       await client.cancelQueries({ queryKey: COGNITO_KEYS.pools() });
       void client.invalidateQueries({ queryKey: COGNITO_KEYS.pools() });
-      void client.invalidateQueries({ queryKey: COGNITO_KEYS.pool(poolId) });
+      // The pool's own read is marked old, not sent again: the pool is gone, and S3 leaves for S1 without one.
+      void client.invalidateQueries({ queryKey: COGNITO_KEYS.pool(poolId), refetchType: 'none' });
     },
     [endpoint, client],
   );

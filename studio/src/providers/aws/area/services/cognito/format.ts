@@ -43,3 +43,37 @@ export function signInText(attributes: readonly (UsernameAttributeType | string)
   if (set.size === 2 && set.has('email') && set.has('phone_number')) return 'Email or phone number';
   return [...set].join(', ');
 }
+
+/** "Yes" or "No" for a flag the pool holds; an absent one is "-". */
+export function yesNoText(value: boolean | undefined): string {
+  if (value === undefined) return ABSENT;
+  return value ? 'Yes' : 'No';
+}
+
+/** A password requirement: "Required" or "Not required"; an absent one is "-". */
+export function requirementText(value: boolean | undefined): string {
+  if (value === undefined) return ABSENT;
+  return value ? 'Required' : 'Not required';
+}
+
+/** Whether usernames are case sensitive: a pool read without the setting is shown as the emulator's default, "-". */
+export function caseSensitivityText(value: boolean | undefined): string {
+  if (value === undefined) return ABSENT;
+  return value ? 'Case sensitive' : 'Not case sensitive';
+}
+
+/** A count of days, "1 day" or "7 days"; an absent one is "-". */
+export function daysText(value: number | undefined): string {
+  if (value === undefined) return ABSENT;
+  return `${String(value)} ${value === 1 ? 'day' : 'days'}`;
+}
+
+/** A number as text; an absent one is "-". */
+export function numberText(value: number | undefined): string {
+  return value === undefined ? ABSENT : String(value);
+}
+
+/** A set of names as read, joined; an empty set is "-". */
+export function listText(values: readonly string[]): string {
+  return values.length === 0 ? ABSENT : values.join(', ');
+}
