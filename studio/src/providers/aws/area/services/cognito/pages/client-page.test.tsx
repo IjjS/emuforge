@@ -523,7 +523,7 @@ describe('in the area: the hand-over of a deleted client and the secret', () => 
     return titles;
   }
 
-  const flash = () => ui.findFlashbar()?.findItemsByType('success')[0]?.findContent().getElement();
+  const flash = () => ui.findFlashbar()?.findItemsByType('success')[0]?.findContent()?.getElement();
   const crumbs = () => ui.findBreadcrumbGroup()?.getElement().textContent;
   const lastCrumb = () => ui.findBreadcrumbGroup()?.findBreadcrumbLinks().at(-1)?.getElement().textContent;
 
