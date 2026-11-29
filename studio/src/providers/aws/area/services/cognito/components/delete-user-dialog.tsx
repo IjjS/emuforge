@@ -23,6 +23,8 @@ export interface DeleteUserDialogProps {
   poolId: string;
   /** The user's `Username` as listed or read: what the call names the user by. */
   username: string;
+  /** The user's email, when the pool holds one: what tells users apart when the username is a UUID. */
+  email?: string;
   /** `AdminDeleteUser` answered 501 before, in this page. */
   unavailable: boolean;
   onUnavailable: () => void;
@@ -34,6 +36,7 @@ export function DeleteUserDialog({
   endpoint,
   poolId,
   username,
+  email,
   unavailable,
   onUnavailable,
   onDeleted,
@@ -113,6 +116,11 @@ export function DeleteUserDialog({
       }
     >
       <SpaceBetween size="m">
+        {email !== undefined && email !== '' && (
+          <Box variant="p">
+            Email <ValueText kind="name" value={email} />
+          </Box>
+        )}
         <Box variant="p">The user is removed from your local emulator. This cannot be undone.</Box>
         {feedback && (
           <div role="alert">

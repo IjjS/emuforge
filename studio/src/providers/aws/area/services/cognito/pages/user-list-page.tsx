@@ -4,6 +4,7 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useEffect, useRef, useState } from 'react';
 
@@ -22,7 +23,7 @@ import { UserFilterBar } from '../components/user-filter';
 import { createUserPath, POOL_ID_PARAM, userPath } from '../paths';
 import type { UserPool } from '../pool-api';
 import { activeFilter, type UserFilter } from '../user-filter';
-import { enabledText, statusText } from '../user-format';
+import { enabledIndicatorType, enabledText, statusIndicatorType, statusText } from '../user-format';
 import { useUserListing } from '../user-queries';
 import type { UserRow } from '../users-api';
 
@@ -110,17 +111,32 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
     {
       id: 'email',
       header: 'Email',
+      minWidth: 'clamp(16ch, 30vw, 32ch)',
       cell: (user) => <ValueText kind="name" value={user.email} none="-" />,
     },
     {
       id: 'status',
       header: 'Status',
-      cell: (user) => <ValueText kind="fixed" value={statusText(user.status)} />,
+      cell: (user) => {
+        const type = statusIndicatorType(user.status);
+        return type ? (
+          <StatusIndicator type={type}>{statusText(user.status)}</StatusIndicator>
+        ) : (
+          <ValueText kind="fixed" value={statusText(user.status)} />
+        );
+      },
     },
     {
       id: 'enabled',
       header: 'Enabled',
-      cell: (user) => <ValueText kind="fixed" value={enabledText(user.enabled)} />,
+      cell: (user) => {
+        const type = enabledIndicatorType(user.enabled);
+        return type ? (
+          <StatusIndicator type={type}>{enabledText(user.enabled)}</StatusIndicator>
+        ) : (
+          <ValueText kind="fixed" value={enabledText(user.enabled)} />
+        );
+      },
     },
     {
       id: 'created',
@@ -240,6 +256,7 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
           endpoint={engineOrigin}
           poolId={pool.id}
           username={deleting.username}
+          email={deleting.email}
           unavailable={deleteUnavailable}
           onUnavailable={() => setDeleteUnavailable(true)}
           onDeleted={handleDeleted}

@@ -23,6 +23,20 @@ export function enabledText(enabled: boolean | undefined): string {
   return enabled ? 'Enabled' : 'Disabled';
 }
 
+/** The indicator type of a user's status: confirmed is success, a status waiting on the user pending, the rest a warning. */
+export function statusIndicatorType(status: string | undefined): 'success' | 'pending' | 'warning' | undefined {
+  if (status === undefined || status === '') return undefined;
+  if (status === 'CONFIRMED') return 'success';
+  if (status === 'FORCE_CHANGE_PASSWORD' || status === 'UNCONFIRMED') return 'pending';
+  return 'warning';
+}
+
+/** The indicator type of the enabled flag: enabled is success, disabled stopped. */
+export function enabledIndicatorType(enabled: boolean | undefined): 'success' | 'stopped' | undefined {
+  if (enabled === undefined) return undefined;
+  return enabled ? 'success' : 'stopped';
+}
+
 /** How the pool's users sign in, as S6's username field follows it. */
 export type SignInKind = 'username' | 'email' | 'phone' | 'both';
 

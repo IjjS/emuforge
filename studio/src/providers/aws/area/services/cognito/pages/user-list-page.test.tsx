@@ -162,6 +162,23 @@ describe('the list', () => {
     expect(read).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, undefined, undefined, expect.any(AbortSignal));
   });
 
+  it('draws status and enabled as indicators, a disabled user stopped, and keeps a minimum width on Email', async () => {
+    read.mockResolvedValue({ items: [carol, dave, erin] });
+    const { table } = await openTable();
+    await waitFor(() => expect(table.findRows()).toHaveLength(3));
+    const indicator = (row: number, column: number) => {
+      const cell = table.findBodyCell(row, column)?.getElement();
+      return cell && createWrapper(cell).findStatusIndicator()?.getElement();
+    };
+    expect(indicator(1, 4)).toHaveTextContent('Confirmed');
+    expect(indicator(1, 5)).toHaveTextContent('Enabled');
+    expect(indicator(2, 5)).toHaveTextContent('Disabled');
+    expect(indicator(2, 5)?.className).not.toBe(indicator(1, 5)?.className);
+    expect(indicator(3, 4)).toHaveTextContent('Force change password');
+    expect(indicator(3, 5)).toBeUndefined();
+    expect(table.findColumnHeaders()[2]?.getElement().style.minWidth).not.toBe('');
+  });
+
   it('shows loading, then "No users" with "Create user" in its place and in the header', async () => {
     let finish!: () => void;
     read.mockReturnValue(new Promise((done) => (finish = () => done({ items: [] }))));
