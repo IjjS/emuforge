@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { deletionProtectionText, mfaText, signInText, tierText } from './format';
+import { caseSensitivityText, deletionProtectionText, mfaText, signInText, tierText } from './format';
 
 it("writes deletion protection, MFA and a tier in the requirement's words", () => {
   expect([deletionProtectionText('ACTIVE'), deletionProtectionText('INACTIVE')]).toEqual(['On', 'Off']);
@@ -27,4 +27,10 @@ it('shows an unknown value as given and an absent one as "-"', () => {
     expect(format(undefined)).toBe('-');
     expect(format('')).toBe('-');
   }
+});
+
+it('writes case sensitivity with the default, "Case sensitive", for a pool whose read has no setting', () => {
+  expect(caseSensitivityText(undefined)).toBe('Case sensitive');
+  expect(caseSensitivityText(true)).toBe('Case sensitive');
+  expect(caseSensitivityText(false)).toBe('Not case sensitive');
 });

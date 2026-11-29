@@ -107,6 +107,9 @@ it('links "Users" and "User pool clients" to S5 and S8 of the pool, and "Refresh
   await screen.findByRole('heading', { level: 1, name: 'Orders pool' });
   expect(link('Users')).toHaveAttribute('href', `/aws/cognito/user-pools/${ID}/users`);
   expect(link('User pool clients')).toHaveAttribute('href', `/aws/cognito/user-pools/${ID}/clients`);
+  // They are links of the body, not buttons of the header's actions.
+  expect(screen.queryByRole('button', { name: 'Users' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'User pool clients' })).not.toBeInTheDocument();
   fireEvent.click(button('Refresh'));
   await waitFor(() => expect(describe_).toHaveBeenCalledTimes(2));
 });
@@ -118,13 +121,23 @@ it('offers "Edit" as a link to S4 with MFA off', async () => {
   expect(link('Edit')).toHaveAttribute('href', `/aws/cognito/user-pools/${ID}/edit`);
 });
 
-it.each(['ON', 'OPTIONAL'])('offers no "Edit" with MFA %s', async (mfa) => {
-  describe_.mockResolvedValue(found({ mfa }));
-  openPage();
-  await screen.findByRole('heading', { level: 1, name: 'Orders pool' });
-  expect(screen.queryByRole('link', { name: 'Edit' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-});
+it.each(['ON', 'OPTIONAL'])(
+  'draws "Edit" unavailable, with its reason and leading nowhere, with MFA %s',
+  async (mfa) => {
+    describe_.mockResolvedValue(found({ mfa }));
+    openPage();
+    await screen.findByRole('heading', { level: 1, name: 'Orders pool' });
+    expect(screen.queryByRole('link', { name: 'Edit' })).not.toBeInTheDocument();
+    const edit = button('Edit');
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+    expect(edit).not.toHaveAttribute('href');
+    expect(edit).toHaveAccessibleDescription(
+      'Studio cannot edit this user pool yet. Multi-factor authentication is on for this user pool.',
+    );
+    fireEvent.click(edit);
+    expect(screen.queryByRole('heading', { name: 'Edit user pool' })).not.toBeInTheDocument();
+  },
+);
 
 describe('"Delete"', () => {
   it('opens the delete dialog, told whether protection is on, and "Cancel" closes it', async () => {
