@@ -145,6 +145,19 @@ describe("an execution's history", () => {
     expect(calls()[3]?.[2]).toBe('page-2');
   });
 
+  it('says "No more events" when a later page comes back empty', async () => {
+    vi.mocked(getExecutionHistory).mockResolvedValueOnce({ items: ROWS, next: 'page-2' });
+    vi.mocked(getExecutionHistory).mockResolvedValue({ items: [] });
+    renderTable();
+    await waitFor(() => {
+      expect(table().findRows()).toHaveLength(4);
+    });
+    fireEvent.click(must(table().findPagination()).findNextPageButton().getElement());
+    await waitFor(() => {
+      expect(emptyText()).toBe('No more events');
+    });
+  });
+
   const READ_CASES: Array<{ name: string; connection: CheckResult; failure: RequestFailure; shown: string[] }> = [
     {
       name: 'answers 501',
