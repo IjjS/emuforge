@@ -25,8 +25,19 @@ export const TRUSTS_STEP_FUNCTIONS = 'Trusts Step Functions';
 // Studio's own Create role screen; a service folder may not import IAM's `CREATE_ROLE_PATH`, whose value this is.
 const CREATE_ROLE_PATH = '/aws/iam/roles/create';
 export const CREATE_ROLE_LINK = 'Create a role';
-const NO_ROLES_FIELD = "The emulator's IAM holds no roles. A state machine needs one.";
-const NO_ROLES = "The emulator's IAM holds no roles. Create one with any tool pointed at the emulator.";
+const NO_ROLES = "The emulator's IAM holds no roles. A state machine needs one.";
+export const NO_TRUSTING_ROLE =
+  'No role in the emulator trusts Step Functions. Pass, Choice, Wait, Succeed and Fail states run; a Task state does not.';
+
+type ReadState = 'empty' | 'none-trusts' | 'trusts' | 'unknown';
+
+/** What a read of the roles says: no role at all, none trusting Step Functions, one that does, or not yet known. */
+function stateOf(items: RoleChoice[], token: string | undefined, hasNext: boolean): ReadState | undefined {
+  if (items.some((role) => trustsService(role.trustPolicy, STATES_PRINCIPAL))) return 'trusts';
+  if (token !== undefined) return undefined;
+  if (hasNext) return 'unknown';
+  return items.length === 0 ? 'empty' : 'none-trusts';
+}
 
 interface RoleFieldProps {
   connection: AreaConnection;
@@ -44,8 +55,12 @@ export function RoleField({ connection, value, onChange, errorText, selectRef, d
     description: role.arn,
     ...(trustsService(role.trustPolicy, STATES_PRINCIPAL) ? { tags: [TRUSTS_STEP_FUNCTIONS] } : {}),
   }));
-  // Whether the roles read last answered with none, learned when the field shows and again at each opening's read.
-  const [noRoles, setNoRoles] = useState(false);
+  // What the roles read last said, learned when the field shows and again at each opening's read.
+  const [readState, setReadState] = useState<ReadState>('unknown');
+  const note = (items: RoleChoice[], token: string | undefined, hasNext: boolean) => {
+    const next = stateOf(items, token, hasNext);
+    if (next !== undefined) setReadState(next);
+  };
   const endpoint = connection.engineOrigin;
   useEffect(() => {
     if (endpoint === undefined) return;
@@ -53,7 +68,7 @@ export function RoleField({ connection, value, onChange, errorText, selectRef, d
     base
       .read(endpoint, '', undefined, abort.signal)
       .then((page) => {
-        setNoRoles(page.items.length === 0 && page.next === undefined);
+        note(page.items, undefined, page.next !== undefined);
       })
       .catch(() => {
         // A failed read says so in the choice; no word of an empty list is given.
@@ -68,7 +83,7 @@ export function RoleField({ connection, value, onChange, errorText, selectRef, d
       ...base,
       read: async (at, text, token, signal) => {
         const page = await base.read(at, text, token, signal);
-        if (token === undefined) setNoRoles(page.items.length === 0 && page.next === undefined);
+        note(page.items, token, page.next !== undefined);
         return page;
       },
     },
@@ -93,9 +108,9 @@ export function RoleField({ connection, value, onChange, errorText, selectRef, d
           }}
         />
       </div>
-      {noRoles && (
-        <Box color="text-status-inactive" padding={{ top: 'xs' }} nativeAttributes={{ role: 'status' }}>
-          {NO_ROLES_FIELD}{' '}
+      {(readState === 'empty' || readState === 'none-trusts') && (
+        <Box color="text-status-inactive" padding={{ top: 'xs' }}>
+          {readState === 'empty' ? NO_ROLES : NO_TRUSTING_ROLE}{' '}
           <Link href={CREATE_ROLE_PATH} onFollow={handleFollow}>
             {CREATE_ROLE_LINK}
           </Link>
