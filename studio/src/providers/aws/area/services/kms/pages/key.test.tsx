@@ -10,7 +10,7 @@ import { FakeEngine, renderApp } from '../../../../../../test/home-test-kit';
 import { AWS_PROVIDER } from '../../../../provider';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { patternParams } from '../../../screen-paths';
-import { KEY_PATH, keyPath, KEYS_PATH } from '../paths';
+import { KEY_PATH, keyPath, KEY_LIST_PATH } from '../paths';
 import { KeyPage } from './key';
 import { KeysPage } from './keys';
 
@@ -37,7 +37,7 @@ const metadata = {
 
 function CurrentKey({ connection }: { connection: AreaConnection }) {
   const { pathname } = useLocation();
-  if (pathname === KEYS_PATH) return <KeysPage connection={connection} params={{}} />;
+  if (pathname === KEY_LIST_PATH) return <KeysPage connection={connection} params={{}} />;
 
   const params = patternParams(KEY_PATH, pathname);
   if (params === undefined) throw new Error(`Expected a key detail path, received ${pathname}`);
@@ -130,7 +130,7 @@ describe('key details', () => {
 
     expect(await screen.findByText('Key not found')).toBeVisible();
     const back = screen.getByRole('link', { name: 'View customer managed keys' });
-    expect(back).toHaveAttribute('href', KEYS_PATH);
+    expect(back).toHaveAttribute('href', KEY_LIST_PATH);
     fireEvent.click(back);
     const heading = page.findTable()?.findHeaderSlot()?.findHeader()?.findHeadingText().getElement();
     expect(heading).toBeVisible();

@@ -129,7 +129,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path = '/aws/rds', client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+function open(
+  path = '/aws/rds/instances',
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },

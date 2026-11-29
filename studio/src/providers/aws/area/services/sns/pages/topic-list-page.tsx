@@ -69,7 +69,7 @@ function counterText(rows: number, openEnd: boolean): string {
 }
 
 /**
- * `/aws/sns` and `/aws/sns/topics`. A failed read, or a list shown while the connection was not connected, is read
+ * `/aws/sns/topics`. A failed read, or a list shown while the connection was not connected, is read
  * again by itself once the connection is connected again, so after an emulator restart it shows the empty emulator.
  */
 export function TopicListPage({ connection }: { connection: AreaConnection }) {

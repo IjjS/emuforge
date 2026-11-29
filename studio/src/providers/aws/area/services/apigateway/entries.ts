@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'APIs that receive HTTP requests and pass them to the code or service behind them.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     name: 'API Gateway',

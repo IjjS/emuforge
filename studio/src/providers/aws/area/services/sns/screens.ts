@@ -13,9 +13,9 @@ export const NAVIGATION: ScreenNavigation = {
 
 /** SNS's screens, which the area collects. A topic is addressed by its ARN as one segment, decoded once by the area. */
 export const SCREENS: readonly ServiceScreen[] = [
-  // S1, the topics (tasks 1, 5): at the service's route and at its own, neither redirecting.
+  // S1, the topics (tasks 1, 5): at its own path; the service's route is the landing page's.
   {
-    paths: [SNS_PATH, TOPICS_PATH],
+    paths: [TOPICS_PATH],
     title: TOPICS_TITLE,
     crumbs: [{ text: TOPICS_TITLE }],
     navigation: NAVIGATION,

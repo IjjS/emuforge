@@ -1,8 +1,9 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
+import { areaPage } from '../../area-page';
 import { entryFaults, entryHasScreen, ENTRY_FOLDERS } from '../../entries';
 import { SCREENS } from '../../screens';
-import { ENTRIES } from './entries';
+import { ENTRIES, INTRODUCTION } from './entries';
 
 const service = '/apigateway';
 const prefix = '/aws/apigateway/';
@@ -14,7 +15,7 @@ it('registers both API models and the v2 sub-service with the area', () => {
     ['HTTP and WebSocket APIs', { name: 'HTTP and WebSocket APIs', path: '/aws/apigateway/v2' }],
   ]);
   const folders = ENTRY_FOLDERS.filter(({ folder }) => folder === 'apigateway');
-  expect(folders).toEqual([{ folder: 'apigateway', groups: ENTRIES }]);
+  expect(folders).toEqual([{ folder: 'apigateway', groups: ENTRIES, introduction: INTRODUCTION }]);
   expect(entryFaults(folders, SCREENS)).toEqual([]);
 });
 
@@ -79,4 +80,31 @@ it('uses unique labels and paths, with built entries before the rest in each gro
       .sort((a, b) => a.label.localeCompare(b.label, 'en'));
     expect(entries).toEqual([...built, ...unbuilt]);
   }
+});
+
+describe("API Gateway's landing page and list (issue 699)", () => {
+  const route = '/aws/apigateway';
+  const list = '/aws/apigateway/apis';
+  const listPaths = [list, '/aws/apigateway/rest-apis'];
+
+  it('declares the introduction of its landing page', () => {
+    expect(INTRODUCTION).toBe('APIs that receive HTTP requests and pass them to the code or service behind them.');
+  });
+
+  it('registers no screen at its route and its list at its own path', () => {
+    expect(SCREENS.filter((screen) => screen.paths.includes(route))).toEqual([]);
+    const own = SCREENS.filter((screen) => screen.paths.includes(list));
+    expect(own).toHaveLength(1);
+    expect(own[0]?.paths).toEqual(listPaths);
+  });
+
+  it('shows the landing page at its route and the list, with its title and crumbs, at its own path', () => {
+    expect(areaPage(route)).toMatchObject({ kind: 'landing', introduction: INTRODUCTION });
+    for (const path of listPaths) {
+      expect(areaPage(path)).toMatchObject({
+        kind: 'screen',
+        screen: { title: 'APIs', crumbs: [{ text: 'APIs' }] },
+      });
+    }
+  });
 });

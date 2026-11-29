@@ -359,7 +359,7 @@ export function BucketListHelp() {
 }
 
 /**
- * `/aws/s3` and `/aws/s3/buckets`: the emulator's general purpose buckets, read through the engine with `ListBuckets`
+ * `/aws/s3/buckets`: the emulator's general purpose buckets, read through the engine with `ListBuckets`
  * on every opening and refresh, one page at a time (requirement R4). The table keeps its heading, actions and columns
  * in every state and shows the state in its body (R7). A failed read while the connection is not connected repeats
  * the emulator line's status; once the connection is connected again the list is read again by itself.

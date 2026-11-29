@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Buckets, and the objects stored in them.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     entries: [
