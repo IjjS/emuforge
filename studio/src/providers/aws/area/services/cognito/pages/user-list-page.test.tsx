@@ -170,7 +170,7 @@ describe('the list', () => {
       const cell = table.findBodyCell(row, column)?.getElement();
       return cell && createWrapper(cell).findStatusIndicator()?.getElement();
     };
-    expect(indicator(1, 4)).toHaveTextContent('Confirmed');
+    expect(indicator(1, 4)?.querySelector('.aws-area-value-fixed')).toHaveTextContent('Confirmed');
     expect(indicator(1, 5)).toHaveTextContent('Enabled');
     expect(indicator(2, 5)).toHaveTextContent('Disabled');
     expect(indicator(2, 5)?.className).not.toBe(indicator(1, 5)?.className);
@@ -182,8 +182,8 @@ describe('the list', () => {
         .find((cell) => cell.getElement().textContent === header)
         ?.getElement().style.minWidth;
     expect(minWidth('Email')).not.toBe('');
-    expect(minWidth('Status')).toBe('24ch');
-    expect(minWidth('Enabled')).toBe('12ch');
+    expect(minWidth('Status')).toBe('calc(21ch + 72px)');
+    expect(minWidth('Enabled')).toBe('calc(8ch + 72px)');
   });
 
   it('shows loading, then "No users" with "Create user" in its place and in the header', async () => {
