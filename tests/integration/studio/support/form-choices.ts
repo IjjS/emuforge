@@ -96,8 +96,15 @@ export interface OpenList {
   unavailable(value: string): Locator;
   /** Waits for the option of `value` and asserts that it holds every text of `texts`. */
   expectOption(value: string, ...texts: string[]): Promise<void>;
-  /** Asserts, on the list as it stands, that no option has one of `values`. */
+  /** Asserts, on the list as it stands, that no option has one of `values`; after `readToEnd` it is the whole list. */
   expectNone(...values: string[]): Promise<void>;
+  /**
+   * Reads the list to its end: presses "Load more" at its end until none is left and nothing is loading (seen on two
+   * polls in a row, so the moment between a press and its loading words is not taken for the end).
+   */
+  readToEnd(): Promise<void>;
+  /** Presses "Load more" until the option of `value` is offered. */
+  loadUntil(value: string): Promise<void>;
   /** Waits until the list itself says `text` (its empty, no-match or end words). */
   expectSays(text: string): Promise<void>;
   /** Types `text` in the list's filter. */
@@ -121,6 +128,42 @@ function listOf(root: Locator, parts: { trigger: string; open: string; filter: s
     },
     async expectNone(...values) {
       for (const value of values) await expect(option(value), `no option ${value}`).toHaveCount(0);
+    },
+    async readToEnd() {
+      const more = root.getByRole('button', { name: 'Load more' });
+      const loading = list.getByText(/^Loading /);
+      let quiet = 0;
+      await expect
+        .poll(
+          async () => {
+            if ((await loading.count()) > 0) {
+              quiet = 0;
+              return false;
+            }
+            if ((await more.count()) > 0) {
+              quiet = 0;
+              await more.click(ACTION);
+              return false;
+            }
+            quiet += 1;
+            return quiet >= 2;
+          },
+          { message: 'the list read to its end (no "Load more", nothing loading)', timeout: 60_000 },
+        )
+        .toBe(true);
+    },
+    async loadUntil(value) {
+      const more = root.getByRole('button', { name: 'Load more' });
+      await expect
+        .poll(
+          async () => {
+            if ((await option(value).count()) > 0) return true;
+            if ((await more.count()) > 0) await more.click(ACTION);
+            return false;
+          },
+          { message: `the option ${value} after "Load more"`, timeout: 30_000 },
+        )
+        .toBe(true);
     },
     async expectSays(text) {
       await expect(list, `the list says "${text}"`).toContainText(text, { timeout: OPTION_BOUND_MS });

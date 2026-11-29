@@ -7,6 +7,7 @@
 // two name what they make with their own prefix and remove it at the end. Options are found by value
 // (`support/form-choices.ts`); a described option's text is asserted on the option found.
 
+import type { Page } from '@playwright/test';
 import { directKms, directSqs } from './support/aws-clients-general';
 import { EnvError, expect, startStack, test } from './support';
 import { ACTION, addressOf, heading } from './support/frame';
@@ -33,7 +34,7 @@ import {
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
 import { BUCKETS_PATH, bucketNamesDirect, bucketPropertiesDirect, H1, Seeded } from './services/s3/s3';
-import { createdItem, flashItem, form, MESSAGES, openForm, SSE_KMS } from './services/s3/s3-bucket-page';
+import { createdItem, expectFieldMessage, flashItem, form, MESSAGES, openForm, SSE_KMS } from './services/s3/s3-bucket-page';
 import { headObjectDirect } from './services/s3/s3-object-page';
 
 /** What "Default key" says it does (the key field's fixed first choice, issue 679, S1). */
@@ -145,7 +146,7 @@ test('studio.s3-create-bucket-chooses-its-key', async ({ ctx, page }) => {
       await formWithKms(name);
       await addTag(page.getByRole('main'), 'aws:x', 'v');
       await f.create.click(ACTION);
-      await expect(page.getByRole('main'), 'the message of the key').toContainText(MESSAGES.awsKey);
+      await expectFieldMessage(f.key(0), MESSAGES.awsKey, 'the key aws:x');
       expect(await bucketNamesDirect(ctx, port, name), 'the buckets of that name, directly').toEqual([]);
     },
   );
@@ -244,6 +245,13 @@ test('studio.s3-notification-chooses-its-destination', async ({ ctx, page }) => 
     return arn;
   }
 
+  /** Chooses `arn` in "Destination", pressing "Load more" until it is offered (the shared emulator's lists page). */
+  async function chooseOnShared(page: Page, arn: string): Promise<void> {
+    const list = await openSelect(destinationField(page));
+    await list.loadUntil(arn);
+    await list.choose(arn);
+  }
+
   /** Sorted, so the emulator's order of the events does not matter. */
   const sorted = (list: readonly string[] | undefined) => [...(list ?? [])].sort();
 
@@ -253,6 +261,8 @@ test('studio.s3-notification-chooses-its-destination', async ({ ctx, page }) => 
       await openCreate(page, f.bucket);
       await radio('SQS queue').check(ACTION);
       const queues = await openSelect(destinationField(page));
+      // The shared emulator may hold more queues than the source's first page: the whole list is read first.
+      await queues.readToEnd();
       await queues.expectOption(queue, queue);
       await queues.expectNone(fifo);
       await queues.close();
@@ -262,13 +272,14 @@ test('studio.s3-notification-chooses-its-destination', async ({ ctx, page }) => 
   await lines.line('Change the type to SNS topic → the destination is cleared and the topic is offered', async () => {
     await openCreate(page, f.bucket);
     await radio('SQS queue').check(ACTION);
-    await (await openSelect(destinationField(page))).choose(queue);
+    await chooseOnShared(page, queue);
     await expect(triggerOf(destinationField(page)), 'the queue chosen').toContainText(queue);
     await radio('SNS topic').check(ACTION);
     await expect(triggerOf(destinationField(page)), 'the destination after the type changed').toContainText(
       'Choose a topic',
     );
     const topics = await openSelect(destinationField(page));
+    await topics.loadUntil(topic);
     await topics.expectOption(topic);
     await topics.close();
   });
@@ -279,7 +290,7 @@ test('studio.s3-notification-chooses-its-destination', async ({ ctx, page }) => 
       await openCreate(page, f.bucket);
       await nameField(page).fill(id, ACTION);
       await radio('SNS topic').check(ACTION);
-      await (await openSelect(destinationField(page))).choose(topic);
+      await chooseOnShared(page, topic);
       const chosen = await openMultiselect(eventsField(page));
       for (const event of events) await chosen.choose(event);
       await chosen.close();
@@ -311,9 +322,11 @@ test('studio.s3-notification-chooses-its-destination', async ({ ctx, page }) => 
       await expect(radio('SNS topic'), 'the type').toBeChecked();
       await expect(triggerOf(destinationField(page)), 'the topic').toContainText(topic);
       await expect(chosenOf(eventsField(page)), 'the events chosen').toHaveCount(events.length);
-      for (const event of events) await expect(eventsField(page), `the event ${event}`).toContainText(event);
+      for (const event of events) {
+        await expect(chosenOf(eventsField(page)).filter({ hasText: event }), `the event ${event} chosen`).toHaveCount(1);
+      }
       await radio('Lambda function').check(ACTION);
-      await (await openSelect(destinationField(page))).choose(fn.arn);
+      await chooseOnShared(page, fn.arn);
       await page.getByRole('button', { name: 'Save changes', exact: true }).click(ACTION);
       await expect(success(page), 'the success item').toContainText('Event notification saved');
       const read = await f.read();
@@ -332,7 +345,7 @@ test('studio.s3-notification-chooses-its-destination', async ({ ctx, page }) => 
       await openCreate(page, f.bucket);
       await nameField(page).fill(id, ACTION);
       await radio('SQS queue').check(ACTION);
-      await (await openSelect(destinationField(page))).choose(queue);
+      await chooseOnShared(page, queue);
       const list = await openMultiselect(eventsField(page));
       await list.choose('s3:ObjectCreated:Put');
       await list.close();

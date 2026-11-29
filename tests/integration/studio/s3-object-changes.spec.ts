@@ -21,7 +21,7 @@ import {
 import { expectFlash } from './services/s3/s3-bucket-actions';
 import { deleteObjectDirect, getObjectDirect, headObjectDirect, objectAddress } from './services/s3/s3-object-page';
 import { listObjectsDirect } from './services/s3/s3-objects';
-import { objectKeysDirect, s3Direct } from './services/s3/s3';
+import { errorCodeOf, objectKeysDirect, objectPath, refusalMessage, s3Direct } from './services/s3/s3';
 
 /** The "Destination bucket" field of the change dialog `modal`, a choice of the emulator's buckets (issue 679). */
 const destinationField = (modal: Locator) => formField(modal, 'Destination bucket');
@@ -120,8 +120,17 @@ test('studio.s3-copy-object-to-another-bucket', async ({ ctx, page }) => {
       await chooseDestination(modal, second);
       await modal.getByRole('textbox', { name: 'Destination key' }).fill(goneKey);
       await seeded.remove(second);
+      // The same CopyObject, directly: its code and message are what the dialog must show.
+      const direct = await s3Direct(ctx, port, {
+        method: 'PUT',
+        pathname: objectPath(second, goneKey),
+        headers: { 'x-amz-copy-source': objectPath(bucket, sourceKey) },
+      });
+      const message = refusalMessage(direct, `direct CopyObject into ${second}`);
+      expect(errorCodeOf(direct), `direct CopyObject into ${second}: the code`).toBe('NoSuchBucket');
       await modal.getByRole('button', { name: 'Copy object' }).click();
       await expect(changeAlert(page), 'the refusal').toContainText('NoSuchBucket', { timeout: 30_000 });
+      await expect(changeAlert(page), "the emulator's message").toContainText(message);
       await expect(modal, 'the dialog').toBeVisible();
       await expect(triggerOf(destinationField(modal)), 'the bucket still chosen').toContainText(second);
       expect(

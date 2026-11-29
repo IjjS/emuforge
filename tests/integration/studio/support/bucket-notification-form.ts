@@ -30,7 +30,10 @@ export async function fillRule(
 ) {
   await nameField(page).fill(id);
   await page.locator(wrappers.findRadioGroup().findInputByValue(type).toSelector()).check();
-  await (await openSelect(destinationField(page))).choose(arn);
+  // The shared emulator's lists page: "Load more" until the destination is offered.
+  const destinations = await openSelect(destinationField(page));
+  await destinations.loadUntil(arn);
+  await destinations.choose(arn);
   const events = await openMultiselect(eventsField(page));
   await events.choose(event);
   await events.close();

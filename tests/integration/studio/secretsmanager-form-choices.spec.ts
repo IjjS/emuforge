@@ -135,10 +135,9 @@ test('studio.secretsmanager-forms-choose-key-function-and-region', async ({ ctx,
         undefined,
       );
       await dialog.getByRole('checkbox', { name: 'Block public policy' }).uncheck(ACTION);
-      if (await button(dialog, 'Save policy').isDisabled()) {
-        await button(dialog, 'Validate policy').click(ACTION);
-        await expect(button(dialog, 'Save policy'), 'Save after validating again').toBeEnabled({ timeout: 30_000 });
-      }
+      await expect(dialog.getByRole('checkbox', { name: 'Block public policy' }), 'the box').not.toBeChecked();
+      // design.md M6: the box is sent at Save and only a changed text needs a new validation, so Save stays open.
+      await expect(button(dialog, 'Save policy'), 'Save with the box off, the text unchanged').toBeEnabled();
       await submit(page, 'Save policy');
       const held = (await f.client.getResourcePolicy({ SecretId: f.name })).ResourcePolicy;
       expect(JSON.parse(held ?? 'null'), 'the policy, directly').toEqual(JSON.parse(PUBLIC_POLICY));

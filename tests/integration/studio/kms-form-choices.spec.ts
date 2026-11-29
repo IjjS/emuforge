@@ -17,7 +17,6 @@ import {
   openSelect,
   triggerOf,
   type MadeKey,
-  type OpenList,
 } from './support/form-choices';
 import { ACTION } from './support/frame';
 import { Lines } from './support/lines';
@@ -47,24 +46,6 @@ async function principal(ctx: Ctx, port: number, kind: 'role' | 'user', name: st
   const arn = /<Arn>([^<]+)<\/Arn>/.exec(answer.body)?.[1];
   if (arn === undefined) throw new EnvError(`direct ${action} gave no ARN`);
   return arn;
-}
-
-/**
- * The principals' field reads the roles first and the users as its next page, read when "Load more" at the list's
- * end is pressed (`components/choice-select.tsx`): pressed until the option of `value` is there.
- */
-async function loadUntil(field: Locator, list: OpenList, value: string): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        if ((await list.option(value).count()) > 0) return true;
-        const more = field.getByRole('button', { name: 'Load more' });
-        if ((await more.count()) > 0) await more.click(ACTION);
-        return false;
-      },
-      { message: `the option ${value} after "Load more"`, timeout: 30_000 },
-    )
-    .toBe(true);
 }
 
 /** The disabled reason a Cloudscape button gives, read as its accessible description. */
@@ -173,12 +154,12 @@ test('studio.kms-alias-and-grant-choose-from-the-emulator', async ({ ctx, page }
       const grantees = await openSelect(granteeField);
       await grantees.expectOption(`arn:aws:iam::${account}:root`, 'This account');
       await grantees.expectOption(role, `${names}-role`);
-      await loadUntil(granteeField, grantees, user);
+      await grantees.loadUntil(user);
       await grantees.expectOption(user, `${names}-user`);
       await grantees.choose(role);
       const retiringField = formField(dialog, 'Retiring principal - optional');
       const retiring = await openSelect(retiringField);
-      await loadUntil(retiringField, retiring, user);
+      await retiring.loadUntil(user);
       await retiring.choose(user);
       const operations = await openMultiselect(formField(dialog, 'Allowed operations'));
       for (const operation of ['Sign', 'Verify', 'GetPublicKey', 'CreateGrant', 'RetireGrant', 'DescribeKey'])
