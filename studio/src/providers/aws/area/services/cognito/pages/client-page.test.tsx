@@ -127,7 +127,10 @@ function headerButton(label: string) {
   const found = headerOf()
     ?.findActions()
     ?.findAllButtons()
-    .find((candidate) => (candidate.getElement().getAttribute('aria-label') ?? candidate.getElement().textContent) === label);
+    .find(
+      (candidate) =>
+        (candidate.getElement().getAttribute('aria-label') ?? candidate.getElement().textContent) === label,
+    );
   if (!found) throw new Error(`The header has no ${label}`);
   return found.getElement();
 }

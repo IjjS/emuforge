@@ -106,8 +106,21 @@ describe('under the pool gate', () => {
     expect(describe_).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, expect.any(AbortSignal));
   });
 
-  it('shows "User pool not found" for a pool the emulator does not hold and for an id of no form, reading no clients', async () => {
+  it('shows "User pool not found" for a pool the emulator does not hold, reading no clients', async () => {
     describe_.mockResolvedValue({ kind: 'not-found' });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ClientListPage connection={{ engineOrigin: ENGINE, result: CONNECTED }} params={{ pool_id: POOL }} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
+    expect(describe_).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('shows "User pool not found" for a pool id of no form, reading nothing', async () => {
     render(
       <MemoryRouter>
         <QueryClientProvider client={new QueryClient()}>
@@ -142,7 +155,7 @@ describe('the list', () => {
     const { table, resources } = await openPage();
     expect(resources).toHaveBeenCalledWith({ word: 'user pool clients' });
     await waitFor(() => expect(table.findRows()).toHaveLength(2));
-    expect(header(table)?.findHeader()?.find('h1')?.getElement()).toHaveTextContent(/^User pool clients/);
+    expect(header(table)?.findHeader()?.findHeadingText().getElement().textContent).toBe('User pool clients');
     expect(
       table
         .findColumnHeaders()
