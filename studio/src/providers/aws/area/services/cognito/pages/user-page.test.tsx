@@ -1,14 +1,12 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useRef } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError, untilAborted, type RequestFailure } from '../../../../../../lib/aws/request';
-import { AreaRootContext } from '../../../area-root';
 import { AreaLayout } from '../../../area-layout';
-import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
+import type { TokenPage } from '../../../components/use-token-listing';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { creationDateText } from '../../../components/format-date';
 import { describeUserPool, type PoolRead, type UserPool } from '../pool-api';
@@ -23,8 +21,7 @@ import {
   type User,
   type UserRead,
 } from '../user-api';
-import { deleteUser } from '../users-api';
-import { UserPage } from './user-page';
+import { deleteUser, listUsers, type UserRow } from '../users-api';
 
 vi.mock('../pool-api', async (load) => ({
   ...(await load<typeof import('../pool-api')>()),
@@ -43,7 +40,7 @@ vi.mock('../user-api', async (load) => ({
 vi.mock('../users-api', async (load) => ({
   ...(await load<typeof import('../users-api')>()),
   deleteUser: vi.fn(),
-  listUsers: vi.fn().mockResolvedValue({ items: [] }),
+  listUsers: vi.fn(),
 }));
 
 const ENGINE = 'http://127.0.0.1:8419';
@@ -108,30 +105,49 @@ beforeEach(() => {
   for (const mock of [setPassword, confirm, disable, enable, removeAttributes, updateAttributes, removeUser]) {
     mock.mockReset().mockResolvedValue(undefined);
   }
+  vi.mocked(listUsers).mockReset().mockResolvedValue({ items: [] });
 });
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** The area's layout counts a change of path as a route change, as Studio's router gives it. */
+function CountedLayout({
+  origin,
+  result,
+  onPageTitle,
+}: {
+  origin: string;
+  result: AreaConnection['result'];
+  onPageTitle: (title: string) => void;
+}) {
+  const { pathname } = useLocation();
+  return (
+    <AreaLayout
+      connection={{ engineOrigin: ENGINE, result }}
+      headerSelector="#studio-header"
+      onContentTarget={vi.fn()}
+      onPageTitle={onPageTitle}
+      routeChanges={pathname === origin ? 0 : 1}
+    />
+  );
+}
+
 function openArea(username: string | null = 'carol', result: AreaConnection['result'] = CONNECTED, poolId = POOL) {
   const titles = vi.fn();
   const query = username === null ? '' : `?${new URLSearchParams({ username })}`;
+  const origin = `/aws/cognito/user-pools/${poolId}/users/user`;
   const view = render(
-    <MemoryRouter initialEntries={[`/aws/cognito/user-pools/${poolId}/users/user${query}`]}>
+    <MemoryRouter initialEntries={[`${origin}${query}`]}>
       <QueryClientProvider client={new QueryClient()}>
-        <AreaLayout
-          connection={{ engineOrigin: ENGINE, result }}
-          headerSelector="#studio-header"
-          onContentTarget={vi.fn()}
-          onPageTitle={titles}
-          routeChanges={0}
-        />
+        <CountedLayout origin={origin} result={result} onPageTitle={titles} />
       </QueryClientProvider>
     </MemoryRouter>,
   );
   return { titles, view };
 }
 
-const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
+const heading = (name: string) =>
+  waitFor(() => expect(page.findHeader()?.findHeadingText().getElement()).toHaveTextContent(name));
 /** The user's page is drawn: its heading is also the loading state's, so its controls are waited for. */
 async function loaded() {
   await heading('carol');
@@ -171,10 +187,12 @@ async function modal() {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 describe("under the pool gate and the user's read", () => {
@@ -195,9 +213,17 @@ describe("under the pool gate and the user's read", () => {
     expect(document.body).toHaveTextContent('abc-1');
     expect(screen.getByRole('button', { name: 'Copy Username' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy Sub' })).toBeInTheDocument();
-    for (const text of ['email', 'carol@example.com', 'name', 'Carol', 'nickname', 'cc']) {
-      expect(screen.getAllByText(text).length).toBeGreaterThan(0);
-    }
+    const table = page.findTable();
+    expect(table?.findRows()).toHaveLength(4);
+    [
+      ['sub', 'abc-1'],
+      ['email', 'carol@example.com'],
+      ['name', 'Carol'],
+      ['nickname', 'cc'],
+    ].forEach(([name, value], index) => {
+      expect(table?.findBodyCell(index + 1, 1)?.getElement()).toHaveTextContent(name ?? '');
+      expect(table?.findBodyCell(index + 1, 2)?.getElement()).toHaveTextContent(value ?? '');
+    });
   });
 
   it('describes the user by its email under the heading, and shows the status and enabled as indicators in the same words', async () => {
@@ -239,6 +265,13 @@ describe("under the pool gate and the user's read", () => {
     openArea('nobody');
     expect((await screen.findAllByText('User not found')).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Set password' })).not.toBeInTheDocument();
+  });
+
+  it('is "User pool not found" for an id of no form, and reads neither the pool nor a user', async () => {
+    openArea('carol', CONNECTED, 'not-an-id');
+    expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
+    expect(describe_).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
   });
 
   it('is "User pool not found" for a pool the emulator does not hold, and reads no user', async () => {
@@ -289,6 +322,13 @@ describe("under the pool gate and the user's read", () => {
       'InternalErrorException',
     ],
   ];
+
+  it('names AdminGetUser when the emulator answers 501 to the read of the user', async () => {
+    get.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'AdminGetUser' }));
+    openArea();
+    await waitFor(() => expect(document.body).toHaveTextContent('Not implemented by the emulator'));
+    expect(document.body).toHaveTextContent('AdminGetUser');
+  });
 
   it.each(failures)('shows %s in the page\'s place, and "Retry" reads again', async (_, failure, connection, text) => {
     get.mockRejectedValueOnce(new RequestError(failure)).mockResolvedValueOnce(found());
@@ -631,13 +671,14 @@ describe('"Edit attributes"', () => {
 });
 
 describe('after a change', () => {
-  const changes: [string, () => Promise<void>, string][] = [
+  const changes: [string, () => Promise<void>, string, boolean][] = [
     [
       'confirm',
       async () => {
         fireEvent.click(pageButton('Confirm'));
       },
       'User carol confirmed.',
+      true,
     ],
     [
       'disable',
@@ -645,6 +686,15 @@ describe('after a change', () => {
         fireEvent.click(pageButton('Disable'));
       },
       'User carol disabled.',
+      true,
+    ],
+    [
+      'enable',
+      async () => {
+        fireEvent.click(pageButton('Enable'));
+      },
+      'User carol enabled.',
+      false,
     ],
     [
       'set password',
@@ -663,6 +713,7 @@ describe('after a change', () => {
         );
       },
       'Password of carol set.',
+      true,
     ],
     [
       'attributes',
@@ -687,18 +738,19 @@ describe('after a change', () => {
         );
       },
       'Attributes of carol saved.',
+      true,
     ],
   ];
 
   it.each(changes)(
     '(order) %s: the read after it answering before or after the flash is put, with a read out before it answering last, keeps the flash and shows the newest read',
-    async (_, change, message) => {
+    async (_, change, message, enabled) => {
       for (const when of ['before', 'after'] as const) {
         get.mockReset();
         const earlier = deferred<UserRead>();
         const later = deferred<UserRead>();
         get
-          .mockResolvedValueOnce(found({ status: 'UNCONFIRMED' }))
+          .mockResolvedValueOnce(found({ status: 'UNCONFIRMED', enabled }))
           .mockImplementationOnce((_endpoint, _pool, _name, signal) => untilAborted(earlier.promise, signal));
         if (when === 'before') get.mockResolvedValueOnce(found({ status: 'CONFIRMED', enabled: true }));
         else get.mockImplementationOnce((_endpoint, _pool, _name, signal) => untilAborted(later.promise, signal));
@@ -710,7 +762,7 @@ describe('after a change', () => {
         await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
         if (when === 'after') await act(async () => later.resolve(found({ status: 'CONFIRMED' })));
         await waitFor(() => expect(document.body).toHaveTextContent('StatusConfirmed'));
-        await act(async () => earlier.resolve(found({ status: 'UNCONFIRMED' })));
+        await act(async () => earlier.resolve(found({ status: 'UNCONFIRMED', enabled })));
         expect(document.body).toHaveTextContent('StatusConfirmed');
         expect(flash()).toBe(message);
         expect(get).toHaveBeenCalledTimes(3);
@@ -754,50 +806,77 @@ describe('"Delete"', () => {
     expect(dialog.findContent().getElement()).toHaveTextContent('Email carol@example.com');
   });
 
-  it('deletes the user and hands "User carol deleted." over to the pool\'s Users; the page reads no user afterwards', async () => {
-    get.mockResolvedValue(found());
-    const handOver = vi.fn<PageFlash['handOver']>();
-    function Area() {
-      const root = useRef<HTMLDivElement>(null);
-      return (
-        <AreaRootContext.Provider value={root}>
-          <div ref={root}>
-            <PageFlashContext.Provider value={{ show: vi.fn(), handOver }}>
-              <UserPage connection={{ engineOrigin: ENGINE, result: CONNECTED }} params={{ pool_id: POOL }} />
-            </PageFlashContext.Provider>
-          </div>
-        </AreaRootContext.Provider>
+  it.each(['answers', 'fails', 'not held'] as const)(
+    'deletes the user and opens the pool\'s Users with "User carol deleted." in the area\'s flash, kept while the pool and the list read and the list %s',
+    async (outcome) => {
+      get.mockResolvedValue(found());
+      const poolRead = deferred<PoolRead>();
+      const listing = deferred<TokenPage<UserRow>>();
+      openArea();
+      await loaded();
+      describe_.mockImplementationOnce((_endpoint, _pool, signal) => untilAborted(poolRead.promise, signal));
+      vi.mocked(listUsers).mockImplementationOnce((_endpoint, _pool, _filter, _token, signal) =>
+        untilAborted(listing.promise, signal),
       );
-    }
-    render(
-      <MemoryRouter initialEntries={[`/aws/cognito/user-pools/${POOL}/users/user?username=carol`]}>
-        <QueryClientProvider client={new QueryClient()}>
-          <Area />
-        </QueryClientProvider>
-      </MemoryRouter>,
-    );
-    await loaded();
-    await confirmDelete();
-    await waitFor(() => expect(handOver).toHaveBeenCalledOnce());
-    expect(removeUser).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, 'carol', expect.any(AbortSignal));
-    const [to, items] = handOver.mock.calls[0] ?? [];
-    expect(to).toBe(`/aws/cognito/user-pools/${POOL}/users`);
-    expect(items).toHaveLength(1);
-    expect(items?.[0]?.type).toBe('success');
-    const text = render(<>{items?.[0]?.content}</>).container.textContent;
-    expect(text).toBe('User carol deleted.');
-    expect(get).toHaveBeenCalledOnce();
-  });
+      await confirmDelete();
+      expect(await screen.findByText('Loading user pool')).toBeInTheDocument();
+      expect(removeUser).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, 'carol', expect.any(AbortSignal));
+      expect(flash()).toBe('User carol deleted.');
+      expect(get).toHaveBeenCalledOnce();
+      if (outcome === 'not held') {
+        await act(async () => poolRead.resolve({ kind: 'not-found' }));
+        expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
+        expect(flash()).toBe('User carol deleted.');
+        return;
+      }
+      await act(async () => poolRead.resolve({ kind: 'found', pool }));
+      await waitFor(() => expect(page.findTable()?.findLoadingText()?.getElement()).toHaveTextContent('Loading users'));
+      expect(flash()).toBe('User carol deleted.');
+      if (outcome === 'answers') {
+        await act(async () => listing.resolve({ items: [] }));
+        await waitFor(() => expect(page.findTable()?.findLoadingText()).toBeNull());
+      } else {
+        await act(async () =>
+          listing.reject(new RequestError({ kind: 'access-denied', operation: 'ListUsers', message: 'No.' })),
+        );
+        await waitFor(() => expect(page.findTable()?.findEmptySlot()?.findButton()).not.toBeNull());
+      }
+      expect(flash()).toBe('User carol deleted.');
+      expect(page.findHeader()?.findHeadingText().getElement()).toHaveTextContent('Users');
+      expect(get).toHaveBeenCalledOnce();
+    },
+  );
 
-  it('(501) AdminDeleteUser keeps the dialog with it named, and the control on the page', async () => {
+  it('(501) AdminDeleteUser keeps the dialog with it named and its action disabled, and so when opened again, sending nothing more', async () => {
     get.mockResolvedValue(found());
     removeUser.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'AdminDeleteUser' }));
     openArea();
     await loaded();
     await confirmDelete();
-    await waitFor(() => expect(page.findModal()?.findContent().getElement()).toHaveTextContent('AdminDeleteUser'));
-    expect(page.findModal()?.findContent().getElement()).toHaveTextContent('Not implemented by the emulator');
+    await waitFor(() =>
+      expect(page.findModal()?.findContent().findAlert()?.getElement()).toHaveTextContent('AdminDeleteUser'),
+    );
+    expect(page.findModal()?.findContent().findAlert()?.findHeader()?.getElement()).toHaveTextContent(
+      'Not implemented by the emulator',
+    );
+    const footer = () => page.findModal()?.findFooter()?.findAllButtons() ?? [];
+    const named = (label: string) =>
+      footer().find((button) => button.findTextRegion()?.getElement().textContent === label);
+    expect(named('Delete')?.isDisabled()).toBe(true);
     expect(hasButton('Delete')).toBe(true);
+    expect(flash()).toBeUndefined();
+    fireEvent.click(named('Cancel')?.getElement() as HTMLElement);
+    await waitFor(() => expect(page.findModal()).toBeNull());
+    fireEvent.click(pageButton('Delete'));
+    const again = await modal();
+    expect(again.findContent().findAlert()?.getElement()).toHaveTextContent('AdminDeleteUser');
+    fireEvent.change(again.findContent().findInput()?.findNativeInput().getElement() as HTMLElement, {
+      target: { value: 'delete' },
+    });
+    expect(named('Delete')?.isDisabled()).toBe(true);
+    fireEvent.click(named('Delete')?.getElement() as HTMLElement);
+    await act(async () => undefined);
+    expect(removeUser).toHaveBeenCalledOnce();
     expect(flash()).toBeUndefined();
   });
 });
