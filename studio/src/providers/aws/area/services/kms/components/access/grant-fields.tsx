@@ -31,7 +31,7 @@ function operationChoices(endpoint: string | undefined, key: GrantKey): ChoiceSo
   return {
     key: ['kms', 'grant-operations', key.spec ?? null, key.usage ?? null],
     endpoint,
-    operation: 'ListGrantOperations',
+    operation: 'The grant operations of the key',
     filtering: 'local',
     read: () => Promise.resolve({ items: grantOperationsOf(key.spec, key.usage) }),
     optionOf: (operation) => ({
