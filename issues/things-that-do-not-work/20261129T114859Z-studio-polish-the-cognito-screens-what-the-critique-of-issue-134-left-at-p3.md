@@ -50,6 +50,9 @@ The third scoring (at `866179974`) added:
   states the 1 hour (`client-form.ts`, `components/client-form-fields.tsx`).
 - Clients: "tokens then expire in 1 hour" on the access token's row would be plainer as "access tokens"
   (`client-format.ts`).
+- Users (fourth scoring, at `6fe62735b`): the password rules read differently on "Create user" and in "Set password"
+  (which adds "No spaces."); one helper for both (`pages/create-user-page.tsx`,
+  `components/set-password-dialog.tsx`).
 
 ## Evidence
 
