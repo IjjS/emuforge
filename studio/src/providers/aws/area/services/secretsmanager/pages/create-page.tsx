@@ -184,14 +184,14 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
             </Container>
             <Container header={<Header variant="h2">Description and key</Header>}>
               <SpaceBetween size="m">
-                <FormField label="Description" constraintText="Optional">
+                <FormField label="Description - optional">
                   <Textarea
                     value={description}
                     disabled={busy}
                     onChange={({ detail }) => setDescription(detail.value)}
                   />
                 </FormField>
-                <FormField label="KMS key" description={KEY_FIELD_DESCRIPTION} constraintText="Optional">
+                <FormField label="KMS key" description={KEY_FIELD_DESCRIPTION}>
                   <ChoiceSelect<KmsKeyChoice>
                     source={kmsKeyChoices(connection.engineOrigin, { spec: 'SYMMETRIC_DEFAULT' })}
                     connection={connection}

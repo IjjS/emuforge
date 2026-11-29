@@ -275,7 +275,7 @@ describe('Store a secret', () => {
   it('sends the exact string, name and optional metadata in one create request', async () => {
     const { calls, count } = openCreate();
     fill();
-    enter('Description', 'Development credentials');
+    enter('Description - optional', 'Development credentials');
     await choose(select('KMS key'), NEW_KEY);
     const tagEditor = PAGE.findAttributeEditor();
     if (!tagEditor) throw new Error('Missing tags editor');
