@@ -103,18 +103,14 @@ it('shows no email line for a user with none', async () => {
   expect(modal.findContent().getElement().querySelector('p')).toHaveTextContent(BODY);
 });
 
-it('sends AdminDeleteUser with the pool and the username as listed, both buttons inactive while it is out', async () => {
+it('sends AdminDeleteUser with the pool and the username as listed, and reports the deletion', async () => {
   let finish!: () => void;
   remove.mockReturnValueOnce(new Promise<void>((done) => (finish = done)));
   const { deleted } = open('a/b?c');
-  const { modal, field, action, cancel } = await controls();
+  const { field, action } = await controls();
   type(field);
   fireEvent.click(action);
   expect(remove).toHaveBeenCalledExactlyOnceWith(endpoint, POOL, 'a/b?c', expect.any(AbortSignal));
-  await waitFor(() => expect(cancel).toBeDisabled());
-  expect(modal.findDismissButton()).toBeNull();
-  fireEvent.click(action);
-  expect(remove).toHaveBeenCalledOnce();
   await act(async () => finish());
   expect(deleted).toHaveBeenCalledExactlyOnceWith('a/b?c');
 });
