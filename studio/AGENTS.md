@@ -25,7 +25,8 @@ layer's style leaks into the other (`references/own-layer.md`, "No leak either w
 - bun only, one `bun.lock`; dependencies pinned to exact versions checked to be stable. React function components,
   Vite, TypeScript `strict`, React Router, TanStack Query, AWS SDK for JavaScript v3, Cloudscape for the AWS area.
 - One styling system per layer: plain CSS with `--st-*` properties in the `studio` cascade layer for Studio's own
-  (no Tailwind, no CSS-in-JS, no third-party component library); the provider's design system alone in its area.
+  (no Tailwind, no CSS-in-JS, no third-party component library); the provider's design system alone in its area (a
+  service's landing page may add markup and CSS of the area's own, every value a Cloudscape token: `references/aws-area.md`).
 
 ```
 studio/

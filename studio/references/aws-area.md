@@ -78,8 +78,10 @@ emulator's answers and the API models, independently of the AWS console's naviga
    `SecondaryNetwork`, `Ipam`, `Vpn`, `DhcpOptions`, `FlowLog`, `PrefixList`, `TrafficMirror`,
    `VerifiedAccess`, `Pool` or `Cidr`. EC2 gets the other kinds.
 5. Keep existing navigation labels and addresses and the existing links, tabs and buttons between resource
-   screens. When a built list has only the service's route, register a second path for its entry
-   (`/aws/kms/keys`, `/aws/ssm/parameters`) and continue to open the list at the service's route.
+   screens. A built list opens at its entry's path (`/aws/kms/keys`, `/aws/ssm/parameters`), and only there; the
+   service's route opens the service's landing page ("A service's landing page" below). A control that means the
+   list (a "Cancel", a link back to it, where a create or a delete lands, a crumb named for the list) leads to the
+   list's path; the navigation's header and a crumb named for the service lead to the route.
 6. Label a new kind with the read's noun in words, capitalising the first word and retaining API acronyms. When
    the operation name does not follow `Describe` or `List` followed by the kind's noun, record the operation and
    the kind it lists as an explicit pair, for example `ListVersionsByFunction` → Versions. The kind's path is
@@ -95,10 +97,19 @@ emulator's answers and the API models, independently of the AWS console's naviga
    collects these files at build time. Each group gives its name when needed, its optional `subService` (name and
    path), and its `entries` (label, path, `listedBy`, and any `listedInside` and `shownIn`). The file requires a
    `screens.ts` and takes the place of the screen's hand-written navigation items. A folder without an
-   `entries.ts` keeps its existing navigation, including a service with no screens.
+   `entries.ts` keeps its existing navigation, including a service with no screens. Beside `ENTRIES` the file
+   exports `INTRODUCTION`, the service's one sentence for its landing page (issue 699); a new service's issue writes
+   it and registers its list at the list's own path only.
 
-On every screen and area page of the service, the side navigation carries a link for each entry, with
-"No screen yet" in text beside the ones without a screen. Show each sub-service's link alongside its kinds in
+On every screen and area page of the service, the side navigation carries a link for each entry. An entry without
+a screen carries the mark (`components/no-screen-mark.tsx`, issue 699): Cloudscape's "not started" status icon in
+the status-error red, in the link's `icon` slot, so `SideNavigation` draws it at the far left, before the name. The
+words "No screen yet" are the link's accessible description at every moment (set on the link from the `info` slot,
+since `SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown,
+inside the entry and so inside the area, while the pointer is over the entry or the words or the link has focus, and
+Esc hides them. No entry shows the words beside its name at rest. An entry with a screen carries no mark. The mark's
+red is the lightest status-error token that keeps 3:1 against the navigation's background in both modes, and a unit
+test holds the ratio. Show each sub-service's link alongside its kinds in
 its group. Group headings are controls or text. Mark at most one link current, including the header. A screen
 uses its `activeHref`, an entry page uses its path, and a generic page uses the screen above the path when
 there is one. Open the group containing the current entry.
@@ -113,10 +124,35 @@ and offers "Go to Home". A path below an entry still follows the generic page ru
 - With `shownIn` it says "Studio has no screen that lists these across {service's crumb} yet." and
   "It shows them in {place}." The primary action leads to the entry named by `shownIn`.
 - Otherwise it says "Studio has no screen for this yet." The primary action leads to the parent for a scoped
-  kind, or the service's first screen at a literal path when one exists.
+  kind; else, in a service with a landing page, to the landing page ("Go to {service's crumb}", to the route);
+  else to the service's first screen at a literal path when one exists.
 - A sub-service uses the same general statement, shows "Sub-service" and "Part of" with the service's crumb,
-  lists links under "Resource kinds" with the same status text as the navigation, and offers the first screen
+  lists links under "Resource kinds" with the visible words "No screen yet" beside a kind without a screen (the
+  page's text, not the navigation's), and offers the landing page, or in a service without one the first screen
   when one exists.
+- The "no screen yet" page of a path below the service offers the same: "Go to {service's crumb}" in a service
+  with a landing page, else the first screen.
+
+## A service's landing page
+
+A service whose `entries.ts` exports `INTRODUCTION` has a landing page at its route, `/aws/<service>` exactly, and
+at no other path (issue 699). It is one of the area's own pages, shared by every service (`pages/landing-page.tsx`);
+a service's folder holds no page, component or style for it, and the registry holds no screen at that route (a
+screen registered there is a fault `entryFaults` names, as is an empty introduction). A service that exports no
+introduction keeps every page it has, its route included.
+
+- Like the area's other own pages it carries the emulator line and shows no resources: no notice, no (i) control,
+  no help toggle, no flash. It calls nothing.
+- Its `h1`, title and content target's name are the service's label; its crumbs are `EmuForge > AWS > <crumb>`, the
+  last the current page. Its side navigation is the service's own, with the header as the current link and no
+  entry current; the first group is open.
+- Under the `h1`: the introduction, then "Resource kinds" with every entry as a link to its path, by group in a
+  service of several groups (a sub-service's own entry with its group's kinds), in the navigation's order (those
+  with a screen first, as written, then the others by label). A part without a screen carries the mark and is
+  described by "No screen yet". Choosing a part is a route change. The heading's description counts the resource
+  kinds with a screen ("{n} of {m} resource kinds have a screen.", a sub-service's own entry not counted); from 12
+  parts a filter "Find a resource kind" narrows them, announcing "{n} matches", with "No resource kind matches
+  "{text}"." and "Clear filter" when none does. No other text is on the page but the labels and the group names.
 
 ## The emulator line
 
@@ -153,7 +189,8 @@ and offers "Go to Home". A path below an entry still follows the generic page ru
   check that finds the same state announces nothing, and the first answer is announced only when it is not
   connected. A change of target that keeps the kind of status (connected to connected, say, even with another
   endpoint) is announced by the area's flash on a screen's page ("The area in Studio's frame"), so there the line's
-  live region says nothing of it; on the area's own pages (its index, "no screen yet", "Page not found"), which show
+  live region says nothing of it; on the area's own pages (its index, a service's landing page, "no screen yet",
+  "Page not found"), which show
   no flash, the line's live region announces it, label and whole line, once. A change of the kind of status is
   announced as before, whatever the target.
 - The line's height is not fixed: at 390 wide a long status may take a row more, so a check that compares
@@ -173,7 +210,8 @@ and offers "Go to Home". A path below an entry still follows the generic page ru
   emulator" that says whether the notice is open (`aria-expanded`). Activating it opens a closed notice and moves
   focus to it, or closes an open one; closing the notice with its X moves focus to the (i) control. The (i)
   control is never removed.
-- The area's own pages (index, "no screen yet", "Page not found") show no resources: they carry the emulator line
+- The area's own pages (index, a service's landing page, "no screen yet", "Page not found") show no resources: they
+  carry the emulator line
   and neither the notice nor the (i) control.
 
 ## Where the line and the notice sit
@@ -199,6 +237,17 @@ Applies to everything under `providers/aws/area/`, at `/aws` and below.
   ("AWS screen policy", point 6).
 - Style with Cloudscape design tokens only. No hardcoded color, spacing or font. No CSS that restyles a
   Cloudscape component's internals. No rule of the area names a `--st-*` property.
+- One exception to the patterns, not to the tokens (issue 699, R8): a service's landing page, and it alone among
+  the area's pages, may be built from markup and CSS of the area's own in place of Cloudscape's page patterns, and
+  may use Cloudscape components as published beside it. Its own CSS (`styles/landing-page.css`) takes every colour,
+  space, size, font, radius, shadow and motion value from Cloudscape design tokens: the page's root element sets
+  custom properties of its own (`--aws-area-landing-*`) from the values `@cloudscape-design/design-tokens` exports
+  (pinned to the release of the installed components, its every custom property declared on the area's root by
+  `base-theme-root.css`), and the CSS reads only those; a token's hashed property is never written by hand. Every
+  rule starts at the page's root class and matches nothing of a Cloudscape component's internals and nothing
+  outside the page. The frame around it (`AppLayout`, the breadcrumbs, the side navigation, the emulator line)
+  stays Cloudscape as published; its own links have a visible focus indicator at 3:1 in both modes. The
+  navigation's mark styles its words the same way (`components/no-screen-mark.css`). A unit test holds each rule.
 - Light and dark through Cloudscape's mode, applied to the area's root element only: in dark that element
   carries `awsui-dark-mode`. `html` and `body` never carry an `awsui-` class. Both modes are checked.
 - The token declarations Cloudscape's base theme makes on `body` are made on the area's root as well, so an alias
