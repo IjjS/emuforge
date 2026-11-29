@@ -179,3 +179,7 @@
 {"check_id": "studio.aws-entries-kind-listed-inside-a-parent-leads-to-the-parent", "path": "tests/integration/studio/aws-service-entries.spec.ts", "module": "studio", "operations": ["s3:ListBuckets"], "labels": [], "issue": 650}
 {"check_id": "studio.aws-entries-sub-service-page-links-its-kinds", "path": "tests/integration/studio/aws-service-entries.spec.ts", "module": "studio", "operations": ["dynamodb:ListTables"], "labels": [], "issue": 650}
 {"check_id": "studio.aws-entries-path-below-an-entry-shows-the-generic-page", "path": "tests/integration/studio/aws-service-entries.spec.ts", "module": "studio", "operations": [], "labels": [], "issue": 650}
+{"check_id": "studio.aws-landing-leads-to-the-parts-of-a-service", "path": "tests/integration/studio/aws-landing.spec.ts", "module": "studio", "operations": ["sqs:CreateQueue", "sqs:DeleteQueue", "sqs:ListQueues", "sqs:GetQueueAttributes", "ec2:DescribeInstances"], "labels": [], "issue": 699}
+{"check_id": "studio.aws-landing-every-declared-service-has-its-parts", "path": "tests/integration/studio/aws-landing.spec.ts", "module": "studio", "operations": [], "labels": [], "issue": 699}
+{"check_id": "studio.aws-landing-calls-nothing", "path": "tests/integration/studio/aws-landing.spec.ts", "module": "studio", "operations": ["s3:ListBuckets"], "labels": ["safety"], "issue": 699}
+{"check_id": "studio.aws-navigation-marks-entries-without-a-screen", "path": "tests/integration/studio/aws-landing.spec.ts", "module": "studio", "operations": ["sqs:ListQueues", "ec2:DescribeInstances"], "labels": [], "issue": 699}
