@@ -105,7 +105,7 @@ export function HistoryTable({ connection, arn, running, enabled = true, ref }: 
     empty = (
       <Box textAlign="center" color="inherit">
         <Box variant="strong" color="inherit">
-          No events
+          {listing.pastEnd ? 'No more events' : 'No events'}
         </Box>
       </Box>
     );

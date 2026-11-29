@@ -70,12 +70,28 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   const [redriving, setRedriving] = useState(false);
   const [redriveUnavailable, setRedriveUnavailable] = useState(false);
   const stopButton = useRef<{ focus: () => void }>(null);
+  const refreshButton = useRef<{ focus: () => void }>(null);
 
   const [announcement, announce] = useAnnouncer();
   const message = failure?.firstText ?? (missing ? 'Execution not found' : '');
   useEffect(() => {
     announce(message);
   }, [announce, message]);
+
+  // The history's own timer stops with the run, and its shown page may predate the end: when the execution turns from
+  // running to not running, the shown page is read once more. An open stop dialog is closed with the "Stop" it came
+  // from, and focus goes to "Refresh".
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !running) {
+      history.current?.refresh();
+      if (stopOpen) {
+        setStopOpen(false);
+        refreshButton.current?.focus();
+      }
+    }
+    wasRunning.current = running;
+  }, [running, stopOpen]);
 
   // Both reads start again, each under a key of its own: an answer of a read that was out before is never shown after.
   const readAgain = () => {
@@ -141,6 +157,7 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
             found !== undefined && (
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
+                  ref={refreshButton}
                   iconName="refresh"
                   ariaLabel="Refresh"
                   disabled={read.fetching && !running}
