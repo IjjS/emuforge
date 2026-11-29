@@ -342,6 +342,16 @@ describe('The replica form chooses its Region', () => {
     );
   });
 
+  it('holds the Region choice while the replica is being added', async () => {
+    const { dialog } = await openAdd({
+      handler: (operation) => (operation === ADD ? new Promise(() => undefined) : undefined),
+    });
+    await choose(dialogSelect(dialog, 'Replica Region'), 'us-west-2');
+    expect(dialog.findContent().getElement()).not.toHaveTextContent('The replica is being added.');
+    dialogButton(dialog, 'Add replica').click();
+    await waitFor(() => expect(dialog.findContent().getElement()).toHaveTextContent('The replica is being added.'));
+  });
+
   it('shows "Choose a Region." and sends nothing when no Region is chosen', async () => {
     const { dialog, calls } = await openAdd();
     dialogButton(dialog, 'Add replica').click();
