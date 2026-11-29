@@ -364,7 +364,7 @@ it.each(['answers', 'fails'] as const)(
 
     function expectSaved() {
       const item = wrapper().findFlashbar()?.findItemsByType('success')[0];
-      expect(item?.findContent().getElement().textContent).toBe('User pool Orders renamed saved.');
+      expect(item?.findContent()?.getElement().textContent).toBe('User pool Orders renamed saved.');
     }
 
     expectSaved();
