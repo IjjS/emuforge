@@ -353,9 +353,11 @@ test('studio.cognito-edit-pool-keeps-what-the-form-does-not-offer', async ({ ctx
       const sent = countSent(page, 'UpdateUserPool');
       await s.input(NAME).fill(`${p}-edit-4`, ACTION);
       await answered(page, 'DescribeUserPool', () => s.button(SAVE_CHANGES).click(ACTION));
-      await expectShown(alertHeaders(s.main), [CHANGED_WHILE_EDITING], 'the form says the pool changed');
+      // What a save says of itself is the form's one alert region; the area's own note above the form is none of it.
+      const feedback = s.main.getByRole('alert');
+      await expectShown(alertHeaders(feedback), [CHANGED_WHILE_EDITING], 'the form says the pool changed');
       await expectShown(
-        alerts(s.main).getByRole('listitem'),
+        alerts(feedback).getByRole('listitem'),
         [`${NAME} (now ${p}-edit-3)`],
         'the form names the name with what it is now',
       );
