@@ -112,7 +112,14 @@ describe('whether a trust policy allows a service', () => {
     ['the action in an array', allow('lambda.amazonaws.com', 'Allow', ['sts:AssumeRole']), false, true],
     ['the policy percent-encoded', encodeURIComponent(allow('states.amazonaws.com')), true, false],
     ['a text that parses neither way', '%E0%A4%A{not json', false, false],
-    ['a single statement as an object', JSON.stringify({ Statement: { Effect: 'Allow', Principal: { Service: 'states.amazonaws.com' }, Action: 'sts:AssumeRole' } }), true, false],
+    [
+      'a single statement as an object',
+      JSON.stringify({
+        Statement: { Effect: 'Allow', Principal: { Service: 'states.amazonaws.com' }, Action: 'sts:AssumeRole' },
+      }),
+      true,
+      false,
+    ],
   ];
 
   it.each(cases)('%s', (_, policy, states, lambda) => {
@@ -150,9 +157,16 @@ describe('a refused read', () => {
         { status: 500, headers: XML },
       );
 
-    const error = (await readRolePage(endpoint, undefined, signal()).catch((reason: unknown) => reason)) as RequestError;
+    const error = (await readRolePage(endpoint, undefined, signal()).catch(
+      (reason: unknown) => reason,
+    )) as RequestError;
 
-    expect(error.failure).toMatchObject({ kind: 'other', operation: 'ListRoles', code: 'ServiceFailure', message: 'broken' });
+    expect(error.failure).toMatchObject({
+      kind: 'other',
+      operation: 'ListRoles',
+      code: 'ServiceFailure',
+      message: 'broken',
+    });
   });
 });
 

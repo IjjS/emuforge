@@ -49,7 +49,11 @@ function text(value: unknown): string | undefined {
  * One page of the emulator's IAM roles through the engine at `endpoint`, from `marker` when given. A refusal rejects
  * with the shared `RequestError` naming `ListRoles`; once `signal` aborts, with its reason alone.
  */
-export async function readRolePage(endpoint: string, marker: string | undefined, signal: AbortSignal): Promise<RolePage> {
+export async function readRolePage(
+  endpoint: string,
+  marker: string | undefined,
+  signal: AbortSignal,
+): Promise<RolePage> {
   // A refused endpoint throws here, before anything is sent, as the factory's own refusal.
   const client = iamClient(endpoint);
   const output = await sendRequest(
