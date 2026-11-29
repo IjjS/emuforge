@@ -441,6 +441,25 @@ it.each(['clean', 'restored', 'discarded'])('cancels a %s create without writing
   expect(engine.writes).toEqual([]);
 });
 
+it.each(['unchanged', 'restored', 'changed'])('cancels an edit with the draft %s as a create does', async (mode) => {
+  engine.document = documentOf(SAVED_RULE);
+  const router = open(editEventNotificationPath(BUCKET, 'saved'));
+  await loaded();
+  if (mode !== 'unchanged') changeValue(input('Prefix (optional)'), 'other/');
+  if (mode === 'restored') changeValue(input('Prefix (optional)'), 'logs/');
+  fireEvent.click(cancelButton());
+  if (mode === 'changed') {
+    const dialog = await discardDialog();
+    fireEvent.click(discardAction(dialog, 'Keep editing'));
+    await waitFor(() => expect(cancelButton()).toHaveFocus());
+    expect(router.state.location.pathname).not.toBe(PROPERTIES);
+    fireEvent.click(cancelButton());
+    fireEvent.click(discardAction(await discardDialog(), 'Discard'));
+  }
+  await waitFor(() => expect(router.state.location.pathname).toBe(PROPERTIES));
+  expect(engine.writes).toEqual([]);
+});
+
 it.each(['Keep editing', 'Escape', 'Close'])('%s restores the draft and Cancel focus', async (answer) => {
   open();
   await loaded();
@@ -1052,8 +1071,9 @@ describe('the destination and the event types are chosen from what the emulator 
     open();
     await loaded();
     fireEvent.click(radio('Destination type', type));
-    const link = within(field('Destination').getElement()).getByRole('link', { name: text });
+    const link = within(field('Destination').getElement()).getByRole('link', { name: `${text}Opens in a new tab` });
     expect(link).toHaveAttribute('href', href);
+    expect(link).toHaveAttribute('target', '_blank');
   });
 
   it('keeps the chosen destination ARN on the closed field', async () => {

@@ -19,6 +19,7 @@ import {
   removeParameterTag,
   type PolicyRevision,
 } from './resource-api';
+import { getParameterValue } from './form-api';
 import { GET_PARAMETER_HISTORY, getParameterHistory } from './version-api';
 
 const SERVICE_KEY = ['aws', 'ssm'] as const;
@@ -113,6 +114,27 @@ export function useParameterListing(connection: AreaConnection) {
       if (scope.disconnected) scope.retry();
       else setReadReset((reset) => reset + 1);
     },
+  };
+}
+
+/**
+ * The value an edit replaces, read when the form opens, for a parameter that is not a SecureString (the value of a
+ * SecureString is never read unasked). Read again on each opening; nothing of it is kept after the form is left.
+ */
+export function useParameterValue(connection: AreaConnection, name: string, enabled: boolean) {
+  const endpoint = connection.engineOrigin;
+  const query = useQuery({
+    queryKey: [...targetKey(connection), 'value', name],
+    queryFn: ({ signal }) => getParameterValue(endpoint ?? noEndpoint(), name, signal),
+    enabled: enabled && endpoint !== undefined && name !== '' && connection.result?.kind === 'connected',
+    retry: false,
+    gcTime: 0,
+    refetchOnMount: 'always',
+  });
+  return {
+    value: query.data,
+    loading: query.isPending && query.fetchStatus !== 'idle',
+    failure: query.isError ? failureOf(query.error, 'GetParameter') : undefined,
   };
 }
 

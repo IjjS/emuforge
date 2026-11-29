@@ -10,7 +10,7 @@ import { ChoiceMultiselect } from '../../../../components/choice-multiselect';
 import { ChoiceSelect } from '../../../../components/choice-select';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import type { ChoiceSource } from '../../../../components/use-paged-choices';
-import { grantOperationDescription, grantOperationsOf } from '../../key-kinds';
+import { grantOperationDescription, grantOperationsNarrowing, grantOperationsOf } from '../../key-kinds';
 import {
   NAME_CONSTRAINT,
   NO_RETIRING_PRINCIPAL,
@@ -41,6 +41,8 @@ function operationChoices(endpoint: string | undefined, key: GrantKey): ChoiceSo
     }),
   };
 }
+
+export const SAVING_GRANT = 'The grant is being saved.';
 
 export function GrantFields({
   draft,
@@ -74,6 +76,7 @@ export function GrantFields({
   );
   const endpoint = connection.engineOrigin;
   const principals = principalChoices(endpoint, grantKey.account);
+  const held = disabled ? SAVING_GRANT : undefined;
 
   return (
     <SpaceBetween size="m">
@@ -83,6 +86,7 @@ export function GrantFields({
           connection={connection}
           things="principals"
           placeholder="Choose a grantee principal"
+          held={held}
           selectRef={grantee}
           invalid={errors?.grantee !== undefined}
           value={draft.grantee}
@@ -96,16 +100,23 @@ export function GrantFields({
           things="principals"
           fixed="None"
           fixedDescription={NO_RETIRING_PRINCIPAL}
+          held={held}
           value={draft.retiring}
           onChange={(choice) => onChange({ ...draft, retiring: choice })}
         />
       </FormField>
-      <FormField label="Allowed operations" errorText={errors?.operations} stretch>
+      <FormField
+        label="Allowed operations"
+        description={grantOperationsNarrowing(grantKey.spec, grantKey.usage)}
+        errorText={errors?.operations}
+        stretch
+      >
         <ChoiceMultiselect<GrantOperation>
           source={operationChoices(endpoint, grantKey)}
           connection={connection}
           things="operations"
           placeholder="Choose operations"
+          held={held}
           multiselectRef={operations}
           invalid={errors?.operations !== undefined}
           lockedBy={grantKey.spec === undefined || grantKey.usage === undefined ? 'the key' : undefined}
