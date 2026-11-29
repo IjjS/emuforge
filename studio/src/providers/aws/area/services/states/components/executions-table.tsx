@@ -92,15 +92,17 @@ export function ExecutionsTable({ connection, arn, enabled = true, ref }: Execut
         </Link>
       ),
     },
-    { id: 'status', header: 'Status', cell: (row) => <ExecutionStatusText status={row.status} /> },
+    { id: 'status', header: 'Status', minWidth: '16ch', cell: (row) => <ExecutionStatusText status={row.status} /> },
     {
       id: 'started',
       header: 'Start time',
+      minWidth: '24ch',
       cell: (row) => <ValueText kind="fixed" value={creationDateText(row.startDate)} />,
     },
     {
       id: 'stopped',
       header: 'Stop time',
+      minWidth: '24ch',
       cell: (row) => (
         <ValueText kind="fixed" value={row.stopDate === undefined ? NONE : creationDateText(row.stopDate)} />
       ),
@@ -135,6 +137,7 @@ export function ExecutionsTable({ connection, arn, enabled = true, ref }: Execut
       trackBy="arn"
       columnDefinitions={columns}
       wrapLines
+      stickyColumns={{ first: 1 }}
       loading={listing.loading}
       loadingText="Loading executions"
       empty={empty}
