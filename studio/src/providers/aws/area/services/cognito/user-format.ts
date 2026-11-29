@@ -1,3 +1,4 @@
+import type { RequestFailure } from '../../../../../lib/aws/request';
 import type { PasswordPolicy } from './pool-api';
 import type { UserAttribute } from './users-api';
 
@@ -113,4 +114,49 @@ export function passwordPolicyText(policy: PasswordPolicy): string {
   if (required.length > 0) parts.push(`Requires ${required.join(', ')}.`);
   else if (known.some((flag) => flag !== undefined)) parts.push('No character types are required.');
   return parts.join(' ');
+}
+
+/** S7's "Confirm" when the status is not `UNCONFIRMED`: why it is unavailable. */
+export const ONLY_UNCONFIRMED_REASON = 'Only a user that signed up and is not confirmed yet can be confirmed.';
+
+/** The password's own rule for "Set password": 1 to 256 characters, no white space. Its message, or `undefined`. */
+export function passwordError(password: string): string | undefined {
+  if (password === '') return 'Enter a password.';
+  if ([...password].length > 256) return 'Enter a password of up to 256 characters.';
+  if (/\s/u.test(password)) return 'A password cannot hold a space.';
+  return undefined;
+}
+
+/** The two kinds of password "Set password" offers, each with its sentence. */
+export const PASSWORD_KINDS = [
+  { value: 'permanent', label: 'Permanent', description: 'The user can sign in with this password.' },
+  {
+    value: 'temporary',
+    label: 'Temporary',
+    description: 'The user must choose a new password at the first sign-in.',
+  },
+] as const;
+
+/** What the attributes dialog says about the email. */
+export const EMAIL_SENTENCE =
+  'Changing the email marks it as not verified, unless email_verified is set in the same save.';
+
+/** A refusal's own reason as one text: the emulator's message, else its code, else the state's words. */
+export function failureReason(failure: RequestFailure): string {
+  switch (failure.kind) {
+    case 'not-implemented':
+      return 'Not implemented by the emulator';
+    case 'access-denied':
+    case 'emulator-did-not-answer':
+      return failure.message;
+    case 'engine-did-not-answer':
+      return 'The EmuForge engine did not answer';
+    case 'other':
+      return failure.message === undefined || failure.message === '' ? failure.code : failure.message;
+  }
+}
+
+/** What an attribute save that stopped half-way says: the removals were saved, the rest was refused. */
+export function halfwaySentence(failure: RequestFailure): string {
+  return `The removals were saved. The added and changed attributes were not: ${failure.operation}: ${failureReason(failure)}`;
 }
