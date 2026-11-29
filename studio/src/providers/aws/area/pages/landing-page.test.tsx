@@ -1,3 +1,5 @@
+import Icon from '@cloudscape-design/components/icon';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -229,10 +231,11 @@ describe("a service's landing page (issue 699, R2)", () => {
     expect(filter).toHaveAttribute('placeholder', 'Find a resource kind');
     await user.type(filter, 'ta');
     expect(partLinks().map(([name]) => name)).toEqual(['Beta', 'Delta', 'Eta', 'Iota', 'Theta', 'Zeta']);
-    expect(screen.getAllByText('6 matches').length).toBeGreaterThan(0);
+    const count = () => createWrapper().findTextFilter()?.findResultsCount()?.getElement().textContent;
+    expect(count()).toBe('6 matches');
     await user.clear(filter);
     await user.type(filter, 'mu');
-    expect(screen.getAllByText('1 match').length).toBeGreaterThan(0);
+    expect(count()).toBe('1 match');
     await user.clear(filter);
     await user.type(filter, 'xyz');
     expect(partLinks()).toEqual([]);
@@ -327,10 +330,19 @@ describe("a service's landing page (issue 699, R2)", () => {
   it("a part without a screen: the mark in Icon's quiet subtle variant, not the side navigation's red", () => {
     registry.screens.push(...screenAt(instances));
     open([{ entries: [instances, volumes, zones] }]);
+    // Cloudscape's own Icon in each variant, drawn apart: the page's mark is drawn as the subtle one, not the red one.
+    const drawn = (variant: 'subtle' | 'error') => {
+      const { container, unmount } = render(<Icon name="status-not-started" variant={variant} />);
+      const html = (container.firstElementChild as HTMLElement).outerHTML;
+      unmount();
+      return html;
+    };
+    const subtle = drawn('subtle');
+    const red = drawn('error');
+    expect(subtle).not.toBe(red);
     for (const name of ['Volumes', 'Zones']) {
-      const icon = screen.getByRole('link', { name }).querySelector('svg')?.closest('[class*="awsui_icon"]');
-      expect(icon?.className).toMatch(/variant-subtle/);
-      expect(icon?.className).not.toMatch(/variant-error/);
+      const mark = screen.getByRole('link', { name }).querySelector('svg')?.parentElement;
+      expect(mark?.outerHTML).toBe(subtle);
     }
   });
 
