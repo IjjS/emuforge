@@ -2,6 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
@@ -70,7 +71,9 @@ function renderField(connection = CONNECTED, start?: RoleChoice) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <Field connection={connection} start={start} />
+      <MemoryRouter>
+        <Field connection={connection} start={start} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return createWrapper(view.container);
@@ -118,14 +121,17 @@ describe('the role field', () => {
   it('reads the roles again on every opening', async () => {
     readRoles.mockResolvedValue({ roles: [SFN] });
     const page = renderField();
-    select(page).openDropdown();
     await waitFor(() => {
       expect(readRoles).toHaveBeenCalledTimes(1);
+    });
+    select(page).openDropdown();
+    await waitFor(() => {
+      expect(readRoles).toHaveBeenCalledTimes(2);
     });
     select(page).closeDropdown();
     select(page).openDropdown();
     await waitFor(() => {
-      expect(readRoles).toHaveBeenCalledTimes(2);
+      expect(readRoles).toHaveBeenCalledTimes(3);
     });
   });
 
@@ -138,6 +144,26 @@ describe('the role field', () => {
         "The emulator's IAM holds no roles. Create one with any tool pointed at the emulator.",
       );
     });
+  });
+
+  it('with no role says so under the field, before it is opened, with a link to Create role', async () => {
+    readRoles.mockResolvedValue({ roles: [] });
+    const page = renderField();
+    await waitFor(() => {
+      expect(text(page.findFormField()?.getElement())).toContain("The emulator's IAM holds no roles.");
+    });
+    const link = page.findFormField()?.find('a');
+    expect(text(link?.getElement())).toBe('Create a role');
+    expect(link?.getElement().getAttribute('href')).toBe('/aws/iam/roles/create');
+  });
+
+  it('says nothing of an empty list when the emulator holds a role', async () => {
+    readRoles.mockResolvedValue({ roles: [SFN] });
+    const page = renderField();
+    await waitFor(() => {
+      expect(readRoles).toHaveBeenCalled();
+    });
+    expect(text(page.findFormField()?.getElement())).not.toContain('holds no roles');
   });
 
   const failures: [string, RequestFailure, AreaConnection, string][] = [
@@ -188,7 +214,10 @@ describe('the role field', () => {
   it.each(failures)(
     'a read that %s is shown in the choice, with Retry, which reads again',
     async (_, failure, connection, words) => {
-      readRoles.mockRejectedValueOnce(new RequestError(failure)).mockResolvedValue({ roles: [SFN] });
+      readRoles
+        .mockRejectedValueOnce(new RequestError(failure))
+        .mockRejectedValueOnce(new RequestError(failure))
+        .mockResolvedValue({ roles: [SFN] });
       const page = renderField(connection);
       select(page).openDropdown();
       await waitFor(() => {
@@ -200,7 +229,7 @@ describe('the role field', () => {
       await waitFor(() => {
         expect(select(page).findDropdown().findOptionByValue(SFN.arn)).not.toBeNull();
       });
-      expect(readRoles).toHaveBeenCalledTimes(2);
+      expect(readRoles).toHaveBeenCalledTimes(3);
     },
   );
 
