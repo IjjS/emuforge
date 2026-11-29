@@ -110,6 +110,7 @@ function renderPage(result: CheckResult = CONNECTED) {
 }
 
 const findResult = (name: string) => screen.findByRole('heading', { level: 2, name });
+const statusIndicators = () => ui.findAllStatusIndicators().map((each) => (each.getElement().textContent ?? '').trim());
 const pageText = () => document.body.textContent ?? '';
 const button = (name: string) => screen.getByRole('button', { name });
 const nameInput = () => screen.getByRole('textbox', { name: /Name/ });
@@ -417,6 +418,21 @@ describe('S5, Start execution', () => {
     expect(await findResult('Execution uuid-1: Failed')).toBeInTheDocument();
     expect(pageText()).toContain('Boom');
     expect(pageText()).toContain('On purpose');
+    // The status is drawn as the indicator S6 uses, and the error and cause stand in an error alert.
+    expect(statusIndicators()).toEqual(['Failed']);
+    const alert = ui.findAlert();
+    expect(alert?.getElement().textContent).toContain('Boom');
+    expect(alert?.findContent().getElement().textContent).toBe('On purpose');
+    expect(alert?.findHeader()?.getElement().textContent).toBe('Boom');
+  });
+
+  it('an Express result that succeeded draws a success indicator and no alert', async () => {
+    await open(EXPRESS);
+    fireEvent.click(button('Start'));
+    await findResult('Execution run-1: Succeeded');
+    expect(statusIndicators()).toEqual(['Succeeded']);
+    expect(ui.findStatusIndicator('[class*="success"]')).not.toBeNull();
+    expect(ui.findAlert()).toBeNull();
   });
 
   it('a second Express start replaces the first result', async () => {
