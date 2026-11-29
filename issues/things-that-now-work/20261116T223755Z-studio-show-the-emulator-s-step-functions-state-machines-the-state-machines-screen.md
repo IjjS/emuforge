@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: studio|states|state-machines-list
-Issue-Check-Ids:
+Issue-Check-Ids: studio.states-create-encrypted-with-customer-key studio.states-create-existing-name-is-refused studio.states-create-refused-definition studio.states-create-standard-machine-with-tags studio.states-delete-machine-from-its-page studio.states-delete-machine-from-the-list studio.states-delete-machine-with-running-execution-is-deleting studio.states-edit-definition-and-role studio.states-edit-encryption studio.states-entries-lead-to-a-screen-or-no-screen-yet studio.states-express-machine-start-shows-result studio.states-failed-execution-shows-error-and-redrive studio.states-machine-list-pages studio.states-machine-page-shows-details-and-executions studio.states-machines-made-outside-are-listed studio.states-manage-tags studio.states-missing-machine-and-execution-are-not-found studio.states-start-existing-execution-name-is-refused studio.states-start-standard-execution-and-see-it-end studio.states-stop-running-execution studio.states-task-state-sends-to-queue
 Issue-Commit: fe28fb4faecc4a824bf214f5b547ac759ca7f7aa
 
 # Show the emulator's Step Functions state machines: the State machines screen
