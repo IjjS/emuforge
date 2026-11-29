@@ -162,6 +162,13 @@ it('shows Disabled when Status is absent and lets the user choose Enable', async
   expect(button('Save changes')).toBeEnabled();
 });
 
+it('a never-versioned bucket: Suspend says versioning was never enabled, not that the emulator reports Suspended', async () => {
+  open();
+  expect(await statusOption('Suspended', 'Suspend')).toBeDisabled();
+  expect(screen.getByText('Versioning was never enabled on this bucket, so it cannot be suspended.')).toBeVisible();
+  expect(screen.queryByText('The emulator reports versioning as Suspended.')).not.toBeInTheDocument();
+});
+
 // Issue 679, S2: "Suspend" is unavailable on a bucket with Object Lock, read on each opening, and says why.
 it('a bucket with Object Lock: Suspend is disabled with "A bucket with Object Lock keeps versioning on."', async () => {
   engine.readVersioning = () => versioning('Enabled');

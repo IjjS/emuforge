@@ -381,7 +381,11 @@ export function ObjectChangeDialog({
                 />
               </FormField>
             )}
-            <FormField label={action === 'copy' ? 'Destination key' : 'New key'} errorText={destinationKeyError}>
+            <FormField
+              label={action === 'copy' ? 'Destination key' : 'New key'}
+              errorText={destinationKeyError}
+              constraintText="A key is required."
+            >
               <Input
                 value={destinationKey}
                 onChange={({ detail }) => setDestinationKey(detail.value)}
