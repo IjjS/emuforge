@@ -19,6 +19,7 @@ export function ResourcePolicy({
   connection,
   endpoint,
   name,
+  arn,
   open,
   scheduled,
   onOpen,
@@ -28,6 +29,7 @@ export function ResourcePolicy({
   connection: AreaConnection;
   endpoint: string;
   name: string;
+  arn: string | undefined;
   open: boolean;
   scheduled: boolean;
   onOpen: (open: boolean) => void;
@@ -111,6 +113,7 @@ export function ResourcePolicy({
               action={action}
               connection={connection}
               name={name}
+              arn={arn}
               initial={edit.document}
               onClose={handleClose}
               onSaved={(origin) => {

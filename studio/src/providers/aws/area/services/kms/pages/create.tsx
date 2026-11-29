@@ -197,7 +197,7 @@ export function CreateKeyPage({ connection }: ScreenPageProps) {
               </SpaceBetween>
             </Container>
             <Container>
-              <FormField label="Description" constraintText="Optional">
+              <FormField label="Description - optional">
                 <Textarea
                   value={description}
                   disabled={pending}

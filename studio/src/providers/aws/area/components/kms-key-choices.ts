@@ -127,6 +127,7 @@ export function kmsKeyChoices(
     key: spec === undefined ? ['aws', 'area', 'kms-key-choices'] : ['aws', 'area', 'kms-key-choices', spec],
     endpoint,
     operation: 'ListKeys',
+    filtering: 'local',
     readAgainOnOpen: true,
     read: async (at, _text, token, signal) => {
       const client = kmsClient(at);
