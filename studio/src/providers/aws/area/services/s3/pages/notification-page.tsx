@@ -525,7 +525,6 @@ function NotificationForm({
               disabled={change.pending}
               onClick={() => {
                 if (
-                  !editing &&
                   Object.keys(initial).some(
                     (field) =>
                       JSON.stringify(initial[field as keyof NotificationDraft]) !==
@@ -576,7 +575,12 @@ function NotificationForm({
                 label="Destination"
                 description={draft.type === 'Lambda function' ? POLICY : `${POLICY} ${STANDARD_ONLY}`}
                 constraintText={
-                  <Link href={CREATING[draft.type].href} onFollow={follow}>
+                  <Link
+                    href={CREATING[draft.type].href}
+                    external
+                    target="_blank"
+                    externalIconAriaLabel="Opens in a new tab"
+                  >
                     {CREATING[draft.type].text}
                   </Link>
                 }
