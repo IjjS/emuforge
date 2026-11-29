@@ -6,7 +6,6 @@ import { useEffect, useState, type Ref } from 'react';
 
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { useFollow } from '../../../components/use-follow';
 import { roleChoices, trustsService, type RoleChoice } from '../../../components/role-choices';
 import { useListedChoice } from './listed-choice';
 
@@ -25,6 +24,8 @@ export const TRUSTS_STEP_FUNCTIONS = 'Trusts Step Functions';
 // Studio's own Create role screen; a service folder may not import IAM's `CREATE_ROLE_PATH`, whose value this is.
 const CREATE_ROLE_PATH = '/aws/iam/roles/create';
 export const CREATE_ROLE_LINK = 'Create a role';
+// The link opens in a new tab so the form's own input is kept.
+const CREATE_ROLE_NEW_TAB = '(opens in a new tab)';
 const NO_ROLES = "The emulator's IAM holds no roles. A state machine needs one.";
 export const NO_TRUSTING_ROLE =
   'No role in the emulator trusts Step Functions. Pass, Choice, Wait, Succeed and Fail states run; a Task state does not.';
@@ -50,7 +51,6 @@ interface RoleFieldProps {
 }
 
 export function RoleField({ connection, value, onChange, errorText, selectRef, disabled }: RoleFieldProps) {
-  const handleFollow = useFollow();
   const base = roleChoices(connection.engineOrigin, (role) => ({
     description: role.arn,
     ...(trustsService(role.trustPolicy, STATES_PRINCIPAL) ? { tags: [TRUSTS_STEP_FUNCTIONS] } : {}),
@@ -111,7 +111,7 @@ export function RoleField({ connection, value, onChange, errorText, selectRef, d
       {(readState === 'empty' || readState === 'none-trusts') && (
         <Box color="text-status-inactive" padding={{ top: 'xs' }}>
           {readState === 'empty' ? NO_ROLES : NO_TRUSTING_ROLE}{' '}
-          <Link href={CREATE_ROLE_PATH} onFollow={handleFollow}>
+          <Link href={CREATE_ROLE_PATH} external externalIconAriaLabel={CREATE_ROLE_NEW_TAB}>
             {CREATE_ROLE_LINK}
           </Link>
         </Box>
