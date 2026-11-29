@@ -2851,12 +2851,14 @@ describe('a service that gives entries (issue 650, R4–R5)', () => {
     expect(unbuilt?.textContent).toBe(things.label);
     expect(unbuilt).toHaveAccessibleName(things.label);
     expect(unbuilt).toHaveAccessibleDescription('No screen yet');
-    // Issue 699, R5.1: the words may be in the document, as the link's description, but are not visible at rest.
-    const words = [...(unbuilt?.closest('li')?.querySelectorAll('*') ?? [])].filter(
+    // Issue 699, R5.1: the words may be in the document, as the link's description, but are not visible at rest;
+    // the list item shows its label alone.
+    const words = [...document.body.querySelectorAll('*')].filter(
       (element) => element.textContent === 'No screen yet' && element.children.length === 0,
     );
     expect(words.length).toBeGreaterThan(0);
     for (const element of words) expect(element).not.toBeVisible();
+    expect(unbuilt?.closest('li')).not.toHaveTextContent('No screen yet');
     expect(built).not.toHaveAccessibleDescription();
     expect(built).toHaveAttribute('aria-current', 'page');
     expect(nav?.getElement().querySelectorAll('a[aria-current="page"]')).toHaveLength(1);

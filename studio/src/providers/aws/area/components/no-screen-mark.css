@@ -1,21 +1,26 @@
-/* The words of an entry without a screen (issue 699, R5.4): a small label on the entry's own row, at its inline end
-   beside the label, so they never cover another entry; the pointer reaches them without leaving the entry. Shown while
-   the pointer is over the entry or the words, or the link has focus. Every rule starts at the mark's own element,
-   which the area puts after the entry's link (`SideNavigation`'s `info` slot, or the landing page's part); none
-   reaches the markup around it. Every colour, space, font and radius is a custom property the element sets from
-   Cloudscape's design tokens (`no-screen-mark.tsx`). */
+/* The words of an entry without a screen (issue 699, R5.4): a small label drawn in the area's root, out of the rows'
+   flow, at the entry's height where it covers no link's text (`wordsPosition` in `no-screen-mark.tsx` sets its
+   place); shown while the pointer is over the entry or the words, or the link has focus. Every rule starts at the
+   mark's own elements: the empty slot the area puts after the entry's link (`SideNavigation`'s `info` slot), and the
+   words; none reaches the markup around them. Every colour, space, font and radius is a custom property the words
+   set from Cloudscape's design tokens (`no-screen-mark.tsx`). */
 .aws-area-no-screen-mark {
-  position: relative;
   display: inline-block;
-  vertical-align: middle;
 }
 
-.aws-area-no-screen-mark .aws-area-no-screen-mark-words {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: 0;
-  transform: translateY(-50%);
-  z-index: 1;
+/* Below Cloudscape's small breakpoint the navigation is a drawer as wide as the window, with nothing past its end:
+   the slot keeps room at the end of the row for the words, so a long name wraps before it and the shown words cover
+   none of it. Its width is the words' own (their text in the small body size, with their padding and border). */
+@media (max-width: 688px) {
+  .aws-area-no-screen-mark {
+    min-inline-size: 7rem;
+  }
+}
+
+.aws-area-no-screen-mark-words {
+  position: fixed;
+  z-index: 1002;
+  cursor: pointer;
   padding-block: var(--aws-area-no-screen-mark-padding-block);
   padding-inline: var(--aws-area-no-screen-mark-padding-inline);
   border: var(--aws-area-no-screen-mark-border-width) solid var(--aws-area-no-screen-mark-border-colour);
@@ -28,6 +33,6 @@
   white-space: nowrap;
 }
 
-.aws-area-no-screen-mark .aws-area-no-screen-mark-words[hidden] {
+.aws-area-no-screen-mark-words[hidden] {
   display: none;
 }

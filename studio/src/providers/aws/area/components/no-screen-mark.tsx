@@ -13,7 +13,19 @@ import {
   spaceStaticXs,
   spaceStaticXxxs,
 } from '@cloudscape-design/design-tokens';
-import { useCallback, useEffect, useId, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
+
+import { AREA_ROOT_CLASS } from '../styles/root-class';
 
 /** The status of an entry without a screen (issue 650): the mark's words, and the link's description (issue 699). */
 export const NO_SCREEN_WORDS = 'No screen yet';
@@ -69,8 +81,14 @@ function watchEntry(item: HTMLElement, anchor: HTMLAnchorElement, onChange: (cha
 /** Sent on `window` when an entry's words are shown, with their id: every other entry's words hide. */
 const WORDS_SHOWN_EVENT = 'aws-area-no-screen-words-shown';
 
+/** The room, in CSS pixels, between the end of an entry's name and the words drawn after it. */
+const WORDS_GAP = 8;
+
 interface Shown {
+  /** The pointer is over the entry's list item. */
   pointer: boolean;
+  /** The pointer is over the words. */
+  onWords: boolean;
   focus: boolean;
   /** Hidden by Esc, until the pointer leaves the entry or the link loses focus. */
   dismissed: boolean;
@@ -78,29 +96,79 @@ interface Shown {
   superseded: boolean;
 }
 
+interface Entry {
+  item: HTMLElement;
+  anchor: HTMLAnchorElement;
+  root: HTMLElement;
+}
+
+/** The box of the link's text: its name and the mark before it, not the link's whole row. */
+function textBox(anchor: HTMLAnchorElement): DOMRect {
+  if (typeof document.createRange === 'function') {
+    const range = document.createRange();
+    range.selectNodeContents(anchor);
+    if (typeof range.getBoundingClientRect === 'function') return range.getBoundingClientRect();
+  }
+  return anchor.getBoundingClientRect();
+}
+
+/**
+ * Where the shown words go: out of the rows' flow (fixed, in the area's root), at the entry's height, where they
+ * cover no link's text. In the row after the name when the row has room for them: in a narrow window, where the
+ * navigation is a drawer as wide as the window, every such row keeps that room at its end (`no-screen-mark.css`).
+ * Otherwise just past the row's inline end, touching it so the pointer reaches them without leaving the entry: the
+ * navigation panel beside the content. Neither covers the entry's name or another entry, since each is at this row's
+ * height and beside its text.
+ */
+function wordsPosition(
+  text: DOMRect,
+  row: DOMRect,
+  words: { width: number; height: number },
+  viewportWidth: number,
+): { left: number; top: number } {
+  const top = text.top + (text.height - words.height) / 2;
+  if (row.right - text.right >= words.width + WORDS_GAP) return { left: text.right + WORDS_GAP, top };
+  if (viewportWidth - row.right >= words.width) return { left: row.right, top };
+  // No room either side: past the name as far as the window allows, still at the row's height.
+  return { left: Math.max(text.right + WORDS_GAP, viewportWidth - words.width), top };
+}
+
 /**
  * The words "No screen yet" of an entry without a screen, in the link's `info` slot (issue 699, R5.4, R5.5): the
  * link's accessible description at every moment, set on the link as the status was (`SideNavigation` has no
  * link-level ARIA prop); shown while the pointer is over the entry or the words, or the link has focus; hidden at rest,
- * by Esc while shown, and when another entry's words are shown. They are drawn inside the entry, so they stay inside the area.
+ * by Esc while shown, and when another entry's words are shown. They are drawn in the area's root, out of the rows'
+ * flow (`wordsPosition`), so showing them moves no entry and covers no link's text; a press on them follows the
+ * entry's link.
  */
 export function NoScreenWords() {
   const id = useId();
-  const [shown, setShown] = useState<Shown>({ pointer: false, focus: false, dismissed: false, superseded: false });
+  const [entry, setEntry] = useState<Entry | undefined>(undefined);
+  const [shown, setShown] = useState<Shown>({
+    pointer: false,
+    onWords: false,
+    focus: false,
+    dismissed: false,
+    superseded: false,
+  });
+  const wordsRef = useRef<HTMLSpanElement>(null);
   const change = useCallback((next: Partial<Shown>) => {
     setShown((current) => ({ ...current, ...next }));
   }, []);
 
   const associate = useCallback(
-    (words: HTMLSpanElement | null) => {
-      const item = words?.closest('li');
+    (slot: HTMLSpanElement | null) => {
+      const item = slot?.closest('li');
       const anchor = item?.querySelector('a');
-      if (!item || !anchor) return;
+      const root = slot?.closest<HTMLElement>(`.${AREA_ROOT_CLASS}`) ?? slot?.ownerDocument.body;
+      if (!item || !anchor || !root) return;
       const previous = anchor.getAttribute('aria-describedby');
       anchor.setAttribute('aria-describedby', previous ? `${previous} ${id}` : id);
       const unwatch = watchEntry(item, anchor, change);
+      setEntry({ item, anchor, root });
       return () => {
         unwatch();
+        setEntry(undefined);
         if (previous === null) anchor.removeAttribute('aria-describedby');
         else anchor.setAttribute('aria-describedby', previous);
       };
@@ -108,7 +176,7 @@ export function NoScreenWords() {
     [id, change],
   );
 
-  const visible = (shown.pointer || shown.focus) && !shown.dismissed && !shown.superseded;
+  const visible = (shown.pointer || shown.onWords || shown.focus) && !shown.dismissed && !shown.superseded;
 
   // One box of words at a time (focus on one entry, the pointer on another): the one shown last hides the others.
   useEffect(() => {
@@ -133,11 +201,54 @@ export function NoScreenWords() {
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
   }, [visible, change]);
 
+  // Placed before paint, and again while the page or the navigation scrolls or the window is resized.
+  useLayoutEffect(() => {
+    const words = wordsRef.current;
+    if (!visible || !entry || !words) return;
+    const place = () => {
+      const box = words.getBoundingClientRect();
+      const { left, top } = wordsPosition(
+        textBox(entry.anchor),
+        entry.item.getBoundingClientRect(),
+        { width: box.width, height: box.height },
+        document.documentElement.clientWidth || window.innerWidth,
+      );
+      words.style.left = `${String(left)}px`;
+      words.style.top = `${String(top)}px`;
+    };
+    place();
+    window.addEventListener('scroll', place, { capture: true, passive: true });
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, { capture: true });
+      window.removeEventListener('resize', place);
+    };
+  }, [visible, entry]);
+
+  const handleWordsClick = (event: MouseEvent<HTMLSpanElement>) => {
+    event.preventDefault();
+    entry?.anchor.click();
+  };
+
   return (
-    <span className="aws-area-no-screen-mark" style={WORDS_STYLE}>
-      <span ref={associate} id={id} className="aws-area-no-screen-mark-words" hidden={!visible}>
-        {NO_SCREEN_WORDS}
-      </span>
+    <span ref={associate} className="aws-area-no-screen-mark">
+      {entry &&
+        createPortal(
+          // A press on the words is a press on the entry's link; the link itself is what a keyboard reaches.
+          <span
+            ref={wordsRef}
+            id={id}
+            className="aws-area-no-screen-mark-words"
+            style={WORDS_STYLE}
+            hidden={!visible}
+            onClick={handleWordsClick}
+            onMouseEnter={() => change({ onWords: true })}
+            onMouseLeave={() => change({ onWords: false, dismissed: false })}
+          >
+            {NO_SCREEN_WORDS}
+          </span>,
+          entry.root,
+        )}
     </span>
   );
 }
