@@ -20,7 +20,7 @@ import { ExecutionDetails, ExecutionText } from '../components/execution-details
 import { HistoryTable, type HistoryTableRef } from '../components/history-table';
 import { StopExecutionDialog } from '../components/stop-execution-dialog';
 import { EXECUTION_OPERATIONS } from '../execution-api';
-import { executionPageTitle, STATE_MACHINES_PATH } from '../format';
+import { executionPageTitle, executionStatusWord, STATE_MACHINES_PATH } from '../format';
 import { isRunning, useExecution, useRedriveExecution } from '../queries';
 import { STATE_MACHINES_TITLE } from './state-machine-list-page';
 
@@ -85,10 +85,27 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   useEffect(() => {
     if (wasRunning.current && !running) {
       history.current?.refresh();
-      if (stopOpen) refreshButton.current?.focus();
+      if (stopOpen) {
+        // Said, not only shown: the dialog goes without a word otherwise, and what was typed in it with it. Closed for
+        // good, so a redrive that runs the execution again does not bring it back.
+        const word = executionStatusWord(found?.status);
+        setStopOpen(false);
+        announce(`Execution ${name} ended: ${word}. It can no longer be stopped.`);
+        flash.show([
+          {
+            type: 'info',
+            content: (
+              <>
+                Execution <NameText name={name} /> ended: {word}. It can no longer be stopped.
+              </>
+            ),
+          },
+        ]);
+        refreshButton.current?.focus();
+      }
     }
     wasRunning.current = running;
-  }, [running, stopOpen]);
+  }, [running, stopOpen, announce, flash, found?.status, name]);
 
   // Both reads start again, each under a key of its own: an answer of a read that was out before is never shown after.
   const readAgain = () => {
