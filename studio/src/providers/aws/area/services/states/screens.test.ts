@@ -10,8 +10,24 @@ function screenAt(path: string) {
 }
 
 describe("Step Functions' screens", () => {
-  it('register S1 at the service route and at its own path, and nothing else yet', () => {
-    expect(SCREENS.map((screen) => screen.paths)).toEqual([['/aws/states', '/aws/states/state-machines']]);
+  it('register S1 at the service route and at its own path, and S3 at a machine\'s address', () => {
+    expect(SCREENS.map((screen) => screen.paths)).toEqual([
+      ['/aws/states', '/aws/states/state-machines'],
+      ['/aws/states/state-machines/machine/{arn}'],
+    ]);
+  });
+
+  it("title S3 by the machine's name off the ARN, with the crumbs State machines > {name}", () => {
+    const screen = screenAt('/aws/states/state-machines/machine/{arn}');
+    const arn = 'arn:aws:states:us-east-1:000000000000:stateMachine:orders';
+    const query = new URLSearchParams();
+    expect(typeof screen.title === 'function' && screen.title({ arn }, query)).toBe('orders');
+    expect(typeof screen.crumbs === 'function' && screen.crumbs({ arn }, query)).toEqual([
+      { text: 'State machines', href: '/aws/states/state-machines' },
+      { text: 'orders' },
+    ]);
+    expect(typeof screen.title === 'function' && screen.title({ arn: 'not-an-arn' }, query)).toBe('not-an-arn');
+    expect(screen.navigation).toBe(NAVIGATION);
   });
 
   it('title S1 "State machines" with the crumb "State machines"', () => {
