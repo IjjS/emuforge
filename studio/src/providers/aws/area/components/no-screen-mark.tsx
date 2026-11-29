@@ -68,11 +68,25 @@ const WORDS_STYLE = {
 } as CSSProperties;
 
 /** The listeners the words are shown and hidden by, on the entry's list item and its link. */
-function watchEntry(item: HTMLElement, anchor: HTMLAnchorElement, onChange: (change: Partial<Shown>) => void) {
+function watchEntry(
+  item: HTMLElement,
+  anchor: HTMLAnchorElement,
+  words: () => HTMLElement | null,
+  onChange: (change: Partial<Shown>) => void,
+) {
   const controller = new AbortController();
   const { signal } = controller;
   item.addEventListener('mouseenter', () => onChange({ pointer: true, superseded: false }), { signal });
-  item.addEventListener('mouseleave', () => onChange({ pointer: false, dismissed: false }), { signal });
+  // Esc's dismissal holds until the pointer leaves both the entry and the words, or the link loses focus.
+  item.addEventListener(
+    'mouseleave',
+    (event) => {
+      const onWords = event.relatedTarget instanceof Node && words()?.contains(event.relatedTarget) === true;
+      // Onto the words: one change, so they are never hidden between the entry and the words.
+      onChange(onWords ? { pointer: false, onWords: true } : { pointer: false, dismissed: false });
+    },
+    { signal },
+  );
   anchor.addEventListener('focus', () => onChange({ focus: true, superseded: false }), { signal });
   anchor.addEventListener('blur', () => onChange({ focus: false, dismissed: false }), { signal });
   return () => controller.abort();
@@ -83,6 +97,12 @@ const WORDS_SHOWN_EVENT = 'aws-area-no-screen-words-shown';
 
 /** The room, in CSS pixels, between the end of an entry's name and the words drawn after it. */
 const WORDS_GAP = 8;
+
+/**
+ * How far, in CSS pixels, the bridge reaches back into the row's empty end, so no point on the row's edge belongs to
+ * neither (the row's end holds no text when the words go past the panel: the name ends a gap before it).
+ */
+const BRIDGE_OVERLAP = 4;
 
 interface Shown {
   /** The pointer is over the entry's list item. */
@@ -116,21 +136,24 @@ function textBox(anchor: HTMLAnchorElement): DOMRect {
  * Where the shown words go: out of the rows' flow (fixed, in the area's root), at the entry's height, where they
  * cover no link's text. In the row after the name when the row has room for them: in a narrow window, where the
  * navigation is a drawer as wide as the window, every such row keeps that room at its end (`no-screen-mark.css`).
- * Otherwise just past the row's inline end, touching it so the pointer reaches them without leaving the entry: the
- * navigation panel beside the content. Neither covers the entry's name or another entry, since each is at this row's
+ * Otherwise wholly past the navigation panel's edge, never straddling it over the page, with a transparent bridge back
+ * to the row's end so the pointer reaches them without leaving the entry and the words. Neither covers the entry's name or another entry, since each is at this row's
  * height and beside its text.
  */
 function wordsPosition(
   text: DOMRect,
   row: DOMRect,
+  panel: DOMRect,
   words: { width: number; height: number },
   viewportWidth: number,
-): { left: number; top: number } {
+): { left: number; top: number; bridge: number } {
   const top = text.top + (text.height - words.height) / 2;
-  if (row.right - text.right >= words.width + WORDS_GAP) return { left: text.right + WORDS_GAP, top };
-  if (viewportWidth - row.right >= words.width) return { left: row.right, top };
+  if (row.right - text.right >= words.width + WORDS_GAP) return { left: text.right + WORDS_GAP, top, bridge: 0 };
+  // Wholly past the panel's edge, never straddling it; the bridge spans the room from the row's end to that edge.
+  const edge = Math.max(row.right, panel.right);
+  if (viewportWidth - edge >= words.width) return { left: edge, top, bridge: edge - row.right + BRIDGE_OVERLAP };
   // No room either side: past the name as far as the window allows, still at the row's height.
-  return { left: Math.max(text.right + WORDS_GAP, viewportWidth - words.width), top };
+  return { left: Math.max(text.right + WORDS_GAP, viewportWidth - words.width), top, bridge: 0 };
 }
 
 /**
@@ -164,7 +187,7 @@ export function NoScreenWords() {
       if (!item || !anchor || !root) return;
       const previous = anchor.getAttribute('aria-describedby');
       anchor.setAttribute('aria-describedby', previous ? `${previous} ${id}` : id);
-      const unwatch = watchEntry(item, anchor, change);
+      const unwatch = watchEntry(item, anchor, () => wordsRef.current, change);
       setEntry({ item, anchor, root });
       return () => {
         unwatch();
@@ -207,14 +230,17 @@ export function NoScreenWords() {
     if (!visible || !entry || !words) return;
     const place = () => {
       const box = words.getBoundingClientRect();
-      const { left, top } = wordsPosition(
+      const row = entry.item.getBoundingClientRect();
+      const { left, top, bridge } = wordsPosition(
         textBox(entry.anchor),
-        entry.item.getBoundingClientRect(),
+        row,
+        entry.anchor.closest('nav')?.getBoundingClientRect() ?? row,
         { width: box.width, height: box.height },
         document.documentElement.clientWidth || window.innerWidth,
       );
       words.style.left = `${String(left)}px`;
       words.style.top = `${String(top)}px`;
+      words.style.setProperty('--aws-area-no-screen-mark-bridge', `${String(bridge)}px`);
     };
     place();
     window.addEventListener('scroll', place, { capture: true, passive: true });
@@ -224,6 +250,15 @@ export function NoScreenWords() {
       window.removeEventListener('resize', place);
     };
   }, [visible, entry]);
+
+  // Leaving the words for the entry keeps Esc's dismissal: the words hid under a still pointer, which the entry is now
+  // under. Leaving them for anything else ends it, unless the link has focus, whose blur ends it.
+  const handleWordsLeave = (event: MouseEvent<HTMLSpanElement>) => {
+    const related = event.relatedTarget;
+    const toEntry = related instanceof Node && entry?.item.contains(related) === true;
+    if (toEntry) change({ onWords: false, pointer: true });
+    else change(shown.focus ? { onWords: false } : { onWords: false, dismissed: false });
+  };
 
   const handleWordsClick = (event: MouseEvent<HTMLSpanElement>) => {
     event.preventDefault();
@@ -243,7 +278,7 @@ export function NoScreenWords() {
             hidden={!visible}
             onClick={handleWordsClick}
             onMouseEnter={() => change({ onWords: true })}
-            onMouseLeave={() => change({ onWords: false, dismissed: false })}
+            onMouseLeave={handleWordsLeave}
           >
             {NO_SCREEN_WORDS}
           </span>,

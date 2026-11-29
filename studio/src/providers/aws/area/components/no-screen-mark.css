@@ -33,6 +33,16 @@
   white-space: nowrap;
 }
 
+/* The bridge from the row's end to the words past the panel's edge: part of the words for the pointer, drawn as
+   nothing; its width is set with the words' place (`no-screen-mark.tsx`). */
+.aws-area-no-screen-mark-words::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 100%;
+  inline-size: var(--aws-area-no-screen-mark-bridge, 0);
+}
+
 .aws-area-no-screen-mark-words[hidden] {
   display: none;
 }

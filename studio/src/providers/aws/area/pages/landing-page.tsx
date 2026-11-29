@@ -215,7 +215,7 @@ export function LandingPage({ page }: { page: LandingAreaPage }) {
               <Header
                 variant="h2"
                 description={
-                  <>
+                  <span className="aws-area-landing-count-line">
                     <span>{screensCount(groups)}</span>
                     {unbuilt && (
                       // The key of the mark, once (R2.10): every part without a screen is described by it.
@@ -224,7 +224,7 @@ export function LandingPage({ page }: { page: LandingAreaPage }) {
                         <span id={keyId}>{NO_SCREEN_WORDS}</span>
                       </span>
                     )}
-                  </>
+                  </span>
                 }
               >
                 {RESOURCE_KINDS}
