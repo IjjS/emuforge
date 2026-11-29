@@ -1,12 +1,13 @@
 import type { UserPoolClientType } from '@aws-sdk/client-cognito-identity-provider';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
+import { AreaLayout } from '../../../area-layout';
 import { AreaRootContext } from '../../../area-root';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
@@ -83,16 +84,25 @@ const found = (patch: Partial<UserPoolClientType> = {}): ClientRead => ({
 const atSave = (patch: Partial<UserPoolClientType> = {}): ClientSaveRead => ({ kind: 'found', source: source(patch) });
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   describePool.mockReset().mockResolvedValue(poolFound);
   describeClient.mockReset().mockResolvedValue(found());
   saveRead.mockReset().mockResolvedValue(atSave());
   update.mockReset().mockResolvedValue(undefined);
 });
 
-function openPage(clientId = ID, result: AreaConnection['result'] = CONNECTED) {
+afterEach(() => vi.unstubAllGlobals());
+
+function openPage(clientId = ID, result: AreaConnection['result'] = CONNECTED, poolId = POOL) {
   const resources = vi.fn();
   const handOver = vi.fn<PageFlash['handOver']>();
-  const at = `/aws/cognito/user-pools/${POOL}/clients/${clientId}/edit`;
+  const at = `/aws/cognito/user-pools/${poolId}/clients/${clientId}/edit`;
   function Area() {
     const root = useRef<HTMLDivElement>(null);
     const { pathname } = useLocation();
@@ -105,7 +115,7 @@ function openPage(clientId = ID, result: AreaConnection['result'] = CONNECTED) {
               {pathname === at && (
                 <EditClientPage
                   connection={{ engineOrigin: ENGINE, result }}
-                  params={{ pool_id: POOL, client_id: clientId }}
+                  params={{ pool_id: poolId, client_id: clientId }}
                 />
               )}
             </PageFlashContext.Provider>
@@ -129,6 +139,28 @@ const access = () => screen.getByRole('textbox', { name: 'Access token validity 
 const refresh = () => screen.getByRole('textbox', { name: 'Refresh token validity number' });
 const save = () => screen.getByRole('button', { name: 'Save changes' });
 const path = () => screen.getByTestId('path').textContent;
+const page = createWrapper(document.body);
+const heading = () => page.findHeader()?.findHeadingText().getElement().textContent;
+function fieldOf(label: string) {
+  const field = page.findAllFormFields().find((item) => item.findLabel()?.getElement().textContent === label);
+  if (!field) throw new Error(`No form field ${label}`);
+  return field;
+}
+const errorAt = (label: string) => fieldOf(label).findError()?.getElement().textContent;
+function alertOf() {
+  const alert = page.findAlert();
+  if (!alert) throw new Error('No alert');
+  return { header: alert.findHeader()?.getElement().textContent, content: alert.findContent().getElement() };
+}
+const modalOf = () => page.findModal();
+const modalButton = (label: string) => {
+  const button = modalOf()
+    ?.findFooter()
+    ?.findAllButtons()
+    .find((item) => item.findTextRegion()?.getElement().textContent === label);
+  if (!button) throw new Error(`No dialog button ${label}`);
+  return button.getElement();
+};
 const opened = () => screen.findByRole('button', { name: 'Save changes' });
 const flows = () => {
   const multiselect = createWrapper(document.body).findMultiselect();
@@ -142,10 +174,12 @@ const toggleFlow = (value: string) => {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 describe('under the pool gate', () => {
@@ -153,13 +187,21 @@ describe('under the pool gate', () => {
     describePool.mockReturnValue(new Promise(() => undefined));
     openPage();
     expect(screen.getByText('Loading user pool')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: 'Edit user pool client' })).toBeInTheDocument();
+    expect(heading()).toBe('Edit user pool client');
   });
 
   it('shows "User pool not found" for a pool the emulator does not hold, and reads no client', async () => {
     describePool.mockResolvedValue({ kind: 'not-found' });
     openPage();
     expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
+    expect(describeClient).not.toHaveBeenCalled();
+  });
+
+  it('shows "User pool not found" for a pool id of no form, and sends nothing', async () => {
+    openPage(ID, CONNECTED, 'not-an-id');
+    expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(describePool).not.toHaveBeenCalled();
     expect(describeClient).not.toHaveBeenCalled();
   });
 
@@ -185,7 +227,7 @@ it('opens titled "Edit user pool client" with the notice word, the fields from t
   const { resources, container } = openPage();
   await opened();
   expect(resources).toHaveBeenCalledWith({ word: 'user pool clients' });
-  expect(screen.getByRole('heading', { level: 1, name: 'Edit user pool client' })).toBeInTheDocument();
+  expect(heading()).toBe('Edit user pool client');
   expect(
     screen.getByText('Saving sends every setting of the user pool client, the ones not on this form as they are now.'),
   ).toBeInTheDocument();
@@ -278,12 +320,12 @@ describe('a client with rotation on', () => {
     saveRead.mockResolvedValue(atSave(on));
     const { handOver } = openPage();
     await opened();
-    expect(screen.getByText(ROTATION)).toBeInTheDocument();
+    expect(errorAt('Authentication flows')).toBe(ROTATION);
     fireEvent.change(name(), { target: { value: 'Renamed' } });
     fireEvent.click(save());
     await waitFor(() => expect(saveRead).toHaveBeenCalledOnce());
     await waitFor(() => expect(save()).not.toHaveAttribute('aria-disabled'));
-    expect(screen.getByText(ROTATION)).toBeInTheDocument();
+    expect(errorAt('Authentication flows')).toBe(ROTATION);
     expect(update).not.toHaveBeenCalled();
     expect(handOver).not.toHaveBeenCalled();
     expect(name()).toHaveValue('Renamed');
@@ -295,7 +337,7 @@ describe('a client with rotation on', () => {
     openPage();
     await opened();
     toggleFlow('ALLOW_REFRESH_TOKEN_AUTH');
-    expect(screen.queryByText(ROTATION)).not.toBeInTheDocument();
+    expect(errorAt('Authentication flows')).toBeUndefined();
     fireEvent.click(save());
     await waitFor(() => expect(update).toHaveBeenCalledOnce());
     expect(update.mock.calls[0]?.[3]).toMatchObject({
@@ -354,9 +396,10 @@ it('shows a conflict with each field and "now {value}", keeps the entries, sends
   fireEvent.change(name(), { target: { value: 'Mine' } });
   fireEvent.change(access(), { target: { value: '25' } });
   fireEvent.click(save());
-  expect(await screen.findByText('This user pool client changed while you were editing it')).toBeInTheDocument();
-  expect(document.body).toHaveTextContent('User pool client name (now Renamed outside)');
-  expect(document.body).toHaveTextContent('Access token validity (now 15 minutes)');
+  await waitFor(() => expect(page.findAlert()).not.toBeNull());
+  const conflict = alertOf();
+  expect(conflict.header).toBe('This user pool client changed while you were editing it');
+  expect([...conflict.content.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['User pool client name (now Renamed outside)', 'Access token validity (now 15 minutes)']);
   expect(update).not.toHaveBeenCalled();
   expect(handOver).not.toHaveBeenCalled();
   expect(name()).toHaveValue('Mine');
@@ -373,7 +416,8 @@ it('shows an untouched field changed elsewhere with its new value after a confli
   await opened();
   fireEvent.change(name(), { target: { value: 'Mine' } });
   fireEvent.click(save());
-  expect(await screen.findByText('This user pool client changed while you were editing it')).toBeInTheDocument();
+  await waitFor(() => expect(page.findAlert()).not.toBeNull());
+  expect(alertOf().header).toBe('This user pool client changed while you were editing it');
   expect(refresh()).toHaveValue('60');
 });
 
@@ -397,7 +441,8 @@ describe("the save's read", () => {
 
   it('finds the client gone → "User pool client not found" in the form, nothing sent', async () => {
     await saveWith(() => saveRead.mockResolvedValue({ kind: 'not-found' }));
-    expect(await screen.findByText('User pool client not found')).toBeInTheDocument();
+    await waitFor(() => expect(page.findAlert()).not.toBeNull());
+    expect(alertOf().header).toBe('User pool client not found');
     await staysWithTheEntries();
   });
 
@@ -412,8 +457,10 @@ describe("the save's read", () => {
         }),
       ),
     );
-    expect(await screen.findByText(/Broken\./)).toBeInTheDocument();
-    expect(screen.getByText('DescribeUserPoolClient failed')).toBeInTheDocument();
+    await waitFor(() => expect(page.findAlert()).not.toBeNull());
+    const failed = alertOf();
+    expect(failed.header).toBe('DescribeUserPoolClient failed');
+    expect(failed.content).toHaveTextContent('InternalErrorException: Broken.');
     await staysWithTheEntries();
   });
 
@@ -421,8 +468,10 @@ describe("the save's read", () => {
     await saveWith(() =>
       saveRead.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'DescribeUserPoolClient' })),
     );
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(screen.getByText(/DescribeUserPoolClient/)).toBeInTheDocument();
+    await waitFor(() => expect(page.findAlert()).not.toBeNull());
+    const unavailable = alertOf();
+    expect(unavailable.header).toBe('Not implemented by the emulator');
+    expect(unavailable.content).toHaveTextContent('501 Not Implemented for DescribeUserPoolClient');
     await staysWithTheEntries();
   });
 });
@@ -432,21 +481,23 @@ it.each([
     'a name the rule refuses',
     () => fireEvent.change(name(), { target: { value: 'a/b' } }),
     () => name(),
+    'User pool client name',
     'Use letters, digits, spaces and _ + = , . @ - only.',
   ],
   [
     'a validity out of its range',
     () => fireEvent.change(access(), { target: { value: '2' } }),
     () => access(),
+    'Access token validity',
     'Enter a whole number that is from 5 minutes to 1 day.',
   ],
-])('shows the message of %s, focuses it, and neither reads nor sends', async (_, fill, focused, message) => {
+])('shows the message of %s at its field, focuses it, and neither reads nor sends', async (_, fill, focused, label, message) => {
   openPage();
   await opened();
   fill();
   fireEvent.click(save());
   expect(focused()).toHaveFocus();
-  expect(screen.getByText(message)).toBeInTheDocument();
+  expect(errorAt(label)).toBe(message);
   expect(saveRead).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
 });
@@ -465,8 +516,10 @@ it("keeps every field and shows UpdateUserPoolClient with the emulator's reason 
   fireEvent.change(name(), { target: { value: 'Mine' } });
   fireEvent.change(access(), { target: { value: '30' } });
   fireEvent.click(save());
-  expect(await screen.findByText(/Bad client\./)).toBeInTheDocument();
-  expect(screen.getByText('UpdateUserPoolClient failed')).toBeInTheDocument();
+  await waitFor(() => expect(page.findAlert()).not.toBeNull());
+  const refused = alertOf();
+  expect(refused.header).toBe('UpdateUserPoolClient failed');
+  expect(refused.content).toHaveTextContent('InvalidParameterException: Bad client.');
   expect(name()).toHaveValue('Mine');
   expect(access()).toHaveValue('30');
   expect(save()).toBeEnabled();
@@ -479,8 +532,10 @@ it('answers 501 for UpdateUserPoolClient: stays with what was entered, names it,
   await opened();
   fireEvent.change(name(), { target: { value: 'Mine' } });
   fireEvent.click(save());
-  expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-  expect(screen.getByText(/UpdateUserPoolClient/)).toBeInTheDocument();
+  await waitFor(() => expect(page.findAlert()).not.toBeNull());
+  const unavailable = alertOf();
+  expect(unavailable.header).toBe('Not implemented by the emulator');
+  expect(unavailable.content).toHaveTextContent('501 Not Implemented for UpdateUserPoolClient');
   expect(name()).toHaveValue('Mine');
   expect(save()).toBeDisabled();
   fireEvent.click(save());
@@ -500,12 +555,91 @@ it('asks before "Cancel" discards a change: "Keep editing" keeps the form, "Disc
   await opened();
   fireEvent.change(name(), { target: { value: 'Mine' } });
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(await screen.findByText('Discard what you entered?')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-  await waitFor(() => expect(screen.queryByText('Discard what you entered?')).not.toBeInTheDocument());
+  await waitFor(() => expect(modalOf()).not.toBeNull());
+  expect(modalOf()?.findHeader().getElement().textContent).toBe('Discard what you entered?');
+  fireEvent.click(modalButton('Keep editing'));
+  await waitFor(() => expect(modalOf()).toBeNull());
   expect(path()).toBe(EDIT_PATH);
   expect(name()).toHaveValue('Mine');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(modalOf()).not.toBeNull());
+  fireEvent.click(modalButton('Discard'));
   await waitFor(() => expect(path()).toBe(CLIENT_PATH));
+});
+
+describe('the hand-over to S10, through the area', () => {
+  function Where() {
+    return <output aria-label="Address">{useLocation().pathname}</output>;
+  }
+  const address = () => screen.getByLabelText('Address').textContent;
+
+  function Layout() {
+    // As Studio counts them: the area was opened by a route change once the address is no longer the form's.
+    const { pathname } = useLocation();
+    return (
+      <AreaLayout
+        connection={{ engineOrigin: ENGINE, result: CONNECTED }}
+        headerSelector="#studio-header"
+        onContentTarget={vi.fn()}
+        onPageTitle={vi.fn()}
+        routeChanges={pathname === EDIT_PATH ? 0 : 1}
+      />
+    );
+  }
+
+  function openInArea() {
+    render(
+      <MemoryRouter initialEntries={[EDIT_PATH]}>
+        <QueryClientProvider client={new QueryClient()}>
+          <Where />
+          <Layout />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  function expectSaved() {
+    const flash = page.findFlashbar()?.findItemsByType('success')[0]?.findContent();
+    expect(flash?.getElement().textContent).toBe('User pool client Web renamed saved.');
+    expect(flash?.getElement().innerHTML).not.toContain(SECRET);
+  }
+
+  async function saveRenamed() {
+    await opened();
+    fireEvent.change(name(), { target: { value: 'Web renamed' } });
+    fireEvent.click(save());
+  }
+
+  it.each(['answers', 'fails'])(
+    'opens S10 at its address with the flash, which stays while the pool and then the client read %s',
+    async (outcome) => {
+      const poolAgain = deferred<PoolRead>();
+      const clientAgain = deferred<ClientRead>();
+      describePool.mockResolvedValueOnce(poolFound).mockReturnValueOnce(poolAgain.promise);
+      describeClient.mockResolvedValueOnce(found()).mockReturnValueOnce(clientAgain.promise);
+      openInArea();
+      await saveRenamed();
+      await waitFor(() => expect(address()).toBe(CLIENT_PATH));
+      expect(update).toHaveBeenCalledOnce();
+      await waitFor(expectSaved);
+      expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+      expect(screen.getByText('Loading user pool')).toBeInTheDocument();
+
+      await act(async () => poolAgain.resolve(poolFound));
+      await waitFor(() => expect(describeClient).toHaveBeenCalledTimes(2));
+      expect(screen.getByText('Loading user pool client')).toBeInTheDocument();
+      expectSaved();
+
+      if (outcome === 'answers') {
+        await act(async () => clientAgain.resolve(found({ ClientName: 'Web renamed' })));
+        await waitFor(() => expect(screen.getByRole('link', { name: 'Edit' })).toBeInTheDocument());
+      } else {
+        await act(async () =>
+          clientAgain.reject(new RequestError({ kind: 'not-implemented', operation: 'DescribeUserPoolClient' })),
+        );
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument());
+      }
+      expectSaved();
+    },
+  );
 });
