@@ -209,7 +209,7 @@ export function navigationHeader(page: Page): Locator {
 }
 
 /**
- * The words a navigation link is described by, as elements: what `aria-describedby` of the link at `href` names (R5.4,
+ * The words a navigation link is described by, as elements: what `aria-describedby` of `link` names (R5.4,
  * R5.5). The link must be in the page.
  */
 export async function describedBy(page: Page, link: Locator): Promise<Locator> {

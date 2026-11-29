@@ -53,7 +53,7 @@ import {
 } from './support/aws-entries';
 import { ACTION, addressOf, expectHome, heading, SIDE_NAVIGATION_ACTIVE, titleOf } from './support/frame';
 import { markPage, stillSamePage } from './support/home';
-import { RESOURCE_KINDS } from './support/aws-landing';
+import { expectLanding } from './support/aws-landing';
 import { Lines } from './support/lines';
 import {
   action,
@@ -298,17 +298,14 @@ test('studio.aws-entries-entry-with-a-screen-opens-it-from-another-screen', asyn
    */
   async function landingThenList(
     route: string,
+    label: string,
     entryPath: string,
     entry: string,
     trail: string[],
     identity: ListIdentity,
   ) {
     await page.goto(route);
-    await expect(page).toHaveURL(addressOf(route));
-    await expect(
-      page.getByRole('main').getByRole('heading', { level: 2, name: RESOURCE_KINDS, exact: true }),
-      `the landing page at ${route}: its heading "${RESOURCE_KINDS}"`,
-    ).toBeVisible();
+    await expectLanding(page, route, label);
     const link = navigationLink(page, entryPath);
     await expect(link, `the link at ${entryPath}`).toHaveText(entry);
     const atRoute = await navigationTree(page);
@@ -330,6 +327,7 @@ test('studio.aws-entries-entry-with-a-screen-opens-it-from-another-screen', asyn
     async () => {
       await landingThenList(
         '/aws/kms',
+        'AWS Key Management Service',
         '/aws/kms/keys',
         'Customer managed keys',
         ['EmuForge', 'AWS', 'KMS', 'Customer managed keys'],
@@ -343,6 +341,7 @@ test('studio.aws-entries-entry-with-a-screen-opens-it-from-another-screen', asyn
     async () => {
       await landingThenList(
         '/aws/ssm',
+        'Amazon Simple Systems Manager (SSM)',
         '/aws/ssm/parameters',
         'Parameter Store',
         ['EmuForge', 'AWS', 'Systems Manager', 'Parameter Store'],
@@ -441,12 +440,7 @@ test('studio.aws-entries-kind-without-a-screen-opens-its-page', async ({ ctx, pa
       await page.goto(EC2_LOAD_BALANCERS);
       await expectEntryPage(page, EC2_LOAD_BALANCERS, 'Load balancers');
       await action(page, goTo('EC2')).click(ACTION);
-      await expect(page).toHaveURL(addressOf('/aws/ec2'));
-      await expect(heading(page, 'Amazon Elastic Compute Cloud'), 'the h1 of the landing page').toBeVisible();
-      await expect(
-        page.getByRole('main').getByRole('heading', { level: 2, name: RESOURCE_KINDS, exact: true }),
-        `the landing page's heading "${RESOURCE_KINDS}"`,
-      ).toBeVisible();
+      await expectLanding(page, '/aws/ec2', 'Amazon Elastic Compute Cloud');
     },
   );
 
@@ -629,7 +623,7 @@ test('studio.aws-entries-sub-service-page-links-its-kinds', async ({ ctx, page, 
       await page.goto(path);
       await expectEntryPage(page, path, 'DynamoDB Accelerator (DAX)');
       await action(page, goTo('DynamoDB')).click(ACTION);
-      await expect(page).toHaveURL(addressOf('/aws/dynamodb'));
+      await expectLanding(page, '/aws/dynamodb', 'Amazon DynamoDB');
       await resourceKinds(page).getByRole('link', { name: 'Tables', exact: true }).click(ACTION);
       await expectList(page, '/aws/dynamodb/tables', 'Tables', LISTS.tables);
       await expect
