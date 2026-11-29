@@ -21,6 +21,16 @@ import {
   type ExecutionRow,
   type MachineRead,
 } from './machine-api';
+import {
+  describeExecution,
+  EXECUTION_OPERATIONS,
+  getExecutionHistory,
+  redriveExecution,
+  stopExecution,
+  type ExecutionRead,
+  type HistoryRow,
+  type StopReason,
+} from './execution-api';
 import { deleteStateMachine, listStateMachines, OPERATIONS, type StateMachineRow } from './machines-api';
 import { updateStateMachine, type MachineChanges } from './update-api';
 
@@ -88,6 +98,7 @@ function useStatesRead<T>(
   enabled: boolean,
   operation: string,
   read: (endpoint: string, signal: AbortSignal) => Promise<T>,
+  readAgainAfter?: (value: T) => number | false,
 ): StatesRead<T> {
   const [visit, setVisit] = useState(0);
   const active = enabled && endpoint !== undefined;
@@ -96,6 +107,11 @@ function useStatesRead<T>(
     queryFn: ({ signal }) => read(endpoint ?? noEndpoint(), signal),
     enabled: active,
     placeholderData: (previous) => previous,
+    refetchInterval: (current) =>
+      readAgainAfter === undefined || current.state.data === undefined || current.state.status === 'error'
+        ? false
+        : readAgainAfter(current.state.data),
+    refetchIntervalInBackground: true,
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -238,5 +254,77 @@ export function useUpdateStateMachine(
       void client.invalidateQueries({ queryKey: STATES_KEY });
     },
     [client, endpoint],
+  );
+}
+
+/** How long a running execution waits before it and its history are read again. */
+export const RUNNING_READ_MS = 2000;
+
+/** Whether an execution read says the execution is running: then it and its history are read again by themselves. */
+export function isRunning(read: ExecutionRead | undefined): boolean {
+  return read?.kind === 'found' && read.execution.status === 'RUNNING';
+}
+
+/**
+ * S6: the execution `arn`, `DescribeExecution`, found or not found. While the last answer says `RUNNING` it is read
+ * again every 2 seconds; "Refresh" and every change start a read of a key of their own, so an answer of a read that
+ * was out before is never shown after it.
+ */
+export function useExecution(endpoint: string | undefined, arn: string, enabled = true): StatesRead<ExecutionRead> {
+  return useStatesRead(
+    [...STATES_KEY, 'execution', arn],
+    endpoint,
+    enabled,
+    EXECUTION_OPERATIONS.describeExecution,
+    (at, signal) => describeExecution(at, arn, signal),
+    (value) => (isRunning(value) ? RUNNING_READ_MS : false),
+  );
+}
+
+/**
+ * S6: the history of the execution `arn`, a page of `GetExecutionHistory` at a time, oldest first. While `running`
+ * the shown page is read again in place every 2 seconds.
+ */
+export function useExecutionHistory(
+  endpoint: string | undefined,
+  arn: string,
+  running: boolean,
+  enabled = true,
+): TokenListing<HistoryRow> {
+  return useTokenListing<HistoryRow>({
+    key: [...STATES_KEY, 'history', arn],
+    endpoint,
+    enabled,
+    operation: EXECUTION_OPERATIONS.getExecutionHistory,
+    read: (at, token, signal) => getExecutionHistory(at, arn, token, signal),
+    readAgainAfter: () => (running ? RUNNING_READ_MS : false),
+  });
+}
+
+/** S6's "Stop": `StopExecution` of `arn`; a refusal rejects with its `RequestError`. The page reads again after it. */
+export function useStopExecution(
+  endpoint: string | undefined,
+): (arn: string, reason: StopReason, signal: AbortSignal) => Promise<void> {
+  return useCallback(
+    (arn, reason, signal) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      return stopExecution(endpoint, arn, reason, signal);
+    },
+    [endpoint],
+  );
+}
+
+/** S6's "Redrive": `RedriveExecution` of `arn`; a refusal rejects with its `RequestError`. */
+export function useRedriveExecution(endpoint: string | undefined): (arn: string, signal: AbortSignal) => Promise<void> {
+  return useCallback(
+    (arn, signal) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      return redriveExecution(endpoint, arn, signal);
+    },
+    [endpoint],
   );
 }

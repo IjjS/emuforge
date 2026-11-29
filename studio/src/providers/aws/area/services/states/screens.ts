@@ -4,6 +4,9 @@ import {
   CREATE_STATE_MACHINE_TITLE,
   EDIT_PATH,
   EDIT_TITLE,
+  EXECUTION_PATH,
+  executionName,
+  executionPageTitle,
   MACHINE_PATH,
   machineHref,
   machinePageTitle,
@@ -12,6 +15,7 @@ import {
 } from './format';
 import { CreateStateMachinePage } from './pages/create-state-machine-page';
 import { EditStateMachinePage } from './pages/edit-state-machine-page';
+import { ExecutionPage } from './pages/execution-page';
 import { STATE_MACHINES_TITLE, StateMachineListPage } from './pages/state-machine-list-page';
 import { StateMachinePage } from './pages/state-machine-page';
 
@@ -61,5 +65,23 @@ export const SCREENS: readonly ServiceScreen[] = [
     ],
     navigation: NAVIGATION,
     Page: EditStateMachinePage,
+  },
+  // S6, an execution (tasks 3, 5): below the Executions entry, which has no screen of its own. Its name and its
+  // machine's name come off the execution's ARN before any read; the machine's crumb leads to S3 of the ARN it names.
+  {
+    paths: [EXECUTION_PATH],
+    title: ({ arn }) => executionPageTitle(arn ?? ''),
+    crumbs: ({ arn }) => {
+      const parts = executionName(arn ?? '');
+      return parts === undefined
+        ? [{ text: STATE_MACHINES_TITLE, href: STATE_MACHINES_PATH }, { text: arn ?? '' }]
+        : [
+            { text: STATE_MACHINES_TITLE, href: STATE_MACHINES_PATH },
+            { text: parts.machine, href: machineHref(parts.machineArn) },
+            { text: parts.name },
+          ];
+    },
+    navigation: NAVIGATION,
+    Page: ExecutionPage,
   },
 ];
