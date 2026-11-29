@@ -47,10 +47,18 @@ import {
 } from './support/aws-landing';
 import type { Ctx } from './support/check';
 import { expectTarget } from './support/focus';
-import { ACTION, addressOf, expectHome, expectNoScreenYet, heading, providersSection } from './support/frame';
+import {
+  ACTION,
+  addressOf,
+  expectHome,
+  expectNoScreenYet,
+  heading,
+  providersSection,
+  SIDE_NAVIGATION,
+} from './support/frame';
 import { markPage, stillSamePage } from './support/home';
 import { Lines } from './support/lines';
-import { actions, crumbTrail } from './support/no-screen-part';
+import { action, actions, crumbTrail, goTo } from './support/no-screen-part';
 import { checkPrefix, isListBuckets } from './support/service-screens';
 import { Traffic } from './support/traffic';
 
@@ -227,7 +235,7 @@ test('studio.aws-landing-leads-to-the-parts-of-a-service', async ({ ctx, page })
       await landingPart(page, ELB.href).click(ACTION);
       await expect(page).toHaveURL(addressOf(ELB.href));
       await expect(heading(page, ELB.text), `the h1 "${ELB.text}"`).toBeVisible();
-      const goToEc2 = page.getByRole('main').getByRole('link', { name: 'Go to EC2', exact: true });
+      const goToEc2 = action(page, goTo('EC2'));
       await expect(goToEc2, '"Go to EC2"').toBeVisible();
       await goToEc2.click(ACTION);
       await expectLanding(page, EC2.route, EC2_LABEL);
@@ -499,7 +507,7 @@ test('studio.aws-navigation-marks-entries-without-a-screen', async ({ ctx, page 
         'links with words drawn beside them',
       ).toEqual([]);
       await expect(
-        page.locator(createWrapper().findSideNavigation().toSelector()).getByText(NO_SCREEN_YET).filter({ visible: true }),
+        page.locator(SIDE_NAVIGATION).getByText(NO_SCREEN_YET).filter({ visible: true }),
         'no visible text "No screen yet" in the navigation',
       ).toHaveCount(0);
     },
