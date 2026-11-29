@@ -123,7 +123,10 @@ test('studio.secretsmanager-forms-choose-key-function-and-region', async ({ ctx,
       await textbox(dialog, 'Policy document').fill(PUBLIC_POLICY, ACTION);
       await dialog.getByRole('checkbox', { name: 'Block public policy' }).check(ACTION);
       await button(dialog, 'Validate policy').click(ACTION);
-      await expect(dialog, 'the validation').toContainText('Policy validation passed.', { timeout: 30_000 });
+      await expect(dialog, "the emulator's public-policy check").toContainText('BlockPublicPolicyCheck', {
+        timeout: 30_000,
+      });
+      await expect(button(dialog, 'Save policy'), 'Save after that validation').toBeEnabled();
       await button(dialog, 'Save policy').click(ACTION);
       await expect(dialog, 'the refusal shown').toContainText(`PublicPolicyException: ${refusal?.message ?? ''}`, {
         timeout: 30_000,
@@ -134,7 +137,7 @@ test('studio.secretsmanager-forms-choose-key-function-and-region', async ({ ctx,
       await dialog.getByRole('checkbox', { name: 'Block public policy' }).uncheck(ACTION);
       if (await button(dialog, 'Save policy').isDisabled()) {
         await button(dialog, 'Validate policy').click(ACTION);
-        await expect(dialog, 'the validation').toContainText('Policy validation passed.', { timeout: 30_000 });
+        await expect(button(dialog, 'Save policy'), 'Save after validating again').toBeEnabled({ timeout: 30_000 });
       }
       await submit(page, 'Save policy');
       const held = (await f.client.getResourcePolicy({ SecretId: f.name })).ResourcePolicy;

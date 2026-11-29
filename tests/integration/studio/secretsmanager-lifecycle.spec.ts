@@ -30,7 +30,7 @@ test('studio.secretsmanager-store-generated', async ({ ctx, page }) => {
   const input = textbox(page, 'Secret value');
   await expect(input).not.toHaveValue('');
   const generated = await input.inputValue();
-  await textbox(page, 'Description').fill('Generated fixture');
+  await textbox(page, 'Description - optional').fill('Generated fixture');
   await (await openSelect(formField(page.getByRole('main'), 'KMS key'))).choose(key);
   const tags = ui.findAttributeEditor();
   await page.locator(tags.findAddButton().toSelector()).click();
