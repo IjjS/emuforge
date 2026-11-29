@@ -1,4 +1,12 @@
-import { DEFAULT_FLOWS, defaultUnit, VALIDITY_UNITS, type ValidityKind, type ValidityUnit } from './client-format';
+import type { UserPoolClient } from './clients-api';
+import {
+  DEFAULT_FLOWS,
+  defaultUnit,
+  isValidityUnit,
+  VALIDITY_UNITS,
+  type ValidityKind,
+  type ValidityUnit,
+} from './client-format';
 
 // The client form's fields, their starting values and their rules (issue 134, requirement "The forms"): S9 builds a
 // client from it, S11 fills it from a client. A number is typed text until the form is checked.
@@ -41,6 +49,28 @@ export function initialClientForm(): ClientForm {
   };
 }
 
+function validityOf(amount: number | undefined, unit: string | undefined, kind: ValidityKind): Validity {
+  return {
+    amount: amount === undefined ? '' : String(amount),
+    unit: isValidityUnit(unit) ? unit : defaultUnit(kind),
+  };
+}
+
+/**
+ * S11's form filled from `client`: its name and flows, each validity with its unit (one read without a unit shows the
+ * unit the emulator takes for it). The secret is not a field of S11.
+ */
+export function clientFormOf(client: UserPoolClient): ClientForm {
+  return {
+    name: client.name ?? '',
+    generateSecret: false,
+    flows: [...client.flows],
+    accessToken: validityOf(client.accessTokenValidity, client.units.accessToken, 'access'),
+    idToken: validityOf(client.idTokenValidity, client.units.idToken, 'id'),
+    refreshToken: validityOf(client.refreshTokenValidity, client.units.refreshToken, 'refresh'),
+  };
+}
+
 const NAME_CHARACTERS = /^[\p{L}\p{M}\p{Nd}_ +=,.@-]+$/u;
 
 /** The name's message, or `undefined` when it passes: 1 to 128 characters of the rule's alphabet, never trimmed. */
@@ -63,6 +93,8 @@ export function validityError(validity: Validity, kind: ValidityKind): string | 
 
 export interface ClientFormErrors {
   name?: string;
+  /** S11's rotation rule (`client-save.ts`); the form's own check of the fields never gives it. */
+  flows?: string;
   accessToken?: string;
   idToken?: string;
   refreshToken?: string;

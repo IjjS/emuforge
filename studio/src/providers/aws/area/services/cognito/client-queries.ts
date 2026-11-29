@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import type { RequestFailure } from '../../../../../lib/aws/request';
 import { failureOf, noEndpoint, useTokenListing, type TokenListing } from '../../components/use-token-listing';
 import type { ClientForm } from './client-form';
+import type { ClientSaveInput } from './client-save';
 import {
   createUserPoolClient,
   DESCRIBE_USER_POOL_CLIENT,
@@ -15,6 +16,7 @@ import {
   type ClientRow,
 } from './clients-api';
 import { isClientId, isPoolId } from './paths';
+import { updateUserPoolClient } from './update-client-api';
 
 // The TanStack Query hooks of the user pool clients (issue 134, design section 1). Every read is a request of its own
 // on every mount, "Refresh" and "Retry"; nothing of an earlier visit is shown. No key holds a client's secret: a key
@@ -111,6 +113,24 @@ export function useDeleteClient(
       await client.cancelQueries({ queryKey: CLIENT_KEYS.list(poolId) });
       void client.invalidateQueries({ queryKey: CLIENT_KEYS.list(poolId) });
       // The client's own read is marked old, not sent again: the client is gone, and S10 leaves for S8 without one.
+      void client.invalidateQueries({ queryKey: CLIENT_KEYS.client(poolId, clientId), refetchType: 'none' });
+    },
+    [endpoint, client],
+  );
+}
+
+/** "Save changes" of S11. Once `UpdateUserPoolClient` succeeds the pool's client lists and the client's reads are old. */
+export function useUpdateClient(
+  endpoint: string | undefined,
+): (poolId: string, clientId: string, input: ClientSaveInput, signal: AbortSignal) => Promise<void> {
+  const client = useQueryClient();
+  return useCallback(
+    async (poolId, clientId, input, signal) => {
+      if (endpoint === undefined) noEndpoint();
+      await updateUserPoolClient(endpoint, poolId, clientId, input, signal);
+      await client.cancelQueries({ queryKey: CLIENT_KEYS.list(poolId) });
+      void client.invalidateQueries({ queryKey: CLIENT_KEYS.list(poolId) });
+      // The edit form's own read of the client is marked old, not sent again: the save leaves for S10, which reads anew.
       void client.invalidateQueries({ queryKey: CLIENT_KEYS.client(poolId, clientId), refetchType: 'none' });
     },
     [endpoint, client],
