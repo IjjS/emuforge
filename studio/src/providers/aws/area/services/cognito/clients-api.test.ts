@@ -154,7 +154,7 @@ it('sends no secret flag unless checked, no validity left empty with its unit, a
   expect(one).not.toHaveProperty('ClientSecret');
 });
 
-it('carries CreateUserPoolClient and the emulator\'s code and message in a refusal', async () => {
+it("carries CreateUserPoolClient and the emulator's code and message in a refusal", async () => {
   answer.mockReturnValue(refusal('InvalidParameterException', 'Invalid range for token validity.'));
   await expect(createUserPoolClient(endpoint, POOL, form({}), signal())).rejects.toMatchObject({
     failure: {

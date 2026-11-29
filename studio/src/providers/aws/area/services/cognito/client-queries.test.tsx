@@ -4,7 +4,14 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../lib/aws/request';
-import { CLIENT_KEYS, clientReadKey, useClient, useClientListing, useCreateClient, useDeleteClient } from './client-queries';
+import {
+  CLIENT_KEYS,
+  clientReadKey,
+  useClient,
+  useClientListing,
+  useCreateClient,
+  useDeleteClient,
+} from './client-queries';
 import { initialClientForm } from './client-form';
 import {
   createUserPoolClient,
@@ -106,14 +113,23 @@ it('sends nothing for an id that is no client id and gives its failure with the 
     new RequestError({ kind: 'other', operation: 'DescribeUserPoolClient', code: 'Boom', message: 'no' }),
   );
   const { result } = renderHook(() => useClient(ENDPOINT, POOL, 'a1'), { wrapper });
-  await waitFor(() => expect(result.current.failure).toMatchObject({ code: 'Boom', operation: 'DescribeUserPoolClient' }));
+  await waitFor(() =>
+    expect(result.current.failure).toMatchObject({ code: 'Boom', operation: 'DescribeUserPoolClient' }),
+  );
 });
 
 it('holds no secret in any key', async () => {
   const { result } = renderHook(() => useClient(ENDPOINT, POOL, 'a1'), { wrapper });
   await waitFor(() => expect(result.current.read).toEqual(found));
   expect(clientReadKey(ENDPOINT, POOL, 'a1')).toEqual(['cognito', 'user-pool-client', POOL, 'a1', ENDPOINT]);
-  expect(JSON.stringify(client.getQueryCache().getAll().map(({ queryKey }) => queryKey))).not.toContain('top-secret');
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map(({ queryKey }) => queryKey),
+    ),
+  ).not.toContain('top-secret');
 });
 
 it("makes the client and, on its success, has the pool's client lists read again", async () => {
@@ -133,7 +149,9 @@ it("makes the client and, on its success, has the pool's client lists read again
 });
 
 it('reads no list again when the create is refused', async () => {
-  create.mockRejectedValue(new RequestError({ kind: 'other', operation: 'CreateUserPoolClient', code: 'X', message: 'y' }));
+  create.mockRejectedValue(
+    new RequestError({ kind: 'other', operation: 'CreateUserPoolClient', code: 'X', message: 'y' }),
+  );
   const { result } = renderHook(
     () => ({ listing: useClientListing(ENDPOINT, POOL), make: useCreateClient(ENDPOINT) }),
     { wrapper },
@@ -164,5 +182,10 @@ it("deletes and, on its success, reads the pool's client list again and marks th
   expect(remove).toHaveBeenCalledExactlyOnceWith(ENDPOINT, POOL, 'a1', signal);
   await waitFor(() => expect(result.current.listing.items).toEqual([]));
   expect(describe_).toHaveBeenCalledOnce();
-  expect(client.getQueryCache().findAll({ queryKey: CLIENT_KEYS.client(POOL, 'a1') }).map((query) => query.state.isInvalidated)).toEqual([true]);
+  expect(
+    client
+      .getQueryCache()
+      .findAll({ queryKey: CLIENT_KEYS.client(POOL, 'a1') })
+      .map((query) => query.state.isInvalidated),
+  ).toEqual([true]);
 });

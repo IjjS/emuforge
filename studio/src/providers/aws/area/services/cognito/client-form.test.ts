@@ -10,7 +10,7 @@ import {
   type Validity,
 } from './client-form';
 
-it('starts with an empty name, no secret, the emulator\'s three flows and the three validities empty', () => {
+it("starts with an empty name, no secret, the emulator's three flows and the three validities empty", () => {
   const form = initialClientForm();
   expect(form.name).toBe('');
   expect(form.generateSecret).toBe(false);
@@ -42,7 +42,7 @@ it.each([
   ['access', '1.5', 'hours'],
   ['access', '-5', 'minutes'],
   ['refresh', 'ten', 'days'],
-] as const)('refuses the %s validity %s %s with the range\'s message', (kind, amount, unit) => {
+] as const)("refuses the %s validity %s %s with the range's message", (kind, amount, unit) => {
   const message = validityError(v(amount, unit), kind);
   expect(message).toContain(kind === 'refresh' ? '60 minutes to 3,650 days' : '5 minutes to 1 day');
 });
