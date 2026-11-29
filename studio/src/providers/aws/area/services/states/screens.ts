@@ -10,6 +10,7 @@ import {
   MACHINE_PATH,
   machineHref,
   machinePageTitle,
+  START_PATH,
   STATE_MACHINES_PATH,
   STATES_PATH,
 } from './format';
@@ -17,6 +18,7 @@ import { CreateStateMachinePage } from './pages/create-state-machine-page';
 import { EditStateMachinePage } from './pages/edit-state-machine-page';
 import { ExecutionPage } from './pages/execution-page';
 import { STATE_MACHINES_TITLE, StateMachineListPage } from './pages/state-machine-list-page';
+import { StartExecutionPage, START_EXECUTION_TITLE } from './pages/start-execution-page';
 import { StateMachinePage } from './pages/state-machine-page';
 
 /** Step Functions' side navigation on its screens: "Step Functions" and "State machines". */
@@ -65,6 +67,18 @@ export const SCREENS: readonly ServiceScreen[] = [
     ],
     navigation: NAVIGATION,
     Page: EditStateMachinePage,
+  },
+  // S5, "Start execution" (task 3): below the machine's own address, its name off the ARN before any read.
+  {
+    paths: [START_PATH],
+    title: START_EXECUTION_TITLE,
+    crumbs: ({ arn }) => [
+      { text: STATE_MACHINES_TITLE, href: STATE_MACHINES_PATH },
+      { text: machinePageTitle(arn ?? ''), href: machineHref(arn ?? '') },
+      { text: START_EXECUTION_TITLE },
+    ],
+    navigation: NAVIGATION,
+    Page: StartExecutionPage,
   },
   // S6, an execution (tasks 3, 5): below the Executions entry, which has no screen of its own. Its name and its
   // machine's name come off the execution's ARN before any read; the machine's crumb leads to S3 of the ARN it names.

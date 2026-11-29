@@ -32,6 +32,7 @@ import {
   type StopReason,
 } from './execution-api';
 import { deleteStateMachine, listStateMachines, OPERATIONS, type StateMachineRow } from './machines-api';
+import { checkExecutionName, startExecution, startSyncExecution, type ExpressResult } from './start-api';
 import { updateStateMachine, type MachineChanges } from './update-api';
 
 // The TanStack Query hooks of the Step Functions screens (issue 86, design "The service's files"). Every read is a
@@ -326,5 +327,49 @@ export function useRedriveExecution(endpoint: string | undefined): (arn: string,
       return redriveExecution(endpoint, arn, signal);
     },
     [endpoint],
+  );
+}
+
+/** What S5's "Start" sends: the machine and its type, the name when given and the input as entered. */
+export interface StartRequest {
+  machineArn: string;
+  /** An `EXPRESS` machine starts synchronously; any other starts as a Standard one. */
+  type: StateMachineType;
+  /** Empty: none is sent, and a Standard machine's name check is skipped. */
+  name: string;
+  input: string;
+}
+
+/** What "Start" ended with: the name held and nothing sent, a Standard execution started, or an Express result. */
+export type StartResult =
+  { kind: 'held' } | { kind: 'started'; arn: string } | { kind: 'express'; result: ExpressResult };
+
+/**
+ * S5's "Start". A Standard machine: the name check when a name is given, then `StartExecution` only when the name is
+ * free; on a start the machine's executions read again. An Express machine: `StartSyncExecution` with no name check,
+ * answered when the execution has ended; nothing is read again, since the emulator keeps no Express execution. A
+ * failure of any call rejects with its `RequestError`, which names its operation, and nothing after it is sent.
+ */
+export function useStartExecution(
+  endpoint: string | undefined,
+): (request: StartRequest, signal: AbortSignal) => Promise<StartResult> {
+  const client = useQueryClient();
+  return useCallback(
+    async ({ machineArn, type, name, input }, signal) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      const start = { machineArn, input, ...(name === '' ? {} : { name }) };
+      if (type === 'EXPRESS') {
+        return { kind: 'express', result: await startSyncExecution(endpoint, start, signal) };
+      }
+      if (name !== '' && (await checkExecutionName(endpoint, machineArn, name, signal)) === 'held') {
+        return { kind: 'held' };
+      }
+      const { arn } = await startExecution(endpoint, start, signal);
+      void client.invalidateQueries({ queryKey: [...STATES_KEY, 'executions'] });
+      return { kind: 'started', arn };
+    },
+    [client, endpoint],
   );
 }
