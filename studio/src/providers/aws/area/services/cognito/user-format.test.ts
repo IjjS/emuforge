@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   attributeRowErrors,
+  enabledIndicatorType,
   enabledText,
   LOWER_CASE_SENTENCE,
   passwordPolicyText,
   sentAttributes,
   signInKind,
+  statusIndicatorType,
   statusText,
   usernameError,
   usernameField,
@@ -116,4 +118,13 @@ describe("the pool's password policy", () => {
     expect(passwordPolicyText({})).toBe('');
     expect(passwordPolicyText({ minimumLength: 12 })).toBe('Minimum length 12.');
   });
+});
+
+it('gives each status and the enabled flag an indicator type, none when absent', () => {
+  expect(
+    [undefined, '', 'CONFIRMED', 'UNCONFIRMED', 'FORCE_CHANGE_PASSWORD', 'RESET_REQUIRED', 'X'].map(
+      statusIndicatorType,
+    ),
+  ).toEqual([undefined, undefined, 'success', 'pending', 'pending', 'warning', 'warning']);
+  expect([undefined, true, false].map(enabledIndicatorType)).toEqual([undefined, 'success', 'stopped']);
 });

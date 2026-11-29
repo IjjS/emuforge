@@ -22,7 +22,7 @@ const BODY = 'The user is removed from your local emulator. This cannot be undon
 
 beforeEach(() => remove.mockReset().mockResolvedValue(undefined));
 
-function open(username = 'carol') {
+function open(username = 'carol', email?: string) {
   const deleted = vi.fn();
   function Area() {
     const root = useRef<HTMLDivElement>(null);
@@ -40,6 +40,7 @@ function open(username = 'carol') {
                 endpoint={endpoint}
                 poolId={POOL}
                 username={username}
+                email={email}
                 unavailable={unavailable}
                 onUnavailable={() => setUnavailable(true)}
                 onDeleted={deleted}
@@ -85,6 +86,21 @@ it('names the user, says what goes, and asks for delete typed exactly', async ()
   type(field);
   expect(action).toBeEnabled();
   expect(remove).not.toHaveBeenCalled();
+});
+
+it("shows the user's email as the first line of the body when the user has one, the header unchanged", async () => {
+  open('9f2c1d3e-0000-4000-8000-000000000001', 'alice@example.com');
+  const { modal } = await controls();
+  expect(modal.getElement()).toHaveAccessibleName('Delete user 9f2c1d3e-0000-4000-8000-000000000001?');
+  const first = modal.findContent().getElement().querySelector('p');
+  expect(first).toHaveTextContent('Email alice@example.com');
+  expect(modal.findContent().getElement()).toHaveTextContent(BODY);
+});
+
+it('shows no email line for a user with none', async () => {
+  open();
+  const { modal } = await controls();
+  expect(modal.findContent().getElement().querySelector('p')).toHaveTextContent(BODY);
 });
 
 it('sends AdminDeleteUser with the pool and the username as listed, both buttons inactive while it is out', async () => {
