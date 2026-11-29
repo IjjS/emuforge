@@ -26,7 +26,7 @@ import { KeyState } from '../components/lifecycle/key-state';
 import { Lifecycle } from '../components/lifecycle/lifecycle';
 import { useLifecycleAction, type LifecycleAction } from '../components/lifecycle/use-lifecycle-action';
 import { Rotation } from '../components/rotation/rotation';
-import { KEYS_PATH } from '../paths';
+import { KEY_LIST_PATH } from '../paths';
 import { connectionFailure, KMS_KEYS, readFailureState, useKmsKey } from '../queries';
 
 type ReadKey = KeyMetadata & { KeyId: string };
@@ -245,7 +245,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
             <Box textAlign="center">
               <SpaceBetween size="xs">
                 <Box variant="strong">Key not found</Box>
-                <Link ref={returnLink} href={KEYS_PATH} onFollow={handleFollow}>
+                <Link ref={returnLink} href={KEY_LIST_PATH} onFollow={handleFollow}>
                   View customer managed keys
                 </Link>
               </SpaceBetween>

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { areaPage } from '../../area-page';
 import { entryFaults, entryHasScreen } from '../../entries';
 import { collectScreens } from '../../screens';
-import { ENTRIES } from './entries';
+import { ENTRIES, INTRODUCTION } from './entries';
 import { SCREENS } from './screens';
 
 const folder = 'logs';
@@ -63,9 +64,36 @@ describe('CloudWatch Logs entries', () => {
     expect(builtEntries.map(({ label }) => label)).toEqual(['Log groups', 'Log streams']);
   });
 
-  it('registers the group list at both the service route and its entry path', () => {
-    const list = SCREENS.find((screen) => screen.paths.includes('/aws/logs'));
+  it('registers the group list at its entry path only', () => {
+    const list = SCREENS.find((screen) => screen.paths.includes('/aws/logs/log-groups'));
     expect(list?.title).toBe('Log groups');
-    expect(SCREENS.find((screen) => screen.paths.includes('/aws/logs/log-groups'))).toBe(list);
+    expect(SCREENS.find((screen) => screen.paths.includes('/aws/logs'))).toBeUndefined();
+  });
+});
+
+describe("CloudWatch Logs's landing page and list (issue 699)", () => {
+  const route = '/aws/logs';
+  const list = '/aws/logs/log-groups';
+  const listPaths = [list];
+
+  it('declares the introduction of its landing page', () => {
+    expect(INTRODUCTION).toBe('Log groups and log streams that hold the lines your resources write.');
+  });
+
+  it('registers no screen at its route and its list at its own path', () => {
+    expect(SCREENS.filter((screen) => screen.paths.includes(route))).toEqual([]);
+    const own = SCREENS.filter((screen) => screen.paths.includes(list));
+    expect(own).toHaveLength(1);
+    expect(own[0]?.paths).toEqual(listPaths);
+  });
+
+  it('shows the landing page at its route and the list, with its title and crumbs, at its own path', () => {
+    expect(areaPage(route)).toMatchObject({ kind: 'landing', introduction: INTRODUCTION });
+    for (const path of listPaths) {
+      expect(areaPage(path)).toMatchObject({
+        kind: 'screen',
+        screen: { title: 'Log groups', crumbs: [{ text: 'Log groups' }] },
+      });
+    }
   });
 });

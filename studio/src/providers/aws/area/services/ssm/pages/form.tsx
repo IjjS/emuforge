@@ -42,7 +42,7 @@ import {
 import { NAME_CONSTRAINT, ParameterFields, type ParameterErrors } from '../components/form/parameter-fields';
 import { useStartKey } from '../components/form/start-key';
 import { GET_PARAMETER, getParameterValue, PUT_PARAMETER, putParameter } from '../form-api';
-import { PARAMETER_STORE_PATH, parameterName, parameterPath } from '../paths';
+import { PARAMETERS_PATH, parameterName, parameterPath } from '../paths';
 import { useParameterMetadata, useParameterValue, useRefreshParameterSave, useUnsupportedOperation } from '../queries';
 
 function MissingParameter({ name }: { name: string }) {
@@ -59,7 +59,7 @@ function MissingParameter({ name }: { name: string }) {
             'No parameter name was provided.'
           )}
         </Box>
-        <Link href={PARAMETER_STORE_PATH} onFollow={follow}>
+        <Link href={PARAMETERS_PATH} onFollow={follow}>
           Back to Parameter Store
         </Link>
       </SpaceBetween>
@@ -145,7 +145,7 @@ function ParameterForm({
   const { errors, policies } = validate(draft, editing);
   const tagCheck = checkTagRows(draft.tags, undefined, TAG_RULES);
   const invalid = Object.keys(errors).length > 0 || tagCheck.firstInvalid !== undefined;
-  const cancelPath = editing ? parameterPath(name) : PARAMETER_STORE_PATH;
+  const cancelPath = editing ? parameterPath(name) : PARAMETERS_PATH;
   const blocked = writes.failure ?? (editing ? reads.failure : undefined);
   // An edit with nothing changed writes nothing: it would only make a new version.
   const changed = Object.keys(changes).length > 0 || keyPick !== undefined || draft.value !== '';

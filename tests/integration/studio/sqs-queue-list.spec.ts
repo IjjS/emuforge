@@ -11,6 +11,7 @@ import type { Page } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
 import { crumbs, expectLine, notStartedOn } from './support/aws-area';
+import { expectLanding } from './support/aws-landing';
 import { ACTION, addressOf, heading, SIDE_NAVIGATION, SIDE_NAVIGATION_ACTIVE } from './support/frame';
 import { Lines } from './support/lines';
 import { expectNoScreenPart } from './support/no-screen-part';
@@ -82,16 +83,14 @@ test('studio.sqs-routes-lead-to-the-queue-screens', async ({ ctx, page }) => {
   const table = page.locator(TABLE).first();
 
   await lines.line(
-    'Open `/aws/sqs/queues` directly → the same list as at `/aws/sqs`, the address unchanged; the crumbs `EmuForge > AWS > SQS > Queues`; the side navigation "SQS" with the entry "Queues", current',
+    'Open `/aws/sqs` → the landing page (`h1` "Amazon Simple Queue Service"); open `/aws/sqs/queues` directly → the queue list, the address unchanged; the crumbs `EmuForge > AWS > SQS > Queues`; the side navigation "SQS" with the entry "Queues", current',
     async () => {
-      await open(page, SQS_PATH, LIST_H1);
-      await search(page, p);
-      await expectRows(table, (r) => r.Name, [fifo.name, standard.name].sort(), 'the rows at /aws/sqs');
-      const atService = await rowsOf(table);
+      await page.goto(SQS_PATH);
+      await expectLanding(page, SQS_PATH, SERVICE_LABEL);
       await open(page, QUEUES_PATH, LIST_H1);
       await expect(page).toHaveURL(addressOf(QUEUES_PATH));
       await search(page, p);
-      await expectRows(table, (r) => r, atService, 'the rows at /aws/sqs/queues, as at /aws/sqs');
+      await expectRows(table, (r) => r.Name, [fifo.name, standard.name].sort(), 'the rows at /aws/sqs/queues');
       expect(await crumbs(page), 'the crumbs').toEqual(['EmuForge', 'AWS', 'SQS', 'Queues']);
       const navigation = page.locator(SIDE_NAVIGATION);
       await expect(navigation.getByRole('link', { name: NAVIGATION_HEADER, exact: true })).toBeVisible();
@@ -146,9 +145,9 @@ test('studio.sqs-queues-made-outside-are-listed-with-counts', async ({ ctx, page
   expect(direct, 'the first queue, directly').toEqual({ available: 3, inFlight: 1, delayed: 1 });
 
   await lines.line(
-    'Open `/aws/sqs` → each queue with its type, and Available, In flight and Delayed as the emulator reports them (3, 1, 1); the source\'s "Dead-letter queue" names the dead-letter queue, whose "Dead-letter queue for" names the source; each name leads to its queue\'s page',
+    'Open `/aws/sqs/queues` → each queue with its type, and Available, In flight and Delayed as the emulator reports them (3, 1, 1); the source\'s "Dead-letter queue" names the dead-letter queue, whose "Dead-letter queue for" names the source; each name leads to its queue\'s page',
     async () => {
-      await open(page, SQS_PATH, LIST_H1);
+      await open(page, QUEUES_PATH, LIST_H1);
       await search(page, p);
       const pick = (r: Record<string, string>) => [
         r.Name,
@@ -181,7 +180,7 @@ test('studio.sqs-queues-made-outside-are-listed-with-counts', async ({ ctx, page
   );
 
   await lines.line('Send one message directly, then "Refresh" → the first queue\'s Available is 4, as the emulator reports', async () => {
-    await open(page, SQS_PATH, LIST_H1);
+    await open(page, QUEUES_PATH, LIST_H1);
     await search(page, orders.name);
     await expectRows(table, (r) => [r.Name, r.Available], [[orders.name, '3']], 'before the send');
     await sendDirect(ctx, port, orders.url, 'one more');
@@ -210,7 +209,7 @@ test('studio.sqs-queue-search-and-pages', async ({ ctx, page }) => {
   await lines.line(
     'Search the first prefix with page size 10 → 10 queues, "next page" shows the other 2, none of the other prefix',
     async () => {
-      await open(page, SQS_PATH, LIST_H1);
+      await open(page, QUEUES_PATH, LIST_H1);
       await search(page, first);
       await expectRows(table, (r) => r.Name, names.slice(0, 10), 'the first page');
       await listed(
@@ -228,7 +227,7 @@ test('studio.sqs-queue-search-and-pages', async ({ ctx, page }) => {
     async () => {
       // The case of the letter the check itself put in the names (`-a` → `-A`), whatever the run's prefix.
       const changed = `${p}-A`;
-      await open(page, SQS_PATH, LIST_H1);
+      await open(page, QUEUES_PATH, LIST_H1);
       await search(page, changed);
       await expect(table.getByText(NO_MATCHES, { exact: true })).toBeVisible({ timeout: 15_000 });
       await expect(table.getByText(noMatchText(changed))).toBeVisible();
@@ -254,13 +253,13 @@ test('studio.sqs-emulator-restart-shows-the-empty-emulator', async ({ ctx, page,
   const queue = await seeded.queue(`${p}-kept`);
   const table = page.locator(TABLE).first();
 
-  await open(page, SQS_PATH, LIST_H1);
+  await open(page, QUEUES_PATH, LIST_H1);
   await expectRows(table, (r) => r.Name, [queue.name], 'the list before the restart');
   const second = await context.newPage();
   await open(second, queuePath(queue.name), queue.name);
 
   await lines.line(
-    'The emulator restarted → `/aws/sqs` shows "No queues" and its text, and the queue\'s page "No queue named {name}", without a reload',
+    'The emulator restarted → `/aws/sqs/queues` shows "No queues" and its text, and the queue\'s page "No queue named {name}", without a reload',
     async () => {
       await emulator.stop();
       // A read while the emulator is stopped fails; each page reads again by itself once it is connected again.

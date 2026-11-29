@@ -21,7 +21,6 @@ import { SERVICES_ON_DISK } from './support/home';
 import { Lines } from './support/lines';
 
 const S3 = 'Amazon Simple Storage Service';
-const BUCKETS = 'Buckets';
 
 const WITH = SERVICES_ON_DISK.filter((service) => service.hasScreen).map((service) => service.label);
 const WITHOUT = SERVICES_ON_DISK.filter((service) => !service.hasScreen).map((service) => service.label);
@@ -87,7 +86,7 @@ test('studio.home-providers-line-counts-services-with-a-screen', async ({ ctx, p
   );
 
   await lines.line(
-    'Open `/` → under "Amazon Web Services" in "Providers" the line reads "S services · W with a Studio screen", and no text of the section says "no Studio screen yet"; following "Amazon Simple Storage Service" from the section opens the bucket list, whose `h1` is "Buckets" (regression, issue 494)',
+    'Open `/` → under "Amazon Web Services" in "Providers" the line reads "S services · W with a Studio screen", and no text of the section says "no Studio screen yet"; following "Amazon Simple Storage Service" from the section opens the landing page of S3 at `/aws/s3`, whose `h1` is "Amazon Simple Storage Service" (regression, issue 494)',
     async () => {
       const section = providersSection(page);
       await expect(section.getByRole('link', { name: 'Amazon Web Services' })).toBeVisible();
@@ -97,7 +96,7 @@ test('studio.home-providers-line-counts-services-with-a-screen', async ({ ctx, p
       expect(text, 'the section does not say "no Studio screen yet"').not.toContain('no Studio screen yet');
       await section.getByRole('link', { name: S3, exact: true }).click(ACTION);
       await expect(page).toHaveURL(addressOf('/aws/s3'));
-      await expectInAwsArea(page, BUCKETS);
+      await expectInAwsArea(page, S3);
     },
   );
 
@@ -149,7 +148,7 @@ test('studio.aws-index-groups-services-by-screen', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Follow "Amazon Simple Storage Service" from the first group → the bucket list; go back and follow the first link of the second group → that service\'s "no screen yet" page, with its label as the `h1`',
+    'Follow "Amazon Simple Storage Service" from the first group → the landing page of S3; go back and follow the first link of the second group → that service\'s "no screen yet" page, with its label as the `h1`',
     async () => {
       await page.goto('/aws');
       await expectInAwsArea(page, 'Amazon Web Services');
@@ -158,7 +157,7 @@ test('studio.aws-index-groups-services-by-screen', async ({ ctx, page }) => {
         .getByRole('link', { name: S3, exact: true })
         .click(ACTION);
       await expect(page).toHaveURL(addressOf('/aws/s3'));
-      await expectInAwsArea(page, BUCKETS);
+      await expectInAwsArea(page, S3);
       await page.goBack();
       await expectInAwsArea(page, 'Amazon Web Services');
       const first = WITHOUT[0] ?? '';

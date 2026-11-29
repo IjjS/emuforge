@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import AwsArea from '../../../index';
-import { PARAMETER_CREATE_PATH, PARAMETER_STORE_PATH, parameterEditPath, parameterPath } from '../paths';
+import { PARAMETER_CREATE_PATH, PARAMETERS_PATH, parameterEditPath, parameterPath } from '../paths';
 import { useParameterListing } from '../queries';
 
 const NAME = '/app/database/password';
@@ -300,7 +300,7 @@ function fillCreate() {
 
 describe('Parameter Store forms', () => {
   it('F1 opens routed forms from the list and detail and starts editing with no value', async () => {
-    const { where } = open(PARAMETER_STORE_PATH);
+    const { where } = open(PARAMETERS_PATH);
     const entry = await screen.findByRole('link', { name: 'Create parameter' });
     expect(entry).toHaveAttribute('href', PARAMETER_CREATE_PATH);
     fireEvent.click(entry);
@@ -558,7 +558,7 @@ describe('Parameter Store forms', () => {
     describeParameters.mockImplementation(() => answer({ Parameters: [{ Name: `${NAME}-other` }] }));
     open(parameterEditPath(NAME));
     expect(await screen.findByText(isMissing)).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Back to Parameter Store' })).toHaveAttribute('href', PARAMETER_STORE_PATH);
+    expect(screen.getByRole('link', { name: 'Back to Parameter Store' })).toHaveAttribute('href', PARAMETERS_PATH);
     expect(ui.findForm()).toBeNull();
     expect(putParameter).not.toHaveBeenCalled();
   });

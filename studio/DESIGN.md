@@ -241,8 +241,11 @@ Studio has two layers, and each screen belongs to exactly one.
 
 **The Two-Layer Rule.** Studio's design stops at the edge of a provider area, and the provider's stops at the edge
 of Studio's. No Studio rule matches the area's root or anything inside it; no provider class or rule reaches
-Studio's own elements, `html` or `body`. An EmuForge-only state inside a provider area (the `/aws` index, "no
-screen yet", the area's "Page not found") is built from the provider's design system, not from this one. Studio's
+Studio's own elements, `html` or `body`. An EmuForge-only state inside a provider area (the `/aws` index, a
+service's landing page, "no screen yet", the area's "Page not found") is built from the provider's design system,
+not from this one. A service's landing page alone may leave Cloudscape's page patterns for markup and CSS of the
+area's own while keeping Cloudscape's tokens for every value (`references/aws-area.md`, "Inside the area:
+Cloudscape"). Studio's
 own layer is in the current language; the AWS area is English in every language, and its root says so with
 `lang="en"`, so the frame on an area page is the one place where two languages sit side by side, each marked.
 

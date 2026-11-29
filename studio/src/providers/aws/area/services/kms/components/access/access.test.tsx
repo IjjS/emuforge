@@ -114,7 +114,7 @@ function openRefreshableAccess() {
             {flash.shown && <AreaFlash result={flash.shown} onDismiss={flash.dismiss} onAnnounce={flash.announce} />}
             <button onClick={read.refresh}>Refresh</button>
             {read.key && <h1>{read.key.Description}</h1>}
-            {keyMissing && <a href="/aws/kms">View customer managed keys</a>}
+            {keyMissing && <a href="/aws/kms/keys">View customer managed keys</a>}
             <div hidden={keyMissing}>
               <Access connection={online} keyId={keyId} keyMissing={keyMissing} metadata={read.key ?? undefined} />
             </div>

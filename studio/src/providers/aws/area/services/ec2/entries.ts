@@ -1,5 +1,7 @@
 import type { EntryGroup } from '../../entries';
 
+export const INTRODUCTION = 'Virtual machines, with their volumes, key pairs and security groups.';
+
 export const ENTRIES: readonly EntryGroup[] = [
   {
     name: 'Amazon EC2',

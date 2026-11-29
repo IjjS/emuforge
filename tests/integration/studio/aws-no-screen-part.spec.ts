@@ -85,6 +85,7 @@ import {
   pathPlaceProblems,
 } from './support/no-screen-part';
 import { focusInNavigation, navigationStops } from './support/aws-entries';
+import { expectLanding, landingPart } from './support/aws-landing';
 import { checkPrefix, scrollsSideways } from './support/service-screens';
 import {
   H1 as BUCKETS_H1,
@@ -113,8 +114,8 @@ const S3 = PART_SERVICES.s3;
 const LAMBDA = PART_SERVICES.lambda;
 const IAM = PART_SERVICES.iam;
 
-/** The first action under S3 (R4.7). */
-const GO_TO_BUCKETS = goTo(S3.first);
+/** The first action under S3 (R4.7): to the landing page, named by the service's crumb (issue 699, R4.1). */
+const GO_TO_S3 = goTo(S3.crumb);
 
 /**
  * A path of S3 that is no part: no screen matches it and it is no entry's path, so it opens the generic page. Until
@@ -146,7 +147,7 @@ async function chooseSectionButton(page: Page, section: string, name: string): P
   await control.first().click(ACTION);
 }
 
-/** Waits for the bucket list at `/aws/s3` or `at`, read: its `h1` and its table. */
+/** Waits for the bucket list at `at` (`/aws/s3/buckets`; `/aws/s3` is the landing page, issue 699), read: its `h1`. */
 async function expectBucketList(page: Page, at: string): Promise<void> {
   await expect(page).toHaveURL(addressOf(at));
   await expect(heading(page, BUCKETS_H1), `the bucket list's h1 "${BUCKETS_H1}"`).toBeVisible();
@@ -228,7 +229,7 @@ test('studio.aws-no-screen-part-says-what-is-missing', async ({ ctx, page }) => 
       await fromTagsEdit();
       await expectNoScreenPart(page, S3.label, edit);
       await expect(page).toHaveTitle(titleOf(NO_SCREEN_PART_H1));
-      await expectTarget(page, NO_SCREEN_PART_H1, GO_TO_BUCKETS);
+      await expectTarget(page, NO_SCREEN_PART_H1, GO_TO_S3);
     },
   );
 
@@ -267,29 +268,29 @@ test('studio.aws-no-screen-part-says-what-is-missing', async ({ ctx, page }) => 
   );
 
   await lines.line(
-    'From "Edit" of "Tags" again: "Go to Buckets" → the address is `/aws/s3`, the `h1` is "Buckets", without a document load',
+    'From "Edit" of "Tags" again: "Go to S3" → the address is `/aws/s3`, the landing page (the `h1` is "Amazon Simple Storage Service"), without a document load',
     async () => {
       await fromTagsEdit();
       await expectNoScreenPart(page, S3.label, edit);
-      await action(page, GO_TO_BUCKETS).click(ACTION);
-      await expectBucketList(page, S3.firstPath);
+      await action(page, GO_TO_S3).click(ACTION);
+      await expectLanding(page, S3.route, S3.label);
       expect(await stillSamePage(page), 'no document was loaded').toBe(true);
     },
   );
 
   await lines.line(
-    'Back, then the crumb "S3" → the bucket list; Back, then the crumb "Buckets" → `/aws/s3/buckets` and the bucket list; Back, then "Go to Home" → Studio\'s home at `/`',
+    'Back, then the crumb "S3" → the landing page; Back, then the crumb "Buckets" → `/aws/s3/buckets` and the bucket list; Back, then "Go to Home" → Studio\'s home at `/`',
     async () => {
-      // The Given: the bucket list reached by "Go to Buckets" from the page.
+      // The Given: the landing page reached by "Go to S3" from the page.
       await fromTagsEdit();
       await expectNoScreenPart(page, S3.label, edit);
-      await action(page, GO_TO_BUCKETS).click(ACTION);
-      await expectBucketList(page, S3.firstPath);
+      await action(page, GO_TO_S3).click(ACTION);
+      await expectLanding(page, S3.route, S3.label);
 
       await page.goBack();
       await expectNoScreenPart(page, S3.label, edit);
       await crumbLink(page, S3.crumb).click(ACTION);
-      await expectBucketList(page, S3.firstPath);
+      await expectLanding(page, S3.route, S3.label);
 
       await page.goBack();
       await expectNoScreenPart(page, S3.label, edit);
@@ -507,7 +508,7 @@ test('studio.aws-no-screen-part-same-page-at-every-unlisted-path', async ({ ctx,
   );
 
   await lines.line(
-    'Open `/aws/lambda/functions/function/<p>-fn/test` → the changed page with "Studio has no screen for this part of AWS Lambda yet."; the crumbs are "EmuForge", "AWS", "Lambda", "Event Functions", "`<p>-fn`", "No screen yet"; the navigation\'s "Event Functions" is current; the first action is "Go to Event Functions" with the address `/aws/lambda`',
+    'Open `/aws/lambda/functions/function/<p>-fn/test` → the changed page with "Studio has no screen for this part of AWS Lambda yet."; the crumbs are "EmuForge", "AWS", "Lambda", "Event Functions", "`<p>-fn`", "No screen yet"; the navigation\'s "Event Functions" is current; the first action is "Go to Lambda" with the address `/aws/lambda`',
     async () => {
       const fn = `${p}-fn`;
       await openPart(`/aws/lambda/functions/function/${fn}/test`, LAMBDA.label);
@@ -519,8 +520,8 @@ test('studio.aws-no-screen-part-same-page-at-every-unlisted-path', async ({ ctx,
         .toEqual([LAMBDA.first]);
       const shown = await actions(page);
       expect(shown[0], 'the first action').toEqual({
-        name: goTo(LAMBDA.first),
-        href: LAMBDA.firstPath,
+        name: goTo(LAMBDA.crumb),
+        href: LAMBDA.route,
       });
     },
   );
@@ -534,15 +535,15 @@ test('studio.aws-no-screen-part-same-page-at-every-unlisted-path', async ({ ctx,
   );
 
   await lines.line(
-    'Open `/aws/iam/roles/details/<p>-role/tags` → the changed page with "Studio has no screen for this part of AWS Identity and Access Management yet."; the crumbs are "EmuForge", "AWS", "IAM", "Roles", "`<p>-role`", "No screen yet"; the first action is "Go to Roles" with the address `/aws/iam`',
+    'Open `/aws/iam/roles/details/<p>-role/tags` → the changed page with "Studio has no screen for this part of AWS Identity and Access Management yet."; the crumbs are "EmuForge", "AWS", "IAM", "Roles", "`<p>-role`", "No screen yet"; the first action is "Go to IAM" with the address `/aws/iam`',
     async () => {
       const role = `${p}-role`;
       await openPart(`/aws/iam/roles/details/${role}/tags`, IAM.label);
       await expectCrumbs(page, ['EmuForge', 'AWS', IAM.crumb, IAM.first, role, NO_SCREEN_PART_H1]);
       const shown = await actions(page);
       expect(shown[0], 'the first action').toEqual({
-        name: goTo(IAM.first),
-        href: IAM.firstPath,
+        name: goTo(IAM.crumb),
+        href: IAM.route,
       });
     },
   );
@@ -580,24 +581,24 @@ test('studio.aws-no-screen-part-same-page-at-every-unlisted-path', async ({ ctx,
       expect(
         (await actions(korean)).map((a) => a.name),
         'the actions in English',
-      ).toEqual([GO_TO_BUCKETS, GO_HOME]);
+      ).toEqual([GO_TO_S3, GO_HOME]);
       expect(await partShown(korean, S3.label), 'the page in Korean Studio').toEqual({
         h1: NO_SCREEN_PART_H1,
         statement: true,
         path: NO_SUCH_PART_PATH,
         sentence: true,
-        actions: [GO_TO_BUCKETS, GO_HOME],
+        actions: [GO_TO_S3, GO_HOME],
       });
     },
   );
 
   await lines.line(
-    'Open `/aws/s3` and `/aws/s3/buckets` → the bucket list (`h1` "Buckets"); open `/aws/does-not-exist` → the area\'s "Page not found"',
+    'Open `/aws/s3` → the landing page (`h1` "Amazon Simple Storage Service"); open `/aws/s3/buckets` → the bucket list (`h1` "Buckets"); open `/aws/does-not-exist` → the area\'s "Page not found"',
     async () => {
-      for (const path of [S3.firstPath, '/aws/s3/buckets']) {
-        await openList(page, path);
-        await expectBucketList(page, path);
-      }
+      await page.goto(S3.route);
+      await expectLanding(page, S3.route, S3.label);
+      await openList(page, '/aws/s3/buckets');
+      await expectBucketList(page, '/aws/s3/buckets');
       await page.goto('/aws/does-not-exist');
       await expect(heading(page, 'Page not found'), 'the area\'s "Page not found"').toBeVisible();
       await expect(page.locator(SIDE_NAVIGATION), 'inside the AWS area').toHaveCount(1);
@@ -630,7 +631,7 @@ test('studio.aws-no-screen-part-follows-emulator-stop-and-start', async ({ ctx, 
     statement: true,
     path: NO_SUCH_PART_PATH,
     sentence: true,
-    actions: [GO_TO_BUCKETS, GO_HOME],
+    actions: [GO_TO_S3, GO_HOME],
   };
 
   await lines.line(
@@ -653,7 +654,7 @@ test('studio.aws-no-screen-part-follows-emulator-stop-and-start', async ({ ctx, 
   );
 
   await lines.line(
-    'In that state, Tab through the content → "Connection status" comes before "Go to Buckets"; "Connection status" → Home; Back → the changed page in the same state',
+    'In that state, Tab through the content → "Connection status" comes before "Go to S3"; "Connection status" → Home; Back → the changed page in the same state',
     async () => {
       await emulator.stop();
       await openPart(notStartedOn(port));
@@ -662,7 +663,7 @@ test('studio.aws-no-screen-part-follows-emulator-stop-and-start', async ({ ctx, 
       const first = await pressTab(page);
       expect(contentStopProblems(first, 'Connection status'), 'the next Tab reaches "Connection status"').toEqual([]);
       const second = await pressTab(page);
-      expect(contentStopProblems(second, GO_TO_BUCKETS), `the Tab after reaches "${GO_TO_BUCKETS}"`).toEqual([]);
+      expect(contentStopProblems(second, GO_TO_S3), `the Tab after reaches "${GO_TO_S3}"`).toEqual([]);
       await connectionStatusLink(page).click(ACTION);
       await expectHome(page);
       await page.goBack();
@@ -673,7 +674,7 @@ test('studio.aws-no-screen-part-follows-emulator-stop-and-start', async ({ ctx, 
   );
 
   await lines.line(
-    'Start an emulator on the same port → without a reload the line reads "Connected at `<endpoint>`", the page unchanged; "Go to Buckets" → the bucket list reading "No buckets"',
+    'Start an emulator on the same port → without a reload the line reads "Connected at `<endpoint>`", the page unchanged; "Go to S3" → the landing page; "General purpose buckets" on it → the bucket list reading "No buckets"',
     async () => {
       await emulator.stop();
       await openPart(notStartedOn(port));
@@ -682,8 +683,10 @@ test('studio.aws-no-screen-part-follows-emulator-stop-and-start', async ({ ctx, 
       await expectLine(page, connectedAt(port), LINE_CHANGE_BOUND_MS * 2);
       expect(await stillSamePage(page), 'no reload').toBe(true);
       expect(await partShown(page, S3.label), 'the page after the start').toEqual(expected);
-      await action(page, GO_TO_BUCKETS).click(ACTION);
-      await expectBucketList(page, S3.firstPath);
+      await action(page, GO_TO_S3).click(ACTION);
+      await expectLanding(page, S3.route, S3.label);
+      await landingPart(page, '/aws/s3/buckets').click(ACTION);
+      await expectBucketList(page, '/aws/s3/buckets');
       await expect(screen(page).empty.getByText(NO_BUCKETS, { exact: true }), `"${NO_BUCKETS}"`).toBeVisible();
     },
   );
@@ -759,7 +762,7 @@ function keyboardOrder(name: string): Expected[] {
       match: named(NO_SCREEN_PART_H1),
       optional: true,
     },
-    { what: `"${GO_TO_BUCKETS}"`, match: named(GO_TO_BUCKETS, 'link') },
+    { what: `"${GO_TO_S3}"`, match: named(GO_TO_S3, 'link') },
     { what: `"${GO_HOME}"`, match: named(GO_HOME, 'link') },
   ];
 }
@@ -810,7 +813,7 @@ test('studio.aws-no-screen-part-keyboard-and-layout', async ({ ctx, page }) => {
   }
 
   await lines.line(
-    'Fresh load of `/aws/s3/buckets/<p>-b/metrics`, Tab from the document start, past Studio\'s frame → the stops inside the area come in this order: "Close navigation" (Cloudscape\'s layout; an optional stop, named as the bucket list\'s keyboard check names it, where Cloudscape places it), the navigation\'s header and its links, "General purpose buckets" among them, the crumbs\' links ("EmuForge", "AWS", "S3", "Buckets", "`<p>-b`"), "Go to Buckets", "Go to Home"; each has a visible focus indicator',
+    'Fresh load of `/aws/s3/buckets/<p>-b/metrics`, Tab from the document start, past Studio\'s frame → the stops inside the area come in this order: "Close navigation" (Cloudscape\'s layout; an optional stop, named as the bucket list\'s keyboard check names it, where Cloudscape places it), the navigation\'s header and its links, "General purpose buckets" among them, the crumbs\' links ("EmuForge", "AWS", "S3", "Buckets", "`<p>-b`"), "Go to S3", "Go to Home"; each has a visible focus indicator',
     async () => {
       await openPart(metrics);
       const stops: Stop[] = [];
@@ -834,7 +837,7 @@ test('studio.aws-no-screen-part-keyboard-and-layout', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/s3/no-such-part`, Tab to "Skip to content", Enter → focus is on the content target named "No screen yet", and the next Tab reaches "Go to Buckets"',
+    'Fresh load of `/aws/s3/no-such-part`, Tab to "Skip to content", Enter → focus is on the content target named "No screen yet", and the next Tab reaches "Go to S3"',
     async () => {
       await openPart(NO_SUCH_PART_PATH);
       const skip = await pressTab(page);
@@ -842,16 +845,16 @@ test('studio.aws-no-screen-part-keyboard-and-layout', async ({ ctx, page }) => {
         'Skip to content',
       );
       await page.keyboard.press('Enter');
-      await expectTarget(page, NO_SCREEN_PART_H1, GO_TO_BUCKETS);
-      await expectNextContentStop(page, GO_TO_BUCKETS);
+      await expectTarget(page, NO_SCREEN_PART_H1, GO_TO_S3);
+      await expectNextContentStop(page, GO_TO_S3);
     },
   );
 
-  await lines.line('With the keyboard only: focus "Go to Buckets", Enter → the bucket list at `/aws/s3`', async () => {
+  await lines.line('With the keyboard only: focus "Go to S3", Enter → the landing page at `/aws/s3`', async () => {
     await openPart(NO_SUCH_PART_PATH);
-    await action(page, GO_TO_BUCKETS).focus(ACTION);
+    await action(page, GO_TO_S3).focus(ACTION);
     await page.keyboard.press('Enter');
-    await expectBucketList(page, S3.firstPath);
+    await expectLanding(page, S3.route, S3.label);
   });
 
   await lines.line(

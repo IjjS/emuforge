@@ -1,0 +1,132 @@
+/* A service's landing page (issue 699, R2, R8): the parts of the service by group, those with a screen as a grid of
+   cards and those without as small links in aligned columns after them. Every rule
+   starts at the page's own root element (`aws-area-landing`) and matches only the page's own elements, nothing of a
+   Cloudscape component. Every colour, space, font, radius and weight is a custom property the root sets from
+   Cloudscape's design tokens (`landing-page.tsx`); a column's width, a line's width and `0` are written as they are. */
+.aws-area-landing .aws-area-landing-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--aws-area-landing-group-gap);
+}
+
+.aws-area-landing .aws-area-landing-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--aws-area-landing-gap);
+}
+
+.aws-area-landing .aws-area-landing-group-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--aws-area-landing-gap);
+}
+
+.aws-area-landing .aws-area-landing-parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aws-area-landing .aws-area-landing-parts--built {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: var(--aws-area-landing-gap);
+}
+
+/* The parts without a screen: aligned columns of at least 14rem, as many as fit (one at 390), read top to bottom in
+   the order shown, which is also the order of the document and of Tab. */
+.aws-area-landing .aws-area-landing-parts--unbuilt {
+  columns: 14rem;
+  column-gap: var(--aws-area-landing-unbuilt-gap-inline);
+}
+
+.aws-area-landing .aws-area-landing-parts--unbuilt .aws-area-landing-part {
+  break-inside: avoid;
+  margin-block-end: var(--aws-area-landing-unbuilt-gap-block);
+}
+
+.aws-area-landing .aws-area-landing-part {
+  position: relative;
+  display: flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.aws-area-landing .aws-area-landing-part-link {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--aws-area-landing-part-mark-gap);
+  min-inline-size: 0;
+  padding-block: var(--aws-area-landing-part-padding-block);
+  padding-inline: var(--aws-area-landing-part-padding-inline);
+  border: 1px solid var(--aws-area-landing-part-border-colour);
+  border-radius: var(--aws-area-landing-part-radius);
+  color: var(--aws-area-landing-link-colour);
+  font-family: var(--aws-area-landing-font-family);
+  font-size: var(--aws-area-landing-font-size);
+  line-height: var(--aws-area-landing-line-height);
+  text-decoration: none;
+}
+
+.aws-area-landing .aws-area-landing-part-link--built {
+  font-weight: var(--aws-area-landing-built-weight);
+}
+
+.aws-area-landing .aws-area-landing-part-link--unbuilt {
+  align-items: center;
+  padding-block: var(--aws-area-landing-unbuilt-padding-block);
+  padding-inline: var(--aws-area-landing-unbuilt-padding-inline);
+  border-style: none;
+  color: var(--aws-area-landing-unbuilt-colour);
+  font-size: var(--aws-area-landing-unbuilt-font-size);
+  font-weight: var(--aws-area-landing-unbuilt-weight);
+  line-height: var(--aws-area-landing-unbuilt-line-height);
+}
+
+/* A card with a screen answers the pointer with its background; a part without one only with an underline. */
+.aws-area-landing .aws-area-landing-part-link--built:hover {
+  background-color: var(--aws-area-landing-part-hover-background);
+  color: var(--aws-area-landing-link-hover-colour);
+  text-decoration: underline;
+}
+
+.aws-area-landing .aws-area-landing-part-link--unbuilt:hover {
+  text-decoration: underline;
+}
+
+.aws-area-landing .aws-area-landing-part-link:focus {
+  outline: none;
+}
+
+.aws-area-landing .aws-area-landing-part-link:focus-visible {
+  outline: 2px solid var(--aws-area-landing-focus-colour);
+  outline-offset: var(--aws-area-landing-focus-offset);
+  border-radius: var(--aws-area-landing-focus-radius);
+}
+
+/* A label breaks at spaces, and inside a word only when the word is longer than a line (`aws-area.md`, free text). */
+.aws-area-landing .aws-area-landing-part-label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.aws-area-landing .aws-area-landing-part-mark {
+  display: inline-flex;
+  flex: none;
+}
+
+/* The count and the key of the mark beside it, the key wrapping under the count in a narrow window without a margin
+   before it. */
+.aws-area-landing .aws-area-landing-count-line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--aws-area-landing-unbuilt-gap-inline);
+}
+
+/* The key: the mark and "No screen yet", once for the page. */
+.aws-area-landing .aws-area-landing-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--aws-area-landing-part-mark-gap);
+}

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
-import { SECRETS_MANAGER_PATH, SECRETS_PATH, secretPath } from '../paths';
+import { SECRETS_PATH, secretPath } from '../paths';
 
 const NAME = 'app/credentials';
 const VALUE = '  synthetic  credential\nline two  ';
@@ -227,7 +227,7 @@ describe('Secret details and value', () => {
   });
 
   it('does not read the value on either page or on a metadata refresh', async () => {
-    open(SECRETS_MANAGER_PATH);
+    open(SECRETS_PATH);
     const link = () => UI.findTable()?.findBodyCell(1, 1)?.findLink()?.getElement();
     await waitFor(() => expect(link()).toHaveAccessibleName(NAME));
     click(link());

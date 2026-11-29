@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: studio|cognito|service-screens
-Issue-Check-Ids:
+Issue-Check-Ids: 134
 Issue-Commit: a90c718db39c8be1555ceb5aa4d341463e7341fb
 
 # Build the Cognito screens: list, detail, create, update and delete of what the emulator holds

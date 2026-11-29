@@ -17,11 +17,11 @@ const NAVIGATION: ScreenNavigation = {
   activeHref: PARAMETERS_PATH,
 };
 
-const STORE_CRUMB = { text: 'Parameter Store', href: PARAMETER_STORE_PATH };
+const STORE_CRUMB = { text: 'Parameter Store', href: PARAMETERS_PATH };
 
 export const SCREENS: readonly ServiceScreen[] = [
   {
-    paths: [PARAMETER_STORE_PATH, PARAMETERS_PATH],
+    paths: [PARAMETERS_PATH],
     title: 'Parameter Store',
     crumbs: [{ text: 'Parameter Store' }],
     navigation: NAVIGATION,

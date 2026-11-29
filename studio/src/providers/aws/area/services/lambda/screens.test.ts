@@ -5,7 +5,6 @@ import { ENTRIES } from './entries';
 import { SCREENS } from './screens';
 
 const currentLinks = {
-  '/aws/lambda': { href: '/aws/lambda/functions', label: 'Event Functions' },
   '/aws/lambda/functions': { href: '/aws/lambda/functions', label: 'Event Functions' },
   '/aws/lambda/functions/function/{name}': { href: '/aws/lambda/functions', label: 'Event Functions' },
   '/aws/lambda/functions/create': { href: '/aws/lambda/functions', label: 'Event Functions' },

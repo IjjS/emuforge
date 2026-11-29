@@ -10,6 +10,7 @@
 
 import { expect, startStack, test } from './support';
 import { crumbs, expectLine, notStartedOn } from './support/aws-area';
+import { expectLanding } from './support/aws-landing';
 import { ACTION, addressOf, SIDE_NAVIGATION, SIDE_NAVIGATION_ACTIVE } from './support/frame';
 import { Lines } from './support/lines';
 import { expectNoScreenPart } from './support/no-screen-part';
@@ -79,10 +80,10 @@ test('studio.dynamodb-tables-made-outside-are-listed', async ({ ctx, page }) => 
   const rowB = [b, 'Active', 'id (B)', '-', '0', 'Provisioned (5 read, 7 write)'];
 
   await lines.line(
-    'Open `/aws/dynamodb` → A and B listed, each "Active", A with "pk (S)", "sk (N)", Indexes 2, "On-demand"; B with "id (B)", sort key "-", Indexes 0, "Provisioned (5 read, 7 write)"; each name leads to its table\'s page',
+    'Open `/aws/dynamodb/tables` → A and B listed, each "Active", A with "pk (S)", "sk (N)", Indexes 2, "On-demand"; B with "id (B)", sort key "-", Indexes 0, "Provisioned (5 read, 7 write)"; each name leads to its table\'s page',
     async () => {
       for (const name of [a, b]) {
-        await open(page, DYNAMODB_PATH, LIST_H1);
+        await open(page, TABLES_PATH, LIST_H1);
         await search(page, p);
         await expectRows(s.table, listed, [rowA, rowB], 'the rows under the prefix');
         await s.link(name).click(ACTION);
@@ -93,7 +94,7 @@ test('studio.dynamodb-tables-made-outside-are-listed', async ({ ctx, page }) => 
   );
 
   await lines.line('Table C made directly, then "Refresh" → C is listed too', async () => {
-    await open(page, DYNAMODB_PATH, LIST_H1);
+    await open(page, TABLES_PATH, LIST_H1);
     await search(page, p);
     await expectRows(s.table, (r) => r.Name, [a, b], 'before C is made');
     await seeded.tables([[c, { partition: 'pk:S' }]]);
@@ -122,18 +123,14 @@ test('studio.dynamodb-routes-lead-to-the-table-screens', async ({ ctx, page }) =
   await seeded.table(name, { partition: 'pk:S' });
 
   await lines.line(
-    'Open `/aws/dynamodb/tables` directly → the same list as at `/aws/dynamodb`, the address unchanged (neither redirects); the crumbs `EmuForge > AWS > DynamoDB > Tables`; the side navigation\'s header "DynamoDB" and its entry "Tables", current',
+    'Open `/aws/dynamodb` → the landing page (`h1` "Amazon DynamoDB"), the address unchanged; open `/aws/dynamodb/tables` directly → the table list, the address unchanged (neither redirects); the crumbs `EmuForge > AWS > DynamoDB > Tables`; the side navigation\'s header "DynamoDB" and its entry "Tables", current',
     async () => {
-      await open(page, DYNAMODB_PATH, LIST_H1);
-      await expect(page).toHaveURL(addressOf(DYNAMODB_PATH));
-      await search(page, p);
-      await expectRows(s.table, (r) => r.Name, [name], 'the rows at /aws/dynamodb');
-      const atService = await rowsOf(s.table);
-      await expect(page).toHaveURL(addressOf(DYNAMODB_PATH));
+      await page.goto(DYNAMODB_PATH);
+      await expectLanding(page, DYNAMODB_PATH, SERVICE_LABEL);
       await open(page, TABLES_PATH, LIST_H1);
       await expect(page).toHaveURL(addressOf(TABLES_PATH));
       await search(page, p);
-      await expectRows(s.table, (r) => r, atService, 'the rows at /aws/dynamodb/tables, as at /aws/dynamodb');
+      await expectRows(s.table, (r) => r.Name, [name], 'the rows at /aws/dynamodb/tables');
       await expect(page).toHaveURL(addressOf(TABLES_PATH));
       expect(await crumbs(page), 'the crumbs').toEqual(['EmuForge', 'AWS', 'DynamoDB', 'Tables']);
       const navigation = page.locator(SIDE_NAVIGATION);
@@ -194,7 +191,7 @@ test('studio.dynamodb-table-search-and-pages', async ({ ctx, page }) => {
   await lines.line(
     'Search the first prefix with page size 10 → 10 tables of it, "next page" shows the other 2, none of the other prefix',
     async () => {
-      await open(page, DYNAMODB_PATH, LIST_H1);
+      await open(page, TABLES_PATH, LIST_H1);
       await search(page, first);
       await expectRows(s.table, (r) => r.Name, names, 'the 12 tables of the prefix, at the start\'s page size');
       await page.getByRole('button', { name: PREFERENCES, exact: true }).click(ACTION);
@@ -214,7 +211,7 @@ test('studio.dynamodb-table-search-and-pages', async ({ ctx, page }) => {
     async () => {
       // The case of the letter the check itself put in the names (`-a` → `-A`), whatever the run's prefix.
       const changed = `${p}-A`;
-      await open(page, DYNAMODB_PATH, LIST_H1);
+      await open(page, TABLES_PATH, LIST_H1);
       await search(page, changed);
       await expect(s.table.getByText(NO_MATCHES, { exact: true })).toBeVisible({ timeout: 15_000 });
       await expect(s.table.getByText(noMatchText(changed))).toBeVisible();
@@ -244,13 +241,13 @@ test('studio.dynamodb-emulator-restart-shows-the-empty-emulator', async ({ ctx, 
   await seeded.table(name, { partition: 'pk:S' });
   const s = listScreen(page);
 
-  await open(page, DYNAMODB_PATH, LIST_H1);
+  await open(page, TABLES_PATH, LIST_H1);
   await expectRows(s.table, (r) => r.Name, [name], 'the list before the restart');
   const second = await context.newPage();
   await open(second, tablePath(name), name);
 
   await lines.line(
-    'The emulator restarted → `/aws/dynamodb` shows "No tables" and its text, and the table\'s page "No table named {name}", without a reload',
+    'The emulator restarted → `/aws/dynamodb/tables` shows "No tables" and its text, and the table\'s page "No table named {name}", without a reload',
     async () => {
       await emulator.stop();
       // A read while the emulator is stopped fails; each page reads again by itself once it is connected again.

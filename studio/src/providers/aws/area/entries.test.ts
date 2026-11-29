@@ -127,3 +127,77 @@ describe('the AWS area entry registry (issue 650, D2)', () => {
     expect(entryHasScreen([], '/example', accounts.path)).toBe(false);
   });
 });
+
+describe("a service's introduction (issue 699, R7)", () => {
+  const entries: EntryGroup[] = [{ entries: [accounts] }];
+  const introduce = (introduction: string, screens: readonly AreaScreen[] = [screen]) =>
+    entryFaults([{ folder: 'example', groups: entries, introduction }], screens);
+
+  it('is carried by the collected entries of a folder that exports one; a folder that exports none carries none', () => {
+    const collected = collectEntries(
+      entryFolders({
+        './services/example/entries.ts': { ENTRIES: entries, INTRODUCTION: 'Examples that do things.' },
+        './services/other/entries.ts': { ENTRIES: entries },
+      }),
+    );
+    expect(collected).toEqual([
+      { service: '/example', groups: entries, introduction: 'Examples that do things.' },
+      { service: '/other', groups: entries },
+    ]);
+    expect(collected[1]).not.toHaveProperty('introduction');
+    expect(entryFaults([{ folder: 'example', groups: entries }], [screen])).toEqual([]);
+  });
+
+  it.each(['', '   ', '\n\t'])('reports an introduction of %j once, naming the folder', (introduction) => {
+    expect(introduce(introduction)).toEqual(['example: the introduction is empty']);
+  });
+
+  it("reports a screen at the service's route in a folder with an introduction, naming the folder and the path", () => {
+    const atRoute = { ...screen, paths: ['/aws/example', accounts.path] };
+    expect(introduce('Examples that do things.', [atRoute])).toEqual([
+      "example: the screen at /aws/example is registered at the route, which is the landing page's",
+    ]);
+  });
+
+  it('accepts a folder with an introduction whose screens are all below the route', () => {
+    const below = { ...screen, paths: [accounts.path, `${accounts.path}/{name}`] };
+    expect(introduce('Examples that do things.', [below])).toEqual([]);
+  });
+
+  it('accepts a folder without an introduction whose list is at its route, as before', () => {
+    const atRoute = { ...screen, paths: ['/aws/example', accounts.path] };
+    expect(entryFaults([{ folder: 'example', groups: entries }], [atRoute])).toEqual([]);
+  });
+});
+
+describe("the real services' introductions (issue 699, R1.1)", () => {
+  const SERVICES = [
+    'apigateway',
+    'cloudformation',
+    'cloudwatch',
+    'dynamodb',
+    'ec2',
+    'ecs',
+    'events',
+    'iam',
+    'kms',
+    'lambda',
+    'logs',
+    'rds',
+    's3',
+    'secretsmanager',
+    'sns',
+    'sqs',
+    'ssm',
+    'vpc',
+  ];
+
+  it('the real folders: the area’s check of the entries names no fault, and each of the 18 gives an introduction', () => {
+    expect(entryFaults(ENTRY_FOLDERS, SCREENS)).toEqual([]);
+    for (const service of SERVICES) {
+      const folder = ENTRY_FOLDERS.find((candidate) => candidate.folder === service);
+      expect(folder?.introduction, service).toEqual(expect.any(String));
+      expect(folder?.introduction?.trim(), service).not.toBe('');
+    }
+  });
+});

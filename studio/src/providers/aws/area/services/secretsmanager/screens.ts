@@ -11,7 +11,7 @@ const NAVIGATION: ScreenNavigation = {
 
 export const SCREENS: readonly ServiceScreen[] = [
   {
-    paths: [SECRETS_MANAGER_PATH, SECRETS_PATH],
+    paths: [SECRETS_PATH],
     title: 'Secrets',
     crumbs: [{ text: 'Secrets' }],
     navigation: NAVIGATION,

@@ -54,30 +54,36 @@ export function serviceSentence(label: string): string {
   return `Studio has no screen for ${label} yet.`;
 }
 
-/** The first action, to the service's first screen titled `title` (R4.7). */
+/**
+ * The first action (R4.7): in a service with a landing page, to the landing page, `title` the service's crumb (issue
+ * 699, R4.1); on an entry's page that names where its resources are shown, to that screen, `title` its title.
+ */
 export function goTo(title: string): string {
   return `Go to ${title}`;
 }
 
-/** The services the flow checks open, with their label, crumb and first screen (R4.1). */
+/**
+ * The services the flow checks open, with their label, their crumb, the title of their first screen (the crumb above
+ * a path below it) and their route, where the landing page is and the first action leads (issue 699, R4.1).
+ */
 export const PART_SERVICES = {
   s3: {
     label: 'Amazon Simple Storage Service',
     crumb: 'S3',
     first: 'Buckets',
-    firstPath: '/aws/s3',
+    route: '/aws/s3',
   },
   lambda: {
     label: 'AWS Lambda',
     crumb: 'Lambda',
     first: 'Event Functions',
-    firstPath: '/aws/lambda',
+    route: '/aws/lambda',
   },
   iam: {
     label: 'AWS Identity and Access Management',
     crumb: 'IAM',
     first: 'Roles',
-    firstPath: '/aws/iam',
+    route: '/aws/iam',
   },
 } as const;
 

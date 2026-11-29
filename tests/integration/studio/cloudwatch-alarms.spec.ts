@@ -11,6 +11,7 @@
 
 import { expect, startStack, test } from './support';
 import { expectOneCurrent, navigationLink, navigationTree } from './support/aws-entries';
+import { expectLanding } from './support/aws-landing';
 import { ACTION, addressOf } from './support/frame';
 import { Lines } from './support/lines';
 import { nothingChanged } from './support/no-screen-part';
@@ -350,7 +351,7 @@ test('studio.cloudwatch-entries-lead-to-a-screen-or-no-screen-yet', async ({ ctx
   );
 
   await lines.line(
-    '"Alarms" leads to its screen, named by its title; `/aws/cloudwatch` shows the same screen',
+    '"Alarms" leads to its screen, named by its title; `/aws/cloudwatch` shows the landing page (`h1` "Amazon CloudWatch")',
     async () => {
       /** The Alarms screen itself, with the alarm the check made, not the area's page for an entry without one. */
       const expectAlarmsScreen = async (where: string) => {
@@ -366,7 +367,7 @@ test('studio.cloudwatch-entries-lead-to-a-screen-or-no-screen-yet', async ({ ctx
       await expectOneCurrent(page, ALARMS);
 
       await page.goto(CLOUDWATCH_PATH);
-      await expectAlarmsScreen(`at ${CLOUDWATCH_PATH}`);
+      await expectLanding(page, CLOUDWATCH_PATH, 'Amazon CloudWatch');
     },
   );
 

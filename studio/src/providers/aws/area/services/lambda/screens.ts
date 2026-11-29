@@ -15,9 +15,9 @@ const NAVIGATION: ServiceScreen['navigation'] = {
 
 /** Lambda's screens, which the area collects (issue 386, R3.1). */
 export const SCREENS: readonly ServiceScreen[] = [
-  // S1, the function list (issue 84, R0): at the service's route and at its own, neither redirecting.
+  // S1, the function list (issue 84, R0): at its own path; the service's route is the landing page's.
   {
-    paths: [LAMBDA_PATH, FUNCTIONS_PATH],
+    paths: [FUNCTIONS_PATH],
     title: FUNCTIONS_TITLE,
     crumbs: [{ text: FUNCTIONS_TITLE }],
     navigation: NAVIGATION,

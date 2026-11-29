@@ -112,7 +112,7 @@ function heldResponse() {
   return { promise, resolve: release };
 }
 
-function open(path = '/aws/cloudformation', result: CheckResult | null = connected) {
+function open(path = '/aws/cloudformation/stacks', result: CheckResult | null = connected) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <OutletArea /> }], { initialEntries: [path] });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let current = result;
@@ -210,32 +210,29 @@ function expectNoPagination() {
   expect(screen.queryByRole('button', { name: 'Page 1' })).not.toBeInTheDocument();
 }
 
-it.each(['/aws/cloudformation', '/aws/cloudformation/stacks'])(
-  'shows the Stacks frame and notice at %s',
-  async (path) => {
-    engine.answer.mockReturnValueOnce(page([]));
-    open(path);
+it.each(['/aws/cloudformation/stacks'])('shows the Stacks frame and notice at %s', async (path) => {
+  engine.answer.mockReturnValueOnce(page([]));
+  open(path);
 
-    const heading = stackTable().findHeaderSlot()?.findHeader()?.findHeadingText().getElement();
-    expect(heading).toHaveTextContent(/^Stacks$/);
-    expect(heading?.closest('h1')).toBeVisible();
-    const crumbs = wrapper
-      .findBreadcrumbGroup()
-      ?.findBreadcrumbLinks()
-      .map((crumb) => crumb.getElement().textContent);
-    expect(crumbs).toEqual(['EmuForge', 'AWS', 'CloudFormation', 'Stacks']);
-    const active = wrapper.findSideNavigation()?.findActiveLink()?.getElement();
-    expect(active).toHaveTextContent('Stacks');
-    expect(active).toHaveAttribute('href', '/aws/cloudformation/stacks');
+  const heading = stackTable().findHeaderSlot()?.findHeader()?.findHeadingText().getElement();
+  expect(heading).toHaveTextContent(/^Stacks$/);
+  expect(heading?.closest('h1')).toBeVisible();
+  const crumbs = wrapper
+    .findBreadcrumbGroup()
+    ?.findBreadcrumbLinks()
+    .map((crumb) => crumb.getElement().textContent);
+  expect(crumbs).toEqual(['EmuForge', 'AWS', 'CloudFormation', 'Stacks']);
+  const active = wrapper.findSideNavigation()?.findActiveLink()?.getElement();
+  expect(active).toHaveTextContent('Stacks');
+  expect(active).toHaveAttribute('href', '/aws/cloudformation/stacks');
 
-    expect(screen.getByText('These stacks are in your local emulator')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Close the local emulator notice' }));
-    expect(screen.queryByText('These stacks are in your local emulator')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'About the local emulator' }));
-    expect(screen.getByText('These stacks are in your local emulator')).toBeInTheDocument();
-    await screen.findByText('No stacks');
-  },
-);
+  expect(screen.getByText('These stacks are in your local emulator')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close the local emulator notice' }));
+  expect(screen.queryByText('These stacks are in your local emulator')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'About the local emulator' }));
+  expect(screen.getByText('These stacks are in your local emulator')).toBeInTheDocument();
+  await screen.findByText('No stacks');
+});
 
 it('shows loading and distinct same-name rows, then refreshes to a genuinely empty page with a filter active', async () => {
   const first = heldResponse();

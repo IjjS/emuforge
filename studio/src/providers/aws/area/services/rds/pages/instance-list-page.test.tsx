@@ -91,7 +91,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path = '/aws/rds') {
+function open(path = '/aws/rds/instances') {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
@@ -224,7 +224,7 @@ describe('the DB instances list', () => {
         ],
       },
     });
-    const router = open('/aws/rds');
+    const router = open('/aws/rds/instances');
     await expectRows([
       ROW_1,
       ['aur-1-w', 'creating', 'aurora-postgresql 16.4', '42000', 'aur-1', 'db.r6g.large', created],
@@ -412,7 +412,7 @@ describe('the DB instances list', () => {
     });
     expect(vi.mocked(api.actOnInstance).mock.calls[0]?.slice(1, 3)).toEqual(['delete', 'app-db']);
     expect(vi.mocked(api.listInstances).mock.calls.length).toBeGreaterThan(calls);
-    expect(router.state.location.pathname).toBe('/aws/rds');
+    expect(router.state.location.pathname).toBe('/aws/rds/instances');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

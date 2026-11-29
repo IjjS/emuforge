@@ -4,8 +4,9 @@ import { expect } from '../../support/check';
 import { creationDateText, SEOUL } from '../../support/service-screens';
 
 export const ui = createWrapper();
-export const list = '/aws/kms';
-export const detail = (id: string) => list + '/keys/' + id;
+/** The key list's own path; `/aws/kms` is the service's landing page (issue 699, R3). */
+export const list = '/aws/kms/keys';
+export const detail = (id: string) => list + '/' + id;
 export const dateText = (date: Date) => creationDateText(date.toISOString(), SEOUL);
 export const button = (root: Page | Locator, name: string) => root.getByRole('button', { name, exact: true });
 const table = ui.findTable();
