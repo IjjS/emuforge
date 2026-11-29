@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
@@ -27,6 +28,7 @@ vi.mock('../start-api', async (importOriginal) => ({
   startSyncExecution: vi.fn(),
 }));
 
+const ui = createWrapper();
 const ENGINE = 'http://127.0.0.1:8671';
 const EMULATOR = { port: 9671, endpoint: 'https://127.0.0.1:9671' };
 const ACCOUNT = 'arn:aws:states:us-east-1:000000000000';
@@ -107,10 +109,12 @@ function renderPage(result: CheckResult = CONNECTED) {
   return { resources, handOver };
 }
 
+const findResult = (name: string) => screen.findByRole('heading', { level: 2, name });
 const pageText = () => document.body.textContent ?? '';
 const button = (name: string) => screen.getByRole('button', { name });
 const nameInput = () => screen.getByRole('textbox', { name: /Name/ });
 const inputBox = () => screen.getByRole('textbox', { name: /Input/ });
+const inProgress = () => ui.findAllButtons().some((each) => each.findLoadingIndicator() !== null);
 const alertText = () => (screen.getByRole('alert').textContent ?? '').replace(/\s+/g, ' ').trim();
 
 async function open(machine: StateMachine = STANDARD) {
@@ -294,7 +298,7 @@ describe('S5, Start execution', () => {
     await waitFor(() => {
       expect(startExecution).toHaveBeenCalledOnce();
     });
-    expect(screen.getByRole('button', { name: /Starting/ })).toBeInTheDocument();
+    expect(inProgress()).toBe(true);
     fireEvent.submit(inputBox().closest('form') as HTMLFormElement);
     expect(startExecution).toHaveBeenCalledOnce();
     await act(async () => {
@@ -372,13 +376,13 @@ describe('S5, Start execution', () => {
     ]);
     expect(checkExecutionName).not.toHaveBeenCalled();
     expect(startExecution).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: /Starting/ })).toBeInTheDocument();
+    expect(inProgress()).toBe(true);
     expect(pageText()).not.toContain('This result is shown once');
 
     await act(async () => {
       pending.resolve(RESULT);
     });
-    expect(await screen.findByText('Execution run-1: Succeeded')).toBeInTheDocument();
+    expect(await findResult('Execution run-1: Succeeded')).toBeInTheDocument();
     expect(handOver).not.toHaveBeenCalled();
     expect(button('Start')).toBeEnabled();
   });
@@ -388,7 +392,7 @@ describe('S5, Start execution', () => {
     type(nameInput(), 'run-1');
     type(inputBox(), '{"a":1}');
     fireEvent.click(button('Start'));
-    await screen.findByText('Execution run-1: Succeeded');
+    await findResult('Execution run-1: Succeeded');
     const text = pageText();
     expect(text).toContain(creationDateText(START));
     expect(text).toContain(creationDateText(STOP));
@@ -410,7 +414,7 @@ describe('S5, Start execution', () => {
     });
     await open(EXPRESS);
     fireEvent.click(button('Start'));
-    expect(await screen.findByText('Execution uuid-1: Failed')).toBeInTheDocument();
+    expect(await findResult('Execution uuid-1: Failed')).toBeInTheDocument();
     expect(pageText()).toContain('Boom');
     expect(pageText()).toContain('On purpose');
   });
@@ -418,11 +422,11 @@ describe('S5, Start execution', () => {
   it('a second Express start replaces the first result', async () => {
     await open(EXPRESS);
     fireEvent.click(button('Start'));
-    await screen.findByText('Execution run-1: Succeeded');
+    await findResult('Execution run-1: Succeeded');
     vi.mocked(startSyncExecution).mockResolvedValue({ ...RESULT, name: 'run-2', status: 'FAILED', error: 'E' });
     fireEvent.click(button('Start'));
-    expect(await screen.findByText('Execution run-2: Failed')).toBeInTheDocument();
-    expect(screen.queryByText('Execution run-1: Succeeded')).toBeNull();
+    expect(await findResult('Execution run-2: Failed')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Execution run-1: Succeeded' })).toBeNull();
   });
 
   it('an Express start answered EmulatorTimeout → the emulator not answering, then EmuForge’s sentence; "Start" is available again', async () => {
@@ -440,8 +444,8 @@ describe('S5, Start execution', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toBeInTheDocument();
     });
-    expect(alertText()).toBe(
-      'The emulator did not answer StartSyncExecution failed. The emulator did not answer within 60 seconds. The emulator may still be running this execution. An Express execution is not kept, so its result cannot be read later.',
+    expect(alertText()).toMatch(
+      /^The emulator did not answer\s*StartSyncExecution failed\. The emulator did not answer within 60 seconds\. The emulator may still be running this execution\. An Express execution is not kept, so its result cannot be read later\.$/,
     );
     expect(button('Start')).toBeEnabled();
     expect(nameInput()).toHaveValue('run-1');
@@ -540,7 +544,7 @@ describe('S5, Start execution', () => {
         expect(screen.getByRole('alert')).toBeInTheDocument();
       });
       expect(alertText()).toBe(
-        `Not implemented by the emulator The emulator answered 501 Not Implemented for ${operation}.`,
+        `Not implemented by the emulatorThe emulator answered 501 Not Implemented for ${operation}.`,
       );
       expect(button('Start')).toBeDisabled();
       expect(nameInput()).toHaveValue('run-1');

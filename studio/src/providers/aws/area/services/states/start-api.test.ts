@@ -83,7 +83,8 @@ describe('the starts', () => {
     const { send, endpoint } = fakeClient();
     send
       .mockResolvedValueOnce({ executionArn: executionArn('run-1'), startDate: new Date('2026-11-29T10:00:00Z') })
-      .mockResolvedValueOnce({ executionArn: executionArn('uuid') });
+      .mockResolvedValueOnce({ executionArn: executionArn('uuid') })
+      .mockResolvedValueOnce({ executionArn: executionArn('uuid-2') });
 
     const started = await startExecution(
       endpoint,
