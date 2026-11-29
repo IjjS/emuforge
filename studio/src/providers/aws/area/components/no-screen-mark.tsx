@@ -98,12 +98,6 @@ const WORDS_SHOWN_EVENT = 'aws-area-no-screen-words-shown';
 /** The room, in CSS pixels, between the end of an entry's name and the words drawn after it. */
 const WORDS_GAP = 8;
 
-/**
- * How far, in CSS pixels, the bridge reaches back into the row's empty end, so no point on the row's edge belongs to
- * neither (the row's end holds no text when the words go past the panel: the name ends a gap before it).
- */
-const BRIDGE_OVERLAP = 4;
-
 interface Shown {
   /** The pointer is over the entry's list item. */
   pointer: boolean;
@@ -120,6 +114,8 @@ interface Entry {
   item: HTMLElement;
   anchor: HTMLAnchorElement;
   root: HTMLElement;
+  /** The empty slot after the link, which keeps the words' room at the row's end. */
+  slot: HTMLElement;
 }
 
 /** The box of the link's text: its name and the mark before it, not the link's whole row. */
@@ -133,27 +129,34 @@ function textBox(anchor: HTMLAnchorElement): DOMRect {
 }
 
 /**
- * Where the shown words go: out of the rows' flow (fixed, in the area's root), at the entry's height, where they
- * cover no link's text. In the row after the name when the row has room for them: in a narrow window, where the
- * navigation is a drawer as wide as the window, every such row keeps that room at its end (`no-screen-mark.css`).
- * Otherwise wholly past the navigation panel's edge, never straddling it over the page, with a transparent bridge back
- * to the row's end so the pointer reaches them without leaving the entry and the words. Neither covers the entry's name or another entry, since each is at this row's
- * height and beside its text.
+ * Where the shown words go: out of the rows' flow (fixed, in the area's root), at the entry's height, in the room the
+ * entry's slot keeps at the row's end (`reserveRoom`), so they lie inside the navigation at every width and cover no
+ * link's text: just after the name. A row with less room than the words (before the room is measured) puts them at
+ * its own end, still inside the navigation.
  */
 function wordsPosition(
   text: DOMRect,
   row: DOMRect,
-  panel: DOMRect,
   words: { width: number; height: number },
-  viewportWidth: number,
-): { left: number; top: number; bridge: number } {
+): { left: number; top: number } {
   const top = text.top + (text.height - words.height) / 2;
-  if (row.right - text.right >= words.width + WORDS_GAP) return { left: text.right + WORDS_GAP, top, bridge: 0 };
-  // Wholly past the panel's edge, never straddling it; the bridge spans the room from the row's end to that edge.
-  const edge = Math.max(row.right, panel.right);
-  if (viewportWidth - edge >= words.width) return { left: edge, top, bridge: edge - row.right + BRIDGE_OVERLAP };
-  // No room either side: past the name as far as the window allows, still at the row's height.
-  return { left: Math.max(text.right + WORDS_GAP, viewportWidth - words.width), top, bridge: 0 };
+  if (row.right - text.right >= words.width + WORDS_GAP) return { left: text.right + WORDS_GAP, top };
+  return { left: Math.max(row.left, row.right - words.width), top };
+}
+
+/**
+ * Keeps the words' room at the row's end: the slot as wide as the words and the gap before them, no wider, so a long
+ * name wraps before it. The words are measured as they are drawn, hidden from sight for the measure.
+ */
+function reserveRoom(slot: HTMLElement, words: HTMLElement) {
+  const { hidden } = words;
+  const { visibility } = words.style;
+  words.hidden = false;
+  words.style.visibility = 'hidden';
+  const width = words.getBoundingClientRect().width;
+  words.hidden = hidden;
+  words.style.visibility = visibility;
+  slot.style.minInlineSize = `${String(Math.ceil(width) + WORDS_GAP)}px`;
 }
 
 /**
@@ -184,11 +187,11 @@ export function NoScreenWords() {
       const item = slot?.closest('li');
       const anchor = item?.querySelector('a');
       const root = slot?.closest<HTMLElement>(`.${AREA_ROOT_CLASS}`) ?? slot?.ownerDocument.body;
-      if (!item || !anchor || !root) return;
+      if (!slot || !item || !anchor || !root) return;
       const previous = anchor.getAttribute('aria-describedby');
       anchor.setAttribute('aria-describedby', previous ? `${previous} ${id}` : id);
       const unwatch = watchEntry(item, anchor, () => wordsRef.current, change);
-      setEntry({ item, anchor, root });
+      setEntry({ item, anchor, root, slot });
       return () => {
         unwatch();
         setEntry(undefined);
@@ -224,23 +227,33 @@ export function NoScreenWords() {
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
   }, [visible, change]);
 
+  // The words' room, before paint, and again once the page's fonts have loaded.
+  useLayoutEffect(() => {
+    const words = wordsRef.current;
+    if (!entry || !words) return;
+    reserveRoom(entry.slot, words);
+    let active = true;
+    void document.fonts?.ready.then(() => {
+      if (active) reserveRoom(entry.slot, words);
+    });
+    return () => {
+      active = false;
+      entry.slot.style.removeProperty('min-inline-size');
+    };
+  }, [entry]);
+
   // Placed before paint, and again while the page or the navigation scrolls or the window is resized.
   useLayoutEffect(() => {
     const words = wordsRef.current;
     if (!visible || !entry || !words) return;
     const place = () => {
       const box = words.getBoundingClientRect();
-      const row = entry.item.getBoundingClientRect();
-      const { left, top, bridge } = wordsPosition(
-        textBox(entry.anchor),
-        row,
-        entry.anchor.closest('nav')?.getBoundingClientRect() ?? row,
-        { width: box.width, height: box.height },
-        document.documentElement.clientWidth || window.innerWidth,
-      );
+      const { left, top } = wordsPosition(textBox(entry.anchor), entry.item.getBoundingClientRect(), {
+        width: box.width,
+        height: box.height,
+      });
       words.style.left = `${String(left)}px`;
       words.style.top = `${String(top)}px`;
-      words.style.setProperty('--aws-area-no-screen-mark-bridge', `${String(bridge)}px`);
     };
     place();
     window.addEventListener('scroll', place, { capture: true, passive: true });
