@@ -25,6 +25,12 @@ import type { PoolRow } from '../pools-api';
 // neither the pool's MFA nor its deletion protection, so "Edit" opens S4 for any pool and the delete dialog leaves a
 // protected pool to the emulator's refusal.
 
+/**
+ * The user pool ID column's least width: an id of 24 characters (`ap-southeast-2_AbCdEf123`) on one line, and the
+ * cell's padding (about 40px). A minimum is the column's width, the padding included.
+ */
+const POOL_ID_MIN_WIDTH = 'calc(24ch + 40px)';
+
 export function UserPoolListPage({ connection }: { connection: AreaConnection }) {
   useShowsResources('user pools');
   const handleFollow = useFollow();
@@ -96,6 +102,9 @@ export function UserPoolListPage({ connection }: { connection: AreaConnection })
     {
       id: 'id',
       header: 'User pool ID',
+      // Wide enough for the longest id (a Region, `_`, nine characters), so at a narrow width the table scrolls
+      // rather than breaking the id over several lines.
+      minWidth: POOL_ID_MIN_WIDTH,
       cell: (pool) => <ValueText kind="name" value={pool.id} />,
     },
     {
