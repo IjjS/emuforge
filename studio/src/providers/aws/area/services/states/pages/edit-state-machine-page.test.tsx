@@ -435,6 +435,14 @@ describe('Edit state machine', () => {
     expect(text(container)).toBe('State machine orders saved.');
   });
 
+  it('describes the definition field: Format indents it for editing and the field’s text is what Save sends', async () => {
+    const { page } = await opened();
+    const description = text(field(page, 'Definition').findDescription()?.getElement());
+    expect(description).toContain('Format indents the text for editing');
+    expect(description).toContain('The text in the field is what Save sends');
+    expect(definition(page)).toHaveValue(STORED);
+  });
+
   it('Save shows its request in progress while UpdateStateMachine is out', async () => {
     let finish: (value: unknown) => void = () => undefined;
     handlers.UpdateStateMachineCommand = () =>
@@ -445,6 +453,10 @@ describe('Edit state machine', () => {
     fireEvent.change(definition(page), { target: { value: CHANGED } });
     act(() => actions(page).save.click());
     await until(() => expect(actions(page).save.findLoadingIndicator()).not.toBeNull());
+    expect(roleSelect(page).findTrigger().getElement()).toBeDisabled();
+    expect(
+      required(field(page, 'Encryption').findControl()?.findTiles()?.findInputByValue('AWS_OWNED_KEY')).getElement(),
+    ).toBeDisabled();
     actions(page).save.click();
     expect(updates()).toHaveLength(1);
     await act(async () => finish({}));

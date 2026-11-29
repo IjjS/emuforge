@@ -41,6 +41,7 @@ interface EncryptionFieldProps {
   showErrors?: boolean | undefined;
   keyRef?: Ref<SelectProps.Ref> | undefined;
   reusePeriodRef?: Ref<InputProps.Ref> | undefined;
+  disabled?: boolean | undefined;
 }
 
 export function EncryptionField({
@@ -50,6 +51,7 @@ export function EncryptionField({
   showErrors = false,
   keyRef,
   reusePeriodRef,
+  disabled = false,
 }: EncryptionFieldProps) {
   const errors = showErrors ? encryptionErrors(value) : undefined;
   const listed = useListedChoice(kmsKeyChoices(connection.engineOrigin), value.key);
@@ -58,7 +60,7 @@ export function EncryptionField({
       <FormField label="Encryption">
         <Tiles
           value={value.type}
-          items={ENCRYPTION_ITEMS}
+          items={ENCRYPTION_ITEMS.map((item) => ({ ...item, disabled }))}
           onChange={({ detail }) => onChange({ ...value, type: detail.value as EncryptionType })}
         />
       </FormField>
@@ -75,6 +77,7 @@ export function EncryptionField({
               invalid={errors?.key !== undefined}
               ariaLabel="KMS key"
               selectRef={keyRef}
+              disabled={disabled}
               value={value.key}
               onChange={(key) => onChange({ ...value, key })}
             />
@@ -90,6 +93,7 @@ export function EncryptionField({
               inputMode="numeric"
               invalid={errors?.reusePeriod !== undefined}
               autoComplete={false}
+              disabled={disabled}
               onChange={({ detail }) => onChange({ ...value, reusePeriod: detail.value })}
             />
           </FormField>

@@ -27,9 +27,10 @@ interface RoleFieldProps {
   onChange: (role: RoleChoice) => void;
   errorText?: string | undefined;
   selectRef?: Ref<SelectProps.Ref> | undefined;
+  disabled?: boolean | undefined;
 }
 
-export function RoleField({ connection, value, onChange, errorText, selectRef }: RoleFieldProps) {
+export function RoleField({ connection, value, onChange, errorText, selectRef, disabled }: RoleFieldProps) {
   const listed = useListedChoice(
     roleChoices(connection.engineOrigin, (role) => ({
       description: role.arn,
@@ -49,6 +50,7 @@ export function RoleField({ connection, value, onChange, errorText, selectRef }:
         invalid={errorText !== undefined}
         ariaLabel={ROLE_LABEL}
         selectRef={selectRef}
+        disabled={disabled}
         value={value}
         onChange={(role) => {
           if (role !== undefined) onChange(role);
