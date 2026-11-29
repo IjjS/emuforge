@@ -79,22 +79,20 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   }, [announce, message]);
 
   // The history's own timer stops with the run, and its shown page may predate the end: when the execution turns from
-  // running to not running, the shown page is read once more. An open stop dialog is closed with the "Stop" it came
-  // from, and focus goes to "Refresh".
+  // running to not running, the shown page is read once more. An open stop dialog is not shown once the run has ended
+  // (the "Stop" it came from is gone) and focus goes to "Refresh".
   const wasRunning = useRef(false);
   useEffect(() => {
     if (wasRunning.current && !running) {
       history.current?.refresh();
-      if (stopOpen) {
-        setStopOpen(false);
-        refreshButton.current?.focus();
-      }
+      if (stopOpen) refreshButton.current?.focus();
     }
     wasRunning.current = running;
   }, [running, stopOpen]);
 
   // Both reads start again, each under a key of its own: an answer of a read that was out before is never shown after.
   const readAgain = () => {
+    setStopOpen(false);
     read.refresh();
     history.current?.refresh();
   };
@@ -230,7 +228,7 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
             <HistoryTable ref={history} connection={connection} arn={found.arn} running={running} />
           </>
         )}
-        {engineOrigin !== undefined && found !== undefined && stopOpen && (
+        {engineOrigin !== undefined && found !== undefined && stopOpen && running && (
           <StopExecutionDialog
             endpoint={engineOrigin}
             arn={found.arn}
