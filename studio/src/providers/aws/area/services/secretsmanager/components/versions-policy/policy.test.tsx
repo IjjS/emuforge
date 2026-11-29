@@ -396,7 +396,7 @@ describe('Public-access validation failure', () => {
   ])('holds Save back when another check failed %s', async (_, errors) => {
     const { dialog } = await validated(
       (operation) => (operation === VALIDATE ? failing(...errors) : undefined),
-      errors[0].CheckName,
+      OTHER.CheckName,
     );
     expect(dialogButton(dialog, 'Save policy').isDisabled()).toBe(true);
   });
