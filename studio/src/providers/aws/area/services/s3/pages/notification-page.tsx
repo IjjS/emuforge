@@ -83,6 +83,10 @@ const POLICY = 'Its policy must let S3 send events to it.';
 const STANDARD_ONLY =
   'Only standard queues and topics are offered, because the emulator refuses a FIFO queue or topic as a destination.';
 
+/** Why the destination and the event types cannot be changed while the rule cannot be saved. */
+export const SAVING = 'The notification is being saved.';
+export const UNAVAILABLE = 'The notification cannot be changed now.';
+
 export const DUPLICATE_NAME = 'Another notification of this bucket has this name.';
 
 type NotificationSave = Exclude<NotificationChange, { kind: 'delete' }>;
@@ -378,6 +382,7 @@ function DestinationField({
   startArn,
   error,
   selectRef,
+  held,
   onChange,
 }: {
   type: DestinationType;
@@ -388,6 +393,8 @@ function DestinationField({
   startArn: string | undefined;
   error: string | undefined;
   selectRef: React.Ref<SelectProps.Ref>;
+  /** Why the field cannot be changed now, while the rule cannot be saved. */
+  held: string | undefined;
   onChange: (choice: DestinationChoice | undefined) => void;
 }) {
   const [listed, setListed] = useState<{ arns: ReadonlySet<string>; ended: boolean }>();
@@ -409,6 +416,7 @@ function DestinationField({
     invalid: error !== undefined,
     ariaLabel: 'Destination',
     selectRef,
+    held,
     // The closed field keeps the destination's ARN (or the note that the emulator's list lacks it) under its name.
     triggerVariant: 'option' as const,
     value,
@@ -487,6 +495,8 @@ function NotificationForm({
   const eventsError = draft.events.length === 0 ? 'Choose at least one event type.' : undefined;
   const locked =
     change.locked || change.state.kind === 'changed' || change.state.kind === 'missing' || change.readFailed;
+
+  const held = !locked ? undefined : change.pending ? SAVING : UNAVAILABLE;
 
   function set<K extends keyof NotificationDraft>(field: K, value: NotificationDraft[K]) {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -593,6 +603,7 @@ function NotificationForm({
                   startArn={initial.type === draft.type ? initial.arn : undefined}
                   error={shown ? arnError : undefined}
                   selectRef={destinationRef}
+                  held={held}
                   onChange={(choice) => {
                     setChosen(choice);
                     set('arn', choice?.arn ?? '');
@@ -608,6 +619,7 @@ function NotificationForm({
                   invalid={shown && eventsError !== undefined}
                   ariaLabel="Event types"
                   multiselectRef={eventsRef}
+                  {...(held === undefined ? {} : { held })}
                   value={draft.events.map(eventTypeOf)}
                   onChange={(types) => set('events', withoutCovered(types.map((type) => type.name)))}
                 />
