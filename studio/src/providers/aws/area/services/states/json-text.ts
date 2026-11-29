@@ -2,6 +2,71 @@
 // emulator stores, shown for reading indented by two spaces, while its copy gives the text exactly as stored. A text
 // that does not parse as JSON is shown as given.
 
+/** The tokens of a text that parses as JSON: strings, structure marks and literals, each as written. */
+function tokensOf(text: string): string[] {
+  const tokens: string[] = [];
+  let at = 0;
+  while (at < text.length) {
+    const char = text.charAt(at);
+    if (char === ' ' || char === '\t' || char === '\n' || char === '\r') {
+      at += 1;
+    } else if (char === '"') {
+      let end = at + 1;
+      while (text.charAt(end) !== '"') end += text.charAt(end) === '\\' ? 2 : 1;
+      tokens.push(text.slice(at, end + 1));
+      at = end + 1;
+    } else if ('{}[],:'.includes(char)) {
+      tokens.push(char);
+      at += 1;
+    } else {
+      let end = at;
+      while (end < text.length && !' \t\n\r{}[],:"'.includes(text.charAt(end))) end += 1;
+      tokens.push(text.slice(at, end));
+      at = end;
+    }
+  }
+  return tokens;
+}
+
+/**
+ * `text` indented by two spaces, or `undefined` when it does not parse as JSON. Only white space changes: each
+ * token keeps its text, so a number beyond 2^53, `1.0`, `1e3` and the order of the keys stay as stored.
+ */
+function indented(text: string): string | undefined {
+  try {
+    JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const tokens = tokensOf(text);
+  let out = '';
+  let depth = 0;
+  const line = () => `\n${'  '.repeat(depth)}`;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index] ?? '';
+    const next = tokens[index + 1];
+    if (token === '{' || token === '[') {
+      if (next === (token === '{' ? '}' : ']')) {
+        out += token + (next ?? '');
+        index += 1;
+      } else {
+        depth += 1;
+        out += token + line();
+      }
+    } else if (token === '}' || token === ']') {
+      depth -= 1;
+      out += line() + token;
+    } else if (token === ',') {
+      out += ',' + line();
+    } else if (token === ':') {
+      out += ': ';
+    } else {
+      out += token;
+    }
+  }
+  return out;
+}
+
 /** What a reading view shows of a stored text, and what its copy gives. */
 export interface ReadingText {
   /** The text indented by two spaces, or as given when it does not parse. */
@@ -12,13 +77,7 @@ export interface ReadingText {
 
 /** `stored` for reading: indented when it parses as JSON, as given when it does not; its copy unchanged. */
 export function readingText(stored: string): ReadingText {
-  let shown = stored;
-  try {
-    shown = JSON.stringify(JSON.parse(stored), null, 2);
-  } catch {
-    // Not JSON: shown as given.
-  }
-  return { shown, copied: stored };
+  return { shown: indented(stored) ?? stored, copied: stored };
 }
 
 /** "Format" of a field's text: indented by two spaces when it parses as JSON; unchanged, and said so, when not. */
@@ -26,11 +85,8 @@ export type FormattedText = { formatted: true; text: string } | { formatted: fal
 
 /** `typed` indented by two spaces when it parses as JSON, else as typed. */
 export function formatJson(typed: string): FormattedText {
-  try {
-    return { formatted: true, text: JSON.stringify(JSON.parse(typed), null, 2) };
-  } catch {
-    return { formatted: false, text: typed };
-  }
+  const text = indented(typed);
+  return text === undefined ? { formatted: false, text: typed } : { formatted: true, text };
 }
 
 /** What "Format" says of a text that does not parse. */

@@ -18,6 +18,25 @@ describe('the reading view of a JSON text', () => {
   });
 });
 
+describe('indenting keeps each token as written', () => {
+  const stored = '{"big":12345678901234567890,"2":1.0,"1":1e3,"a":[],"b":{},"c":[1.50,-0.0E+2],"s":"x\\"}, "}';
+  const indented =
+    '{\n  "big": 12345678901234567890,\n  "2": 1.0,\n  "1": 1e3,\n  "a": [],\n  "b": {},\n  "c": [\n    1.50,\n    -0.0E+2\n  ],\n  "s": "x\\"}, "\n}';
+
+  it('reading shows a number beyond 2^53, an integer-like key, 1.0 and 1e3 as stored', () => {
+    expect(readingText(stored)).toEqual({ shown: indented, copied: stored });
+  });
+
+  it('"Format" gives them as typed, only the white space changed', () => {
+    expect(formatJson(stored)).toEqual({ formatted: true, text: indented });
+  });
+
+  it.each(['12345678901234567890', '1.0', '1e3', '[12345678901234567890]'])('a lone %s is kept', (text) => {
+    expect(readingText(text).shown).toBe(text.replace('[', '[\n  ').replace(']', '\n]'));
+    expect(formatJson(text).text).toBe(text.replace('[', '[\n  ').replace(']', '\n]'));
+  });
+});
+
 describe('"Format" of a field’s text', () => {
   it('indents a JSON text by two spaces', () => {
     expect(formatJson('{"StartAt":"A","States":{}}')).toEqual({
