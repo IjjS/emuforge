@@ -244,6 +244,19 @@ describe("a service's landing page (issue 699, R2)", () => {
     expect(partLinks()).toHaveLength(12);
   });
 
+  it('"Clear filter" of the empty state chosen: every part back and focus on the filter\'s input, not on the body', async () => {
+    const user = userEvent.setup();
+    open([{ entries: Array.from({ length: 12 }, (_, index) => kind(`Kind ${String(index).padStart(2, '0')}`)) }]);
+    const filter = screen.getByRole('searchbox', { name: 'Find a resource kind' });
+    await user.type(filter, 'xyz');
+    const clear = screen.getAllByRole('button', { name: 'Clear filter' }).find((b) => b.textContent === 'Clear filter');
+    await user.click(clear as HTMLElement);
+    expect(partLinks()).toHaveLength(12);
+    expect(filter).toHaveValue('');
+    expect(filter).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it('no filter below 12 parts', () => {
     open([{ entries: [instances, volumes] }]);
     expect(screen.queryByRole('searchbox')).toBeNull();
