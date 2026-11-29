@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { regionText } from './regions';
+import { regionText } from './region-names';
 
 describe('regionText', () => {
   it.each([

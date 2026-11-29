@@ -14,6 +14,11 @@ export interface KmsKeyChoice {
   description?: string;
 }
 
+/** What the keys are narrowed to: a field that takes only keys of one spec names it, and the source's key holds it. */
+export interface KmsKeyNarrowing {
+  spec?: 'SYMMETRIC_DEFAULT' | undefined;
+}
+
 const clients = new Map<string, KMSClient>();
 
 function kmsClient(endpoint: string): KMSClient {
@@ -55,6 +60,7 @@ async function describeKey(
   client: KMSClient,
   keyId: string,
   aliases: readonly string[],
+  spec: string | undefined,
   signal: AbortSignal,
 ): Promise<KmsKeyChoice | undefined> {
   const result = await sendRequest(
@@ -65,6 +71,7 @@ async function describeKey(
   const metadata = result.KeyMetadata;
   const arn = text(metadata?.Arn);
   if (metadata?.KeyState !== 'Enabled' || arn === undefined) return undefined;
+  if (spec !== undefined && metadata.KeySpec !== spec) return undefined;
 
   return withValues<KmsKeyChoice>(
     { id: keyId, arn, aliases },
@@ -78,6 +85,7 @@ async function listKeys(
   client: KMSClient,
   aliases: Map<string, string[]>,
   marker: string | undefined,
+  spec: string | undefined,
   signal: AbortSignal,
 ): Promise<KeyPage> {
   const items: KmsKeyChoice[] = [];
@@ -91,7 +99,7 @@ async function listKeys(
     for (const key of page.Keys ?? []) {
       const id = text(key.KeyId);
       if (id === undefined) continue;
-      const choice = await describeKey(client, id, aliases.get(id) ?? [], signal);
+      const choice = await describeKey(client, id, aliases.get(id) ?? [], spec, signal);
       if (choice !== undefined) items.push(choice);
     }
     marker = text(page.NextMarker);
@@ -103,20 +111,26 @@ async function listKeys(
     : {
         items,
         next,
-        readNext: (nextSignal) => listKeys(client, aliases, next, nextSignal),
+        readNext: (nextSignal) => listKeys(client, aliases, next, spec, nextSignal),
       };
 }
 
-/** Enabled KMS keys with their aliases, read again from the emulator on each opening. */
-export function kmsKeyChoices(endpoint: string | undefined): ChoiceSource<KmsKeyChoice> {
+/**
+ * Enabled KMS keys with their aliases, read again from the emulator on each opening. With a `spec` only the keys of
+ * that key spec are offered, and the source's key says so, apart from the unnarrowed list's.
+ */
+export function kmsKeyChoices(
+  endpoint: string | undefined,
+  { spec }: KmsKeyNarrowing = {},
+): ChoiceSource<KmsKeyChoice> {
   return {
-    key: ['aws', 'area', 'kms-key-choices'],
+    key: spec === undefined ? ['aws', 'area', 'kms-key-choices'] : ['aws', 'area', 'kms-key-choices', spec],
     endpoint,
     operation: 'ListKeys',
     readAgainOnOpen: true,
     read: async (at, _text, token, signal) => {
       const client = kmsClient(at);
-      return listKeys(client, await listAliases(client, signal), token, signal);
+      return listKeys(client, await listAliases(client, signal), token, spec, signal);
     },
     optionOf: (key) => {
       const description = [...key.aliases, key.usage, key.spec, key.description].filter(Boolean).join(' · ');

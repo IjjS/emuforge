@@ -19,7 +19,7 @@ import type { BucketRead } from '../queries';
 import type { EditableNotification } from '../notifications';
 import { NotificationLoadUnavailable } from './notification-read-state';
 import { NotificationSection, type DeleteConsentRecovery } from './notification-section';
-import { regionText } from '../regions';
+import { regionText } from '../../../lib/region-names';
 import { sectionFailure } from './bucket-read';
 import { StateLineText } from './bucket-read-state';
 import { NAME_COLUMN_MIN_WIDTH } from './name-column';

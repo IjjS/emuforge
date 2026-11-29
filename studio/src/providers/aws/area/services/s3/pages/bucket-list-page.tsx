@@ -28,7 +28,7 @@ import { bucketPath, CREATE_BUCKET_PATH, deleteBucketPath, emptyBucketPath } fro
 import { NAME_COLUMN_MIN_WIDTH } from '../components/name-column';
 import { Quoted } from '../components/quoted';
 import { useBucketListing, type BucketCount, type BucketListing } from '../queries';
-import { regionText } from '../regions';
+import { regionText } from '../../../lib/region-names';
 
 // S3's general purpose bucket list (issue 56, requirement R3 to R8): the console's "Buckets" page with its table
 // "General purpose buckets" (issue 480: without the tab "Directory buckets", which is not a local task), in the
