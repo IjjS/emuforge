@@ -10,6 +10,7 @@ import type { AreaConnection } from '../../../../components/emulator-line';
 import { creationDateText } from '../../../../components/format-date';
 import AwsArea from '../../../../index';
 import { SECRETS_PATH, secretPath } from '../../paths';
+import { answerChoice, choose, heldChoices, keyArn, type Held } from '../../engine-fakes.test';
 import { useSecretDetail, useSecretListing } from '../../queries';
 
 const NAME = 'dev/key';
@@ -17,7 +18,7 @@ const NEW_VERSION_LABEL = 'Store new version';
 const PAGE = createWrapper(document.body);
 type Dialog = NonNullable<ReturnType<typeof PAGE.findModal>>;
 const ORIGINAL_KEY = 'arn:aws:kms:us-east-1:000000000000:key/original';
-const NEW_KEY = 'arn:aws:kms:us-east-1:000000000000:key/replacement';
+const NEW_KEY = keyArn('beta');
 const DELETION_DATE = 1_800_000_000;
 const ORIGINAL_DESCRIPTION = 'Original description';
 const ORIGINAL_VERSION = 'existing-version';
@@ -92,7 +93,8 @@ function openLifecycle({
   initial = secretMetadata(),
   handler,
   observe = false,
-}: { initial?: Metadata; handler?: Handler; observe?: boolean } = {}) {
+  adjust = () => undefined,
+}: { initial?: Metadata; handler?: Handler; observe?: boolean; adjust?: (held: Held) => void } = {}) {
   const connection: AreaConnection = {
     engineOrigin: `http://127.0.0.1:${String(nextPort++)}`,
     result: {
@@ -102,11 +104,18 @@ function openLifecycle({
     },
   };
   const calls = vi.fn<(operation: string, input: Input) => void>();
+  const held = heldChoices();
+  adjust(held);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
     const answer = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/x-amz-json-1.1' } });
     if (new URL(request.url).pathname === '/__emuforge/session') return answer({ token: 'test-session' });
+    const choice = await answerChoice(held, request);
+    if (choice !== undefined) {
+      calls(choice.operation, {});
+      return choice.response;
+    }
     const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
     const body = (await request.json()) as Input;
     calls(operation, body);
@@ -151,6 +160,7 @@ function openLifecycle({
   );
   return {
     calls,
+    held,
     count: (operation: string) => calls.mock.calls.filter(([name]) => name === operation).length,
     router,
   };
@@ -175,6 +185,12 @@ function input(dialog: Dialog, label: string) {
     found.findControl()?.findInput()?.findNativeInput() ?? found.findControl()?.findTextarea()?.findNativeTextarea();
   if (!control) throw new Error(`Missing dialog input ${label}`);
   return control.getElement();
+}
+
+function select(dialog: Dialog, label: string) {
+  const found = field(dialog, label).findControl()?.findSelect();
+  if (!found) throw new Error(`Missing dialog choice ${label}`);
+  return found;
 }
 
 function enter(dialog: Dialog, label: string, value: string) {
@@ -450,7 +466,7 @@ const CHANGES = [
     operation: 'UpdateSecret',
     button: 'Change encryption key',
     submit: 'Save changes',
-    inputs: { 'KMS key ARN': NEW_KEY },
+    choices: { 'KMS key': NEW_KEY },
     command: { KmsKeyId: NEW_KEY },
     changes: { KmsKeyId: NEW_KEY },
     original: () => metadataValue('Encryption key'),
@@ -563,11 +579,14 @@ interface EditFlow {
   title?: string;
   submit: string;
   inputs?: Record<string, string>;
+  /** Fields that are choices: the label and the value of the option chosen. */
+  choices?: Record<string, string>;
 }
 
-async function submitEdit({ button, title, inputs, submit: label }: EditFlow) {
+async function submitEdit({ button, title, inputs, choices, submit: label }: EditFlow) {
   const dialog = await openDialog(button, title);
   for (const [label, value] of Object.entries(inputs ?? {})) enter(dialog, label, value);
+  for (const [label, value] of Object.entries(choices ?? {})) await choose(select(dialog, label), value);
   submit(dialog, label);
   return dialog;
 }
@@ -683,4 +702,82 @@ it('disables both DeleteSecret entry points after a 501 and keeps other operatio
   expect(pageButton('Schedule deletion')).toBeDisabled();
   expect(pageButton('Permanently delete')).toBeDisabled();
   expect(pageButton(NEW_VERSION_LABEL)).toBeEnabled();
+});
+
+describe('the key field of "Change encryption key"', () => {
+  const KEY = 'KMS key';
+
+  /** Opens the key dialog and the field's list, and waits until the whole list has been read. */
+  async function openedList(kmsKeyId: string | undefined) {
+    openLifecycle({ initial: secretMetadata({ KmsKeyId: kmsKeyId }) });
+    const dialog = await openDialog('Change encryption key');
+    const keys = select(dialog, KEY);
+    keys.openDropdown();
+    await waitFor(() => expect(keys.findDropdown().findOptionByValue(keyArn('alpha'))).not.toBeNull());
+    keys.closeDropdown();
+    return { dialog, keys };
+  }
+
+  it.each([
+    ['no key', undefined],
+    ['alias/aws/secretsmanager', 'alias/aws/secretsmanager'],
+  ])('starts on "Default key" for a secret with %s', async (_, kmsKeyId) => {
+    const { keys } = await openedList(kmsKeyId);
+    expect(keys.findTrigger().getElement()).toHaveTextContent('Default key');
+    expect(keys.findTrigger().getElement()).not.toHaveTextContent("Not in the emulator's list");
+  });
+
+  it.each([
+    ['ARN', keyArn('alpha')],
+    ['id', 'alpha'],
+    ['alias', 'alias/alpha'],
+  ])('starts on the listed key for a secret that reports its %s', async (_, kmsKeyId) => {
+    const { keys } = await openedList(kmsKeyId);
+    expect(keys.findTrigger().getElement()).toHaveTextContent('alias/alpha');
+    expect(keys.findTrigger().getElement()).not.toHaveTextContent("Not in the emulator's list");
+  });
+
+  it('keeps the value of a key the emulator does not list, described "Not in the emulator\'s list"', async () => {
+    const { keys } = await openedList(ORIGINAL_KEY);
+    await waitFor(() => expect(keys.findTrigger().getElement()).toHaveTextContent("Not in the emulator's list"));
+    expect(keys.findTrigger().getElement()).toHaveTextContent(ORIGINAL_KEY);
+  });
+
+  it('sends nothing for the start: the button stays unavailable and no UpdateSecret goes out', async () => {
+    const { dialog } = await openedList(keyArn('alpha'));
+    expect(dialogButton(dialog, 'Save changes')).toBeDisabled();
+  });
+
+  it('sends the key ARN of another key only', async () => {
+    const { calls } = openLifecycle({ initial: secretMetadata({ KmsKeyId: keyArn('alpha') }) });
+    const dialog = await openDialog('Change encryption key');
+    await choose(select(dialog, KEY), keyArn('beta'));
+    submit(dialog, 'Save changes');
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith('UpdateSecret', commandInput('UpdateSecret', { KmsKeyId: keyArn('beta') })),
+    );
+  });
+
+  it('sends an empty KmsKeyId for "Default key" chosen from a key', async () => {
+    const { calls } = openLifecycle({ initial: secretMetadata({ KmsKeyId: keyArn('alpha') }) });
+    const dialog = await openDialog('Change encryption key');
+    await choose(select(dialog, KEY), '');
+    submit(dialog, 'Save changes');
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith('UpdateSecret', commandInput('UpdateSecret', { KmsKeyId: '' })),
+    );
+  });
+
+  it('says what "Default key" does, and offers only enabled symmetric keys', async () => {
+    openLifecycle({ initial: secretMetadata({ KmsKeyId: keyArn('alpha') }) });
+    const dialog = await openDialog('Change encryption key');
+    const keys = select(dialog, KEY);
+    keys.openDropdown();
+    await waitFor(() => expect(keys.findDropdown().findOptionByValue(keyArn('beta'))).not.toBeNull());
+    expect(keys.findDropdown().findOptionByValue('')?.findDescription()?.getElement()).toHaveTextContent(
+      'The secret is set back to its default key, alias/aws/secretsmanager.',
+    );
+    expect(keys.findDropdown().findOptionByValue(keyArn('rsa'))).toBeNull();
+    expect(keys.findDropdown().findOptionByValue(keyArn('off'))).toBeNull();
+  });
 });

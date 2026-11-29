@@ -12,6 +12,7 @@ import {
   dialogAlert,
   dialogButton,
   dialogInput,
+  dialogSelect,
   dialogNamed,
   expectDialogAlert,
   expectSuccess,
@@ -24,6 +25,7 @@ import {
   required,
   tableNamed,
 } from './detail-support.test';
+import { choose } from '../../engine-fakes.test';
 
 const ADD = 'ReplicateSecretToRegions';
 const REMOVE = 'RemoveRegionsFromReplication';
@@ -43,9 +45,9 @@ afterEach(() => vi.unstubAllGlobals());
 async function enterRegion(region = REGION, key?: string) {
   await click('Add');
   const dialog = await dialogNamed('Add replica');
-  dialogInput(dialog, 'Target Region').setInputValue(region);
+  await choose(dialogSelect(dialog, 'Replica Region'), region);
   if (key !== undefined) {
-    dialogInput(dialog, 'KMS key ARN (optional)').setInputValue(key);
+    dialogInput(dialog, 'KMS key of the replica - optional').setInputValue(key);
   }
   return dialog;
 }
@@ -225,7 +227,7 @@ describe('Regional replicas', () => {
     const dialog = await enterRegion();
     dialogButton(dialog, 'Add replica').click();
     await waitFor(() => expectDialogAlert(dialog, `${ADD} was refused: ${REFUSAL}`));
-    expect(dialogInput(dialog, 'Target Region').getInputValue()).toBe(REGION);
+    expect(dialogSelect(dialog, 'Replica Region').findTrigger().getElement()).toHaveTextContent(REGION);
     expect(flashContents()).not.toContain(ADDED);
     dialogButton(dialog, 'Cancel').click();
     await click('Refresh');

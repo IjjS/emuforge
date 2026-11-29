@@ -2,6 +2,7 @@ import { waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { creationDateText } from '../../../../components/format-date';
+import { choose, functionArn } from '../../engine-fakes.test';
 import {
   buttonNamed,
   click,
@@ -9,6 +10,7 @@ import {
   denied,
   dialogButton,
   dialogInput,
+  dialogSelect,
   dialogNamed,
   expectDialogAlert,
   expectSuccess,
@@ -23,7 +25,7 @@ import {
 
 const ROTATE = 'RotateSecret';
 const CANCEL = 'CancelRotateSecret';
-const FUNCTION = 'arn:aws:lambda:us-east-1:000000000000:function:local-rotation';
+const FUNCTION = functionArn('local-rotation');
 const NEXT = 1_800_000_000;
 const ACTIVE = {
   RotationEnabled: true,
@@ -42,7 +44,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function enterSchedule() {
   await click('Configure rotation');
   const dialog = await dialogNamed('Configure rotation');
-  dialogInput(dialog, 'Rotation Lambda function ARN').setInputValue(FUNCTION);
+  await choose(dialogSelect(dialog, 'Rotation function'), FUNCTION);
   dialogInput(dialog, 'Rotation interval (days)').setInputValue('30');
   return dialog;
 }
@@ -165,7 +167,7 @@ describe('Secret rotation', () => {
     const dialog = await enterSchedule();
     dialogButton(dialog, 'Save schedule').click();
     await waitFor(() => expectDialogAlert(dialog, `${ROTATE} was refused: ${reason}`));
-    expect(dialogInput(dialog, 'Rotation Lambda function ARN').getInputValue()).toBe(FUNCTION);
+    expect(dialogSelect(dialog, 'Rotation function').findTrigger().getElement()).toHaveTextContent('local-rotation');
     expect(flashContents()).not.toContain(SAVED);
     dialogButton(dialog, 'Cancel').click();
     expectField('Rotation status', 'Disabled');

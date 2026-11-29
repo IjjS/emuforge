@@ -17,3 +17,18 @@ export async function secretValueInput(draft: SecretDraft, signal: AbortSignal) 
   signal.throwIfAborted();
   return { SecretBinary: bytes };
 }
+
+/** The key a secret has when none was chosen. */
+export const DEFAULT_KEY_ALIAS = 'alias/aws/secretsmanager';
+
+export const DEFAULT_KEY_DESCRIPTION = 'No key is sent. The secret reports no key.';
+export const RESET_KEY_DESCRIPTION = 'The secret is set back to its default key, alias/aws/secretsmanager.';
+export const KEY_FIELD_DESCRIPTION = 'Only enabled symmetric keys can encrypt a secret in the emulator.';
+
+/** The shape of a secret's name: 1 to 512 of letters, digits and `/ _ + = . @ - !`. */
+export const NAME_CONSTRAINT = '1 to 512 characters: letters, digits and /_+=.@-!';
+const NAME_PATTERN = /^[A-Za-z0-9/_+=.@!-]{1,512}$/;
+
+export function isValidSecretName(name: string): boolean {
+  return NAME_PATTERN.test(name);
+}
