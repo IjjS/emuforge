@@ -145,7 +145,11 @@ export function ClientFormFields({
         </SpaceBetween>
       </Container>
       <Container header={<Header variant="h2">Authentication flows</Header>}>
-        <FormField label="Authentication flows" description="The flows a sign-in through this client may use.">
+        <FormField
+          label="Authentication flows"
+          description="The flows a sign-in through this client may use."
+          errorText={errors?.flows}
+        >
           <Multiselect
             selectedOptions={form.flows.map(flowOption)}
             options={options}
