@@ -1,9 +1,11 @@
+import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs, { type KeyValuePairsProps } from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 
 import { CopyValue } from '../../../components/copy-value';
@@ -62,12 +64,6 @@ export function ExecutionDetails({ execution }: { execution: Execution }) {
     { label: 'Start time', value: <ValueText kind="fixed" value={dateOrNone(execution.startDate)} /> },
     { label: 'Stop time', value: <ValueText kind="fixed" value={dateOrNone(execution.stopDate)} /> },
   ];
-  if (execution.error !== undefined) {
-    items.push({ label: 'Error', value: <ValueText kind="text" value={execution.error} /> });
-  }
-  if (execution.cause !== undefined) {
-    items.push({ label: 'Cause', value: <ValueText kind="text" value={execution.cause} /> });
-  }
   if (execution.redriveCount !== undefined) {
     items.push({ label: 'Redrive count', value: <ValueText kind="fixed" value={String(execution.redriveCount)} /> });
   }
@@ -83,15 +79,40 @@ export function ExecutionDetails({ execution }: { execution: Execution }) {
   if (execution.aliasArn !== undefined) {
     items.push({ label: 'Alias ARN', value: <CopyValue label="Alias ARN" value={execution.aliasArn} /> });
   }
+  const failed = execution.error !== undefined || execution.cause !== undefined;
   return (
-    <Container header={<Header variant="h2">Details</Header>}>
-      <KeyValuePairs columns={3} minColumnWidth={260} items={items} ariaLabel="Execution details" />
-    </Container>
+    <SpaceBetween size="l">
+      {failed && (
+        <Alert type="error" header={execution.error === undefined ? 'Error' : undefined}>
+          {execution.error !== undefined && (
+            <Box variant="strong" color="inherit">
+              <ValueText kind="text" value={execution.error} />
+            </Box>
+          )}
+          {execution.cause !== undefined && (
+            <Box variant="p" color="inherit">
+              <ValueText kind="text" value={execution.cause} />
+            </Box>
+          )}
+        </Alert>
+      )}
+      <Container header={<Header variant="h2">Details</Header>}>
+        <KeyValuePairs columns={3} minColumnWidth={260} items={items} ariaLabel="Execution details" />
+      </Container>
+    </SpaceBetween>
   );
 }
 
-/** An input or an output on S6: indented for reading, its copy control giving the text as the emulator stores it. */
-export function ExecutionText({ title, text }: { title: string; text: string | undefined }) {
+/** An input or an output on S6 (`empty` is what it says when there is none, "-" by default): indented for reading, its copy control giving the text as the emulator stores it. */
+export function ExecutionText({
+  title,
+  text,
+  empty,
+}: {
+  title: string;
+  text: string | undefined;
+  empty?: string | undefined;
+}) {
   const lower = title.toLowerCase();
   const { shown, copied } = readingText(text ?? '');
   return (
@@ -117,7 +138,11 @@ export function ExecutionText({ title, text }: { title: string; text: string | u
       }
     >
       {text === undefined ? (
-        <ValueText kind="fixed" value={NONE} />
+        empty === undefined ? (
+          <ValueText kind="fixed" value={NONE} />
+        ) : (
+          <Box color="text-status-inactive">{empty}</Box>
+        )
       ) : (
         <Box variant="code" display="block">
           <span style={{ whiteSpace: 'pre-wrap' }}>
