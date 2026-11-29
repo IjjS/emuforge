@@ -130,7 +130,7 @@ function openArea(username: string | null = 'carol', result: AreaConnection['res
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
 /** The user's page is drawn: its heading is also the loading state's, so its controls are waited for. */
 async function loaded() {
-  await loaded();
+  await heading('carol');
   await screen.findByRole('button', { name: 'Set password', hidden: true });
 }
 const flash = (type: 'success' | 'error' = 'success') =>
