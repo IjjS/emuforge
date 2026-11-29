@@ -62,6 +62,8 @@ The fifth scoring (users and clients, at `db25f6e3f`) added:
 - Clients: every selected flow token of the forms repeats "The emulator stores this flow."; the sentence could stay
   in the dropdown alone (`components/client-form-fields.tsx`).
 - Clients: the delete field's placeholder "delete" looks already filled in (`components/delete-client-dialog.tsx`).
+- Users (seventh scoring, at `e1629def3`): at 390 wide the users list shows only Username and Email and nothing
+  hints that the table scrolls sideways to its other columns (`pages/user-list-page.tsx`).
 
 ## Evidence
 
