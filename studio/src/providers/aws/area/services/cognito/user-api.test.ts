@@ -88,7 +88,7 @@ it('tells UserNotFoundException apart as "user not found", from the pool\'s Reso
 });
 
 it('sets a password with Permanent true or false', async () => {
-  answer.mockReturnValue(Response.json({}));
+  answer.mockImplementation(() => Response.json({}));
   await setUserPassword(endpoint, POOL, 'a/b?c', 'Secret-1234', true, signal());
   await setUserPassword(endpoint, POOL, 'a/b?c', 'Secret-1234', false, signal());
   expect(requests).toEqual([
@@ -104,7 +104,7 @@ it('sets a password with Permanent true or false', async () => {
 });
 
 it('confirms, disables and enables with the pool and the username given', async () => {
-  answer.mockReturnValue(Response.json({}));
+  answer.mockImplementation(() => Response.json({}));
   await confirmUser(endpoint, POOL, 'carol', signal());
   await disableUser(endpoint, POOL, 'carol', signal());
   await enableUser(endpoint, POOL, 'carol', signal());

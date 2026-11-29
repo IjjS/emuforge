@@ -128,6 +128,11 @@ function openArea(username: string | null = 'carol', result: AreaConnection['res
 }
 
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
+/** The user's page is drawn: its heading is also the loading state's, so its controls are waited for. */
+async function loaded() {
+  await loaded();
+  await screen.findByRole('button', { name: 'Set password', hidden: true });
+}
 const flash = (type: 'success' | 'error' = 'success') =>
   page.findFlashbar()?.findItemsByType(type)[0]?.findContent()?.getElement().textContent;
 
@@ -170,17 +175,17 @@ function deferred<T>() {
 
 describe("under the pool gate and the user's read", () => {
   it('shows "Loading user", then the user titled by its username with the notice word, its crumbs and its details', async () => {
-    get.mockResolvedValue(found());
+    const pending = deferred<UserRead>();
+    get.mockReturnValue(pending.promise);
     const { titles } = openArea();
     expect(await screen.findByText('Loading user')).toBeInTheDocument();
-    await heading('carol');
+    await act(async () => pending.resolve(found()));
+    await loaded();
     expect(titles).toHaveBeenCalledWith('carol');
     expect(get).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, 'carol', expect.any(AbortSignal));
     const crumbs = page.findBreadcrumbGroup()?.getElement();
-    expect(crumbs).toHaveTextContent(
-      `User poolsUser pools${POOL}Userscarol`.replace('User poolsUser pools', 'User pools'),
-    );
-    expect(document.body).toHaveTextContent('Force change password'.replace('Force change password', 'Confirmed'));
+    expect(crumbs).toHaveTextContent(`User pools${POOL}Userscarol`);
+    expect(document.body).toHaveTextContent('StatusConfirmed');
     expect(document.body).toHaveTextContent(creationDateText(created));
     expect(document.body).toHaveTextContent(creationDateText(changed));
     expect(document.body).toHaveTextContent('abc-1');
@@ -193,22 +198,30 @@ describe("under the pool gate and the user's read", () => {
 
   it('is "User not found" with nothing sent for the user when the address has no username', async () => {
     openArea(null);
-    expect(await screen.findByText('User not found')).toBeInTheDocument();
+    expect((await screen.findAllByText('User not found')).length).toBeGreaterThan(0);
     expect(get).not.toHaveBeenCalled();
   });
 
   it('is "User not found" when the emulator does not hold the user', async () => {
     get.mockResolvedValue(notFound);
     openArea('nobody');
-    expect(await screen.findByText('User not found')).toBeInTheDocument();
+    expect((await screen.findAllByText('User not found')).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Set password' })).not.toBeInTheDocument();
   });
 
   it('is "User pool not found" for a pool the emulator does not hold, and reads no user', async () => {
     describe_.mockResolvedValue({ kind: 'not-found' });
     openArea();
-    expect(await screen.findByText('User pool not found')).toBeInTheDocument();
+    expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
     expect(get).not.toHaveBeenCalled();
+  });
+
+  const unreachable = (reason: string): AreaConnection['result'] => ({
+    kind: 'emulator-unreachable',
+    checkedAt: 0,
+    emulator: EMULATOR,
+    reason,
+    message: '',
   });
 
   const failures: [string, RequestFailure, AreaConnection['result'], string][] = [
@@ -222,20 +235,20 @@ describe("under the pool gate and the user's read", () => {
     [
       'emulator not started',
       { kind: 'emulator-did-not-answer', operation: 'AdminGetUser', message: 'down' },
-      { kind: 'emulator-not-started', checkedAt: 0, port: 9419 } as unknown as AreaConnection['result'],
-      '9419',
+      unreachable('not_started'),
+      'Not started on port 9419',
     ],
     [
       'emulator not answering',
       { kind: 'emulator-did-not-answer', operation: 'AdminGetUser', message: 'slow' },
-      CONNECTED,
-      'The emulator did not answer',
+      unreachable('timeout'),
+      'Not answering at https://127.0.0.1:9419',
     ],
     [
       'engine not answering',
       { kind: 'engine-did-not-answer', operation: 'AdminGetUser' },
-      CONNECTED,
-      `The EmuForge engine at ${ENGINE} did not answer`,
+      { kind: 'engine-unreachable', checkedAt: 0, lastEmulatorPort: EMULATOR.port },
+      `The EmuForge engine at ${ENGINE} is not answering`,
     ],
     [
       'another refusal',
@@ -250,7 +263,7 @@ describe("under the pool gate and the user's read", () => {
     openArea('carol', connection);
     await waitFor(() => expect(document.body).toHaveTextContent(text));
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-    await heading('carol');
+    await loaded();
     expect(get).toHaveBeenCalledTimes(2);
   });
 });
@@ -259,7 +272,7 @@ describe('"Confirm", "Disable" and "Enable"', () => {
   it('offers "Confirm" for an UNCONFIRMED user and sends AdminConfirmSignUp, says "User carol confirmed." and reads the user again', async () => {
     get.mockResolvedValueOnce(found({ status: 'UNCONFIRMED' })).mockResolvedValueOnce(found({ status: 'CONFIRMED' }));
     openArea();
-    await heading('carol');
+    await loaded();
     expect(document.body).toHaveTextContent('Unconfirmed');
     expect(buttonWrapper('Confirm').isDisabled()).toBe(false);
     fireEvent.click(pageButton('Confirm'));
@@ -274,7 +287,7 @@ describe('"Confirm", "Disable" and "Enable"', () => {
     async (status) => {
       get.mockResolvedValue(found({ status }));
       openArea();
-      await heading('carol');
+      await loaded();
       const confirmButton = buttonWrapper('Confirm');
       expect(confirmButton.isDisabled()).toBe(true);
       fireEvent.focus(confirmButton.getElement());
@@ -292,7 +305,7 @@ describe('"Confirm", "Disable" and "Enable"', () => {
       .mockResolvedValueOnce(found({ enabled: false }))
       .mockResolvedValueOnce(found());
     openArea();
-    await heading('carol');
+    await loaded();
     expect(hasButton('Enable')).toBe(false);
     fireEvent.click(pageButton('Disable'));
     await waitFor(() => expect(flash()).toBe('User carol disabled.'));
@@ -318,7 +331,7 @@ describe('"Confirm", "Disable" and "Enable"', () => {
         new RequestError({ kind: 'other', operation, code: 'InvalidParameterException', message: 'Refused.' }),
       );
       openArea();
-      await heading('carol');
+      await loaded();
       fireEvent.click(pageButton(name));
       await waitFor(() => expect(document.body).toHaveTextContent(`${operation} failed`));
       expect(document.body).toHaveTextContent('InvalidParameterException');
@@ -338,7 +351,7 @@ describe('"Confirm", "Disable" and "Enable"', () => {
       get.mockResolvedValue(found(patch));
       mock.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
       openArea();
-      await heading('carol');
+      await loaded();
       fireEvent.click(pageButton(name));
       await waitFor(() => expect(document.body).toHaveTextContent('Not implemented by the emulator'));
       expect(document.body).toHaveTextContent(operation);
@@ -356,7 +369,7 @@ describe('"Set password"', () => {
       .mockResolvedValueOnce(found({ status: 'FORCE_CHANGE_PASSWORD' }))
       .mockResolvedValueOnce(found({ status: 'CONFIRMED' }));
     openArea();
-    await heading('carol');
+    await loaded();
     fireEvent.click(pageButton('Set password'));
     const dialog = await modal();
     const field = dialog.findContent().findInput()?.findNativeInput().getElement() as HTMLElement;
@@ -384,7 +397,7 @@ describe('"Set password"', () => {
     get.mockResolvedValue(found());
     setPassword.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'AdminSetUserPassword' }));
     openArea();
-    await heading('carol');
+    await loaded();
     fireEvent.click(pageButton('Set password'));
     const dialog = await modal();
     fireEvent.change(dialog.findContent().findInput()?.findNativeInput().getElement() as HTMLElement, {
@@ -447,7 +460,7 @@ describe('"Edit attributes"', () => {
       }),
     );
     openArea();
-    await heading('carol');
+    await loaded();
     await openEdit();
     fireEvent.change(valueOf('name'), { target: { value: 'Caroline' } });
     fireEvent.click(
@@ -493,7 +506,7 @@ describe('"Edit attributes"', () => {
       }),
     );
     openArea();
-    await heading('carol');
+    await loaded();
     await openEdit();
     fireEvent.change(valueOf('name'), { target: { value: 'Caroline' } });
     fireEvent.click(
@@ -529,7 +542,7 @@ describe('"Edit attributes"', () => {
       if (when === 'before') get.mockResolvedValueOnce(trimmed);
       else get.mockImplementationOnce((_endpoint, _pool, _name, signal) => untilAborted(later.promise, signal));
       openArea();
-      await heading('carol');
+      await loaded();
       fireEvent.click(buttonWrapper('Refresh').getElement());
       await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
       await openEdit();
@@ -554,14 +567,14 @@ describe('"Edit attributes"', () => {
     );
     get.mockResolvedValueOnce(found()).mockResolvedValueOnce(notFound);
     openArea();
-    await heading('carol');
+    await loaded();
     await openEdit();
     fireEvent.change(valueOf('name'), { target: { value: 'Caroline' } });
     fireEvent.click(
       document.querySelector<HTMLElement>('button[aria-label="Remove attribute nickname"]') as HTMLElement,
     );
     fireEvent.click(saveButton()?.getElement() as HTMLElement);
-    expect(await screen.findByText('User not found')).toBeInTheDocument();
+    expect((await screen.findAllByText('User not found')).length).toBeGreaterThan(0);
     expect(page.findModal()).toBeNull();
     expect(flash('error')).toContain('The removals were saved.');
   });
@@ -572,7 +585,7 @@ describe('"Edit attributes"', () => {
       new RequestError({ kind: 'not-implemented', operation: 'AdminUpdateUserAttributes' }),
     );
     openArea();
-    await heading('carol');
+    await loaded();
     await openEdit();
     fireEvent.change(valueOf('name'), { target: { value: 'Caroline' } });
     fireEvent.click(saveButton()?.getElement() as HTMLElement);
@@ -658,7 +671,7 @@ describe('after a change', () => {
         if (when === 'before') get.mockResolvedValueOnce(found({ status: 'CONFIRMED', enabled: true }));
         else get.mockImplementationOnce((_endpoint, _pool, _name, signal) => untilAborted(later.promise, signal));
         const { view } = openArea();
-        await heading('carol');
+        await loaded();
         fireEvent.click(buttonWrapper('Refresh').getElement());
         await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
         await change();
@@ -677,9 +690,9 @@ describe('after a change', () => {
   it('shows "User not found" when the read after a change says so, and the change\'s flash stays', async () => {
     get.mockResolvedValueOnce(found({ status: 'UNCONFIRMED' })).mockResolvedValueOnce(notFound);
     openArea();
-    await heading('carol');
+    await loaded();
     fireEvent.click(pageButton('Confirm'));
-    expect(await screen.findByText('User not found')).toBeInTheDocument();
+    expect((await screen.findAllByText('User not found')).length).toBeGreaterThan(0);
     expect(flash()).toBe('User carol confirmed.');
   });
 });
@@ -703,7 +716,7 @@ describe('"Delete"', () => {
   it('deletes the user and leads to the pool\'s Users with "User carol deleted."; the page reads no user afterwards', async () => {
     get.mockResolvedValue(found());
     openArea();
-    await heading('carol');
+    await loaded();
     await confirmDelete();
     await heading('Users');
     expect(removeUser).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, 'carol', expect.any(AbortSignal));
@@ -715,7 +728,7 @@ describe('"Delete"', () => {
     get.mockResolvedValue(found());
     removeUser.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'AdminDeleteUser' }));
     openArea();
-    await heading('carol');
+    await loaded();
     await confirmDelete();
     await waitFor(() => expect(page.findModal()?.findContent().getElement()).toHaveTextContent('AdminDeleteUser'));
     expect(page.findModal()?.findContent().getElement()).toHaveTextContent('Not implemented by the emulator');
