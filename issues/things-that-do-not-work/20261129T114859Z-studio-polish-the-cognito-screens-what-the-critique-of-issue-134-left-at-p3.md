@@ -54,6 +54,15 @@ The third scoring (at `866179974`) added:
   (which adds "No spaces."); one helper for both (`pages/create-user-page.tsx`,
   `components/set-password-dialog.tsx`).
 
+The fifth scoring (users and clients, at `db25f6e3f`) added:
+- Users: at 390 wide the user page's attributes table breaks `email_verified` inside the word (`pages/user-page.tsx`).
+- Users: the filter's "Find users by" label sits lower than the "Text" label (`components/user-filter.tsx`).
+- Users: in "Edit attributes" at 1280 each attribute's name sits slightly above the centre of its input
+  (`components/attribute-rows.tsx`).
+- Clients: every selected flow token of the forms repeats "The emulator stores this flow."; the sentence could stay
+  in the dropdown alone (`components/client-form-fields.tsx`).
+- Clients: the delete field's placeholder "delete" looks already filled in (`components/delete-client-dialog.tsx`).
+
 ## Evidence
 
 The critique's second scoring of `feat/134` at `44599b21c` (pools 29/40, users 28/40, clients 29/40), on the built app
