@@ -1406,10 +1406,11 @@ describe('changing an object from its detail', () => {
     await waitFor(() => expect(engine.requests('PUT')).toHaveLength(1));
     bucketChoice(dialog).openDropdown();
     await waitFor(() => expect(dialogBody(dialog)).toHaveTextContent('The object is being copied.'));
-    expect(bucketChoice(dialog).findDropdown().findOptionByValue('beta')?.getElement()).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    await waitFor(() => {
+      const option = bucketChoice(dialog).findDropdown().findOptionByValue('beta');
+      expect(option).not.toBeNull();
+      expect(option?.getElement()).toHaveAttribute('aria-disabled', 'true');
+    });
     await act(async () => copy.finish(undefined));
   });
 
