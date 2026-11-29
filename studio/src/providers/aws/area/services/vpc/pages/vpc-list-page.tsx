@@ -73,7 +73,7 @@ function counterText(rows: number, openEnd: boolean): string {
 }
 
 /**
- * `/aws/vpc` and `/aws/vpc/vpcs`. A failed read, or a list shown while the connection was not connected, is read again
+ * `/aws/vpc/vpcs`. A failed read, or a list shown while the connection was not connected, is read again
  * by itself once the connection is connected again, so after an emulator restart it shows the default VPC alone.
  */
 export function VpcListPage({ connection }: { connection: AreaConnection }) {

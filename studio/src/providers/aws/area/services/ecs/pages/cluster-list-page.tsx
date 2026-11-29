@@ -67,7 +67,7 @@ function countText(value: number | undefined): string {
 }
 
 /**
- * `/aws/ecs` and `/aws/ecs/clusters`. A failed read, or a list shown while the connection was not connected, is read
+ * `/aws/ecs/clusters`. A failed read, or a list shown while the connection was not connected, is read
  * again by itself once the connection is connected again.
  */
 export function ClusterListPage({ connection }: { connection: AreaConnection }) {

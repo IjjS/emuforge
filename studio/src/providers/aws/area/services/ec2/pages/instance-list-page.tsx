@@ -87,7 +87,7 @@ function Address({ value }: { value: string | undefined }) {
 }
 
 /**
- * `/aws/ec2` and `/aws/ec2/instances`. A failed read, or a list shown while the connection was not connected, is read
+ * `/aws/ec2/instances`. A failed read, or a list shown while the connection was not connected, is read
  * again by itself once the connection is connected again, so after an emulator restart it shows the empty emulator.
  */
 export function InstanceListPage({ connection }: { connection: AreaConnection }) {
