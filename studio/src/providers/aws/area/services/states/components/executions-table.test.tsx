@@ -198,6 +198,17 @@ describe("a machine's executions", () => {
     expect(calls()[3]?.[3]).toBe('page-2');
   });
 
+  it('says "No more executions" when a later page comes back empty after earlier pages held rows', async () => {
+    vi.mocked(listExecutions).mockResolvedValueOnce({ items: ROWS, next: 'page-2' });
+    vi.mocked(listExecutions).mockResolvedValue({ items: [] });
+    renderTable();
+    await screen.findByRole('link', { name: 'ok' });
+    fireEvent.click(must(table().findPagination()).findNextPageButton().getElement());
+    await waitFor(() => {
+      expect(emptyText()).toBe('No more executions');
+    });
+  });
+
   const READ_CASES: Array<{ name: string; connection: CheckResult; failure: RequestFailure; shown: string[] }> = [
     {
       name: 'answers 501',
