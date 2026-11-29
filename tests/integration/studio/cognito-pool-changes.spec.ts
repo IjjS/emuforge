@@ -47,6 +47,7 @@ import {
   expectAlert,
   expectFlash,
   expectHeading,
+  expectNoPoolRow,
   expectPairValues,
   expectRows,
   expectShown,
@@ -55,6 +56,7 @@ import {
   finish,
   flashItems,
   heldPool,
+  isOperation,
   listOf,
   open,
   openPool,
@@ -64,7 +66,6 @@ import {
   poolCreated,
   poolDeleted,
   poolDirect,
-  settledPoolRows,
   poolSaved,
   poolsNamed,
   passwordPolicy,
@@ -470,14 +471,17 @@ test('studio.cognito-delete-pool-from-the-list', async ({ ctx, page }) => {
     'Type `delete` and delete → "User pool `<p>-del` deleted." is shown, the list no longer has the row, and the emulator reports that it holds no pool of that id',
     async () => {
       if ((await dialogOf(page).count()) === 0) await openDialog();
+      // The delete has the list read again: that read is waited for, so that the rows looked at are its rows.
+      const readAgain = page.waitForResponse((r) => isOperation(r.request().headers(), 'ListUserPools'), {
+        timeout: 30_000,
+      });
       await answered(page, 'DeleteUserPool', () => confirmWith(page, 'delete', DELETE));
+      await readAgain;
       await expectFlash(page, 'success', poolDeleted(pool.name));
       await expect(dialogOf(page), 'the dialog after the delete').toHaveCount(0);
-      // The list as it is read again after the delete, once settled; then User pools opened anew, every page.
-      expect(
-        (await settledPoolRows(page)).map((row) => row.id),
-        'the ids the list shows once it has settled after the delete',
-      ).not.toContain(pool.id);
+      // The list once settled after that read (rows shown from before it are waited through); then User pools
+      // opened anew, every page.
+      await expectNoPoolRow(page, pool.id, 'the settled list no longer has the row');
       await open(page, USER_POOLS_PATH, USER_POOLS);
       expect(await findPoolRow(page, pool.id), 'the row of the pool on any page of User pools opened again').toBeNull();
       expect(

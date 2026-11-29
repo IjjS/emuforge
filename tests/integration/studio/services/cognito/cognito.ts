@@ -1407,6 +1407,26 @@ export async function settledPoolRows(page: Page): Promise<PoolRowShown[]> {
   return rows;
 }
 
+/**
+ * Waits until the page S1 shows has settled (`settledPoolRows`: rows with their ids, or the empty state; a table
+ * that reads is waited for) without a row of the pool `id`. Rows still shown from before a read began hold the id
+ * and are waited through; a list read again that still showed the pool would fail this at its bound.
+ */
+export async function expectNoPoolRow(page: Page, id: string, what: string): Promise<void> {
+  const s = listOf(page);
+  await expect
+    .poll(
+      async () => {
+        const rows = await poolRows(page);
+        const settled =
+          (rows.length > 0 && rows.every((row) => row.id !== '')) || (await s.table.locator(TABLE_EMPTY).isVisible());
+        return settled ? rows.some((row) => row.id === id) : 'reading';
+      },
+      { message: what, timeout: 20_000 },
+    )
+    .toBe(false);
+}
+
 /** Opens User pools and goes to the page that shows the pool `id`; fails the check when no page shows it. */
 export async function openPoolRow(page: Page, id: string): Promise<{ row: PoolRowShown; at: number }> {
   await open(page, USER_POOLS_PATH, USER_POOLS);
