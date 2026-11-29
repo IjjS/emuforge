@@ -7,7 +7,7 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
@@ -61,6 +61,25 @@ export function UserPage({ connection, params }: ScreenPageProps) {
 }
 
 type Dialog = 'password' | 'attributes' | 'delete';
+
+/** The indicator of a status: a settled one is success, one waiting for the user a warning, any other plain. */
+function statusType(status: string | undefined): StatusIndicatorProps.Type {
+  switch (status) {
+    case 'CONFIRMED':
+      return 'success';
+    case 'UNCONFIRMED':
+    case 'FORCE_CHANGE_PASSWORD':
+    case 'RESET_REQUIRED':
+      return 'warning';
+    default:
+      return 'info';
+  }
+}
+
+function enabledType(enabled: boolean | undefined): StatusIndicatorProps.Type {
+  if (enabled === undefined) return 'info';
+  return enabled ? 'success' : 'stopped';
+}
 
 function Pair({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -213,12 +232,15 @@ function UserContent({ engineOrigin, pool, username, user, refresh, refreshing }
   const toggleReason = unavailableReason(toggle);
   const feedback = refusal && actionFailureItem(refusal, refusal.operation, engineOrigin);
   const attributes = user.attributes;
+  const email = attributes.find(({ name }) => name === 'email')?.value;
+  const shownEmail = email === undefined || email === '' ? undefined : email;
 
   return (
     <ContentLayout
       header={
         <Header
           variant="h1"
+          {...(shownEmail === undefined ? {} : { description: shownEmail })}
           actions={
             <SpaceBetween size="xs" direction="horizontal">
               <Button ariaLabel="Refresh" iconName="refresh" loading={refreshing} onClick={refresh} />
@@ -285,10 +307,10 @@ function UserContent({ engineOrigin, pool, username, user, refresh, refreshing }
               <CopyValue label="Sub" kind="name" value={user.sub} none="-" />
             </Pair>
             <Pair label="Status">
-              <ValueText kind="fixed" value={statusText(user.status)} />
+              <StatusIndicator type={statusType(user.status)}>{statusText(user.status)}</StatusIndicator>
             </Pair>
             <Pair label="Enabled">
-              <ValueText kind="fixed" value={enabledText(user.enabled)} />
+              <StatusIndicator type={enabledType(user.enabled)}>{enabledText(user.enabled)}</StatusIndicator>
             </Pair>
             <Pair label="Created">
               <ValueText kind="fixed" value={creationDateText(user.created)} />
@@ -334,6 +356,7 @@ function UserContent({ engineOrigin, pool, username, user, refresh, refreshing }
         <SetPasswordDialog
           endpoint={engineOrigin}
           poolId={pool.id}
+          email={shownEmail}
           username={username}
           policy={pool.passwordPolicy}
           unavailable={unavailable.has(ADMIN_SET_USER_PASSWORD)}
@@ -349,6 +372,7 @@ function UserContent({ engineOrigin, pool, username, user, refresh, refreshing }
         <EditAttributesDialog
           endpoint={engineOrigin}
           poolId={pool.id}
+          email={shownEmail}
           username={username}
           attributes={attributes}
           schema={pool.schema}

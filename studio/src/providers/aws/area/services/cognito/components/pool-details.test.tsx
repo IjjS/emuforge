@@ -104,7 +104,6 @@ it('says "No tags" when there are none, "-" for each value the pool lacks, and s
     'Created',
     'Last changed',
     'Estimated users',
-    'Usernames',
     'Deletion protection',
     'Multi-factor authentication',
     'Tier',
@@ -117,6 +116,7 @@ it('says "No tags" when there are none, "-" for each value the pool lacks, and s
     expect(valueOf(label)).toBe('-');
   }
   expect(valueOf('Users sign in with')).toBe('Username');
+  expect(valueOf('Usernames')).toBe('Case sensitive');
   expect(screen.queryByText('Aliases')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Copy ARN' })).not.toBeInTheDocument();
 });

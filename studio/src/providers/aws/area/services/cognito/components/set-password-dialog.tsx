@@ -4,7 +4,7 @@ import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
-import Select from '@cloudscape-design/components/select';
+import RadioGroup from '@cloudscape-design/components/radio-group';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useEffect, useRef, useState } from 'react';
 
@@ -26,6 +26,8 @@ import { useUserActions } from '../user-queries';
 export interface SetPasswordDialogProps {
   endpoint: string;
   poolId: string;
+  /** The user's email, when the pool holds one: the dialog's first line names the user by it. */
+  email?: string | undefined;
   /** The user's `Username` as listed or read: what the call names the user by. */
   username: string;
   policy: PasswordPolicy;
@@ -39,6 +41,7 @@ export interface SetPasswordDialogProps {
 export function SetPasswordDialog({
   endpoint,
   poolId,
+  email,
   username,
   policy,
   unavailable,
@@ -65,7 +68,7 @@ export function SetPasswordDialog({
   const disabled = unavailable || shownFailure?.kind === 'not-implemented';
   const message = tried ? passwordError(password) : undefined;
   const policyText = passwordPolicyText(policy);
-  const options = PASSWORD_KINDS.map(({ value, label, description }) => ({ value, label, description }));
+  const items = PASSWORD_KINDS.map(({ value, label, description }) => ({ value, label, description }));
 
   useEffect(() => {
     // Cloudscape moves focus to the heading when the dismiss button is hidden.
@@ -134,6 +137,7 @@ export function SetPasswordDialog({
       }
     >
       <SpaceBetween size="m">
+        {email !== undefined && <Box variant="p">{email}</Box>}
         {feedback && (
           <div role="alert">
             <Alert ref={failureRef} type={feedback.type} header={feedback.header}>
@@ -167,12 +171,12 @@ export function SetPasswordDialog({
           </Checkbox>
         </SpaceBetween>
         <FormField label="Password kind">
-          <Select
-            selectedOption={options.find((option) => option.value === kind) ?? null}
-            options={options}
-            disabled={pending}
+          <RadioGroup
+            value={kind}
+            items={items}
+            readOnly={pending}
             onChange={({ detail }) => {
-              const chosen = PASSWORD_KINDS.find(({ value }) => value === detail.selectedOption.value);
+              const chosen = PASSWORD_KINDS.find(({ value }) => value === detail.value);
               if (chosen !== undefined) setKind(chosen.value);
             }}
           />

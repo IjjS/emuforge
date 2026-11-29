@@ -100,7 +100,7 @@ export function PoolFormFields({
             />
           </FormField>
           {signInFixed ? (
-            <>
+            <SpaceBetween size="l">
               <div>
                 <Box variant="awsui-key-label">Users sign in with</Box>
                 <div>{signInWords}</div>
@@ -109,9 +109,9 @@ export function PoolFormFields({
                 <Box variant="awsui-key-label">Usernames</Box>
                 <div>{caseSensitivityText(form.caseSensitive)}</div>
               </div>
-            </>
+            </SpaceBetween>
           ) : (
-            <>
+            <SpaceBetween size="l">
               <FormField label="Users sign in with">
                 <Select
                   selectedOption={optionOf(SIGN_IN_OPTIONS, form.signIn)}
@@ -128,7 +128,7 @@ export function PoolFormFields({
                   onChange={({ detail }) => onChange({ caseSensitive: detail.selectedOption.value === 'sensitive' })}
                 />
               </FormField>
-            </>
+            </SpaceBetween>
           )}
           <FormField label="Tier">
             <Select
