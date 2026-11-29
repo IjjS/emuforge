@@ -1,4 +1,5 @@
-/* A service's landing page (issue 699, R2, R8): the parts of the service as a grid of links, by group. Every rule
+/* A service's landing page (issue 699, R2, R8): the parts of the service by group, those with a screen as a grid of
+   cards and those without as a compact run of small links after them. Every rule
    starts at the page's own root element (`aws-area-landing`) and matches only the page's own elements, nothing of a
    Cloudscape component. Every colour, space, font, radius and weight is a custom property the root sets from
    Cloudscape's design tokens (`landing-page.tsx`); a column's width, a line's width and `0` are written as they are. */
@@ -14,18 +15,48 @@
   gap: var(--aws-area-landing-gap);
 }
 
-.aws-area-landing .aws-area-landing-parts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+.aws-area-landing .aws-area-landing-group-parts {
+  display: flex;
+  flex-direction: column;
   gap: var(--aws-area-landing-gap);
+}
+
+.aws-area-landing .aws-area-landing-parts {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.aws-area-landing .aws-area-landing-parts--built {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: var(--aws-area-landing-gap);
+}
+
+/* The parts without a screen: as many to a line as fit, each as wide as its label, up to the whole line. */
+.aws-area-landing .aws-area-landing-parts--unbuilt {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: var(--aws-area-landing-unbuilt-gap-block);
+  column-gap: var(--aws-area-landing-unbuilt-gap-inline);
+}
+
 .aws-area-landing .aws-area-landing-part {
+  position: relative;
   display: flex;
   min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+/* The words of a part without a screen hang from the part's own item, below it and from its start, so they stay
+   inside the page at either edge. */
+.aws-area-landing .aws-area-landing-part .aws-area-no-screen-mark {
+  position: static;
+}
+
+.aws-area-landing .aws-area-landing-part .aws-area-no-screen-mark-words {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
 }
 
 .aws-area-landing .aws-area-landing-part-link {
@@ -50,8 +81,14 @@
 }
 
 .aws-area-landing .aws-area-landing-part-link--unbuilt {
+  align-items: center;
+  padding-block: var(--aws-area-landing-unbuilt-padding-block);
+  padding-inline: var(--aws-area-landing-unbuilt-padding-inline);
+  border-style: none;
   color: var(--aws-area-landing-unbuilt-colour);
+  font-size: var(--aws-area-landing-unbuilt-font-size);
   font-weight: var(--aws-area-landing-unbuilt-weight);
+  line-height: var(--aws-area-landing-unbuilt-line-height);
 }
 
 .aws-area-landing .aws-area-landing-part-link:hover {

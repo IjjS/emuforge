@@ -264,6 +264,47 @@ describe("a service's landing page (issue 699, R2)", () => {
     expect(screen.getByText(sentence)).toBeInTheDocument();
   });
 
+  it('the parts with a screen as one list of cards, those without as a list of their own after it, in each group', () => {
+    registry.screens.push(...screenAt(volumes));
+    open([
+      { name: 'Amazon EC2', entries: [instances, volumes, addresses] },
+      { name: 'EC2 Auto Scaling', entries: [zones] },
+    ]);
+    const first = screen.getByRole('region', { name: 'Amazon EC2' });
+    const lists = [...first.querySelectorAll('ul')];
+    expect(lists.map((list) => list.className)).toEqual([
+      'aws-area-landing-parts aws-area-landing-parts--built',
+      'aws-area-landing-parts aws-area-landing-parts--unbuilt',
+    ]);
+    expect(partLinks(lists[0])).toEqual([['Volumes', volumes.path]]);
+    expect(partLinks(lists[1]).map(([name]) => name)).toEqual(['Addresses', 'Instances']);
+    const second = screen.getByRole('region', { name: 'EC2 Auto Scaling' });
+    expect([...second.querySelectorAll('ul')].map((list) => list.className)).toEqual([
+      'aws-area-landing-parts aws-area-landing-parts--unbuilt',
+    ]);
+  });
+
+  it('a part without a screen: the words not shown at rest, shown on hover and on keyboard focus, hidden by Esc', async () => {
+    const user = userEvent.setup();
+    registry.screens.push(...screenAt(instances));
+    open([{ entries: [instances, volumes] }]);
+    const unbuilt = screen.getByRole('link', { name: 'Volumes' });
+    const words = () => within(unbuilt.closest('li') as HTMLElement).getByText('No screen yet');
+    expect(words()).not.toBeVisible();
+    await user.hover(unbuilt);
+    expect(words()).toBeVisible();
+    await user.unhover(unbuilt.closest('li') as HTMLElement);
+    expect(words()).not.toBeVisible();
+    await user.tab();
+    await user.tab();
+    expect(unbuilt).toHaveFocus();
+    expect(words()).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(words()).not.toBeVisible();
+    expect(unbuilt).toHaveFocus();
+    expect(screen.getAllByText('No screen yet')).toHaveLength(1);
+  });
+
   it('rendered: the page sends no request and creates no query (it renders with no query client at all)', () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
     registry.screens.push(...screenAt(instances));

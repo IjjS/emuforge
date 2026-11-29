@@ -18,20 +18,24 @@ import {
   colorTextLinkHover,
   fontFamilyBase,
   fontSizeBodyM,
+  fontSizeBodyS,
   fontWeightBold,
   fontWeightNormal,
   lineHeightBodyM,
+  lineHeightBodyS,
   spaceScaledL,
+  spaceScaledM,
   spaceScaledS,
   spaceScaledXs,
   spaceScaledXxs,
+  spaceScaledXxxs,
   spaceStaticXxxs,
 } from '@cloudscape-design/design-tokens';
-import { useId, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useState, type CSSProperties, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import type { LandingAreaPage } from '../area-page';
-import { NoScreenMark, NO_SCREEN_WORDS } from '../components/no-screen-mark';
+import { NoScreenMark, NoScreenWords } from '../components/no-screen-mark';
 import { entryLinks } from '../entry-navigation';
 import { SCREENS } from '../screens';
 
@@ -54,6 +58,12 @@ const LANDING_STYLE = {
   '--aws-area-landing-link-colour': colorTextLinkDefault,
   '--aws-area-landing-link-hover-colour': colorTextLinkHover,
   '--aws-area-landing-unbuilt-colour': colorTextBodySecondary,
+  '--aws-area-landing-unbuilt-gap-block': spaceScaledXxs,
+  '--aws-area-landing-unbuilt-gap-inline': spaceScaledM,
+  '--aws-area-landing-unbuilt-padding-block': spaceScaledXxxs,
+  '--aws-area-landing-unbuilt-padding-inline': spaceScaledXxs,
+  '--aws-area-landing-unbuilt-font-size': fontSizeBodyS,
+  '--aws-area-landing-unbuilt-line-height': lineHeightBodyS,
   '--aws-area-landing-font-family': fontFamilyBase,
   '--aws-area-landing-font-size': fontSizeBodyM,
   '--aws-area-landing-line-height': lineHeightBodyM,
@@ -108,10 +118,12 @@ function matchesText(text: string): string {
   return text === '1' ? '1 match' : `${text} matches`;
 }
 
-/** A part as a link: a route change when followed (R2.7); one without a screen carries the mark and the words. */
+/**
+ * A part as a link: a route change when followed (R2.7). One without a screen carries the mark before its label and
+ * the words "No screen yet", its description at every moment and shown on hover and focus, as in the side navigation.
+ */
 function PartLink({ part }: { part: Part }) {
   const navigate = useNavigate();
-  const statusId = useId();
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     // A click with a modifier key or another button opens the link as the browser does.
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -124,7 +136,6 @@ function PartLink({ part }: { part: Part }) {
         className={`aws-area-landing-part-link aws-area-landing-part-link--${part.hasScreen ? 'built' : 'unbuilt'}`}
         href={part.path}
         onClick={handleClick}
-        aria-describedby={part.hasScreen ? undefined : statusId}
       >
         {!part.hasScreen && (
           <span className="aws-area-landing-part-mark">
@@ -133,22 +144,35 @@ function PartLink({ part }: { part: Part }) {
         )}
         <span className="aws-area-landing-part-label">{part.label}</span>
       </a>
-      {!part.hasScreen && (
-        <span id={statusId} hidden>
-          {NO_SCREEN_WORDS}
-        </span>
-      )}
+      {!part.hasScreen && <NoScreenWords />}
     </li>
   );
 }
 
+/**
+ * A group's parts in the order shown (R2.6, R2.8): those with a screen as a grid of cards, the ones a developer can
+ * use; then those without, as a compact run of small links that costs a line for several of them.
+ */
 function PartList({ parts }: { parts: readonly Part[] }) {
+  const built = parts.filter((part) => part.hasScreen);
+  const unbuilt = parts.filter((part) => !part.hasScreen);
   return (
-    <ul className="aws-area-landing-parts">
-      {parts.map((part) => (
-        <PartLink key={part.path} part={part} />
-      ))}
-    </ul>
+    <div className="aws-area-landing-group-parts">
+      {built.length > 0 && (
+        <ul className="aws-area-landing-parts aws-area-landing-parts--built">
+          {built.map((part) => (
+            <PartLink key={part.path} part={part} />
+          ))}
+        </ul>
+      )}
+      {unbuilt.length > 0 && (
+        <ul className="aws-area-landing-parts aws-area-landing-parts--unbuilt">
+          {unbuilt.map((part) => (
+            <PartLink key={part.path} part={part} />
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
