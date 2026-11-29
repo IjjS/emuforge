@@ -127,3 +127,46 @@ it.each(['ListKeys', 'DescribeKey', 'ListAliases'])('names %s when the read answ
   handlers[operation] = () => new Response(null, { status: 501 });
   await expect(read()).rejects.toMatchObject({ failure: { kind: 'not-implemented', operation } });
 });
+
+const symmetricOnly = kmsKeyChoices(undefined, { spec: 'SYMMETRIC_DEFAULT' });
+const narrowed = (token?: string) =>
+  kmsKeyChoices(endpoint, { spec: 'SYMMETRIC_DEFAULT' }).read(endpoint, '', token, new AbortController().signal);
+
+it('with the symmetric spec, offers only the symmetric keys and holds that spec in its key apart from the unnarrowed list', async () => {
+  handlers.ListKeys = () => ({ Keys: [key('sym'), key('rsa'), key('hmac')] });
+  const specs: Record<string, string> = { sym: 'SYMMETRIC_DEFAULT', rsa: 'RSA_2048', hmac: 'HMAC_256' };
+  handlers.DescribeKey = ({ KeyId = '' }) => ({
+    KeyMetadata: { Arn: arn(KeyId), KeyState: 'Enabled', KeySpec: specs[KeyId] },
+  });
+
+  const page = await narrowed();
+  expect(page.items.map(({ id }) => id)).toEqual(['sym']);
+  expect(symmetricOnly.key).toEqual(['aws', 'area', 'kms-key-choices', 'SYMMETRIC_DEFAULT']);
+  expect(kmsKeyChoices(endpoint).key).toEqual(['aws', 'area', 'kms-key-choices']);
+});
+
+it('skips a narrowed first page with no symmetric key and reads the next page, keeping its marker', async () => {
+  handlers.ListKeys = ({ Marker }) =>
+    Marker === 'page-2'
+      ? { Keys: [key('sym')], Truncated: true, NextMarker: 'page-3' }
+      : { Keys: [key('rsa')], Truncated: true, NextMarker: 'page-2' };
+  handlers.DescribeKey = ({ KeyId = '' }) => ({
+    KeyMetadata: { Arn: arn(KeyId), KeyState: 'Enabled', KeySpec: KeyId === 'sym' ? 'SYMMETRIC_DEFAULT' : 'RSA_2048' },
+  });
+
+  const page = await narrowed();
+  expect(page.items.map(({ id }) => id)).toEqual(['sym']);
+  expect(page.next).toBe('page-3');
+  expect(sent.filter(({ operation }) => operation === 'ListKeys').map(({ body }) => body.Marker)).toEqual([
+    undefined,
+    'page-2',
+  ]);
+});
+
+it.each(['ListKeys', 'DescribeKey', 'ListAliases'])(
+  'with the narrowing, names %s when the read answers 501',
+  async (operation) => {
+    handlers[operation] = () => new Response(null, { status: 501 });
+    await expect(narrowed()).rejects.toMatchObject({ failure: { kind: 'not-implemented', operation } });
+  },
+);
