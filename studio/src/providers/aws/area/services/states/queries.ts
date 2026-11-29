@@ -1,10 +1,17 @@
-import type { ExecutionStatus } from '@aws-sdk/client-sfn';
+import type { ExecutionStatus, StateMachineType } from '@aws-sdk/client-sfn';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../lib/aws/request';
 import type { tagChanges } from '../../components/tags';
 import { failureOf, noEndpoint, useTokenListing, type TokenListing } from '../../components/use-token-listing';
+import {
+  checkDefinition,
+  checkMachineName,
+  createStateMachine,
+  type DefinitionCheck,
+  type NewStateMachine,
+} from './create-api';
 import {
   describeStateMachine,
   listExecutions,
@@ -167,5 +174,48 @@ export function useSaveMachineTags(
       void client.invalidateQueries({ queryKey: tagsKey(arn) });
     },
     [client, endpoint],
+  );
+}
+
+/** What "Create" ended with: the machine made, by its ARN, or the name held and nothing sent. */
+export type CreateResult = { kind: 'created'; arn: string } | { kind: 'held' };
+
+/**
+ * S2's "Create": the name check, then `CreateStateMachine` only when the name is free. On a create the service's
+ * reads are invalidated, so S1 lists the new machine. A failure of any of the three calls rejects with its
+ * `RequestError`, which names its operation, and nothing after it is sent.
+ */
+export function useCreateStateMachine(
+  endpoint: string | undefined,
+): (machine: NewStateMachine, signal: AbortSignal) => Promise<CreateResult> {
+  const client = useQueryClient();
+  return useCallback(
+    async (machine, signal) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      if ((await checkMachineName(endpoint, machine.name, signal)) === 'held') {
+        return { kind: 'held' };
+      }
+      const arn = await createStateMachine(endpoint, machine, signal);
+      void client.invalidateQueries({ queryKey: STATES_KEY });
+      return { kind: 'created', arn };
+    },
+    [client, endpoint],
+  );
+}
+
+/** "Check definition" of S2 and S4: `ValidateStateMachineDefinition`, read once per press, nothing cached. */
+export function useCheckDefinition(
+  endpoint: string | undefined,
+): (definition: string, type: StateMachineType, signal: AbortSignal) => Promise<DefinitionCheck> {
+  return useCallback(
+    (definition, type, signal) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      return checkDefinition(endpoint, definition, type, signal);
+    },
+    [endpoint],
   );
 }

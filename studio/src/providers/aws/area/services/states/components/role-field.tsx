@@ -1,0 +1,59 @@
+import FormField from '@cloudscape-design/components/form-field';
+import type { SelectProps } from '@cloudscape-design/components/select';
+import type { Ref } from 'react';
+
+import { ChoiceSelect } from '../../../components/choice-select';
+import type { AreaConnection } from '../../../components/emulator-line';
+import { roleChoices, trustsService, type RoleChoice } from '../../../components/role-choices';
+import { useListedChoice } from './listed-choice';
+
+// The role of a state machine (issue 86, requirement "The forms", S2 and S4): chosen from the emulator's IAM roles,
+// read through the area's role source on every opening, never typed. An option is the role's name, described by its
+// ARN and, when its trust policy lets Step Functions assume it, "Trusts Step Functions". A role chosen that a later
+// answer lacks stays chosen, described "Not in the emulator's list".
+
+/** The service principal of Step Functions, which a role's trust policy must name for a Task state to run. */
+export const STATES_PRINCIPAL = 'states.amazonaws.com';
+
+export const ROLE_LABEL = 'Role';
+export const ROLE_DESCRIPTION =
+  'Pass, Choice, Wait, Succeed and Fail states run with any role. A Task state runs only when the role trusts states.amazonaws.com and its policies allow the task’s action.';
+export const TRUSTS_STEP_FUNCTIONS = 'Trusts Step Functions';
+const NO_ROLES = "The emulator's IAM holds no roles. Create one with any tool pointed at the emulator.";
+
+interface RoleFieldProps {
+  connection: AreaConnection;
+  value: RoleChoice | undefined;
+  onChange: (role: RoleChoice) => void;
+  errorText?: string | undefined;
+  selectRef?: Ref<SelectProps.Ref> | undefined;
+}
+
+export function RoleField({ connection, value, onChange, errorText, selectRef }: RoleFieldProps) {
+  const listed = useListedChoice(
+    roleChoices(connection.engineOrigin, (role) => ({
+      description: role.arn,
+      ...(trustsService(role.trustPolicy, STATES_PRINCIPAL) ? { tags: [TRUSTS_STEP_FUNCTIONS] } : {}),
+    })),
+    value,
+  );
+  return (
+    <FormField label={ROLE_LABEL} description={ROLE_DESCRIPTION} errorText={errorText}>
+      <ChoiceSelect<RoleChoice>
+        source={listed.source}
+        connection={connection}
+        things="roles"
+        placeholder="Choose a role"
+        none={NO_ROLES}
+        triggerVariant="option"
+        invalid={errorText !== undefined}
+        ariaLabel={ROLE_LABEL}
+        selectRef={selectRef}
+        value={value}
+        onChange={(role) => {
+          if (role !== undefined) onChange(role);
+        }}
+      />
+    </FormField>
+  );
+}
