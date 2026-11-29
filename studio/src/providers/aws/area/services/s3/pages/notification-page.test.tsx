@@ -442,6 +442,7 @@ it.each(['clean', 'restored', 'discarded'])('cancels a %s create without writing
 });
 
 it.each(['unchanged', 'restored', 'changed'])('cancels an edit with the draft %s as a create does', async (mode) => {
+  engine.document = documentOf(SAVED_RULE);
   const router = open(editEventNotificationPath(BUCKET, 'saved'));
   await loaded();
   if (mode !== 'unchanged') changeValue(input('Prefix (optional)'), 'other/');
@@ -1070,7 +1071,7 @@ describe('the destination and the event types are chosen from what the emulator 
     open();
     await loaded();
     fireEvent.click(radio('Destination type', type));
-    const link = within(field('Destination').getElement()).getByRole('link', { name: `${text} Opens in a new tab` });
+    const link = within(field('Destination').getElement()).getByRole('link', { name: `${text}Opens in a new tab` });
     expect(link).toHaveAttribute('href', href);
     expect(link).toHaveAttribute('target', '_blank');
   });

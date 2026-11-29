@@ -457,7 +457,6 @@ function NotificationForm({
   onSave: (save: NotificationSave) => void;
   submitRef: React.Ref<ButtonProps.Ref>;
 }) {
-  const follow = useFollow();
   const [initial] = useState(() => notificationDraft(target));
   const [draft, setDraft] = useState(initial);
   // The destination as a choice: the rule's own, named from its ARN, until another is chosen.
