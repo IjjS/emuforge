@@ -151,7 +151,7 @@ function PartLink({ part }: { part: Part }) {
 
 /**
  * A group's parts in the order shown (R2.6, R2.8): those with a screen as a grid of cards, the ones a developer can
- * use; then those without, as a compact run of small links that costs a line for several of them.
+ * use; then those without, as small links in aligned columns read top to bottom.
  */
 function PartList({ parts }: { parts: readonly Part[] }) {
   const built = parts.filter((part) => part.hasScreen);

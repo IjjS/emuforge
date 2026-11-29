@@ -1,5 +1,5 @@
 /* A service's landing page (issue 699, R2, R8): the parts of the service by group, those with a screen as a grid of
-   cards and those without as a compact run of small links after them. Every rule
+   cards and those without as small links in aligned columns after them. Every rule
    starts at the page's own root element (`aws-area-landing`) and matches only the page's own elements, nothing of a
    Cloudscape component. Every colour, space, font, radius and weight is a custom property the root sets from
    Cloudscape's design tokens (`landing-page.tsx`); a column's width, a line's width and `0` are written as they are. */
@@ -33,12 +33,16 @@
   gap: var(--aws-area-landing-gap);
 }
 
-/* The parts without a screen: as many to a line as fit, each as wide as its label, up to the whole line. */
+/* The parts without a screen: aligned columns of at least 14rem, as many as fit (one at 390), read top to bottom in
+   the order shown, which is also the order of the document and of Tab. */
 .aws-area-landing .aws-area-landing-parts--unbuilt {
-  display: flex;
-  flex-wrap: wrap;
-  row-gap: var(--aws-area-landing-unbuilt-gap-block);
+  columns: 14rem;
   column-gap: var(--aws-area-landing-unbuilt-gap-inline);
+}
+
+.aws-area-landing .aws-area-landing-parts--unbuilt .aws-area-landing-part {
+  break-inside: avoid;
+  margin-block-end: var(--aws-area-landing-unbuilt-gap-block);
 }
 
 .aws-area-landing .aws-area-landing-part {
