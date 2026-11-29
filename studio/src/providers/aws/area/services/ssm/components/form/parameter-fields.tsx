@@ -1,43 +1,123 @@
 import type { ParameterMetadata, ParameterType } from '@aws-sdk/client-ssm';
+import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
-import Select from '@cloudscape-design/components/select';
+import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea from '@cloudscape-design/components/textarea';
+import type { Ref } from 'react';
 
+import { ChoiceSelect, NOT_IN_LIST } from '../../../../components/choice-select';
 import { DocumentField } from '../../../../components/document-field';
+import type { AreaConnection } from '../../../../components/emulator-line';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../../components/kms-key-choices';
+import { TagsField, type TagsFieldRef } from '../../../../components/tags-field';
+import type { ChoiceSource } from '../../../../components/use-paged-choices';
 import { ValueText } from '../../../../components/value-text';
-import type { ParameterDraft } from './parameter-draft';
+import type { TagRowError } from '../../../../lib/tag-rows';
+import { imageChoices, type ImageChoice } from '../../image-choices';
+import {
+  DATA_TYPES,
+  TIERS,
+  takesPolicies,
+  valueLimit,
+  type ParameterDataType,
+  type ParameterDraft,
+  type ParameterTier,
+} from './parameter-draft';
+import type { StartKey } from './start-key';
 
-const TYPES: ParameterType[] = ['String', 'StringList', 'SecureString'];
-const TIERS = ['Standard', 'Advanced'] as const;
+const TYPES: readonly { value: ParameterType; description: string }[] = [
+  { value: 'String', description: 'Text, stored as given.' },
+  { value: 'StringList', description: 'Values separated by commas.' },
+  { value: 'SecureString', description: 'Text encrypted with a KMS key.' },
+];
+
+const TIER_DESCRIPTIONS: Record<ParameterTier, string> = {
+  Standard: 'Values up to 4096 characters. No policies.',
+  Advanced: 'Values up to 8192 characters, with policies.',
+  'Intelligent-Tiering': 'The emulator stores Standard, or Advanced when the value or policies need it.',
+};
+
+const DATA_TYPE_DESCRIPTIONS: Record<ParameterDataType, string> = {
+  text: 'Any text.',
+  'aws:ec2:image': 'The value is an image the emulator holds.',
+};
+
+const KEY_DESCRIPTION = 'Only enabled symmetric keys can encrypt a parameter in the emulator.';
+const CREATE_DEFAULT_KEY = 'No key is sent. The parameter reports the key alias/aws/ssm.';
+const EDIT_DEFAULT_KEY = 'The parameter is set back to its default key, alias/aws/ssm.';
+export const ADVANCED_STAYS = 'An Advanced parameter cannot go back to Standard.';
+export const NAME_CONSTRAINT = 'No spaces. Cannot begin with aws or ssm.';
 
 export interface ParameterErrors {
   name?: string;
   value?: string;
+  image?: string;
   policies?: string;
+}
+
+function chosen<Value extends string>(
+  options: readonly { value: Value; description: string }[],
+  value: Value,
+): SelectProps.Option {
+  const option = options.find((candidate) => candidate.value === value);
+  return { value, label: value, ...(option === undefined ? {} : { description: option.description }) };
+}
+
+/** The keys the emulator takes, with the start of an edit noted when the list lacks it. */
+function keySource(endpoint: string | undefined, start: StartKey | undefined): ChoiceSource<KmsKeyChoice> {
+  const source = kmsKeyChoices(endpoint, { spec: 'SYMMETRIC_DEFAULT' });
+  if (start?.unlisted !== true) return source;
+  return {
+    ...source,
+    optionOf: (choice) => {
+      const option = source.optionOf(choice);
+      return choice === start.choice ? { ...option, description: NOT_IN_LIST } : option;
+    },
+  };
 }
 
 export function ParameterFields({
   draft,
   metadata,
   errors,
+  tagErrors,
   disabled,
+  connection,
+  keyChoice,
+  startKey,
+  imageRef,
+  tagsRef,
   onChange,
+  onKeyChange,
 }: {
   draft: ParameterDraft;
   metadata?: ParameterMetadata | undefined;
   errors: ParameterErrors;
+  tagErrors: readonly (TagRowError | undefined)[] | undefined;
   disabled: boolean;
+  connection: AreaConnection;
+  /** The key chosen, or `undefined` for "Default key". */
+  keyChoice: KmsKeyChoice | undefined;
+  /** The key an edit starts on. */
+  startKey: StartKey | undefined;
+  imageRef: Ref<SelectProps.Ref>;
+  tagsRef: Ref<TagsFieldRef>;
   onChange: <Field extends keyof ParameterDraft>(field: Field, value: ParameterDraft[Field]) => void;
+  onKeyChange: (choice: KmsKeyChoice | undefined) => void;
 }) {
+  const editing = metadata !== undefined;
   const secure = draft.type === 'SecureString';
-  const advanced = draft.tier === 'Advanced';
+  const imageValue = !editing && draft.type === 'String' && draft.dataType === 'aws:ec2:image';
+  const advancedStart = editing && metadata.Tier === 'Advanced';
+  const limit = valueLimit(draft.tier);
+  const endpoint = connection.engineOrigin;
   const valueGuidance = [
-    metadata && 'Enter a new value for every save. Saving creates a new version.',
+    editing && 'Enter a new value for every save. Saving creates a new version.',
     draft.type === 'StringList' && 'Enter a comma-separated list.',
   ]
     .filter(Boolean)
@@ -47,9 +127,9 @@ export function ParameterFields({
     <SpaceBetween size="l">
       <Container header={<Header variant="h2">Name and value</Header>}>
         <SpaceBetween size="m">
-          {metadata === undefined ? (
+          {!editing ? (
             <>
-              <FormField label="Name" errorText={errors.name}>
+              <FormField label="Name" constraintText={NAME_CONSTRAINT} errorText={errors.name}>
                 <Input
                   value={draft.name}
                   onChange={({ detail }) => onChange('name', detail.value)}
@@ -59,11 +139,11 @@ export function ParameterFields({
               </FormField>
               <FormField label="Type">
                 <Select
-                  selectedOption={{ value: draft.type, label: draft.type }}
-                  options={TYPES.map((type) => ({ value: type, label: type }))}
+                  selectedOption={chosen(TYPES, draft.type)}
+                  options={TYPES.map(({ value, description }) => ({ value, label: value, description }))}
                   onChange={({ detail }) => {
-                    const type = TYPES.find((type) => type === detail.selectedOption.value);
-                    if (type !== undefined) onChange('type', type);
+                    const type = TYPES.find(({ value }) => value === detail.selectedOption.value);
+                    if (type !== undefined) onChange('type', type.value);
                   }}
                   disabled={disabled}
                 />
@@ -75,47 +155,95 @@ export function ParameterFields({
               items={[
                 { label: 'Name', value: <ValueText kind="name" value={draft.name} /> },
                 { label: 'Type', value: metadata.Type ?? '-' },
-                { label: 'Tier', value: metadata.Tier ?? '-' },
                 { label: 'Data type', value: metadata.DataType ?? '-' },
-                ...(secure
-                  ? [{ label: 'KMS key ID', value: <ValueText kind="name" value={metadata.KeyId} none="-" /> }]
-                  : []),
               ]}
             />
           )}
-          {metadata === undefined && secure && (
-            <FormField label="KMS key ID" description="Optional. Leave blank to use the default key.">
-              <Input
-                value={draft.keyId}
-                onChange={({ detail }) => onChange('keyId', detail.value)}
+          {secure && (
+            <FormField label="KMS key" description={KEY_DESCRIPTION}>
+              <ChoiceSelect<KmsKeyChoice>
+                source={keySource(endpoint, startKey)}
+                connection={connection}
+                things="KMS keys"
+                ariaLabel="KMS key"
+                fixed="Default key"
+                fixedDescription={editing ? EDIT_DEFAULT_KEY : CREATE_DEFAULT_KEY}
+                value={keyChoice}
+                triggerVariant={startKey?.unlisted === true && keyChoice === startKey.choice ? 'option' : undefined}
+                onChange={onKeyChange}
+              />
+            </FormField>
+          )}
+          {!editing && draft.type === 'String' && (
+            <FormField label="Data type">
+              <Select
+                selectedOption={{
+                  value: draft.dataType,
+                  label: draft.dataType,
+                  description: DATA_TYPE_DESCRIPTIONS[draft.dataType],
+                }}
+                options={DATA_TYPES.map((value) => ({
+                  value,
+                  label: value,
+                  description: DATA_TYPE_DESCRIPTIONS[value],
+                }))}
+                onChange={({ detail }) => {
+                  const dataType = DATA_TYPES.find((value) => value === detail.selectedOption.value);
+                  if (dataType !== undefined) onChange('dataType', dataType);
+                }}
                 disabled={disabled}
               />
             </FormField>
           )}
-          <FormField
-            label={metadata === undefined ? 'Value' : 'New value'}
-            description={valueGuidance || undefined}
-            errorText={errors.value}
-          >
-            <Textarea
-              value={draft.value}
-              onChange={({ detail }) => onChange('value', detail.value)}
-              autoComplete={false}
-              spellcheck={false}
-              disabled={disabled}
-            />
-          </FormField>
+          {imageValue ? (
+            <FormField label="Value" errorText={errors.image}>
+              <ChoiceSelect<ImageChoice>
+                source={imageChoices(endpoint)}
+                connection={connection}
+                things="images"
+                ariaLabel="Value"
+                placeholder="Choose an image"
+                none="No images in the emulator"
+                invalid={errors.image !== undefined}
+                selectRef={imageRef}
+                value={draft.image}
+                onChange={(image) => onChange('image', image)}
+              />
+            </FormField>
+          ) : (
+            <FormField
+              label={editing ? 'New value' : 'Value'}
+              description={valueGuidance || undefined}
+              constraintText={`Up to ${String(limit)} characters.`}
+              errorText={errors.value}
+            >
+              <Textarea
+                value={draft.value}
+                onChange={({ detail }) => onChange('value', detail.value)}
+                autoComplete={false}
+                spellcheck={false}
+                disabled={disabled}
+              />
+            </FormField>
+          )}
         </SpaceBetween>
       </Container>
       <Container header={<Header variant="h2">Parameter settings</Header>}>
         <SpaceBetween size="m">
-          {metadata === undefined && (
-            <FormField label="Tier" description="Choose Advanced to configure parameter policies.">
+          {advancedStart ? (
+            <FormField label="Tier" description={ADVANCED_STAYS}>
+              <Box variant="span">{metadata.Tier}</Box>
+            </FormField>
+          ) : (
+            <FormField
+              label="Tier"
+              description="Choose Advanced or Intelligent-Tiering to configure parameter policies."
+            >
               <Select
-                selectedOption={{ value: draft.tier, label: draft.tier }}
-                options={TIERS.map((tier) => ({ value: tier, label: tier }))}
+                selectedOption={{ value: draft.tier, label: draft.tier, description: TIER_DESCRIPTIONS[draft.tier] }}
+                options={TIERS.map((tier) => ({ value: tier, label: tier, description: TIER_DESCRIPTIONS[tier] }))}
                 onChange={({ detail }) => {
-                  const tier = TIERS.find((tier) => tier === detail.selectedOption.value);
+                  const tier = TIERS.find((value) => value === detail.selectedOption.value);
                   if (tier !== undefined) onChange('tier', tier);
                 }}
                 disabled={disabled}
@@ -139,7 +267,7 @@ export function ParameterFields({
               disabled={disabled}
             />
           </FormField>
-          {advanced && (
+          {(advancedStart || takesPolicies(draft.tier)) && (
             <DocumentField
               label="Parameter policies"
               description="Optional. Enter a JSON array of policy objects."
@@ -152,6 +280,15 @@ export function ParameterFields({
           )}
         </SpaceBetween>
       </Container>
+      {!editing && (
+        <TagsField
+          ref={tagsRef}
+          rows={draft.tags}
+          onChange={(tags) => onChange('tags', tags)}
+          errors={tagErrors}
+          disabled={disabled}
+        />
+      )}
     </SpaceBetween>
   );
 }
