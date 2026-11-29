@@ -1,10 +1,4 @@
-import {
-  AttachRolePolicyCommand,
-  CreateRoleCommand,
-  IAMClient,
-  ListRolesCommand,
-  type ListRolesCommandOutput,
-} from '@aws-sdk/client-iam';
+import { AttachRolePolicyCommand, CreateRoleCommand, IAMClient } from '@aws-sdk/client-iam';
 import {
   CreateFunctionCommand,
   CreateFunctionUrlConfigCommand,
@@ -28,9 +22,11 @@ import { createAwsClient, EngineSessionError } from '../../../../../lib/aws/clie
 import {
   assertAwsRequestAuthorized,
   AwsMutationInterrupted,
+  RequestError,
   sendRequest,
   type RequestFailure,
 } from '../../../../../lib/aws/request';
+import { readRolePage } from '../../components/role-choices';
 import { cutAtText, firstPageMarker } from './marker';
 import { starterCode } from './starter-code';
 import { storedZip } from './zip';
@@ -541,39 +537,47 @@ export async function deleteFunctionUrl(endpoint: string, name: string, signal: 
 // ---------------------------------------------------------------------------------------------------------------
 // The roles of "Existing role" (R6.2)
 
-/** The size of one page of roles. */
-export const ROLE_PAGE_SIZE = 50;
-
 /**
- * One page of the emulator's IAM roles, through the engine at `endpoint` with `ListRoles`, from `marker` when given.
+ * One page of the emulator's IAM roles, through the engine at `endpoint` with `ListRoles`, from `marker` when given,
+ * read through the area's role source (`components/role-choices.ts`) and given in Lambda's own shapes.
  * Rejects with `LambdaRequestError` for a failed read, and with `signal`'s reason once it aborts.
  */
 export async function listRoles(endpoint: string, marker: string | undefined, signal: AbortSignal): Promise<RolePage> {
   signal.throwIfAborted();
-  const client = iamClient(endpoint);
-  const command = new ListRolesCommand({
-    MaxItems: ROLE_PAGE_SIZE,
-    ...(marker === undefined ? {} : { Marker: marker }),
-  });
-  const output: ListRolesCommandOutput = await request(
-    LIST_ROLES,
-    (abortSignal) => client.send(command, { abortSignal }),
-    signal,
-  );
-  const roles = (output.Roles ?? []).map(({ RoleName, Arn, Path }) => {
-    const role: Role = { name: RoleName ?? '', arn: Arn ?? '' };
-    const path = text(Path);
+  let read;
+  try {
+    read = await readRolePage(endpoint, marker, signal);
+  } catch (error) {
+    if (signal.aborted) {
+      throw signal.reason;
+    }
+    // The factory's refusal of the endpoint, thrown before anything is sent, is passed on as it came.
+    if (error instanceof RequestError) {
+      throw new LambdaRequestError(lambdaFailure(error.failure));
+    }
+    throw error;
+  }
+  const roles = read.roles.map(({ name, arn, path }) => {
+    const role: Role = { name, arn };
     if (path !== undefined) {
       role.path = path;
     }
     return role;
   });
   const page: RolePage = { roles };
-  const next = text(output.Marker);
-  if (output.IsTruncated === true && next !== undefined) {
-    page.nextMarker = next;
+  if (read.nextMarker !== undefined) {
+    page.nextMarker = read.nextMarker;
   }
   return page;
+}
+
+/** The area's failure of a request as Lambda's own, which carries nothing more. */
+function lambdaFailure(failure: RequestFailure): LambdaFailure {
+  if (failure.kind !== 'other') {
+    return failure;
+  }
+  const { operation, code, message } = failure;
+  return message === undefined ? { kind: 'other', operation, code } : { kind: 'other', operation, code, message };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

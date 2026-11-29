@@ -177,3 +177,40 @@ export function tracingWord(enabled: boolean | undefined): string {
   }
   return enabled ? 'On' : 'Off';
 }
+
+/** A chosen value a later answer of its list does not hold (`create-forms.md`, C2a). */
+export const NOT_IN_LIST = "Not in the emulator's list";
+
+/** The bounds of a data key's reuse period, in seconds. */
+export const REUSE_PERIOD_MIN = 60;
+export const REUSE_PERIOD_MAX = 900;
+
+/** The reuse period's field text as seconds: `undefined` for an empty field or a text that is no whole number. */
+export function reusePeriodSeconds(typed: string): number | undefined {
+  return /^\d+$/.test(typed) ? Number(typed) : undefined;
+}
+
+/** What is wrong with the reuse period's field text; none for an empty field, which sends none. */
+export function reusePeriodError(typed: string): string | undefined {
+  if (typed === '') {
+    return undefined;
+  }
+  const seconds = reusePeriodSeconds(typed);
+  return seconds === undefined || seconds < REUSE_PERIOD_MIN || seconds > REUSE_PERIOD_MAX
+    ? `Enter a whole number of seconds from ${String(REUSE_PERIOD_MIN)} to ${String(REUSE_PERIOD_MAX)}.`
+    : undefined;
+}
+
+/** The page's title, its `h1` and its crumb. */
+export const CREATE_STATE_MACHINE_TITLE = 'Create state machine';
+
+/** The definition the form opens with: one `Pass` state that ends, which the emulator accepts. */
+export const START_DEFINITION = JSON.stringify(
+  {
+    Comment: 'One Pass state that ends the execution.',
+    StartAt: 'Hello',
+    States: { Hello: { Type: 'Pass', End: true } },
+  },
+  null,
+  2,
+);
