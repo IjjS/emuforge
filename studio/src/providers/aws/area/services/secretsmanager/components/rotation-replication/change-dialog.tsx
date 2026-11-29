@@ -27,6 +27,7 @@ export function ChangeDialog({
   dismiss = 'Cancel',
   result,
   valid = true,
+  check,
   send,
   children,
 }: Omit<ChangeDialogContext, 'name'> & {
@@ -36,6 +37,8 @@ export function ChangeDialog({
   dismiss?: string;
   result: string;
   valid?: boolean;
+  /** Runs when the button is pressed; `false` keeps the dialog open and sends nothing (the form shows its messages). */
+  check?: () => boolean;
   send: (endpoint: string, signal: AbortSignal) => Promise<unknown>;
   children: ReactNode;
 }) {
@@ -45,7 +48,7 @@ export function ChangeDialog({
     if (!pending) onClose();
   };
   const handleSubmit = () => {
-    if (disabled) return;
+    if (disabled || check?.() === false) return;
     void action.run(operation, send, (_, origin) => {
       onClose();
       onSaved(origin, result);

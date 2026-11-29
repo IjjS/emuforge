@@ -5,25 +5,82 @@ import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
+import RadioGroup from '@cloudscape-design/components/radio-group';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 
+import { ChoiceSelect } from '../../../../components/choice-select';
 import { CopyValue } from '../../../../components/copy-value';
 import { creationDateText, NO_DATE } from '../../../../components/format-date';
+import { lambdaFunctionChoices, type LambdaFunctionChoice } from '../../../../components/lambda-function-choices';
 import { ValueText } from '../../../../components/value-text';
+import { useStartedChoice } from '../lifecycle/started-choice';
 import { CANCEL_ROTATE_SECRET, ROTATE_SECRET, cancelRotateSecret, rotateSecret } from '../../rotation-replication-api';
 import { ChangeDialog, type ChangeDialogContext } from './change-dialog';
 
 type RotationEdit = 'schedule' | 'rotate' | 'cancel';
 
+const MAX_DAYS = 1000;
+const FUNCTION_DESCRIPTION = 'Its policy must let Secrets Manager invoke it.';
+const NO_FUNCTION = 'Choose a rotation function.';
+const DAYS_ERROR = 'Enter a whole number of days from 1 to 1000.';
+const EXPRESSION_ERROR = 'Enter a rate() or cron() expression.';
+const WINDOW_ERROR = 'Whole hours, such as 3h.';
+
+type ScheduleKind = 'days' | 'expression';
+
+const SCHEDULE_KINDS = [
+  { value: 'days', label: 'Every number of days', description: '1 to 1000 days.' },
+  {
+    value: 'expression',
+    label: 'Schedule expression',
+    description: 'A rate() or cron() expression, such as rate(10 days).',
+  },
+];
+
+/** The function the secret rotates with, as a choice, from its ARN. */
+function startingFunction(arn: string | undefined): LambdaFunctionChoice | undefined {
+  if (arn === undefined || arn === '') return undefined;
+  return { arn, name: arn.split(':function:')[1]?.split(':')[0] ?? arn };
+}
+
+/** The unqualified ARN of a function: the first seven parts of `arn:aws:lambda:{region}:{account}:function:{name}`. */
+function unqualified(arn: string): string {
+  return arn.split(':').slice(0, 7).join(':');
+}
+
+function isRotationFunction(listed: LambdaFunctionChoice, start: LambdaFunctionChoice): boolean {
+  return unqualified(listed.arn) === unqualified(start.arn);
+}
+
 function ScheduleDialog({ details, ...context }: ChangeDialogContext & { details: DescribeSecretCommandOutput }) {
-  const [arn, setArn] = useState(details.RotationLambdaARN ?? '');
-  const [days, setDays] = useState(String(details.RotationRules?.AutomaticallyAfterDays ?? ''));
-  const interval = Number(days);
-  const validInterval = /^\d+$/.test(days) && Number.isSafeInteger(interval) && interval > 0;
+  const rules = details.RotationRules;
+  const fn = useStartedChoice(
+    lambdaFunctionChoices(context.connection.engineOrigin),
+    startingFunction(details.RotationLambdaARN),
+    isRotationFunction,
+  );
+  const [kind, setKind] = useState<ScheduleKind>(rules?.ScheduleExpression === undefined ? 'days' : 'expression');
+  const [days, setDays] = useState(String(rules?.AutomaticallyAfterDays ?? ''));
+  const [expression, setExpression] = useState(rules?.ScheduleExpression ?? '');
+  const [rotationWindow, setRotationWindow] = useState(rules?.Duration ?? '');
+  const [tried, setTried] = useState(false);
   const pending = context.action.pending !== undefined;
+
+  const interval = Number(days);
+  const daysValid = /^\d+$/.test(days) && Number.isSafeInteger(interval) && interval >= 1 && interval <= MAX_DAYS;
+  const trimmed = expression.trim();
+  const expressionValid = /^(rate|cron)\(.*\)$/.test(trimmed);
+  const windowValid = rotationWindow === '' || /^\d+h$/.test(rotationWindow);
+  const errors = {
+    function: fn.value === undefined ? NO_FUNCTION : undefined,
+    days: kind === 'days' && !daysValid ? DAYS_ERROR : undefined,
+    expression: kind === 'expression' && !expressionValid ? EXPRESSION_ERROR : undefined,
+    window: windowValid ? undefined : WINDOW_ERROR,
+  };
+
   return (
     <ChangeDialog
       {...context}
@@ -31,28 +88,66 @@ function ScheduleDialog({ details, ...context }: ChangeDialogContext & { details
       title="Configure rotation"
       submit="Save schedule"
       result="Rotation schedule saved."
-      valid={arn.trim() !== '' && validInterval}
+      check={() => {
+        setTried(true);
+        return Object.values(errors).every((error) => error === undefined);
+      }}
       send={(endpoint, signal) =>
         rotateSecret(
           endpoint,
           {
             SecretId: context.name,
-            RotationLambdaARN: arn.trim(),
-            RotationRules: { AutomaticallyAfterDays: interval },
+            RotationLambdaARN: fn.value?.arn ?? '',
+            RotationRules: {
+              ...(kind === 'days' ? { AutomaticallyAfterDays: interval } : { ScheduleExpression: trimmed }),
+              ...(rotationWindow !== '' && { Duration: rotationWindow }),
+            },
             RotateImmediately: false,
           },
           signal,
         )
       }
     >
-      <FormField label="Rotation Lambda function ARN" description="Use an existing local Lambda function.">
-        <Input value={arn} onChange={({ detail }) => setArn(detail.value)} disabled={pending} />
-      </FormField>
       <FormField
-        label="Rotation interval (days)"
-        errorText={days !== '' && !validInterval ? 'Enter a positive whole number of days.' : undefined}
+        label="Rotation function"
+        description={FUNCTION_DESCRIPTION}
+        errorText={tried ? errors.function : undefined}
       >
-        <Input type="number" value={days} onChange={({ detail }) => setDays(detail.value)} disabled={pending} />
+        <ChoiceSelect<LambdaFunctionChoice>
+          source={fn.source}
+          connection={context.connection}
+          things="functions"
+          none="No functions in the emulator"
+          placeholder="Choose a function"
+          ariaLabel="Rotation function"
+          invalid={tried && errors.function !== undefined}
+          triggerVariant={fn.missing ? 'option' : undefined}
+          value={fn.value}
+          onChange={fn.choose}
+        />
+      </FormField>
+      <FormField label="Schedule">
+        <RadioGroup
+          value={kind}
+          items={SCHEDULE_KINDS}
+          onChange={({ detail }) => setKind(detail.value as ScheduleKind)}
+        />
+      </FormField>
+      {kind === 'days' ? (
+        <FormField label="Rotation interval (days)" errorText={tried ? errors.days : undefined}>
+          <Input inputMode="numeric" value={days} onChange={({ detail }) => setDays(detail.value)} disabled={pending} />
+        </FormField>
+      ) : (
+        <FormField label="Schedule expression" errorText={tried ? errors.expression : undefined}>
+          <Input value={expression} onChange={({ detail }) => setExpression(detail.value)} disabled={pending} />
+        </FormField>
+      )}
+      <FormField
+        label="Rotation window - optional"
+        constraintText={WINDOW_ERROR}
+        errorText={tried ? errors.window : undefined}
+      >
+        <Input value={rotationWindow} onChange={({ detail }) => setRotationWindow(detail.value)} disabled={pending} />
       </FormField>
     </ChangeDialog>
   );
@@ -129,6 +224,14 @@ export function Rotation({
                 label: 'Rotation Lambda function',
                 value: <CopyValue label="Rotation Lambda function" value={details.RotationLambdaARN} none="-" />,
               },
+              ...(details.RotationRules?.Duration === undefined
+                ? []
+                : [
+                    {
+                      label: 'Rotation window',
+                      value: <ValueText kind="fixed" value={details.RotationRules.Duration} />,
+                    },
+                  ]),
               {
                 label: 'Rotation interval',
                 value:

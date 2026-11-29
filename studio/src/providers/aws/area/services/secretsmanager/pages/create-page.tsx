@@ -1,32 +1,39 @@
 import Alert from '@cloudscape-design/components/alert';
-import AttributeEditor from '@cloudscape-design/components/attribute-editor';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
-import Input from '@cloudscape-design/components/input';
+import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea from '@cloudscape-design/components/textarea';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
+import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
+import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import { LifecycleFeedback } from '../components/lifecycle/lifecycle-feedback';
-import { EMPTY_SECRET_DRAFT, hasValue, secretValueInput, type SecretDraft } from '../components/lifecycle/secret-draft';
+import {
+  DEFAULT_KEY_DESCRIPTION,
+  EMPTY_SECRET_DRAFT,
+  hasValue,
+  isValidSecretName,
+  KEY_FIELD_DESCRIPTION,
+  NAME_CONSTRAINT,
+  secretValueInput,
+  type SecretDraft,
+} from '../components/lifecycle/secret-draft';
 import { SecretValueFields } from '../components/lifecycle/secret-value-fields';
 import { useLifecycleAction } from '../components/lifecycle/use-lifecycle-action';
 import { CREATE_SECRET, createSecret, GET_RANDOM_PASSWORD, getRandomPassword } from '../lifecycle-api';
 import { SECRETS_PATH, secretPath } from '../paths';
 import { useRefreshSecretReads } from '../queries';
-
-interface TagDraft {
-  Key: string;
-  Value: string;
-}
 
 export function CreateSecretPage({ connection }: { connection: AreaConnection }) {
   useShowsResources('secrets');
@@ -36,17 +43,23 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
   const action = useLifecycleAction(connection);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [keyArn, setKeyArn] = useState('');
-  const [tags, setTags] = useState<TagDraft[]>([]);
+  const [key, setKey] = useState<KmsKeyChoice>();
+  const [tags, setTags] = useState<TagRow[]>([]);
+  // The checks show once "Store a secret" has been pressed.
+  const [tried, setTried] = useState(false);
+  const nameRef = useRef<InputProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
+  const tagCheck = checkTagRows(tags, undefined, { awsPrefix: true });
+  const nameError = tried && !isValidSecretName(name) ? NAME_CONSTRAINT : undefined;
   const [draft, setDraft] = useState<SecretDraft>(EMPTY_SECRET_DRAFT);
   const [asking, setAsking] = useState(false);
 
   const busy = action.pending !== undefined;
-  const ready = name.trim() !== '' && hasValue(draft) && tags.every((tag) => tag.Key.trim() !== '');
+  const ready = name !== '' && hasValue(draft);
   const dirty =
     name !== '' ||
     description !== '' ||
-    keyArn !== '' ||
+    key !== undefined ||
     tags.length !== 0 ||
     draft.format !== 'string' ||
     draft.text !== '' ||
@@ -60,6 +73,17 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!ready) return;
+    setTried(true);
+    if (!isValidSecretName(name)) {
+      nameRef.current?.focus();
+      return;
+    }
+    if (tagCheck.firstInvalid !== undefined) {
+      const index = tagCheck.firstInvalid;
+      if (tagCheck.errors[index] !== undefined) tagsRef.current?.focusKey(index);
+      else tagsRef.current?.focusValue(index);
+      return;
+    }
     void action.run(
       CREATE_SECRET,
       async (endpoint, signal) =>
@@ -68,8 +92,11 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
           {
             Name: name,
             Description: description || undefined,
-            KmsKeyId: keyArn.trim() || undefined,
-            Tags: tags.length === 0 ? undefined : tags,
+            KmsKeyId: key?.arn,
+            Tags:
+              tagCheck.tags.length === 0
+                ? undefined
+                : tagCheck.tags.map(({ key: Key, value: Value }) => ({ Key, Value })),
             ...(await secretValueInput(draft, signal)),
           },
           signal,
@@ -92,10 +119,6 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
         setDraft((current) => ({ ...current, text: password }));
       },
     );
-  };
-
-  const handleTagChange = (index: number, field: keyof TagDraft, value: string) => {
-    setTags((current) => current.map((tag, at) => (at === index ? { ...tag, [field]: value } : tag)));
   };
 
   return (
@@ -121,8 +144,9 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
           <SpaceBetween size="l">
             <Container header={<Header variant="h2">Name and value</Header>}>
               <SpaceBetween size="m">
-                <FormField label="Secret name">
+                <FormField label="Secret name" constraintText={NAME_CONSTRAINT} errorText={nameError}>
                   <Input
+                    ref={nameRef}
                     value={name}
                     disabled={busy}
                     autoComplete={false}
@@ -155,50 +179,28 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
                     onChange={({ detail }) => setDescription(detail.value)}
                   />
                 </FormField>
-                <FormField
-                  label="KMS key ARN"
-                  description="Use an existing KMS key in your local emulator."
-                  constraintText="Optional"
-                >
-                  <Input value={keyArn} disabled={busy} onChange={({ detail }) => setKeyArn(detail.value)} />
+                <FormField label="KMS key" description={KEY_FIELD_DESCRIPTION}>
+                  <ChoiceSelect<KmsKeyChoice>
+                    source={kmsKeyChoices(connection.engineOrigin, { spec: 'SYMMETRIC_DEFAULT' })}
+                    connection={connection}
+                    things="KMS keys"
+                    ariaLabel="KMS key"
+                    fixed="Default key"
+                    fixedDescription={DEFAULT_KEY_DESCRIPTION}
+                    value={key}
+                    onChange={setKey}
+                  />
                 </FormField>
               </SpaceBetween>
             </Container>
-            <Container header={<Header variant="h2">Tags</Header>}>
-              <AttributeEditor
-                items={tags}
-                addButtonText="Add tag"
-                removeButtonText="Remove"
-                disableAddButton={busy}
-                isItemRemovable={() => !busy}
-                onAddButtonClick={() => setTags((current) => [...current, { Key: '', Value: '' }])}
-                onRemoveButtonClick={({ detail }) =>
-                  setTags((current) => current.filter((_, at) => at !== detail.itemIndex))
-                }
-                definition={[
-                  {
-                    label: 'Key',
-                    control: (tag, index) => (
-                      <Input
-                        value={tag?.Key ?? ''}
-                        disabled={busy}
-                        onChange={({ detail }) => handleTagChange(index, 'Key', detail.value)}
-                      />
-                    ),
-                  },
-                  {
-                    label: 'Value',
-                    control: (tag, index) => (
-                      <Input
-                        value={tag?.Value ?? ''}
-                        disabled={busy}
-                        onChange={({ detail }) => handleTagChange(index, 'Value', detail.value)}
-                      />
-                    ),
-                  },
-                ]}
-              />
-            </Container>
+            <TagsField
+              ref={tagsRef}
+              rows={tags}
+              onChange={setTags}
+              disabled={busy}
+              errors={tried ? tagCheck.errors : undefined}
+              valueErrors={tried ? tagCheck.valueErrors : undefined}
+            />
             {Array.from(action.unavailable, (operation) => (
               <Alert key={operation} type="info" header="Not implemented by the emulator">
                 The emulator answered 501 Not Implemented for {operation}.

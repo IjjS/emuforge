@@ -2,6 +2,7 @@ import type { ValidateResourcePolicyCommandOutput } from '@aws-sdk/client-secret
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Checkbox from '@cloudscape-design/components/checkbox';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
@@ -38,6 +39,7 @@ export function PolicyEditor({
   const [document, setDocument] = useState(initial);
   const [validation, setValidation] = useState<{ document: string; result: ValidateResourcePolicyCommandOutput }>();
   const [discard, setDiscard] = useState(false);
+  const [blockPublic, setBlockPublic] = useState(false);
   const pending = action.pending !== undefined;
   const passed = validation?.document === document && validation.result.PolicyValidationPassed === true;
   const canValidate = !pending && document.trim() !== '' && !action.disabled(VALIDATE_RESOURCE_POLICY);
@@ -57,7 +59,7 @@ export function PolicyEditor({
     if (!canSave) return;
     void action.run(
       PUT_RESOURCE_POLICY,
-      (endpoint, signal) => putResourcePolicy(endpoint, name, document, signal),
+      (endpoint, signal) => putResourcePolicy(endpoint, name, document, blockPublic, signal),
       (_, origin) => onSaved(origin),
     );
   };
@@ -114,6 +116,14 @@ export function PolicyEditor({
               action.clearFailure();
             }}
           />
+          <Checkbox
+            checked={blockPublic}
+            disabled={pending}
+            description="The emulator refuses a policy that lets any principal use the secret."
+            onChange={({ detail }) => setBlockPublic(detail.checked)}
+          >
+            Block public policy
+          </Checkbox>
           {validation !== undefined &&
             (passed ? (
               <StatusIndicator type="success">Policy validation passed.</StatusIndicator>
