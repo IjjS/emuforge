@@ -557,7 +557,42 @@ describe('S6, stop', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
     expect(button('Refresh')).toHaveFocus();
     expect(vi.mocked(stopExecution)).not.toHaveBeenCalled();
+    expect(flashText()).toContain('Execution run-1 ended: Succeeded. It can no longer be stopped.');
+    expect(document.querySelector('[aria-live="polite"]')?.textContent).toContain(
+      'Execution run-1 ended: Succeeded. It can no longer be stopped.',
+    );
+  });
+
+  it('shows no flash when the execution ends with the dialog closed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(describeExecution).mockResolvedValueOnce(found(RUNNING));
+    vi.mocked(describeExecution).mockResolvedValue(found(ended('SUCCEEDED')));
+    renderPage();
+    await screen.findByRole('button', { name: 'Stop' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await screen.findByText('Succeeded');
     expect(flashText()).toBe('');
+  });
+
+  it('does not bring the dialog back when a redrive runs the execution again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(describeExecution).mockResolvedValueOnce(found(RUNNING));
+    vi.mocked(describeExecution).mockResolvedValueOnce(found(ended('SUCCEEDED')));
+    vi.mocked(describeExecution).mockResolvedValue(found(RUNNING));
+    renderPage();
+    await openStop();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await screen.findByText('Succeeded');
+    await waitFor(() => {
+      expect(ui.findModal()).toBeNull();
+    });
+    fireEvent.click(button('Refresh'));
+    await screen.findByRole('button', { name: 'Stop' });
+    expect(ui.findModal()).toBeNull();
   });
 
   it("a refused stop keeps the dialog open with StopExecution and the emulator's reason", async () => {
