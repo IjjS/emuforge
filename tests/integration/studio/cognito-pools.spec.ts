@@ -11,7 +11,7 @@
 import { expect, startStack, test } from './support';
 import { ACTION, addressOf, breadcrumbs } from './support/frame';
 import { Lines } from './support/lines';
-import { checkPrefix, drawnText } from './support/service-screens';
+import { checkPrefix, drawnText, SPACE_ESCAPE } from './support/service-screens';
 import {
   CLIENTS,
   clientsPath,
@@ -55,6 +55,9 @@ test('studio.cognito-pools-made-outside-are-listed', async ({ ctx, page }) => {
   const sameA = await seeded.pool(`${p}-ls same`);
   const sameB = await seeded.pool(`${p}-ls same`);
   const two = await seeded.pool(`${p}-ls  two`);
+  // What the area draws for a name whose white space a browser would fold: the name, then its exact identity in
+  // brackets, each space that stands next to another written as its escape (issue 664).
+  const twoDrawn = `${p}-ls  two (${p}-ls${SPACE_ESCAPE}${SPACE_ESCAPE}two)`;
 
   await lines.line(
     'Open User pools → each of the three has a row with its name, its id and its creation time as the emulator reports them; the two rows of `<p>-ls same` differ by their ids; the name with two spaces is shown with both',
@@ -66,7 +69,7 @@ test('studio.cognito-pools-made-outside-are-listed', async ({ ctx, page }) => {
         if (direct === undefined) throw new Error(`the emulator lists no pool ${pool.id}`);
         const found = await openPoolRow(page, pool.id);
         expect(found.row, `the row of the pool ${pool.id}`).toEqual({
-          name: folded(direct.Name),
+          name: folded(pool.id === two.id ? twoDrawn : direct.Name),
           id: direct.Id,
           created: dateCell(direct.CreationDate),
         });
@@ -75,7 +78,7 @@ test('studio.cognito-pools-made-outside-are-listed', async ({ ctx, page }) => {
       expect(
         await drawnText(rowsIn(listOf(page).table).nth(found.at).getByRole('link')),
         'the name with two spaces, as its row draws it',
-      ).toBe(`${p}-ls  two`);
+      ).toBe(twoDrawn);
     },
   );
 

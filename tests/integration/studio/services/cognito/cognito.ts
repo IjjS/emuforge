@@ -21,7 +21,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import { directJson, type DirectAnswer } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
-import { ACTION } from '../../support/frame';
+import { ACTION, SIDE_NAVIGATION } from '../../support/frame';
 import type { Lines } from '../../support/lines';
 import { register } from '../../support/secrets';
 import { creationDateText } from '../../support/service-screens';
@@ -1243,6 +1243,14 @@ export function editorOf(scope: Locator) {
 
 // --- Lists ------------------------------------------------------------------------------------------------------
 
+/**
+ * The link of the page's content named exactly `name`. The area's `main` holds the service's navigation too, whose
+ * entries are links of the same words ("Users", "User pool clients"): those are left out.
+ */
+export function contentLink(main: Locator, name: string): Locator {
+  return main.getByRole('link', { name, exact: true }).and(main.page().locator(`:not(${SIDE_NAVIGATION} *)`));
+}
+
 /** The parts of a list screen (S1, S5, S8) a check acts on. */
 export function listOf(page: Page) {
   const main = page.getByRole('main');
@@ -1255,7 +1263,7 @@ export function listOf(page: Page) {
     link: (name: string) => rowsIn(table).getByRole('link', { name, exact: true }),
     button: (name: string) => main.getByRole('button', { name, exact: true }),
     /** A button of the header that is a link ("Create user pool", "Edit" with a row selected). */
-    linkButton: (name: string) => main.getByRole('link', { name, exact: true }),
+    linkButton: (name: string) => contentLink(main, name),
     next: main.locator(NEXT_PAGE),
     previous: main.locator(PREVIOUS_PAGE),
   };
@@ -1388,7 +1396,7 @@ export function screen(page: Page) {
   return {
     main,
     button: (name: string) => main.getByRole('button', { name, exact: true }),
-    link: (name: string) => main.getByRole('link', { name, exact: true }),
+    link: (name: string) => contentLink(main, name),
     checkbox: (name: string) => main.getByRole('checkbox', { name, exact: true }),
     /** The input its form field's label, or its own label, names. */
     input: (label: string) => main.getByLabel(label, { exact: true }),
