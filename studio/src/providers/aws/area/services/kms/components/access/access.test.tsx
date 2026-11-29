@@ -700,6 +700,41 @@ describe('KMS key access', () => {
     expect(send.mock.calls.filter(([command]) => command instanceof CreateGrantCommand)).toHaveLength(1);
   });
 
+  it('names the narrowing of the allowed operations from the key spec and usage', async () => {
+    send.mockImplementation(async (command: unknown) => fallback(command));
+    open();
+    const dialog = await openGrantDialog();
+    expect(dialog.body.getElement()).toHaveTextContent(
+      'Only the operations a SYMMETRIC_DEFAULT key with the usage ENCRYPT_DECRYPT allows in a grant are offered, besides CreateGrant, DescribeKey, RetireGrant, which every key allows.',
+    );
+  });
+
+  it('holds the choice fields of the grant while it is being saved', async () => {
+    const response = deferred<undefined>();
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof CreateGrantCommand) {
+        await response.promise;
+        return { GrantId: 'new-grant' };
+      }
+      return fallback(command);
+    });
+    open();
+    const dialog = await openGrantDialog();
+    await chooseGrantee(dialog, GRANTEE);
+    await chooseOperations(dialog, ['Encrypt']);
+    expect(dialog.body.getElement()).not.toHaveTextContent('The grant is being saved.');
+    fireEvent.click(dialog.footer.getByRole('button', { name: 'Create grant' }));
+
+    await waitFor(() => expect(dialog.body.getElement()).toHaveTextContent('The grant is being saved.'));
+    expect(dialog.content.getAllByText('The grant is being saved.')).toHaveLength(3);
+    const select = granteeSelect(dialog);
+    act(() => select.openDropdown());
+    await waitFor(() => expect(select.findDropdown().findOptionByValue(GRANTEE)).not.toBeNull());
+    expect(select.findDropdown().findOptionByValue(GRANTEE)?.isDisabled()).toBe(true);
+    expect(dialog.content.getByRole('button', { name: 'Remove Encrypt' })).toHaveAttribute('aria-disabled', 'true');
+    response.resolve(undefined);
+  });
+
   it('keeps focus while saving, focuses the refusal, and restores the opener after dismissal', async () => {
     const response = deferred<undefined>();
     send.mockImplementation(async (command: unknown) => {
