@@ -1,7 +1,8 @@
 import { ABSENT } from './format';
 
 // The words of a client's values (issue 134, requirement section 4): each auth flow with its word and its one sentence,
-// a validity's unit, rotation. A value outside the known ones is shown as the emulator gave it, an absent one as "-".
+// a validity's unit, rotation. A value outside the known ones is shown as the emulator gave it, an absent one as "-"
+// (a validity the read lacks as "Not set").
 
 export type ValidityKind = 'access' | 'id' | 'refresh';
 export type ValidityUnit = 'seconds' | 'minutes' | 'hours' | 'days';
@@ -91,9 +92,12 @@ export function isValidityUnit(value: string | undefined): value is ValidityUnit
   return VALIDITY_UNITS.some((unit) => unit === value);
 }
 
-/** A validity with its unit, "10 minutes" or "1 day"; no validity is "-". */
+/** What a validity the client's read lacks shows: no claim of the value the emulator takes for it. */
+export const VALIDITY_NOT_SET = 'Not set';
+
+/** A validity with its unit, "10 minutes" or "1 day"; a validity the read lacks is "Not set". */
 export function validityText(amount: number | undefined, unit: string | undefined, kind: ValidityKind): string {
-  if (amount === undefined) return ABSENT;
+  if (amount === undefined) return VALIDITY_NOT_SET;
   const word = unitWord(unit ?? defaultUnit(kind));
   const singular = amount === 1 && word.endsWith('s') ? word.slice(0, -1) : word;
   return `${String(amount)} ${singular}`;

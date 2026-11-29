@@ -128,6 +128,26 @@ describe('the client', () => {
     expect(container).toHaveTextContent('Refresh token validity30 days');
   });
 
+  it('shows each flow as the forms do, its word with its ALLOW_ value', async () => {
+    describeClient.mockResolvedValue(found());
+    const { container } = openPage();
+    await heading();
+    expect(container).toHaveTextContent('User SRPALLOW_USER_SRP_AUTH');
+    expect(container).toHaveTextContent('Admin user passwordALLOW_ADMIN_USER_PASSWORD_AUTH');
+  });
+
+  it('shows a token validity the read lacks as "Not set", with no default claimed', async () => {
+    const lacking: UserPoolClient = { ...base };
+    delete lacking.accessTokenValidity;
+    describeClient.mockResolvedValue({ kind: 'found', client: lacking });
+    const { container } = openPage();
+    await heading();
+    expect(container).toHaveTextContent('Access token validityNot set');
+    expect(container).toHaveTextContent('ID token validityNot set');
+    expect(container).toHaveTextContent('Refresh token validity30 days');
+    expect(container).not.toHaveTextContent(/default/i);
+  });
+
   it('shows, when set, the URLs, OAuth flows and scopes, identity providers, session validity, revocation and rotation with its grace period', async () => {
     describeClient.mockResolvedValue(
       found({
