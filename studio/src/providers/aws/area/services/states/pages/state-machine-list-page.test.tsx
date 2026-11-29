@@ -196,11 +196,9 @@ describe('the state machines page', () => {
     vi.mocked(listStateMachines).mockResolvedValue({ items: [] });
     renderPage();
     await screen.findByText('No state machines');
-    expect(within(emptyState()).getByRole('link', { name: 'Create state machine' }).className).not.toMatch(/primary/);
-    expect(within(emptyState()).getByRole('link', { name: 'Create state machine' })).toHaveAttribute(
-      'href',
-      CREATE_PATH,
-    );
+    const button = required(createWrapper(emptyState()).findButton(), 'the empty state button');
+    expect(button.getElement()).toHaveTextContent('Create state machine');
+    expect(button.getElement()).toHaveAttribute('href', CREATE_PATH);
   });
 
   it('"Create state machine" leads to its path, and "Delete" is disabled with no row selected', async () => {
@@ -230,6 +228,43 @@ describe('the state machines page', () => {
     await screen.findByRole('link', { name: 'ship' });
 
     fireEvent.click(previousPage());
+    await screen.findByRole('link', { name: 'orders' });
+    expect(lastToken()).toBeUndefined();
+  });
+
+  it('a later page that comes back empty says "No more state machines" and offers no create button; going back shows the rows', async () => {
+    vi.mocked(listStateMachines).mockImplementation((_endpoint, token) =>
+      Promise.resolve(token === 'page-2' ? { items: [] } : { ...ROWS, next: 'page-2' }),
+    );
+    renderPage();
+    await screen.findByRole('link', { name: 'orders' });
+
+    fireEvent.click(nextPage());
+    await screen.findByText('No more state machines');
+    expect(screen.queryByText('No state machines')).not.toBeInTheDocument();
+    expect(createWrapper(emptyState()).findButton()).toBeNull();
+
+    fireEvent.click(previousPage());
+    await screen.findByRole('link', { name: 'orders' });
+  });
+
+  it('deleting the last row of a later page goes to the first page and reads it', async () => {
+    vi.mocked(listStateMachines).mockImplementation((_endpoint, token) =>
+      Promise.resolve(token === 'page-2' ? LATER : { ...ROWS, next: 'page-2' }),
+    );
+    vi.mocked(deleteStateMachine).mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByRole('link', { name: 'orders' });
+    fireEvent.click(nextPage());
+    await screen.findByRole('link', { name: 'ship' });
+
+    await openDelete('ship');
+    typeName('ship');
+    fireEvent.click(footerButtons().action);
+
+    await waitFor(() => {
+      expect(flashText()).toBe('State machine ship deleted.');
+    });
     await screen.findByRole('link', { name: 'orders' });
     expect(lastToken()).toBeUndefined();
   });
