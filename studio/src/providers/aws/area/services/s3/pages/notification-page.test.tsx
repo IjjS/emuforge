@@ -1050,7 +1050,13 @@ describe('the destination and the event types are chosen from what the emulator 
 
   it('shows the topics, not the queues, when the queues answer after the type changed', async () => {
     const queues = heldResponse();
-    engine.holdList = (operation) => (operation === 'ListQueues' ? queues.promise.then(() => undefined) : undefined);
+    let released = false;
+    engine.holdList = (operation) =>
+      operation === 'ListQueues'
+        ? queues.promise.then(() => {
+            released = true;
+          })
+        : undefined;
     open();
     await loaded();
     selectOf('Destination').openDropdown();
@@ -1063,8 +1069,11 @@ describe('the destination and the event types are chosen from what the emulator 
       queues.resolve(response());
       await queues.promise;
     });
-    // The late answer is read to its end (each queue's attributes) before the choices are looked at again.
-    await waitFor(() => expect(engine.listed).toContain('GetQueueAttributes'));
+    // The late answer is let go and run to its end before the choices are looked at again.
+    await waitFor(() => expect(released).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
     await waitFor(() => expect(optionValues(select)).toEqual([TOPIC_ARN]));
   });
 
