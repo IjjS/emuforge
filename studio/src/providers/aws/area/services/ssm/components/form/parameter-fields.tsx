@@ -117,7 +117,7 @@ export function ParameterFields({
   const limit = valueLimit(draft.tier);
   const endpoint = connection.engineOrigin;
   const valueGuidance = [
-    editing && 'Enter a new value for every save. Saving creates a new version.',
+    editing && 'Leave it empty to keep the present value. Saving creates a new version.',
     draft.type === 'StringList' && 'Enter a comma-separated list.',
   ]
     .filter(Boolean)
