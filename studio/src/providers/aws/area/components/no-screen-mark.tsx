@@ -5,7 +5,7 @@ import {
   borderRadiusPopover,
   borderWidthPopover,
   colorBackgroundPopover,
-  colorBorderPopover,
+  colorBorderControlDefault,
   colorTextBodyDefault,
   fontFamilyBase,
   fontSizeBodyS,
@@ -56,7 +56,7 @@ export function NoScreenMark({ quiet = false }: { quiet?: boolean }) {
 /** The words' own custom properties, from Cloudscape's tokens; `no-screen-mark.css` reads only these. */
 const WORDS_STYLE = {
   '--aws-area-no-screen-mark-background': colorBackgroundPopover,
-  '--aws-area-no-screen-mark-border-colour': colorBorderPopover,
+  '--aws-area-no-screen-mark-border-colour': colorBorderControlDefault,
   '--aws-area-no-screen-mark-border-width': borderWidthPopover,
   '--aws-area-no-screen-mark-radius': borderRadiusPopover,
   '--aws-area-no-screen-mark-colour': colorTextBodyDefault,
@@ -98,6 +98,12 @@ const WORDS_SHOWN_EVENT = 'aws-area-no-screen-words-shown';
 /** The room, in CSS pixels, between the end of an entry's name and the words drawn after it. */
 const WORDS_GAP = 8;
 
+/**
+ * How far, in CSS pixels, the bridge reaches back into the row's end, so no point on the row's edge belongs to neither
+ * (the row's end holds no text when the words go past the panel: the name's last line ends before it).
+ */
+const BRIDGE_OVERLAP = 4;
+
 interface Shown {
   /** The pointer is over the entry's list item. */
   pointer: boolean;
@@ -117,36 +123,52 @@ interface Entry {
 }
 
 /**
- * The box of the last line of the link's text, where its name ends: a long name wraps in the navigation, and the
- * words go after its last line when that line has room.
+ * The box of the last line of the link's text, where its name ends, and the bottom of the lines above it: a long name
+ * wraps in the navigation, and the words go after its last line when that line has room, below the lines above.
  */
-function textBox(anchor: HTMLAnchorElement): DOMRect {
+function textBox(anchor: HTMLAnchorElement): { last: DOMRect; above: number | undefined } {
   if (typeof document.createRange === 'function') {
     const range = document.createRange();
     range.selectNodeContents(anchor);
     const lines = typeof range.getClientRects === 'function' ? [...range.getClientRects()] : [];
-    const last = lines.filter((line) => line.width > 0).at(-1);
-    if (last) return last;
-    if (typeof range.getBoundingClientRect === 'function') return range.getBoundingClientRect();
+    const drawn = lines.filter((line) => line.width > 0);
+    const last = drawn.at(-1);
+    if (last) {
+      const above = drawn.filter((line) => line.bottom <= last.top + 1).map((line) => line.bottom);
+      return { last, above: above.length > 0 ? Math.max(...above) : undefined };
+    }
+    if (typeof range.getBoundingClientRect === 'function')
+      return { last: range.getBoundingClientRect(), above: undefined };
   }
-  return anchor.getBoundingClientRect();
+  return { last: anchor.getBoundingClientRect(), above: undefined };
 }
 
 /**
  * Where the shown words go: out of the rows' flow (fixed, in the area's root), so showing them reflows nothing and the
- * entry keeps all its width at rest. After the name, at its last line's height, when that line has room for them;
- * otherwise over the entry's own row, aligned to its inline end. Either way inside the row, so inside the navigation
- * and over no other entry; a press on them follows the entry's link.
+ * entry keeps all its width at rest; never over the name. After the name, at its last line's height, when that line
+ * has room for them. Otherwise wholly past the navigation panel's edge, at the entry's height, with a transparent
+ * bridge back to the row's end so the pointer reaches them from the entry. Only a narrow window, where the navigation
+ * is a drawer as wide as the window, leaves no room past its edge: there they lie at the window's end, at the entry's
+ * height, over the end of the name's last line (`output/report.md` of issue 699 records it).
  */
 function wordsPosition(
-  text: DOMRect,
+  { last: text, above }: { last: DOMRect; above: number | undefined },
   row: DOMRect,
+  panel: DOMRect,
   words: { width: number; height: number },
-): { left: number; top: number } {
+  viewportWidth: number,
+): { left: number; top: number; bridge: number } {
   const centred = text.top + (text.height - words.height) / 2;
   const top = Math.min(Math.max(centred, row.top), Math.max(row.top, row.bottom - words.height));
-  if (row.right - text.right >= words.width + WORDS_GAP) return { left: text.right + WORDS_GAP, top };
-  return { left: Math.max(row.left, row.right - words.width), top };
+  // After the last line, below the lines above it, inside the row.
+  const after = Math.min(Math.max(top, above ?? row.top), Math.max(row.top, row.bottom - words.height));
+  const clear = above === undefined || after >= above;
+  if (clear && row.right - text.right >= words.width + WORDS_GAP) {
+    return { left: text.right + WORDS_GAP, top: after, bridge: 0 };
+  }
+  const edge = Math.max(row.right, panel.right);
+  if (viewportWidth - edge >= words.width) return { left: edge, top, bridge: edge - row.right + BRIDGE_OVERLAP };
+  return { left: Math.max(row.left, viewportWidth - words.width), top, bridge: 0 };
 }
 
 /**
@@ -154,8 +176,9 @@ function wordsPosition(
  * link's accessible description at every moment, set on the link as the status was (`SideNavigation` has no
  * link-level ARIA prop); shown while the pointer is over the entry or the words, or the link has focus; hidden at rest,
  * by Esc while shown, and when another entry's words are shown. They are drawn in the area's root, out of the rows'
- * flow (`wordsPosition`), so showing them moves no entry and covers no link's text; a press on them follows the
- * entry's link.
+ * flow (`wordsPosition`), so showing them moves no entry: after the name, or past the navigation panel's edge, never
+ * over another entry nor, but in the narrow drawer, over the name. Shown by the pointer, a press on them follows the
+ * entry's link; shown by focus alone, they take no click.
  */
 export function NoScreenWords() {
   const id = useId();
@@ -193,6 +216,9 @@ export function NoScreenWords() {
   );
 
   const visible = (shown.pointer || shown.onWords || shown.focus) && !shown.dismissed && !shown.superseded;
+  // Shown by focus alone, the words take no click: a press under them reaches the content there, and the link's blur
+  // hides them. Shown by the pointer, they are hoverable and a press on them follows the link.
+  const focusOnly = visible && !shown.pointer && !shown.onWords;
 
   // One box of words at a time (focus on one entry, the pointer on another): the one shown last hides the others.
   useEffect(() => {
@@ -223,12 +249,20 @@ export function NoScreenWords() {
     if (!visible || !entry || !words) return;
     const place = () => {
       const box = words.getBoundingClientRect();
-      const { left, top } = wordsPosition(textBox(entry.anchor), entry.item.getBoundingClientRect(), {
-        width: box.width,
-        height: box.height,
-      });
+      const row = entry.item.getBoundingClientRect();
+      const { left, top, bridge } = wordsPosition(
+        textBox(entry.anchor),
+        row,
+        entry.anchor.closest('nav')?.getBoundingClientRect() ?? row,
+        {
+          width: box.width,
+          height: box.height,
+        },
+        document.documentElement.clientWidth || window.innerWidth,
+      );
       words.style.left = `${String(left)}px`;
       words.style.top = `${String(top)}px`;
+      words.style.setProperty('--aws-area-no-screen-mark-bridge', `${String(bridge)}px`);
     };
     place();
     window.addEventListener('scroll', place, { capture: true, passive: true });
@@ -262,7 +296,7 @@ export function NoScreenWords() {
             ref={wordsRef}
             id={id}
             className="aws-area-no-screen-mark-words"
-            style={WORDS_STYLE}
+            style={focusOnly ? { ...WORDS_STYLE, pointerEvents: 'none' } : WORDS_STYLE}
             hidden={!visible}
             onClick={handleWordsClick}
             onMouseEnter={() => change({ onWords: true })}
