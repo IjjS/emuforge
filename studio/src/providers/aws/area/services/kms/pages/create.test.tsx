@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -170,6 +170,98 @@ function deferredReply() {
   return { resolve, promise };
 }
 
+const SPEC_USAGES: Record<string, [string, string][]> = {
+  SYMMETRIC_DEFAULT: [['ENCRYPT_DECRYPT', 'Encrypt and decrypt. Algorithms: SYMMETRIC_DEFAULT.']],
+  ...Object.fromEntries(
+    ['RSA_2048', 'RSA_3072', 'RSA_4096'].map((spec) => [
+      spec,
+      [
+        ['ENCRYPT_DECRYPT', 'Encrypt and decrypt. Algorithms: RSAES_OAEP_SHA_1, RSAES_OAEP_SHA_256.'],
+        [
+          'SIGN_VERIFY',
+          'Sign and verify. Algorithms: RSASSA_PKCS1_V1_5_SHA_256, RSASSA_PKCS1_V1_5_SHA_384, RSASSA_PKCS1_V1_5_SHA_512, RSASSA_PSS_SHA_256, RSASSA_PSS_SHA_384, RSASSA_PSS_SHA_512.',
+        ],
+      ],
+    ]),
+  ),
+  ECC_NIST_P256: [
+    ['SIGN_VERIFY', 'Sign and verify. Algorithms: ECDSA_SHA_256.'],
+    ['KEY_AGREEMENT', 'Derive shared secrets. Algorithm: ECDH.'],
+  ],
+  ECC_NIST_P384: [
+    ['SIGN_VERIFY', 'Sign and verify. Algorithms: ECDSA_SHA_384.'],
+    ['KEY_AGREEMENT', 'Derive shared secrets. Algorithm: ECDH.'],
+  ],
+  ECC_NIST_P521: [
+    ['SIGN_VERIFY', 'Sign and verify. Algorithms: ECDSA_SHA_512.'],
+    ['KEY_AGREEMENT', 'Derive shared secrets. Algorithm: ECDH.'],
+  ],
+  ECC_SECG_P256K1: [['SIGN_VERIFY', 'Sign and verify. Algorithms: ECDSA_SHA_256.']],
+  ECC_NIST_EDWARDS25519: [['SIGN_VERIFY', 'Sign and verify. Algorithms: ED25519_PH_SHA_512, ED25519_SHA_512.']],
+  HMAC_224: [['GENERATE_VERIFY_MAC', 'Generate and verify MACs. Algorithms: HMAC_SHA_224.']],
+  HMAC_256: [['GENERATE_VERIFY_MAC', 'Generate and verify MACs. Algorithms: HMAC_SHA_256.']],
+  HMAC_384: [['GENERATE_VERIFY_MAC', 'Generate and verify MACs. Algorithms: HMAC_SHA_384.']],
+  HMAC_512: [['GENERATE_VERIFY_MAC', 'Generate and verify MACs. Algorithms: HMAC_SHA_512.']],
+  SM2: [
+    ['ENCRYPT_DECRYPT', 'Encrypt and decrypt. Algorithms: SM2PKE.'],
+    ['SIGN_VERIFY', 'Sign and verify. Algorithms: SM2DSA.'],
+    ['KEY_AGREEMENT', 'Derive shared secrets. Algorithm: ECDH.'],
+  ],
+  ML_DSA_44: [['SIGN_VERIFY', 'Sign and verify. Algorithms: ML_DSA_SHAKE_256.']],
+  ML_DSA_65: [['SIGN_VERIFY', 'Sign and verify. Algorithms: ML_DSA_SHAKE_256.']],
+  ML_DSA_87: [['SIGN_VERIFY', 'Sign and verify. Algorithms: ML_DSA_SHAKE_256.']],
+  ML_KEM_512: [['ENCAPSULATE_DECAPSULATE', 'Encapsulate and decapsulate shared secrets.']],
+  ML_KEM_768: [['ENCAPSULATE_DECAPSULATE', 'Encapsulate and decapsulate shared secrets.']],
+  ML_KEM_1024: [['ENCAPSULATE_DECAPSULATE', 'Encapsulate and decapsulate shared secrets.']],
+};
+
+const SPEC_SENTENCES: Record<string, string> = {
+  SYMMETRIC_DEFAULT: 'Encrypt and decrypt.',
+  RSA_2048: 'Encrypt and decrypt, or sign and verify.',
+  ECC_NIST_P256: 'Sign and verify, or derive shared secrets.',
+  ECC_SECG_P256K1: 'Sign and verify.',
+  HMAC_256: 'Generate and verify MACs.',
+  SM2: 'Encrypt and decrypt, sign and verify, or derive shared secrets.',
+  ML_DSA_65: 'Sign and verify.',
+  ML_KEM_768: 'Encapsulate and decapsulate shared secrets.',
+};
+
+function selectOf(label: string) {
+  const select = area()
+    ?.findAllFormFields()
+    .find((item) => item.findLabel()?.getElement().textContent === label)
+    ?.findControl()
+    ?.findSelect();
+  if (!select) throw new Error(`Missing ${label} field`);
+  return select;
+}
+
+function chooseOption(label: string, value: string) {
+  const select = selectOf(label);
+  act(() => select.openDropdown());
+  act(() => select.selectOptionByValue(value));
+}
+
+function optionsOf(label: string) {
+  const select = selectOf(label);
+  act(() => select.openDropdown());
+  const options = select
+    .findDropdown()
+    .findOptions()
+    .map((option): [string, string] => [
+      option.findLabel().getElement().textContent ?? '',
+      option.findDescription()?.getElement().textContent ?? '',
+    ]);
+  act(() => select.closeDropdown());
+  return options;
+}
+
+const triggerOf = (label: string) => selectOf(label).findTrigger().getElement();
+
+function createCalls(calls: ReturnType<typeof openCreate>['calls']) {
+  return calls.mock.calls.filter(([operation]) => operation === 'CreateKey');
+}
+
 describe('Create key', () => {
   it('opens the returned key with Key created. when its alias read answers before its metadata', async () => {
     const detail = deferredReply();
@@ -210,7 +302,6 @@ describe('Create key', () => {
       KeySpec: 'SYMMETRIC_DEFAULT',
       KeyUsage: 'ENCRYPT_DECRYPT',
       Origin: 'AWS_KMS',
-      MultiRegion: false,
     });
     expect(calls).toHaveBeenCalledWith('DescribeKey', { KeyId: KEY_ID });
   });
@@ -325,5 +416,93 @@ describe('Create key', () => {
 
     await expectList(router);
     expect(count('CreateKey')).toBe(0);
+  });
+
+  describe('the kind of key', () => {
+    it('starts on SYMMETRIC_DEFAULT and ENCRYPT_DECRYPT and offers the 20 specs, each with its usages', async () => {
+      openCreate();
+      await waitFor(() => expect(heading('Create key')).toBeVisible());
+
+      expect(triggerOf('Key spec')).toHaveTextContent('SYMMETRIC_DEFAULT');
+      expect(triggerOf('Key usage')).toHaveTextContent('ENCRYPT_DECRYPT');
+      const specs = optionsOf('Key spec');
+      expect(specs.map(([name]) => name)).toEqual(Object.keys(SPEC_USAGES));
+      expect(specs).toHaveLength(20);
+      for (const [name, sentence] of specs) {
+        if (name in SPEC_SENTENCES) expect(sentence).toBe(SPEC_SENTENCES[name]);
+        expect(sentence).not.toBe('');
+      }
+    });
+
+    it.each(Object.entries(SPEC_USAGES))(
+      'offers for %s exactly its usages with their algorithms',
+      async (spec, usages) => {
+        openCreate();
+        await waitFor(() => expect(heading('Create key')).toBeVisible());
+
+        chooseOption('Key spec', spec);
+
+        expect(optionsOf('Key usage')).toEqual(usages);
+      },
+    );
+
+    it('keeps a usage the new spec takes, sets a lone usage and clears one it does not take', async () => {
+      const { calls } = openCreate();
+      await waitFor(() => expect(heading('Create key')).toBeVisible());
+
+      chooseOption('Key spec', 'RSA_2048');
+      chooseOption('Key usage', 'SIGN_VERIFY');
+      chooseOption('Key spec', 'ECC_NIST_P256');
+      expect(triggerOf('Key usage')).toHaveTextContent('SIGN_VERIFY');
+      chooseOption('Key spec', 'HMAC_256');
+      expect(triggerOf('Key usage')).toHaveTextContent('GENERATE_VERIFY_MAC');
+
+      chooseOption('Key spec', 'RSA_2048');
+      chooseOption('Key usage', 'ENCRYPT_DECRYPT');
+      chooseOption('Key spec', 'ECC_NIST_P256');
+      expect(triggerOf('Key usage')).not.toHaveTextContent('ENCRYPT_DECRYPT');
+      expect(triggerOf('Key usage')).toHaveTextContent('Choose a key usage for ECC_NIST_P256');
+
+      await click('Create key');
+
+      expect(await screen.findByText('Choose a key usage for ECC_NIST_P256.')).toBeVisible();
+      expect(createCalls(calls)).toHaveLength(0);
+    });
+
+    it('sends the spec, the usage, multi-Region and the tags chosen, and leaves multi-Region out when it is off', async () => {
+      const { calls } = openCreate((operation) => (operation === 'CreateKey' ? { body: metadata() } : undefined));
+      await waitFor(() => expect(heading('Create key')).toBeVisible());
+
+      chooseOption('Key spec', 'ECC_NIST_P384');
+      chooseOption('Key usage', 'KEY_AGREEMENT');
+      const multiRegion = screen.getByRole('checkbox', { name: /Multi-Region key/ });
+      expect(multiRegion).toHaveAccessibleDescription('The emulator gives the key an id that starts with mrk-.');
+      fireEvent.click(multiRegion);
+      fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'team' } });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Value - optional' }), { target: { value: 'payments' } });
+      await click('Create key');
+
+      await waitFor(() => expect(createCalls(calls)).toHaveLength(1));
+      expect(createCalls(calls)[0]?.[1]).toEqual({
+        KeySpec: 'ECC_NIST_P384',
+        KeyUsage: 'KEY_AGREEMENT',
+        Origin: 'AWS_KMS',
+        MultiRegion: true,
+        Tags: [{ TagKey: 'team', TagValue: 'payments' }],
+      });
+    });
+
+    it('refuses a tag key that begins aws: and sends nothing', async () => {
+      const { calls } = openCreate();
+      await waitFor(() => expect(heading('Create key')).toBeVisible());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'aws:x' } });
+      await click('Create key');
+
+      expect(await screen.findByText('A key cannot begin with “aws:”.')).toBeVisible();
+      expect(createCalls(calls)).toHaveLength(0);
+    });
   });
 });
