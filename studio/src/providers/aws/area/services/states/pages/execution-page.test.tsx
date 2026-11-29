@@ -249,7 +249,7 @@ describe('S6, an execution', () => {
     });
   });
 
-  it('shows the error and cause of a failed run in an error alert above Details, and "no output yet" for an empty Output', async () => {
+  it('shows the error and cause of a failed run in an error alert above Details, and "ended without output" for an empty Output', async () => {
     const rest: Execution = { ...FAILED };
     delete rest.output;
     vi.mocked(describeExecution).mockResolvedValue(found(rest));
@@ -260,7 +260,17 @@ describe('S6, an execution', () => {
     expect(alert?.textContent).toContain('It broke');
     const details = screen.getByRole('heading', { name: 'Details' });
     expect(alert?.compareDocumentPosition(details)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.getByText('There is no output yet.')).toBeInTheDocument();
+    expect(screen.getByText('The execution ended without output.')).toBeInTheDocument();
+    expect(screen.queryByText('There is no output yet.')).not.toBeInTheDocument();
+  });
+
+  it.each(['TIMED_OUT', 'ABORTED'] as const)('says a %s run ended without output', async (status) => {
+    const rest: Execution = { ...FAILED, status };
+    delete rest.output;
+    vi.mocked(describeExecution).mockResolvedValue(found(rest));
+    renderPage();
+    await screen.findByText('The execution ended without output.');
+    expect(screen.queryByText('There is no output yet.')).not.toBeInTheDocument();
   });
 
   it("shows the history oldest first, read with the execution's ARN", async () => {
