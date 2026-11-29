@@ -9,6 +9,7 @@ import type { AreaConnection } from '../../../../components/emulator-line';
 import AwsArea from '../../../../index';
 import { secretPath } from '../../paths';
 import { useSecretListing } from '../../queries';
+import { answerChoice, heldChoices, type Held } from '../../engine-fakes.test';
 
 export const NAME = 'dev/key';
 export const REFUSAL = 'The emulator refused this change.';
@@ -69,6 +70,17 @@ export function dialogInput(dialog: ModalWrapper, label: string) {
   );
   const control = required(field.findControl(), `control for "${label}"`);
   return required(createWrapper(control.getElement()).findInput(), `input for "${label}"`);
+}
+
+/** The choice field of a dialog's form field. */
+export function dialogSelect(dialog: ModalWrapper, label: string) {
+  const field = required(
+    createWrapper(dialog.findContent().getElement())
+      .findAllFormFields()
+      .find((item) => item.findLabel()?.getElement().textContent?.trim() === label),
+    `field "${label}"`,
+  );
+  return required(field.findControl()?.findSelect(), `choice for "${label}"`);
 }
 
 export function dialogAlert(dialog: ModalWrapper) {
@@ -135,12 +147,21 @@ export function openSecret({
   handler,
   observe = false,
   compact = false,
-}: { metadata?: Metadata; handler?: Handler; observe?: boolean; compact?: boolean } = {}) {
+  adjust = () => undefined,
+}: {
+  metadata?: Metadata;
+  handler?: Handler;
+  observe?: boolean;
+  compact?: boolean;
+  adjust?: (held: Held) => void;
+} = {}) {
   const connection: AreaConnection = {
     engineOrigin: `http://127.0.0.1:${String(port++)}`,
     result: { kind: 'connected', checkedAt: Date.now(), emulator: { port: 9308, endpoint: 'https://127.0.0.1:9308' } },
   };
   const calls = vi.fn<(operation: string, input: Input) => void>();
+  const held = heldChoices();
+  adjust(held);
   vi.stubGlobal('matchMedia', (media: string) => ({
     media,
     matches: compact && media === '(width < 688px)',
@@ -152,6 +173,11 @@ export function openSecret({
     const answer = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/x-amz-json-1.1' } });
     if (new URL(request.url).pathname === '/__emuforge/session') return answer({ token: 'test-session' });
+    const choice = await answerChoice(held, request);
+    if (choice !== undefined) {
+      calls(choice.operation, {});
+      return choice.response;
+    }
     const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
     const body = (await request.json()) as Input;
     calls(operation, body);
@@ -185,7 +211,7 @@ export function openSecret({
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { calls };
+  return { calls, held };
 }
 
 function deferredReply() {
