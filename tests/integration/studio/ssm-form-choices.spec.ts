@@ -57,7 +57,7 @@ test('studio.ssm-forms-choose-tier-key-and-image', async ({ ctx, page }) => {
   await lines.line(
     'Create a SecureString parameter: the key field offers K, "Default key" first; choose K, tier Intelligent-Tiering, tag `team`=`a`, create → the emulator reports K, tier `Standard` and the tag',
     async () => {
-      await page.goto(`${list}/parameters/create`);
+      await page.goto(`${list}/create`);
       await text('Name').fill(secure, ACTION);
       await (await openSelect(formField(main, 'Type'))).choose('SecureString');
       const keys = await openSelect(formField(main, 'KMS key'));
@@ -86,7 +86,7 @@ test('studio.ssm-forms-choose-tier-key-and-image', async ({ ctx, page }) => {
     'Create a String parameter with data type `aws:ec2:image` → the value is a choice that offers the image with its name; choose it, create → the emulator reports data type `aws:ec2:image` and the image\'s id as the value',
     async () => {
       const name = await imageName(ctx, port, IMAGE);
-      await page.goto(`${list}/parameters/create`);
+      await page.goto(`${list}/create`);
       await text('Name').fill(image, ACTION);
       await (await openSelect(formField(main, 'Data type'))).choose('aws:ec2:image');
       const images = await openSelect(formField(main, 'Value'));
@@ -154,7 +154,7 @@ test('studio.ssm-forms-choose-tier-key-and-image', async ({ ctx, page }) => {
     'A name `ssm-<p>` → "No spaces. Cannot begin with aws or ssm." and no parameter of that name exists',
     async () => {
       const refused = `ssm-${f.prefix.slice(1)}`;
-      await page.goto(`${list}/parameters/create`);
+      await page.goto(`${list}/create`);
       await text('Name').fill(refused, ACTION);
       await text('Value').fill('refused', ACTION);
       await button(page, 'Create parameter').click(ACTION);

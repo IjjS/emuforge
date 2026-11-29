@@ -78,7 +78,7 @@ test('studio.kms-create-key-of-a-chosen-kind', async ({ ctx, page }) => {
   const f = await fixture(ctx);
   const lines = new Lines(ctx);
   const main = page.getByRole('main');
-  const create = `${list}/keys/create`;
+  const create = `${list}/create`;
 
   await lines.line(
     'Open create key, choose spec `RSA_2048` → usage offers encrypt and sign, each with its algorithms; choose sign, tick multi-Region, add tag `team`=`a`, describe, create → the key page; the emulator reports `RSA_2048`, `SIGN_VERIFY`, `MultiRegion` true, an id that starts `mrk-`, the description and the tag',
@@ -93,7 +93,7 @@ test('studio.kms-create-key-of-a-chosen-kind', async ({ ctx, page }) => {
       await addTag(main, 'team', 'a');
       await formField(main, 'Description - optional').getByRole('textbox').fill(`${f.prefix} signing`, ACTION);
       await button(main, 'Create key').click(ACTION);
-      await expect(page).toHaveURL(new RegExp(`${list}/keys/mrk-[0-9a-f]+$`), { timeout: 30_000 });
+      await expect(page).toHaveURL(new RegExp(`${list}/mrk-[0-9a-f]+$`), { timeout: 30_000 });
       const id = decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1) ?? '');
       const metadata = (await f.kms.describeKey({ KeyId: id })).KeyMetadata;
       expect(
