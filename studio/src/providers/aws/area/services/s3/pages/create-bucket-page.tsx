@@ -40,7 +40,7 @@ import { Quoted } from '../components/quoted';
 import { useAnnouncer } from '../components/use-announcer';
 import { BUCKETS_PATH, encryptionTypeLabel } from '../format';
 import { useCreateBucket } from '../queries';
-import { regionText } from '../regions';
+import { regionText } from '../../../lib/region-names';
 
 // S2, "Create bucket" (issue 256, requirement R6, R9.3, R11.4): the console's sections and fields in the console's
 // words (`studio/references/console/s3/create-bucket.yaml`), its field messages and failures in EmuForge's own.
