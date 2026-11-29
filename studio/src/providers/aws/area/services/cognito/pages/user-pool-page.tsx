@@ -1,6 +1,7 @@
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
+import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useEffect, useRef, useState } from 'react';
 
@@ -17,6 +18,10 @@ import { isEditable, type UserPool } from '../pool-api';
 
 // S3 a user pool (issue 134, requirement S3, design task 1 and task 5): the pool's settings and tags, the way to its
 // users and clients, "Edit" while Studio can edit it (its MFA is off), and "Delete".
+
+/** Why "Edit" is unavailable for a pool whose MFA is not off (requirement, "Which pools S4 edits"). */
+const NOT_EDITABLE_REASON =
+  'Studio cannot edit this user pool yet. Multi-factor authentication is on for this user pool.';
 
 export function UserPoolPage({ connection, params }: ScreenPageProps) {
   useShowsResources('user pools');
@@ -42,6 +47,7 @@ function PoolView({
   refreshing: boolean;
 }) {
   const follow = useFollow();
+  const editable = isEditable(pool);
   const flash = usePageFlash();
   const [deleting, setDeleting] = useState(false);
   const [deleteUnavailable, setDeleteUnavailable] = useState(false);
@@ -75,17 +81,13 @@ function PoolView({
           actions={
             <SpaceBetween size="xs" direction="horizontal">
               <Button ariaLabel="Refresh" iconName="refresh" loading={refreshing} onClick={refresh} />
-              <Button href={usersPath(pool.id)} onFollow={follow}>
-                Users
+              <Button
+                {...(editable
+                  ? { href: editUserPoolPath(pool.id), onFollow: follow }
+                  : { disabled: true, disabledReason: NOT_EDITABLE_REASON })}
+              >
+                Edit
               </Button>
-              <Button href={clientsPath(pool.id)} onFollow={follow}>
-                User pool clients
-              </Button>
-              {isEditable(pool) && (
-                <Button href={editUserPoolPath(pool.id)} onFollow={follow}>
-                  Edit
-                </Button>
-              )}
               <Button ref={deleteButton} disabled={endpoint === undefined} onClick={() => setDeleting(true)}>
                 Delete
               </Button>
@@ -96,7 +98,17 @@ function PoolView({
         </Header>
       }
     >
-      <PoolDetails pool={pool} />
+      <SpaceBetween size="l">
+        <SpaceBetween size="l" direction="horizontal">
+          <Link href={usersPath(pool.id)} onFollow={follow}>
+            Users
+          </Link>
+          <Link href={clientsPath(pool.id)} onFollow={follow}>
+            User pool clients
+          </Link>
+        </SpaceBetween>
+        <PoolDetails pool={pool} />
+      </SpaceBetween>
       {deleting && endpoint !== undefined && (
         <DeleteUserPoolDialog
           endpoint={endpoint}

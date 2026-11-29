@@ -56,10 +56,9 @@ export function requirementText(value: boolean | undefined): string {
   return value ? 'Required' : 'Not required';
 }
 
-/** Whether usernames are case sensitive: a pool read without the setting is shown as the emulator's default, "-". */
+/** Whether usernames are case sensitive: a pool read without the setting is shown as the default, "Case sensitive". */
 export function caseSensitivityText(value: boolean | undefined): string {
-  if (value === undefined) return ABSENT;
-  return value ? 'Case sensitive' : 'Not case sensitive';
+  return value === false ? 'Not case sensitive' : 'Case sensitive';
 }
 
 /** A count of days, "1 day" or "7 days"; an absent one is "-". */
