@@ -141,7 +141,7 @@ describe('the role field', () => {
     select(page).openDropdown();
     await waitFor(() => {
       expect(text(select(page).findDropdown().getElement())).toContain(
-        "The emulator's IAM holds no roles. Create one with any tool pointed at the emulator.",
+        "The emulator's IAM holds no roles. A state machine needs one.",
       );
     });
   });
@@ -155,6 +155,27 @@ describe('the role field', () => {
     const link = page.findFormField()?.find('a');
     expect(text(link?.getElement())).toBe('Create a role');
     expect(link?.getElement().getAttribute('href')).toBe('/aws/iam/roles/create');
+  });
+
+  it('with roles but none trusting Step Functions says so under the field, with a link to Create role', async () => {
+    readRoles.mockResolvedValue({ roles: [FN] });
+    const page = renderField();
+    await waitFor(() => {
+      expect(text(page.findFormField()?.getElement())).toContain(
+        'No role in the emulator trusts Step Functions. Pass, Choice, Wait, Succeed and Fail states run; a Task state does not.',
+      );
+    });
+    expect(page.findFormField()?.find('a')?.getElement().getAttribute('href')).toBe('/aws/iam/roles/create');
+  });
+
+  it('says nothing under the field when a role trusts Step Functions', async () => {
+    readRoles.mockResolvedValue({ roles: [FN, SFN] });
+    const page = renderField();
+    await waitFor(() => {
+      expect(readRoles).toHaveBeenCalled();
+    });
+    expect(text(page.findFormField()?.getElement())).not.toContain('No role in the emulator');
+    expect(page.findFormField()?.find('a')).toBeNull();
   });
 
   it('says nothing of an empty list when the emulator holds a role', async () => {
