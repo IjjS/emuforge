@@ -211,6 +211,16 @@ describe("under the pool gate and the user's read", () => {
     expect(indicators).toEqual(expect.arrayContaining(['Confirmed', 'Disabled']));
   });
 
+  it('shows Force change password with the same indicator as the list: pending', async () => {
+    get.mockResolvedValue(found({ status: 'FORCE_CHANGE_PASSWORD' }));
+    openArea();
+    await loaded();
+    const indicator = page
+      .findAllStatusIndicators()
+      .find((candidate) => candidate.getElement().textContent === 'Force change password');
+    expect(indicator?.getElement().className).toMatch(/status-pending/);
+  });
+
   it('has no description for a user without an email', async () => {
     get.mockResolvedValue(found({ attributes: [{ name: 'name', value: 'Carol' }] }));
     openArea();
@@ -734,6 +744,15 @@ describe('"Delete"', () => {
         ?.getElement() as HTMLElement,
     );
   }
+
+  it('names the user by its email in the dialog, as the list does', async () => {
+    get.mockResolvedValue(found());
+    openArea();
+    await loaded();
+    fireEvent.click(pageButton('Delete'));
+    const dialog = await modal();
+    expect(dialog.findContent().getElement()).toHaveTextContent('Email carol@example.com');
+  });
 
   it('deletes the user and hands "User carol deleted." over to the pool\'s Users; the page reads no user afterwards', async () => {
     get.mockResolvedValue(found());
