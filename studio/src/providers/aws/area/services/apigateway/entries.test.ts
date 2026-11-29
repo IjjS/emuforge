@@ -107,4 +107,12 @@ describe("API Gateway's landing page and list (issue 699)", () => {
       });
     }
   });
+
+  it("keeps the navigation header of every screen at the service's route", () => {
+    const own = SCREENS.filter((screen) => screen.paths.every((path) => path.startsWith(prefix)));
+    expect(own.length).toBeGreaterThan(0);
+    for (const { navigation } of own) {
+      expect(navigation.header.href).toBe(route);
+    }
+  });
 });

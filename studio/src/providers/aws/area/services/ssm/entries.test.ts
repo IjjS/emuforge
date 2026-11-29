@@ -67,4 +67,14 @@ describe("Systems Manager's landing page and list (issue 699)", () => {
       });
     }
   });
+
+  it('leads the crumb of the detail and create/edit screens to the parameter list at its own path', () => {
+    const query = new URLSearchParams({ name: '/app/p' });
+    for (const path of ['/aws/ssm/parameters/detail', '/aws/ssm/parameters/create', '/aws/ssm/parameters/edit']) {
+      const screen = SCREENS.find((candidate) => candidate.paths.includes(path));
+      const { crumbs } = screen ?? {};
+      const resolved = typeof crumbs === 'function' ? crumbs({}, query) : (crumbs ?? []);
+      expect(resolved[0]).toEqual({ text: 'Parameter Store', href: list });
+    }
+  });
 });
