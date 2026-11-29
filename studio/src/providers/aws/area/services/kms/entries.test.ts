@@ -67,4 +67,15 @@ describe("KMS's landing page and list (issue 699)", () => {
       });
     }
   });
+
+  it('leads the crumb of the create and key screens to the key list at its own path', () => {
+    const crumbsOf = (path: string) => {
+      const screen = SCREENS.find((candidate) => candidate.paths.includes(path));
+      const { crumbs } = screen ?? {};
+      return typeof crumbs === 'function' ? crumbs({ keyid: 'k-1' }, new URLSearchParams()) : (crumbs ?? []);
+    };
+    for (const path of ['/aws/kms/keys/create', '/aws/kms/keys/{keyid}']) {
+      expect(crumbsOf(path)[0]).toEqual({ text: 'Customer managed keys', href: list });
+    }
+  });
 });
