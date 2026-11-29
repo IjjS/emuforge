@@ -353,8 +353,8 @@ describe('Example policy', () => {
     await openPolicy();
     const dialog = await editPolicy();
     const insert = insertButton(dialog);
-    expect(insert).toBeDefined();
-    fireEvent.click(insert!.getElement());
+    if (insert === undefined) throw new Error('Missing Insert example');
+    fireEvent.click(insert.getElement());
     const written = JSON.parse(policyField(dialog).getTextareaValue()) as {
       Statement: { Principal: { AWS: string }; Resource: string }[];
     };

@@ -21,7 +21,7 @@ export function SecretValueFields({
   onChange: (value: SecretDraft) => void;
   generate?: ReactNode;
   /** The message of the value, shown beside it. */
-  error?: string;
+  error?: string | undefined;
   textRef?: Ref<TextareaProps.Ref>;
   fileRef?: Ref<FileUploadProps.Ref>;
 }) {

@@ -55,8 +55,8 @@ export function CreateSecretPage({ connection }: { connection: AreaConnection })
   const tagsRef = useRef<TagsFieldRef>(null);
   const tagCheck = checkTagRows(tags, undefined, { awsPrefix: true });
   const nameError = tried && !isValidSecretName(name) ? NAME_CONSTRAINT : undefined;
-  const valueError = tried && !hasValue(draft) ? missingValueMessage(draft) : undefined;
   const [draft, setDraft] = useState<SecretDraft>(EMPTY_SECRET_DRAFT);
+  const valueError = tried && !hasValue(draft) ? missingValueMessage(draft) : undefined;
   const [asking, setAsking] = useState(false);
 
   const busy = action.pending !== undefined;
