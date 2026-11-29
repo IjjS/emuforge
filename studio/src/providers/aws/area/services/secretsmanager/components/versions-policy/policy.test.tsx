@@ -339,6 +339,72 @@ describe('Block public policy', () => {
   });
 });
 
+describe('Public-access validation failure', () => {
+  const PUBLIC = ORIGINAL.replace('Deny', 'Allow');
+  const PUBLIC_CHECK = {
+    CheckName: 'BlockPublicPolicyCheck',
+    ErrorMessage: 'You can not attach a resource policy that grants Public access to your secret.',
+  };
+  const failing = (...errors: object[]) => ({
+    body: { PolicyValidationPassed: false, ValidationErrors: errors },
+  });
+
+  async function validated(handler: (operation: string) => unknown) {
+    const secret = openSecret({ handler: handler as never });
+    await openPolicy();
+    const dialog = await editPolicy();
+    enter(dialog, PUBLIC);
+    press(dialog, 'Validate policy');
+    await expectAlert(dialogContent(dialog), 'BlockPublicPolicyCheck');
+    return { ...secret, dialog };
+  }
+
+  it('keeps Save available, shows the result and says the box decides; box on shows the refusal, text kept', async () => {
+    const message = 'This resource policy contains an unsupported public principal.';
+    const { calls, dialog } = await validated((operation) =>
+      operation === VALIDATE
+        ? failing(PUBLIC_CHECK)
+        : operation === PUT
+          ? { body: { __type: 'PublicPolicyException', message }, status: 400 }
+          : undefined,
+    );
+    expect(dialogContent(dialog).getElement()).toHaveTextContent(
+      'with Block public policy on, the emulator refuses it',
+    );
+    expect(dialogButton(dialog, 'Save policy').isDisabled()).toBe(false);
+    required(dialogContent(dialog).findCheckbox(), 'Block public policy').findNativeInput().click();
+    press(dialog, 'Save policy');
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith(PUT, { SecretId: NAME, ResourcePolicy: PUBLIC, BlockPublicPolicy: true }),
+    );
+    await expectAlert(dialogContent(dialog), 'PublicPolicyException');
+    expect(policyField(dialog).getTextareaValue()).toBe(PUBLIC);
+  });
+
+  it('saves with the box off, sending no BlockPublicPolicy', async () => {
+    const { calls, dialog } = await validated((operation) =>
+      operation === VALIDATE ? failing(PUBLIC_CHECK) : undefined,
+    );
+    press(dialog, 'Save policy');
+    await waitFor(() => expect(calls).toHaveBeenCalledWith(PUT, { SecretId: NAME, ResourcePolicy: PUBLIC }));
+  });
+
+  const OTHER = { CheckName: 'Policy syntax', ErrorMessage: 'Missing Statement.' };
+  it.each([
+    ['alone', [OTHER]],
+    ['with the public one', [PUBLIC_CHECK, OTHER]],
+  ])('holds Save back when another check failed %s', async (_, errors) => {
+    const { dialog } = await validated((operation) => (operation === VALIDATE ? failing(...errors) : undefined));
+    expect(dialogButton(dialog, 'Save policy').isDisabled()).toBe(true);
+  });
+
+  it('needs a new validation after the text changes', async () => {
+    const { dialog } = await validated((operation) => (operation === VALIDATE ? failing(PUBLIC_CHECK) : undefined));
+    enter(dialog, UPDATED);
+    expect(dialogButton(dialog, 'Save policy').isDisabled()).toBe(true);
+  });
+});
+
 describe('Example policy', () => {
   const ARN = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:dev/key-AbCdEf';
 
