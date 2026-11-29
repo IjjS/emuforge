@@ -30,6 +30,10 @@ import type { UserRow } from '../users-api';
 // S5 Users (issue 134, requirement S5): a pool's users a page at a time in the emulator's order, one filter sent to the
 // emulator as `Filter`, and the selected user deleted from here.
 
+/** A status or enabled word after its icon: the column holds the longest ("Force change password", "Disabled"), the icon and the cell's padding. */
+const STATUS_MIN_WIDTH = 'calc(21ch + 72px)';
+const ENABLED_MIN_WIDTH = 'calc(8ch + 72px)';
+
 export function UserListPage({ connection, params }: ScreenPageProps) {
   useShowsResources('users');
   const poolId = params[POOL_ID_PARAM] ?? '';
@@ -117,11 +121,13 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
     {
       id: 'status',
       header: 'Status',
-      minWidth: '24ch',
+      minWidth: STATUS_MIN_WIDTH,
       cell: (user) => {
         const type = statusIndicatorType(user.status);
         return type ? (
-          <StatusIndicator type={type}>{statusText(user.status)}</StatusIndicator>
+          <StatusIndicator type={type}>
+            <ValueText kind="fixed" value={statusText(user.status)} />
+          </StatusIndicator>
         ) : (
           <ValueText kind="fixed" value={statusText(user.status)} />
         );
@@ -130,11 +136,13 @@ function UserList({ connection, pool }: { connection: AreaConnection; pool: User
     {
       id: 'enabled',
       header: 'Enabled',
-      minWidth: '12ch',
+      minWidth: ENABLED_MIN_WIDTH,
       cell: (user) => {
         const type = enabledIndicatorType(user.enabled);
         return type ? (
-          <StatusIndicator type={type}>{enabledText(user.enabled)}</StatusIndicator>
+          <StatusIndicator type={type}>
+            <ValueText kind="fixed" value={enabledText(user.enabled)} />
+          </StatusIndicator>
         ) : (
           <ValueText kind="fixed" value={enabledText(user.enabled)} />
         );
