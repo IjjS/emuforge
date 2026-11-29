@@ -22,8 +22,10 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent,
+  type PointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useInRouterContext, useLocation } from 'react-router';
 
 import { AREA_ROOT_CLASS } from '../styles/root-class';
 
@@ -67,6 +69,14 @@ const WORDS_STYLE = {
   '--aws-area-no-screen-mark-padding-inline': spaceStaticXs,
 } as CSSProperties;
 
+/**
+ * A touch never hovers: a tap's pointer events would show the words between press and release, under the finger, and
+ * the release would land on them instead of the link (issue 699, R5.7). The words are shown by a mouse or a pen alone.
+ */
+function byTouch(event: { pointerType?: string }): boolean {
+  return event.pointerType === 'touch';
+}
+
 /** The listeners the words are shown and hidden by, on the entry's list item and its link. */
 function watchEntry(
   item: HTMLElement,
@@ -76,11 +86,18 @@ function watchEntry(
 ) {
   const controller = new AbortController();
   const { signal } = controller;
-  item.addEventListener('mouseenter', () => onChange({ pointer: true, superseded: false }), { signal });
+  item.addEventListener(
+    'pointerenter',
+    (event) => {
+      if (!byTouch(event)) onChange({ pointer: true, superseded: false });
+    },
+    { signal },
+  );
   // Esc's dismissal holds until the pointer leaves both the entry and the words, or the link loses focus.
   item.addEventListener(
-    'mouseleave',
+    'pointerleave',
     (event) => {
+      if (byTouch(event)) return;
       const onWords = event.relatedTarget instanceof Node && words()?.contains(event.relatedTarget) === true;
       // Onto the words: one change, so they are never hidden between the entry and the words.
       onChange(onWords ? { pointer: false, onWords: true } : { pointer: false, dismissed: false });
@@ -114,6 +131,23 @@ interface Shown {
   dismissed: boolean;
   /** Hidden because another entry's words were shown after these, until the entry is entered or focused again. */
   superseded: boolean;
+}
+
+/** Every reason the words are shown, ended at once: the route changed, or the entry is no longer drawn. */
+const HIDDEN: Partial<Shown> = { pointer: false, onWords: false, focus: false };
+
+/** Calls `onChange` when the route changes after mount; rendered only inside a router. */
+function RouteWatch({ onChange }: { onChange: () => void }) {
+  const location = useLocation();
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    onChange();
+  }, [location.key, location.pathname, onChange]);
+  return null;
 }
 
 interface Entry {
@@ -174,8 +208,9 @@ function wordsPosition(
 /**
  * The words "No screen yet" of an entry without a screen, in the link's `info` slot (issue 699, R5.4, R5.5): the
  * link's accessible description at every moment, set on the link as the status was (`SideNavigation` has no
- * link-level ARIA prop); shown while the pointer is over the entry or the words, or the link has focus; hidden at rest,
- * by Esc while shown, and when another entry's words are shown. They are drawn in the area's root, out of the rows'
+ * link-level ARIA prop); shown while a mouse or pen pointer is over the entry or the words (a touch never shows
+ * them), or the link has focus; hidden at rest, by Esc while shown, when another entry's words are shown, and when the
+ * route changes or the entry is no longer drawn. They are drawn in the area's root, out of the rows'
  * flow (`wordsPosition`), so showing them moves no entry: after the name, or past the navigation panel's edge, never
  * over another entry nor, but in the narrow drawer, over the name. Shown by the pointer, a press on them follows the
  * entry's link; shown by focus alone, they take no click.
@@ -248,6 +283,12 @@ export function NoScreenWords() {
     const words = wordsRef.current;
     if (!visible || !entry || !words) return;
     const place = () => {
+      // The entry is no longer drawn (its drawer closed): nothing to stand beside. Only a browser draws, so only where
+      // `checkVisibility` exists.
+      if (typeof entry.anchor.checkVisibility === 'function' && entry.anchor.getClientRects().length === 0) {
+        change(HIDDEN);
+        return;
+      }
       const box = words.getBoundingClientRect();
       const row = entry.item.getBoundingClientRect();
       const { left, top, bridge } = wordsPosition(
@@ -271,11 +312,15 @@ export function NoScreenWords() {
       window.removeEventListener('scroll', place, { capture: true });
       window.removeEventListener('resize', place);
     };
-  }, [visible, entry]);
+  }, [visible, entry, change]);
+
+  const inRouter = useInRouterContext();
+  const hide = useCallback(() => change(HIDDEN), [change]);
 
   // Leaving the words for the entry keeps Esc's dismissal: the words hid under a still pointer, which the entry is now
   // under. Leaving them for anything else ends it, unless the link has focus, whose blur ends it.
-  const handleWordsLeave = (event: MouseEvent<HTMLSpanElement>) => {
+  const handleWordsLeave = (event: PointerEvent<HTMLSpanElement>) => {
+    if (byTouch(event)) return;
     const related = event.relatedTarget;
     const toEntry = related instanceof Node && entry?.item.contains(related) === true;
     if (toEntry) change({ onWords: false, pointer: true });
@@ -289,6 +334,8 @@ export function NoScreenWords() {
 
   return (
     <span ref={associate} className="aws-area-no-screen-mark">
+      {/* A route change hides the words: the page they stood beside is gone, and no pointer leave may follow. */}
+      {inRouter && <RouteWatch onChange={hide} />}
       {entry &&
         createPortal(
           // A press on the words is a press on the entry's link; the link itself is what a keyboard reaches.
@@ -299,8 +346,10 @@ export function NoScreenWords() {
             style={focusOnly ? { ...WORDS_STYLE, pointerEvents: 'none' } : WORDS_STYLE}
             hidden={!visible}
             onClick={handleWordsClick}
-            onMouseEnter={() => change({ onWords: true })}
-            onMouseLeave={handleWordsLeave}
+            onPointerEnter={(event) => {
+              if (!byTouch(event)) change({ onWords: true });
+            }}
+            onPointerLeave={handleWordsLeave}
           >
             {NO_SCREEN_WORDS}
           </span>,
