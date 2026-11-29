@@ -31,6 +31,7 @@ import {
   type TopicChoice,
 } from '../../../components/queue-topic-choices';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
+import { CREATE_FUNCTION_PATH, CREATE_QUEUE_PATH, CREATE_TOPIC_PATH } from '../../../components/resource-paths';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
@@ -69,6 +70,18 @@ const THINGS: Record<DestinationType, { one: string; many: string; none: string 
   'SNS topic': { one: 'topic', many: 'topics', none: 'No standard topics in the emulator' },
   'Lambda function': { one: 'function', many: 'functions', none: 'No functions in the emulator' },
 };
+
+/** Where each destination type is created in Studio, and what the link says. */
+const CREATING: Record<DestinationType, { href: string; text: string }> = {
+  'SQS queue': { href: CREATE_QUEUE_PATH, text: 'Create a queue' },
+  'SNS topic': { href: CREATE_TOPIC_PATH, text: 'Create a topic' },
+  'Lambda function': { href: CREATE_FUNCTION_PATH, text: 'Create a function' },
+};
+
+/** What the destination field says beside its choices; a FIFO queue or topic is left out of the first two. */
+const POLICY = 'Its policy must let S3 send events to it.';
+const STANDARD_ONLY =
+  'Only standard queues and topics are offered, because the emulator refuses a FIFO queue or topic as a destination.';
 
 export const DUPLICATE_NAME = 'Another notification of this bucket has this name.';
 
@@ -396,7 +409,8 @@ function DestinationField({
     invalid: error !== undefined,
     ariaLabel: 'Destination',
     selectRef,
-    triggerVariant: missing ? ('option' as const) : undefined,
+    // The closed field keeps the destination's ARN (or the note that the emulator's list lacks it) under its name.
+    triggerVariant: 'option' as const,
     value,
   };
   if (type === 'SQS queue') {
@@ -443,6 +457,7 @@ function NotificationForm({
   onSave: (save: NotificationSave) => void;
   submitRef: React.Ref<ButtonProps.Ref>;
 }) {
+  const follow = useFollow();
   const [initial] = useState(() => notificationDraft(target));
   const [draft, setDraft] = useState(initial);
   // The destination as a choice: the rule's own, named from its ARN, until another is chosen.
@@ -559,7 +574,12 @@ function NotificationForm({
               </FormField>
               <FormField
                 label="Destination"
-                description="Its policy must let S3 send events to it."
+                description={draft.type === 'Lambda function' ? POLICY : `${POLICY} ${STANDARD_ONLY}`}
+                constraintText={
+                  <Link href={CREATING[draft.type].href} onFollow={follow}>
+                    {CREATING[draft.type].text}
+                  </Link>
+                }
                 errorText={shown ? arnError : undefined}
               >
                 <DestinationField
