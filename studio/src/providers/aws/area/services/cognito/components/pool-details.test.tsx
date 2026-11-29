@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 
 import { creationDateText } from '../../../components/format-date';
@@ -86,10 +87,14 @@ it('shows each member of the password policy', () => {
 });
 
 it('shows the tags, a tag without a value with "-"', () => {
-  render(<PoolDetails pool={full} />);
-  const table = screen.getByRole('table');
-  const rows = within(table).getAllByRole('row').slice(1);
-  expect(rows.map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent))).toEqual([
+  const { container } = render(<PoolDetails pool={full} />);
+  const table = createWrapper(container).findTable();
+  expect(table?.findRows()).toHaveLength(2);
+  const cell = (row: number, column: number) => table?.findBodyCell(row, column)?.getElement().textContent;
+  expect([
+    [cell(1, 1), cell(1, 2)],
+    [cell(2, 1), cell(2, 2)],
+  ]).toEqual([
     ['team', 'core'],
     ['env', '-'],
   ]);
