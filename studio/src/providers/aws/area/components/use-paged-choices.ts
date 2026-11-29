@@ -22,6 +22,8 @@ export interface ChoiceOption {
   tags?: string[];
   disabled?: boolean;
   disabledReason?: string;
+  /** The heading this choice is listed under; choices of one group stand together, ungrouped choices as they are. */
+  group?: string;
 }
 
 /**

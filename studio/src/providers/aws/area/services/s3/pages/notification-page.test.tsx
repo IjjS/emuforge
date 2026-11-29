@@ -1032,9 +1032,32 @@ describe('the destination and the event types are chosen from what the emulator 
     expect(described('SQS queue')).toHaveTextContent('The events go to a standard SQS queue.');
     expect(described('SNS topic')).toHaveTextContent('The rule names a standard SNS topic.');
     expect(described('Lambda function')).toHaveTextContent('The rule names a Lambda function.');
-    expect(field('Destination').findDescription()?.getElement()).toHaveTextContent(
-      'Its policy must let S3 send events to it.',
-    );
+    const description = () => field('Destination').findDescription()?.getElement();
+    expect(description()).toHaveTextContent('Its policy must let S3 send events to it.');
+    expect(description()).toHaveTextContent('Only standard queues and topics are offered');
+    expect(description()).toHaveTextContent('the emulator refuses a FIFO queue or topic');
+    fireEvent.click(radio('Destination type', 'Lambda function'));
+    expect(description()).toHaveTextContent('Its policy must let S3 send events to it.');
+    expect(description()).not.toHaveTextContent('FIFO');
+  });
+
+  it.each([
+    ['SQS queue', 'Create a queue', '/aws/sqs/queues/create'],
+    ['SNS topic', 'Create a topic', '/aws/sns/topics/create'],
+    ['Lambda function', 'Create a function', '/aws/lambda/functions/create'],
+  ])('links to where a %s is created in Studio', async (type, text, href) => {
+    open();
+    await loaded();
+    fireEvent.click(radio('Destination type', type));
+    const link = within(field('Destination').getElement()).getByRole('link', { name: text });
+    expect(link).toHaveAttribute('href', href);
+  });
+
+  it('keeps the chosen destination ARN on the closed field', async () => {
+    open();
+    await loaded();
+    await chooseDestination(QUEUE_ARN);
+    expect(selectOf('Destination').findTrigger().getElement()).toHaveTextContent(QUEUE_ARN);
   });
 
   it.each([
@@ -1059,13 +1082,18 @@ describe('the destination and the event types are chosen from what the emulator 
     const events = eventsField();
     events.openDropdown();
     await waitFor(() => expect(events.findDropdown().findOptions()).toHaveLength(31));
+    const groups = events.findDropdown().findGroups();
+    expect(groups).toHaveLength(12);
+    expect(groups[0]?.getElement()).toHaveTextContent(/^ObjectCreated/);
+    expect(groups[0]?.getElement().textContent).toMatch(/^ObjectCreated\s*s3:ObjectCreated:\*/);
+    expect(events.findDropdown().findOptions()[0]?.getElement()).toHaveTextContent('s3:ObjectCreated:*');
     const wildcard = events.findDropdown().findOptionByValue('s3:ObjectCreated:*');
     expect(wildcard?.findDescription()?.getElement()).toHaveTextContent(
       'Every ObjectCreated event. Its single events cannot be chosen with it.',
     );
     expect(
       events.findDropdown().findOptionByValue('s3:ObjectCreated:Put')?.findDescription()?.getElement(),
-    ).toHaveTextContent('ObjectCreated');
+    ).toHaveTextContent('ObjectCreated: Put');
     events.selectOptionByValue('s3:ObjectCreated:Put');
     events.selectOptionByValue('s3:ObjectCreated:Post');
     events.selectOptionByValue('s3:ObjectRemoved:Delete');

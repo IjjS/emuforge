@@ -81,6 +81,13 @@ export function withoutCovered(events: readonly string[]): string[] {
   return events.filter((name) => isWildcard(name) || !wildcards.has(groupOf(name)));
 }
 
+/** The sentence of a single event: its group and the part of its name after it (`ObjectCreated: Put`), the group alone for a name with none. */
+export function eventDescription(name: string): string {
+  const group = groupOf(name);
+  const last = name.split(':')[2];
+  return last === undefined || last === '' ? group : `${group}: ${last}`;
+}
+
 /** The sentence of a wildcard option. */
 export function wildcardDescription(group: string): string {
   return `Every ${group} event. Its single events cannot be chosen with it.`;
@@ -100,13 +107,14 @@ export function eventChoices(endpoint: string | undefined, chosen: readonly stri
     read: () => Promise.resolve({ items: [...EVENT_TYPES] }),
     optionOf: (type) => {
       if (isWildcard(type.name)) {
-        return { value: type.name, label: type.name, description: wildcardDescription(type.group), tags: [type.group] };
+        return { value: type.name, label: type.name, description: wildcardDescription(type.group), group: type.group };
       }
       const blocked = covered.has(type.group);
       return {
         value: type.name,
         label: type.name,
-        description: type.group,
+        description: eventDescription(type.name),
+        group: type.group,
         ...(blocked ? { disabled: true, disabledReason: `${wildcardOf(type.group)} is chosen and covers it` } : {}),
       };
     },

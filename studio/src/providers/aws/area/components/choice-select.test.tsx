@@ -24,6 +24,7 @@ interface Thing {
   size: string;
   note?: string;
   disabledReason?: string;
+  group?: string;
 }
 
 const thing = (id: string, name = id, size = '1', note?: string): Thing => ({
@@ -50,6 +51,7 @@ function source(filtering: ChoiceFiltering | undefined): ChoiceSource<Thing> {
       label: each.name,
       ...(each.note === undefined ? {} : { description: each.note }),
       tags: [each.id, `size ${each.size}`],
+      ...(each.group === undefined ? {} : { group: each.group }),
       ...(each.disabledReason === undefined ? {} : { disabled: true, disabledReason: each.disabledReason }),
     }),
   };
@@ -572,6 +574,33 @@ describe('described and dependent choices', () => {
     update({ held: undefined });
     select().selectOptionByValue('b');
     expect(chosen).toEqual([thing('a'), thing('b')]);
+  });
+});
+
+describe('option groups', () => {
+  const named = (id: string, group?: string): Thing => ({ ...thing(id), ...(group === undefined ? {} : { group }) });
+
+  it('gathers the choices that name a group under its heading, the group where its first choice stood', async () => {
+    read.mockResolvedValue({ items: [named('a1', 'A'), named('b1', 'B'), named('a2', 'A'), named('b2', 'B')] });
+    open();
+    select().openDropdown();
+    await waitFor(() => expect(select().findDropdown().findGroups()).toHaveLength(2));
+    const dropdown = select().findDropdown();
+    expect(dropdown.findGroups().map((group) => text(group.getElement()))).toEqual([
+      expect.stringMatching(/^A\s*a1\s*a2/),
+      expect.stringMatching(/^B\s*b1\s*b2/),
+    ]);
+    expect(dropdown.findOptions()).toHaveLength(4);
+    select().selectOptionByValue('b2');
+    expect(chosen.map((each) => each?.id)).toEqual(['b2']);
+  });
+
+  it('lists choices that name no group flat, as before', async () => {
+    read.mockResolvedValue({ items: [named('x'), named('y')] });
+    open();
+    select().openDropdown();
+    await waitFor(() => expect(shown()).toEqual(['x', 'y']));
+    expect(select().findDropdown().findGroups()).toHaveLength(0);
   });
 });
 

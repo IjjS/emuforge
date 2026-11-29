@@ -106,6 +106,12 @@ it('offers a covered event unavailable with its reason, and describes a wildcard
   expect(option('s3:ObjectCreated:*')).toMatchObject({
     description: 'Every ObjectCreated event. Its single events cannot be chosen with it.',
   });
-  expect(option('s3:ObjectCreated:Put')).toMatchObject({ description: 'ObjectCreated', disabled: true });
+  expect(option('s3:ObjectCreated:*')).not.toHaveProperty('tags');
+  expect(option('s3:ObjectCreated:*')).toMatchObject({ group: 'ObjectCreated' });
+  expect(option('s3:ObjectCreated:Put')).toMatchObject({ group: 'ObjectCreated' });
+  expect(option('s3:ObjectCreated:Put')).toMatchObject({ description: 'ObjectCreated: Put', disabled: true });
   expect(option('s3:ObjectRemoved:Delete')).not.toHaveProperty('disabled');
+  expect(option('s3:ObjectRemoved:Delete')).toMatchObject({ description: 'ObjectRemoved: Delete' });
+  expect(option('s3:LifecycleTransition')).toMatchObject({ description: 'LifecycleTransition' });
+  expect(option('s3:ReducedRedundancyLostObject')).toMatchObject({ description: 'ReducedRedundancyLostObject' });
 });

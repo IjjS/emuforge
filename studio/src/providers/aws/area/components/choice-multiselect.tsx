@@ -19,7 +19,7 @@ export interface ChoiceMultiselectProps<T> extends ChoiceFieldProps<T> {
 /** A field of several choices of `source`, read a page at a time. */
 export function ChoiceMultiselect<T>(props: ChoiceMultiselectProps<T>) {
   const { source, value, onChange, placeholder, invalid, ariaLabel, multiselectRef, lockedBy, held } = props;
-  const { fieldRef, fixedOption, items, options, props: parts } = useChoiceField(props);
+  const { fieldRef, fixedOption, items, shown, props: parts } = useChoiceField(props);
   const selectedFixedOption = value.length === 0 && lockedBy === undefined ? fixedOption : undefined;
   const selected =
     selectedFixedOption === undefined
@@ -35,7 +35,7 @@ export function ChoiceMultiselect<T>(props: ChoiceMultiselectProps<T>) {
         ref={multiselectRef}
         {...parts}
         selectedOptions={selected}
-        options={options}
+        options={shown}
         {...optional({
           placeholder: lockedBy === undefined ? placeholder : `Choose ${lockedBy} first`,
           invalid,
