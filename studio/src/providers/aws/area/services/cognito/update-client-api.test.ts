@@ -78,7 +78,7 @@ it('reads the client for a save with DescribeUserPoolClient anew each time, ever
 it('says the client is gone for ResourceNotFoundException, and rejects any other refusal of the read', async () => {
   answer.mockReturnValueOnce(refusal('ResourceNotFoundException', 'User pool client a1b2c3 does not exist.'));
   await expect(readClientForSave(endpoint, POOL, CLIENT, signal())).resolves.toEqual({ kind: 'not-found' });
-  answer.mockReturnValueOnce(refusal('InternalErrorException', 'Broken.', 500));
+  answer.mockReturnValueOnce(refusal('InternalErrorException', 'Broken.'));
   await expect(readClientForSave(endpoint, POOL, CLIENT, signal())).rejects.toMatchObject({
     failure: { kind: 'other', operation: 'DescribeUserPoolClient', code: 'InternalErrorException' },
   });

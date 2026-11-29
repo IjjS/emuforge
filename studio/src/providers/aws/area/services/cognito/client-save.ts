@@ -103,6 +103,11 @@ export function fieldChanged(field: ClientField, a: ClientForm, b: ClientForm): 
   return fieldValue(a, field) !== fieldValue(b, field);
 }
 
+/** `value` without its members that are `undefined`: a member left out is absent, not sent empty. */
+function present<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, member]) => member !== undefined)) as T;
+}
+
 /** Whether rotation `rotation` and the flows `flows` make the pair the emulator refuses on every save. */
 export function rotationRefuses(rotation: string | undefined, flows: readonly string[]): boolean {
   return rotation === 'ENABLED' && flows.includes(REFRESH_FLOW);
@@ -132,19 +137,14 @@ export function clientSave(opening: UserPoolClient, saved: UserPoolClientType, e
     if (!mine.has(field)) continue;
     const { member, unit } = VALIDITIES[field];
     const validity = entries[field];
-    if (validity.amount === '') {
-      delete input[member];
-      delete units[unit];
-    } else {
-      input[member] = Number(validity.amount);
-      units[unit] = validity.unit;
-    }
+    input[member] = validity.amount === '' ? undefined : Number(validity.amount);
+    units[unit] = validity.amount === '' ? undefined : validity.unit;
   }
-  if (Object.keys(units).length > 0) input.TokenValidityUnits = units;
-  else delete input.TokenValidityUnits;
+  const sentUnits = present(units);
+  input.TokenValidityUnits = Object.keys(sentUnits).length > 0 ? sentUnits : undefined;
 
   if (rotationRefuses(saved.RefreshTokenRotation?.Feature, input.ExplicitAuthFlows ?? [])) return { kind: 'rotation' };
-  return { kind: 'input', input };
+  return { kind: 'input', input: present(input) };
 }
 
 /**
