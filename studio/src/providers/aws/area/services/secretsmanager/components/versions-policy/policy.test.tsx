@@ -285,3 +285,56 @@ describe.each(ORDERS)('Policy refresh with %s', (order) => {
     expect(calls).toHaveBeenCalledWith(DELETE, { SecretId: NAME });
   });
 });
+
+describe('Block public policy', () => {
+  const PUBLIC = ORIGINAL.replace('Deny', 'Allow');
+
+  it('is off at the start, with its sentence, and a save with it off sends no BlockPublicPolicy', async () => {
+    const { calls } = openSecret({ handler: (operation) => (operation === VALIDATE ? VALID : undefined) });
+    await openPolicy();
+    const dialog = await editPolicy();
+    const box = required(dialogContent(dialog).findCheckbox(), 'Block public policy');
+    expect(box.findNativeInput().getElement()).not.toBeChecked();
+    expect(box.findLabel().getElement()).toHaveTextContent('Block public policy');
+    expect(box.findDescription()?.getElement()).toHaveTextContent(
+      'The emulator refuses a policy that lets any principal use the secret.',
+    );
+    enter(dialog, ORIGINAL);
+    await validate(dialog);
+    press(dialog, 'Save policy');
+    await waitFor(() => expect(calls).toHaveBeenCalledWith(PUT, { SecretId: NAME, ResourcePolicy: ORIGINAL }));
+  });
+
+  it('sends BlockPublicPolicy true with a save when it is on', async () => {
+    const { calls } = openSecret({ handler: (operation) => (operation === VALIDATE ? VALID : undefined) });
+    await openPolicy();
+    const dialog = await editPolicy();
+    required(dialogContent(dialog).findCheckbox(), 'Block public policy').findNativeInput().click();
+    enter(dialog, ORIGINAL);
+    await validate(dialog);
+    press(dialog, 'Save policy');
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith(PUT, { SecretId: NAME, ResourcePolicy: ORIGINAL, BlockPublicPolicy: true }),
+    );
+  });
+
+  it('shows PublicPolicyException and keeps the editor text', async () => {
+    const message = 'This resource policy contains an unsupported public principal.';
+    openSecret({
+      handler: (operation) =>
+        operation === VALIDATE
+          ? VALID
+          : operation === PUT
+            ? { body: { __type: 'PublicPolicyException', message }, status: 400 }
+            : undefined,
+    });
+    await openPolicy();
+    const dialog = await editPolicy();
+    required(dialogContent(dialog).findCheckbox(), 'Block public policy').findNativeInput().click();
+    enter(dialog, PUBLIC);
+    await validate(dialog);
+    press(dialog, 'Save policy');
+    await expectAlert(dialogContent(dialog), 'PublicPolicyException');
+    expect(policyField(dialog).getTextareaValue()).toBe(PUBLIC);
+  });
+});

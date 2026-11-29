@@ -255,3 +255,127 @@ describe('Regional replicas', () => {
     expect(await waitFor(replicaRow)).toBeVisible();
   });
 });
+
+describe('The replica form chooses its Region', () => {
+  const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:dev/key-AbCdEf';
+
+  async function openAdd(options?: Parameters<typeof openSecret>[0]) {
+    const subject = openSecret({ metadata: { ARN: SECRET_ARN }, ...options });
+    await click('Add');
+    const dialog = await dialogNamed('Add replica');
+    return { ...subject, dialog };
+  }
+
+  function replicaField(dialog: Awaited<ReturnType<typeof dialogNamed>>, label: string) {
+    return required(
+      createWrapper(dialog.findContent().getElement())
+        .findAllFormFields()
+        .find((item) => item.findLabel()?.getElement().textContent?.trim() === label),
+      `field "${label}"`,
+    );
+  }
+
+  async function openedRegions(dialog: Awaited<ReturnType<typeof dialogNamed>>) {
+    const select = dialogSelect(dialog, 'Replica Region');
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue('eu-west-1')).not.toBeNull());
+    return select;
+  }
+
+  it('offers the Regions of the emulator less its own and its replicas, each the code with its name', async () => {
+    const { dialog } = await openAdd({
+      metadata: { ARN: SECRET_ARN, ReplicationStatus: [{ Region: 'us-west-2', Status: 'InSync' }] },
+    });
+    const select = await openedRegions(dialog);
+    const dropdown = select.findDropdown();
+    expect(dropdown.findOptions().map((option) => option.getElement().getAttribute('data-value'))).toEqual([
+      'eu-west-1',
+      'xx-test-1',
+    ]);
+    expect(dropdown.findOptionByValue('eu-west-1')?.findLabel()?.getElement()).toHaveTextContent('eu-west-1');
+    expect(dropdown.findOptionByValue('eu-west-1')?.findDescription()?.getElement()).toHaveTextContent(
+      'Europe (Ireland)',
+    );
+    // A code the table lacks is shown alone.
+    expect(dropdown.findOptionByValue('xx-test-1')?.findDescription()).toBeNull();
+  });
+
+  it('keeps the key field unavailable before a Region, and names the Region after one', async () => {
+    const { dialog } = await openAdd();
+    expect(replicaField(dialog, 'KMS key of the replica - optional').findDescription()?.getElement()).toHaveTextContent(
+      'Choose a Region first',
+    );
+    expect(dialogInput(dialog, 'KMS key of the replica - optional').findNativeInput().getElement()).toBeDisabled();
+    await choose(dialogSelect(dialog, 'Replica Region'), 'eu-west-1');
+    expect(replicaField(dialog, 'KMS key of the replica - optional').findDescription()?.getElement()).toHaveTextContent(
+      'A key id, ARN or alias of eu-west-1. Leave it empty to send no key.',
+    );
+    expect(dialogInput(dialog, 'KMS key of the replica - optional').findNativeInput().getElement()).toBeEnabled();
+  });
+
+  it('sends the Region and no key when none is typed', async () => {
+    const first = await openAdd({ handler: (operation) => (operation === ADD ? { body: {} } : undefined) });
+    await choose(dialogSelect(first.dialog, 'Replica Region'), 'us-west-2');
+    dialogButton(first.dialog, 'Add replica').click();
+    await waitFor(() =>
+      expect(first.calls).toHaveBeenCalledWith(
+        ADD,
+        expect.objectContaining({ AddReplicaRegions: [{ Region: 'us-west-2' }] }),
+      ),
+    );
+  });
+
+  it('sends the key typed for the Region', async () => {
+    const { dialog, calls } = await openAdd({
+      handler: (operation) => (operation === ADD ? { body: {} } : undefined),
+    });
+    await choose(dialogSelect(dialog, 'Replica Region'), 'us-west-2');
+    dialogInput(dialog, 'KMS key of the replica - optional').setInputValue(KEY);
+    dialogButton(dialog, 'Add replica').click();
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith(
+        ADD,
+        expect.objectContaining({
+          AddReplicaRegions: [{ Region: 'us-west-2', KmsKeyId: KEY }],
+        }),
+      ),
+    );
+  });
+
+  it('shows "Choose a Region." and sends nothing when no Region is chosen', async () => {
+    const { dialog, calls } = await openAdd();
+    dialogButton(dialog, 'Add replica').click();
+    await waitFor(() =>
+      expect(replicaField(dialog, 'Replica Region').findError()?.getElement()).toHaveTextContent('Choose a Region.'),
+    );
+    expect(calls.mock.calls.filter(([operation]) => operation === ADD)).toHaveLength(0);
+  });
+
+  it('says "No other Region of the emulator" for a secret already in every other Region', async () => {
+    const { dialog } = await openAdd({
+      metadata: {
+        ARN: SECRET_ARN,
+        ReplicationStatus: ['us-west-2', 'eu-west-1', 'xx-test-1'].map((Region) => ({ Region, Status: 'InSync' })),
+      },
+    });
+    const select = dialogSelect(dialog, 'Replica Region');
+    select.openDropdown();
+    await waitFor(() =>
+      expect(select.findDropdown().getElement()).toHaveTextContent('No other Region of the emulator'),
+    );
+  });
+
+  it('shows "Not implemented by the emulator" with DescribeRegions when it answers 501 (501)', async () => {
+    const { dialog } = await openAdd({
+      adjust: (held) => {
+        held.status.DescribeRegions = 501;
+      },
+    });
+    const select = dialogSelect(dialog, 'Replica Region');
+    select.openDropdown();
+    await waitFor(() =>
+      expect(select.findDropdown().getElement()).toHaveTextContent('Not implemented by the emulator'),
+    );
+    expect(select.findDropdown().getElement()).toHaveTextContent('DescribeRegions');
+  });
+});

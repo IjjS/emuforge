@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -199,5 +200,193 @@ describe('Secret rotation', () => {
     await waitFor(() => expect(buttonNamed('Refresh').getElement()).toBeEnabled());
     await waitFor(() => expectField('Rotation status', 'Enabled'));
     expectField('Next rotation date', creationDateText(new Date(NEXT * 1000)));
+  });
+});
+
+describe('The rotation form chooses its function and its schedule', () => {
+  const DAYS_ERROR = 'Enter a whole number of days from 1 to 1000.';
+  const EXPRESSION_ERROR = 'Enter a rate() or cron() expression.';
+  const WINDOW_ERROR = 'Whole hours, such as 3h.';
+
+  async function openSchedule(options?: Parameters<typeof openSecret>[0]) {
+    const subject = openSecret(options);
+    await click('Configure rotation');
+    const dialog = await dialogNamed('Configure rotation');
+    return { ...subject, dialog };
+  }
+
+  function chooseKind(dialog: Awaited<ReturnType<typeof dialogNamed>>, kind: 'days' | 'expression') {
+    required(
+      createWrapper(dialog.findContent().getElement()).findRadioGroup()?.findInputByValue(kind),
+      `schedule kind ${kind}`,
+    ).click();
+  }
+
+  function errorOf(dialog: Awaited<ReturnType<typeof dialogNamed>>, label: string) {
+    const field = required(
+      createWrapper(dialog.findContent().getElement())
+        .findAllFormFields()
+        .find((item) => item.findLabel()?.getElement().textContent?.trim() === label),
+      `field "${label}"`,
+    );
+    return field.findError()?.getElement();
+  }
+
+  function rotationCalls(calls: { mock: { calls: unknown[][] } }) {
+    return calls.mock.calls.filter(([operation]) => operation === ROTATE);
+  }
+
+  it("offers the emulator's functions with their runtime and description, and says what the policy must do", async () => {
+    const { dialog } = await openSchedule();
+    const field = required(
+      createWrapper(dialog.findContent().getElement())
+        .findAllFormFields()
+        .find((item) => item.findLabel()?.getElement().textContent?.trim() === 'Rotation function'),
+      'function field',
+    );
+    expect(field.findDescription()?.getElement()).toHaveTextContent('Its policy must let Secrets Manager invoke it.');
+    const select = dialogSelect(dialog, 'Rotation function');
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue(FUNCTION)).not.toBeNull());
+    expect(select.findDropdown().findOptionByValue(FUNCTION)?.findDescription()?.getElement()).toHaveTextContent(
+      'python3.12 · Rotates a secret',
+    );
+    expect(select.findDropdown().findOptionByValue(functionArn('other'))).not.toBeNull();
+  });
+
+  it('starts on the secret\'s own function, and keeps one the emulator lacks described "Not in the emulator\'s list"', async () => {
+    const { dialog } = await openSchedule({ metadata: ACTIVE });
+    const select = dialogSelect(dialog, 'Rotation function');
+    expect(select.findTrigger().getElement()).toHaveTextContent('local-rotation');
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue(functionArn('other'))).not.toBeNull());
+    select.closeDropdown();
+    expect(select.findTrigger().getElement()).not.toHaveTextContent("Not in the emulator's list");
+  });
+
+  it("describes a function that is gone as not in the emulator's list", async () => {
+    const { dialog } = await openSchedule({
+      metadata: { ...ACTIVE },
+      adjust: (held) => {
+        held.functions = [{ name: 'other' }];
+      },
+    });
+    const select = dialogSelect(dialog, 'Rotation function');
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue(functionArn('other'))).not.toBeNull());
+    select.closeDropdown();
+    await waitFor(() => expect(select.findTrigger().getElement()).toHaveTextContent("Not in the emulator's list"));
+    expect(select.findTrigger().getElement()).toHaveTextContent('local-rotation');
+  });
+
+  it('shows "Choose a rotation function." and sends nothing when none is chosen', async () => {
+    const { dialog, calls } = await openSchedule();
+    dialogInput(dialog, 'Rotation interval (days)').setInputValue('30');
+    dialogButton(dialog, 'Save schedule').click();
+    await waitFor(() => expect(errorOf(dialog, 'Rotation function')).toHaveTextContent('Choose a rotation function.'));
+    expect(rotationCalls(calls)).toHaveLength(0);
+  });
+
+  it.each(['0', '1001', '1.5'])('refuses %s days and sends nothing', async (days) => {
+    const { dialog, calls } = await openSchedule();
+    await choose(dialogSelect(dialog, 'Rotation function'), FUNCTION);
+    dialogInput(dialog, 'Rotation interval (days)').setInputValue(days);
+    dialogButton(dialog, 'Save schedule').click();
+    await waitFor(() => expect(errorOf(dialog, 'Rotation interval (days)')).toHaveTextContent(DAYS_ERROR));
+    expect(rotationCalls(calls)).toHaveLength(0);
+  });
+
+  it.each([
+    ['1', 1],
+    ['1000', 1000],
+  ])('sends %s days as AutomaticallyAfterDays', async (days, sent) => {
+    const { dialog, calls } = await openSchedule({
+      handler: (operation) => (operation === ROTATE ? { body: {} } : undefined),
+    });
+    await choose(dialogSelect(dialog, 'Rotation function'), FUNCTION);
+    dialogInput(dialog, 'Rotation interval (days)').setInputValue(days);
+    dialogButton(dialog, 'Save schedule').click();
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith(ROTATE, {
+        ClientRequestToken: expect.any(String),
+        SecretId: NAME,
+        RotationLambdaARN: FUNCTION,
+        RotationRules: { AutomaticallyAfterDays: sent },
+        RotateImmediately: false,
+      }),
+    );
+  });
+
+  it('sends an expression with its window as ScheduleExpression and Duration, and no days', async () => {
+    const { dialog, calls } = await openSchedule({
+      handler: (operation) => (operation === ROTATE ? { body: {} } : undefined),
+    });
+    await choose(dialogSelect(dialog, 'Rotation function'), FUNCTION);
+    chooseKind(dialog, 'expression');
+    dialogInput(dialog, 'Schedule expression').setInputValue('rate(10 days)');
+    dialogInput(dialog, 'Rotation window - optional').setInputValue('3h');
+    dialogButton(dialog, 'Save schedule').click();
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith(ROTATE, {
+        ClientRequestToken: expect.any(String),
+        SecretId: NAME,
+        RotationLambdaARN: FUNCTION,
+        RotationRules: { ScheduleExpression: 'rate(10 days)', Duration: '3h' },
+        RotateImmediately: false,
+      }),
+    );
+  });
+
+  it('refuses an expression that is not rate() or cron(), and a window that is not whole hours', async () => {
+    const { dialog, calls } = await openSchedule();
+    await choose(dialogSelect(dialog, 'Rotation function'), FUNCTION);
+    chooseKind(dialog, 'expression');
+    dialogInput(dialog, 'Schedule expression').setInputValue('every day');
+    dialogInput(dialog, 'Rotation window - optional').setInputValue('3');
+    dialogButton(dialog, 'Save schedule').click();
+    await waitFor(() => expect(errorOf(dialog, 'Schedule expression')).toHaveTextContent(EXPRESSION_ERROR));
+    expect(errorOf(dialog, 'Rotation window - optional')).toHaveTextContent(WINDOW_ERROR);
+    expect(rotationCalls(calls)).toHaveLength(0);
+  });
+
+  it('names the two schedule kinds with their sentences', async () => {
+    const { dialog } = await openSchedule();
+    const kinds = createWrapper(dialog.findContent().getElement()).findRadioGroup();
+    expect(kinds?.getElement()).toHaveTextContent('Every number of days');
+    expect(kinds?.getElement()).toHaveTextContent('1 to 1000 days.');
+    expect(kinds?.getElement()).toHaveTextContent('Schedule expression');
+    expect(kinds?.getElement()).toHaveTextContent('A rate() or cron() expression, such as rate(10 days).');
+  });
+
+  it("opens on the expression kind with the secret's own expression and window", async () => {
+    const { dialog } = await openSchedule({
+      metadata: {
+        ...ACTIVE,
+        RotationRules: { ScheduleExpression: 'rate(4 days)', Duration: '2h' },
+      },
+    });
+    const kinds = createWrapper(dialog.findContent().getElement()).findRadioGroup();
+    expect(kinds?.findInputByValue('expression')?.getElement()).toBeChecked();
+    expect(dialogInput(dialog, 'Schedule expression').getInputValue()).toBe('rate(4 days)');
+    expect(dialogInput(dialog, 'Rotation window - optional').getInputValue()).toBe('2h');
+  });
+
+  it.each(ORDERS)('shows the saved expression once both reads are back (%s)', async (order) => {
+    const refresh = delayedRefresh(ROTATE, {
+      ...ACTIVE,
+      RotationRules: { ScheduleExpression: 'rate(10 days)', Duration: '3h' },
+    });
+    openSecret({ handler: refresh.handler, observe: true });
+    await click('Configure rotation');
+    const dialog = await dialogNamed('Configure rotation');
+    await choose(dialogSelect(dialog, 'Rotation function'), FUNCTION);
+    chooseKind(dialog, 'expression');
+    dialogInput(dialog, 'Schedule expression').setInputValue('rate(10 days)');
+    dialogInput(dialog, 'Rotation window - optional').setInputValue('3h');
+    dialogButton(dialog, 'Save schedule').click();
+    await refresh.complete(order, SAVED, () => {
+      expectField('Rotation interval', 'rate(10 days)');
+      expectField('Rotation window', '3h');
+    });
   });
 });
