@@ -297,25 +297,31 @@ describe("a service's landing page (issue 699, R2)", () => {
     ]);
   });
 
-  it('a part without a screen: the words not shown at rest, shown on hover and on keyboard focus, hidden by Esc', async () => {
+  it('the key, once by the count: the mark with "No screen yet", the description of every part without a screen; hover and focus change nothing', async () => {
     const user = userEvent.setup();
     registry.screens.push(...screenAt(instances));
-    open([{ entries: [instances, volumes] }]);
-    const unbuilt = screen.getByRole('link', { name: 'Volumes' });
-    const words = () => within(unbuilt.closest('li') as HTMLElement).getByText('No screen yet');
-    expect(words()).not.toBeVisible();
-    await user.hover(unbuilt);
-    expect(words()).toBeVisible();
-    await user.unhover(unbuilt.closest('li') as HTMLElement);
-    expect(words()).not.toBeVisible();
-    await user.tab();
-    await user.tab();
-    expect(unbuilt).toHaveFocus();
-    expect(words()).toBeVisible();
-    await user.keyboard('{Escape}');
-    expect(words()).not.toBeVisible();
-    expect(unbuilt).toHaveFocus();
+    const { container } = open([{ entries: [instances, volumes, zones] }]);
+    const key = screen.getByText('No screen yet');
+    expect(key).toBeVisible();
     expect(screen.getAllByText('No screen yet')).toHaveLength(1);
+    expect(key.closest('.aws-area-landing-key')?.querySelector('svg')).not.toBeNull();
+    expect(key.closest('ul')).toBeNull();
+    for (const name of ['Volumes', 'Zones']) {
+      expect(screen.getByRole('link', { name })).toHaveAccessibleDescription('No screen yet');
+      expect(screen.getByRole('link', { name }).getAttribute('aria-describedby')).toBe(key.id);
+    }
+    const before = container.innerHTML;
+    await user.hover(screen.getByRole('link', { name: 'Volumes' }));
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole('link', { name: 'Volumes' })).toHaveFocus();
+    expect(container.innerHTML).toBe(before);
+  });
+
+  it('every part with a screen: no key', () => {
+    registry.screens.push(...screenAt(instances, volumes));
+    open([{ entries: [instances, volumes] }]);
+    expect(screen.queryByText('No screen yet')).toBeNull();
   });
 
   it("a part without a screen: the mark in Icon's quiet subtle variant, not the side navigation's red", () => {

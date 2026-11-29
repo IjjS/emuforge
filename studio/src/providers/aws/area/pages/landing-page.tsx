@@ -31,11 +31,11 @@ import {
   spaceScaledXxxs,
   spaceStaticXxxs,
 } from '@cloudscape-design/design-tokens';
-import { useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useId, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import type { LandingAreaPage } from '../area-page';
-import { NoScreenMark, NoScreenWords } from '../components/no-screen-mark';
+import { NoScreenMark, NO_SCREEN_WORDS } from '../components/no-screen-mark';
 import { entryLinks } from '../entry-navigation';
 import { SCREENS } from '../screens';
 
@@ -119,10 +119,11 @@ function matchesText(text: string): string {
 }
 
 /**
- * A part as a link: a route change when followed (R2.7). One without a screen carries the quiet mark before its label and
- * the words "No screen yet", its description at every moment and shown on hover and focus, as in the side navigation.
+ * A part as a link: a route change when followed (R2.7). One without a screen carries the quiet mark before its label
+ * and is described by the page's key, "No screen yet" (R2.10). Nothing is shown on hover or focus, so no part moves
+ * and none is covered.
  */
-function PartLink({ part }: { part: Part }) {
+function PartLink({ part, keyId }: { part: Part; keyId: string }) {
   const navigate = useNavigate();
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     // A click with a modifier key or another button opens the link as the browser does.
@@ -136,6 +137,7 @@ function PartLink({ part }: { part: Part }) {
         className={`aws-area-landing-part-link aws-area-landing-part-link--${part.hasScreen ? 'built' : 'unbuilt'}`}
         href={part.path}
         onClick={handleClick}
+        aria-describedby={part.hasScreen ? undefined : keyId}
       >
         {!part.hasScreen && (
           <span className="aws-area-landing-part-mark">
@@ -144,7 +146,6 @@ function PartLink({ part }: { part: Part }) {
         )}
         <span className="aws-area-landing-part-label">{part.label}</span>
       </a>
-      {!part.hasScreen && <NoScreenWords />}
     </li>
   );
 }
@@ -153,7 +154,7 @@ function PartLink({ part }: { part: Part }) {
  * A group's parts in the order shown (R2.6, R2.8): those with a screen as a grid of cards, the ones a developer can
  * use; then those without, as small links in aligned columns read top to bottom.
  */
-function PartList({ parts }: { parts: readonly Part[] }) {
+function PartList({ parts, keyId }: { parts: readonly Part[]; keyId: string }) {
   const built = parts.filter((part) => part.hasScreen);
   const unbuilt = parts.filter((part) => !part.hasScreen);
   return (
@@ -161,14 +162,14 @@ function PartList({ parts }: { parts: readonly Part[] }) {
       {built.length > 0 && (
         <ul className="aws-area-landing-parts aws-area-landing-parts--built">
           {built.map((part) => (
-            <PartLink key={part.path} part={part} />
+            <PartLink key={part.path} part={part} keyId={keyId} />
           ))}
         </ul>
       )}
       {unbuilt.length > 0 && (
         <ul className="aws-area-landing-parts aws-area-landing-parts--unbuilt">
           {unbuilt.map((part) => (
-            <PartLink key={part.path} part={part} />
+            <PartLink key={part.path} part={part} keyId={keyId} />
           ))}
         </ul>
       )}
@@ -183,6 +184,7 @@ function PartList({ parts }: { parts: readonly Part[] }) {
  */
 export function LandingPage({ page }: { page: LandingAreaPage }) {
   const [filter, setFilter] = useState('');
+  const keyId = useId();
   const filterRef = useRef<TextFilterProps.Ref>(null);
   // The empty state's action unmounts with the empty state: focus goes on to the filter it cleared.
   const handleClear = () => {
@@ -198,6 +200,7 @@ export function LandingPage({ page }: { page: LandingAreaPage }) {
       : groups
           .map((group) => ({ ...group, parts: group.parts.filter((part) => part.label.toLowerCase().includes(text)) }))
           .filter((group) => group.parts.length > 0);
+  const unbuilt = groups.some(({ parts }) => parts.some((part) => !part.hasScreen));
   const matches = shown.reduce((sum, { parts }) => sum + parts.length, 0);
 
   return (
@@ -209,7 +212,21 @@ export function LandingPage({ page }: { page: LandingAreaPage }) {
           </Box>
           <Container
             header={
-              <Header variant="h2" description={screensCount(groups)}>
+              <Header
+                variant="h2"
+                description={
+                  <>
+                    <span>{screensCount(groups)}</span>
+                    {unbuilt && (
+                      // The key of the mark, once (R2.10): every part without a screen is described by it.
+                      <span className="aws-area-landing-key">
+                        <NoScreenMark quiet />
+                        <span id={keyId}>{NO_SCREEN_WORDS}</span>
+                      </span>
+                    )}
+                  </>
+                }
+              >
                 {RESOURCE_KINDS}
               </Header>
             }
@@ -237,11 +254,11 @@ export function LandingPage({ page }: { page: LandingAreaPage }) {
                 <div className="aws-area-landing-groups">
                   {shown.map((group, index) =>
                     group.name === undefined ? (
-                      <PartList key={index} parts={group.parts} />
+                      <PartList key={index} parts={group.parts} keyId={keyId} />
                     ) : (
                       <section key={group.name} className="aws-area-landing-group" aria-label={group.name}>
                         <Header variant="h3">{group.name}</Header>
-                        <PartList parts={group.parts} />
+                        <PartList parts={group.parts} keyId={keyId} />
                       </section>
                     ),
                   )}

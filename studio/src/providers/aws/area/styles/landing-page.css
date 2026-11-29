@@ -115,3 +115,11 @@
   display: inline-flex;
   flex: none;
 }
+
+/* The key of the mark beside the count: the mark and "No screen yet", once for the page. */
+.aws-area-landing .aws-area-landing-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--aws-area-landing-part-mark-gap);
+  margin-inline-start: var(--aws-area-landing-unbuilt-gap-inline);
+}

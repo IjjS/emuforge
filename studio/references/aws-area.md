@@ -105,9 +105,12 @@ On every screen and area page of the service, the side navigation carries a link
 a screen carries the mark (`components/no-screen-mark.tsx`, issue 699): Cloudscape's "not started" status icon in
 the status-error red, in the link's `icon` slot, so `SideNavigation` draws it at the far left, before the name. The
 words "No screen yet" are the link's accessible description at every moment (set on the link from the `info` slot,
-since `SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown on
-the entry's own row, at its inline end beside the name, so they never cover another entry, while the pointer is over
-the entry or the words or the link has focus; Esc hides them, and only one entry's words are shown at a time. No entry shows the words beside its name at rest. An entry with a screen carries no mark. The mark's
+since `SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown
+while the pointer is over the entry or the words or the link has focus; Esc hides them, and only one entry's words
+are shown at a time. They are drawn in the area's root, out of the rows' flow, at the entry's height where they
+cover no link's text: after the name when its row has room, else just past the row's end (the panel at 1280); below
+Cloudscape's small breakpoint, where the navigation is a drawer as wide as the window, each such row keeps that room
+at its end. Showing them moves no entry, and a press on them follows the entry's link. No entry shows the words beside its name at rest. An entry with a screen carries no mark. The mark's
 red is the lightest status-error token that keeps 3:1 against the navigation's background in both modes, and a unit
 test holds the ratio. Show each sub-service's link alongside its kinds in
 its group. Group headings are controls or text. Mark at most one link current, including the header. A screen
@@ -150,9 +153,10 @@ introduction keeps every page it has, its route included.
   service of several groups (a sub-service's own entry with its group's kinds), in the navigation's order (those
   with a screen first, as written, then the others by label). In each group the parts with a screen are a grid of
   cards; those without follow as small links in aligned columns read top to bottom (one column at 390), so the
-  usable parts stand out and a name among the rest is quick to find. A part without a screen carries the mark in its quiet, subtle colour (`NoScreenMark quiet`; the
-  side navigation keeps the red one) and is described by "No screen yet", the words shown on hover and focus as in
-  the side navigation (`NoScreenWords`); its hover is an underline alone, the cards' a background. Choosing a part is a route change. The heading's description counts the resource
+  usable parts stand out and a name among the rest is quick to find. A part without a screen carries the mark in its
+  quiet, subtle colour (`NoScreenMark quiet`; the side navigation keeps the red one) and is described by the page's
+  key, the mark with "No screen yet" once beside the count; nothing is shown on hover or focus, so no part moves or
+  is covered. Its hover is an underline alone, the cards' a background. Choosing a part is a route change. The heading's description counts the resource
   kinds with a screen ("{n} of {m} resource kinds have a screen.", a sub-service's own entry not counted); from 12
   parts a filter "Find a resource kind" narrows them, announcing "{n} matches", with "No resource kind matches
   "{text}"." and "Clear filter" when none does. No other text is on the page but the labels and the group names.

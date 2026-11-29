@@ -1,10 +1,10 @@
 import SideNavigation from '@cloudscape-design/components/side-navigation';
 import { colorBackgroundLayoutPanelContent, colorTextStatusError } from '@cloudscape-design/design-tokens';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AREA_ROOT_CLASS } from '../styles/root-class';
 import { NoScreenMark, NoScreenWords, NO_SCREEN_MARK_VARIANT } from './no-screen-mark';
@@ -35,6 +35,10 @@ function renderNavigation(withMark = true) {
 
 const tags = () => screen.getByRole('link', { name: 'Tags' });
 const words = () => screen.getByText('No screen yet');
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("the side navigation's mark of an entry without a screen (issue 699, R5)", () => {
   it("in a link's info slot: the link's accessible description is the words, once; the icon is hidden from assistive technology", () => {
@@ -153,9 +157,7 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
       </div>,
     );
     const wordsOf = (name: string) =>
-      within(screen.getByRole('link', { name }).closest('li') as HTMLElement).getByText('No screen yet', {
-        ignore: false,
-      });
+      document.getElementById(screen.getByRole('link', { name }).getAttribute('aria-describedby') ?? '') as HTMLElement;
     const shownCount = () => screen.getAllByText('No screen yet').filter((element) => !element.hidden).length;
     act(() => {
       screen.getByRole('link', { name: 'Tags' }).focus();
@@ -172,20 +174,70 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     expect(screen.getByRole('link', { name: 'Tags' })).toHaveFocus();
   });
 
-  it("the shown words: on the entry's own row, at its inline end, never below it over the next entry; still hoverable", () => {
-    const css = readFileSync(path.join(import.meta.dirname, 'no-screen-mark.css'), 'utf8').replace(
-      /\/\*[\s\S]*?\*\//g,
-      '',
-    );
-    const rule = /\.aws-area-no-screen-mark \.aws-area-no-screen-mark-words\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toMatch(/inset-block-start:\s*50%;/);
-    expect(rule).toMatch(/inset-inline-end:\s*0;/);
-    expect(rule).toMatch(/transform:\s*translateY\(-50%\);/);
-    expect(css).not.toMatch(/100%/);
+  it("the shown words: out of the rows' flow (fixed, in the area's root), not over the entry's name nor another entry; showing them moves no entry", async () => {
+    const user = userEvent.setup();
+    const { container } = renderNavigation();
+    const root = container.querySelector(`.${AREA_ROOT_CLASS}`) as HTMLElement;
+    const item = tags().closest('li') as HTMLElement;
+    const widgets = screen.getByRole('link', { name: 'Widgets' }).closest('li') as HTMLElement;
+    // A navigation panel at 1280: rows 280 wide, Tags' name 60 wide, so no room for the words in its row.
+    const box = (left: number, top: number, width: number, height: number) =>
+      DOMRect.fromRect({ x: left, y: top, width, height });
+    const rects = new Map<Element, DOMRect>([
+      [item, box(0, 40, 280, 24)],
+      [widgets, box(0, 16, 280, 24)],
+      [tags(), box(0, 40, 280, 24)],
+    ]);
+    const original = Element.prototype.getBoundingClientRect;
+    const originalRange = document.createRange;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('aws-area-no-screen-mark-words')) return box(0, 0, 250, 20);
+      return rects.get(this) ?? original.call(this);
+    });
+    vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const range = originalRange.call(document);
+      range.getBoundingClientRect = () => box(16, 42, 60, 20);
+      return range;
+    });
+    const before = item.innerHTML;
+    await user.hover(tags());
+    const shown = words();
+    expect(shown).toBeVisible();
+    expect(shown.parentElement).toBe(root);
+    expect(item).not.toContainElement(shown);
+    expect(item.innerHTML).toBe(before);
+    const left = parseFloat(shown.style.left);
+    const top = parseFloat(shown.style.top);
+    // Past the row's end, touching it; at the row's height, so over no other entry.
+    expect(left).toBe(280);
+    expect(top).toBe(42);
+    expect(left).toBeGreaterThanOrEqual(76);
+    expect(top).toBeGreaterThanOrEqual(40);
+    expect(top + 20).toBeLessThanOrEqual(64);
+    // A row with room after the name (the 390 drawer): the words just past the name, inside the row.
+    rects.set(item, box(0, 40, 390, 24));
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('aws-area-no-screen-mark-words')) return box(0, 0, 90, 20);
+      return rects.get(this) ?? original.call(this);
+    });
+    window.dispatchEvent(new Event('resize'));
+    expect(parseFloat(shown.style.left)).toBe(84);
+    const css = readFileSync(path.join(import.meta.dirname, 'no-screen-mark.css'), 'utf8');
+    expect(/\.aws-area-no-screen-mark-words\s*\{[^}]*position:\s*fixed;/.exec(css)).not.toBeNull();
     expect(css).not.toMatch(/pointer-events/);
-    // The landing page places the words as the side navigation does: no rule of its own moves them.
-    const landing = readFileSync(path.join(import.meta.dirname, '../styles/landing-page.css'), 'utf8');
-    expect(landing).not.toMatch(/aws-area-no-screen-mark/);
+  });
+
+  it("a press on the shown words: follows the entry's link", async () => {
+    const user = userEvent.setup();
+    renderNavigation();
+    const followed: string[] = [];
+    tags().addEventListener('click', (event) => {
+      event.preventDefault();
+      followed.push((event.currentTarget as HTMLAnchorElement).getAttribute('href') ?? '');
+    });
+    await user.hover(tags());
+    await user.click(words());
+    expect(followed).toEqual(['/aws/example/tags']);
   });
 
   it("the mark's colour token, against the side navigation's background in the same mode: at least 3:1 in light and in dark", () => {
