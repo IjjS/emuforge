@@ -871,10 +871,12 @@ describe('Parameter Store forms', () => {
       await waitFor(() =>
         expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn(APP_KEY.id))).not.toBeNull(),
       );
-      expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn(APP_KEY.id))?.getElement()).toHaveAttribute(
-        'aria-disabled',
-        'true',
-      );
+      const option = selectField('KMS key')
+        .findDropdown()
+        .findOptionByValue(keyArn(APP_KEY.id))
+        ?.getElement()
+        .closest('[role="option"]');
+      expect(option).toHaveAttribute('aria-disabled', 'true');
       await act(async () => write.resolve(answer({ Version: 1 })));
     });
 
