@@ -67,7 +67,9 @@ import {
   open,
   openClient,
   pageShows,
+  pairDraws,
   pairValue,
+  removeChosen,
   ROTATION_MESSAGE,
   rowsOf,
   SAVE_CHANGES,
@@ -207,6 +209,12 @@ test('studio.cognito-client-page-shows-secret-on-request', async ({ ctx, page })
       expect(await pageShows(page, secret), 'whether the page draws the secret before "Show"').toBe(false);
       await s.button(SHOW).click(ACTION);
       await expectSecretShown(page, secret, true, 'the page draws the secret the emulator reports after "Show"');
+      await expect
+        .poll(() => pairDraws(s.main, SECRET, secret), {
+          message: '"Client secret" draws exactly the secret the emulator reports',
+          timeout: 15_000,
+        })
+        .toBe(true);
       await s.button(HIDE).click(ACTION);
       await expectSecretShown(page, secret, false, 'the page draws the secret after "Hide"');
     },
@@ -541,7 +549,10 @@ test('studio.cognito-edit-client-with-rotation', async ({ ctx, page }) => {
       await toEdit(page, ctx, port, pool.id, client.id);
       const sent = countSent(page, 'UpdateUserPoolClient');
       await s.input(NAME).fill(renamed, ACTION);
-      await s.button(SAVE_CHANGES).click(ACTION);
+      // The message is there from the moment the form opens, so it is no sign that the save has ended: the save
+      // reads the client first, and has ended when "Save changes" can be pressed again.
+      await answered(page, 'DescribeUserPoolClient', () => s.button(SAVE_CHANGES).click(ACTION));
+      await expect(s.button(SAVE_CHANGES), '"Save changes" after the save has ended').toBeEnabled({ timeout: 15_000 });
       await expectShown(errorOf(s.field(FLOWS)), [ROTATION_MESSAGE], 'what the flows field says after the save');
       await expect(s.input(NAME), 'the name stays entered').toHaveValue(renamed);
       await expect(page, 'the form stays').toHaveURL(addressOf(editClientPath(pool.id, client.id)));
@@ -559,10 +570,7 @@ test('studio.cognito-edit-client-with-rotation', async ({ ctx, page }) => {
       const s = screen(page);
       await toEdit(page, ctx, port, pool.id, client.id);
       await s.input(NAME).fill(renamed, ACTION);
-      await s
-        .field(FLOWS)
-        .getByRole('button', { name: `Remove ${FLOW_WORDS.ALLOW_REFRESH_TOKEN_AUTH ?? ''}`, exact: true })
-        .click(ACTION);
+      await removeChosen(s.field(FLOWS), 'ALLOW_REFRESH_TOKEN_AUTH');
       await answered(page, 'UpdateUserPoolClient', () => s.button(SAVE_CHANGES).click(ACTION));
       await expect(page, "the address of the client's page").toHaveURL(addressOf(clientPath(pool.id, client.id)), {
         timeout: 15_000,

@@ -418,7 +418,7 @@ export class CognitoSeeded {
   }
 
   private under(name: string): void {
-    if (!name.startsWith(this.prefix)) throw new Error(`${name} is not under the check's prefix ${this.prefix}`);
+    if (!name.startsWith(`${this.prefix}-`)) throw new Error(`${name} is not under the check's prefix ${this.prefix}`);
   }
 
   /** `CreateUserPool name` with `input` over it: "a plain pool" when `input` is empty. */
@@ -518,7 +518,7 @@ export class CognitoSeeded {
   }
 
   /**
-   * Deletes every pool made here and every pool of the emulator named under the check's prefix (those Studio's
+   * Deletes every pool made here and every pool of the emulator named `<prefix>-…` (so that a check whose prefix begins another's takes none of its pools; those Studio's
    * actions made), then reads again. A delete the emulator refuses is tried once more after deletion protection is
    * turned off. No step keeps the next from being tried: a list that cannot be read, a refusal and a call that did
    * not get through are each noted; whatever was noted, and each pool still there at the end with what the emulator
@@ -530,7 +530,7 @@ export class CognitoSeeded {
     const ids = new Set(this.made);
     try {
       for (const pool of await poolsDirect(this.ctx, this.port)) {
-        if (pool.Name.startsWith(this.prefix)) ids.add(pool.Id);
+        if (pool.Name.startsWith(`${this.prefix}-`)) ids.add(pool.Id);
       }
     } catch (e) {
       problems.push(`the pools under ${this.prefix} could not be listed for their removal: ${(e as Error).message}`);
@@ -551,7 +551,7 @@ export class CognitoSeeded {
     }
     try {
       const left = (await poolsDirect(this.ctx, this.port)).filter(
-        (pool) => ids.has(pool.Id) || pool.Name.startsWith(this.prefix),
+        (pool) => ids.has(pool.Id) || pool.Name.startsWith(`${this.prefix}-`),
       );
       if (left.length > 0) {
         problems.push(
@@ -887,6 +887,14 @@ function tokenTags(token: number): string {
 function tokenLabel(token: number): string {
   return inside(wrapper.findMultiselect().findToken(token).findOption().findLabel());
 }
+/** The control that takes the token `token` (1 the first) of a multiselect away, below the multiselect's root. */
+function tokenDismiss(token: number): string {
+  return inside(wrapper.findMultiselect().findToken(token).findDismiss());
+}
+/** The remove button of row `row` (1 the first) of an attribute editor. */
+function editorRemove(row: number): string {
+  return rel(wrapper.findAttributeEditor().findRow(row).findRemoveButton());
+}
 /** The control of field `column` (1 the first) of row `row` (1 the first) of an attribute editor. */
 function editorControl(row: number, column: number): string {
   return rel(wrapper.findAttributeEditor().findRow(row).findField(column).findControl());
@@ -1159,6 +1167,56 @@ export async function chosenIn(scope: Locator): Promise<{ label: string; tag: st
   return chosen;
 }
 
+/**
+ * In the one multiselect inside `scope`: takes away the token whose option's tag is `tag` (a flow's API value), by
+ * the token's own dismiss control, and waits until no token shows that tag.
+ */
+export async function removeChosen(scope: Locator, tag: string): Promise<void> {
+  const at = (await chosenIn(scope)).findIndex((chosen) => chosen.tag === tag);
+  if (at < 0) throw new Error(`the multiselect shows no token of ${tag}`);
+  await scope.locator(MULTISELECT).first().locator(tokenDismiss(at + 1)).click(ACTION);
+  await expect
+    .poll(async () => (await chosenIn(scope)).some((chosen) => chosen.tag === tag), {
+      message: `no token of ${tag} after it is taken away`,
+      timeout: 10_000,
+    })
+    .toBe(false);
+}
+
+/**
+ * In the attribute editor inside `scope`: presses the remove button of the row whose first field draws exactly
+ * `name` (an attribute the user has: its name as text), found with Cloudscape's selector.
+ */
+export async function removeEditorRow(scope: Locator, name: string): Promise<void> {
+  const count = await scope.locator(EDITOR_ROWS).count();
+  for (let row = 1; row <= count; row++) {
+    const [shown] = await shownTexts(scope.locator(editorControl(row, 1)));
+    if (norm(shown ?? '') === name) {
+      await scope.locator(editorRemove(row)).click(ACTION);
+      return;
+    }
+  }
+  throw new Error(`the attribute editor has no row named ${name}`);
+}
+
+/**
+ * Whether the value of the pair labelled `label` in `scope` draws a text that is exactly `secret`. Compared inside
+ * the page: says only yes or no, so that no message holds the secret.
+ */
+export async function pairDraws(scope: Locator, label: string, secret: string): Promise<boolean> {
+  const value = pairValue(scope, label);
+  if ((await value.count()) !== 1) return false;
+  return value.evaluate((root, want) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const holder = node.parentElement;
+      if (holder === null || !holder.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      if ((node.textContent ?? '').trim() === want) return true;
+    }
+    return false;
+  }, secret);
+}
+
 /** The alerts of `scope`. */
 export function alerts(scope: Locator): Locator {
   return scope.locator(ALERT);
@@ -1327,6 +1385,26 @@ export async function findPoolRow(page: Page, id: string, bound = 40): Promise<{
     await s.next.click(ACTION);
   }
   throw new Error(`the pool ${id} was not found within ${String(bound)} pages of User pools`);
+}
+
+/**
+ * The rows S1 shows once the page it shows has settled: its rows, each with its id, or none beside the table's
+ * empty state. While the table reads (loading: no data row and no empty state) this waits.
+ */
+export async function settledPoolRows(page: Page): Promise<PoolRowShown[]> {
+  const s = listOf(page);
+  let rows: PoolRowShown[] = [];
+  await expect
+    .poll(
+      async () => {
+        rows = await poolRows(page);
+        if (rows.length > 0 && rows.every((row) => row.id !== '')) return 'rows';
+        return (await s.table.locator(TABLE_EMPTY).isVisible()) ? 'empty' : 'reading';
+      },
+      { message: 'the page of User pools has settled', timeout: 20_000 },
+    )
+    .not.toBe('reading');
+  return rows;
 }
 
 /** Opens User pools and goes to the page that shows the pool `id`; fails the check when no page shows it. */

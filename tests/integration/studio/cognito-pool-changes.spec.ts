@@ -51,6 +51,7 @@ import {
   expectRows,
   expectShown,
   failed,
+  findPoolRow,
   finish,
   flashItems,
   heldPool,
@@ -63,7 +64,7 @@ import {
   poolCreated,
   poolDeleted,
   poolDirect,
-  poolRows,
+  settledPoolRows,
   poolSaved,
   poolsNamed,
   passwordPolicy,
@@ -472,12 +473,13 @@ test('studio.cognito-delete-pool-from-the-list', async ({ ctx, page }) => {
       await answered(page, 'DeleteUserPool', () => confirmWith(page, 'delete', DELETE));
       await expectFlash(page, 'success', poolDeleted(pool.name));
       await expect(dialogOf(page), 'the dialog after the delete').toHaveCount(0);
-      await expect
-        .poll(async () => (await poolRows(page)).some((row) => row.id === pool.id), {
-          message: 'the list no longer has the row',
-          timeout: 20_000,
-        })
-        .toBe(false);
+      // The list as it is read again after the delete, once settled; then User pools opened anew, every page.
+      expect(
+        (await settledPoolRows(page)).map((row) => row.id),
+        'the ids the list shows once it has settled after the delete',
+      ).not.toContain(pool.id);
+      await open(page, USER_POOLS_PATH, USER_POOLS);
+      expect(await findPoolRow(page, pool.id), 'the row of the pool on any page of User pools opened again').toBeNull();
       expect(
         await eventually(5_000, () => poolDirect(ctx, port, pool.id), (held) => held === null),
         'the pool of that id, directly',

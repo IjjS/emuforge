@@ -61,6 +61,7 @@ import {
   passwordSet,
   policyOf,
   refusalDirect,
+  removeEditorRow,
   SAVE,
   screen,
   selectOf,
@@ -364,7 +365,7 @@ test('studio.cognito-edit-user-attributes', async ({ ctx, page }) => {
       const dialog = await openEditAttributes(page, username);
       const editor = editorOf(dialog);
       await valueOf(dialog, 'name').fill('B', ACTION);
-      await dialog.getByRole('button', { name: 'Remove attribute nickname', exact: true }).click(ACTION);
+      await removeEditorRow(dialog, 'nickname');
       await expect(editor.rows, 'three rows after the removal').toHaveCount(3);
       await editor.add('Add attribute').click(ACTION);
       await expect(editor.rows, 'four rows after the addition').toHaveCount(4);
