@@ -405,7 +405,11 @@ test('studio.cognito-edit-pool-with-mfa-is-not-offered', async ({ ctx, page }) =
     async () => {
       const s = screen(page);
       await open(page, editUserPoolPath(pool.id), EDIT_USER_POOL);
-      await expect(s.state(CANNOT_EDIT), 'the page says Studio cannot edit the pool').toBeVisible({ timeout: 15_000 });
+      // Here the words are a heading of the page's content, not a state in strong type.
+      await expect(
+        s.main.getByRole('heading', { name: CANNOT_EDIT, exact: true }),
+        'the page says Studio cannot edit the pool',
+      ).toBeVisible({ timeout: 15_000 });
       await expect(s.input(NAME), 'no form: no name field').toHaveCount(0);
       await expect(s.button(SAVE_CHANGES), 'no form: nothing to save with').toHaveCount(0);
       await s.link(`Back to ${pool.name}`).click(ACTION);
