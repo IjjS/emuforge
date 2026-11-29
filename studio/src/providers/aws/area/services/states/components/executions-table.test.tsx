@@ -17,7 +17,7 @@ function must<T>(value: T | null | undefined): T {
   return value;
 }
 
-const indicators: { wrapText?: boolean }[] = [];
+const indicators: { wrapText: boolean | undefined }[] = [];
 vi.mock('@cloudscape-design/components/status-indicator', async (importOriginal) => {
   const real = await importOriginal<typeof import('@cloudscape-design/components/status-indicator')>();
   const Real = real.default;
