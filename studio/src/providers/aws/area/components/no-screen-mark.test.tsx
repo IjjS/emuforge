@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
 
 import { AREA_ROOT_CLASS } from '../styles/root-class';
 import { NoScreenMark, NoScreenWords, NO_SCREEN_MARK_VARIANT } from './no-screen-mark';
@@ -129,7 +130,7 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     await user.keyboard('{Escape}');
     expect(words()).not.toBeVisible();
     expect(tags()).toHaveFocus();
-    fireEvent.mouseEnter(tags().closest('li') as HTMLElement);
+    fireEvent.pointerEnter(tags().closest('li') as HTMLElement);
     expect(words()).not.toBeVisible();
   });
 
@@ -337,13 +338,13 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     await user.keyboard('{Escape}');
     expect(words()).not.toBeVisible();
     // The words hide under the pointer: it leaves them for the entry, which it enters.
-    fireEvent.mouseLeave(words(), { relatedTarget: item });
-    fireEvent.mouseEnter(item, { relatedTarget: words() });
+    fireEvent.pointerLeave(words(), { relatedTarget: item });
+    fireEvent.pointerEnter(item, { relatedTarget: words() });
     expect(words()).not.toBeVisible();
     // The pointer leaves the entry for the page, then comes back.
-    fireEvent.mouseLeave(item, { relatedTarget: screen.getByRole('heading', { name: 'Elsewhere' }) });
+    fireEvent.pointerLeave(item, { relatedTarget: screen.getByRole('heading', { name: 'Elsewhere' }) });
     expect(words()).not.toBeVisible();
-    fireEvent.mouseEnter(item);
+    fireEvent.pointerEnter(item);
     expect(words()).toBeVisible();
   });
 
@@ -358,6 +359,61 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     await user.hover(tags());
     await user.click(words());
     expect(followed).toEqual(['/aws/example/tags']);
+  });
+
+  it('a touch tap on the entry: the words are not shown by it (focus alone may show them, taking no click), and the tap opens the entry', async () => {
+    const user = userEvent.setup();
+    renderNavigation();
+    const followed: string[] = [];
+    tags().addEventListener('click', (event) => {
+      event.preventDefault();
+      followed.push((event.currentTarget as HTMLAnchorElement).getAttribute('href') ?? '');
+    });
+    await user.pointer([{ keys: '[TouchA]', target: tags() }]);
+    expect(followed).toEqual(['/aws/example/tags']);
+    if (!words().hidden) expect(words().style.pointerEvents).toBe('none');
+    // A touch's enter and leave change nothing.
+    fireEvent.pointerEnter(tags().closest('li') as HTMLElement, { pointerType: 'touch' });
+    if (!words().hidden) expect(words().style.pointerEvents).toBe('none');
+    act(() => {
+      tags().blur();
+    });
+    expect(words()).not.toBeVisible();
+  });
+
+  it('shown by the pointer, then the route changes (the drawer closes, no pointer leave follows): not shown', async () => {
+    const user = userEvent.setup();
+    let navigate: ((to: string) => unknown) | undefined;
+    function Navigation() {
+      navigate = useNavigate();
+      return (
+        <SideNavigation
+          items={[
+            { type: 'link', text: 'Tags', href: '/aws/example/tags', icon: <NoScreenMark />, info: <NoScreenWords /> },
+          ]}
+        />
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={['/aws/example']}>
+        <div className={AREA_ROOT_CLASS}>
+          <Navigation />
+          <Routes>
+            <Route path="*" element={<h1>Page</h1>} />
+          </Routes>
+        </div>
+      </MemoryRouter>,
+    );
+    await user.hover(tags());
+    expect(words()).toBeVisible();
+    act(() => {
+      void navigate?.('/aws/example/tags');
+    });
+    expect(words()).not.toBeVisible();
+    // The pointer comes back: shown again.
+    fireEvent.pointerLeave(tags().closest('li') as HTMLElement);
+    fireEvent.pointerEnter(tags().closest('li') as HTMLElement);
+    expect(words()).toBeVisible();
   });
 
   it("the mark's colour token, against the side navigation's background in the same mode: at least 3:1 in light and in dark", () => {

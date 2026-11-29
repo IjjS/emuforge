@@ -105,9 +105,11 @@ On every screen and area page of the service, the side navigation carries a link
 screen carries the mark (`components/no-screen-mark.tsx`, issue 699): Cloudscape's "not started" status icon in the
 status-error red, in the link's `icon` slot, so `SideNavigation` draws it at the far left, before the name. The words
 "No screen yet" are the link's accessible description at every moment (set on the link from the `info` slot, since
-`SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown while the
-pointer is over the entry or the words or the link has focus; Esc hides them until the pointer leaves both the entry and
-the words or the link loses focus, and only one entry's words are shown at a time. They are drawn in the area's root,
+`SideNavigation` has no link-level ARIA prop; the icon is hidden from assistive technology); they are shown while a mouse
+or pen pointer is over the entry or the words or the link has focus (a touch never hovers, so a tap never shows them
+between press and release: its release reaches the link); Esc hides them until the pointer leaves both the entry and the
+words or the link loses focus, a route change or the entry no longer being drawn (the drawer closed) hides them, and
+only one entry's words are shown at a time. They are drawn in the area's root,
 out of the rows' flow, so showing them reflows nothing, and nothing is reserved for them at rest: an entry keeps the
 whole width of the navigation for its name. Shown, they go after the name where its last line has room, otherwise wholly
 past the navigation panel's edge at the entry's height, with a transparent bridge back to the row; never over another
