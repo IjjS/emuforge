@@ -91,9 +91,14 @@
   line-height: var(--aws-area-landing-unbuilt-line-height);
 }
 
-.aws-area-landing .aws-area-landing-part-link:hover {
+/* A card with a screen answers the pointer with its background; a part without one only with an underline. */
+.aws-area-landing .aws-area-landing-part-link--built:hover {
   background-color: var(--aws-area-landing-part-hover-background);
   color: var(--aws-area-landing-link-hover-colour);
+  text-decoration: underline;
+}
+
+.aws-area-landing .aws-area-landing-part-link--unbuilt:hover {
   text-decoration: underline;
 }
 

@@ -26,12 +26,19 @@ export const NO_SCREEN_WORDS = 'No screen yet';
 export const NO_SCREEN_MARK_VARIANT = 'error';
 
 /**
- * The mark of an entry without a screen (issue 699, R5.2, R5.3): Cloudscape's "not started" status icon in the link's
+ * The quiet mark's colour, where many parts without a screen stand side by side (the landing page, issue 699): the
+ * subtle icon token, which `Icon`'s `subtle` variant draws with, so the run reads as "not started" rather than as
+ * failures and leaves the cards with a screen to stand out. `landing-page.test.ts` holds its 3:1.
+ */
+export const NO_SCREEN_QUIET_MARK_VARIANT = 'subtle';
+
+/**
+ * The mark of an entry without a screen (issue 699, R5.2, R5.3); `quiet` draws it in the subtle colour instead: Cloudscape's "not started" status icon in the link's
  * `icon` slot, which `SideNavigation` draws at the far left of the link, before its name. Hidden from assistive
  * technology: the link's description says it (R5.5).
  */
-export function NoScreenMark() {
-  return <Icon name="status-not-started" variant={NO_SCREEN_MARK_VARIANT} />;
+export function NoScreenMark({ quiet = false }: { quiet?: boolean }) {
+  return <Icon name="status-not-started" variant={quiet ? NO_SCREEN_QUIET_MARK_VARIANT : NO_SCREEN_MARK_VARIANT} />;
 }
 
 /** The words' own custom properties, from Cloudscape's tokens; `no-screen-mark.css` reads only these. */
