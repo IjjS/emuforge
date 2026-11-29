@@ -4,7 +4,8 @@ import {
   colorBorderControlDefault,
   colorTextStatusError,
 } from '@cloudscape-design/design-tokens';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { act, fireEvent, isInaccessible, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -52,9 +53,12 @@ describe("the side navigation's mark of an entry without a screen (issue 699, R5
     expect(tags().getAttribute('aria-describedby')?.split(' ')).toHaveLength(1);
     expect(screen.getByRole('link', { name: 'Widgets' })).not.toHaveAccessibleDescription();
     const item = tags().closest('li') as HTMLElement;
-    const icon = item.querySelector('svg');
-    expect(icon).not.toBeNull();
-    expect(icon?.closest('[aria-hidden="true"]')).not.toBeNull();
+    const icon = createWrapper(item).findIcon()?.getElement();
+    expect(icon).toBeInstanceOf(HTMLElement);
+    // Everything the icon draws is outside the accessibility tree, and it holds no text.
+    expect(icon?.textContent).toBe('');
+    expect(icon?.children.length).toBeGreaterThan(0);
+    for (const drawn of icon?.children ?? []) expect(isInaccessible(drawn)).toBe(true);
     expect(screen.queryByRole('img')).toBeNull();
     expect(tags()).toHaveAccessibleName('Tags');
   });

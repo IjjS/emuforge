@@ -124,11 +124,11 @@ describe("a service's landing page (issue 699, R2)", () => {
     const built = screen.getByRole('link', { name: 'Instances' });
     const unbuilt = screen.getByRole('link', { name: 'Volumes' });
     expect(unbuilt).toHaveAccessibleDescription('No screen yet');
-    expect(unbuilt.querySelector('svg')).not.toBeNull();
+    expect(createWrapper(unbuilt).findIcon()).not.toBeNull();
     expect(built).not.toHaveAccessibleDescription();
     expect(built.textContent).toBe('Instances');
     expect(built.closest('li')).not.toHaveTextContent('No screen yet');
-    expect(built.closest('li')?.querySelector('svg')).toBeNull();
+    expect(createWrapper(built.closest('li') as HTMLElement).findIcon()).toBeNull();
   });
 
   it("a part chosen: a route change to its path, the link's default prevented", async () => {
@@ -307,7 +307,7 @@ describe("a service's landing page (issue 699, R2)", () => {
     const key = screen.getByText('No screen yet');
     expect(key).toBeVisible();
     expect(screen.getAllByText('No screen yet')).toHaveLength(1);
-    expect(key.closest('.aws-area-landing-key')?.querySelector('svg')).not.toBeNull();
+    expect(createWrapper(key.closest('.aws-area-landing-key') as HTMLElement).findIcon()).not.toBeNull();
     expect(key.closest('ul')).toBeNull();
     for (const name of ['Volumes', 'Zones']) {
       expect(screen.getByRole('link', { name })).toHaveAccessibleDescription('No screen yet');
@@ -341,7 +341,7 @@ describe("a service's landing page (issue 699, R2)", () => {
     const red = drawn('error');
     expect(subtle).not.toBe(red);
     for (const name of ['Volumes', 'Zones']) {
-      const mark = screen.getByRole('link', { name }).querySelector('svg')?.parentElement;
+      const mark = createWrapper(screen.getByRole('link', { name })).findIcon()?.getElement();
       expect(mark?.outerHTML).toBe(subtle);
     }
   });
