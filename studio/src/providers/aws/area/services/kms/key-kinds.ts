@@ -166,3 +166,10 @@ export function grantOperationsOf(spec: string | undefined, usage: string | unde
 export function grantOperationDescription(operation: GrantOperation): string {
   return `The grant lets the grantee call ${operation} with this key.`;
 }
+
+/** The sentence of the allowed-operations field: which operations the key's spec and usage narrow it to. */
+export function grantOperationsNarrowing(spec: string | undefined, usage: string | undefined): string | undefined {
+  if (spec === undefined || usage === undefined) return undefined;
+  const common = EVERY_KEY.join(', ');
+  return `Only the operations a ${spec} key with the usage ${usage} allows in a grant are offered, besides ${common}, which every key allows.`;
+}
