@@ -166,7 +166,7 @@ describe('under the pool gate', () => {
     expect(describe_).not.toHaveBeenCalled();
   });
 
-  it("shows the pool read's failure with the operation, and \"Retry\" reads it again", async () => {
+  it('shows the pool read\'s failure with the operation, and "Retry" reads it again', async () => {
     describe_
       .mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'DescribeUserPool' }))
       .mockResolvedValue(found());
@@ -222,11 +222,7 @@ describe('opened', () => {
 
 describe("the form's own rules", () => {
   it.each([
-    [
-      'an empty username',
-      async () => undefined,
-      () => expect(usernameError()).toBe('Enter a username.'),
-    ],
+    ['an empty username', async () => undefined, () => expect(usernameError()).toBe('Enter a username.')],
     [
       'a username with a space',
       async () => fireEvent.change(username(), { target: { value: 'a b' } }),
