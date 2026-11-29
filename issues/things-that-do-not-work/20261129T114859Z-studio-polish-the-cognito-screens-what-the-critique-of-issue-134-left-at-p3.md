@@ -41,6 +41,16 @@ Clients
 - On "Edit user pool client" an empty ID token field beside a preselected unit ("hours") reads as half filled
   (`components/client-form-fields.tsx`).
 
+The third scoring (at `866179974`) added:
+- Pools: the edit form's line saying the sign-in settings cannot be changed is body-size text spaced like a field,
+  not a field description (`components/pool-form-fields.tsx`).
+- Users: at 390 wide the delete dialog's title leaves its "?" alone on a line (`components/delete-user-dialog.tsx`).
+- Users: the email is labelled ("Email …") in the delete dialog and bare in "Set password" and "Edit attributes".
+- Clients: the forms' access token hint says only "Leave empty for the emulator's default." while the client's page
+  states the 1 hour (`client-form.ts`, `components/client-form-fields.tsx`).
+- Clients: "tokens then expire in 1 hour" on the access token's row would be plainer as "access tokens"
+  (`client-format.ts`).
+
 ## Evidence
 
 The critique's second scoring of `feat/134` at `44599b21c` (pools 29/40, users 28/40, clients 29/40), on the built app
