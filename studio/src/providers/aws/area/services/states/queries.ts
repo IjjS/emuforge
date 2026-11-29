@@ -106,11 +106,7 @@ function useStatesRead<T>(
 }
 
 /** S3: the state machine `arn`, `DescribeStateMachine`, found or not found. */
-export function useStateMachine(
-  endpoint: string | undefined,
-  arn: string,
-  enabled = true,
-): StatesRead<MachineRead> {
+export function useStateMachine(endpoint: string | undefined, arn: string, enabled = true): StatesRead<MachineRead> {
   return useStatesRead(
     [...STATES_KEY, 'machine', arn],
     endpoint,

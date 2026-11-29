@@ -1,6 +1,7 @@
 import type { ScreenNavigation, ServiceScreen } from '../../screens';
-import { STATE_MACHINES_PATH, STATES_PATH } from './format';
+import { MACHINE_PATH, machinePageTitle, STATE_MACHINES_PATH, STATES_PATH } from './format';
 import { STATE_MACHINES_TITLE, StateMachineListPage } from './pages/state-machine-list-page';
+import { StateMachinePage } from './pages/state-machine-page';
 
 /** Step Functions' side navigation on its screens: "Step Functions" and "State machines". */
 export const NAVIGATION: ScreenNavigation = {
@@ -17,5 +18,16 @@ export const SCREENS: readonly ServiceScreen[] = [
     crumbs: [{ text: STATE_MACHINES_TITLE }],
     navigation: NAVIGATION,
     Page: StateMachineListPage,
+  },
+  // S3, a state machine (tasks 1, 6): addressed by its ARN as one segment, its name off the ARN before any read.
+  {
+    paths: [MACHINE_PATH],
+    title: ({ arn }) => machinePageTitle(arn ?? ''),
+    crumbs: ({ arn }) => [
+      { text: STATE_MACHINES_TITLE, href: STATE_MACHINES_PATH },
+      { text: machinePageTitle(arn ?? '') },
+    ],
+    navigation: NAVIGATION,
+    Page: StateMachinePage,
   },
 ];

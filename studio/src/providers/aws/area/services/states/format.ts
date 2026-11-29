@@ -68,6 +68,11 @@ export function machineName(arn: string): string | undefined {
   return MACHINE_ARN.exec(arn)?.[1];
 }
 
+/** S3's title and crumb: the machine's name off its ARN, or the address's text when it is no machine's ARN. */
+export function machinePageTitle(arn: string): string {
+  return machineName(arn) ?? arn;
+}
+
 /**
  * A machine as a list shows it: the name the answer gave, else the one its ARN ends with, else the ARN as given.
  * Nothing is built from a name: an ARN the emulator returned is shown as it came.
