@@ -11,6 +11,7 @@ import {
   useClientListing,
   useCreateClient,
   useDeleteClient,
+  useUpdateClient,
 } from './client-queries';
 import { initialClientForm } from './client-form';
 import {
@@ -20,6 +21,7 @@ import {
   listUserPoolClients,
   type ClientRead,
 } from './clients-api';
+import { updateUserPoolClient } from './update-client-api';
 
 vi.mock('./clients-api', async (load) => ({
   ...(await load<typeof import('./clients-api')>()),
@@ -28,6 +30,10 @@ vi.mock('./clients-api', async (load) => ({
   createUserPoolClient: vi.fn(),
   deleteUserPoolClient: vi.fn(),
 }));
+vi.mock('./update-client-api', async (load) => ({
+  ...(await load<typeof import('./update-client-api')>()),
+  updateUserPoolClient: vi.fn(),
+}));
 
 const ENDPOINT = 'http://127.0.0.1:8431';
 const POOL = 'us-east-1_abc123';
@@ -35,6 +41,7 @@ const list = vi.mocked(listUserPoolClients);
 const describe_ = vi.mocked(describeUserPoolClient);
 const create = vi.mocked(createUserPoolClient);
 const remove = vi.mocked(deleteUserPoolClient);
+const update = vi.mocked(updateUserPoolClient);
 const found: ClientRead = {
   kind: 'found',
   client: {
@@ -56,6 +63,7 @@ beforeEach(() => {
   describe_.mockReset().mockResolvedValue(found);
   create.mockReset().mockResolvedValue('new1');
   remove.mockReset().mockResolvedValue(undefined);
+  update.mockReset().mockResolvedValue(undefined);
   client = new QueryClient();
 });
 
@@ -188,4 +196,67 @@ it("deletes and, on its success, reads the pool's client list again and marks th
       .findAll({ queryKey: CLIENT_KEYS.client(POOL, 'a1') })
       .map((query) => query.state.isInvalidated),
   ).toEqual([true]);
+});
+
+it("saves and, on its success, reads the pool's client list again and marks the client's read old without reading it", async () => {
+  list.mockResolvedValueOnce({ items: [{ id: 'a1' }] }).mockResolvedValueOnce({ items: [{ id: 'a1' }, { id: 'a2' }] });
+  const { result } = renderHook(
+    () => ({
+      listing: useClientListing(ENDPOINT, POOL),
+      one: useClient(ENDPOINT, POOL, 'a1'),
+      save: useUpdateClient(ENDPOINT),
+    }),
+    { wrapper },
+  );
+  await waitFor(() => expect(result.current.one.read).toEqual(found));
+  await waitFor(() => expect(result.current.listing.items).toEqual([{ id: 'a1' }]));
+  const signal = new AbortController().signal;
+  const input = { ClientName: 'Renamed' };
+  await act(() => result.current.save(POOL, 'a1', input, signal));
+  expect(update).toHaveBeenCalledExactlyOnceWith(ENDPOINT, POOL, 'a1', input, signal);
+  await waitFor(() => expect(result.current.listing.items).toEqual([{ id: 'a1' }, { id: 'a2' }]));
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(describe_).toHaveBeenCalledOnce();
+  expect(
+    client
+      .getQueryCache()
+      .findAll({ queryKey: CLIENT_KEYS.client(POOL, 'a1') })
+      .map((query) => query.state.isInvalidated),
+  ).toEqual([true]);
+});
+
+it('marks nothing old and reads no list again when the save is refused', async () => {
+  update.mockRejectedValue(
+    new RequestError({ kind: 'other', operation: 'UpdateUserPoolClient', code: 'X', message: 'y' }),
+  );
+  const { result } = renderHook(
+    () => ({
+      listing: useClientListing(ENDPOINT, POOL),
+      one: useClient(ENDPOINT, POOL, 'a1'),
+      save: useUpdateClient(ENDPOINT),
+    }),
+    { wrapper },
+  );
+  await waitFor(() => expect(result.current.one.read).toEqual(found));
+  await waitFor(() => expect(result.current.listing.items).toBeDefined());
+  await act(async () => {
+    await expect(result.current.save(POOL, 'a1', {}, new AbortController().signal)).rejects.toBeInstanceOf(
+      RequestError,
+    );
+  });
+  expect(list).toHaveBeenCalledOnce();
+  expect(
+    client
+      .getQueryCache()
+      .findAll({ queryKey: CLIENT_KEYS.client(POOL, 'a1') })
+      .map((query) => query.state.isInvalidated),
+  ).toEqual([false]);
+});
+
+it('sends nothing without the engine address', async () => {
+  const { result } = renderHook(() => useUpdateClient(undefined), { wrapper });
+  await act(async () => {
+    await expect(result.current(POOL, 'a1', {}, new AbortController().signal)).rejects.toThrow();
+  });
+  expect(update).not.toHaveBeenCalled();
 });
