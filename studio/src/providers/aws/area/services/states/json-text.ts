@@ -48,3 +48,22 @@ export function definitionError(definition: string): string | undefined {
   }
   return undefined;
 }
+
+/** The most an input may hold, in bytes of UTF-8: the emulator's own refusal of a larger one is at about 262200. */
+export const INPUT_MAX_BYTES = 262144;
+
+/** What is wrong with an execution's input before anything is sent: empty, too large or not JSON; none when fine. */
+export function inputError(input: string): string | undefined {
+  if (input.trim() === '') {
+    return 'Enter an input. It can be any JSON value, such as {}.';
+  }
+  if (new TextEncoder().encode(input).length > INPUT_MAX_BYTES) {
+    return `The input is larger than ${INPUT_MAX_BYTES.toLocaleString('en-US')} bytes.`;
+  }
+  try {
+    JSON.parse(input);
+  } catch {
+    return 'The input is not JSON.';
+  }
+  return undefined;
+}

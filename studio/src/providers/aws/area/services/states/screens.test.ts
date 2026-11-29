@@ -16,6 +16,7 @@ describe("Step Functions' screens", () => {
       ['/aws/states/state-machines/create'],
       ['/aws/states/state-machines/machine/{arn}'],
       ['/aws/states/state-machines/machine/{arn}/edit'],
+      ['/aws/states/state-machines/machine/{arn}/start'],
       ['/aws/states/executions/execution/{arn}'],
     ]);
   });
@@ -52,6 +53,19 @@ describe("Step Functions' screens", () => {
       { text: 'State machines', href: '/aws/states/state-machines' },
       { text: 'orders', href: `/aws/states/state-machines/machine/${encodeURIComponent(arn)}` },
       { text: 'Edit' },
+    ]);
+    expect(screen.navigation).toBe(NAVIGATION);
+  });
+
+  it('title S5 "Start execution" with the crumbs State machines > {name} > Start execution, the name leading back to S3', () => {
+    const screen = screenAt('/aws/states/state-machines/machine/{arn}/start');
+    const arn = 'arn:aws:states:us-east-1:000000000000:stateMachine:orders';
+    const query = new URLSearchParams();
+    expect(screen.title).toBe('Start execution');
+    expect(typeof screen.crumbs === 'function' && screen.crumbs({ arn }, query)).toEqual([
+      { text: 'State machines', href: '/aws/states/state-machines' },
+      { text: 'orders', href: `/aws/states/state-machines/machine/${encodeURIComponent(arn)}` },
+      { text: 'Start execution' },
     ]);
     expect(screen.navigation).toBe(NAVIGATION);
   });
