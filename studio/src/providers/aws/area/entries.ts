@@ -24,27 +24,39 @@ export interface EntryGroup {
 
 export interface EntriesFile {
   ENTRIES: readonly EntryGroup[];
+  /**
+   * What the service is for, in one sentence of EmuForge's own (issue 699, R6). A service that gives it has a landing
+   * page at its route, which leads to its entries (R1.2, R2); one that gives none keeps its pages as they are.
+   */
+  INTRODUCTION?: string;
 }
 
 export interface EntryFolder {
   folder: string;
   groups: readonly EntryGroup[];
+  introduction?: string | undefined;
 }
 
 export interface ServiceEntries {
   service: string;
   groups: readonly EntryGroup[];
+  introduction?: string | undefined;
 }
 
 export function entryFolders(files: Readonly<Record<string, EntriesFile>>): EntryFolder[] {
-  return Object.entries(files).map(([file, { ENTRIES: groups }]) => ({
+  return Object.entries(files).map(([file, { ENTRIES: groups, INTRODUCTION: introduction }]) => ({
     folder: file.split('/').at(-2) ?? '',
     groups,
+    ...(introduction !== undefined && { introduction }),
   }));
 }
 
 export function collectEntries(folders: readonly EntryFolder[]): ServiceEntries[] {
-  return folders.map(({ folder, groups }) => ({ service: `/${folder}`, groups }));
+  return folders.map(({ folder, groups, introduction }) => ({
+    service: `/${folder}`,
+    groups,
+    ...(introduction !== undefined && { introduction }),
+  }));
 }
 
 export function entryHasScreen(screens: readonly AreaScreen[], service: string, path: string): boolean {
@@ -62,11 +74,20 @@ export function findResourceEntry(groups: readonly EntryGroup[], path: string): 
 /** The faults of a service's entries (issue 650, D2), one sentence per fault. */
 export function entryFaults(folders: readonly EntryFolder[], screens: readonly AreaScreen[]): string[] {
   const faults: string[] = [];
-  for (const { folder, groups } of folders) {
+  for (const { folder, groups, introduction } of folders) {
     const service = `/${folder}`;
     const route = `${AWS_PATH}${service}`;
     const serviceScreens = screens.filter((screen) => screen.service === service);
     if (serviceScreens.length === 0) faults.push(`${folder}: an entries.ts requires a screens.ts`);
+    if (introduction !== undefined) {
+      // Issue 699: the introduction is the landing page's sentence, and the route is the landing page's (R3.6).
+      if (introduction.trim() === '') faults.push(`${folder}: the introduction is empty`);
+      for (const screen of serviceScreens) {
+        if (screen.paths.includes(route)) {
+          faults.push(`${folder}: the screen at ${route} is registered at the route, which is the landing page's`);
+        }
+      }
+    }
     for (const screen of serviceScreens) {
       if (screen.navigation.items !== undefined) {
         faults.push(`${folder}: the screen at ${screen.paths[0]} gives navigation items alongside entries.ts`);
