@@ -709,13 +709,13 @@ describe('the key field of "Change encryption key"', () => {
 
   /** Opens the key dialog and the field's list, and waits until the whole list has been read. */
   async function openedList(kmsKeyId: string | undefined) {
-    openLifecycle({ initial: secretMetadata({ KmsKeyId: kmsKeyId }) });
+    const { calls } = openLifecycle({ initial: secretMetadata({ KmsKeyId: kmsKeyId }) });
     const dialog = await openDialog('Change encryption key');
     const keys = select(dialog, KEY);
     keys.openDropdown();
     await waitFor(() => expect(keys.findDropdown().findOptionByValue(keyArn('alpha'))).not.toBeNull());
     keys.closeDropdown();
-    return { dialog, keys };
+    return { dialog, keys, calls };
   }
 
   it.each([
@@ -743,9 +743,26 @@ describe('the key field of "Change encryption key"', () => {
     expect(keys.findTrigger().getElement()).toHaveTextContent(ORIGINAL_KEY);
   });
 
-  it('sends nothing for the start: the button stays unavailable and no UpdateSecret goes out', async () => {
-    const { dialog } = await openedList(keyArn('alpha'));
+  it('sends nothing for the start: the button stays unavailable and pressing it sends no UpdateSecret', async () => {
+    const { dialog, calls } = await openedList(keyArn('alpha'));
     expect(dialogButton(dialog, 'Save changes')).toBeDisabled();
+    submit(dialog, 'Save changes');
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+    });
+    expect(calls.mock.calls.some(([operation]) => operation === 'UpdateSecret')).toBe(false);
+  });
+
+  it('holds the key choice while the change is being saved', async () => {
+    openLifecycle({
+      initial: secretMetadata({ KmsKeyId: keyArn('alpha') }),
+      handler: (operation) => (operation === 'UpdateSecret' ? new Promise(() => undefined) : undefined),
+    });
+    const dialog = await openDialog('Change encryption key');
+    await choose(select(dialog, KEY), keyArn('beta'));
+    expect(dialog.findContent().getElement()).not.toHaveTextContent('The key is being saved.');
+    submit(dialog, 'Save changes');
+    await waitFor(() => expect(dialog.findContent().getElement()).toHaveTextContent('The key is being saved.'));
   });
 
   it('sends the key ARN of another key only', async () => {
