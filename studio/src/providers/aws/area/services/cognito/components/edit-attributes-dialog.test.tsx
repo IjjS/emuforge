@@ -31,6 +31,7 @@ const SCHEMA: SchemaAttribute[] = [
   { name: 'family_name', type: 'String', mutable: true },
   { name: 'gender', type: 'String', mutable: true },
   { name: 'birthdate', type: 'String', mutable: false },
+  { name: 'locale', type: 'String', mutable: true, required: true },
 ];
 const ATTRIBUTES: UserAttribute[] = [
   { name: 'sub', value: 'abc-1' },
@@ -144,13 +145,18 @@ it('"Add attribute" offers the mutable attributes the user lacks with type and "
   fireEvent.click(modal.findContent().findAttributeEditor()?.findAddButton().getElement() as HTMLElement);
   const select = modal.findContent().findAllSelects()[1];
   select?.openDropdown();
-  const labels = select
-    ?.findDropdown()
-    .findOptions()
-    .map((option) => option.findLabel()?.getElement().textContent);
-  expect(labels).toEqual(['family_name', 'gender']);
-  expect(select?.findDropdown().findOptions()[0]?.findDescription()?.getElement().textContent).toBe('String');
-  select?.selectOption(1);
+  const options = select?.findDropdown().findOptions() ?? [];
+  expect(options.map((option) => option.findLabel()?.getElement().textContent)).toEqual([
+    'family_name',
+    'gender',
+    'locale',
+  ]);
+  expect(options.map((option) => option.findDescription()?.getElement().textContent)).toEqual([
+    'String',
+    'String',
+    'String, Required',
+  ]);
+  select?.selectOptionByValue('family_name');
   fireEvent.click(modal.findContent().findAttributeEditor()?.findAddButton().getElement() as HTMLElement);
   const second = modal.findContent().findAllSelects()[2];
   second?.openDropdown();
@@ -159,7 +165,7 @@ it('"Add attribute" offers the mutable attributes the user lacks with type and "
       ?.findDropdown()
       .findOptions()
       .map((option) => option.findLabel()?.getElement().textContent),
-  ).toEqual(['gender']);
+  ).toEqual(['gender', 'locale']);
 });
 
 it('says a value emptied needs a value and sends nothing; nothing changed saves nothing and closes', async () => {
@@ -261,6 +267,42 @@ it('says the removals were saved when the second call is refused, tells the page
   expect(halfway).toHaveBeenCalledOnce();
 });
 
+it('reads "Attributes partly saved" only for the save that stopped half-way: a later refusal of the removals shows its own failure', async () => {
+  update.mockRejectedValueOnce(
+    new RequestError({
+      kind: 'other',
+      operation: 'AdminUpdateUserAttributes',
+      code: 'InvalidParameterException',
+      message: 'Too long.',
+    }),
+  );
+  remove.mockResolvedValueOnce(undefined).mockRejectedValueOnce(
+    new RequestError({
+      kind: 'other',
+      operation: 'AdminDeleteUserAttributes',
+      code: 'InvalidParameterException',
+      message: 'Cannot remove it.',
+    }),
+  );
+  const { saved, halfway } = open([...ATTRIBUTES, { name: 'gender', value: 'f' }]);
+  const modal = await dialog();
+  fireEvent.change(valueInput(modal, 'name'), { target: { value: 'B' } });
+  fireEvent.click(removeButton('nickname') as HTMLElement);
+  fireEvent.click(save(modal).getElement());
+  await waitFor(() =>
+    expect(modal.findContent().findAlert()?.findHeader()?.getElement()).toHaveTextContent('Attributes partly saved'),
+  );
+  expect(alertText(modal)).toContain('The removals were saved.');
+  fireEvent.click(removeButton('gender') as HTMLElement);
+  fireEvent.click(save(modal).getElement());
+  await waitFor(() => expect(alertText(modal)).toContain('AdminDeleteUserAttributes failed'));
+  expect(alertText(modal)).toContain('Cannot remove it.');
+  expect(alertText(modal)).not.toContain('partly saved');
+  expect(alertText(modal)).not.toContain('The removals were saved.');
+  expect(saved).not.toHaveBeenCalled();
+  expect(halfway).toHaveBeenCalledOnce();
+});
+
 it.each([
   ['AdminDeleteUserAttributes', true],
   ['AdminUpdateUserAttributes', false],
@@ -316,7 +358,7 @@ it('offers a Boolean attribute as a choice of true and false and saves the one c
       .findOptions()
       .map((option) => option.getElement().textContent),
   ).toEqual(['true', 'false']);
-  choice.selectOption(2);
+  choice.selectOptionByValue('false');
   fireEvent.click(save(modal).getElement());
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
   expect(update.mock.calls[0]?.[3]).toEqual([{ name: 'email_verified', value: 'false' }]);

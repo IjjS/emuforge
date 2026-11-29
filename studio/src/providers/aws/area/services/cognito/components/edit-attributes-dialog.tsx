@@ -113,6 +113,7 @@ export function EditAttributesDialog({
     inFlight.current = true;
     setPending(true);
     setFailure(undefined);
+    setHalfway(false);
     const signal = pageSignal();
     let outcome;
     try {
@@ -130,9 +131,9 @@ export function EditAttributesDialog({
       return;
     }
     if (outcome.failure.kind === 'not-implemented') onUnavailable(outcome.failure.operation);
+    setHalfway(outcome.removed);
     if (outcome.removed) {
       setBaseline((current) => withoutRemoved(current, plan.remove));
-      setHalfway(true);
       if (!told.current) {
         told.current = true;
         onHalfway(halfwaySentence(outcome.failure));
