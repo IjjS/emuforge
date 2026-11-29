@@ -149,8 +149,8 @@ introduction keeps every page it has, its route included.
 - Under the `h1`: the introduction, then "Resource kinds" with every entry as a link to its path, by group in a
   service of several groups (a sub-service's own entry with its group's kinds), in the navigation's order (those
   with a screen first, as written, then the others by label). In each group the parts with a screen are a grid of
-  cards; those without follow as a compact run of small links, so the usable parts stand out and the rest take a
-  line for several. A part without a screen carries the mark in its quiet, subtle colour (`NoScreenMark quiet`; the
+  cards; those without follow as small links in aligned columns read top to bottom (one column at 390), so the
+  usable parts stand out and a name among the rest is quick to find. A part without a screen carries the mark in its quiet, subtle colour (`NoScreenMark quiet`; the
   side navigation keeps the red one) and is described by "No screen yet", the words shown on hover and focus as in
   the side navigation (`NoScreenWords`); its hover is an underline alone, the cards' a background. Choosing a part is a route change. The heading's description counts the resource
   kinds with a screen ("{n} of {m} resource kinds have a screen.", a sub-service's own entry not counted); from 12
