@@ -22,7 +22,6 @@ import {
   startHref,
   tracingWord,
   typeWord,
-  valueOrNone,
 } from './format';
 
 const ACCOUNT = 'arn:aws:states:us-east-1:000000000000';
@@ -110,10 +109,5 @@ describe('the words of the answers', () => {
     expect(tracingWord(true)).toBe('On');
     expect(tracingWord(false)).toBe('Off');
     expect(tracingWord(undefined)).toBe('-');
-  });
-
-  it('an absent value is shown as a dash', () => {
-    expect(valueOrNone(undefined)).toBe('-');
-    expect(valueOrNone('x')).toBe('x');
   });
 });

@@ -158,8 +158,3 @@ export function tracingWord(enabled: boolean | undefined): string {
   }
   return enabled ? 'On' : 'Off';
 }
-
-/** A value of the answer shown as it is, or "-" when the answer lacks it. */
-export function valueOrNone(value: string | undefined): string {
-  return value ?? NONE;
-}
