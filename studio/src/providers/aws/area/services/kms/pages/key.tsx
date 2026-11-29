@@ -285,6 +285,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
                       keyId={keyId}
                       writesEnabled={writesEnabled}
                       keyMissing={keyMissing}
+                      metadata={metadata ?? undefined}
                     />
                   ),
                 },
@@ -298,6 +299,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
                       keyId={keyId}
                       writesEnabled={writesEnabled}
                       keyMissing={keyMissing}
+                      metadata={metadata ?? undefined}
                     />
                   ),
                 },

@@ -1,3 +1,4 @@
+import type { KeyMetadata } from '@aws-sdk/client-kms';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useRef } from 'react';
@@ -13,7 +14,12 @@ export interface AccessProps {
   keyMissing?: boolean;
 }
 
-export function Access({ connection, keyId, writesEnabled = true, keyMissing = false }: AccessProps) {
+/** The access panel's props: what each part takes, and the key as the page read it (`undefined` until it is). */
+export interface AccessPanelProps extends AccessProps {
+  metadata: KeyMetadata | undefined;
+}
+
+export function Access({ connection, keyId, writesEnabled = true, keyMissing = false, metadata }: AccessPanelProps) {
   const grants = useRef<HTMLDivElement>(null);
   return (
     <SpaceBetween key={JSON.stringify([connection.engineOrigin, keyId])} size="l">
@@ -35,6 +41,7 @@ export function Access({ connection, keyId, writesEnabled = true, keyMissing = f
         keyId={keyId}
         writesEnabled={writesEnabled}
         keyMissing={keyMissing}
+        metadata={metadata}
         sectionRef={grants}
       />
     </SpaceBetween>

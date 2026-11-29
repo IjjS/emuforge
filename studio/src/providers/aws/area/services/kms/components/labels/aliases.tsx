@@ -15,7 +15,7 @@ import { ValueText } from '../../../../components/value-text';
 import { aliasTargetChoices, type AliasTargetChoice } from '../../alias-target-choices';
 import { KMS_OPERATIONS, listKeyAliases } from '../../api';
 import { createAlias, deleteAlias, LABEL_OPERATIONS, updateAlias } from '../../labels-api';
-import { KMS_KEYS, useKmsKey } from '../../queries';
+import { KMS_KEYS } from '../../queries';
 import { LabelActionError } from './label-action-error';
 import {
   ConfirmLabelRemoval,
@@ -40,11 +40,13 @@ export function Aliases({
   keyId,
   writesEnabled,
   keyMissing,
+  keyState,
 }: {
   connection: AreaConnection;
   keyId: string;
   writesEnabled: boolean;
   keyMissing: boolean;
+  keyState: string | undefined;
 }) {
   const [edit, setEdit] = useState<AliasEdit>();
   const [name, setName] = useState('');
@@ -60,8 +62,7 @@ export function Aliases({
     operation: KMS_OPERATIONS.listAliases,
     read: (origin, marker, signal) => listKeyAliases(origin, keyId, marker, signal),
   });
-  const key = useKmsKey(endpoint, keyId, true);
-  const pendingDeletion = key.key?.KeyState === 'PendingDeletion';
+  const pendingDeletion = keyState === 'PendingDeletion';
 
   const action = useLabelAction(connection, writesEnabled, keyMissing, () => {
     setGeneration((current) => current + 1);

@@ -14,9 +14,9 @@ import { useTokenListing } from '../../../../components/use-token-listing';
 import { ValueText } from '../../../../components/value-text';
 import { ACCESS_OPERATIONS, createGrant, listGrants, revokeGrant, type KeyGrant } from '../../access-api';
 import { accountOf } from '../../principal-choices';
-import { KMS_KEYS, connectionFailure, readFailureState, useKmsKey } from '../../queries';
+import { KMS_KEYS, connectionFailure, readFailureState } from '../../queries';
 import { AccessDialog } from './access-dialog';
-import type { AccessProps } from './access';
+import type { AccessPanelProps } from './access';
 import { ActionNotice } from './action-notice';
 import { checkGrant, EMPTY_GRANT, type GrantDraft, type GrantKey } from './grant-draft';
 import { GrantFields, type GrantFieldsRef } from './grant-fields';
@@ -41,8 +41,9 @@ export function Grants({
   keyId,
   writesEnabled = true,
   keyMissing = false,
+  metadata,
   sectionRef,
-}: AccessProps & { sectionRef: RefObject<HTMLDivElement | null> }) {
+}: AccessPanelProps & { sectionRef: RefObject<HTMLDivElement | null> }) {
   const action = useAccessAction(connection, writesEnabled, keyMissing);
   const client = useQueryClient();
   const [compact, setCompact] = useState(false);
@@ -50,8 +51,6 @@ export function Grants({
   const [draft, setDraft] = useState<GrantDraft>();
   const [tried, setTried] = useState(false);
   const fields = useRef<GrantFieldsRef>(null);
-  const read = useKmsKey(connection.engineOrigin, keyId, true);
-  const metadata = read.key ?? undefined;
   const keyRefusesGrants = metadata?.KeyState === 'Disabled' || metadata?.KeyState === 'PendingDeletion';
   const grantKey: GrantKey = {
     arn: metadata?.Arn,

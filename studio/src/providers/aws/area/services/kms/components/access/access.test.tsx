@@ -31,6 +31,14 @@ vi.mock('../../../../../../../lib/aws/client-factory', () => ({ createAwsClient:
 const KEY_ID = '98e1417e-67c5-4e6f-bbc8-9ee897c848fe';
 const OLD_POLICY = '{"Statement":[{"Sid":"Original","Effect":"Allow","Action":"kms:*","Resource":"*"}]}';
 const NEW_POLICY = OLD_POLICY.replace('Original', 'Changed');
+const SYMMETRIC_KEY = {
+  KeyId: KEY_ID,
+  Arn: `arn:aws:kms:us-east-1:000000000000:key/${KEY_ID}`,
+  Description: 'Key details',
+  KeyState: 'Enabled',
+  KeySpec: 'SYMMETRIC_DEFAULT',
+  KeyUsage: 'ENCRYPT_DECRYPT',
+};
 const GRANTEE = 'arn:aws:iam::123456789012:role/log-writer';
 const REFUSAL = 'The local emulator refused the change.';
 const online = {
@@ -42,15 +50,11 @@ const offline: AccessProps['connection'] = {
   result: { kind: 'engine-unreachable', checkedAt: 1, lastEmulatorPort: online.result.emulator.port },
 };
 
-function KeyDetails() {
-  const { key } = useKmsKey(online.engineOrigin, KEY_ID, true);
-  return key ? <h1>{key.Description}</h1> : null;
-}
-
 function open({ showConnection = false, ...initial }: Partial<AccessProps> & { showConnection?: boolean } = {}) {
   const client = new QueryClient();
 
   function Page(props: AccessProps) {
+    const { key } = useKmsKey(online.engineOrigin, KEY_ID, true);
     const [items, setItems] = useState<FlashbarProps.MessageDefinition[]>([]);
     const rootRef = useRef<HTMLDivElement>(null);
     return (
@@ -59,8 +63,8 @@ function open({ showConnection = false, ...initial }: Partial<AccessProps> & { s
           <PageFlashContext.Provider value={{ show: (result) => setItems([...result]), handOver: vi.fn() }}>
             <Flashbar items={items} />
             {showConnection && <EmulatorLine connection={props.connection} />}
-            <KeyDetails />
-            <Access {...props} />
+            {key && <h1>{key.Description}</h1>}
+            <Access {...props} metadata={key ?? undefined} />
           </PageFlashContext.Provider>
         </AreaRootContext.Provider>
       </div>
@@ -105,7 +109,7 @@ function openRefreshableAccess() {
             {read.key && <h1>{read.key.Description}</h1>}
             {keyMissing && <a href="/aws/kms">View customer managed keys</a>}
             <div hidden={keyMissing}>
-              <Access connection={online} keyId={keyId} keyMissing={keyMissing} />
+              <Access connection={online} keyId={keyId} keyMissing={keyMissing} metadata={read.key ?? undefined} />
             </div>
           </PageFlashContext.Provider>
         </AreaRootContext.Provider>
@@ -149,7 +153,7 @@ function fallback(command: unknown) {
   if (command instanceof ListKeyPoliciesCommand) return { PolicyNames: ['default'] };
   if (command instanceof GetKeyPolicyCommand) return { Policy: OLD_POLICY };
   if (command instanceof ListGrantsCommand) return { Grants: [] };
-  if (command instanceof DescribeKeyCommand) return { KeyMetadata: { KeyId: KEY_ID, Description: 'Key details' } };
+  if (command instanceof DescribeKeyCommand) return { KeyMetadata: SYMMETRIC_KEY };
   throw new Error('Unexpected command');
 }
 
