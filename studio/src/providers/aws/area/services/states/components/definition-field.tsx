@@ -45,6 +45,8 @@ interface DefinitionFieldProps {
   /** The form's message for the text (empty, not JSON), once it has been checked. */
   errorText?: string | undefined;
   disabled?: boolean | undefined;
+  /** Replaces the field's description. */
+  description?: string | undefined;
   textareaRef?: Ref<TextareaProps.Ref> | undefined;
 }
 
@@ -55,6 +57,7 @@ export function DefinitionField({
   type,
   errorText,
   disabled = false,
+  description = DESCRIPTION,
   textareaRef,
 }: DefinitionFieldProps) {
   const check = useCheckDefinition(engineOrigin);
@@ -112,7 +115,7 @@ export function DefinitionField({
     <SpaceBetween size="s">
       <DocumentField
         label={DEFINITION_LABEL}
-        description={DESCRIPTION}
+        description={description}
         errorText={errorText ?? note}
         value={value}
         onChange={onChange}
