@@ -255,11 +255,11 @@ describe('S6, an execution', () => {
     vi.mocked(describeExecution).mockResolvedValue(found(rest));
     renderPage();
     await screen.findByText('Failed');
-    const alert = document.querySelector('[class*="awsui_alert"]');
-    expect(alert?.textContent).toContain('Boom');
-    expect(alert?.textContent).toContain('It broke');
+    const alert = must(ui.findAlert()).getElement();
+    expect(alert.textContent).toContain('Boom');
+    expect(alert.textContent).toContain('It broke');
     const details = screen.getByRole('heading', { name: 'Details' });
-    expect(alert?.compareDocumentPosition(details)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(alert.compareDocumentPosition(details)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByText('The execution ended without output.')).toBeInTheDocument();
     expect(screen.queryByText('There is no output yet.')).not.toBeInTheDocument();
   });
@@ -384,12 +384,39 @@ describe('S6, an execution', () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(describes()).toHaveLength(3);
-    expect(histories().length).toBeLessThanOrEqual(4);
+    // The two reads while it ran, and the one made when it turned to ended.
+    expect(histories()).toHaveLength(3);
     const afterEnd = histories().length;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(histories()).toHaveLength(afterEnd);
+  });
+
+  it('when the execution turns from running to ended, reads the shown history page once more, and no more after it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(describeExecution).mockResolvedValueOnce(found(RUNNING));
+    vi.mocked(describeExecution).mockResolvedValue(found(ended('SUCCEEDED')));
+    // The read made while it ran has no end event; the one after it has.
+    vi.mocked(getExecutionHistory)
+      .mockResolvedValueOnce({ items: EVENTS })
+      .mockResolvedValue({ items: [...EVENTS, { id: 3, type: 'ExecutionSucceeded', timestamp: STOP }] });
+    renderPage();
+    await screen.findByText('Running');
+    await screen.findByText('PassStateEntered');
+    expect(histories()).toHaveLength(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await screen.findByText('Succeeded');
+    expect(await screen.findByText('ExecutionSucceeded')).toBeInTheDocument();
+    expect(describes()).toHaveLength(2);
+    expect(histories()).toHaveLength(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(describes()).toHaveLength(2);
+    expect(histories()).toHaveLength(2);
   });
 
   it('offers "Stop" only while it is running', async () => {
@@ -513,6 +540,25 @@ describe('S6, stop', () => {
       expect(flashText()).toContain('Execution run-1 stopped.');
     },
   );
+
+  it('closes an open stop dialog, sends nothing and focuses "Refresh" when a 2-second read finds the execution ended', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(describeExecution).mockResolvedValueOnce(found(RUNNING));
+    vi.mocked(describeExecution).mockResolvedValue(found(ended('SUCCEEDED')));
+    renderPage();
+    await openStop();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await screen.findByText('Succeeded');
+    await waitFor(() => {
+      expect(ui.findModal()).toBeNull();
+    });
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(button('Refresh')).toHaveFocus();
+    expect(vi.mocked(stopExecution)).not.toHaveBeenCalled();
+    expect(flashText()).toBe('');
+  });
 
   it("a refused stop keeps the dialog open with StopExecution and the emulator's reason", async () => {
     vi.mocked(describeExecution).mockResolvedValue(found(RUNNING));
