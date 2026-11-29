@@ -81,15 +81,22 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   // The history's own timer stops with the run, and its shown page may predate the end: when the execution turns from
   // running to not running, the shown page is read once more. An open stop dialog is not shown once the run has ended
   // (the "Stop" it came from is gone) and focus goes to "Refresh".
+  // Closed for good when the run ends, so a redrive that runs the execution again does not bring the dialog back; the
+  // effect below still sees that it was open, and says so, since the dialog would otherwise go without a word with what
+  // was typed in it.
   const wasRunning = useRef(false);
+  const stopWasOpen = useRef(false);
+  const [wasRunningShown, setWasRunningShown] = useState(running);
+  if (wasRunningShown !== running) {
+    setWasRunningShown(running);
+    if (!running) setStopOpen(false);
+  }
+  const foundStatus = found?.status;
   useEffect(() => {
     if (wasRunning.current && !running) {
       history.current?.refresh();
-      if (stopOpen) {
-        // Said, not only shown: the dialog goes without a word otherwise, and what was typed in it with it. Closed for
-        // good, so a redrive that runs the execution again does not bring it back.
-        const word = executionStatusWord(found?.status);
-        setStopOpen(false);
+      if (stopWasOpen.current) {
+        const word = executionStatusWord(foundStatus);
         announce(`Execution ${name} ended: ${word}. It can no longer be stopped.`);
         flash.show([
           {
@@ -105,7 +112,10 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
       }
     }
     wasRunning.current = running;
-  }, [running, stopOpen, announce, flash, found?.status, name]);
+  }, [running, announce, flash, foundStatus, name]);
+  useEffect(() => {
+    stopWasOpen.current = stopOpen;
+  }, [stopOpen]);
 
   // Both reads start again, each under a key of its own: an answer of a read that was out before is never shown after.
   const readAgain = () => {
