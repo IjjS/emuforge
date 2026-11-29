@@ -399,7 +399,10 @@ it('shows a conflict with each field and "now {value}", keeps the entries, sends
   await waitFor(() => expect(page.findAlert()).not.toBeNull());
   const conflict = alertOf();
   expect(conflict.header).toBe('This user pool client changed while you were editing it');
-  expect([...conflict.content.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['User pool client name (now Renamed outside)', 'Access token validity (now 15 minutes)']);
+  expect([...conflict.content.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+    'User pool client name (now Renamed outside)',
+    'Access token validity (now 15 minutes)',
+  ]);
   expect(update).not.toHaveBeenCalled();
   expect(handOver).not.toHaveBeenCalled();
   expect(name()).toHaveValue('Mine');
@@ -491,16 +494,19 @@ it.each([
     'Access token validity',
     'Enter a whole number that is from 5 minutes to 1 day.',
   ],
-])('shows the message of %s at its field, focuses it, and neither reads nor sends', async (_, fill, focused, label, message) => {
-  openPage();
-  await opened();
-  fill();
-  fireEvent.click(save());
-  expect(focused()).toHaveFocus();
-  expect(errorAt(label)).toBe(message);
-  expect(saveRead).not.toHaveBeenCalled();
-  expect(update).not.toHaveBeenCalled();
-});
+])(
+  'shows the message of %s at its field, focuses it, and neither reads nor sends',
+  async (_, fill, focused, label, message) => {
+    openPage();
+    await opened();
+    fill();
+    fireEvent.click(save());
+    expect(focused()).toHaveFocus();
+    expect(errorAt(label)).toBe(message);
+    expect(saveRead).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  },
+);
 
 it("keeps every field and shows UpdateUserPoolClient with the emulator's reason when refused", async () => {
   update.mockRejectedValue(
