@@ -279,6 +279,57 @@ describe('The rotation form chooses its function and its schedule', () => {
     expect(select.findTrigger().getElement()).toHaveTextContent('local-rotation');
   });
 
+  it("says on the field that the emulator has no Lambda function, keeps Save schedule unavailable and the list's own words", async () => {
+    const { dialog, calls } = await openSchedule({
+      adjust: (held) => {
+        held.functions = [];
+      },
+    });
+    const field = required(
+      createWrapper(dialog.findContent().getElement())
+        .findAllFormFields()
+        .find((item) => item.findLabel()?.getElement().textContent?.trim() === 'Rotation function'),
+      'function field',
+    );
+    await waitFor(() =>
+      expect(field.findDescription()?.getElement()).toHaveTextContent(
+        'The emulator has no Lambda function. Create one with a policy that lets Secrets Manager invoke it.',
+      ),
+    );
+    expect(dialogButton(dialog, 'Save schedule').isDisabled()).toBe(true);
+    const select = dialogSelect(dialog, 'Rotation function');
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().getElement()).toHaveTextContent('No functions in the emulator'));
+    expect(rotationCalls(calls)).toHaveLength(0);
+  });
+
+  it('keeps Save schedule available when the emulator has no function but the secret has its own', async () => {
+    const { dialog } = await openSchedule({
+      metadata: ACTIVE,
+      adjust: (held) => {
+        held.functions = [];
+      },
+    });
+    const select = dialogSelect(dialog, 'Rotation function');
+    await waitFor(() => expect(select.findTrigger().getElement()).toHaveTextContent("Not in the emulator's list"));
+    expect(dialogButton(dialog, 'Save schedule').isDisabled()).toBe(false);
+  });
+
+  it('does not say the emulator has no function while it holds one', async () => {
+    const { dialog } = await openSchedule();
+    const select = dialogSelect(dialog, 'Rotation function');
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue(FUNCTION)).not.toBeNull());
+    const field = required(
+      createWrapper(dialog.findContent().getElement())
+        .findAllFormFields()
+        .find((item) => item.findLabel()?.getElement().textContent?.trim() === 'Rotation function'),
+      'function field',
+    );
+    expect(field.findDescription()?.getElement()).toHaveTextContent('Its policy must let Secrets Manager invoke it.');
+    expect(dialogButton(dialog, 'Save schedule').isDisabled()).toBe(false);
+  });
+
   it('shows "Choose a rotation function." and sends nothing when none is chosen', async () => {
     const { dialog, calls } = await openSchedule();
     dialogInput(dialog, 'Rotation interval (days)').setInputValue('30');

@@ -25,6 +25,8 @@ type RotationEdit = 'schedule' | 'rotate' | 'cancel';
 const MAX_DAYS = 1000;
 const FUNCTION_DESCRIPTION = 'Its policy must let Secrets Manager invoke it.';
 const NO_FUNCTION = 'Choose a rotation function.';
+const NO_LAMBDA_FUNCTION =
+  'The emulator has no Lambda function. Create one with a policy that lets Secrets Manager invoke it.';
 const DAYS_ERROR = 'Enter a whole number of days from 1 to 1000.';
 const EXPRESSION_ERROR = 'Enter a rate() or cron() expression.';
 const WINDOW_ERROR = 'Whole hours, such as 3h.';
@@ -61,6 +63,7 @@ function ScheduleDialog({ details, ...context }: ChangeDialogContext & { details
     lambdaFunctionChoices(context.connection.engineOrigin),
     startingFunction(details.RotationLambdaARN),
     isRotationFunction,
+    { readOnMount: true },
   );
   const [kind, setKind] = useState<ScheduleKind>(rules?.ScheduleExpression === undefined ? 'days' : 'expression');
   const [days, setDays] = useState(String(rules?.AutomaticallyAfterDays ?? ''));
@@ -74,6 +77,8 @@ function ScheduleDialog({ details, ...context }: ChangeDialogContext & { details
   const trimmed = expression.trim();
   const expressionValid = /^(rate|cron)\(.*\)$/.test(trimmed);
   const windowValid = rotationWindow === '' || /^\d+h$/.test(rotationWindow);
+  // The list is empty and the secret has no function of its own: there is nothing to choose.
+  const nothingToChoose = fn.empty && fn.value === undefined;
   const errors = {
     function: fn.value === undefined ? NO_FUNCTION : undefined,
     days: kind === 'days' && !daysValid ? DAYS_ERROR : undefined,
@@ -87,6 +92,7 @@ function ScheduleDialog({ details, ...context }: ChangeDialogContext & { details
       operation={ROTATE_SECRET}
       title="Configure rotation"
       submit="Save schedule"
+      valid={!nothingToChoose}
       result="Rotation schedule saved."
       check={() => {
         setTried(true);
@@ -110,7 +116,7 @@ function ScheduleDialog({ details, ...context }: ChangeDialogContext & { details
     >
       <FormField
         label="Rotation function"
-        description={FUNCTION_DESCRIPTION}
+        description={nothingToChoose ? NO_LAMBDA_FUNCTION : FUNCTION_DESCRIPTION}
         errorText={tried ? errors.function : undefined}
       >
         <ChoiceSelect<LambdaFunctionChoice>

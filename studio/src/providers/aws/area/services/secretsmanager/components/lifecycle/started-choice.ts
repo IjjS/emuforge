@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 
 import { NOT_IN_LIST } from '../../../../components/choice-select';
 import type { ChoiceSource } from '../../../../components/use-paged-choices';
@@ -21,21 +21,26 @@ export interface StartedChoice<T> {
   made: T | undefined;
   /** The start is the choice and the finished list lacks it. */
   missing: boolean;
+  /** The list was read to its end, with no filter, and holds nothing. */
+  empty: boolean;
 }
 
 /**
  * @param base the source of the field
  * @param start the resource's own value as a choice, or `undefined` when it starts on the fixed first choice
  * @param matches whether a listed choice is the start
+ * @param options `readOnMount`: read the first page when the form opens, so the form knows an empty list before the
+ * field is opened
  */
 export function useStartedChoice<T>(
   base: ChoiceSource<T>,
   start: T | undefined,
   matches: (listed: T, start: T) => boolean,
+  options: { readOnMount?: boolean } = {},
 ): StartedChoice<T> {
   const [startChoice] = useState(start);
   const [chosen, setChosen] = useState(start);
-  const [listed, setListed] = useState<{ items: readonly T[]; ended: boolean }>();
+  const [listed, setListed] = useState<{ items: readonly T[]; ended: boolean; unfiltered: boolean }>();
 
   const found = startChoice === undefined ? undefined : listed?.items.find((item) => matches(item, startChoice));
   const atStart = chosen === startChoice;
@@ -49,6 +54,7 @@ export function useStartedChoice<T>(
       setListed((current) => ({
         items: [...(token === undefined || current === undefined ? [] : current.items), ...page.items],
         ended,
+        unfiltered: text === '' && (token === undefined || current?.unfiltered === true),
       }));
       return page;
     },
@@ -57,6 +63,20 @@ export function useStartedChoice<T>(
       return missing && choice === startChoice ? { ...option, description: NOT_IN_LIST } : option;
     },
   };
+
+  const readFirst = useEffectEvent((endpoint: string, signal: AbortSignal) => {
+    void source.read(endpoint, '', undefined, signal).catch(() => undefined);
+  });
+  const { readOnMount = false } = options;
+  const endpoint = base.endpoint;
+  useEffect(() => {
+    if (!readOnMount || endpoint === undefined) return;
+    const controller = new AbortController();
+    readFirst(endpoint, controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [readOnMount, endpoint]);
 
   return {
     source,
@@ -70,5 +90,6 @@ export function useStartedChoice<T>(
     changed: !atStart,
     made: atStart ? undefined : chosen,
     missing,
+    empty: listed?.ended === true && listed.unfiltered && listed.items.length === 0,
   };
 }
