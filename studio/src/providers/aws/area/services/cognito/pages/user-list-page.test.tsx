@@ -138,7 +138,7 @@ describe('the list', () => {
     const { table, resources } = await openTable();
     expect(resources).toHaveBeenCalledWith({ word: 'users' });
     await waitFor(() => expect(table.findRows()).toHaveLength(3));
-    expect(header(table)?.findHeader()?.find('h1')?.getElement()).toHaveTextContent(/^Users/);
+    expect(header(table)?.findHeader()?.findHeadingText().getElement()).toHaveTextContent(/^Users/);
     expect(
       table
         .findColumnHeaders()

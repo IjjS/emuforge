@@ -1,5 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 
@@ -38,6 +38,23 @@ function Harness({
     />
   );
 }
+
+const editor = () => {
+  const found = createWrapper(document.body).findAttributeEditor();
+  if (!found) throw new Error('No attribute editor');
+  return found;
+};
+const field = (row: number, column: number) => {
+  const found = editor().findRow(row)?.findField(column);
+  if (!found) throw new Error(`No field ${String(column)} in row ${String(row)}`);
+  return found;
+};
+
+const valueInput = (row: number) => {
+  const found = field(row, 2).findControl()?.findInput()?.findNativeInput();
+  if (!found) throw new Error(`No value input in row ${String(row)}`);
+  return found;
+};
 
 function optionsOf(index: number) {
   const wrapper = createWrapper(document.body);
@@ -92,25 +109,26 @@ it('does not offer an attribute already in a row to another row, and keeps it in
 it('"Add attribute" adds a row and "Remove" removes it', () => {
   const onRows = vi.fn();
   render(<Harness onRows={onRows} />);
-  expect(screen.getByText('No attributes')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Add attribute' }));
+  expect(editor().findEmptySlot()?.getElement()).toHaveTextContent('No attributes');
+  fireEvent.click(editor().findAddButton().getElement());
   expect(onRows).toHaveBeenLastCalledWith([{ attribute: '', value: '' }]);
-  fireEvent.click(screen.getByRole('button', { name: 'Remove attribute' }));
+  fireEvent.click(editor().findRow(1)?.findRemoveButton()?.getElement() ?? document.body);
   expect(onRows).toHaveBeenLastCalledWith([]);
-  expect(screen.getByText('No attributes')).toBeInTheDocument();
+  expect(editor().findEmptySlot()?.getElement()).toHaveTextContent('No attributes');
 });
 
-it('a row with an attribute and an empty value shows its message, once errors are shown', () => {
+it('a row with an attribute and an empty value shows its message at its value, once errors are shown', () => {
   const { rerender } = render(<Harness start={[{ attribute: 'name', value: '' }]} />);
-  expect(screen.queryByText('Enter a value for name.')).not.toBeInTheDocument();
+  expect(field(1, 2).findError()).toBeNull();
   rerender(<Harness start={[{ attribute: 'name', value: '' }]} showErrors />);
-  expect(screen.getByText('Enter a value for name.')).toBeInTheDocument();
+  expect(field(1, 2).findError()?.getElement()).toHaveTextContent('Enter a value for name.');
+  expect(field(1, 1).findError()).toBeNull();
 });
 
 it('types a value into its row', () => {
   const onRows = vi.fn();
   render(<Harness start={[{ attribute: 'name', value: '' }]} onRows={onRows} />);
-  fireEvent.change(screen.getByRole('textbox', { name: 'Value of name' }), { target: { value: 'Ann' } });
+  fireEvent.change(valueInput(1).getElement(), { target: { value: 'Ann' } });
   expect(onRows).toHaveBeenLastCalledWith([{ attribute: 'name', value: 'Ann' }]);
 });
 
@@ -128,9 +146,9 @@ it('draws a fixed attribute as text, not a choice, and gives a row that is not r
     />,
   );
   expect(createWrapper(document.body).findAllSelects()).toHaveLength(0);
-  expect(screen.getByText('email')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Remove attribute email' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Remove attribute name' })).toBeInTheDocument();
+  expect(field(1, 1).findControl()?.getElement()).toHaveTextContent('email');
+  expect(editor().findRow(1)?.findRemoveButton()).toBeNull();
+  expect(editor().findRow(2)?.findRemoveButton()?.getElement()).toHaveAccessibleName('Remove attribute name');
 });
 
 it("draws a Boolean attribute's value as a choice of true and false, and any other as free text", () => {
@@ -145,12 +163,11 @@ it("draws a Boolean attribute's value as a choice of true and false, and any oth
       onChange={onChange}
     />,
   );
-  expect(screen.getByRole('textbox', { name: 'Value of name' })).toHaveValue('A');
-  expect(screen.queryByRole('textbox', { name: 'Value of email_verified' })).not.toBeInTheDocument();
-  const choice = createWrapper(document.body)
-    .findAllSelects()
-    .find((select) => select.findTrigger().getElement().textContent === 'true');
+  expect(valueInput(2).getElement()).toHaveValue('A');
+  expect(field(1, 2).findControl()?.findInput()).toBeNull();
+  const choice = field(1, 2).findControl()?.findSelect();
   if (!choice) throw new Error('No choice');
+  expect(choice.findTrigger().getElement()).toHaveTextContent('true');
   choice.openDropdown();
   expect(
     choice
@@ -158,7 +175,7 @@ it("draws a Boolean attribute's value as a choice of true and false, and any oth
       .findOptions()
       .map((option) => option.getElement().textContent),
   ).toEqual(['true', 'false']);
-  choice.selectOption(2);
+  choice.selectOptionByValue('false');
   expect(onChange).toHaveBeenLastCalledWith([
     { attribute: 'email_verified', value: 'false' },
     { attribute: 'name', value: 'A' },

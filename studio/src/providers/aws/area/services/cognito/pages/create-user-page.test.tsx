@@ -1,15 +1,17 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
+import { AreaLayout } from '../../../area-layout';
 import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
 import { PageResourcesContext } from '../../../components/page-resources';
 import { describeUserPool, type PoolRead, type UserPool } from '../pool-api';
+import { getUser, type UserRead } from '../user-api';
 import { createUser } from '../users-api';
 import { CreateUserPage, NO_PASSWORD_SENTENCE, USERNAME_EXISTS_MESSAGE } from './create-user-page';
 
@@ -17,16 +19,26 @@ vi.mock('../pool-api', async (load) => ({
   ...(await load<typeof import('../pool-api')>()),
   describeUserPool: vi.fn(),
 }));
+vi.mock('../user-api', async (load) => ({
+  ...(await load<typeof import('../user-api')>()),
+  getUser: vi.fn(),
+}));
 vi.mock('../users-api', async (load) => ({
   ...(await load<typeof import('../users-api')>()),
   createUser: vi.fn(),
 }));
 
 const ENGINE = 'http://127.0.0.1:8417';
+const CONNECTED = {
+  kind: 'connected',
+  checkedAt: 0,
+  emulator: { port: 9417, endpoint: 'https://127.0.0.1:9417' },
+} as const;
 const POOL = 'us-east-1_abc123';
 const CREATE_PATH = `/aws/cognito/user-pools/${POOL}/users/create`;
 const describe_ = vi.mocked(describeUserPool);
 const create = vi.mocked(createUser);
+const get = vi.mocked(getUser);
 const basePool: UserPool = {
   id: POOL,
   name: 'Orders pool',
@@ -86,37 +98,84 @@ async function renderPage(poolId = POOL) {
   return { ...view, resources, handOver };
 }
 
-const username = (label = 'Username') => screen.getByRole('textbox', { name: new RegExp(label) });
-const password = () => screen.getByLabelText(/Temporary password/);
+const body = () => createWrapper(document.body);
+function fieldOf(label: string) {
+  const found = body()
+    .findAllFormFields()
+    .find((candidate) => candidate.findLabel()?.getElement().textContent === label);
+  if (!found) throw new Error(`No field ${label}`);
+  return found;
+}
+const inputOf = (label: string) => {
+  const found = fieldOf(label).findControl()?.findInput()?.findNativeInput();
+  if (!found) throw new Error(`No input ${label}`);
+  return found;
+};
+const username = (label = 'Username') => inputOf(label).getElement();
+const password = () => inputOf('Temporary password').getElement();
+const usernameError = (label = 'Username') => fieldOf(label).findError()?.getElement().textContent;
+const passwordError = () => fieldOf('Temporary password').findError()?.getElement().textContent;
 const submit = () => screen.getByRole('button', { name: 'Create user' });
 const cancel = () => screen.getByRole('button', { name: 'Cancel' });
 const path = () => screen.getByTestId('path').textContent;
-const ready = () => screen.findByRole('heading', { level: 1, name: 'Create user' });
+const ready = () => waitFor(() => expect(body().findForm()).not.toBeNull());
+const editor = () => {
+  const found = body().findAttributeEditor();
+  if (!found) throw new Error('No attribute editor');
+  return found;
+};
+const rowField = (row: number, column: number) => {
+  const found = editor().findRow(row)?.findField(column);
+  if (!found) throw new Error(`No field ${String(column)} in row ${String(row)}`);
+  return found;
+};
+const rowValue = (row: number) => {
+  const found = rowField(row, 2).findControl()?.findInput()?.findNativeInput();
+  if (!found) throw new Error(`No value in row ${String(row)}`);
+  return found.getElement();
+};
 
-async function addAttribute(name: string, value: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'Add attribute' }));
-  const select = createWrapper(document.body).findAllSelects().at(-1);
-  select?.openDropdown();
-  select?.selectOptionByValue(name);
-  const inputs = screen.getAllByRole('textbox', { name: /^Value/ });
-  const input = inputs[inputs.length - 1];
-  if (input === undefined) throw new Error('No value field');
-  fireEvent.change(input, { target: { value } });
+function addAttribute(name: string, value: string) {
+  fireEvent.click(editor().findAddButton().getElement());
+  const row = editor().findRows().length;
+  const select = rowField(row, 1).findControl()?.findSelect();
+  if (!select) throw new Error('No attribute choice');
+  select.openDropdown();
+  select.selectOptionByValue(name);
+  fireEvent.change(rowValue(row), { target: { value } });
 }
 
 describe('under the pool gate', () => {
-  it('shows "Loading user pool", then the form; "User pool not found" for a pool gone or an id of no form, nothing else', async () => {
+  it('shows "Loading user pool", then the form', async () => {
     await renderPage();
     expect(screen.getByText('Loading user pool')).toBeInTheDocument();
     await ready();
+    expect(username()).toBeInTheDocument();
+  });
+
+  it('shows "User pool not found" for a pool the emulator does not hold, and no form', async () => {
     describe_.mockResolvedValue({ kind: 'not-found' });
-    const gone = await renderPage();
+    await renderPage();
     expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
-    gone.unmount();
-    describe_.mockClear();
+    expect(body().findForm()).toBeNull();
+  });
+
+  it('shows "User pool not found" for an id of no form and sends nothing', async () => {
     await renderPage('nope');
     expect((await screen.findAllByText('User pool not found')).length).toBeGreaterThan(0);
     expect(describe_).not.toHaveBeenCalled();
+  });
+
+  it('shows the pool read\'s failure with the operation, and "Retry" reads it again', async () => {
+    describe_
+      .mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'DescribeUserPool' }))
+      .mockResolvedValue(found());
+    await renderPage();
+    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
+    expect(body().findForm()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await ready();
+    expect(describe_).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -126,13 +185,12 @@ describe('opened', () => {
     await ready();
     expect(resources).toHaveBeenCalledWith({ word: 'users' });
     expect(username()).toBeInTheDocument();
-    expect(screen.getByText('1 to 128 characters. No spaces.')).toBeInTheDocument();
-    expect(
-      screen.getByText('Minimum length 8. Requires upper case letters, lower case letters, numbers, symbols.'),
-    ).toBeInTheDocument();
-    expect(screen.getByText(NO_PASSWORD_SENTENCE)).toBe(
-      screen.getByText('Without a password the user cannot sign in until you set one.'),
+    expect(fieldOf('Username').findConstraint()?.getElement()).toHaveTextContent('1 to 128 characters. No spaces.');
+    expect(fieldOf('Temporary password').findConstraint()?.getElement()).toHaveTextContent(
+      'Minimum length 8. Requires upper case letters, lower case letters, numbers, symbols.',
     );
+    expect(fieldOf('Temporary password').findDescription()?.getElement().textContent).toBe(NO_PASSWORD_SENTENCE);
+    expect(NO_PASSWORD_SENTENCE).toBe('Without a password the user cannot sign in until you set one.');
     expect(password()).toHaveAttribute('type', 'password');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show password' }));
     expect(password()).toHaveAttribute('type', 'text');
@@ -148,40 +206,46 @@ describe('opened', () => {
     describe_.mockResolvedValue(found({ usernameAttributes: attributes }));
     await renderPage();
     await ready();
-    expect(screen.getByRole('textbox', { name: new RegExp(`^${label}`) })).toBeInTheDocument();
-    expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(username(label)).toBeInTheDocument();
+    expect(fieldOf(label).findConstraint()?.getElement().textContent).toMatch(sentence);
   });
 
   it('adds the lower case sentence for a pool that is not case sensitive', async () => {
     describe_.mockResolvedValue(found({ caseSensitive: false }));
     await renderPage();
     await ready();
-    expect(screen.getByText('This pool stores usernames in lower case.')).toBeInTheDocument();
+    expect(fieldOf('Username').findConstraint()?.getElement()).toHaveTextContent(
+      'This pool stores usernames in lower case.',
+    );
   });
 });
 
 describe("the form's own rules", () => {
   it.each([
-    ['an empty username', async () => undefined, 'Enter a username.'],
+    ['an empty username', async () => undefined, () => expect(usernameError()).toBe('Enter a username.')],
     [
       'a username with a space',
       async () => fireEvent.change(username(), { target: { value: 'a b' } }),
-      /cannot hold a space/,
+      () => expect(usernameError()).toMatch(/cannot hold a space/),
     ],
     [
       'an attribute row without a value',
       async () => {
         fireEvent.change(username(), { target: { value: 'carol' } });
-        await addAttribute('name', '');
+        addAttribute('name', '');
       },
-      'Enter a value for name.',
+      () => {
+        expect(rowField(1, 2).findError()?.getElement().textContent).toBe('Enter a value for name.');
+        expect(rowField(1, 1).findError()).toBeNull();
+        expect(usernameError()).toBeUndefined();
+      },
     ],
-  ])('shows the message and sends nothing for %s', async (_, prepare, message) => {
+  ])('shows the message at its field and sends nothing for %s', async (_, prepare, expectMessage) => {
     await renderPage();
     await ready();
     await prepare();
     fireEvent.click(submit());
-    expect(await screen.findByText(message)).toBeInTheDocument();
+    await waitFor(expectMessage);
     expect(create).not.toHaveBeenCalled();
   });
 });
@@ -193,7 +257,7 @@ describe('creating', () => {
     await ready();
     fireEvent.change(username(), { target: { value: 'Carol' } });
     fireEvent.change(password(), { target: { value: 'Aa1!aaaa' } });
-    await addAttribute('email', 'c@example.com');
+    addAttribute('email', 'c@example.com');
     fireEvent.click(submit());
     await waitFor(() => expect(handOver).toHaveBeenCalledOnce());
     expect(create).toHaveBeenCalledExactlyOnceWith(
@@ -223,47 +287,143 @@ describe('creating', () => {
   });
 });
 
+describe('the hand-over, through the area', () => {
+  const area = createWrapper();
+  const carol = {
+    username: 'Carol-sub-1',
+    sub: 'abc-1',
+    status: 'FORCE_CHANGE_PASSWORD',
+    enabled: true,
+    attributes: [{ name: 'sub', value: 'abc-1' }],
+  };
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media,
+      matches: false,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const flash = () => area.findFlashbar()?.findItemsByType('success')[0]?.findContent()?.getElement().textContent;
+
+  // The new user's page reads the user only once the pool has answered (the pool gate), so the two reads can only
+  // answer in that order; the flash must hold while each is out and after the user's read answers either way.
+  it.each([
+    ['found', { kind: 'found', user: carol } as UserRead, 'Set password'],
+    ['not found', { kind: 'not-found' } as UserRead, 'User not found'],
+  ] as const)(
+    'keeps "User {username} created." in the area flash while the new user page reads the pool and the user, and the user is %s',
+    async (_, answer, shown) => {
+      const pool = deferred<PoolRead>();
+      const user = deferred<UserRead>();
+      create.mockResolvedValue('Carol-sub-1');
+      describe_.mockReset().mockResolvedValueOnce(found()).mockReturnValueOnce(pool.promise);
+      get.mockReset().mockReturnValue(user.promise);
+      // Studio counts the route changes the area's flash is kept by: one when the path has changed to the user's.
+      function Frame() {
+        const { pathname } = useLocation();
+        return (
+          <AreaLayout
+            connection={{ engineOrigin: ENGINE, result: CONNECTED }}
+            headerSelector="#studio-header"
+            onContentTarget={vi.fn()}
+            onPageTitle={vi.fn()}
+            routeChanges={pathname === CREATE_PATH ? 0 : 1}
+          />
+        );
+      }
+      render(
+        <MemoryRouter initialEntries={[CREATE_PATH]}>
+          <QueryClientProvider client={new QueryClient()}>
+            <Frame />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+      await ready();
+      fireEvent.change(username(), { target: { value: 'Carol' } });
+      fireEvent.click(submit());
+      await waitFor(() => expect(describe_).toHaveBeenCalledTimes(2));
+      expect(get).not.toHaveBeenCalled();
+      await waitFor(() => expect(flash()).toBe('User Carol-sub-1 created.'));
+      await act(async () => pool.resolve(found()));
+      await waitFor(() => expect(get).toHaveBeenCalledOnce());
+      expect(get).toHaveBeenCalledWith(ENGINE, POOL, 'Carol-sub-1', expect.any(AbortSignal));
+      expect(flash()).toBe('User Carol-sub-1 created.');
+      await act(async () => user.resolve(answer));
+      await screen.findAllByText(shown, { exact: false });
+      expect(flash()).toBe('User Carol-sub-1 created.');
+    },
+  );
+});
+
 describe('a refusal', () => {
   const refuse = (code: string, message: string, operation = 'AdminCreateUser') =>
     create.mockRejectedValue(new RequestError({ kind: 'other', operation, code, message }));
+
+  /** The refusal has been answered and drawn: the call was made and the page has had a turn since. */
+  async function answered() {
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+  }
 
   async function fillAndSubmit(label = 'Username') {
     await renderPage();
     await ready();
     fireEvent.change(username(label), { target: { value: 'carol' } });
     fireEvent.change(password(), { target: { value: 'secret' } });
-    await addAttribute('name', 'Carol');
+    addAttribute('name', 'Carol');
     fireEvent.click(submit());
+    await answered();
   }
 
   function keptEverything(label = 'Username') {
     expect(username(label)).toHaveValue('carol');
     expect(password()).toHaveValue('secret');
-    expect(screen.getByRole('textbox', { name: 'Value of name' })).toHaveValue('Carol');
+    expect(rowValue(1)).toHaveValue('Carol');
   }
 
   it('says at the username field that the username exists, every field kept', async () => {
     refuse('UsernameExistsException', 'User account already exists');
     await fillAndSubmit();
-    expect(await screen.findByText(USERNAME_EXISTS_MESSAGE)).toBeInTheDocument();
+    expect(usernameError()).toBe(USERNAME_EXISTS_MESSAGE);
+    expect(passwordError()).toBeUndefined();
     keptEverything();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(body().findAlert()).toBeNull();
   });
 
-  it("shows the emulator's reason at the password field when the password is refused", async () => {
+  it("shows the emulator's reason at the password field when the password is refused, no error at the username", async () => {
     refuse('InvalidPasswordException', 'Password not long enough');
     await fillAndSubmit();
-    expect(await screen.findByText('Password not long enough')).toBeInTheDocument();
+    expect(passwordError()).toBe('Password not long enough');
+    expect(usernameError()).toBeUndefined();
     keptEverything();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(body().findAlert()).toBeNull();
   });
 
-  it("shows another refusal as the form's error with the operation and the reason", async () => {
+  it("shows another refusal as the form's error with the operation and the reason, at no field", async () => {
     refuse('InternalErrorException', 'Could not create.');
     await fillAndSubmit();
-    const alert = await screen.findByRole('alert');
+    expect(body().findAlert()).not.toBeNull();
+    const alert = body().findAlert()?.getElement();
     expect(alert).toHaveTextContent('AdminCreateUser failed');
     expect(alert).toHaveTextContent('InternalErrorException: Could not create.');
+    expect(usernameError()).toBeUndefined();
+    expect(passwordError()).toBeUndefined();
     keptEverything();
   });
 
@@ -281,8 +441,9 @@ describe('a refusal', () => {
       describe_.mockResolvedValue(found({ usernameAttributes: attributes }));
       refuse('InvalidParameterException', message);
       await fillAndSubmit(label);
-      expect(await screen.findByText(message)).toBeInTheDocument();
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(usernameError(label)).toBe(message);
+      expect(passwordError()).toBeUndefined();
+      expect(body().findAlert()).toBeNull();
       keptEverything(label);
     },
   );
@@ -291,8 +452,10 @@ describe('a refusal', () => {
     describe_.mockResolvedValue(found({ usernameAttributes: ['phone_number'] }));
     refuse('InvalidParameterException', 'Invalid phone number format.');
     await fillAndSubmit('Phone number');
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Invalid phone number format.');
+    expect(body().findAlert()).not.toBeNull();
+    expect(body().findAlert()?.getElement()).toHaveTextContent('Invalid phone number format.');
+    expect(usernameError('Phone number')).toBeUndefined();
+    expect(passwordError()).toBeUndefined();
     keptEverything('Phone number');
   });
 });
@@ -303,7 +466,8 @@ it('(501) keeps the form with AdminCreateUser named and its action disabled, not
   await ready();
   fireEvent.change(username(), { target: { value: 'carol' } });
   fireEvent.click(submit());
-  const alert = await screen.findByRole('alert');
+  await waitFor(() => expect(body().findAlert()).not.toBeNull());
+  const alert = body().findAlert()?.getElement();
   expect(alert).toHaveTextContent('Not implemented by the emulator');
   expect(alert).toHaveTextContent('AdminCreateUser');
   expect(username()).toHaveValue('carol');
@@ -319,10 +483,10 @@ describe('"Cancel"', () => {
     await ready();
     fireEvent.change(username(), { target: { value: 'carol' } });
     fireEvent.click(cancel());
-    const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Discard');
+    await waitFor(() => expect(body().findModal()?.isVisible()).toBe(true));
+    expect(body().findModal()?.getElement()).toHaveTextContent('Discard');
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(body().findModal()).toBeNull());
     expect(username()).toHaveValue('carol');
     fireEvent.click(cancel());
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
@@ -334,6 +498,6 @@ describe('"Cancel"', () => {
     await ready();
     fireEvent.click(cancel());
     await waitFor(() => expect(path()).toBe(`/aws/cognito/user-pools/${POOL}/users`));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(body().findModal()).toBeNull();
   });
 });
