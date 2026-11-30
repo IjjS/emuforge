@@ -152,7 +152,7 @@ test('studio.s3-bucket-screens-talk-only-to-the-engine', async ({ ctx, page, con
   const port = stack.emulatorPort;
   const lines = new Lines(ctx);
   const p = checkPrefix(ctx, 'screens-safe');
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   const dialogs: string[] = [];
   page.on('dialog', (dialog) => {
     dialogs.push(`${dialog.type()}: ${dialog.message()}`);
@@ -255,7 +255,7 @@ test('studio.s3-bucket-screens-talk-only-to-the-engine', async ({ ctx, page, con
     'A bucket made directly with the tag value `<img src=x onerror=alert(1)>` and a website index document of the same text → both are shown as text on its page, the page holds no image made from them and no dialog opened',
     async () => {
       // PM decision of 2026-11-17 21:55 (decisions-needed 12, option a): the emulator refuses a tag value with `<`
-      // (400 `InvalidTag`, as AWS does), so the tag part of the Given is dropped; the website index document of that
+      // (as AWS does), so the tag part of the Given is dropped; the website index document of that
       // text, which it stores, carries the case alone.
       const name = `${p}-markup`;
       await seeded.bucket(name);

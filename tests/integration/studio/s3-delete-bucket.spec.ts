@@ -75,7 +75,7 @@ test('studio.s3-delete-bucket-removes-the-bucket', async ({ ctx, page }) => {
   const lines = new Lines(ctx);
   const p = checkPrefix(ctx, 'delete-removes');
   const [first, second, kept] = [`${p}-first`, `${p}-second`, `${p}-kept`];
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   for (const name of [first, second, kept]) await seeded.bucket(name);
   const d = deletePage(page);
 

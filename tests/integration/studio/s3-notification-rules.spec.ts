@@ -1,6 +1,8 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
-import type { NotificationConfiguration } from '@aws-sdk/client-s3';
+import { PutBucketNotificationConfigurationCommand, type NotificationConfiguration } from '@aws-sdk/client-s3';
 import { expect, startStack, test } from './support';
+import { EnvError } from './support/check';
+import { Seeded } from './services/s3/s3';
 import { LocalNotifications, topicSettings } from './support/bucket-notifications';
 import {
   createLink,
@@ -108,9 +110,29 @@ test('studio.s3-notification-refused-destination-keeps-draft', async ({ ctx, pag
   const stack = await startStack(ctx);
   const f = new LocalNotifications(ctx, stack.emulatorPort, 'nr');
   await f.createBucket();
-  const arn = await f.queue(false);
+  // A queue with no policy, so one that does not allow S3: made and removed by `Seeded`, whose cleanup holds no code.
+  const arn = await new Seeded(ctx, stack.emulatorPort, { listed: true }).queueWithNoPolicy(f.bucket + '-q');
   const initial = topicSettings(await f.topic());
   await f.seed(initial);
+  // The code and the message are the emulator's, read in the run: the same rule put directly is refused, so it
+  // changes nothing.
+  const refusal = await f.s3
+    .send(
+      new PutBucketNotificationConfigurationCommand({
+        Bucket: f.bucket,
+        NotificationConfiguration: {
+          ...initial,
+          QueueConfigurations: [{ Id: 'denied', QueueArn: arn, Events: ['s3:ObjectCreated:Put'] }],
+        },
+      }),
+    )
+    .then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+  if (!refusal?.name || !refusal.message)
+    throw new EnvError('a direct PutBucketNotificationConfiguration to a queue with no policy was not refused with a code and a message');
+  expect(await f.read(), 'the refused direct put changed nothing').toEqual(initial);
   await openCreate(page, f.bucket);
   await fillRule(page, 'denied', arn, 'SQS queue', 's3:ObjectCreated:Put');
   await submitCreate(page).click();
@@ -119,8 +141,8 @@ test('studio.s3-notification-refused-destination-keeps-draft', async ({ ctx, pag
     .getByRole('heading', { level: 1, name: 'Create event notification' })
     .locator('xpath=ancestor::*[descendant::form][1]');
   const alert = editor.locator(createWrapper(':scope').findAlert().findContent().toSelector());
-  await expect(alert).toContainText('InvalidArgument');
-  await expect(alert).toContainText('Unable to validate the following destination configurations');
+  await expect(alert, "the emulator's code").toContainText(refusal.name);
+  await expect(alert, "the emulator's message").toContainText(refusal.message);
   await expect(alert).toContainText('Check that the queue policy allows S3 to send messages from this bucket');
   await expect(nameField(page)).toHaveValue('denied');
   await expect(triggerOf(destinationField(page)), 'the destination kept').toContainText(arn);

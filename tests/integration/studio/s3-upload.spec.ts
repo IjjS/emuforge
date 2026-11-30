@@ -44,7 +44,7 @@ test('studio.s3-upload-puts-files-in-a-folder', async ({ ctx, page }) => {
   const lines = new Lines(ctx);
   const p = checkPrefix(ctx, 'upload-put');
   const name = `${p}-up`;
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   await seeded.bucket(name);
   const note = { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('twenty bytes of text') };
   const blob = randomFile('blob.bin', 20 * MIB);

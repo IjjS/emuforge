@@ -1081,6 +1081,151 @@ export async function createKeyDirect(env: DirectEnv, port: number, description:
   return arn;
 }
 
+// The reads below hold no code of the emulator's (issue 731): the checks kept as browser checks use them, and the
+// functions above stay as they are for the checks of the tier full.
+
+/** What the create form sets on a bucket, read directly by `createdBucketDirect`. */
+export type CreatedBucket = Pick<
+  BucketProperties,
+  'versioning' | 'tags' | 'encryption' | 'objectLock' | 'publicAccessBlock' | 'ownership'
+>;
+
+/**
+ * The body of a direct read of the setting `sub` of `bucket`; `null` when it is not set: the emulator answers the
+ * read with the not-found status while a direct `HeadBucket` of the same bucket, asked after it, answers. Any other
+ * refusal, and a refusal with the bucket not there, fails the check.
+ */
+async function settingDirect(env: DirectEnv, port: number, bucket: string, sub: string, what: string): Promise<string | null> {
+  const answer = await signedS3(env, port, 'GET', `/${bucket}`, [[sub, '']]);
+  if ('error' in answer || answer.status !== 404) return answered(answer, 200, what);
+  answered(await signedS3(env, port, 'HEAD', `/${bucket}`), 200, `${what} answered 404; direct HeadBucket ${bucket}`);
+  return null;
+}
+
+/** The settings of `bucket` the create form sets, read directly, each "not set" as `null` (`settingDirect`). */
+export async function createdBucketDirect(env: DirectEnv, port: number, bucket: string): Promise<CreatedBucket> {
+  const read = (sub: string, operation: string) => settingDirect(env, port, bucket, sub, `direct ${operation} ${bucket}`);
+  const versioning = await read('versioning', 'GetBucketVersioning');
+  const tagsBody = await read('tagging', 'GetBucketTagging');
+  const encryptionBody = await read('encryption', 'GetBucketEncryption');
+  const lockBody = await read('object-lock', 'GetObjectLockConfiguration');
+  const blockBody = await read('publicAccessBlock', 'GetPublicAccessBlock');
+  const ownershipBody = await read('ownershipControls', 'GetBucketOwnershipControls');
+  const rule = encryptionBody === null ? null : (blocks(encryptionBody, 'Rule')[0] ?? '');
+  const retention = lockBody === null ? undefined : blocks(lockBody, 'DefaultRetention')[0];
+  return {
+    versioning: versioning === null ? null : element(versioning, 'Status'),
+    tags:
+      tagsBody === null
+        ? null
+        : blocks(tagsBody, 'Tag').map((t) => [element(t, 'Key') ?? '', element(t, 'Value') ?? ''] as [string, string]),
+    encryption:
+      rule === null
+        ? null
+        : {
+            algorithm: element(rule, 'SSEAlgorithm'),
+            keyId: element(rule, 'KMSMasterKeyID'),
+            bucketKey: element(rule, 'BucketKeyEnabled') === null ? null : element(rule, 'BucketKeyEnabled') === 'true',
+          },
+    objectLock:
+      lockBody === null
+        ? null
+        : {
+            enabled: element(lockBody, 'ObjectLockEnabled'),
+            retention:
+              retention === undefined
+                ? null
+                : {
+                    mode: element(retention, 'Mode'),
+                    days: numberOrNull(element(retention, 'Days')),
+                    years: numberOrNull(element(retention, 'Years')),
+                  },
+          },
+    publicAccessBlock:
+      blockBody === null
+        ? null
+        : {
+            BlockPublicAcls: element(blockBody, 'BlockPublicAcls') === 'true',
+            IgnorePublicAcls: element(blockBody, 'IgnorePublicAcls') === 'true',
+            BlockPublicPolicy: element(blockBody, 'BlockPublicPolicy') === 'true',
+            RestrictPublicBuckets: element(blockBody, 'RestrictPublicBuckets') === 'true',
+          },
+    ownership: ownershipBody === null ? null : element(ownershipBody, 'ObjectOwnership'),
+  };
+}
+
+/**
+ * Every item of `bucket` by a direct `ListObjectVersions`, as `objectVersionsDirect` gives them. `null` when the
+ * bucket is not there: the list is refused and a direct `ListBuckets` names no bucket of exactly that name. A refused
+ * list of a bucket that is there fails the check.
+ */
+export async function versionsListedDirect(
+  env: DirectEnv,
+  port: number,
+  bucket: string,
+  maxKeys = 1000,
+): Promise<DirectItem[] | null> {
+  const items: DirectItem[] = [];
+  let markers: [string, string][] = [];
+  for (let pages = 0; pages < 100; pages++) {
+    const answer = await signedS3(env, port, 'GET', `/${bucket}`, [
+      ['versions', ''],
+      ['max-keys', String(maxKeys)],
+      ...markers,
+    ]);
+    if ('error' in answer || answer.status !== 200) {
+      if (!(await listBucketsDirect(env, port, bucket)).some((held) => held.name === bucket)) return null;
+    }
+    const body = answered(answer, 200, `direct ListObjectVersions ${bucket}`);
+    for (const m of body.matchAll(/<(Version|DeleteMarker)>([\s\S]*?)<\/\1>/g)) {
+      items.push({
+        kind: m[1] === 'Version' ? 'version' : 'delete-marker',
+        key: element(m[2], 'Key') ?? '',
+        versionId: element(m[2], 'VersionId') ?? 'null',
+        isLatest: element(m[2], 'IsLatest') === 'true',
+      });
+    }
+    if (element(body, 'IsTruncated') !== 'true') return items;
+    markers = [
+      ['key-marker', element(body, 'NextKeyMarker') ?? ''],
+      ['version-id-marker', element(body, 'NextVersionIdMarker') ?? ''],
+    ];
+  }
+  throw new Error(`direct ListObjectVersions ${bucket}: more than 100 pages`);
+}
+
+/** `emptyBucketDirect`, listing through `versionsListedDirect`. */
+async function emptyBucketListed(
+  env: DirectEnv,
+  port: number,
+  bucket: string,
+  log: (line: string) => void = () => undefined,
+): Promise<DirectItem[] | null> {
+  const released = new Set<string>();
+  for (let round = 0; round < 10; round++) {
+    const items = await versionsListedDirect(env, port, bucket);
+    if (items === null || items.length === 0) return items;
+    const failures = await deleteItemsDirect(env, port, bucket, items);
+    log(`direct DeleteObjects ${bucket}: ${String(items.length)} items, ${String(failures.length)} failed`);
+    let progress = failures.length < items.length;
+    for (const f of failures) {
+      const id = `${f.key}\u0000${f.versionId ?? ''}`;
+      if (f.versionId === null || released.has(id)) continue;
+      released.add(id);
+      const off = await putLegalHoldDirect(env, port, bucket, f.key, f.versionId, 'OFF');
+      log(`direct PutObjectLegalHold OFF ${bucket}/${f.key}: ${shownDirect(off)}`);
+      progress = true;
+    }
+    if (!progress) return versionsListedDirect(env, port, bucket);
+  }
+  return versionsListedDirect(env, port, bucket);
+}
+
+/** `listed`: the cleanup lists a bucket's versions with `versionsListedDirect`, which holds no code of the emulator's. */
+export interface SeededOptions {
+  listed?: boolean;
+}
+
 /**
  * The buckets, KMS keys and SQS queues a check makes directly on the emulator on `port`, and the buckets its screen
  * makes (`track`). Each bucket is removed when the check ends, emptied first of every version and delete marker and
@@ -1096,8 +1241,16 @@ export class Seeded {
   constructor(
     private readonly ctx: Ctx,
     readonly port: number,
+    private readonly options: SeededOptions = {},
   ) {
     ctx.own(this);
+  }
+
+  /** Empties `name` directly: through the list of `options.listed`, or as before. */
+  private empty(name: string, log: (line: string) => void): Promise<DirectItem[] | null> {
+    return this.options.listed === true
+      ? emptyBucketListed(this.ctx, this.port, name, log)
+      : emptyBucketDirect(this.ctx, this.port, name, log);
   }
 
   /** `CreateBucket name`, signed for `region`, with its `LocationConstraint` when it is not `us-east-1`. */
@@ -1197,6 +1350,27 @@ export class Seeded {
     return arn;
   }
 
+  /**
+   * An SQS queue `name` with no policy, so one that does not allow S3 to send to it; returns its ARN. Removed with
+   * the others when the check ends.
+   */
+  async queueWithNoPolicy(name: string): Promise<string> {
+    const created = given(
+      await directSqs(this.ctx, this.port, 'CreateQueue', { QueueName: name }),
+      `direct SQS CreateQueue ${name}`,
+    );
+    const url = (JSON.parse(created.body) as { QueueUrl?: string }).QueueUrl ?? '';
+    this.queues.push(url);
+    const attributes = given(
+      await directSqs(this.ctx, this.port, 'GetQueueAttributes', { QueueUrl: url, AttributeNames: ['QueueArn'] }),
+      `direct SQS GetQueueAttributes ${name}`,
+    );
+    const arn = (JSON.parse(attributes.body) as { Attributes?: { QueueArn?: string } }).Attributes?.QueueArn;
+    if (typeof arn !== 'string' || arn === '') throw new EnvError(`direct SQS GetQueueAttributes ${name}: no QueueArn`);
+    this.ctx.log(`direct SQS CreateQueue ${name}, with no policy: ${arn}`);
+    return arn;
+  }
+
   /** Whether `name` was made by this check and is not removed yet. */
   has(name: string): boolean {
     return this.made.includes(name);
@@ -1204,7 +1378,7 @@ export class Seeded {
 
   /** Empties and deletes `name` now (a check's step); the bucket is no longer removed at the end. */
   async remove(name: string): Promise<void> {
-    await emptyBucketDirect(this.ctx, this.port, name, (line) => this.ctx.log(line));
+    await this.empty(name, (line) => this.ctx.log(line));
     const answer = await signedS3(this.ctx, this.port, 'DELETE', `/${name}`);
     this.ctx.log(`direct DeleteBucket ${name}: ${shownDirect(answer)}`);
     given(answer, `direct DeleteBucket ${name}`, [204]);
@@ -1216,7 +1390,7 @@ export class Seeded {
     for (const name of this.made.reverse()) {
       try {
         await abortUploadsDirect(this.ctx, this.port, name, log);
-        const left = await emptyBucketDirect(this.ctx, this.port, name, log);
+        const left = await this.empty(name, log);
         if (left !== null && left.length > 0) log(`${name} still holds ${String(left.length)} items`);
       } catch (e) {
         log(`emptying ${name} directly: ${e instanceof Error ? e.message : String(e)}`);

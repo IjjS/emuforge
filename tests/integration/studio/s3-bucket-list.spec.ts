@@ -106,7 +106,7 @@ test.describe(() => {
     const port = stack.emulatorPort;
     const lines = new Lines(ctx);
     const p = checkPrefix(ctx, 'shows');
-    const seeded = new Seeded(ctx, port);
+    const seeded = new Seeded(ctx, port, { listed: true });
     await seeded.bucket(`${p}-a`);
     await seeded.bucket(`${p}-b`, 'ap-northeast-2');
     await seeded.bucket(`${p}-c`);

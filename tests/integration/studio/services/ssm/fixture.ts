@@ -52,14 +52,10 @@ export async function fixture(ctx: Ctx, ownEmulator = false) {
   if (!ownEmulator)
     ctx.own({
       dispose: async () => {
-        for (const key of names) {
-          try {
-            await client.deleteParameter({ Name: key });
-          } catch (error) {
-            if (!(error instanceof Error && error.name === "ParameterNotFound"))
-              throw error;
-          }
-        }
+        // `DeleteParameters` answers for a name it does not hold without a refusal; it takes ten names a call.
+        const all = [...names];
+        for (let from = 0; from < all.length; from += 10)
+          await client.deleteParameters({ Names: all.slice(from, from + 10) });
       },
     });
   return {
@@ -80,6 +76,13 @@ export async function fixture(ctx: Ctx, ownEmulator = false) {
     async read(key = name) {
       return (await client.getParameter({ Name: key, WithDecryption: true }))
         .Parameter!;
+    },
+    /** The parameters a direct `DescribeParameters` filtered to exactly `key` gives: none once it is deleted. */
+    async held(key = name) {
+      const result = await client.describeParameters({
+        ParameterFilters: [{ Key: "Name", Option: "Equals", Values: [key] }],
+      });
+      return (result.Parameters ?? []).filter((parameter) => parameter.Name === key);
     },
     async metadata(key = name) {
       const result = await client.describeParameters({

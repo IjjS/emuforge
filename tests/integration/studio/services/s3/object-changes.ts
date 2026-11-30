@@ -13,7 +13,7 @@ export const sourceBody = 'local fixture\n';
 
 export async function seedSource(ctx: Ctx, tag: string, headers: Record<string, string> = {}) {
   const { emulatorPort: port } = await startStack(ctx);
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   const bucket = checkPrefix(ctx, tag);
   await seeded.bucket(bucket);
   const result = await s3Direct(ctx, port, {

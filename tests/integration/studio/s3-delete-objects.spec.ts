@@ -35,7 +35,7 @@ test('studio.s3-delete-objects-and-folders', async ({ ctx, page }) => {
   const lines = new Lines(ctx);
   const p = checkPrefix(ctx, 'delete-objects');
   const name = `${p}-del`;
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   await seeded.bucket(name);
   for (const key of ['keep.txt', 'a.txt', 'tmp/1.txt', 'tmp/2.txt']) await seeded.object(name, key, `body of ${key}`);
   const dialog = deleteDialog(page);

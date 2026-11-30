@@ -41,7 +41,7 @@ test.describe(() => {
     const lines = new Lines(ctx);
     const p = checkPrefix(ctx, 'objects-app');
     const name = `${p}-app`;
-    const seeded = new Seeded(ctx, port);
+    const seeded = new Seeded(ctx, port, { listed: true });
     await seeded.bucket(name);
     await seeded.object(name, 'a.txt', 'twelve bytes');
     for (const key of ['q?#%.txt', 'logs/2026/x.json', 'logs/2026/y.json', '한글/파일.txt']) {

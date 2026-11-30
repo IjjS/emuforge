@@ -1,4 +1,4 @@
-import { SecretsManager, type CreateSecretRequest } from '@aws-sdk/client-secrets-manager';
+import { SecretsManager, type CreateSecretRequest, type SecretListEntry } from '@aws-sdk/client-secrets-manager';
 import { KMS } from '@aws-sdk/client-kms';
 import { IAM } from '@aws-sdk/client-iam';
 import { Lambda } from '@aws-sdk/client-lambda';
@@ -43,6 +43,25 @@ export function direct(ctx: Ctx, port: number, region?: string) {
   return client;
 }
 
+/** The most pages a direct `ListSecrets` is followed before the check gives up. */
+const MOST_PAGES = 1000;
+
+/**
+ * The secrets of exactly `name` a direct `ListSecrets` gives, planned deletions included, read over its pages with
+ * no filter: the names are compared here.
+ */
+async function listed(client: SecretsManager, name: string): Promise<SecretListEntry[]> {
+  const found: SecretListEntry[] = [];
+  let token: string | undefined;
+  for (let pages = 0; pages < MOST_PAGES; pages++) {
+    const page = await client.listSecrets({ IncludePlannedDeletion: true, NextToken: token });
+    found.push(...(page.SecretList ?? []).filter((secret) => secret.Name === name));
+    if (!page.NextToken) return found;
+    token = page.NextToken;
+  }
+  throw new EnvError('a direct ListSecrets did not end in ' + MOST_PAGES + ' pages');
+}
+
 export async function fixture(ctx: Ctx, ownEmulator = false) {
   const stack = await startStack(ctx, { ownEmulator });
   const name = checkPrefix(ctx, ctx.id.split('secretsmanager-')[1]!) + '/secret';
@@ -51,11 +70,10 @@ export async function fixture(ctx: Ctx, ownEmulator = false) {
   if (!ownEmulator)
     ctx.own({
       dispose: async () => {
-        try {
-          await client.deleteSecret({ SecretId: name, ForceDeleteWithoutRecovery: true });
-        } catch (e) {
-          if (!(e instanceof Error && e.name === 'ResourceNotFoundException')) throw e;
-        }
+        // Only a secret the emulator still lists under exactly this name, and has not yet deleted, is deleted.
+        for (const secret of await listed(client, name))
+          if (secret.DeletedDate === undefined)
+            await client.deleteSecret({ SecretId: name, ForceDeleteWithoutRecovery: true });
       },
     });
   return {
@@ -115,19 +133,15 @@ export async function rotationFunction(ctx: Ctx, port: number, permitted: boolea
   }
 }
 
+/**
+ * Waits until the emulator no longer lists the fixture's secret, planned deletions included. The bound only keeps
+ * the wait from going on for ever.
+ */
 export async function waitForPurge(f: Awaited<ReturnType<typeof fixture>>) {
   await expect
-    .poll(
-      async () => {
-        try {
-          await f.describe();
-          return false;
-        } catch (error) {
-          if (error instanceof Error && error.name === 'ResourceNotFoundException') return true;
-          throw error;
-        }
-      },
-      { timeout: 30000, message: 'DescribeSecret reports ResourceNotFoundException after permanent deletion' },
-    )
-    .toBe(true);
+    .poll(async () => (await listed(f.client, f.name)).length, {
+      timeout: 30000,
+      message: 'a direct ListSecrets, planned deletions included, gives no secret of the name',
+    })
+    .toBe(0);
 }

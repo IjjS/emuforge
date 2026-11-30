@@ -16,7 +16,7 @@ export async function versionFixture(ctx: Ctx, tag: string) {
   const bucket = checkPrefix(ctx, tag);
   const filename = bucket + "-history.txt";
   const key = "reports/" + filename;
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   await seeded.bucket(bucket);
   return {
     bucket,

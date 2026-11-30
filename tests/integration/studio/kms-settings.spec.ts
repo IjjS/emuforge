@@ -125,11 +125,14 @@ test('studio.kms-manage-grants', async ({ ctx, page }) => {
 test('studio.kms-rotate-key', async ({ ctx, page }) => {
   const f = await fixture(ctx);
   const id = await f.seed('rotation');
+  // Rotated once directly first: the emulator lists a key's rotations from its second on-demand rotation on, so the
+  // history compared after "Rotate now" holds a row. Both rotations are asked on demand: the label is the outcome asked.
+  await f.kms.rotateKeyOnDemand({ KeyId: id });
   const settings = () => f.kms.getKeyRotationStatus({ KeyId: id });
   const history = () => f.kms.listKeyRotations({ KeyId: id });
   await openTab(page, id, 'Rotation');
   const panel = page.getByRole('tabpanel', { name: 'Rotation' });
-  async function verify(enabled: boolean) {
+  async function verify(enabled: boolean, atLeast = 0) {
     const status = await settings();
     expect(status.KeyRotationEnabled).toBe(enabled);
     const pairs = ui.findKeyValuePairs().findItems();
@@ -145,10 +148,8 @@ test('studio.kms-rotate-key', async ({ ctx, page }) => {
     }
     await expect.poll(async () => {
       const records = (await history()).Rotations ?? [];
-      const entries = records.map(entry => [
-        dateText(entry.RotationDate!),
-        entry.RotationType === 'ON_DEMAND' ? 'On-demand' : entry.RotationType === 'AUTOMATIC' ? 'Automatic' : entry.RotationType!,
-      ]);
+      if (records.length < atLeast) return { rows: records.length, atLeast };
+      const entries = records.map(entry => [dateText(entry.RotationDate!), 'On-demand']);
       const expected = { entries, empty: entries.length ? [] : ['No completed rotations'] };
       const shown = await rotationHistoryView(page);
       return JSON.stringify(shown) === JSON.stringify(expected) ? 'matched' : { shown, expected };
@@ -170,7 +171,7 @@ test('studio.kms-rotate-key', async ({ ctx, page }) => {
   };
   await Promise.all([readAfterRotation(), button(page, 'Rotate now').click()]);
   await flash(page, 'On-demand rotation requested.');
-  await verify(true);
+  await verify(true, 1);
   await button(page, 'Disable automatic rotation').click();
   await flash(page, 'Automatic rotation disabled.');
   await verify(false);

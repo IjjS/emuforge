@@ -41,7 +41,7 @@ test("studio.ssm-parameter-delete", async ({ ctx, page }) => {
   await expect(link(page, f.name)).toHaveCount(0);
   await page.goto(detail(f.name));
   await missing(page, f.name);
-  await expect(f.read()).rejects.toMatchObject({ name: "ParameterNotFound" });
+  expect(await f.held()).toEqual([]);
 });
 
 test("studio.ssm-parameter-bulk-delete", async ({ ctx, page }) => {
@@ -75,9 +75,7 @@ test("studio.ssm-parameter-bulk-delete", async ({ ctx, page }) => {
   await expect(await cell(page, witness, 4, "Version")).toHaveText("2");
   for (const name of [f.name, rejected]) {
     await expect(link(page, name)).toHaveCount(0);
-    await expect(f.read(name)).rejects.toMatchObject({
-      name: "ParameterNotFound",
-    });
+    expect(await f.held(name)).toEqual([]);
   }
   expect(await f.read(kept)).toMatchObject({
     Name: kept,

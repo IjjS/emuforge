@@ -27,6 +27,7 @@ import {
   BUCKETS_PATH,
   bucketNamesDirect,
   bucketPropertiesDirect,
+  createdBucketDirect,
   CREATE,
   expectNames,
   filterFor,
@@ -95,7 +96,7 @@ test('studio.s3-create-bucket-appears-in-the-emulator', async ({ ctx, page }) =>
   const lines = new Lines(ctx);
   const p = checkPrefix(ctx, 'create-appears');
   const name = `${p}-plain`;
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   seeded.track(name);
   const f = form(page);
 
@@ -121,7 +122,7 @@ test('studio.s3-create-bucket-appears-in-the-emulator', async ({ ctx, page }) =>
       const bucket = (await listBucketsDirect(ctx, port, name)).find((b) => b.name === name);
       expect(bucket, `a direct ListBuckets lists ${name}`).toBeDefined();
       expect(bucket?.region, `the Region of ${name}`).toBe('us-east-1');
-      const props = await bucketPropertiesDirect(ctx, port, name);
+      const props = await createdBucketDirect(ctx, port, name);
       ctx.log(`direct properties of ${name}: ${JSON.stringify(props)}`);
       expect(props.ownership, 'ownership').toBe('BucketOwnerEnforced');
       expect(props.publicAccessBlock, 'the public access settings').toEqual({

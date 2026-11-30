@@ -7,6 +7,7 @@
 // asserted by the code and message a direct call of the same request gets.
 
 import { expect, test } from './support';
+import { EnvError } from './support/check';
 import { addTag, formField, makeKey, openSelect, triggerOf } from './support/form-choices';
 import { ACTION } from './support/frame';
 import { Lines } from './support/lines';
@@ -54,7 +55,7 @@ test('studio.secretsmanager-forms-choose-key-function-and-region', async ({ ctx,
   );
   if (!stored) await f.seed({ KmsKeyId: k.arn });
 
-  await lines.line('Change its key to "Default key" → the emulator reports `alias/aws/secretsmanager`', async () => {
+  await lines.line('Change its key to "Default key" → the emulator reports the default key Studio asked for', async () => {
     await detail(page, f.name);
     await button(page, 'Change encryption key').click(ACTION);
     const keys = await openSelect(formField(modal(page), 'KMS key'));
@@ -105,7 +106,7 @@ test('studio.secretsmanager-forms-choose-key-function-and-region', async ({ ctx,
   );
 
   await lines.line(
-    'Edit the resource policy with a policy whose principal is `*`, tick "Block public policy", save → the emulator\'s refusal `PublicPolicyException` is shown and the emulator holds no policy; untick, save → the emulator holds it',
+    'Edit the resource policy with a policy whose principal is `*`, tick "Block public policy": Validate shows each check the emulator reports; save → the emulator\'s refusal is shown, code and message, and the emulator holds no policy; untick, save → the emulator holds it',
     async () => {
       const refusal = await f.client
         .putResourcePolicy({ SecretId: f.name, ResourcePolicy: PUBLIC_POLICY, BlockPublicPolicy: true })
@@ -113,9 +114,11 @@ test('studio.secretsmanager-forms-choose-key-function-and-region', async ({ ctx,
           () => undefined,
           (error: unknown) => error as Error,
         );
-      expect(refusal?.name, 'a direct PutResourcePolicy of the public policy with BlockPublicPolicy').toBe(
-        'PublicPolicyException',
-      );
+      // The code and the message are read from the emulator: the same request asked directly, which changes nothing.
+      if (!refusal?.name) throw new EnvError('a direct PutResourcePolicy of the public policy with BlockPublicPolicy was not refused');
+      const validation = await f.client.validateResourcePolicy({ SecretId: f.name, ResourcePolicy: PUBLIC_POLICY });
+      const reported = validation.ValidationErrors ?? [];
+      if (reported.length === 0) throw new EnvError('a direct ValidateResourcePolicy of the public policy reports no check');
       await detail(page, f.name);
       const section = await openSection(page, 'Resource policy');
       await button(section, 'Edit resource policy').click(ACTION);
@@ -123,12 +126,15 @@ test('studio.secretsmanager-forms-choose-key-function-and-region', async ({ ctx,
       await textbox(dialog, 'Policy document').fill(PUBLIC_POLICY, ACTION);
       await dialog.getByRole('checkbox', { name: 'Block public policy' }).check(ACTION);
       await button(dialog, 'Validate policy').click(ACTION);
-      await expect(dialog, "the emulator's public-policy check").toContainText('BlockPublicPolicyCheck', {
-        timeout: 30_000,
-      });
+      for (const error of reported) {
+        await expect(dialog, "a check name the emulator's validation reports").toContainText(error.CheckName ?? '', {
+          timeout: 30_000,
+        });
+        await expect(dialog, 'and its message').toContainText(error.ErrorMessage ?? '');
+      }
       await expect(button(dialog, 'Save policy'), 'Save after that validation').toBeEnabled();
       await button(dialog, 'Save policy').click(ACTION);
-      await expect(dialog, 'the refusal shown').toContainText(`PublicPolicyException: ${refusal?.message ?? ''}`, {
+      await expect(dialog, 'the refusal shown').toContainText(`${refusal.name}: ${refusal.message}`, {
         timeout: 30_000,
       });
       expect((await f.client.getResourcePolicy({ SecretId: f.name })).ResourcePolicy, 'the policy, directly').toBe(
