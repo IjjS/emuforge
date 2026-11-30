@@ -296,6 +296,34 @@ describe('"Create policy"', () => {
     expect(createPolicy).toHaveBeenCalledTimes(1);
   });
 
+  it('a refused create: the form stays with the code and the message of the failure and the name, the description and the document as typed', async () => {
+    createPolicy.mockRejectedValue(
+      new api.IamError({
+        kind: 'other',
+        operation: 'CreatePolicy',
+        code: 'MalformedPolicyDocument',
+        message: 'Syntax errors in policy.',
+      }),
+    );
+    const router = open();
+    await opened();
+    type(nameField(), 'p-refused');
+    type(descriptionField(), 'made in studio');
+    type(documentField(), DOC_A);
+    submit();
+
+    await waitFor(() => {
+      expect(screen.getByRole('main').textContent).toContain('MalformedPolicyDocument: Syntax errors in policy.');
+    });
+    expect(router.state.location.pathname).toBe('/aws/iam/policies/create');
+    expect(screen.getByRole('heading', { level: 1, name: 'Create policy' })).toBeInTheDocument();
+    expect(nameField().value).toBe('p-refused');
+    expect(descriptionField().value).toBe('made in studio');
+    expect(documentField().value).toBe(DOC_A);
+    expect(createPolicy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Policy p-refused created\./)).toBeNull();
+  });
+
   it('leads to the list at once on "Cancel" with nothing changed', async () => {
     const router = open();
     await opened();
