@@ -714,8 +714,9 @@ export async function open(page: Page, path: string, h1: string): Promise<void> 
 }
 
 /**
- * The option of S4's open list that holds `value` (a queue's URL, a function's ARN), by the select's own test
- * selector. Not by its text: Cloudscape writes the label of a highlighted option a second time, for screen readers.
+ * The option that holds `value` in the open list of a select of the page's content (an attribute's type on the
+ * publish form, a subscription's setting), by the select's own test selector. Not by its text: Cloudscape writes the
+ * label of a highlighted option a second time, for screen readers, and an option's name holds its description.
  */
 function choice(page: Page, value: string): Locator {
   return page.getByRole('main').locator(
