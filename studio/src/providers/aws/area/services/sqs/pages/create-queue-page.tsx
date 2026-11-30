@@ -421,7 +421,11 @@ export function CreateQueuePage({ connection }: ScreenPageProps) {
 
             <Container header={<Header variant="h2">Message size and encryption</Header>}>
               <SpaceBetween size="l">
-                <FormField label="Maximum message size - optional" constraintText={SIZE_RULE} errorText={messages.maxSize}>
+                <FormField
+                  label="Maximum message size - optional"
+                  constraintText={SIZE_RULE}
+                  errorText={messages.maxSize}
+                >
                   <Input
                     ref={maxSizeRef}
                     inputMode="numeric"

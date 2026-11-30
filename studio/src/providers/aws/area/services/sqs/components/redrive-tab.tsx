@@ -21,7 +21,15 @@ import { noQueuesText, queueChoices, type QueueItem } from '../../../components/
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import { OPERATIONS, type MoveRequest, type MoveTask, type QueueDetails } from '../api';
-import { MAX_MOVE_RATE, moveRateMessage, nameFromArn, NONE, queuePath, wholeNumber, type QueueSettings } from '../format';
+import {
+  MAX_MOVE_RATE,
+  moveRateMessage,
+  nameFromArn,
+  NONE,
+  queuePath,
+  wholeNumber,
+  type QueueSettings,
+} from '../format';
 import { useCancelMoveTask, useMoveTasks, useStartMoveTask } from '../queries';
 import { actionFailureOf, usePageSignal } from './page-signal';
 

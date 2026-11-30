@@ -201,11 +201,6 @@ export const FIFO_SUFFIX = '.fifo';
 /** The longest name the emulator takes, a FIFO queue's suffix included. */
 export const MAX_NAME_LENGTH = 80;
 
-/** A name of the type `kind`: a FIFO queue's ends with `.fifo`, a standard queue's does not. */
-export function isNameOfKind(name: string, kind: QueueKind): boolean {
-  return name.endsWith(FIFO_SUFFIX) === (kind === 'fifo');
-}
-
 const NAME_CHARACTERS = /^[A-Za-z0-9_-]+$/;
 
 /**
@@ -288,5 +283,7 @@ export function moveRateMessage(text: string): string | undefined {
     return undefined;
   }
   const value = wholeNumber(rate);
-  return value !== undefined && value >= 1 && value <= MAX_MOVE_RATE ? undefined : 'Enter a whole number from 1 to 500.';
+  return value !== undefined && value >= 1 && value <= MAX_MOVE_RATE
+    ? undefined
+    : 'Enter a whole number from 1 to 500.';
 }
