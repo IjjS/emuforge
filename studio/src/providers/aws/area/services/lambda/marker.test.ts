@@ -21,7 +21,24 @@ describe('a text that can match a name', () => {
 
 describe('the run of names that start with a text', () => {
   const LONG_B = `${'x'.repeat(63)}b`;
-  const NAMES = ['Q84', '_a', '-z', 'a', 'a-', 'a0', 'aA', 'a_', 'aa', 'ab-', 'abb', 'abc', 'abc-', 'abc-x', 'abd', 'b'];
+  const NAMES = [
+    'Q84',
+    '_a',
+    '-z',
+    'a',
+    'a-',
+    'a0',
+    'aA',
+    'a_',
+    'aa',
+    'ab-',
+    'abb',
+    'abc',
+    'abc-',
+    'abc-x',
+    'abd',
+    'b',
+  ];
   // Code point order, as the emulator sorts: every name here is ASCII, so UTF-16 order is code point order.
   const sorted = [...NAMES, LONG_B].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const items = sorted.map((name) => ({ name }));
