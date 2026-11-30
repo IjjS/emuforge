@@ -24,8 +24,7 @@ import type { StateMachine } from '../machine-api';
 // and the reuse period when set), the logging level and tracing, read-only. Every value is the emulator's.
 
 /** What a deleting machine's status says. */
-export const DELETING_DESCRIPTION =
-  'The state machine is being deleted. The emulator removes it once its running executions stop.';
+export const DELETING_DESCRIPTION = 'The state machine is being deleted.';
 
 function Status({ status }: { status: string | undefined }) {
   const word = machineStatusWord(status);

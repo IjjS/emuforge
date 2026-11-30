@@ -78,8 +78,6 @@ describe("a state machine's details", () => {
 
   it('a deleting machine: "Deleting" with what the emulator does with it', () => {
     const shown = details({ ...ACTIVE, status: 'DELETING' });
-    expect(shown.get('Status')).toBe(
-      'DeletingThe state machine is being deleted. The emulator removes it once its running executions stop.',
-    );
+    expect(shown.get('Status')).toBe('DeletingThe state machine is being deleted.');
   });
 });
