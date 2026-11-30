@@ -7,6 +7,7 @@ import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
+import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
 import Textarea from '@cloudscape-design/components/textarea';
@@ -540,6 +541,10 @@ function KeyEditor({
   onCancel: () => void;
 }) {
   const [error, setError] = useState<FlashItem>();
+  const selectRef = useRef<SelectProps.Ref>(null);
+  useLayoutEffect(() => {
+    selectRef.current?.focus();
+  }, []);
   const choice = useStartedChoice<KmsKeyChoice>(
     kmsKeyChoices(connection.engineOrigin, { spec: 'SYMMETRIC_DEFAULT' }),
     start === undefined ? undefined : startedKey(start),
@@ -587,6 +592,7 @@ function KeyEditor({
           {/* The section's heading is the field's label; the select carries it as its accessible name. */}
           <FormField description={KEY_DESCRIPTION}>
             <ChoiceSelect<KmsKeyChoice>
+              selectRef={selectRef}
               source={choice.source}
               connection={connection}
               things="KMS keys"

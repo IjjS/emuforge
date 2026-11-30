@@ -683,6 +683,7 @@ describe('the encryption key setting (issue 681, T2)', () => {
     expect(settingsContent()?.findSelect()).toBeNull();
     fireEvent.click(edit);
     await keySelect();
+    expect(screen.getByRole('button', { name: /^Encryption key/ })).toHaveFocus();
     expect(screen.getAllByText('Encryption key')).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /^Encryption key/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
