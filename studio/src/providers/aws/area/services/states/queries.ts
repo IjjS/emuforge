@@ -53,22 +53,57 @@ export function useStateMachineListing(endpoint: string | undefined): TokenListi
   });
 }
 
+/** The key of the machines a delete has hidden from S1; it is not under `STATES_KEY`, so no read of the service touches it. */
+const HIDDEN_KEY = ['aws', 'states-hidden'] as const;
+
+/** The ARNs of deleted machines S1 leaves out, each with the page (from 1) of S1 it is hidden from. */
+export type HiddenMachines = Readonly<Record<string, number>>;
+
+const NONE_HIDDEN: HiddenMachines = {};
+
 /**
- * "Delete" of a state machine, from S1 or S3. On success the service's reads already out are cancelled, and the
- * service's reads are invalidated, so the list reads again: a read out before the delete may answer from before it,
- * and an invalidation does not start a read of a query that has no data yet while one is out. A failure rejects with
- * its `RequestError` and changes nothing that is read.
+ * The machines a delete has hidden, kept in the query client where S1 and S3 both reach them: the emulator may still
+ * list a machine in a read sent right after its delete (1.0.828). `forget` drops ARNs a read no longer holds.
+ */
+export function useHiddenMachines(): { hidden: HiddenMachines; forget: (arns: string[]) => void } {
+  const client = useQueryClient();
+  const { data } = useQuery<HiddenMachines>({
+    queryKey: HIDDEN_KEY,
+    queryFn: () => client.getQueryData<HiddenMachines>(HIDDEN_KEY) ?? NONE_HIDDEN,
+    initialData: NONE_HIDDEN,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  const forget = useCallback(
+    (arns: string[]) => {
+      client.setQueryData<HiddenMachines>(HIDDEN_KEY, (previous) =>
+        Object.fromEntries(Object.entries(previous ?? NONE_HIDDEN).filter(([arn]) => !arns.includes(arn))),
+      );
+    },
+    [client],
+  );
+  return { hidden: data, forget };
+}
+
+/**
+ * "Delete" of a state machine, from S1 or S3. On success the machine's ARN is hidden from S1 (from `page`, the page of
+ * S1 shown; 1 from S3), the service's reads already out are cancelled, and the service's reads are invalidated, so the
+ * list reads again: a read out before the delete may answer from before it, and an invalidation does not start a read
+ * of a query that has no data yet while one is out. A failure rejects with its `RequestError` and changes nothing that
+ * is read.
  */
 export function useDeleteStateMachine(
   endpoint: string | undefined,
-): (arn: string, signal: AbortSignal) => Promise<void> {
+): (arn: string, signal: AbortSignal, page?: number) => Promise<void> {
   const client = useQueryClient();
   return useCallback(
-    async (arn: string, signal: AbortSignal) => {
+    async (arn: string, signal: AbortSignal, page = 1) => {
       if (endpoint === undefined) {
         noEndpoint();
       }
       await deleteStateMachine(endpoint, arn, signal);
+      client.setQueryData<HiddenMachines>(HIDDEN_KEY, (previous) => ({ ...(previous ?? NONE_HIDDEN), [arn]: page }));
       await client.cancelQueries({ queryKey: STATES_KEY });
       void client.invalidateQueries({ queryKey: STATES_KEY });
     },

@@ -14,7 +14,7 @@ const ui = createWrapper();
 const NAME = 'orders';
 const ENGINE = 'http://127.0.0.1:8611';
 const BODY =
-  'The state machine is removed from your local emulator. This cannot be undone. A state machine with running executions is kept, marked Deleting, until they stop.';
+  'The state machine is removed from your local emulator. This cannot be undone.';
 const LABEL = "To confirm, type the state machine's name.";
 
 function Host({ children }: { children: ReactElement }) {

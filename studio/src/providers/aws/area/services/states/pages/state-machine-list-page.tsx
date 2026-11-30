@@ -5,7 +5,7 @@ import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -20,7 +20,7 @@ import { ValueText } from '../../../components/value-text';
 import { DeleteStateMachineDialog } from '../components/delete-state-machine-dialog';
 import { CREATE_STATE_MACHINE_PATH, machineHref, machineLabel, typeWord } from '../format';
 import { OPERATIONS, type StateMachineRow } from '../machines-api';
-import { useDeleteStateMachine, useStateMachineListing } from '../queries';
+import { useDeleteStateMachine, useHiddenMachines, useStateMachineListing } from '../queries';
 
 // Step Functions' state machines, S1 (issue 86, requirement S1; design tasks 1 and 6): every state machine of the
 // emulator, a page of `ListStateMachines` at a time on the API's own tokens, in the emulator's order. `ListStateMachines`
@@ -75,20 +75,30 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
   const listing = useStateMachineListing(connection.engineOrigin);
   const { items, refresh, currentPage, goToPage } = listing;
   const loaded = items !== undefined && !listing.loading;
-  // A machine deleted is left out until a read of the list no longer holds it: the emulator may still list it right after.
-  const [deletedArns, setDeletedArns] = useState<string[]>([]);
+  // A machine deleted is left out until a read of the page it was hidden from no longer holds it: the emulator may still
+  // list it right after. The ARNs are kept in the query client, so a delete from S3 is left out here too.
+  const { hidden, forget } = useHiddenMachines();
+  const shown = items === undefined ? undefined : items.filter((row) => hidden[row.arn] === undefined);
   const [readItems, setReadItems] = useState(items);
   if (readItems !== items) {
-    // A new read: an ARN the read no longer holds is forgotten.
+    // A new read: a selected machine it no longer shows is not selected any more, unless its dialog is open.
     setReadItems(items);
-    if (items !== undefined) {
-      const kept = deletedArns.filter((arn) => items.some((row) => row.arn === arn));
-      if (kept.length !== deletedArns.length) {
-        setDeletedArns(kept);
-      }
+    if (shown !== undefined && selected !== undefined && !deleteOpen && !shown.some((row) => row.arn === selected.arn)) {
+      setSelected(undefined);
     }
   }
-  const shown = items === undefined ? undefined : items.filter((row) => !deletedArns.includes(row.arn));
+  useEffect(() => {
+    // An ARN the read of its own page no longer holds is forgotten.
+    if (items === undefined) {
+      return;
+    }
+    const gone = Object.entries(hidden)
+      .filter(([arn, page]) => page === currentPage && !items.some((row) => row.arn === arn))
+      .map(([arn]) => arn);
+    if (gone.length > 0) {
+      forget(gone);
+    }
+  }, [items, currentPage, hidden, forget]);
   const state = bodyState({ items: shown, failure: listing.failure }, connection);
   const rows: StateMachineRow[] = shown ?? [];
 
@@ -106,7 +116,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
     const signal = pageSignal();
     setDeleting(true);
     setDeleteFailure(undefined);
-    removeMachine(arn, signal).then(
+    removeMachine(arn, signal, lastOnPage ? 1 : currentPage).then(
       () => {
         if (signal.aborted) {
           return;
@@ -114,7 +124,6 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
         setDeleting(false);
         setDeleteOpen(false);
         setSelected(undefined);
-        setDeletedArns((previous) => (previous.includes(arn) ? previous : [...previous, arn]));
         // The page shown is then empty: the list goes to its first page and reads it.
         if (lastOnPage) {
           goToPage(1);
