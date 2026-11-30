@@ -498,7 +498,7 @@ describe('S5, a task', () => {
     expect(item).toContain('The referenced task was not found');
   });
 
-  it('the task MISSING → "No task abc" with a link to the cluster\'s page', async () => {
+  it('the task MISSING → "No task abc" with a link to the cluster\'s page, and no "Stop task"', async () => {
     vi.mocked(tasks.getTask).mockResolvedValue({ found: false });
     open();
     expect(await screen.findByText('No task abc')).toBeInTheDocument();
@@ -508,6 +508,7 @@ describe('S5, a task', () => {
     for (const link of links) {
       expect(link).toHaveAttribute('href', '/aws/ecs/clusters/cluster/dev');
     }
+    expect(screen.queryByRole('button', { name: 'Stop task' })).toBeNull();
   });
 
   it("the cluster not found → the cluster's not-found state and no task read", async () => {
@@ -650,6 +651,38 @@ describe('S5, a task', () => {
     expect(text(alert?.getElement())).toContain('Task stopped: TaskFailedToStart');
     expect(text(alert?.getElement())).not.toContain('Exit code');
     expect(icon(alert?.getElement(), 'Error')).toBeInTheDocument();
+  });
+
+  it('a task stopped with TaskFailedToStart and a stopped reason → "Stop code" shows the code, the reason is text, and the outcome is an error', async () => {
+    vi.mocked(tasks.getTask).mockImplementation(() =>
+      Promise.resolve(
+        found(
+          task({
+            lastStatus: 'STOPPED',
+            desiredStatus: 'STOPPED',
+            stopCode: 'TaskFailedToStart',
+            stoppedReason: 'Task failed to start: no public IP',
+            containers: [{ name: 'app', image: 'busybox:1', status: 'STOPPED' }],
+          }),
+        ),
+      ),
+    );
+    open();
+    await details();
+    expect(pairs()).toMatchObject({
+      'Last status': 'Stopped',
+      'Stop code': 'TaskFailedToStart',
+      'Stopped reason': 'Task failed to start: no public IP',
+    });
+    const alert = await waitFor(() => {
+      const found = outcome();
+      expect(found).toBeDefined();
+      return found;
+    });
+    expect(text(alert?.getElement())).toContain('Task stopped: TaskFailedToStart');
+    expect(text(alert?.getElement())).toContain('Task failed to start: no public IP');
+    expect(icon(alert?.getElement(), 'Error')).toBeInTheDocument();
+    expect(icon(alert?.getElement(), 'Info')).toBeNull();
   });
 
   it('a running task → no Alert, Last status a success StatusIndicator, and no revision read', async () => {
