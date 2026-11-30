@@ -15,6 +15,7 @@ import {
   makeProfile,
   Network,
   seeded,
+  pagesFromAFullFirst,
   twoPages,
   zonesDirect,
   type ChoicePage,
@@ -208,21 +209,14 @@ test('studio.ec2-request-area-network-choices', async ({ ctx, studio }) => {
 
   // Security groups.
   const groupsOfVpc = (await groupsDirect(ctx, port, { 'vpc-id': vpc })).map((each) => each.id).sort();
-  const firstGroups = await api.listSecurityGroupChoices(studio.endpoint, { vpcId: vpc }, undefined, studio.signal);
-  expect(firstGroups.choices.length, 'the first page of the groups of the VPC holds a page').toBe(
+  const groupChoices = await pagesFromAFullFirst(
+    'listSecurityGroupChoices of the VPC',
     api.SECURITY_GROUPS_PAGE_SIZE,
+    (token) => paged(api.listSecurityGroupChoices(studio.endpoint, { vpcId: vpc }, token, studio.signal)),
   );
-  expect(firstGroups.nextToken, 'and gives a token').toBeTruthy();
-  const restGroups = await api.listSecurityGroupChoices(
-    studio.endpoint,
-    { vpcId: vpc },
-    firstGroups.nextToken,
-    studio.signal,
-  );
-  expect(restGroups.nextToken, 'the second page gives no token').toBeUndefined();
   expect(
-    [...firstGroups.choices, ...restGroups.choices].map((each) => each.id).sort(),
-    'the two pages hold the groups the emulator reports for the VPC, once each',
+    groupChoices.map((each) => each.id).sort(),
+    'the pages hold the groups the emulator reports for the VPC, once each',
   ).toEqual(groupsOfVpc);
   for (const id of groups) expect(groupsOfVpc, `the emulator holds ${id} in the VPC`).toContain(id);
   const byText = await api.listSecurityGroupChoices(

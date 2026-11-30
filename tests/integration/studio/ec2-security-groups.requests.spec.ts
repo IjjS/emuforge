@@ -9,7 +9,7 @@ import {
   Network,
   seeded,
   tagsDirect,
-  twoPages,
+  pagesFromAFullFirst,
   type NewRule,
   type StudioRule,
 } from './services/ec2/ec2-requests';
@@ -29,11 +29,15 @@ test('studio.ec2-request-security-groups', async ({ ctx, studio }) => {
   const made: Record<string, string> = {};
   for (const name of names) made[await seed.group(name, `described ${name}`, vpc)] = name;
 
-  // Two pages.
-  const listed = await twoPages('listSecurityGroups with the prefix', api.GROUPS_PAGE_SIZE, async (token) => {
-    const page = await api.listSecurityGroups(studio.endpoint, prefix, token, studio.signal);
-    return { items: page.groups, next: page.nextToken };
-  });
+  // A full first page and a token, then the rest.
+  const listed = await pagesFromAFullFirst(
+    'listSecurityGroups with the prefix',
+    api.GROUPS_PAGE_SIZE,
+    async (token) => {
+      const page = await api.listSecurityGroups(studio.endpoint, prefix, token, studio.signal);
+      return { items: page.groups, next: page.nextToken };
+    },
+  );
   expect(
     Object.fromEntries(listed.map((each) => [each.id, each.name])),
     'the 51 IDs once each, each name as the emulator holds it',

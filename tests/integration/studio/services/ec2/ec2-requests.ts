@@ -406,6 +406,26 @@ export async function twoPages<T extends { id: string }>(
   return all;
 }
 
+/**
+ * The pages a list gives for a Given of more than its page: asserts that the first holds a page and gives a token and
+ * that no item is given twice, and returns every item, read to the end by the tokens given. The emulator's list of
+ * security groups gives a token on the page that holds its last items, so the count of pages is not asserted.
+ */
+export async function pagesFromAFullFirst<T extends { id: string }>(
+  what: string,
+  size: number,
+  read: (token: string | undefined) => Promise<{ items: T[]; next: string | undefined }>,
+): Promise<T[]> {
+  const first = await read(undefined);
+  expect(first.items.length, `${what}: the first page holds a page`).toBe(size);
+  expect(first.next, `${what}: the first page gives a token`).toBeTruthy();
+  const rest = await everyPage((token) => read(token ?? first.next));
+  expect(rest.length, `${what}: the pages after the first hold the rest`).toBeGreaterThan(0);
+  const all = [...first.items, ...rest];
+  expect(new Set(all.map((each) => each.id)).size, `${what}: no item is given twice`).toBe(all.length);
+  return all;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // What a check makes and asks directly.
 // ---------------------------------------------------------------------------------------------------------------
