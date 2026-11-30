@@ -5,7 +5,7 @@
 // - the function `structure-function`: `nodejs22.x`, `x86_64`, the description "Seeded for the structure score",
 //   a function URL;
 // - the function `structure-report`: `python3.13`, `arm64`, no description;
-// - both functions `Active` before the script ends.
+// - both functions settled, as Studio reads a function's state, before the script ends.
 //
 // The `pm` runs it from the checkout's root against the emulator of a run, before `pm-structure` scores the specs
 // under `studio/references/console/lambda/`:
@@ -17,6 +17,8 @@
 // operation, a name and the emulator's status. What already exists is kept, so a second run changes nothing. It exits
 // 0 once the seeded state holds, 1 otherwise.
 
+import path from 'node:path';
+
 import {
   createFunctionDirect,
   createFunctionUrlDirect,
@@ -26,7 +28,7 @@ import {
   getRoleDirect,
   roleArnOf,
   shownDirect,
-  waitForState,
+  settledFunction,
   type Caller,
   type FunctionOptions,
 } from './lambda';
@@ -64,7 +66,7 @@ function portArgument(argv: string[]): number {
   return port;
 }
 
-async function seed(caller: Caller, port: number): Promise<void> {
+async function seed(caller: Caller & { studioDir: string }, port: number): Promise<void> {
   let roleArn = (await getRoleDirect(caller, port, ROLE))?.arn ?? null;
   if (roleArn === null) {
     const made = await createRoleDirect(caller, port, ROLE);
@@ -79,8 +81,7 @@ async function seed(caller: Caller, port: number): Promise<void> {
       });
       if ('error' in made || made.status !== 201) throw new Error(`CreateFunction ${name}: ${shownDirect(made)}`);
     }
-    const state = await waitForState(caller, port, name);
-    if (state !== 'Active') throw new Error(`${name} is ${String(state)}, not Active`);
+    await settledFunction(caller, port, name, 'given');
     if (url && (await functionUrlDirect(caller, port, name)) === null) {
       const made = await createFunctionUrlDirect(caller, port, name);
       if ('error' in made || made.status !== 201) {
@@ -90,8 +91,10 @@ async function seed(caller: Caller, port: number): Promise<void> {
   }
 }
 
-const caller: Caller = {
+// Run from the checkout's root: Studio's own reading of a function's state is loaded from `studio/src`.
+const caller: Caller & { studioDir: string } = {
   home: process.env.HOME ?? '',
+  studioDir: path.join(process.cwd(), 'studio'),
   log: (line: string) => console.log(redact(line)),
 };
 

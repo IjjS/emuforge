@@ -21,6 +21,7 @@ import {
   getFunctionDirect,
   getRoleDirect,
   LambdaSeeded,
+  shownDirect,
 } from './services/lambda/lambda';
 import {
   ACTIONS,
@@ -88,7 +89,7 @@ test('studio.lambda-function-delete-removes-functions-from-the-emulator', async 
   );
 
   await lines.line(
-    '"Delete" → the success item "2 functions were deleted from the local emulator.", the list shows the third function only, and a direct `GetFunction` answers `ResourceNotFoundException` for both and returns the third',
+    '"Delete" → the success item "2 functions were deleted from the local emulator.", the list shows the third function only, and the emulator, asked directly, holds neither of the two (no `GetFunction` finds them, and a direct `ListFunctions` under the filter gives the third alone) and returns the third',
     async () => {
       // The Given: the dialog of the line before, open for the two with `confirm` typed, whether or not that line held.
       if (!(await d.dialog.isVisible())) {
@@ -102,15 +103,16 @@ test('studio.lambda-function-delete-removes-functions-from-the-emulator', async 
       await expectNames(page, [third], 'the rows under the filter <p>-one- after the delete');
       for (const name of [first, second]) {
         const read = await getFunctionDirect(ctx, port, name);
-        expect(read.found ? 'found' : read.errorType, `a direct GetFunction ${name}`).toBe('ResourceNotFoundException');
+        expect(read.found, `a direct GetFunction ${name} finds it`).toBe(false);
       }
+      expect(await functionNamesDirect(ctx, port, one), 'a direct ListFunctions under the filter').toEqual([third]);
       const kept = await getFunctionDirect(ctx, port, third);
       expect(kept.found, `a direct GetFunction ${third} returns it`).toBe(true);
     },
   );
 
   await lines.line(
-    'With a function selected and the dialog open, delete it directly, type `confirm`, "Delete" → an error item "Deleting <name> failed" with `ResourceNotFoundException` and the emulator\'s message; the list no longer shows it',
+    'With a function selected and the dialog open, delete it directly, type `confirm`, "Delete" → an error item "Deleting <name> failed" with the code and the message the emulator gives a second direct `DeleteFunction` of it; the list no longer shows it',
     async () => {
       const two = `${p}-two-`;
       const gone = `${two}gone`;
@@ -123,8 +125,9 @@ test('studio.lambda-function-delete-removes-functions-from-the-emulator', async 
       // What the emulator answers a DeleteFunction of a function it no longer holds: the code and message the error
       // item is to show. The function is already gone, so this changes nothing.
       const refused = await deleteFunctionDirect(ctx, port, gone);
-      expect('error' in refused ? refused.error : refused.errorType, `a second direct DeleteFunction ${gone}`).toBe(
-        'ResourceNotFoundException',
+      const code = 'error' in refused ? '' : (refused.errorType ?? '');
+      expect(code, `a second direct DeleteFunction ${gone} is refused with a code: ${shownDirect(refused)}`).not.toBe(
+        '',
       );
       const message = 'error' in refused ? '' : (refused.message ?? '');
       expect(message, "the emulator's message for it").not.toBe('');
@@ -133,8 +136,8 @@ test('studio.lambda-function-delete-removes-functions-from-the-emulator', async 
       await expect(d.dialog, `the dialog "${DELETE_DIALOG}" closes`).toHaveCount(0);
       await expectFlash(
         page,
-        [deleteFailedText(gone), 'ResourceNotFoundException', message],
-        `an error item "${deleteFailedText(gone)}" with ResourceNotFoundException and "${message}"`,
+        [deleteFailedText(gone), code, message],
+        `an error item "${deleteFailedText(gone)}" with ${code} and "${message}"`,
       );
       await expectNames(page, [], 'the rows under the filter <p>-two- after the delete');
     },
@@ -193,7 +196,8 @@ test('studio.lambda-function-delete-removes-functions-from-the-emulator', async 
       await expect(d.dialog, `the dialog "${DELETE_DIALOG}" closes`).toHaveCount(0);
       await expectFlash(page, [deletedText(1)], `the success item "${deletedText(1)}"`);
       const read = await getFunctionDirect(ctx, port, made);
-      expect(read.found ? 'found' : read.errorType, `a direct GetFunction ${made}`).toBe('ResourceNotFoundException');
+      expect(read.found, `a direct GetFunction ${made} finds it`).toBe(false);
+      expect(await functionNamesDirect(ctx, port, made), `a direct ListFunctions under ${made}`).toEqual([]);
       const role = await getRoleDirect(ctx, port, roleName);
       expect(role?.arn, `a direct GetRole ${roleName} after the delete returns the role`).toBe(roleArn);
     },

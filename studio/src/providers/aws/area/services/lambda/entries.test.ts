@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { areaPage } from '../../area-page';
+import { areaPage, areaPageTitle } from '../../area-page';
 import { entryFaults } from '../../entries';
 import { collectScreens } from '../../screens';
 import { ENTRIES, INTRODUCTION } from './entries';
@@ -74,4 +74,23 @@ describe("Lambda's landing page and list (issue 699)", () => {
       expect(navigation.header.href).toBe(route);
     }
   });
+});
+
+describe("Lambda's function page paths that name a tab by a segment (issue 730)", () => {
+  const FUNCTION_PATH = '/aws/lambda/functions/function/orders';
+
+  it.each(['code', 'configuration', 'test', 'monitor', 'aliases', 'versions'])(
+    'shows the area’s "No screen yet" page at …/function/<name>/%s, below the function’s own screen',
+    (segment) => {
+      expect(areaPage(FUNCTION_PATH)).toMatchObject({ kind: 'screen', params: { name: 'orders' } });
+      const page = areaPage(`${FUNCTION_PATH}/${segment}`);
+      expect(page).toMatchObject({
+        kind: 'part',
+        service: { route: '/lambda' },
+        first: { address: '/aws/lambda' },
+        above: { params: { name: 'orders' } },
+      });
+      expect(areaPageTitle(page)).toBe('No screen yet');
+    },
+  );
 });

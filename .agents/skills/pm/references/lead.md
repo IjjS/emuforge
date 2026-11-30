@@ -54,12 +54,14 @@ the plan set. The module's `references/workflow.md` and `references/test-criteri
    - `design.md`, the design stage your brief names (the module's `references/workflow.md`, stage 2); left out of
      the set when the workflow skips the design for the issue's kind.
    - `test-criteria.md`, from the requirement: per unit, the unit-test scenarios that are its worker's end
-     condition; for the issue, the scenarios its integration tests will be. When you can already tell that an
-     integration test will be left out (the issue is too slight, or the test would cost more than it shows), say
-     so here, with the reason. If the issue will make no integration changes, record the omission before the
-     plan set review (Integration tests and review). An environment case (the emulator or the engine stopped,
-     killed, restarted, not there, not reachable, or coming up late) is written for the tier `full` and never for
-     the push run or the whole check (`tests/integration/AGENTS.md`, Full tier).
+     condition; for the issue, the scenarios its integration tests will be, each of the kind the module's
+     `references/test-criteria.md` gives it (for Studio: a browser check for a core scenario and, beyond them, a browser check that holds a reading inside a component or a page (`references/test-criteria.md`, Readings), a request check
+     for each request function and shape of input its screens give it, a unit test for everything else). When you
+     can already tell that an integration test will be left out (the issue is too slight, or the test would cost
+     more than it shows), say so here, with the reason. If the issue will make no integration changes, record the
+     omission before the plan set review (Integration tests and review). An environment case (the emulator or the
+     engine stopped, killed, restarted, not there, not reachable, or coming up late) is written for the tier `full`
+     and never for the push run or the whole check (`tests/integration/AGENTS.md`, Full tier).
    - `breakdown.md`: the units, each with a one-line summary, its owned files, its base and the order they land in.
 
 On the plan set's `pass`, the build starts.
@@ -121,7 +123,8 @@ integration tests once the resulting implementation passes.
 ## Integration tests and review
 
 Write the integration tests in `emuforge-<id>` on `feat/<id>`, one per integration scenario of
-`test-criteria.md`, and commit them with their support and manifest rows as `tests/integration/AGENTS.md` says.
+`test-criteria.md`, each of its kind (for Studio, a browser check or a request check), and commit them with their
+support and manifest rows as `tests/integration/AGENTS.md` says.
 Record the reason for each scenario left out in the criteria when known before the build, and in the closing
 report. When you cannot tell whether to leave one out, stop with
 `BLOCKED i<id>-plan decision-needed integration <scenario>`.
@@ -146,7 +149,7 @@ After the reviews pass, or after `impl` passes for an issue with the tests stage
 `pm-check emuforge-<id>`. Finish adopted review fixes and issue-file commits first. The resulting
 `output/checks/last.json` must pass on the branch's final head. The focused records show what the named IDs did
 on their submitted integration changes. In the whole
-check the integration step of the issue branch runs every check of no service and the browser checks of the
+check the integration step of the issue branch runs every check of no service and the checks of the
 services its paths touch, every service's when a shared path changed; the `services` line of `pm-scope` and
 `pm-check` names them, and `pm-merge` refuses a record that ran fewer.
 

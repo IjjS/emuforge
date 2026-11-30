@@ -1,13 +1,14 @@
 # tests/integration
 
-Checks that start a real aws-emulator container and verify the `engine -> aws-emulator` path and the core
-Studio flows. Unlike the unit tests in `studio/` and `engine/`, these need Docker.
+Checks that start a real aws-emulator container and verify the `engine -> aws-emulator` path, the requests Studio
+sends and the core Studio flows. Unlike the unit tests in `studio/` and `engine/`, these need Docker.
 
 ## Studio stage
 
 `run` builds Studio after the engine (`bun install --frozen-lockfile` and `bun run build` in `studio/`, one log at
-`output/logs/integration-studio-build.log`) and, after the engine checks, runs the Playwright flow checks of
-`studio/` one at a time with Studio's own pinned Playwright:
+`output/logs/integration-studio-build.log`) and, after the engine checks and the request checks (Request stage),
+runs the browser checks, the Playwright flow checks of `studio/` (every `*.spec.ts` that is no `*.requests.spec.ts`),
+one at a time with Studio's own pinned Playwright:
 
 ```
 NODE_PATH=<checkout>/studio/node_modules \
@@ -25,6 +26,29 @@ server. The run's output is `output/logs/integration-playwright.log`.
 When `studio/package.json` is missing, its install fails or its build fails, every Studio check fails at its first
 step, as the engine checks do without an engine. Studio's port is `EMUFORGE_STUDIO_PORT` when set, else a free
 loopback port.
+
+## Request stage
+
+Between the engine checks and the browser checks `run` runs the request checks, the `*.requests.spec.ts` files
+directly under `studio/`, one at a time with the same Playwright and no browser:
+
+```
+NODE_PATH=<checkout>/studio/node_modules \
+  AWS_CONFIG_FILE=/nonexistent/emuforge-it/aws/config \
+  AWS_SHARED_CREDENTIALS_FILE=/nonexistent/emuforge-it/aws/credentials \
+  studio/node_modules/.bin/playwright test --config tests/integration/studio/requests.config.ts
+```
+
+A request check calls Studio's request functions from the checkout's `studio/src`, not from the build, through an
+engine it starts on a free port, against the run's emulator (`AGENTS.md`, Request checks). It starts no Studio
+server and no browser, and writes its verdict file and its log like every other check. The two variables keep the
+SDK's Node configuration from the shared AWS files. The stage's output is `output/logs/integration-requests.log`. A
+check left out is left out of this stage by the same `--grep-invert` pattern as of the browser stage; a stage in
+which every check is left out logs `No tests found`, and no verdict comes of that line.
+
+`report.json` says `kind` in each entry of `checks` (`engine`, `request` or `browser`, read from the manifest row)
+and holds `request_checks` `{of, passed, failed, error, not_run}`; `run` prints `integration: request checks <n>
+passed of <m>` before its report line.
 
 ## Product stage
 

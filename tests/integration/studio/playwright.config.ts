@@ -13,6 +13,8 @@ const out = verdicts ? path.dirname(path.resolve(verdicts)) : path.resolve(__dir
 export default defineConfig({
   testDir: __dirname,
   testMatch: '*.spec.ts',
+  // The request checks have a stage and a configuration of their own (`requests.config.ts`).
+  testIgnore: '*.requests.spec.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,

@@ -77,8 +77,16 @@ tier only on the owner's word. The integration step's entry gets `full_tier` {of
 report.json (absent when there is none or it has no such key), and pm-check prints it after the step's line as
 `  full tier          <left_out> of <of> left out`.
 
+List. --list runs nothing and writes nothing: one line per module (present or absent, its steps), then one line
+counted over the checkout's manifest (the main manifest's rows, then each service's; issue 730):
+`integration checks: <n> engine, <n> request, <n> browser; of them <n> of the tier full, <n> on request`. A row's
+kind is read as tests/integration/run reads it (_pmscope.kind_of): module engine an engine check, module studio
+labelled `request` a request check, module studio otherwise a browser check; the last two counts are over rows of
+every kind. A part of the manifest that cannot be read gives `integration checks: <path> cannot be read (<why>)`.
+
 Services (issue 327). The decision ends with the services line of pm-scope (`  services     every service: <why>` or
-`  services     <names, or "none"> (<why>)`), the selection _pmscope.select makes of the same paths with the work
+`  services     <names, or "none"> (<why>)`) and its checks line (`  checks       <n> request, <n> browser`, the
+Studio checks of the selection by kind), the selection _pmscope.select makes of the same paths with the work
 tree's manifest and the merge base's, each the main manifest's rows and then each service's (issue 402). A path
 under tests/integration/studio/services/<service>/ gives that service, as a path of its screens does. For kind diff,
 when the selection is a set of services, the integration step writes it to <checkout>/output/checks/services.json
@@ -180,7 +188,7 @@ from _pmbuildcache import cache_activity, prune_if_idle
 from _pmitrun import SWEEP_BOUND, sweep_earlier, sweep_log
 from _pmlib import (CHECKS, ROOT, caller, check_room, cpu_pct, end_check, machine_room, note_check, now, record_duration, save,
                     wait_for_check_room)
-from _pmscope import called, deferred, lines, manifest_parts, scope_and_paths, services_file
+from _pmscope import called, deferred, kinds, lines, manifest_parts, scope_and_paths, services_file
 from _pmstudio import related_command, unit_selection
 from _pmtest import STEP_SUITE, end_group, try_slot
 
@@ -616,6 +624,24 @@ def manifest_ids(co):
     return ids
 
 
+def list_line(co):
+    """The line of --list that counts the checkout's integration checks by kind (_pmscope.kinds), or names the
+    first part of the manifest that cannot be read."""
+    rows = []
+    for path, text, why in manifest_parts(co):
+        try:
+            if text is None:
+                raise OSError(why)
+            for ln in text.splitlines():
+                if ln.strip():
+                    rows.append(json.loads(ln))
+        except (OSError, ValueError, RecursionError) as e:
+            return f"integration checks: {path} cannot be read ({why or type(e).__name__})"
+    n = kinds(rows)
+    return (f"integration checks: {n['engine']} engine, {n['request']} request, {n['browser']} browser; "
+            f"of them {n['full']} of the tier full, {n['on_request']} on request")
+
+
 def refuse_checks(co, asked):
     """Every manifest id of the checkout; exits 2 before anything is written when an asked id is not one of them."""
     ids = manifest_ids(co)
@@ -650,6 +676,7 @@ def main():
     if a.list:
         for mod, (sub, manifest, steps) in STEPS.items():
             print(f"{mod:12} {'present' if (co / sub / manifest).exists() else 'absent ':7} {', '.join(n for n, _ in steps)}")
+        print(list_line(co))
         return
     ids = refuse_checks(co, a.checks) if a.checks else None
     with cache_activity() as cache_fd:

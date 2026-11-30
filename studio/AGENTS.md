@@ -105,8 +105,12 @@ studio/
 
 - Vitest for logic and components (`bun run test:unit`, never `bun test`); components are tested through what a
   user sees and does, with Testing Library. A worker writes the unit tests its brief's scenarios ask.
-- Flows through the built app against the real engine and a real emulator are integration checks, in
-  `/tests/integration/studio`, written by the plan.
+- Integration checks, in `/tests/integration/studio`, are written by the plan, against the real engine and a real
+  emulator. Flows through the built app are browser checks, of a service's core scenarios only (listing, creating,
+  changing and deleting reflected in the emulator; the safety checks) and, beyond them, a browser check that
+  holds a reading inside a component or a page (`references/test-criteria.md`, Readings). Studio's requests are request checks: each
+  request function, with each shape of input its screens give it, called outside a browser
+  (`references/test-criteria.md`). Everything else is a unit test.
 - Fixtures and fakes exist only in test files and under `src/test/`. A test reads Studio's English text unless it
   tests a language, and sets a language the way a user's browser does, never by changing a catalogue or the code.
 - A wait of Testing Library that names no timeout waits up to one guard of 10 000 ms, set once for every test file
@@ -133,7 +137,8 @@ PRODUCT.md               product context: users, purpose, scope
 DESIGN.md                Studio's own design system: tokens, type, components, the studio cascade layer
 references/
   workflow.md            the stages of a studio issue: tasks, design, test criteria, build, critique (the plan)
-  test-criteria.md       the scenarios: integration scenarios of the tasks, unit-test scenarios per unit (the plan)
+  test-criteria.md       the scenarios: browser scenarios of the core tasks, request scenarios of the request
+                         functions, unit-test scenarios per unit (the plan)
   critique.md            how a screen is critiqued on the built app (the plan, crit)
   aws-area.md            the AWS screen policy, the emulator line and notice, Cloudscape in the area, the area in
                          Studio's frame, and what earlier critiques found: a unit with files under providers/aws/area/

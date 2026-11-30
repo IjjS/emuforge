@@ -181,7 +181,7 @@ yours to resolve: leave `main` as it is and tell the owner.
 
 Then read the run the push started. The workflow `main` (`.github/workflows/main.yml`) checks every push of `main`
 on GitHub Actions, on Ubuntu; what it does not run there is listed in `.github/not-run.json`. Its integration
-steps hold every check of no service and the browser checks of the services the push touched, as its step
+steps hold every check of no service and the checks of the services the push touched, as its step
 `services` prints them (every service's when a shared path changed, or on a first or forced push). You only read runs
 with `gh`: never re-run, cancel or delete one, and write nothing to GitHub. With `<sha>` the pushed commit and
 `<sha9>` its first nine characters:

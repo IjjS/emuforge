@@ -2,11 +2,25 @@
 # Entry point of the integration suite; pm-check runs it as the `integration` step.
 #
 # Builds the engine, Studio, the run's own emulator image (issue 68) and the product form's image (issue 34), starts
-# the run's own aws-emulator (telemetry off) on a loopback port, runs the engine checks of tests/integration/engine one
-# at a time, then the Studio flow checks of tests/integration/studio one at a time, stops everything it started and
+# the run's own aws-emulator (telemetry off) on a loopback port, runs its checks in three stages, each one check at a
+# time: the engine checks of tests/integration/engine; the request checks of tests/integration/studio (issue 730:
+# *.requests.spec.ts, Studio's own request functions called with no browser, studio/requests.config.ts, log
+# output/logs/integration-requests.log); then the browser checks, the Studio flow checks of tests/integration/studio
+# (every other *.spec.ts, studio/playwright.config.ts). It stops everything it started and
 # writes <checkout>/output/integration/report.json: emulator version and commit, the emulator image
 # (emulator_image), the checkout's commit, the verdict of every manifest check (passed, failed, error, not-run)
 # and the relay fidelity figure.
+#
+# Kinds (issue 730). A check's kind is read from its manifest row: `engine` for a row of module engine, `request` for
+# a row of module studio labelled `request`, `browser` for every other row. report.json says `kind` in each entry of
+# `checks`, and `request_checks`: {of, passed, failed, error, not_run} over the rows labelled `request`; the run
+# prints `integration: request checks <passed> passed of <of>` before its report line. The label and the stage a
+# check runs in cannot disagree: a row labelled `request` whose `path` does not end in .requests.spec.ts, and a row
+# without the label whose `path` does, make every check `error` (exit 127) before anything is built or started. The
+# request stage's process is kept from the shared AWS files: after the unsetting of every AWS_* below,
+# AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE are set, for that command alone, to paths that do not exist and are
+# under no home directory; AWS_PROFILE stays unset. The stage needs Studio's packages, not its build: a run in which
+# Studio's build failed still runs it.
 #
 # Usage: run [--not-run <file>] [--on-request] [--full] [--services <file>], in any order. The --not-run file is a not-run list
 # (.github/not-run.json, issue 53): its `checks` name manifest ids, each with a `reason`; its other keys are not read. A
@@ -138,7 +152,7 @@ cd "$here"
 checkout="$(cd ../.. && pwd)"
 out="$checkout/output/integration"
 logs="$checkout/output/logs"
-rm -rf "$out/verdicts" "$out/logs" "$out/tmp" "$out/playwright" "$out/report.json" "$out/not-run.ids" \
+rm -rf "$out/verdicts" "$out/logs" "$out/tmp" "$out/playwright" "$out/playwright-requests" "$out/report.json" "$out/not-run.ids" \
   "$out/not-run.json" "$out/services.json" "$out/manifest.jsonl" "$out/emulator-image.json"
 mkdir -p "$out/verdicts" "$logs"
 manifest="$out/manifest.jsonl"
@@ -174,6 +188,7 @@ emulator_image = json.loads(pathlib.Path(image).read_text()) if pathlib.Path(ima
 checks = []
 transparency = set()
 tier = set()  # the ids of the rows labelled `full`
+requests = set()  # the ids of the rows labelled `request` (issue 730)
 for line in pathlib.Path(manifest).read_text().splitlines():
     if not line.strip():
         continue
@@ -183,6 +198,10 @@ for line in pathlib.Path(manifest).read_text().splitlines():
         transparency.add(check_id)
     if isinstance(row.get("labels"), list) and "full" in row["labels"]:
         tier.add(check_id)
+    labels = row["labels"] if isinstance(row.get("labels"), list) else []
+    kind = "engine" if row.get("module") == "engine" else "request" if "request" in labels else "browser"
+    if kind == "request":
+        requests.add(check_id)
     record = pathlib.Path(verdicts) / f"{check_id}.json"
     if reason:
         entry = dict(check_id=check_id, verdict="error", seconds=0, log=None, message=reason)
@@ -193,16 +212,22 @@ for line in pathlib.Path(manifest).read_text().splitlines():
         entry = dict(check_id=check_id, verdict=v["verdict"], seconds=v["seconds"], log=v["log"], message=v.get("message", ""))
     else:
         entry = dict(check_id=check_id, verdict="error", seconds=0, log=None, message="the check wrote no verdict")
+    entry["kind"] = kind
     checks.append(entry)
 counted = [c for c in checks if c["check_id"] in transparency and c["verdict"] in ("passed", "failed")]
 fidelity = dict(passed=sum(c["verdict"] == "passed" for c in counted), total=len(counted))
 full_tier = dict(of=len(tier), left_out=sum(c["check_id"] in tier and c["verdict"] == "not-run" for c in checks))
+of_requests = [c["verdict"] for c in checks if c["check_id"] in requests]
+request_checks = dict(of=len(of_requests), passed=of_requests.count("passed"), failed=of_requests.count("failed"),
+                      error=of_requests.count("error"), not_run=of_requests.count("not-run"))
 pathlib.Path(report).write_text(json.dumps(dict(
     emulator_version=version, emulator_commit=emulator_commit, emulator_image=emulator_image, commit=commit,
-    relay_fidelity=fidelity, services=touched, full_tier=full_tier, checks=checks), indent=1) + "\n")
+    relay_fidelity=fidelity, services=touched, full_tier=full_tier, request_checks=request_checks, checks=checks),
+    indent=1) + "\n")
 for c in checks:
     print(f"  {c['verdict']:7} {c['check_id']}  {c['message'].splitlines()[0][:160] if c['message'] else ''}", file=sys.stderr)
 print(f"integration: full tier {full_tier['left_out']} of {full_tier['of']} left out", file=sys.stderr)
+print(f"integration: request checks {request_checks['passed']} passed of {request_checks['of']}", file=sys.stderr)
 verdicts = {c["verdict"] for c in checks if c["verdict"] != "not-run"}
 print(0 if verdicts == {"passed"} else 1 if "failed" in verdicts else 127)
 PY
@@ -449,6 +474,12 @@ found = [(rel, s, row) for rel, s, row in rows if s is not None and (
     or not (isinstance(row.get("path"), str) and CHECK_FILE.fullmatch(row["path"])))]
 if found:
     refuse(found, lambda f: f"{named(f[2].get('check_id'))} in {f[0]} is not a check of {f[1]} in a check file", "rows")
+# A request check and the stage it runs in (issue 730): the label `request` and a path *.requests.spec.ts go together.
+found = [(rel, row) for rel, _, row in rows if isinstance(row.get("path"), str) and (
+    (isinstance(row.get("labels"), list) and "request" in row["labels"]) != row["path"].endswith(".requests.spec.ts"))]
+if found:
+    refuse(found, lambda f: f"{named(f[1].get('check_id'))} in {f[0]} is labelled `request` and is not in a "
+                            f".requests.spec.ts file, or is in one without the label", "rows")
 seen, twice = set(), []
 for _, _, row in rows:
     cid = row.get("check_id")
@@ -914,16 +945,29 @@ EMUFORGE_IT_ENGINE_BIN="$engine_bin" EMUFORGE_IT_ENGINE_BUILD="$engine_build" \
   || true
 unset EMUFORGE_IT_NOT_RUN
 
-# The Studio flow checks, one at a time, with Studio's own pinned Playwright (no second package). Without it
-# (no studio/ package, or its install failed) there is nothing to run them with, and each Studio check is
-# `failed` with that reason, as an engine check is without an engine. Left-out Studio and product checks are left
-# out with one --grep-invert pattern.
+# The request checks, then the Studio flow checks (the browser checks), each stage one check at a time, with Studio's
+# own pinned Playwright (no second package). Without it (no studio/ package, or its install failed) there is nothing
+# to run them with, and each Studio check, of either kind, is `failed` with that reason, as an engine check is
+# without an engine. Left-out Studio and product checks are left out with one --grep-invert pattern, in both stages.
+# The request stage starts no browser and no Studio server, and its process cannot read the shared AWS files: the
+# two variables name paths that do not exist (support/request-check.ts refuses a process without them).
 playwright="$checkout/studio/node_modules/.bin/playwright"
 grep_args=()
 if [[ -n "$grep_invert" ]]; then
   grep_args=(--grep-invert "$grep_invert")
 fi
 if [[ -x "$playwright" && "$studio_build" != absent ]]; then
+  EMUFORGE_IT_ENGINE_BIN="$engine_bin" EMUFORGE_IT_ENGINE_BUILD="$engine_build" \
+    EMUFORGE_IT_STUDIO_BUILD="$studio_build" EMUFORGE_IT_VERDICTS="$out/verdicts" EMUFORGE_IT_RUN_ID="$run_id" \
+    EMUFORGE_IT_PRODUCT_IMAGE="$product_image" EMUFORGE_IT_EMULATOR_IMAGE="$emulator_image" \
+    EMUFORGE_IT_PRODUCT_BUILD="$product_build" EMUFORGE_IT_EMULATOR_VERSION="$emulator_version" \
+    EMUFORGE_IT_EMULATOR_COMMIT="$emulator_commit" \
+    NODE_PATH="$checkout/studio/node_modules" \
+    AWS_CONFIG_FILE=/nonexistent/emuforge-it/aws/config \
+    AWS_SHARED_CREDENTIALS_FILE=/nonexistent/emuforge-it/aws/credentials \
+    "$playwright" test --config "$here/studio/requests.config.ts" ${grep_args[@]+"${grep_args[@]}"} 2>&1 \
+    | tee "$logs/integration-requests.log" \
+    || true
   EMUFORGE_IT_ENGINE_BIN="$engine_bin" EMUFORGE_IT_ENGINE_BUILD="$engine_build" \
     EMUFORGE_IT_STUDIO_BUILD="$studio_build" EMUFORGE_IT_VERDICTS="$out/verdicts" EMUFORGE_IT_RUN_ID="$run_id" \
     EMUFORGE_IT_PRODUCT_IMAGE="$product_image" EMUFORGE_IT_EMULATOR_IMAGE="$emulator_image" \

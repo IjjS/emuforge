@@ -258,6 +258,58 @@ def select(paths, head, base):
     return dict(all=False, names=sorted(names), why=why)
 
 
+KINDS = ("engine", "request", "browser")  # the kinds of an integration check (issue 730, R2.2)
+
+
+def _labelled(row, label):
+    """Whether a row's `labels` is a list that holds `label`, the test tests/integration/run makes."""
+    return isinstance(row.get("labels"), list) and label in row["labels"]
+
+
+def kind_of(row):
+    """The kind of a manifest row, read as tests/integration/run reads it: module engine is "engine"; module studio
+    labelled `request` is "request"; module studio otherwise is "browser". None for any other row (not an object,
+    another module): it is counted as no kind."""
+    if not isinstance(row, dict):
+        return None
+    if row.get("module") == "engine":
+        return "engine"
+    if row.get("module") == "studio":
+        return "request" if _labelled(row, "request") else "browser"
+    return None
+
+
+def kinds(rows):
+    """The counts of a manifest's rows: {engine, request, browser, full, on_request}, the last two over rows of
+    every kind (a row of no kind is counted in neither)."""
+    out = dict.fromkeys(KINDS, 0)
+    out.update(full=0, on_request=0)
+    for row in rows:
+        k = kind_of(row)
+        if k is None:
+            continue
+        out[k] += 1
+        out["full"] += _labelled(row, "full")
+        out["on_request"] += _labelled(row, "on-request")
+    return out
+
+
+def studio_checks(head, sv):
+    """The Studio checks a selection holds (issue 730, R2.2): {request: n, browser: n} over the rows of `head` (the
+    manifest's text, as select takes it) that are of no service or of a service in the services object `sv`'s
+    `names`, every Studio row when `sv` is every service; the tier full and on-request rows included, as the
+    selection is by service alone. None when `head` is None or cannot be read. Pure: no git, no file."""
+    try:
+        rows = _rows(head) if head is not None else None
+    except (ValueError, RecursionError):
+        rows = None
+    if rows is None:
+        return None
+    held = [row for row in rows if sv["all"] or _service(row) is None or _service(row) in sv["names"]]
+    counted = kinds(held)
+    return dict(request=counted["request"], browser=counted["browser"])
+
+
 def run_git(top, *args):
     """git -C <top> <args> as a CompletedProcess, whatever its exit code, for a caller to whom an exit code is an
     answer. Raises Unreadable only on a timeout or a git that cannot start."""
@@ -452,9 +504,11 @@ def push(top, before, after):
     is the number of paths that differ between `before` (the commit main had before the push) and `after` (the
     pushed commit). Every service, with the reason, when either id is not 40 hexadecimal digits, `before` is all
     zeros (a first push), is not a commit of the clone or not an ancestor of `after` (a forced history), or git
-    cannot answer. Both ids are held to their form before git sees them, so neither can be read as an option."""
+    cannot answer. Both ids are held to their form before git sees them, so neither can be read as an option.
+    The services object holds `checks` (studio_checks) of the pushed commit's manifest, None when that manifest was
+    not read."""
     def every(why, n=0):
-        return {"services": dict(all=True, names=[], why=why), "paths": n}
+        return {"services": dict(all=True, names=[], why=why, checks=None), "paths": n}
 
     if not (COMMIT.fullmatch(before) and COMMIT.fullmatch(after)):
         return every("the commit before the push is not a commit id" if not COMMIT.fullmatch(before)
@@ -470,7 +524,9 @@ def push(top, before, after):
         head, base = manifest_at(top, after), manifest_at(top, before)
     except Unreadable as e:
         return every(str(e))
-    return {"services": select(paths, head, base), "paths": len(set(paths))}
+    sv = select(paths, head, base)
+    sv["checks"] = studio_checks(head, sv)
+    return {"services": sv, "paths": len(set(paths))}
 
 
 def scope(checkout, full=False, only=None, checks=None):
@@ -517,15 +573,17 @@ def scope_and_paths(checkout, full=False, only=None, checks=None):
     modules = {m: dict(called=False, deferred=True, why=held[m]) if m in held else
                dict(called=m in calls, why=calls.get(m, [])) for m in MODULES}
     sc = dict(kind=kind, reason=reason, main=main, base=base, paths=len(paths), target=target, modules=modules)
+    head = manifest_of(checkout)
     if kind in ("diff", "unit"):
         try:
             at_base = manifest_at(os.path.realpath(str(checkout)), base)
         except Unreadable:
             at_base = None
-        sc["services"] = select(paths, manifest_of(checkout), at_base)
+        sc["services"] = select(paths, head, at_base)
     else:
         why = "main: the head has no commit of its own against main" if kind == "main" else reason
         sc["services"] = dict(all=True, names=[], why=why)
+    sc["services"]["checks"] = studio_checks(head, sc["services"])
     return sc, paths
 
 
@@ -547,6 +605,14 @@ def services_line(sv):
     return f"  {'services':12} {', '.join(sv['names']) or 'none'} ({sv['why']})"
 
 
+def checks_line(checks):
+    """The checks line of a services object's `checks`: `  checks       <n> request, <n> browser`, or
+    `  checks       the manifest cannot be read` for None."""
+    if checks is None:
+        return f"  {'checks':12} the manifest cannot be read"
+    return f"  {'checks':12} {checks['request']} request, {checks['browser']} browser"
+
+
 def services_file(sc):
     """What pm-check writes as the services file of `run --services`: None when the scope's selection is every
     service (the run is then started without the option), else {"services": [names], "why": why}."""
@@ -558,7 +624,7 @@ def lines(sc):
     """The scope as text: `scope: <kind>, <reason> (base <sha>): <modules>`, then one line per called-for module.
     A unit's first line ends `; <modules> left to <target>` when something is deferred, with one line per deferred
     module after the called-for ones. Last, when integration is called for or deferred, the
-    services line (services_line) of the scope's `services`."""
+    services line (services_line) of the scope's `services`, then its checks line (checks_line)."""
     base = f" (base {sc['base'][:9]})" if sc.get("base") and sc["kind"] in ("diff", "unit") else ""
     held = deferred(sc)
     left = f"; {', '.join(held)} left to {sc['target']}" if held else ""
@@ -570,4 +636,5 @@ def lines(sc):
     integration = sc["modules"]["integration"]
     if sc.get("services") and (integration["called"] or integration.get("deferred")):
         out.append(services_line(sc["services"]))
+        out.append(checks_line(sc["services"].get("checks")))
     return out

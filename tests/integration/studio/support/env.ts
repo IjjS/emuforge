@@ -9,6 +9,7 @@
 // | `EMULATOR_PORT` | the run's emulator, already started |
 // | `EMUFORGE_ENGINE_PORT` | the port the engine a check starts listens on |
 // | `EMUFORGE_STUDIO_PORT` | the port Studio's server a check starts listens on |
+// | `EMUFORGE_IT_EMULATOR_HOME` | set only by a check for a process it starts with a `HOME` of its own: the home the emulator's files are under |
 // | `EMUFORGE_IT_RUN_ID` | unique per run; names and labels the containers a check starts, and its emulators' image `aws-emulator:it-<run id>` |
 // | `EMUFORGE_IT_PRODUCT_IMAGE` | the run's own name for the product form's image (`EMUFORGE_IMAGE` of a form) |
 // | `EMUFORGE_IT_EMULATOR_IMAGE` | the run's own tag of its pinned emulator image (`EMUFORGE_EMULATOR_IMAGE` of a form) |
@@ -21,7 +22,10 @@ export interface RunEnv {
   /** The checkout under test: `<checkout>/studio`, `<checkout>/engine`. */
   checkout: string;
   studioDir: string;
-  /** `$HOME` of the run; the emulator writes its files under `$HOME/.aws/emulator/<port>/`. */
+  /**
+   * `$HOME` of the run; the emulator writes its files under `$HOME/.aws/emulator/<port>/`. A process a check starts
+   * with another `HOME` is given the run's in `EMUFORGE_IT_EMULATOR_HOME`.
+   */
   home: string;
   verdicts: string;
   logs: string;
@@ -91,7 +95,7 @@ export function runEnv(): RunEnv {
   cached = {
     checkout,
     studioDir: path.join(checkout, 'studio'),
-    home: required('HOME'),
+    home: process.env.EMUFORGE_IT_EMULATOR_HOME || required('HOME'),
     verdicts,
     logs: path.join(out, 'logs'),
     tmp: path.join(out, 'tmp'),

@@ -18,7 +18,7 @@ not-run   Reads .github/not-run.json, the manifest (below) and the step names `.
 versions  Prints `rust=<v>` and `bun=<v>`, the tags of `FROM rust:<v>-...` and `FROM oven/bun:<v>-...` in
           infra/emuforge/Dockerfile. Exit 1, with nothing on standard output, when a line is missing or a
           version is not n.n.n; so only such a version reaches a `run:` line of the workflow.
-services  The selection of the push this run checks (issue 327, R5): which services' browser checks the
+services  The selection of the push this run checks (issue 327, R5): which services' checks the
           integration steps hold. Not a push (GITHUB_EVENT_NAME is not `push`; the name itself is never printed):
           every service. Else `before` is the key `before` of the JSON file GITHUB_EVENT_PATH names and `after` is
           GITHUB_SHA, each used only when it is 40 hexadecimal digits (otherwise every service), and the answer is

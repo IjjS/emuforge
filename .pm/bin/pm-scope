@@ -19,9 +19,14 @@ called-for module with the rule's sentence, the number of paths and one of them.
          `; integration left to feat/<id>` and the module is `deferred` in the object, not called
   full   the changes cannot be read (not the top of a git work tree, no branch main or no issue branch, no commit
          shared with the target, git failed or took over 30 s): every module, with what failed, nothing deferred
-Services (issue 327). When integration is called for or deferred, a last line says which services' browser checks
+Services (issue 327). When integration is called for or deferred, a line says which services' checks
 the integration step holds, as _pmscope.select decides it from the changed paths and the manifests:
-`  services     every service: <why>` or `  services     <names, or "none"> (<n> paths touch a service)`. A service
+`  services     every service: <why>` or `  services     <names, or "none"> (<n> paths touch a service)`. A last
+line counts the Studio checks of that selection by kind (issue 730): `  checks       <n> request, <n> browser`, or
+`  checks       the manifest cannot be read`. A row of module studio labelled `request` is a request check, any
+other row of module studio a browser check, as tests/integration/run reads it; the rows of no service and those of
+the services selected (every Studio row when it is every service) are counted, the tier full and on-request rows
+included, from the manifest the selection reads for the head (the work tree's). A service
 is a folder under studio/src/providers/aws/area/services/, and a check is a
 service's when its manifest row has `service`; the checks of no service are part of every run. A path under one of
 the folders of line 1 of the selection, studio/src/providers/aws/area/services/<service>/ and
@@ -32,7 +37,8 @@ every service. The manifest is the rows of tests/integration/manifest.jsonl, the
 tests/integration/studio/services/<service>/manifest.jsonl, the services in name order (issue 402). The manifest
 read for the head is the work tree's, uncommitted changes included; for the base, the merge base's.
 Kinds main, full, only (and pm-check's checks) say every service with the kind as the reason. The object always
-holds `services`: {all, names: [sorted names], why}.
+holds `services`: {all, names: [sorted names], why, checks}, `checks` {request: <n>, browser: <n>} as the checks
+line counts them, null when the manifest cannot be read.
 --json prints the same as the object pm-check records under `scope`, with `target` (main or feat/<id>). pm-check
 and pm-merge decide with the same code. Exit 0 for every answer; 2 for a command line it cannot parse or a
 checkout that is not a directory.
@@ -40,7 +46,8 @@ checkout that is not a directory.
 --push <before> <after> is the selection of a push of main, for the workflow's step `services` (.github/ci
 services): the paths that differ between the commit main had before the push and the pushed commit, every commit of
 the push, with the pushed commit's manifest and rules. It prints the services line alone, or with --json the object
-{services, paths: <number of changed paths>, line: <the services line>}. Every service, with the reason, when either
+{services, paths: <number of changed paths>, line: <the services line>}, its `services` holding `checks` of the
+pushed commit's manifest (null when that manifest was not read). Every service, with the reason, when either
 id is not 40 hexadecimal digits, the commit before is all zeros, is not in the clone or is not an ancestor of the
 pushed commit, or git cannot answer. The two values are taken as they come, whatever they look like (an option
 included), and held to their form before git sees them. Exit 0 for every answer; 2 when --push is not followed by

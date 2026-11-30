@@ -1,6 +1,6 @@
 # The whole set of integration checks, by hand (issue 327, R6). Only the owner starts this workflow, from the
 # Actions tab (`workflow_dispatch`); nothing else triggers it and the `pm` never starts it. It runs every check of
-# the manifest but those `.github/not-run.json` lists and those on request: the browser checks of every service,
+# the manifest but those `.github/not-run.json` lists and those on request: the checks of every service,
 # without `--services`, so it sees what the push run of `main.yml` does not, a change of one service that breaks
 # another service's screen (R7), and the checks of the tier full (issue 482), with `--full`: the slow auxiliary
 # browser checks of languages, layout, brand, keyboard and each screen's stop, restart and engine away, which run

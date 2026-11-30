@@ -4,7 +4,7 @@ import { connectedAt, expectLine, LINE_CHANGE_BOUND_MS, notStartedOn } from './s
 import { markPage, stillSamePage } from './support/home';
 import { getFunctionDirect } from './services/lambda/lambda';
 import { functionPage } from './services/lambda/lambda-page';
-import { invokeWith, openOnTest } from './services/lambda/lambda-tasks';
+import { openOnTest } from './services/lambda/lambda-tasks';
 import {
   chooseTarget,
   compareInvocation,
@@ -12,15 +12,12 @@ import {
   submitDialog,
   expectPublished,
   targetTrigger,
-  refreshTargets,
   headerAction,
   inCollection,
   mapping,
   openAliasAction,
   openReleases,
-  refusal,
   releaseFunction,
-  result,
   success,
   tableParts,
 } from './services/lambda/lambda-releases';
@@ -28,8 +25,12 @@ import {
 test('studio.lambda-publishes-function-version', async ({ ctx, page }) => {
   const { emulatorPort } = await startStack(ctx);
   const fn = await releaseFunction(ctx, emulatorPort, 'rel-publish');
+  // The one version the emulator lists before any is published: the editable one, by the name the emulator gives.
+  const before = await fn.versions();
+  expect(before).toHaveLength(1);
   await openReleases(page, fn.name);
-  await expect(inCollection(page, 'Versions', tableParts.findBodyCell(1, 1))).toHaveText('$LATEST');
+  await expect(inCollection(page, 'Versions', tableParts.findRows())).toHaveCount(1);
+  await expect(inCollection(page, 'Versions', tableParts.findBodyCell(1, 1))).toHaveText(before[0]);
   await expect(inCollection(page, 'Versions', tableParts.findBodyCell(1, 2))).toHaveText('Editable');
   await expect(inCollection(page, 'Aliases', tableParts.findHeaderSlot())).toContainText(
     'Publish a version before creating an alias.',
@@ -37,7 +38,7 @@ test('studio.lambda-publishes-function-version', async ({ ctx, page }) => {
   await inCollection(page, 'Versions', headerAction).click();
   await expect(success(page)).toBeVisible();
   const versions = await fn.versions();
-  const published = versions.filter((v) => v !== '$LATEST');
+  const published = versions.filter((v) => !before.includes(v));
   expect(published).toHaveLength(1);
   const number = published[0];
   await expect(success(page)).toContainText(`Published version ${number}.`);
@@ -66,46 +67,6 @@ test('studio.lambda-manages-function-alias', async ({ ctx, page }) => {
   await expect(inCollection(page, 'Aliases', tableParts.findEmptySlot())).toContainText('No aliases');
   expect(await fn.aliases()).toEqual([]);
   expect(await fn.versions()).toEqual(expect.arrayContaining([first, second]));
-});
-
-test('studio.lambda-reports-duplicate-alias', async ({ ctx, page }) => {
-  const { emulatorPort } = await startStack(ctx);
-  const fn = await releaseFunction(ctx, emulatorPort, 'rel-duplicate');
-  const { first, second } = await fn.publishTwo();
-  await fn.createAlias(first);
-  await openReleases(page, fn.name);
-  await mapping(page, first);
-  await createAlias(page, second);
-  await expect(refusal(page)).toContainText('CreateAlias');
-  await expect(refusal(page)).toContainText('ResourceConflictException');
-  expect(await fn.aliases()).toEqual([{ Name: 'live', FunctionVersion: first }]);
-});
-
-test('studio.lambda-invokes-selected-release', async ({ ctx, page }) => {
-  const { emulatorPort } = await startStack(ctx);
-  const fn = await releaseFunction(ctx, emulatorPort, 'rel-invoke');
-  const { first, second } = await fn.publishTwo();
-  await fn.createAlias(first);
-  await openOnTest(page, fn.name);
-  await compareInvocation(page, fn, second, 'second-release', 'numbered');
-  await compareInvocation(page, fn, 'live', 'first-release', 'before-move');
-  await fn.moveAlias(second);
-  await refreshTargets(page, fn.name, second);
-  await compareInvocation(page, fn, 'live', 'second-release', 'after-move');
-});
-
-test('studio.lambda-reports-deleted-invoke-target', async ({ ctx, page }) => {
-  const { emulatorPort } = await startStack(ctx);
-  const fn = await releaseFunction(ctx, emulatorPort, 'rel-deleted');
-  await fn.createAlias(await fn.publish());
-  await openOnTest(page, fn.name);
-  await chooseTarget(page, 'live');
-  await fn.deleteAlias();
-  await invokeWith(page, fn.name);
-  await expect(result(page)).toContainText('Submitted target live');
-  await expect(result(page)).toContainText('Invoke failed');
-  await expect(result(page)).toContainText('ResourceNotFoundException');
-  expect(await fn.aliases()).toEqual([]);
 });
 
 async function reconnect(ctx: Ctx, page: Page, view: 'versions' | 'test') {

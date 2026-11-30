@@ -15,7 +15,10 @@ import { expect, startStack, test } from './support';
 import { ACTION, addressOf } from './support/frame';
 import {
   getFunctionDirect,
+  lambdaDirect,
   LambdaSeeded,
+  settledFunction,
+  shownDirect,
   updateDescriptionDirect,
   type Caller,
   type FunctionConfiguration,
@@ -184,7 +187,7 @@ test('studio.lambda-configuration-edits-reach-the-emulator', async ({ ctx, page 
   );
 
   await lines.line(
-    '"Edit" of "Environment variables": "Add variable" `AWS_REGION` = `x`, "Save" → the dialog stays open with `InvalidParameterValueException` and the emulator\'s message, the rows as typed; "Cancel"; the emulator reports the two variables of the line before',
+    '"Edit" of "Environment variables": "Add variable" `AWS_REGION` = `x`, "Save" → the dialog stays open and shows the code and the message the emulator gives the same change asked directly, the rows as typed; "Cancel"; the emulator reports the variables as they were',
     async () => {
       const before = await variablesDirect(ctx, port, env);
       await openOnTest(page, env);
@@ -197,19 +200,23 @@ test('studio.lambda-configuration-edits-reach-the-emulator', async ({ ctx, page 
       await d.dialog.getByRole('button', { name: ADD_VARIABLE, exact: true }).click(ACTION);
       await d.boxes('Key').nth(rows).fill('AWS_REGION', ACTION);
       await d.boxes('Value').nth(rows).fill('x', ACTION);
-      const refused = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'PUT' &&
-          new URL(response.url()).pathname === `/2015-03-31/functions/${env}/configuration`,
-        { timeout: 20_000 },
+      // What the emulator gives the same change asked directly: it is refused, so it changes nothing.
+      await settledFunction(ctx, port, env, 'changed');
+      const direct = await lambdaDirect(
+        ctx,
+        port,
+        'PUT',
+        ['2015-03-31', 'functions', env, 'configuration'],
+        {},
+        { Environment: { Variables: { ...before, AWS_REGION: 'x' } } },
       );
+      const code = 'error' in direct ? '' : (direct.errorType ?? '');
+      const message = 'error' in direct ? '' : (direct.message ?? '');
+      ctx.log(`the emulator refused the variables asked directly: ${shownDirect(direct)} ${message}`);
+      expect(code, 'the direct change is refused with a code').not.toBe('');
+      expect(message, 'and a message').not.toBe('');
       await d.save.click(ACTION);
-      const answer = await refused;
-      const body = (await answer.json().catch(() => ({}))) as { message?: string; Message?: string };
-      const message = body.message ?? body.Message ?? '';
-      ctx.log(`the emulator refused the variables: ${String(answer.status())} ${message}`);
-      expect(message, "the emulator's message names the reserved keys").toContain('reserved keys');
-      await expect(d.dialog.getByText('InvalidParameterValueException').first(), 'the code as it came').toBeVisible();
+      await expect(d.dialog.getByText(code).first(), 'the code as it came').toBeVisible();
       await expect(d.dialog, "the emulator's message as it came").toContainText(message);
       await expect(d.boxes('Key').nth(rows), 'the row as typed').toHaveValue('AWS_REGION');
       await expect(d.boxes('Value').nth(rows), 'the row as typed').toHaveValue('x');
@@ -240,16 +247,11 @@ test('studio.lambda-configuration-edits-reach-the-emulator', async ({ ctx, page 
     },
   );
 
-  await lines.line('The description changed directly to `third`, "Refresh" → "third"', async () => {
+  await lines.line('The description changed directly to `third` once the function is settled, "Refresh" → "third"', async () => {
     await openOnTest(page, env);
     await toConfiguration(page, env);
     // A direct change during an update of the lines before is refused by the emulator: wait for it to be done.
-    await expect
-      .poll(async () => (await configurationDirect(ctx, port, env)).LastUpdateStatus, {
-        message: `the last update of ${env} is done`,
-        timeout: 20_000,
-      })
-      .toBe('Successful');
+    await settledFunction(ctx, port, env, 'changed');
     await updateDescriptionDirect(ctx, port, env, 'third');
     await functionPage(page, env).refresh.click(ACTION);
     await expect

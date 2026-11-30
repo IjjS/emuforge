@@ -1,5 +1,5 @@
 // The Lambda function list ("Event Functions") and its delete dialog as a user meets them (test-criteria.md, issue
-// 84, Flow checks; requirement R4, R6.1, R7 to R10). Used by the `lambda-function-list*.spec.ts` and
+// 84, Flow checks; requirement R4, R6.1, R7 to R10). Used by the `lambda-function-list.spec.ts` and
 // `lambda-function-delete.spec.ts` checks. The emulator side (direct calls, `LambdaSeeded`) is `services/lambda/lambda.ts`.
 //
 // - The screen: its words (R4, R6.1, R7, R8, R9, R10; the console's words of `function-list.yaml` and Studio's own),
@@ -8,20 +8,14 @@
 //   area's Flashbar.
 // - `applyFilter`: "apply the filter `x`" of the criteria: type `x` into "Search by attributes or search by keyword"
 //   and press Enter.
-// - `ListFunctionsRecord`: the page's `ListFunctions` requests to the engine (`GET /2015-03-31/functions/` on the
-//   engine's origin), from Playwright's request events; it only listens.
-// - `ListFunctionsHold`: holds the page's `ListFunctions` requests to the engine in the browser until the check lets
-//   them go, with a Chrome DevTools Protocol `Fetch` session on the page, as `ListBucketsHold` of `services/s3/s3.ts`
-//   does. It answers nothing: every request it pauses is continued unchanged, a held one when it is let go, every
-//   other at once (CORS preflights included, so the engine answers them itself).
 //
 // Every value a check compares with comes from the run: names from the check's own prefix, descriptions, runtimes,
 // dates and messages from a direct answer, the endpoint from the emulator's port.
 
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
-import type { BrowserContext, CDPSession, Locator, Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
-import { expect, type Ctx } from '../../support/check';
+import { expect } from '../../support/check';
 import { ACTION } from '../../support/frame';
 import { creationDateText } from '../../support/service-screens';
 
@@ -79,11 +73,6 @@ export function noMatchSentence(text: string): string {
   return `No function name starts with “${text}”.`;
 }
 
-/** The count beside the filter (R4.7): "1 match", "<n> matches". */
-export function matchesText(n: number): string {
-  return n === 1 ? '1 match' : `${String(n)} matches`;
-}
-
 /** The notice and its controls (R6.1; `studio/AGENTS.md`). */
 export const NOTICE = 'These functions are in your local emulator';
 export const NOTICE_REGION = 'Local emulator notice';
@@ -113,21 +102,6 @@ export function deletedText(n: number): string {
 export function deleteFailedText(name: string): string {
   return `Deleting ${name} failed`;
 }
-
-/**
- * The tabs of a function's page (issue 516): each is the function's own address with this query, and shows the
- * section named; "Test" is the address itself.
- */
-export const TAB_QUERIES: { tab: string; query: string; section: string }[] = [
-  { tab: 'Test', query: '', section: 'Event' },
-  { tab: 'Code', query: '?tab=code', section: 'Package' },
-  { tab: 'Monitor', query: '?tab=monitor', section: 'Log events' },
-  { tab: 'Configuration', query: '?tab=configuration', section: 'General configuration' },
-  { tab: 'Versions and aliases', query: '?tab=versions', section: 'Versions' },
-];
-
-/** The last segments below a function's address that are no screen (issue 516): no tab is a path. */
-export const NO_SCREEN_SEGMENTS = ['code', 'configuration', 'test', 'monitor', 'aliases', 'versions'];
 
 /** The create form's words the delete check uses (R6.2, R6.5). */
 export const FUNCTION_NAME_FIELD = 'Function name';
@@ -360,124 +334,4 @@ export async function openDeleteDialog(page: Page, names: string[]): Promise<voi
 /** The texts of the area's Flashbar items as shown, white space collapsed. */
 export async function flashTexts(page: Page): Promise<string[]> {
   return (await page.locator(FLASH_ITEMS).allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The page's ListFunctions requests.
-// ---------------------------------------------------------------------------------------------------------------
-
-/** True when `url` with `method` is a `ListFunctions` to the engine at `engineOrigin`: `GET /2015-03-31/functions/`. */
-export function isListFunctions(url: string, method: string, engineOrigin: string): boolean {
-  const u = new URL(url);
-  return u.origin === engineOrigin && method === 'GET' && /^\/2015-03-31\/functions\/?$/.test(u.pathname);
-}
-
-/** One `ListFunctions` request of the page, with its query and its answer's status once it came. */
-export interface ListRequest {
-  query: Record<string, string>;
-  status: number | null;
-  failed: string | null;
-}
-
-/** The page's `ListFunctions` requests to the engine, from Playwright's request events of the context. */
-export class ListFunctionsRecord {
-  readonly requests: ListRequest[] = [];
-
-  private constructor(private readonly ctx: Ctx) {}
-
-  static attach(ctx: Ctx, context: BrowserContext, engineOrigin: string): ListFunctionsRecord {
-    const record = new ListFunctionsRecord(ctx);
-    const byRequest = new Map<object, ListRequest>();
-    context.on('request', (request) => {
-      if (!isListFunctions(request.url(), request.method(), engineOrigin)) return;
-      const seen: ListRequest = {
-        query: Object.fromEntries(new URL(request.url()).searchParams),
-        status: null,
-        failed: null,
-      };
-      byRequest.set(request, seen);
-      record.requests.push(seen);
-    });
-    context.on('requestfinished', (request) => {
-      const seen = byRequest.get(request);
-      if (!seen) return;
-      void request.response().then((response) => {
-        seen.status = response?.status() ?? 0;
-        ctx.log(`ListFunctions ${JSON.stringify(seen.query)} answered ${String(seen.status)}`);
-      });
-    });
-    context.on('requestfailed', (request) => {
-      const seen = byRequest.get(request);
-      if (!seen) return;
-      seen.failed = request.failure()?.errorText ?? 'failed';
-      ctx.log(`ListFunctions ${JSON.stringify(seen.query)} failed: ${seen.failed}`);
-    });
-    return record;
-  }
-
-  /** How many `ListFunctions` requests have been answered so far. */
-  answered(): number {
-    return this.requests.filter((r) => r.status !== null).length;
-  }
-
-  /** Waits until more than `from` requests have been answered. */
-  async answeredAfter(from: number, message: string, timeout = 10_000): Promise<void> {
-    await expect.poll(() => this.answered(), { timeout, message }).toBeGreaterThan(from);
-  }
-
-  /** Writes the record to the check's log. */
-  log(): void {
-    this.ctx.log(`ListFunctions requests: ${JSON.stringify(this.requests)}`);
-  }
-}
-
-/**
- * Holds the page's `ListFunctions` requests to the engine in the browser while `holding`, through a CDP `Fetch`
- * session on `page`. It answers nothing: a held request is continued unchanged when `release` is called, every other
- * paused request (session, health, CORS preflights) at once.
- */
-export class ListFunctionsHold {
-  private holding = true;
-  private readonly held: string[] = [];
-
-  private constructor(
-    private readonly ctx: Ctx,
-    private readonly cdp: CDPSession,
-  ) {}
-
-  static async attach(ctx: Ctx, context: BrowserContext, page: Page, engineOrigin: string): Promise<ListFunctionsHold> {
-    const cdp = await context.newCDPSession(page);
-    const hold = new ListFunctionsHold(ctx, cdp);
-    cdp.on('Fetch.requestPaused', (e) => {
-      if (hold.holding && isListFunctions(e.request.url, e.request.method, engineOrigin)) {
-        hold.held.push(e.requestId);
-        ctx.log(`holding ListFunctions ${new URL(e.request.url).search}`);
-        return;
-      }
-      void cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => undefined);
-    });
-    await cdp.send('Fetch.enable', {
-      patterns: [{ urlPattern: `${engineOrigin}/*`, requestStage: 'Request' }],
-    });
-    return hold;
-  }
-
-  /** How many `ListFunctions` requests are held now. */
-  count(): number {
-    return this.held.length;
-  }
-
-  /** Lets every held request go, unchanged, and holds no more. */
-  async release(): Promise<void> {
-    this.holding = false;
-    for (const requestId of this.held.splice(0)) {
-      await this.cdp.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
-    }
-    this.ctx.log('let the held ListFunctions requests go');
-  }
-
-  async stop(): Promise<void> {
-    await this.release();
-    await this.cdp.send('Fetch.disable').catch(() => undefined);
-  }
 }

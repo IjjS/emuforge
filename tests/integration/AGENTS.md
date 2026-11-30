@@ -10,7 +10,8 @@ is closed. The issue's `plan` writes them after the implementation review, from 
 ```
 tests/integration/
   engine/          Rust: engine, CLI, IAM and Verify checks
-  studio/          Playwright: flows through the built Studio
+  studio/          Playwright: browser checks (flows through the built Studio) and request checks
+                   (`*.requests.spec.ts`: Studio's request functions, no browser)
     support/               shared support of the Studio checks
     services/<service>/    one service's support, seed script and manifest.jsonl
   manifest.jsonl   one row per check of no service
@@ -36,7 +37,16 @@ tests/integration/
 - Asserts what a caller observes and, where state changed, what the emulator reports afterwards.
 - Leaves nothing behind: it registers cleanup for everything it creates.
 - Never depends on another check having run, or on run order.
-- Has no sleep. It waits on a condition with a bound.
+- Has no sleep. It waits on a condition with a bound. No check takes elapsed time as its passing condition: it waits
+  for the outcome of a request or a state the emulator reports, and a bound only keeps it from waiting for ever.
+- Holds none of the emulator's own limits, messages, codes or formats word for word: where an expected value is the
+  emulator's, the check reads it from the emulator in the run and compares.
+- Is of one kind, read from its manifest row: an **engine** check (module `engine`); a **request** check (module
+  `studio`, labelled `request`, Request checks below); a **browser** check (every other row). A Studio scenario
+  becomes a browser check only when it is a core scenario of its service (listing, creating, changing and deleting
+  reflected in the emulator; the safety checks) or holds a reading of the emulator's answer made inside a component
+  or a page; which scenario is of which kind is `studio/references/test-criteria.md`'s to say. The safety, keyboard
+  and frame checks of no service stay browser checks.
 - A test does not assert how many entries a list has when the list grows with the product (services, manifest rows);
   it asserts the property the number stood in for (each entry well formed, two lists equal, no entry twice by its
   key, the list not empty). A number that is the behaviour under test stays (a page of `MaxItems` 10).
@@ -76,6 +86,35 @@ a highlighted option holds its label twice (issue 551). A check that matches tho
 - Selectors shared by a service's checks live in its support file, those of every check in `support/`
   (`references/services-and-manifest.md`); a check does not build its own copy.
 
+## Request checks
+
+A request check calls Studio's own request functions, loaded from the checkout's `studio/src` as they are on disk,
+through an engine of its own, against the run's emulator, with no browser and no Studio server. It shows whether the
+request Studio sends holds against the emulator and whether Studio reads the answer as its screens need it. It shows
+nothing of what a browser does with a request (CORS, the cache, the headers a browser adds or forbids), of the
+hooks and pages above the request functions, or of the built bundle: those stay with the browser checks and
+Studio's unit tests.
+
+- It is one `test()` titled with its id, `studio.<service>-request-<slug>` (`studio.request-<slug>` for a check of
+  no service), in a `<name>.requests.spec.ts` file directly under `studio/`, and its row is labelled `request`.
+  `run` refuses a manifest in which the label and the file's name disagree.
+- It takes `test` from `studio/support/request-check.ts`, whose `studio` fixture gives the check's engine
+  (`endpoint`), `load(<path under studio/src>)`, a `signal` and the `requests` Studio's code sent. Each check has an
+  engine on a port of its own: Studio keeps its session and clients per endpoint for the life of the process. It
+  never imports a module of `studio/src` statically.
+- It calls a request function with an input of a shape the service's screens give it, asserts the result as the
+  screens read it, or the failure, and asks the emulator directly what it holds after a change. One check is one
+  request scenario of `test-criteria.md`; every shape of input a screen gives a request function is covered by a
+  check, and a shape no screen gives by none.
+- Every rule of A check and of Isolation holds for it: a prefix of its own, cleanup of all it made, no value of the
+  emulator's written in it, no wait but for an outcome.
+- The request checks run in a stage of their own, between the engine checks and the browser checks (`README.md`,
+  Request stage). `pm-check --checks <id>` runs one alone.
+
+A service whose checks no issue has moved to these kinds yet keeps its browser checks until its own issue moves
+it: that issue writes the service's request checks and removes the browser checks outside the core scenarios, each
+with its reason.
+
 ## Isolation
 
 The emulator has no reset and keeps everything in memory, so isolation is the check's job.
@@ -102,6 +141,10 @@ plan of the issue that comes to list one takes the label off with its integratio
   other host is refused before it runs.
 - Checks run without the AWS credentials, profiles and proxy settings of the environment.
 - Signing uses the keys the emulator wrote for this run and nothing else.
+- A request check runs Studio's code with the SDK's Node configuration, which would read the shared AWS files. `run`
+  starts the request stage with `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` naming paths that do not exist,
+  and the `studio` fixture refuses a process without them, with `AWS_PROFILE` set, or with either naming a file
+  that exists or a path under a home directory. `studio.request-reads-no-shared-aws-file` guards it.
 
 ## Full tier
 

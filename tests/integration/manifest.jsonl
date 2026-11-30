@@ -183,3 +183,5 @@
 {"check_id": "studio.aws-landing-every-declared-service-has-its-parts", "path": "tests/integration/studio/aws-landing.spec.ts", "module": "studio", "operations": [], "labels": [], "issue": 699}
 {"check_id": "studio.aws-landing-calls-nothing", "path": "tests/integration/studio/aws-landing.spec.ts", "module": "studio", "operations": ["s3:ListBuckets"], "labels": ["safety"], "issue": 699}
 {"check_id": "studio.aws-navigation-marks-entries-without-a-screen", "path": "tests/integration/studio/aws-landing.spec.ts", "module": "studio", "operations": ["sqs:ListQueues", "sqs:GetQueueAttributes", "ec2:DescribeInstances"], "labels": [], "issue": 699}
+{"check_id": "studio.request-reads-no-shared-aws-file", "path": "tests/integration/studio/aws-files.requests.spec.ts", "module": "studio", "operations": ["lambda:ListFunctions"], "labels": ["request", "safety"], "issue": 730}
+{"check_id": "studio.request-needs-the-studio-origin", "path": "tests/integration/studio/request-contract.requests.spec.ts", "module": "studio", "operations": ["lambda:ListFunctions"], "labels": ["request"], "issue": 730}
