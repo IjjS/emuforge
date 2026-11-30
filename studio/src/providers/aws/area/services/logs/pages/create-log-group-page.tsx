@@ -8,7 +8,7 @@ import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import { refusalMessage, reportedServiceCode, type RequestFailure } from '../../../../../../lib/aws/request';
@@ -87,6 +87,10 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
   const keySelect = useRef<SelectProps.Ref>(null);
   const [keyRefusal, setKeyRefusal] = useState<string>();
 
+  useEffect(() => {
+    if (keyRefusal !== undefined) keySelect.current?.focus();
+  }, [keyRefusal]);
+
   function change(patch: Partial<CreateLogGroupForm>) {
     if (busy.current) return;
     if ('kmsKey' in patch) setKeyRefusal(undefined);
@@ -137,7 +141,6 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
         const message = refusalMessage(failure);
         if (message !== undefined && message !== '') {
           setKeyRefusal(message);
-          setTimeout(() => keySelect.current?.focus(), 0);
         }
       }
       return;
