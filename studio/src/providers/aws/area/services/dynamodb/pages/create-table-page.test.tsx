@@ -914,7 +914,6 @@ describe('tags', () => {
       'This key is already used.',
     ],
     ['an aws: key', [['aws:x', '1']], 'A key cannot begin with “aws:”.'],
-    ['a 51st row', Array.from({ length: 51 }, (_, index) => [`k${String(index)}`, 'v']), undefined],
     ['a key of 129 characters', [['k'.repeat(129), '1']], 'A key can have up to 128 characters.'],
     ['a value of 257 characters', [['a', 'v'.repeat(257)]], 'A value can have up to 256 characters.'],
   ] as const)('%s is refused at the row and nothing is sent', async (_, rows, message) => {
@@ -928,6 +927,16 @@ describe('tags', () => {
     if (message !== undefined) {
       expect(tagErrors()).toContain(message);
     }
+  });
+});
+
+describe('the tag limit', () => {
+  it('a 51st row cannot be added: "Add tag" is unavailable at 50 rows with the reason', async () => {
+    await opened();
+    for (let index = 0; index < 50; index += 1) addTag(`k${String(index)}`, 'v');
+
+    expect(PAGE.findAttributeEditor()?.findAddButton().getElement()).toHaveAttribute('aria-disabled', 'true');
+    expect(PAGE.findAttributeEditor()?.getElement().textContent).toContain('A table can have up to 50 tags.');
   });
 });
 

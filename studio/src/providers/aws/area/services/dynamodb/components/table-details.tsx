@@ -99,7 +99,15 @@ export function TableDetails({ table, timeToLive }: TableDetailsProps) {
               value: <ValueText kind="fixed" value={deletionProtectionText(table.deletionProtection)} />,
             },
             { label: 'Table class', value: <ValueText kind="text" value={tableClassText(table.tableClass)} /> },
-            { label: 'Encryption', value: <ValueText kind="name" value={encryptionText(table.encryption)} /> },
+            {
+              label: 'Encryption',
+              value: (
+                <ValueText
+                  kind={table.encryption?.keyArn === undefined ? 'name' : 'address'}
+                  value={encryptionText(table.encryption)}
+                />
+              ),
+            },
             { label: 'Time to live', value: <TimeToLive timeToLive={timeToLive} /> },
             { label: 'Stream', value: <ValueText kind="name" value={streamText(table.stream)} /> },
             {
