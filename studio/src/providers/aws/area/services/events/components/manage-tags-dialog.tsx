@@ -18,7 +18,7 @@ import {
   type TagWriteOperation,
 } from '../bus-settings-api';
 import type { useResourceTags } from '../queries';
-import { TagEditor, type TagEditorRef } from './tag-editor';
+import { TagEditor, type TagEditorRef } from '../../../components/tag-editor';
 
 interface ManageTagsDialogProps {
   connection: AreaConnection;

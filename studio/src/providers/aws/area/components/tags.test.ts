@@ -39,3 +39,26 @@ it('keeps only the tags to put and the keys to remove', () => {
     put: { changed: 'after', new: '' },
   });
 });
+
+it('lets a key starting aws: through with the option and keeps every other rule', () => {
+  const rules = { allowAwsPrefix: true };
+  expect(validateTags([{ key: 'aws:team', value: '' }], rules)).toEqual({ rows: [{}], limit: undefined });
+  expect(validateTags([{ key: '', value: '' }], rules).rows).toEqual([{ key: 'Enter a key of 1 to 128 characters.' }]);
+  expect(validateTags([{ key: 'a'.repeat(129), value: '' }], rules).rows).toEqual([
+    { key: 'Enter a key of 1 to 128 characters.' },
+  ]);
+  expect(validateTags([{ key: 'aws:v', value: 'a'.repeat(257) }], rules).rows).toEqual([
+    { value: 'Enter a value of up to 256 characters.' },
+  ]);
+  expect(
+    validateTags(
+      [
+        { key: 'aws:team', value: '' },
+        { key: 'aws:team', value: '' },
+      ],
+      rules,
+    ).rows,
+  ).toEqual([{}, { key: 'Enter a unique tag key.' }]);
+  const tags = Array.from({ length: 51 }, (_, index) => ({ key: `aws:${String(index)}`, value: '' }));
+  expect(validateTags(tags, rules).limit).toBe('You can add up to 50 tags.');
+});

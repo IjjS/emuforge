@@ -11,13 +11,19 @@ export interface TagErrors {
 export const MAX_TAGS = 50;
 export const TAG_LIMIT_MESSAGE = 'You can add up to 50 tags.';
 
-export function validateTags(tags: readonly Tag[]) {
+/** How `validateTags` reads a key: by default a key starting `aws:` is refused, as most services refuse it. */
+export interface TagRules {
+  /** Lets a key starting `aws:` through, for a service whose emulator accepts it (Step Functions). */
+  allowAwsPrefix?: boolean;
+}
+
+export function validateTags(tags: readonly Tag[], { allowAwsPrefix = false }: TagRules = {}) {
   const seen = new Set<string>();
   const rows = tags.map(({ key, value }): TagErrors => {
     const errors: TagErrors = {};
     if (key.length === 0 || [...key].length > 128) {
       errors.key = 'Enter a key of 1 to 128 characters.';
-    } else if (key.startsWith('aws:')) {
+    } else if (!allowAwsPrefix && key.startsWith('aws:')) {
       errors.key = 'A tag key cannot start with aws:.';
     } else if (seen.has(key)) {
       errors.key = 'Enter a unique tag key.';

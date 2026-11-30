@@ -3,7 +3,7 @@ import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import { useCallback, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
 
-import { MAX_TAGS, TAG_LIMIT_MESSAGE, type Tag, type validateTags } from '../../../components/tags';
+import { MAX_TAGS, TAG_LIMIT_MESSAGE, type Tag, type validateTags } from './tags';
 
 export interface TagEditorRef {
   focus: (index: number, part: keyof Tag) => void;
