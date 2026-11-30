@@ -2,6 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -86,10 +87,13 @@ function Field({ protocol, fifo }: { protocol: DeliveryProtocol; fifo: boolean |
 
 let client: QueryClient;
 
+let router: ReturnType<typeof createMemoryRouter>;
+
 function tree(protocol: DeliveryProtocol, fifo: boolean | undefined) {
+  router = createMemoryRouter([{ path: '*', element: <Field protocol={protocol} fifo={fifo} /> }]);
   return (
     <QueryClientProvider client={client}>
-      <Field protocol={protocol} fifo={fifo} />
+      <RouterProvider router={router} />
     </QueryClientProvider>
   );
 }
@@ -191,6 +195,19 @@ describe('the queues', () => {
     });
   });
 
+  it('none → "Create queue" stays under the field and leads to SQS\'s create form', async () => {
+    queues = [];
+    render(tree('sqs', false));
+    select().openDropdown();
+    await waitFor(() => {
+      expect(text(select().findDropdown().getElement())).toContain('No standard queues in the emulator');
+    });
+    fireEvent.click(screen.getByRole('link', { name: 'Create queue' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/aws/sqs/queues/create');
+    });
+  });
+
   it('text typed → the choices start again with that prefix', async () => {
     render(tree('sqs', false));
     await openList(2);
@@ -230,6 +247,19 @@ describe('the functions', () => {
     expect(descriptions()[0]).toBe('nodejs22.x · Handles orders');
     select().selectOptionByValue(functionArn('worker'));
     expect(chosen).toMatchObject({ protocol: 'lambda', arn: functionArn('worker'), name: 'worker' });
+  });
+
+  it('none → "No functions in the emulator", and "Create function" leads to Lambda\'s create form', async () => {
+    render(tree('lambda', false));
+    functions = [];
+    select().openDropdown();
+    await waitFor(() => {
+      expect(text(select().findDropdown().getElement())).toContain('No functions in the emulator');
+    });
+    fireEvent.click(screen.getByRole('link', { name: 'Create function' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/aws/lambda/functions/create');
+    });
   });
 
   it('none → "No functions in the emulator"', async () => {
