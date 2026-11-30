@@ -296,16 +296,16 @@ test('studio.cognito-request-user-attributes', async ({ ctx, studio }) => {
     await seed.pool(`${prefix}-pool`, { Schema: [{ Name: 'team', AttributeDataType: 'String', Mutable: true }] })
   ).id;
   const username = await seed.user(pool, `${prefix}-attr`, {
-    email: `${prefix}-a@example.com`,
     name: 'A',
+    nickname: 'N',
     'custom:team': 'core',
   });
   const attributes = async () => (await heldUser(ctx, port, pool, username)).attributes;
   const made = await attributes();
   expect(
-    { email: made.email, name: made.name, team: made['custom:team'] },
+    { name: made.name, nickname: made.nickname, team: made['custom:team'] },
     'the three attributes of the Given, directly',
-  ).toEqual({ email: `${prefix}-a@example.com`, name: 'A', team: 'core' });
+  ).toEqual({ name: 'A', nickname: 'N', team: 'core' });
 
   await users.updateUserAttributes(studio.endpoint, pool, username, [{ name: 'name', value: 'B' }], studio.signal);
   expect((await attributes()).name, 'updateUserAttributes with one changed value: the emulator reports it').toBe('B');
@@ -314,7 +314,10 @@ test('studio.cognito-request-user-attributes', async ({ ctx, studio }) => {
   expect(without, 'deleteUserAttributes of one name: the emulator reports the user without it').not.toHaveProperty([
     'custom:team',
   ]);
-  expect(without.name, 'and the others as they were').toBe('B');
+  expect({ name: without.name, nickname: without.nickname }, 'and the others as they were').toEqual({
+    name: 'B',
+    nickname: 'N',
+  });
 
   const described = await users.describeUserPool(studio.endpoint, pool, studio.signal);
   const got = await users.getUser(studio.endpoint, pool, username, studio.signal);
@@ -322,29 +325,29 @@ test('studio.cognito-request-user-attributes', async ({ ctx, studio }) => {
     throw new Error(`describeUserPool: ${described.kind}; getUser: ${got.kind}`);
   }
   const held = got.user.attributes.map(({ name }) => name);
-  expect(held, 'getUser gives the sub and the email among the attributes').toEqual(
-    expect.arrayContaining(['sub', 'email']),
+  expect(held, 'getUser gives the sub and the name among the attributes').toEqual(
+    expect.arrayContaining(['sub', 'name']),
   );
   expect(
     {
       sub: users.isEditableAttribute('sub', described.pool.schema),
-      email: users.isEditableAttribute('email', described.pool.schema),
+      name: users.isEditableAttribute('name', described.pool.schema),
     },
     'isEditableAttribute with the schema describeUserPool gives: false for sub, true for the attribute changed next',
-  ).toEqual({ sub: false, email: true });
+  ).toEqual({ sub: false, name: true });
 
   const others = Object.fromEntries(
-    Object.entries(without).filter(([name]) => !['email', 'name', 'family_name'].includes(name)),
+    Object.entries(without).filter(([name]) => !['name', 'nickname', 'family_name'].includes(name)),
   );
   const saved = await users.saveAttributes(
     studio.endpoint,
     pool,
     username,
     {
-      remove: ['name'],
+      remove: ['nickname'],
       update: [
-        { name: 'email', value: `${prefix}-b@example.com` },
-        { name: 'family_name', value: 'C' },
+        { name: 'name', value: 'C' },
+        { name: 'family_name', value: 'D' },
       ],
     },
     studio.signal,
@@ -354,11 +357,11 @@ test('studio.cognito-request-user-attributes', async ({ ctx, studio }) => {
   });
   const now = await attributes();
   expect(
-    { email: now.email, family: now.family_name, named: Object.hasOwn(now, 'name') },
+    { name: now.name, family: now.family_name, nicknamed: Object.hasOwn(now, 'nickname') },
     'the emulator reports the three',
-  ).toEqual({ email: `${prefix}-b@example.com`, family: 'C', named: false });
+  ).toEqual({ name: 'C', family: 'D', nicknamed: false });
   expect(
-    Object.fromEntries(Object.entries(now).filter(([name]) => !['email', 'name', 'family_name'].includes(name))),
+    Object.fromEntries(Object.entries(now).filter(([name]) => !['name', 'nickname', 'family_name'].includes(name))),
     'and the others as they were',
   ).toEqual(others);
 });
