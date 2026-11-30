@@ -146,7 +146,7 @@ After the reviews pass, or after `impl` passes for an issue with the tests stage
 `pm-check emuforge-<id>`. Finish adopted review fixes and issue-file commits first. The resulting
 `output/checks/last.json` must pass on the branch's final head. The focused records show what the named IDs did
 on their submitted integration changes. In the whole
-check the integration step of the issue branch runs every check of no service and the browser checks of the
+check the integration step of the issue branch runs every check of no service and the checks of the
 services its paths touch, every service's when a shared path changed; the `services` line of `pm-scope` and
 `pm-check` names them, and `pm-merge` refuses a record that ran fewer.
 
