@@ -1073,6 +1073,25 @@ describe('Parameter Store forms', () => {
       expect(selectField('Value').findDropdown().getElement()).toHaveTextContent('DescribeImages');
     });
 
+    it('P1 sends a SecureString with the key, the tier Intelligent-Tiering and a tag together', async () => {
+      open(PARAMETER_CREATE_PATH);
+      fillCreate();
+      select('Type', 'SecureString');
+      await choose('KMS key', keyArn(APP_KEY.id));
+      select('Tier', 'Intelligent-Tiering');
+      fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'team' } });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Value - optional' }), { target: { value: 'a' } });
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(createdWith()).toMatchObject({
+        Type: 'SecureString',
+        KeyId: keyArn(APP_KEY.id),
+        Tier: 'Intelligent-Tiering',
+        Tags: [{ Key: 'team', Value: 'a' }],
+      });
+    });
+
     it('P1 sends the tags and refuses a key that begins aws:', async () => {
       open(PARAMETER_CREATE_PATH);
       fillCreate();
