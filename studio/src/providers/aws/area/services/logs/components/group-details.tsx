@@ -82,7 +82,10 @@ export function GroupDetails({
       >
         <SpaceBetween size="m">
           <KeyValuePairs
-            items={[{ label: 'ARN', value: <CopyValue label="ARN" value={group.logGroupArn ?? group.arn} none="-" /> }]}
+            items={[
+              { label: 'ARN', value: <CopyValue label="ARN" value={group.logGroupArn ?? group.arn} none="-" /> },
+              { label: 'KMS key', value: <ValueText kind="address" value={group.kmsKeyId} none="None" /> },
+            ]}
           />
           <KeyValuePairs
             columns={4}

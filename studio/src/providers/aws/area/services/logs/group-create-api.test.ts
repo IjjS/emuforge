@@ -29,8 +29,11 @@ it('sends the built create input and writes retention with the group name and da
     name: '/app#new',
     retention: 7,
     deletionProtection: true,
+    logClass: 'ESSENTIALS',
+    kmsKey: { id: 'k1', arn: 'arn:aws:kms:us-east-1:000000000000:key/k1', aliases: [] },
     tags: [{ key: 'team', value: 'core' }],
   });
+  expect(input).toMatchObject({ logGroupClass: 'ESSENTIALS', kmsKeyId: 'arn:aws:kms:us-east-1:000000000000:key/k1' });
   await createLogGroup(endpoint, input, signal);
   await putRetentionPolicy(endpoint, '/app#new', 7, signal);
   expect(sent).toEqual([

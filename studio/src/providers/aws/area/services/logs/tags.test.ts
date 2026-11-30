@@ -1,35 +1,40 @@
 import { expect, it } from 'vitest';
 
-import { tagChanges, validateTags } from './tags';
+import { checkLogGroupTags, MAX_TAGS, tagChanges } from './tags';
 
 it.each([
-  { row: { key: '', value: '' }, error: { key: 'Enter a key of 1 to 128 characters.' } },
-  { row: { key: 'a'.repeat(129), value: '' }, error: { key: 'Enter a key of 1 to 128 characters.' } },
-  { row: { key: 'aws:team', value: '' }, error: { key: 'A tag key cannot start with aws:.' } },
-  { row: { key: 'team', value: 'a'.repeat(257) }, error: { value: 'Enter a value of up to 256 characters.' } },
-])('reports the rule for an invalid tag', ({ row, error }) => {
-  expect(validateTags([row])).toEqual({ rows: [error], limit: undefined });
+  { row: { key: '', value: '' }, error: 'Enter a key.' },
+  { row: { key: 'a'.repeat(129), value: '' }, error: 'A key can have up to 128 characters.' },
+  { row: { key: 'aws:team', value: '' }, error: 'A key cannot begin with “aws:”.' },
+])('refuses the row $row.key.length-character key $row.key with its message', ({ row, error }) => {
+  const check = checkLogGroupTags([row]);
+  expect(check.errors).toEqual([error]);
+  expect(check.firstInvalid).toBe(0);
+  expect(check.tags).toEqual([]);
 });
 
-it('reports the duplicate key even when the values differ', () => {
-  expect(
-    validateTags([
-      { key: 'team', value: '' },
-      { key: 'team', value: 'core' },
-    ]),
-  ).toEqual({
-    rows: [{}, { key: 'Enter a unique tag key.' }],
-    limit: undefined,
-  });
+it('refuses a value of 257 characters and takes one of 256', () => {
+  const refused = checkLogGroupTags([{ key: 'team', value: 'a'.repeat(257) }]);
+  expect(refused.valueErrors).toEqual(['A value can have up to 256 characters.']);
+  expect(refused.tags).toEqual([]);
+  expect(checkLogGroupTags([{ key: 'team', value: 'a'.repeat(256) }]).firstInvalid).toBeUndefined();
 });
 
-it('accepts 50 tags with an empty value and rejects a 51st tag', () => {
-  const tags = Array.from({ length: 50 }, (_, index) => ({
-    key: `tag-${index.toString()}`,
-    value: index === 0 ? '' : 'a'.repeat(256),
-  }));
-  expect(validateTags(tags)).toEqual({ rows: Array.from({ length: 50 }, () => ({})), limit: undefined });
-  expect(validateTags([...tags, { key: 'extra', value: '' }]).limit).toBe('You can add up to 50 tags.');
+it('refuses a key used twice at the second row, whatever the values', () => {
+  const check = checkLogGroupTags([
+    { key: 'team', value: '' },
+    { key: 'team', value: 'core' },
+  ]);
+  expect(check.errors).toEqual([undefined, 'This key is already used.']);
+  expect(check.firstInvalid).toBe(1);
+});
+
+it('keeps a tag with an empty value and counts 50 tags as the most', () => {
+  expect(MAX_TAGS).toBe(50);
+  const rows = Array.from({ length: 50 }, (_, index) => ({ key: `tag-${index.toString()}`, value: '' }));
+  const check = checkLogGroupTags(rows);
+  expect(check.firstInvalid).toBeUndefined();
+  expect(check.tags).toEqual(rows);
 });
 
 it('removes missing keys and puts only new or changed values', () => {

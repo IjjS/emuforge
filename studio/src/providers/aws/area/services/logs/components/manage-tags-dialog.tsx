@@ -15,7 +15,7 @@ import { actionFailureItem, ReadFailure, readFailureState } from '../../../compo
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { GROUP_SETTINGS_OPERATIONS as OPERATIONS, PartialTagSaveError, saveLogGroupTags } from '../group-settings-api';
 import type { useLogGroupTags } from '../queries';
-import { MAX_TAGS, TAG_LIMIT_MESSAGE, tagChanges, tagsToRecord, validateTags, type LogGroupTag } from '../tags';
+import { checkLogGroupTags, MAX_TAGS, MAX_TAGS_REASON, tagChanges, tagsToRecord, type LogGroupTag } from '../tags';
 
 interface ManageTagsDialogProps {
   connection: AreaConnection;
@@ -48,8 +48,8 @@ export function ManageTagsDialog({
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
   const [partial, setPartial] = useState<string>();
-  const errors = tried ? validateTags(draft) : undefined;
-  const changes = tags.value === undefined ? undefined : tagChanges(tags.value, tagsToRecord(draft));
+  const check = checkLogGroupTags(draft);
+  const changes = tags.value === undefined ? undefined : tagChanges(tags.value, tagsToRecord(check.tags));
   const writes = [
     ...(changes?.remove.length ? [OPERATIONS.untag] : []),
     ...(changes && Object.keys(changes.put).length > 0 ? [OPERATIONS.tag] : []),
@@ -68,14 +68,12 @@ export function ManageTagsDialog({
   async function save() {
     if (busy.current || changes === undefined || unsupported !== undefined) return;
     setTried(true);
-    const validation = validateTags(draft);
-    const invalidRow = validation.rows.findIndex(({ key, value }) => key !== undefined || value !== undefined);
-    if (invalidRow >= 0) {
-      const part = validation.rows[invalidRow]?.key === undefined ? 'value' : 'key';
-      fields.current.get(`${invalidRow.toString()}-${part}`)?.focus();
+    if (check.firstInvalid !== undefined) {
+      const index = check.firstInvalid;
+      const part = check.errors[index] === undefined ? 'value' : 'key';
+      fields.current.get(`${index.toString()}-${part}`)?.focus();
       return;
     }
-    if (validation.limit !== undefined) return;
     if (changes.remove.length === 0 && Object.keys(changes.put).length === 0) {
       onDismiss();
       return;
@@ -170,7 +168,7 @@ export function ManageTagsDialog({
             <ReadFailure state={readFailure} onRetry={tags.refresh} />
           </div>
         )}
-        <FormField errorText={errors?.limit}>
+        <FormField>
           <AttributeEditor
             items={draft}
             addButtonText="Add tag"
@@ -178,7 +176,7 @@ export function ManageTagsDialog({
             removeButtonAriaLabel={(tag) => (tag.key === '' ? 'Remove tag' : `Remove tag ${tag.key}`)}
             disableAddButton={pending || draft.length >= MAX_TAGS}
             isItemRemovable={() => !pending}
-            additionalInfo={draft.length >= MAX_TAGS ? TAG_LIMIT_MESSAGE : undefined}
+            additionalInfo={draft.length >= MAX_TAGS ? MAX_TAGS_REASON : undefined}
             onAddButtonClick={() => setDraft((current) => [...current, { key: '', value: '' }])}
             onRemoveButtonClick={({ detail }) =>
               setDraft((current) => current.filter((_, at) => at !== detail.itemIndex))
@@ -187,12 +185,12 @@ export function ManageTagsDialog({
               {
                 label: 'Key',
                 control: (tag, index) => field(tag, index, 'key'),
-                errorText: (_, index) => errors?.rows[index]?.key,
+                errorText: (_, index) => (tried ? check.errors[index] : undefined),
               },
               {
                 label: 'Value',
                 control: (tag, index) => field(tag, index, 'value'),
-                errorText: (_, index) => errors?.rows[index]?.value,
+                errorText: (_, index) => (tried ? check.valueErrors[index] : undefined),
               },
             ]}
           />
