@@ -46,7 +46,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("S3's \"No screen yet\" page, shown", () => {
+describe('S3\'s "No screen yet" page, shown', () => {
   it.each(['/aws/s3/anything/at/all', '/aws/s3/no-such-part', '/aws/s3/bucket/b/property/tags/edit'])(
     '%s → the statement, the path as opened, the sentence that nothing changed, and "Go to S3"; no request is sent',
     (path) => {

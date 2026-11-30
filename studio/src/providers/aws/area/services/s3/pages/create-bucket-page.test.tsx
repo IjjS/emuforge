@@ -909,16 +909,19 @@ describe('the create form, issue 467', () => {
     ['192.168.0.1', 'a name formatted as an IP address', 'The name cannot be formatted as an IP address.'],
     ['xn--bucket', 'a name that begins with “xn--”', 'The name cannot begin with “xn--”.'],
     ['bucket--x-s3', 'a name that ends with “--x-s3”', 'The name cannot end with “--x-s3”.'],
-  ])('"Create bucket" with %j (%s): its message and the constraint text under "Bucket name", no request', async (name, _, message) => {
-    await openWithName(name);
-    create();
+  ])(
+    '"Create bucket" with %j (%s): its message and the constraint text under "Bucket name", no request',
+    async (name, _, message) => {
+      await openWithName(name);
+      create();
 
-    await waitFor(() => {
-      expect(messageOf('Bucket name')).toBe(message);
-    });
-    expect(constraintOf('Bucket name')).toBe(NAME_RULE);
-    expect(engine.sent).toEqual([]);
-  });
+      await waitFor(() => {
+        expect(messageOf('Bucket name')).toBe(message);
+      });
+      expect(constraintOf('Bucket name')).toBe(NAME_RULE);
+      expect(engine.sent).toEqual([]);
+    },
+  );
 
   it('a name of 64 characters → the length message beside the constraint text, no request', async () => {
     await openWithName('a'.repeat(64));

@@ -556,7 +556,9 @@ describe('the Upload page, the puts', () => {
 
   it('PutObject of a file of 8 MiB refused by the emulator → the row "Failed:" with the refusal as it came, "Uploaded 0 of 1 files.", and nothing more is sent', async () => {
     engine.own = (seen) =>
-      seen.operation === 'PutObject' ? errorAnswer(404, 'NoSuchBucket', 'The specified bucket does not exist') : undefined;
+      seen.operation === 'PutObject'
+        ? errorAnswer(404, 'NoSuchBucket', 'The specified bucket does not exist')
+        : undefined;
     open();
     await shownPage();
     addFiles(bigFile('exact.bin', PART_SIZE));

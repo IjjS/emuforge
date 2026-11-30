@@ -73,19 +73,22 @@ describe("S3's landing page and list (issue 699)", () => {
   });
 });
 
-describe("S3's \"No screen yet\" page (issue 731, the removed checks of the area's no-screen part)", () => {
+describe('S3\'s "No screen yet" page (issue 731, the removed checks of the area\'s no-screen part)', () => {
   it.each([
     '/aws/s3/anything/at/all',
     '/aws/s3/',
     '/aws/s3/no-such-part',
     '/aws/s3/bucket/b/property/tags/edit',
     '/aws/s3/buckets/a%2Fb/metrics',
-  ])('%s, a path no screen has → the page for that part of S3, titled "No screen yet", its first action the landing page', (path) => {
-    const page = areaPage(path);
+  ])(
+    '%s, a path no screen has → the page for that part of S3, titled "No screen yet", its first action the landing page',
+    (path) => {
+      const page = areaPage(path);
 
-    expect(page).toMatchObject({ kind: 'part', service: { route: '/s3' }, first: { address: '/aws/s3' } });
-    expect(areaPageTitle(page)).toBe('No screen yet');
-  });
+      expect(page).toMatchObject({ kind: 'part', service: { route: '/s3' }, first: { address: '/aws/s3' } });
+      expect(areaPageTitle(page)).toBe('No screen yet');
+    },
+  );
 
   it('two such paths give the same page of the same service, the same first action and the same side navigation', () => {
     const first = areaPage('/aws/s3/anything/at/all');
