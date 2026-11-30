@@ -166,6 +166,20 @@ describe('the tab "Test"', () => {
     expect(eventField()?.findError()).toBeNull();
   });
 
+  it('an event text cut short after a result: "Enter the event as one JSON value." at the field, the earlier result still shown, nothing sent (issue 730)', () => {
+    const invoke = invocation({ data: ANSWER, answers: 1 });
+    render(<Harness invoke={invoke} />);
+    expect(result().textContent).toContain('echo-line a\nREPORT RequestId: 1');
+
+    field().setTextareaValue('{"tag": ');
+    fireEvent.click(invokeButton().getElement());
+
+    expect(norm(eventField()?.findError()?.getElement().textContent)).toBe('Enter the event as one JSON value.');
+    expect(result().textContent).toContain('{"got": {}, "version": "v1"}');
+    expect(result().textContent).toContain('echo-line a\nREPORT RequestId: 1');
+    expect(invoke.mutate).not.toHaveBeenCalled();
+  });
+
   it('reads "Invoking" while an invoke is in flight, sends nothing on a second press and keeps the earlier result', () => {
     const invoke = invocation({ isPending: true, data: ANSWER, answers: 1 });
     render(<Harness invoke={invoke} />);

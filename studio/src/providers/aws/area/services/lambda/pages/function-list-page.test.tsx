@@ -852,6 +852,19 @@ describe('the filter', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Create Event Function' })).toBeInTheDocument();
   });
 
+  it('a function’s name chosen: the function’s route with its name as the h1, followed by Studio’s router and not as a document load (issue 730)', async () => {
+    const { router } = await openLoaded();
+    const link = within(tableElement()).getByRole('link', { name: 'report' });
+
+    // A click the router handled is one the browser does not follow.
+    expect(fireEvent.click(link)).toBe(false);
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/aws/lambda/functions/function/report');
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'report' })).toBeInTheDocument();
+  });
+
   it('a filter whose matches lie after other names, more than a page of them: page 1 a page of matches, "Next page" the rest, no name twice', async () => {
     const matches = many(30);
     engine.functions = [...many(20, 'e'), ...matches, ...many(3, 'g')];
