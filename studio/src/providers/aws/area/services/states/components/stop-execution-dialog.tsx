@@ -36,6 +36,8 @@ interface StopExecutionDialogProps {
   unavailable: boolean;
   onUnavailable: () => void;
   onStopped: () => void;
+  /** A stop is in flight (`true`), or it was refused (`false`); an answer that stopped it goes to `onStopped`. */
+  onPendingChange: (pending: boolean) => void;
   onDismiss: () => void;
 }
 
@@ -50,6 +52,7 @@ export function StopExecutionDialog({
   unavailable,
   onUnavailable,
   onStopped,
+  onPendingChange,
   onDismiss,
 }: StopExecutionDialogProps) {
   const pageSignal = usePageSignal();
@@ -76,6 +79,7 @@ export function StopExecutionDialog({
     const signal = pageSignal();
     busy.current = true;
     setPending(true);
+    onPendingChange(true);
     setFailure(undefined);
     try {
       await stop(arn, { ...(error === '' ? {} : { error }), ...(cause === '' ? {} : { cause }) }, signal);
@@ -86,6 +90,7 @@ export function StopExecutionDialog({
       if (refusal.kind === 'not-implemented') onUnavailable();
       busy.current = false;
       setPending(false);
+      onPendingChange(false);
       return;
     }
     if (!signal.aborted) onStopped();
