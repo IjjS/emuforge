@@ -814,7 +814,7 @@ describe('the control that started a listing (decisions-needed 12)', () => {
       expect(names()).toEqual(THIRTY.slice(0, 25).map((b) => b.name));
     });
     expect(PAGE.findPagination()?.findCurrentPage().getElement()).toHaveTextContent('1');
-    expect(engine.lists.every((url) => Number(url.searchParams.get('max-buckets')) <= 25)).toBe(true);
+    expect(engine.lists.every((url) => url.searchParams.get('max-buckets') === '25')).toBe(true);
   });
 
   it('"Next page": while the page is in flight the pagination stays enabled; the filter and "Preferences" are disabled', async () => {
