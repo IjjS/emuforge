@@ -284,14 +284,15 @@ export async function refused<E extends { failure: Failure } = { failure: Failur
 
 /**
  * `readFunction` of `name` repeated until Studio's own `isChanging` says the function no longer changes, for at most
- * `SETTLE_BOUND_MS`. Returns the last read; the caller asserts it.
+ * `SETTLE_BOUND_MS`. Returns that read; a function still changing when the bound runs out fails the check.
  */
 export async function readSettled(studio: StudioCode, api: Api, reads: Readings, name: string): Promise<StudioRead> {
   let last: StudioRead = { found: false };
-  await waitFor(SETTLE_BOUND_MS, async () => {
+  const settled = await waitFor(SETTLE_BOUND_MS, async () => {
     last = await api.readFunction(studio.endpoint, name, studio.signal);
     return reads.isChanging(last) ? undefined : true;
   });
+  expect(settled, `readFunction of ${name} no longer changes, as Studio reads it: ${JSON.stringify(last)}`).toBe(true);
   return last;
 }
 

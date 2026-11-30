@@ -103,8 +103,9 @@ Studio's unit tests.
   engine on a port of its own: Studio keeps its session and clients per endpoint for the life of the process. It
   never imports a module of `studio/src` statically.
 - It calls a request function with an input of a shape the service's screens give it, asserts the result as the
-  screens read it, or the failure, and asks the emulator directly what it holds after a change. One request
-  function with one shape of input is one check; a shape no screen gives is none.
+  screens read it, or the failure, and asks the emulator directly what it holds after a change. One check is one
+  request scenario of `test-criteria.md`; every shape of input a screen gives a request function is covered by a
+  check, and a shape no screen gives by none.
 - Every rule of A check and of Isolation holds for it: a prefix of its own, cleanup of all it made, no value of the
   emulator's written in it, no wait but for an outcome.
 - The request checks run in a stage of their own, between the engine checks and the browser checks (`README.md`,

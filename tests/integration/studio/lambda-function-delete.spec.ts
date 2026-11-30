@@ -197,6 +197,7 @@ test('studio.lambda-function-delete-removes-functions-from-the-emulator', async 
       await expectFlash(page, [deletedText(1)], `the success item "${deletedText(1)}"`);
       const read = await getFunctionDirect(ctx, port, made);
       expect(read.found, `a direct GetFunction ${made} finds it`).toBe(false);
+      expect(await functionNamesDirect(ctx, port, made), `a direct ListFunctions under ${made}`).toEqual([]);
       const role = await getRoleDirect(ctx, port, roleName);
       expect(role?.arn, `a direct GetRole ${roleName} after the delete returns the role`).toBe(roleArn);
     },

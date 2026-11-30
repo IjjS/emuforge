@@ -7,13 +7,14 @@
 // nothing else: `Origin` of the Studio origin the check's engine admits, and the `Sec-Fetch-*` headers of a request
 // a page of that origin makes to the engine. It records each request (never a header's value but the `user-agent`:
 // the session token is a header) and keeps the destination rule of the browser checks' proxy for a process that
-// has none: an address that is not the check's engine is refused before anything is sent. It changes nothing else
-// of a request and nothing of an answer.
+// has none: an address that is not the check's engine is refused before anything is sent, recorded with no status,
+// and the call rejects, so the check fails on it: such a request is a fault of Studio's code, not of the
+// environment. It changes nothing else of a request and nothing of an answer.
 
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { EnvError, type Ctx } from './check';
+import type { Ctx } from './check';
 
 /** One request Studio's code sent through `fetch` in a request check. */
 export interface SentRequest {
@@ -24,8 +25,8 @@ export interface SentRequest {
   path: string;
   /** The names of its headers, lower case, as they left. */
   headers: string[];
-  /** The `Origin` it left with: the one a browser would have added. */
-  origin: string;
+  /** The `Origin` it left with, read from the request: the one a browser would have added; `null` when refused. */
+  origin: string | null;
   userAgent: string | null;
   /** The status of the answer; `null` when no answer came. */
   status: number | null;
@@ -53,7 +54,16 @@ export function asBrowser(ctx: Ctx, engine: string, studioOrigin: string, sent: 
     const url = new URL(request.url);
     if (url.origin !== allowed) {
       ctx.log(`refused request of Studio's code to ${url.origin}: a request check reaches only its engine`);
-      throw new EnvError(`Studio's code sent a request to ${url.origin}, not to the check's engine ${allowed}`);
+      sent.push({
+        method: request.method,
+        to: url.origin,
+        path: `${url.pathname}${url.search}`,
+        headers: [...request.headers.keys()].map((name) => name.toLowerCase()),
+        origin: request.headers.get('origin'),
+        userAgent: request.headers.get('user-agent'),
+        status: null,
+      });
+      throw new Error(`Studio's code sent a request to ${url.origin}, not to the check's engine ${allowed}`);
     }
     request.headers.set('Origin', studioOrigin);
     request.headers.set('Sec-Fetch-Site', 'same-site');
@@ -64,7 +74,7 @@ export function asBrowser(ctx: Ctx, engine: string, studioOrigin: string, sent: 
       to: url.origin,
       path: `${url.pathname}${url.search}`,
       headers: [...request.headers.keys()].map((name) => name.toLowerCase()),
-      origin: studioOrigin,
+      origin: request.headers.get('origin'),
       userAgent: request.headers.get('user-agent'),
       status: null,
     };

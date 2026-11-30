@@ -259,6 +259,8 @@ test('studio.lambda-request-list-roles', async ({ ctx, studio }) => {
 test('studio.lambda-request-create-function-with-the-default-role', async ({ ctx, studio }) => {
   const { port, prefix } = seeded(ctx, 'rq-default');
   const api = await lambdaApi(studio);
+  const offered = (await readings(studio)).RUNTIMES.find((runtime) => runtime.value === NODE_RUNTIME);
+  expect(offered, `Studio offers ${NODE_RUNTIME}`).toBeDefined();
   // 64 characters with an upper-case letter, a digit, `-` and `_`.
   const name = `${prefix}-Fn_0-`.padEnd(64, 'Ab1_');
   expect(name.length, 'the name has 64 characters').toBe(64);
@@ -407,6 +409,10 @@ test('studio.lambda-request-delete-functions', async ({ ctx, studio }) => {
   for (const name of [one, two]) {
     expect((await getFunctionDirect(ctx, port, name)).found, `the emulator holds ${name}`).toBe(false);
   }
+  expect(
+    (await listFunctionsDirect(ctx, port, prefix)).map((held) => held.FunctionName),
+    'a direct ListFunctions under the prefix',
+  ).toEqual([]);
 });
 
 test('studio.lambda-request-invoke', async ({ ctx, studio }) => {
