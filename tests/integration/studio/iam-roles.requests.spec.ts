@@ -128,8 +128,11 @@ test('studio.iam-request-list-roles-with-a-filter', async ({ ctx, studio }) => {
 
   // A page smaller than the emulator's list, so the matches are found over several of the emulator's pages.
   const size = 10;
-  if (held.length <= size) throw new EnvError(`the emulator holds ${String(held.length)} roles, no more than a page`);
-  const several = containing(held, `${prefix}-ab`);
+  // Roles of other names, made until the emulator holds more than a page: the Given of this line.
+  for (let index = 0; held.length + index <= size; index++) await seed.role(`${prefix}-fill-${String(index)}`);
+  const all = await roleNamesDirect(ctx, port);
+  if (all.length <= size) throw new EnvError(`the emulator holds ${String(all.length)} roles, no more than a page`);
+  const several = containing(all, `${prefix}-ab`);
   expect([...several].sort(), 'the names that contain <p>-ab, directly').toEqual(
     [`${prefix}-abc`, `${prefix}-ABC2`, `${prefix}-abd`, `x${prefix}-abc`].sort(),
   );
