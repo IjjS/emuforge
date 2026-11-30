@@ -1003,6 +1003,37 @@ describe('issue 467', () => {
     expect(radio('Create default role').checked).toBe(true);
   });
 
+  it('a name typed and "Use another role" chosen, the form left by the browser’s history and entered again: an empty form with "Create default role" chosen, and no request sent (issue 730)', async () => {
+    const { router } = open(LIST_PATH);
+    await screen.findByRole('heading', { level: 1, name: /^Event Functions/ });
+    await act(async () => {
+      await router.navigate(CREATE_PATH);
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Create Event Function' });
+    fireEvent.change(nameField(), { target: { value: 'abandoned' } });
+    fireEvent.click(radio('Use another role'));
+    expect(nameField().value).toBe('abandoned');
+    const sent = engine.aws.length;
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await screen.findByRole('heading', { level: 1, name: /^Event Functions/ });
+    expect(router.state.location.pathname).toBe(LIST_PATH);
+    await act(async () => {
+      await router.navigate(1);
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Create Event Function' });
+
+    expect(router.state.location.pathname).toBe(CREATE_PATH);
+    expect(nameField().value).toBe('');
+    expect(radio('Create default role').checked).toBe(true);
+    expect(radio('Use another role').checked).toBe(false);
+    expect(engine.creating).toEqual([]);
+    expect(engine.iamRequests).toEqual([]);
+    expect(engine.aws.slice(sent).filter((request) => request.method !== 'GET')).toEqual([]);
+  });
+
   it('a name typed and removed, "Cancel": the list, no dialog; arm64 chosen, "Cancel": the dialog; "Use another role" chosen, "Cancel": the dialog', async () => {
     const first = await openForm();
     fireEvent.change(nameField(), { target: { value: 'orders' } });
