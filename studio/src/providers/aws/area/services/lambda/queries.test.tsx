@@ -302,10 +302,101 @@ describe('a listing', () => {
     expect(engine.sent).toHaveLength(2);
   });
 
-  it('sends a filtered first page with the marker below the text', async () => {
-    renderListing({ filter: 'abc' });
+  it('sends a filtered first page with no Marker Studio made: the first request none, each later one an answer’s NextMarker', async () => {
+    const { result } = renderListing({ pageSize: 2, filter: 'ab' });
 
-    expect((await engine.request(0)).url.searchParams.get('Marker')).toBe('abb~');
+    const first = await engine.request(0);
+    expect(first.url.searchParams.has('Marker')).toBe(false);
+    act(() => {
+      first.respond(listAnswer(['Q', 'aa'], 'emulator-marker-1'));
+    });
+    const second = await engine.request(1);
+    expect(second.url.searchParams.get('Marker')).toBe('emulator-marker-1');
+    act(() => {
+      second.respond(listAnswer(['ab-', 'abb'], 'emulator-marker-2'));
+    });
+    await waitFor(() => {
+      expect(result.current.functions?.map(({ name }) => name)).toEqual(['ab-', 'abb']);
+    });
+    expect(result.current.openEnd).toBe(true);
+    expect(engine.sent).toHaveLength(2);
+  });
+
+  it('reads a filtered next page from the page shown’s next marker, page 1 again from the start and page 2 again from its own marker', async () => {
+    const { result } = renderListing({ pageSize: 1, filter: 'ab' });
+    const markers = (from: number) => engine.sent.slice(from).map(({ url }) => url.searchParams.get('Marker'));
+    const answer = async (n: number, names_: string[], next?: string) => {
+      const request = await engine.request(n);
+      act(() => {
+        request.respond(listAnswer(names_, next));
+      });
+    };
+    const shown = async (name: string) => {
+      await waitFor(() => {
+        expect(result.current.functions?.map(({ name: shownName }) => shownName)).toEqual([name]);
+      });
+    };
+
+    await answer(0, ['Q'], 'm-1');
+    await answer(1, ['ab-'], 'm-2');
+    await shown('ab-');
+
+    act(() => {
+      result.current.goToPage(2);
+    });
+    await answer(2, ['abb'], 'm-3');
+    await shown('abb');
+    act(() => {
+      result.current.goToPage(3);
+    });
+    await answer(3, ['abc'], 'm-4');
+    await shown('abc');
+    expect(markers(2)).toEqual(['m-2', 'm-3']);
+
+    act(() => {
+      result.current.goToPage(2);
+    });
+    await answer(4, ['abb'], 'm-3');
+    await shown('abb');
+    expect(markers(4)).toEqual(['m-2']);
+
+    act(() => {
+      result.current.goToPage(1);
+    });
+    await answer(5, ['Q'], 'm-1');
+    await answer(6, ['ab-'], 'm-2');
+    await shown('ab-');
+    expect(markers(5)).toEqual([null, 'm-1']);
+    expect(result.current.currentPage).toBe(1);
+  });
+
+  it('shows the new listing’s page when the filter changes during a filtered read of two requests, and the earlier read’s late answers change nothing', async () => {
+    const listing = renderListing({ pageSize: 2, filter: 'ab' });
+    act(() => {
+      void engine.request(0).then((request) => {
+        request.respond(listAnswer(['Q'], 'emulator-marker-1'));
+      });
+    });
+    const older = await engine.request(1);
+    expect(older.url.searchParams.get('Marker')).toBe('emulator-marker-1');
+
+    listing.rerender({ endpoint, pageSize: 2, filter: 'abc', connected: true });
+    const newer = await engine.request(2);
+    expect(newer.url.searchParams.has('Marker')).toBe(false);
+    act(() => {
+      newer.respond(listAnswer(['abc', 'abd']));
+    });
+    await waitFor(() => {
+      expect(listing.result.current.functions?.map(({ name }) => name)).toEqual(['abc']);
+    });
+    expect(older.signal.aborted).toBe(true);
+    act(() => {
+      older.respond(listAnswer(['ab-', 'abb'], 'emulator-marker-2'));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(listing.result.current.functions?.map(({ name }) => name)).toEqual(['abc']);
+    expect(listing.result.current.openEnd).toBe(false);
+    expect(engine.sent).toHaveLength(3);
   });
 
   it('reads nothing again by itself while connected, with a Pending function listed and time passing', async () => {

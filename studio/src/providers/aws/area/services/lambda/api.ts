@@ -27,7 +27,7 @@ import {
   type RequestFailure,
 } from '../../../../../lib/aws/request';
 import { readRolePage } from '../../components/role-choices';
-import { cutAtText, firstPageMarker } from './marker';
+import { canMatch, readRun } from './marker';
 import { starterCode } from './starter-code';
 import { storedZip } from './zip';
 
@@ -68,8 +68,8 @@ export interface FunctionPageRequest {
   /** `Marker`, the `NextMarker` of the page before; absent for a first page. */
   marker?: string;
   /**
-   * The filter's text (R4.7): a first page is asked with the marker just below it, and every page is cut at the
-   * first name that does not start with it. Absent or `''` for no filter.
+   * The filter's text (R4.7): the page holds the names that start with it, read from `marker` (a first page: from
+   * the start of the list) by the emulator's own markers. Absent or `''` for no filter.
    */
   filter?: string;
 }
@@ -371,10 +371,13 @@ function toSummary(item: ListedFunction): FunctionSummary {
 }
 
 /**
- * One page of the emulator's functions, read through the engine at `endpoint` with `ListFunctions`. With a filter,
- * a first page starts at the marker just below the text and every page ends at the first name that does not start
- * with it; a text that matches nothing by its form gives an empty page and sends nothing. Rejects with
- * `LambdaRequestError` for a failed read, and with `signal`'s reason, and nothing else, once it aborts.
+ * One page of the emulator's functions, read through the engine at `endpoint` with `ListFunctions`, from `marker`
+ * (an answer's `NextMarker`; a first page: from the start of the list). With a filter (issue 721, R1), the page is
+ * read forward by the emulator's own markers, each request asking for the names the page still lacks: the names
+ * before the text's run are passed over, those of the run kept, and the page ends when it is full, when a name after
+ * the run arrives (no next marker: the run has ended) or when an answer carries no `NextMarker`. A text that
+ * matches nothing by its form gives an empty page and sends nothing. Rejects with `LambdaRequestError` for a failed
+ * read, and with `signal`'s reason, and nothing else, once it aborts, between two requests as well.
  */
 export async function listFunctions(
   endpoint: string,
@@ -383,28 +386,34 @@ export async function listFunctions(
 ): Promise<FunctionPage> {
   signal.throwIfAborted();
   const text_ = filter ?? '';
-  let start = marker;
-  if (text_ !== '') {
-    const below = firstPageMarker(text_);
-    if (below === undefined) {
-      return { functions: [] };
-    }
-    start ??= below;
+  if (text_ !== '' && !canMatch(text_)) {
+    return { functions: [] };
   }
   const client = lambdaClient(endpoint);
-  const command = new ListFunctionsCommand({
-    MaxItems: pageSize,
-    ...(start === undefined ? {} : { Marker: start }),
-  });
-  const output = await request(LIST_FUNCTIONS, (abortSignal) => client.send(command, { abortSignal }), signal);
-  const all = (output.Functions ?? []).map(toSummary);
-  const { kept, cut } = text_ === '' ? { kept: all, cut: false } : cutAtText(all, text_);
-  const page: FunctionPage = { functions: kept };
-  const next = text(output.NextMarker);
-  if (next !== undefined && !cut) {
-    page.nextMarker = next;
+  const functions: FunctionSummary[] = [];
+  let start = marker;
+  for (;;) {
+    const command = new ListFunctionsCommand({
+      MaxItems: pageSize - functions.length,
+      ...(start === undefined ? {} : { Marker: start }),
+    });
+    const output = await request(LIST_FUNCTIONS, (abortSignal) => client.send(command, { abortSignal }), signal);
+    const all = (output.Functions ?? []).map(toSummary);
+    const next = text(output.NextMarker);
+    if (text_ === '') {
+      return next === undefined ? { functions: all } : { functions: all, nextMarker: next };
+    }
+    const { kept, ended } = readRun(all, text_);
+    functions.push(...kept);
+    if (ended || next === undefined) {
+      return { functions };
+    }
+    if (functions.length >= pageSize) {
+      return { functions, nextMarker: next };
+    }
+    signal.throwIfAborted();
+    start = next;
   }
-  return page;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
