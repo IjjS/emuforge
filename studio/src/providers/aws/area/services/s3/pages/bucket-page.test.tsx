@@ -780,6 +780,29 @@ describe('a bucket’s page, read again', () => {
     await expectTabs();
   });
 
+  it('left for the bucket list and opened again after the tags changed: every section reads again and shows the new tags', async () => {
+    const { router } = await openBucket();
+    expect(tableRows('Tags')).toEqual([]);
+
+    await act(async () => {
+      await router.navigate('/aws/s3/buckets');
+    });
+    engine.parts.tagging = FULL.tagging;
+    await act(async () => {
+      await router.navigate('/aws/s3/buckets/alpha/properties');
+    });
+
+    await waitFor(() => {
+      expect(tableRows('Tags')).toEqual([
+        ['team', 'storage'],
+        ['env', 'dev'],
+      ]);
+    });
+    for (const part of PARTS) {
+      expect(engine.reads(part).length, part).toBeGreaterThan(1);
+    }
+  });
+
   it('"Refresh" of a bucket deleted meanwhile → "Bucket not found"', async () => {
     await openLoaded();
 
