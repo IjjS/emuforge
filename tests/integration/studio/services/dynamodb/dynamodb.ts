@@ -545,6 +545,14 @@ export async function valueOf(scope: Locator, label: string): Promise<string | n
   }, label);
 }
 
+/**
+ * The option of `value` in the open list of a select, by the select's own test selector. Not by its text: an option's
+ * accessible name holds its description too (issue 681).
+ */
+export function optionOf(page: Page, value: string): Locator {
+  return page.locator(wrapper.findSelect().findDropdown().findOptionByValue(value).toSelector());
+}
+
 /** The flash items of type `type`, as one locator. */
 export function flashItems(page: Page, type: 'success' | 'error' | 'info' | 'warning'): Locator {
   return page.locator(wrapper.findFlashbar().findItemsByType(type).toSelector());

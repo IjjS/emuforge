@@ -81,6 +81,7 @@ export interface DirectGroup {
   retentionInDays?: number;
   logGroupClass?: string;
   deletionProtectionEnabled?: boolean;
+  kmsKeyId?: string;
 }
 
 /** Every log group whose name starts with `prefix`, directly, every page. */
@@ -676,7 +677,10 @@ export async function expectGroups(page: Page, want: string[]): Promise<void> {
 
 // --- S2, Create log group ---------------------------------------------------------------------------------------
 
-/** The parts of S2 a check acts on. */
+/**
+ * The parts of S2 a check acts on. Its tags are the area's tags field (issue 681): a check fills a row with `addTag`
+ * of `support/form-choices.ts`.
+ */
 export function createScreen(page: Page) {
   const main = page.getByRole('main');
   return {
@@ -685,9 +689,8 @@ export function createScreen(page: Page) {
     logClass: field(main, 'Log class'),
     retention: field(main, 'Retention'),
     protection: main.getByRole('checkbox', { name: 'Deletion protection', exact: true }),
-    addTag: main.getByRole('button', { name: ADD_TAG, exact: true }),
-    tagKey: (row: number) => main.locator(editorInput(row, 1)),
-    tagValue: (row: number) => main.locator(editorInput(row, 2)),
+    /** The field of the group's key, the area's key choice with "No key" first (issue 681). */
+    kmsKey: field(main, 'KMS key'),
     submit: main.getByRole('button', { name: CREATE_LOG_GROUP, exact: true }),
   };
 }

@@ -7,6 +7,7 @@
 // holds afterwards is read directly (`countsDirect`, `receiveDirect` with a visibility of 0). Words, direct calls and
 // readers: `services/sqs/sqs.ts`.
 
+import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Page } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
@@ -27,6 +28,9 @@ import {
   SqsSeeded,
   TAB_SEND,
 } from './services/sqs/sqs';
+
+/** The option of `value` in the open list of an attribute's type. */
+const TYPE_OPTION = (value: string) => createWrapper().findSelect().findDropdown().findOptionByValue(value).toSelector();
 
 const BODY = 'Body';
 const DELAY = 'Delay';
@@ -61,7 +65,8 @@ async function addAttribute(page: Page, n: number, name: string, type: 'String' 
   await f.name(n).fill(name, ACTION);
   if (type !== 'String') {
     await f.type(n).click(ACTION);
-    await page.getByRole('option', { name: type, exact: true }).click(ACTION);
+    // The option is found by its value: its accessible name holds its description too (issue 681).
+    await page.locator(TYPE_OPTION(type)).click(ACTION);
     await expect(f.type(n), `attribute ${String(n)}'s type shows ${type}`).toContainText(type);
   }
   await f.value(n).fill(value, ACTION);
