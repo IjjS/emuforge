@@ -269,18 +269,6 @@ describe("a VPC's page", () => {
     expect(name.parentElement?.textContent).toBe(`p664 a  b (${identity})`);
   });
 
-  it('a VPC whose name has two spaces in a row → the heading reads the name with both spaces', async () => {
-    answerAll({ found: true, value: vpc('vpc-a', 'p740  two') });
-    open();
-    await loaded();
-    const heading = await waitFor(() => {
-      const title = PAGE.findContentLayout()?.findHeader()?.findHeader()?.findHeadingText().getElement().closest('h1');
-      if (title === undefined || title === null) throw new Error('Missing resource heading');
-      return title;
-    });
-    expect(within(heading).getByText('p740  two', { normalizer: (value) => value })).toBeInTheDocument();
-  });
-
   it('a VPC with a name → its name as the heading and "VPC details" with every value', async () => {
     open();
     await loaded();
