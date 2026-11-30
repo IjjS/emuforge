@@ -77,7 +77,7 @@ describe('the dead-letter queue of a subscription (issue 681)', () => {
     expect(JSON.parse(redrivePolicyOf(dead))).toEqual({ deadLetterTargetArn: dead });
   });
 
-  it('the sentences name the topic\'s kind', () => {
+  it("the sentences name the topic's kind", () => {
     expect(deadLetterDescription(false)).toContain('Only standard queues');
     expect(deadLetterDescription(true)).toContain('Only FIFO queues');
     expect(queueFieldDescription(false)).toBe(

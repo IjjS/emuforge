@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1039,9 +1039,7 @@ describe('subscription settings, the options and the dead-letter queue (issue 68
     deadLetter().selectOptionByValue(queueArn('audit'));
     writeButton('save-dead-letter').click();
     await waitFor(() => {
-      expect(field('dead-letter-queue')?.getElement().parentElement).toHaveTextContent(
-        'The dead-letter queue was not saved.',
-      );
+      expect(screen.getByText(/The dead-letter queue was not saved\./)).toBeVisible();
     });
     expect(flash('error')?.getElement()).toHaveTextContent('InvalidParameter');
     expect(deadLetterTrigger()).toHaveTextContent('audit');
