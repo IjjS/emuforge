@@ -192,7 +192,7 @@ describe('"Start": messages per second (issue 681)', () => {
 describe('a queue’s encryption (issue 681)', () => {
   it('reads SQS managed key, the key as read, or None', () => {
     expect(queueEncryption(queueSettings({ SqsManagedSseEnabled: 'true' }))).toBe('SQS managed key');
-    expect(queueEncryption(queueSettings({}))).toBe('SQS managed key');
+    expect(queueEncryption(queueSettings({}))).toBeUndefined();
     expect(queueEncryption(queueSettings({ SqsManagedSseEnabled: 'false', KmsMasterKeyId: 'alias/orders' }))).toBe(
       'alias/orders',
     );

@@ -65,6 +65,7 @@ export function QueueDetailsSection({ details, settings }: { details: QueueDetai
                 <ValueText
                   kind={settings.kmsMasterKeyId === undefined ? 'fixed' : 'address'}
                   value={queueEncryption(settings)}
+                  none={NONE}
                 />
               ),
             },

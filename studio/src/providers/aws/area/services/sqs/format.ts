@@ -127,12 +127,15 @@ export function queueSettings(attributes: Readonly<Record<string, string>>): Que
   return settings;
 }
 
-/** A queue's encryption as the page reads it: the key as read, "SQS managed key", or "None". */
-export function queueEncryption(settings: Pick<QueueSettings, 'kmsMasterKeyId' | 'sqsManagedSse'>): string {
+/** A queue's encryption as the page reads it: the key as read, "SQS managed key" or "None"; `undefined` when the answer says nothing. */
+export function queueEncryption(settings: Pick<QueueSettings, 'kmsMasterKeyId' | 'sqsManagedSse'>): string | undefined {
   if (settings.kmsMasterKeyId !== undefined) {
     return settings.kmsMasterKeyId;
   }
-  return settings.sqsManagedSse === false ? 'None' : 'SQS managed key';
+  if (settings.sqsManagedSse === undefined) {
+    return undefined;
+  }
+  return settings.sqsManagedSse ? 'SQS managed key' : 'None';
 }
 
 /** "FIFO" or "Standard". */
