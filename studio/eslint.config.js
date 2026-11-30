@@ -381,7 +381,35 @@ const boundaries = {
   },
 };
 
-const studio = { rules: { boundaries } };
+const SHARED_SETUP = path.join('test', 'setup.ts');
+const WAIT_SETTING = 'asyncUtilTimeout';
+const WAIT_SETTING_MESSAGE = `${WAIT_SETTING}: the default wait of Testing Library is set once for every test file, in the shared setup src/test/setup.ts; a wait that needs its own names it as its timeout.`;
+
+// The guard of a wait that names no timeout (issue 696, R1) is set in the shared setup alone: no other file under
+// `src/` sets Testing Library's default wait, whether through `configure({ asyncUtilTimeout })` or by assigning it.
+// Reading it (`getConfig().asyncUtilTimeout`) is no setting.
+const sharedWait = {
+  meta: {
+    type: 'problem',
+    docs: { description: "Keeps Testing Library's default wait in Studio's shared test setup." },
+    schema: [],
+  },
+  create(context) {
+    const from = placeOf(context.filename);
+    if (from.kind === 'outside' || from.rel === SHARED_SETUP) {
+      return {};
+    }
+    const report = (node) => context.report({ node, message: WAIT_SETTING_MESSAGE });
+    return {
+      [`Property[key.name='${WAIT_SETTING}']`]: report,
+      [`Property[key.value='${WAIT_SETTING}']`]: report,
+      [`AssignmentExpression > MemberExpression.left[property.name='${WAIT_SETTING}']`]: report,
+      [`AssignmentExpression > MemberExpression.left[property.value='${WAIT_SETTING}']`]: report,
+    };
+  },
+};
+
+const studio = { rules: { boundaries, 'shared-wait': sharedWait } };
 
 export default defineConfig(
   globalIgnores(['dist', 'coverage', 'node_modules', 'output', '.impeccable']),
@@ -401,6 +429,7 @@ export default defineConfig(
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': ['error', { allowConstantExport: true }],
       'studio/boundaries': 'error',
+      'studio/shared-wait': 'error',
       'no-restricted-syntax': [
         'error',
         {
