@@ -5,7 +5,7 @@ import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -75,8 +75,20 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
   const listing = useStateMachineListing(connection.engineOrigin);
   const { items, refresh, currentPage, goToPage } = listing;
   const loaded = items !== undefined && !listing.loading;
-  const state = bodyState(listing, connection);
-  const rows: StateMachineRow[] = items ?? [];
+  // A machine deleted is left out until a read of the list no longer holds it: the emulator may still list it right after.
+  const [deletedArns, setDeletedArns] = useState<string[]>([]);
+  useEffect(() => {
+    if (items === undefined) {
+      return;
+    }
+    setDeletedArns((previous) => {
+      const kept = previous.filter((arn) => items.some((row) => row.arn === arn));
+      return kept.length === previous.length ? previous : kept;
+    });
+  }, [items]);
+  const shown = items === undefined ? undefined : items.filter((row) => !deletedArns.includes(row.arn));
+  const state = bodyState({ items: shown, failure: listing.failure }, connection);
+  const rows: StateMachineRow[] = shown ?? [];
 
   const handleRetry = () => {
     goToPage(currentPage);
@@ -100,6 +112,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
         setDeleting(false);
         setDeleteOpen(false);
         setSelected(undefined);
+        setDeletedArns((previous) => (previous.includes(arn) ? previous : [...previous, arn]));
         // The page shown is then empty: the list goes to its first page and reads it.
         if (lastOnPage) {
           goToPage(1);
@@ -196,7 +209,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
         header={
           <Header
             variant="awsui-h1-sticky"
-            counter={items === undefined ? undefined : counterText(items.length, listing.openEnd)}
+            counter={shown === undefined ? undefined : counterText(shown.length, listing.openEnd)}
             actions={
               <SpaceBetween direction="horizontal" size="xs" alignItems="center">
                 <Button
