@@ -172,7 +172,7 @@ export function StateMachinePage({ connection, params }: ScreenPageProps) {
     const signal = pageSignal();
     setHeld(found);
     setDeleteFailure(undefined);
-    removeMachine(found.arn, signal).then(
+    removeMachine(found.arn, found.creationDate, signal).then(
       () => {
         if (signal.aborted) return;
         setLeaving(true);

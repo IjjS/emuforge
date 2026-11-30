@@ -39,6 +39,10 @@ const ROWS: MachinePage = {
     { arn: SHIP, name: 'ship', type: 'EXPRESS' },
   ],
 };
+/** `orders` made again after its delete: the same ARN with a newer creation date. */
+const AGAIN: MachinePage = {
+  items: [{ arn: ORDERS, name: 'orders', type: 'STANDARD', creationDate: new Date(CREATED.getTime() + 60_000) }],
+};
 /** The list once `orders` is deleted. */
 const LATER: MachinePage = { items: [{ arn: SHIP, name: 'ship', type: 'EXPRESS' }] };
 
@@ -411,7 +415,7 @@ describe('the state machines page', () => {
     });
     expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
 
-    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    vi.mocked(listStateMachines).mockResolvedValue(AGAIN);
     fireEvent.click(headerButton('Refresh'));
     expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
   });
@@ -423,7 +427,7 @@ describe('the state machines page', () => {
     const hook = renderHook(() => useDeleteStateMachine(ENGINE), {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
-    await hook.result.current(ORDERS, new AbortController().signal);
+    await hook.result.current(ORDERS, CREATED, new AbortController().signal);
     hook.unmount();
 
     renderPage(withResult(CONNECTED), client);
@@ -440,9 +444,86 @@ describe('the state machines page', () => {
       expect(headerButton('Refresh')).not.toHaveAttribute('aria-disabled', 'true');
     });
 
-    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    vi.mocked(listStateMachines).mockResolvedValue(AGAIN);
     fireEvent.click(headerButton('Refresh'));
     expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
+  });
+
+  it('a machine made again under a deleted name, with a newer creation date, is shown at once and on every later read', async () => {
+    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    vi.mocked(deleteStateMachine).mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByRole('link', { name: 'orders' });
+    await openDelete('orders');
+    typeName('orders');
+    fireEvent.click(footerButtons().action);
+    await waitFor(() => {
+      expect(flashText()).toBe('State machine orders deleted.');
+    });
+    expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+
+    // The read right after the delete is still stale: the same ARN and creation date stay hidden.
+    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    fireEvent.click(headerButton('Refresh'));
+    await waitFor(() => {
+      expect(listStateMachines).toHaveBeenCalledTimes(3);
+    });
+    await waitFor(() => {
+      expect(headerButton('Refresh')).not.toHaveAttribute('aria-disabled', 'true');
+    });
+    expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+
+    vi.mocked(listStateMachines).mockResolvedValue(AGAIN);
+    fireEvent.click(headerButton('Refresh'));
+    expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(headerButton('Refresh')).not.toHaveAttribute('aria-disabled', 'true');
+    });
+    fireEvent.click(headerButton('Refresh'));
+    await waitFor(() => {
+      expect(listStateMachines).toHaveBeenCalledTimes(5);
+    });
+    expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
+  });
+
+  it('a delete from its own page leaves its row out of S1 on a stale first read, on page 1 and on page 2', async () => {
+    vi.mocked(listStateMachines).mockImplementation((_endpoint, token) =>
+      Promise.resolve(token === 'page-2' ? { items: [...ROWS.items] } : { ...ROWS, next: 'page-2' }),
+    );
+    vi.mocked(deleteStateMachine).mockResolvedValue(undefined);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hook = renderHook(() => useDeleteStateMachine(ENGINE), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await hook.result.current(ORDERS, CREATED, new AbortController().signal);
+    hook.unmount();
+
+    renderPage(withResult(CONNECTED), client);
+    await screen.findByRole('link', { name: 'ship' });
+    expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+    fireEvent.click(nextPage());
+    await waitFor(() => {
+      expect(lastToken()).toBe('page-2');
+    });
+    await screen.findByRole('link', { name: 'ship' });
+    expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+  });
+
+  it('a dialog dismissed after its row went clears the selection: "Delete" is disabled', async () => {
+    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    renderPage();
+    await screen.findByRole('link', { name: 'orders' });
+    await openDelete('orders');
+
+    vi.mocked(listStateMachines).mockResolvedValue(LATER);
+    fireEvent.click(headerButton('Refresh'));
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+    });
+    fireEvent.click(footerButtons().cancel);
+    await waitFor(() => {
+      expect(headerButton('Delete')).toHaveAttribute('aria-disabled', 'true');
+    });
   });
 
   it('a read without the selected machine clears the selection: "Delete" is disabled with its reason and no row is checked', async () => {
