@@ -1,18 +1,12 @@
 // @vitest-environment node
 // The bounds of Studio's unit cases (issue 469, requirement point 4; test-criteria.md, "Unit s1 —
 // studio/src/test/case-bounds.test.ts"): the scan of `case-bounds.ts`, first on test-file text given by the modules
-// under `case-bounds/`, then on every test file under `studio/src/` as it is on the branch.
+// under `case-bounds/`, then on the test files the issues name. The scan of every test file under `studio/src/` is
+// `bun run lint`'s (issue 696, R3b; `scripts/repository-rules.ts`).
 
 import { describe, expect, it } from 'vitest';
 
-import {
-  AREA_WAIT_FILES,
-  raisedBounds,
-  readStudioFile,
-  scanCaseBounds,
-  scanRepository,
-  scanWaitBounds,
-} from './case-bounds';
+import { AREA_WAIT_FILES, raisedBounds, readStudioFile, scanCaseBounds, scanWaitBounds } from './case-bounds';
 import * as notRaised from './case-bounds/not-raised';
 import * as raised from './case-bounds/raised';
 import * as refused from './case-bounds/refused';
@@ -163,10 +157,6 @@ describe('a wait above the default case bound', () => {
 });
 
 describe('the repository', () => {
-  it('every test file under studio/src/ as it is on the branch → no finding', () => {
-    expect(scanRepository()).toEqual([]);
-  });
-
   it('the fifty-tag cases and the create-role page → no case bound above 5000 ms, commented or not', () => {
     for (const file of [
       'src/providers/aws/area/components/tags-field.test.tsx',
