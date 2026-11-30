@@ -313,7 +313,6 @@ export function RedriveTab({ details, settings, connection, onMoveStarted }: Red
                     })}
                     connection={connection}
                     things="queues"
-                    ariaLabel="Queue"
                     placeholder="Choose a queue"
                     none={noQueuesText(settings.fifo ? 'fifo' : 'standard')}
                     invalid={tried && queueError !== undefined}
