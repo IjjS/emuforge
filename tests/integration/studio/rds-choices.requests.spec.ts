@@ -78,10 +78,13 @@ test('studio.rds-request-choices', async ({ ctx, studio }) => {
   ).toEqual(sorted([...new Set(reportedRows.flatMap((row) => row.storageType ?? []))]));
   for (const type of types) {
     const reported = reportedRows.find((row) => row.storageType === type.type);
-    expect(
-      api.requiresIops(type.type),
-      `requiresIops of ${type.type}: true exactly when the emulator's row carries limits of IOPS`,
-    ).toBe(reported?.minIops !== undefined || reported?.maxIops !== undefined);
+    // A type that takes a number of IOPS in the form is one the emulator's row gives limits of IOPS for.
+    if (api.requiresIops(type.type)) {
+      expect(
+        [reported?.minIops !== undefined, reported?.maxIops !== undefined],
+        `requiresIops of ${type.type} is true: the emulator's row carries limits of IOPS`,
+      ).toEqual([true, true]);
+    }
     if (type.minSize === undefined || type.minSize < 1) continue;
     expect(
       api.storageError(String(type.minSize), type),

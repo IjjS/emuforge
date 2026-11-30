@@ -203,29 +203,41 @@ test('studio.rds-request-create-and-act-on-an-instance', async ({ ctx, studio })
   const engine = 'postgres';
   const version = await api.readDefaultVersion(studio.endpoint, engine, studio.signal);
   if (version === undefined) throw new Error(`readDefaultVersion of ${engine} gives none`);
-  const row = plainRow(api, await api.readOrderableRows(studio.endpoint, engine, version, studio.signal));
+  // A row of the storage type the form takes when none is chosen, when the emulator gives one.
+  const rows = await api.readOrderableRows(studio.endpoint, engine, version, studio.signal);
+  const implied = api.impliedStorageType(api.storageTypes(rows))?.type;
+  const row =
+    rows.find((each) => each.DBInstanceClass !== undefined && each.StorageType === implied) ?? plainRow(api, rows);
   if (row?.DBInstanceClass === undefined || row.StorageType === undefined) {
     throw new EnvError(`the emulator gives no orderable row of ${engine} ${version} with a class and a storage type`);
   }
   const size = row.MinStorageSize ?? 20;
   const id = `${prefix}-new`;
-  const created = await api.createInstance(
-    studio.endpoint,
-    {
-      identifier: id,
-      engine,
-      engineVersion: version,
-      instanceClass: row.DBInstanceClass,
-      allocatedStorage: size,
-      storageType: row.StorageType,
-      masterUsername: 'checkadmin',
-      masterPassword: runPassword(),
-      subnetGroupName: chosen,
-      securityGroupIds: [group],
-      tags: [{ key: 'Team', value: 'checks' }],
-    },
-    studio.signal,
-  );
+  const created = await api
+    .createInstance(
+      studio.endpoint,
+      {
+        identifier: id,
+        engine,
+        engineVersion: version,
+        instanceClass: row.DBInstanceClass,
+        allocatedStorage: size,
+        storageType: row.StorageType,
+        masterUsername: 'checkadmin',
+        masterPassword: runPassword(),
+        subnetGroupName: chosen,
+        securityGroupIds: [group],
+        tags: [{ key: 'Team', value: 'checks' }],
+      },
+      studio.signal,
+    )
+    .catch((error: unknown) => {
+      // What the emulator refused is said in the log; the check fails on the error itself.
+      ctx.log(
+        `createInstance of ${row.DBInstanceClass ?? ''}, ${row.StorageType ?? ''}, ${String(size)} GiB failed: ${JSON.stringify((error as { failure?: unknown }).failure)}`,
+      );
+      throw error;
+    });
   expect(created, 'createInstance answers the identifier').toBe(id);
   const made = await instanceAtRest(ctx, port, api, id);
   expect(
