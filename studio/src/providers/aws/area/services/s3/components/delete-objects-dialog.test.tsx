@@ -547,6 +547,21 @@ describe('the delete dialog, what it deletes', () => {
     expect(results).toEqual([]);
   });
 
+  it('the first DeleteObjects of a selected key answers "no such bucket" → the message, "Deleted 0 objects before the failure.", the dialog stays', async () => {
+    engine.keys = ['a.txt'];
+    engine.deleteAnswer = () => errorAnswer(404, 'NoSuchBucket', 'The specified bucket does not exist');
+    const { dialog } = await openDialog({ selection: { keys: ['a.txt'], folders: [] } });
+    await confirm(dialog);
+
+    await waitFor(() => {
+      expect(dialog.textContent).toContain('The specified bucket does not exist');
+    });
+    expect(dialog.textContent).toContain('Deleted 0 objects before the failure.');
+    expect(engine.deletes).toHaveLength(1);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(results).toEqual([]);
+  });
+
   it('a failed listing stops before any delete, with 0 deleted', async () => {
     const { dialog } = await openDialog({ selection: { keys: ['a.txt'], folders: ['tmp/'] } });
     engine.keys = [];
