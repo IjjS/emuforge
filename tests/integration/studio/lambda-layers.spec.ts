@@ -55,8 +55,11 @@ test('studio.lambda-layer-publish-refused', async ({ ctx, page }) => {
   layers.own(invalid);
   await page.goto('/aws/lambda/layers');
   await publishForm(page, invalid, layers.archive('refused'));
-  await expect(inlinePublicationError(page)).toContainText('InvalidParameterValueException');
-  await expect(errorFlash(page)).toContainText('InvalidParameterValueException');
+  // The code is the emulator's, read from it in this run (issue 721, R2).
+  const code = await layers.refusalCode(invalid, 'refused');
+  ctx.log(`direct PublishLayerVersion ${invalid} refused: ${code}`);
+  await expect(inlinePublicationError(page)).toContainText(code);
+  await expect(errorFlash(page)).toContainText(code);
   expect(await layers.catalogue()).not.toContain(invalid);
 });
 
