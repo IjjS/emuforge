@@ -211,7 +211,9 @@ test('studio.rds-request-create-and-act-on-an-instance', async ({ ctx, studio })
   if (row?.DBInstanceClass === undefined || row.StorageType === undefined) {
     throw new EnvError(`the emulator gives no orderable row of ${engine} ${version} with a class and a storage type`);
   }
-  const size = row.MinStorageSize ?? 20;
+  // The size the create form starts with, raised to the row's least when that is more. (The pinned emulator
+  // refuses the least its own row of gp2 names, so the row's least is not the size sent.)
+  const size = Math.max(20, row.MinStorageSize ?? 20);
   const id = `${prefix}-new`;
   const created = await api
     .createInstance(
