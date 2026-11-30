@@ -1219,6 +1219,35 @@ describe('"Create role"', () => {
     expect(PAGE.findFlashbar()?.findItemsByType('success')).toHaveLength(1);
   });
 
+  it('a complete wizard, "Create role" pressed twice before the answer: one CreateRole and one AttachRolePolicy, the list’s route, and no failure shown anywhere', async () => {
+    const created = held();
+    engine.handlers.CreateRole = () => created.answer;
+    const { router } = await openWizard();
+    await toStep3(['ReadOnlyAccess']);
+    type('Role name', 'twice');
+    const submit = wizard().findPrimaryButton().getElement();
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(engine.of('CreateRole')).toHaveLength(1);
+    });
+
+    await act(async () => {
+      created.release(engine.emulator('CreateRole', (engine.of('CreateRole')[0] as Sent).params));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/aws/iam/roles');
+    });
+    await waitFor(() => {
+      expect(flashTexts()).toEqual(['Role “twice” was created in the local emulator.']);
+    });
+    expect(engine.of('CreateRole')).toHaveLength(1);
+    expect(engine.of('AttachRolePolicy')).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent('failed');
+    expect(PAGE.findFlashbar()?.findItemsByType('error')).toHaveLength(0);
+  });
+
   it('EntityAlreadyExists: step 3 stays with every value and "Creating the role failed" with "EntityAlreadyExists: <message>" above the buttons; "Create role" sends again', async () => {
     engine.roles = ['Taken'];
     const { router } = await openWizard();
