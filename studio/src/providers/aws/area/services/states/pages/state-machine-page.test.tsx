@@ -359,7 +359,7 @@ describe("a state machine's page", () => {
     for (const name of ['Start execution', 'Edit']) {
       const control = [...screen.queryAllByRole('button', { name }), ...screen.queryAllByRole('link', { name })][0];
       expect(control).toHaveAttribute('aria-disabled', 'true');
-      expect(control).toHaveAccessibleDescription('The state machine is being deleted');
+      expect(control).toHaveAccessibleDescription('The state machine is being deleted.');
     }
     expect(button('Manage tags')).toHaveAttribute('aria-disabled', 'true');
     expect(button('Delete')).not.toHaveAttribute('aria-disabled');
