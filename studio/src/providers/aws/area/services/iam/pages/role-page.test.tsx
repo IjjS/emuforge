@@ -694,6 +694,22 @@ describe('a loaded role', () => {
     expect(writeText).toHaveBeenCalledWith(boundary);
   });
 
+  it('"Copy ARN" pressed: "ARN copied" is shown and the text handed to the clipboard is the role’s ARN as read', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const role: FakeRole = { name: 'team-lead', path: '/team/' };
+    await openLoaded(role);
+
+    const arnValue = pairValue('ARN');
+    expect(within(arnValue).queryByText('ARN copied')).toBeNull();
+    fireEvent.click(within(arnValue).getByRole('button', { name: 'Copy ARN' }));
+
+    expect(await within(arnValue).findByText('ARN copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith(arnOf(role));
+    expect(arnOf(role)).toBe('arn:aws:iam::000000000000:role/team/team-lead');
+  });
+
   it('no permissions boundary: "Not set" and no copy control in "Permissions boundary" (issue 467, R5)', async () => {
     await openLoaded(PLAIN);
 
