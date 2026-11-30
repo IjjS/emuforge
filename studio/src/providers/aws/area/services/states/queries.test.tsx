@@ -107,7 +107,7 @@ describe('the delete', () => {
       expect(result.current.listing.items).toEqual(PAGE.items);
     });
     const signal = new AbortController().signal;
-    await result.current.remove(ARN, signal);
+    await result.current.remove(ARN, undefined, signal);
 
     expect(deleteStateMachine).toHaveBeenCalledWith(ENDPOINT, ARN, signal);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['aws', 'states'] });
@@ -134,7 +134,7 @@ describe('the delete', () => {
       expect(listStateMachines).toHaveBeenCalledTimes(1);
     });
 
-    await result.current.remove(ARN, new AbortController().signal);
+    await result.current.remove(ARN, undefined, new AbortController().signal);
     await waitFor(() => {
       expect(result.current.listing.items).toEqual([]);
     });
@@ -152,7 +152,7 @@ describe('the delete', () => {
     );
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useDeleteStateMachine(ENDPOINT), { wrapper });
-    await expect(result.current(ARN, new AbortController().signal)).rejects.toMatchObject({
+    await expect(result.current(ARN, undefined, new AbortController().signal)).rejects.toMatchObject({
       failure: { kind: 'not-implemented', operation: 'DeleteStateMachine' },
     });
     expect(invalidate).not.toHaveBeenCalled();
