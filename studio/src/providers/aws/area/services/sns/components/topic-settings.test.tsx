@@ -625,7 +625,7 @@ const editKey = async () => {
 const keySelect = async () => {
   if (
     settingsContent()?.findSelect() === undefined &&
-    screen.queryByRole('button', { name: 'Save encryption key' }) === null
+    screen.queryByRole('button', { name: 'Save changes' }) === null
   ) {
     await editKey();
   }
@@ -638,12 +638,12 @@ const keySelect = async () => {
 /** After a save the editor closes and the view shows the saved key; Edit opens the choice again, started on it. */
 const reopenKey = async () => {
   await waitFor(() => {
-    expect(screen.queryByRole('button', { name: 'Save encryption key' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
   });
   await editKey();
 };
 const keyShown = async () => norm((await keySelect()).findTrigger().getElement().textContent);
-const saveKey = () => screen.getByRole('button', { name: 'Save encryption key' });
+const saveKey = () => screen.getByRole('button', { name: 'Save changes' });
 
 async function chooseKey(id: string) {
   const select = await keySelect();
@@ -866,7 +866,7 @@ describe('the encryption key setting (issue 681, T2)', () => {
     await chooseKey('beta');
     fireEvent.click(saveKey());
     await expectUnavailable('SetTopicAttributes');
-    expect(screen.queryByRole('button', { name: 'Save encryption key' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Edit encryption key' })).toBeDisabled();
   });
 });

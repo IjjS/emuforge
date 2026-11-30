@@ -578,7 +578,6 @@ function KeyEditor({
             <Button
               variant="primary"
               formAction="submit"
-              ariaLabel={`Save ${KEY_LABEL.toLowerCase()}`}
               loading={pending}
               disabled={unavailable || !choice.changed}
             >
