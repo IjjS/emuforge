@@ -313,6 +313,24 @@ describe('Secret version history', () => {
     expectLabels(CURRENT, 'AWSCURRENT');
   });
 
+  it('shows an error under the field for a label the chosen version already has, and sends no request', async () => {
+    const { calls } = openSecret();
+    await openVersions();
+    await selectVersion(CURRENT);
+    const dialog = await openStageDialog('add');
+    const labelField = () => createWrapper(dialogContent(dialog).getElement()).findAllFormFields()[0];
+    expect(labelField()?.findError()).toBeNull();
+    fireEvent.change(stageInput(dialog).findNativeInput().getElement(), { target: { value: 'AWSCURRENT' } });
+    await waitFor(() =>
+      expect(labelField()?.findError()?.getElement()).toHaveTextContent(
+        'This label is already attached. Use Move staging label here to transfer it.',
+      ),
+    );
+    expect(dialogButton(dialog, 'Add staging label').isDisabled()).toBe(true);
+    press(dialog, 'Add staging label');
+    expect(calls.mock.calls.map(([operation]) => operation)).not.toContain(UPDATE);
+  });
+
   it('disables the staging operation after a 501 while keeping value retrieval available', async () => {
     openSecret({
       handler: (operation) => (operation === UPDATE ? { body: { __type: 'NotImplemented' }, status: 501 } : undefined),
