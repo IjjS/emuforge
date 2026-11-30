@@ -140,12 +140,12 @@ test('studio.states-missing-machine-and-execution-are-not-found', async ({ ctx, 
       const message = await machineMessage(nowhere);
       expect(message, "the emulator's message names the ARN").toContain(nowhere);
       await page.goto(machinePath(nowhere));
-      await expect(main.getByText(STATE_MACHINE_NOT_FOUND, { exact: true }), `"${STATE_MACHINE_NOT_FOUND}"`).toBeVisible({ timeout: 15_000 });
+      await expect(main.getByText(STATE_MACHINE_NOT_FOUND, { exact: true }).first(), `"${STATE_MACHINE_NOT_FOUND}"`).toBeVisible({ timeout: 15_000 });
       await expect(main.getByText(message, { exact: true }), "the emulator's message").toBeVisible();
 
       const refused = await machineMessage('not-an-arn');
       await page.goto(machinePath('not-an-arn'));
-      await expect(main.getByText(STATE_MACHINE_NOT_FOUND, { exact: true }), `"${STATE_MACHINE_NOT_FOUND}" for not-an-arn`).toBeVisible({ timeout: 15_000 });
+      await expect(main.getByText(STATE_MACHINE_NOT_FOUND, { exact: true }).first(), `"${STATE_MACHINE_NOT_FOUND}" for not-an-arn`).toBeVisible({ timeout: 15_000 });
       if (refused !== '') await expect(main.getByText(refused, { exact: true }), "the emulator's message for not-an-arn").toBeVisible();
     },
   );
@@ -157,7 +157,7 @@ test('studio.states-missing-machine-and-execution-are-not-found', async ({ ctx, 
       const answer = await sfn(ctx, port, 'DescribeExecution', { executionArn: arn });
       expect(answer.code, 'the emulator holds no such execution').toBe('ExecutionDoesNotExist');
       await page.goto(executionPath(arn));
-      await expect(main.getByText(EXECUTION_NOT_FOUND, { exact: true }), `"${EXECUTION_NOT_FOUND}"`).toBeVisible({ timeout: 15_000 });
+      await expect(main.getByText(EXECUTION_NOT_FOUND, { exact: true }).first(), `"${EXECUTION_NOT_FOUND}"`).toBeVisible({ timeout: 15_000 });
       await expect(main.getByText(answer.message ?? '', { exact: true }), "the emulator's message").toBeVisible();
     },
   );

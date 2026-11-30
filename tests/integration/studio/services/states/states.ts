@@ -738,27 +738,43 @@ export function pagesOf(table: Locator) {
   return { next: table.locator(NEXT_PAGE).first(), previous: table.locator(PREVIOUS_PAGE).first() };
 }
 
-/** In the one select inside `scope`: opens it, types `find` into its search when given, chooses the option `value`. */
-export async function chooseOption(scope: Locator, value: string, find?: string): Promise<void> {
+/** The most times a check presses "Load more" in a select to reach its option (the emulator holds other checks'). */
+const LOAD_MORE_BOUND = 40;
+
+/**
+ * Opens the one select inside `scope` and brings its option `value` into the list: the role and key choices of S2 and
+ * S4 have no search and read a page at a time, so "Load more" at the list's end is pressed until the option is
+ * listed. A select that has a search is searched for `find` first, when given. Leaves the list open.
+ */
+async function openToOption(scope: Locator, value: string, find?: string): Promise<Locator> {
   const select = scope.locator(SELECT).first();
   await select.locator(SELECT_TRIGGER).click(ACTION);
-  await expect(select.locator(SELECT_OPEN), 'the list of the select').toBeVisible(ACTION);
-  if (find !== undefined) await select.locator(SELECT_FILTER).fill(find, ACTION);
+  const open = select.locator(SELECT_OPEN);
+  await expect(open, 'the list of the select').toBeVisible(ACTION);
+  const search = select.locator(SELECT_FILTER);
+  if (find !== undefined && (await search.count()) > 0) await search.fill(find, ACTION);
   const option = select.locator(optionByValue(value));
+  const more = open.getByRole('button', { name: 'Load more', exact: true });
+  for (let i = 0; i < LOAD_MORE_BOUND; i++) {
+    await expect(option.or(more).first(), `the option ${value}, or "Load more"`).toBeVisible({ timeout: 20_000 });
+    if (await option.isVisible()) return option;
+    await more.click(ACTION);
+  }
   await expect(option, `the option ${value}`).toBeVisible({ timeout: 20_000 });
+  return option;
+}
+
+/** In the one select inside `scope`: opens it, brings the option `value` into the list (`openToOption`), chooses it. */
+export async function chooseOption(scope: Locator, value: string, find?: string): Promise<void> {
+  const select = scope.locator(SELECT).first();
+  const option = await openToOption(scope, value, find);
   await option.click(ACTION);
   await expect(select.locator(SELECT_OPEN), 'the list after the choice').toHaveCount(0);
 }
 
-/** The option `value` of the open select inside `scope`, opened and searched for `find`; left open. */
+/** The option `value` of the select inside `scope`, opened and brought into the list (`openToOption`); left open. */
 export async function offeredOption(scope: Locator, value: string, find: string): Promise<Locator> {
-  const select = scope.locator(SELECT).first();
-  await select.locator(SELECT_TRIGGER).click(ACTION);
-  await expect(select.locator(SELECT_OPEN), 'the list of the select').toBeVisible(ACTION);
-  await select.locator(SELECT_FILTER).fill(find, ACTION);
-  const option = select.locator(optionByValue(value));
-  await expect(option, `the option ${value}`).toBeVisible({ timeout: 20_000 });
-  return option;
+  return openToOption(scope, value, find);
 }
 
 /** Closes the open select of `scope` with nothing chosen. */
