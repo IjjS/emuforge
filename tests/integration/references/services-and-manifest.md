@@ -5,7 +5,8 @@ in `tests/integration/AGENTS.md`.
 
 ## Service checks
 
-A check that drives the screens of one service has the field `service` in the manifest: the name of that
+A check that drives the screens of one service, or calls its request functions, has the field `service` in the
+manifest: the name of that
 service's folder under `studio/src/providers/aws/area/services/` (`s3`, `apigateway`), of the form
 `[a-z][a-z0-9]*(-[a-z0-9]+)*`. It is given by the plan that writes the check, reviewed by `rev` with it, and
 changed after that only by the `pm`; a check of the engine, of shared Studio code or of more than one service
@@ -20,7 +21,11 @@ not seen.
 
 Everything of a service's checks other than its check files lives in `tests/integration/studio/services/<service>/`:
 its support (direct calls, seeding, cleanup, locators, texts), its seed script and its `manifest.jsonl`
-(Manifest). The check files stay directly under `studio/`. The plan of a service issue writes its helpers and rows
+(Manifest). The check files stay directly under `studio/`: the browser checks in `<name>.spec.ts`, the request checks
+in `<name>.requests.spec.ts`, each row of which is labelled `request` (`AGENTS.md`, Request checks). A service has a
+request check for each of its request functions with each shape of input its screens give it, and browser checks
+for its core scenarios and for a reading made inside a component or a page; both kinds are the service's checks,
+selected and left out together. The plan of a service issue writes its helpers and rows
 there, not in `support/` or the main `manifest.jsonl`. A changed path under `services/<service>/`
 calls for that service's checks alone, as a path of its screens does. A changed path under `support/` calls for
 every service's checks, so support that the checks of more than one service, or a check of no service, read stays
@@ -49,7 +54,7 @@ One JSON object per line:
 | `path` | file that holds the check |
 | `module` | `engine`, `cli`, `iam`, `verify`, `studio` |
 | `operations` | AWS operations it calls, as `<service>:<Operation>` |
-| `labels` | any of `transparency`, `own-emulator`, `safety`, `regression`, `lifecycle`, `on-request`, `full` (the tier full: only in `full.yml` and a run the owner asks for, `AGENTS.md`); never both `on-request` and `full` |
+| `labels` | any of `transparency`, `own-emulator`, `safety`, `regression`, `lifecycle`, `request` (a request check: its `path` ends in `.requests.spec.ts`, and no other row's does), `on-request`, `full` (the tier full: only in `full.yml` and a run the owner asks for, `AGENTS.md`); never both `on-request` and `full` |
 | `issue` | the `Issue-Id` it was written for |
-| `service` | the one service whose screens the check drives, as the name of its folder under `studio/src/providers/aws/area/services/`; absent for every other check (Service checks); a row that has it is in that service's `manifest.jsonl` |
+| `service` | the one service whose screens the check drives or whose request functions it calls, as the name of its folder under `studio/src/providers/aws/area/services/`; absent for every other check (Service checks); a row that has it is in that service's `manifest.jsonl` |
 | `emulator_gap` | set when the reference behavior depends on an operation the emulator answers with 501; the check then asserts the 501 path |
