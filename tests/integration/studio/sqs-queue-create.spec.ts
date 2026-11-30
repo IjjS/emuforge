@@ -103,8 +103,8 @@ test('studio.sqs-create-fifo-queue-with-a-dead-letter-queue', async ({ ctx, page
       await s.deduplication.check(ACTION);
       await s.deadLetterOn.check(ACTION);
       // Under the check's prefix the emulator holds `dead.fifo` and `plain`: only the FIFO one is offered.
-      await expectDeadLetterChoices(page, p, [dead.name]);
-      await chooseDeadLetter(page, dead.name);
+      await expectDeadLetterChoices(page, p, [dead]);
+      await chooseDeadLetter(page, dead);
       await s.maxReceives.fill('3', ACTION);
       await answered(page, 'CreateQueue', () => s.submit.click(ACTION));
       await expect(page).toHaveURL(addressOf(queuePath(name)), { timeout: 15_000 });
@@ -194,8 +194,8 @@ test('studio.sqs-create-queue-dead-letter-queue-gone', async ({ ctx, page }) => 
       await open(page, CREATE_QUEUE_PATH, CREATE_QUEUE);
       await s.name.fill(name, ACTION);
       await s.deadLetterOn.check(ACTION);
-      await expectDeadLetterChoices(page, p, [dead.name]);
-      await chooseDeadLetter(page, dead.name);
+      await expectDeadLetterChoices(page, p, [dead]);
+      await chooseDeadLetter(page, dead);
       await sqsOk(ctx, port, 'DeleteQueue', { QueueUrl: dead.url });
       expect(
         await eventually(5_000, () => queueUrlDirect(ctx, port, dead.name), (v) => v === null),

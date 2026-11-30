@@ -12,7 +12,6 @@ import {
   MOVE_TASKS_POLL_MS,
   useCancelMoveTask,
   useCreateQueue,
-  useDeadLetterChoices,
   useDeleteMessages,
   useDeleteQueue,
   useMoveTasks,
@@ -567,55 +566,29 @@ describe('create and delete a queue (issues 489 and 490)', () => {
     });
   });
 
-  it('the dead-letter choices’ key holds the prefix and the type: a change of either asks again', async () => {
-    engine.handlers.set('ListQueues', () => ({ QueueUrls: urls('dead', 'dead.fifo', 'plain') }));
-    const { result, rerender } = renderHook(
-      ({ kind, filter }: { kind: 'standard' | 'fifo'; filter: string }) =>
-        useDeadLetterChoices(endpoint, kind, filter, true),
-      { initialProps: { kind: 'standard' as 'standard' | 'fifo', filter: '' }, wrapper },
-    );
-    await waitFor(() => {
-      expect(result.current.choices?.map((choice) => choice.name)).toEqual(['dead', 'plain']);
-    });
-    const keys = () =>
-      client
-        .getQueryCache()
-        .getAll()
-        .map((query) => [...query.queryKey])
-        .filter((key) => key[2] === 'dead-letter-choices');
-    expect(keys()[0]).toEqual(expect.arrayContaining(['standard', '']));
-
-    rerender({ kind: 'fifo', filter: '' });
-    await waitFor(() => {
-      expect(result.current.choices?.map((choice) => choice.name)).toEqual(['dead.fifo']);
-    });
-    expect(engine.of('ListQueues')).toHaveLength(2);
-
-    rerender({ kind: 'fifo', filter: 'de' });
-    await waitFor(() => {
-      expect(engine.of('ListQueues')).toHaveLength(3);
-    });
-    expect(engine.of('ListQueues')[2]?.body).toEqual({ MaxResults: 50, QueueNamePrefix: 'de' });
-    expect(keys().some((key) => key.includes('fifo') && key.includes('de'))).toBe(true);
-  });
-
-  it('the dead-letter choices read the next page on the last page’s token', async () => {
-    engine.handlers.set('ListQueues', (body) =>
-      body['NextToken'] === undefined ? { QueueUrls: urls('a'), NextToken: 'tok-2' } : { QueueUrls: urls('b') },
-    );
-    const { result } = renderHook(() => useDeadLetterChoices(endpoint, 'standard', '', true), { wrapper });
-    await waitFor(() => {
-      expect(result.current.more).toBe(true);
+  it('a created or deleted queue → the area’s queue choices are read again on their next opening', async () => {
+    const choicesKey = ['aws', 'area', 'queue-choices', 'standard', true];
+    client.setQueryData(choicesKey, { pages: [] });
+    engine.gone.add('GetQueueUrl');
+    engine.handlers.set('CreateQueue', () => ({ QueueUrl: `${AWS_HOST}/orders` }));
+    engine.handlers.set('DeleteQueue', () => ({}));
+    const { result } = renderHook(() => ({ create: useCreateQueue(endpoint), remove: useDeleteQueue(endpoint) }), {
+      wrapper,
     });
 
-    act(() => {
-      result.current.loadMore();
+    await act(async () => {
+      await result.current.create(
+        { name: 'orders', kind: 'standard', contentBasedDeduplication: false },
+        new AbortController().signal,
+      );
     });
+    expect(client.getQueryState(choicesKey)?.isInvalidated).toBe(true);
 
-    await waitFor(() => {
-      expect(result.current.choices?.map((choice) => choice.name)).toEqual(['a', 'b']);
+    client.setQueryData(choicesKey, { pages: [] });
+    expect(client.getQueryState(choicesKey)?.isInvalidated).toBe(false);
+    await act(async () => {
+      await result.current.remove('orders', `${AWS_HOST}/orders`, new AbortController().signal);
     });
-    expect(engine.of('ListQueues')[1]?.body).toEqual({ MaxResults: 50, NextToken: 'tok-2' });
-    expect(result.current.more).toBe(false);
+    expect(client.getQueryState(choicesKey)?.isInvalidated).toBe(true);
   });
 });

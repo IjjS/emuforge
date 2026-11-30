@@ -181,37 +181,6 @@ test('studio.sns-subscribe-a-queue-and-a-published-message-arrives', async ({ ct
     },
   );
 
-  const fifoQueue = await seeded.queue(`${p}-ff.fifo`, { FifoQueue: 'true' });
-
-  await lines.line(
-    'S4 of the topic, type the FIFO queue\'s name in "Queue" and choose it, the checkbox checked, "Create subscription" → the form stays on S4 with the emulator\'s `InvalidParameter` and its message that FIFO SQS queues can not be subscribed to standard SNS topics; the choice is still the FIFO queue',
-    async () => {
-      await openSubscribe(page, topic);
-      const s = subscribeScreen(page);
-      await chooseQueue(page, fifoQueue);
-      await expect(s.allow).toBeChecked();
-      await s.submit.click(ACTION);
-      await expect(s.alert.filter({ hasText: 'InvalidParameter' }), 'the refusal in the form').toBeVisible({
-        timeout: 20_000,
-      });
-      await expect(
-        s.alert.filter({ hasText: 'FIFO SQS Queues can not be subscribed to standard SNS topics' }),
-        'the emulator\'s message',
-      ).toBeVisible();
-      await expect(page).toHaveURL(addressOf(subscribePath(topic)));
-      await expect(s.endpoint, 'the choice').toContainText(fifoQueue.name);
-    },
-  );
-
-  await lines.line(
-    'The emulator reports: the topic has no subscription to the FIFO queue\'s ARN, and the FIFO queue has no policy',
-    async () => {
-      const endpoints = (await subscriptionsDirect(ctx, port, topic)).map((each) => each.endpoint);
-      expect(endpoints, 'the endpoints subscribed, directly').not.toContain(fifoQueue.arn);
-      expect(await queuePolicyDirect(ctx, port, fifoQueue.url), 'the FIFO queue\'s policy, directly').toBeNull();
-    },
-  );
-
   lines.end();
 });
 

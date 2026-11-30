@@ -23,6 +23,7 @@ import {
   type DirectAnswer,
 } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
+import { formField, openSelect, triggerOf } from '../../support/form-choices';
 import { ACTION, heading } from '../../support/frame';
 import { waitFor } from '../../support/wait';
 
@@ -144,6 +145,30 @@ export async function topicAttributesDirect(ctx: Ctx, port: number, arn: string)
   const attributes: Record<string, string> = {};
   for (const m of answer.body.matchAll(/<entry(?:\s[^>]*)?>\s*<key>([^<]*)<\/key>\s*<value>([\s\S]*?)<\/value>\s*<\/entry>/g)) {
     attributes[xmlText(m[1] ?? '')] = xmlText(m[2] ?? '');
+  }
+  return attributes;
+}
+
+/** The tags of the topic `arn` as `ListTagsForResource` gives them, key to value. */
+export async function topicTagsDirect(ctx: Ctx, port: number, arn: string): Promise<Record<string, string>> {
+  const answer = await sns(ctx, port, 'ListTagsForResource', { ResourceArn: arn });
+  if (answer.status !== 200) throw new Error(`direct ListTagsForResource ${arn} answered ${String(answer.status)}`);
+  const tags: Record<string, string> = {};
+  for (const m of answer.body.matchAll(/<member(?:\s[^>]*)?>([\s\S]*?)<\/member>/g)) {
+    const key = element(m[1] ?? '', 'Key');
+    if (key !== null) tags[key] = element(m[1] ?? '', 'Value') ?? '';
+  }
+  return tags;
+}
+
+/** The attributes of the subscription `arn` as `GetSubscriptionAttributes` gives them. */
+export async function subscriptionAttributesDirect(ctx: Ctx, port: number, arn: string): Promise<Record<string, string>> {
+  const answer = await sns(ctx, port, 'GetSubscriptionAttributes', { SubscriptionArn: arn });
+  if (answer.status !== 200) throw new Error(`direct GetSubscriptionAttributes ${arn} answered ${String(answer.status)}`);
+  const attributes: Record<string, string> = {};
+  for (const [entry] of answer.body.matchAll(/<entry(?:\s[^>]*)?>[\s\S]*?<\/entry>/g)) {
+    const key = element(entry, 'key');
+    if (key !== null) attributes[key] = element(entry, 'value') ?? '';
   }
   return attributes;
 }
@@ -644,6 +669,8 @@ export const ENTER_DEDUPLICATION_ID = 'Enter a message deduplication ID.';
 export const NAME_CHARACTERS = 'A name can hold letters, digits, hyphens and underscores only.';
 export const FIFO_NAME_ENDING = "A FIFO topic's name ends with .fifo.";
 export const DEDUPLICATION = 'Content-based deduplication';
+export const DEAD_LETTER_QUEUE = 'Dead-letter queue';
+export const ENCRYPTION_KEY = 'Encryption key';
 export const POLICY_NOT_CHANGED = 'Its policy was not changed:';
 /** The reason of a policy with a `Deny` statement (design.md, task 1 step 4). */
 export const DENY_REASON = 'it has a Deny statement, which Studio does not evaluate';
@@ -687,8 +714,9 @@ export async function open(page: Page, path: string, h1: string): Promise<void> 
 }
 
 /**
- * The option of S4's open list that holds `value` (a queue's URL, a function's ARN), by the select's own test
- * selector. Not by its text: Cloudscape writes the label of a highlighted option a second time, for screen readers.
+ * The option that holds `value` in the open list of a select of the page's content (an attribute's type on the
+ * publish form, a subscription's setting), by the select's own test selector. Not by its text: Cloudscape writes the
+ * label of a highlighted option a second time, for screen readers, and an option's name holds its description.
  */
 function choice(page: Page, value: string): Locator {
   return page.getByRole('main').locator(
@@ -927,7 +955,8 @@ export async function addAttribute(
   await s.attributeName(n).fill(name, ACTION);
   if (type !== 'String') {
     await s.attributeType(n).click(ACTION);
-    await page.getByRole('option', { name: type, exact: true }).click(ACTION);
+    // By its value: an option's accessible name holds its description too (issue 681).
+    await choice(page, type).click(ACTION);
   }
   await s.attributeValue(n).fill(value, ACTION);
 }
@@ -963,6 +992,8 @@ export function createTopicScreen(page: Page) {
     name: main.getByRole('textbox', { name: 'Name', exact: true }),
     displayName: main.getByRole('textbox', { name: 'Display name - optional', exact: true }),
     deduplication: main.getByLabel(DEDUPLICATION, { exact: true }),
+    /** The field of the topic's key, the area's key choice with "No key" first (issue 681). */
+    key: formField(main, ENCRYPTION_KEY),
     submit: main.getByRole('button', { name: CREATE_TOPIC, exact: true }),
     alert: main.locator(ALERT),
   };
@@ -976,10 +1007,14 @@ export function subscribeScreen(page: Page) {
   return {
     main,
     protocol: (label: string) => main.getByRole('radio', { name: new RegExp(`^${label}( |$)`) }),
+    /** What the endpoint's field, the first select of the form, shows as chosen. */
     endpoint: main.locator(SELECT_TRIGGER).first(),
-    filter: page.getByRole('combobox', { name: 'Queue name prefix' }),
-    options: page.getByRole('option'),
-    loadMore: page.getByRole('button', { name: 'Load more', exact: true }),
+    /** The endpoint's field with "Amazon SQS" chosen, the area's queue choice (issue 681). */
+    queue: formField(main, 'Queue'),
+    /** The endpoint's field with "AWS Lambda" chosen, the area's function choice (issue 681). */
+    fn: formField(main, 'Function'),
+    /** The field of the subscription's dead-letter queue (issue 681). */
+    deadLetter: formField(main, DEAD_LETTER_QUEUE),
     allow: main.getByLabel(ALLOW_ON_CREATE, { exact: true }),
     submit: main.getByRole('button', { name: CREATE_SUBSCRIPTION, exact: true }),
     alert: main.locator(ALERT),
@@ -992,14 +1027,15 @@ export async function openSubscribe(page: Page, arn: string): Promise<void> {
   await expect(subscribeScreen(page).endpoint, 'the endpoint field').toBeVisible({ timeout: 15_000 });
 }
 
-/** On S4 with "Amazon SQS" chosen: types the queue's name in "Queue" as the prefix and chooses that queue. */
+/**
+ * On S4 with "Amazon SQS" chosen: types the queue's name in "Queue" as the prefix and chooses that queue, by its
+ * value, the queue's ARN.
+ */
 export async function chooseQueue(page: Page, queue: MadeQueue): Promise<void> {
   const s = subscribeScreen(page);
-  await s.endpoint.click(ACTION);
-  await s.filter.fill(queue.name, ACTION);
-  const option = choice(page, queue.url);
-  await expect(option, `the choice ${queue.name}`).toHaveCount(1, { timeout: 20_000 });
-  await option.click(ACTION);
+  const list = await openSelect(s.queue);
+  await list.type(queue.name);
+  await list.choose(queue.arn);
   await expect(s.endpoint, `"Queue" shows ${queue.name}`).toContainText(queue.name);
 }
 
@@ -1007,23 +1043,27 @@ export async function chooseQueue(page: Page, queue: MadeQueue): Promise<void> {
 const CHOICE_PAGES_BOUND = 20;
 
 /**
- * On S4 with "AWS Lambda" chosen: opens "Function" and chooses the function `fn`, pressing "Load more" for as long
- * as the pages shown do not hold it (`ListFunctions` has no filter, and the emulator holds other checks' functions).
+ * On S4 with "AWS Lambda" chosen: opens "Function" and chooses the function `fn`, by its value (its unqualified
+ * ARN), pressing "Load more" for as long as the pages shown do not hold it (the emulator holds other checks'
+ * functions).
  */
 export async function chooseFunction(page: Page, fn: MadeFunction): Promise<void> {
   const { name } = fn;
   const s = subscribeScreen(page);
-  await s.endpoint.click(ACTION);
-  const option = choice(page, fn.arn);
+  const list = await openSelect(s.fn);
+  const option = list.option(fn.arn);
+  const loadMore = s.fn.getByRole('button', { name: 'Load more', exact: true });
   for (let i = 0; i < CHOICE_PAGES_BOUND; i++) {
     const shown = await waitFor(10_000, async () =>
-      (await option.count()) > 0 ? 'option' : (await s.loadMore.isVisible()) ? 'more' : undefined,
+      (await option.count()) > 0 ? 'option' : (await loadMore.isVisible()) ? 'more' : undefined,
     );
     if (shown === 'option') break;
     if (shown !== 'more') break;
-    const before = await s.options.count();
-    await s.loadMore.click(ACTION);
-    await expect.poll(() => s.options.count(), { message: 'a further page of functions', timeout: 20_000 }).toBeGreaterThan(before);
+    const before = await list.options().count();
+    await loadMore.click(ACTION);
+    await expect
+      .poll(() => list.options().count(), { message: 'a further page of functions', timeout: 20_000 })
+      .toBeGreaterThan(before);
   }
   await expect(option, `the choice ${name}`).toHaveCount(1, { timeout: 10_000 });
   await option.click(ACTION);
@@ -1077,6 +1117,10 @@ export function subscriptionSettingsScreen(page: Page) {
     savePolicy: button('save-policy'),
     saveScope: button('save-scope'),
     saveRaw: button('save-raw-delivery'),
+    /** The setting "Dead-letter queue": its field, what it shows as chosen, and its save (issue 681). */
+    deadLetterField: locate(field('subscription-dead-letter-queue')),
+    deadLetter: triggerOf(locate(field('subscription-dead-letter-queue'))),
+    saveDeadLetter: button('save-dead-letter'),
     clear: button('clear-policy'),
     cancel: footer.first(),
     confirm: footer.last(),

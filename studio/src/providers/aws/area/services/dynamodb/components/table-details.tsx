@@ -13,12 +13,14 @@ import type { Index, Table as TableDescription, TimeToLiveRead } from '../api';
 import {
   capacityText,
   deletionProtectionText,
+  encryptionText,
   indexKindText,
   keyText,
   NO_VALUE,
   projectionText,
   statusText,
   streamText,
+  tableClassText,
   timeToLiveText,
 } from '../format';
 
@@ -95,6 +97,16 @@ export function TableDetails({ table, timeToLive }: TableDetailsProps) {
             {
               label: 'Deletion protection',
               value: <ValueText kind="fixed" value={deletionProtectionText(table.deletionProtection)} />,
+            },
+            { label: 'Table class', value: <ValueText kind="text" value={tableClassText(table.tableClass)} /> },
+            {
+              label: 'Encryption',
+              value: (
+                <ValueText
+                  kind={table.encryption?.keyArn === undefined ? 'name' : 'address'}
+                  value={encryptionText(table.encryption)}
+                />
+              ),
             },
             { label: 'Time to live', value: <TimeToLive timeToLive={timeToLive} /> },
             { label: 'Stream', value: <ValueText kind="name" value={streamText(table.stream)} /> },

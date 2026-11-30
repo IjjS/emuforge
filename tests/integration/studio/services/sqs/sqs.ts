@@ -16,6 +16,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import { directSqs, type DirectAnswer } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
+import { formField, openSelect, triggerOf, type OpenList } from '../../support/form-choices';
 import { ACTION, heading } from '../../support/frame';
 import { waitFor } from '../../support/wait';
 
@@ -497,8 +498,12 @@ export function deadLetterOf(sources: string[]): string {
   return `It is the dead-letter queue of ${sources.join(', ')}. Their redrive policies keep naming it.`;
 }
 
-const SELECT_TRIGGER = wrapper.findSelect().findTrigger().toSelector().replace(/^body /, '');
 const ALERT = wrapper.findAlert().toSelector().replace(/^body /, '');
+
+export const DEAD_LETTER_QUEUE = 'Dead-letter queue';
+export const MAX_SIZE = 'Maximum message size - optional';
+export const ENCRYPTION = 'Encryption';
+export const KMS_KEY = 'KMS key';
 
 /** The parts of S3, the "Create queue" form, a check acts on. */
 export function createScreen(page: Page) {
@@ -509,10 +514,16 @@ export function createScreen(page: Page) {
     /** The type's tile: "Standard" or "FIFO". */
     type: (label: 'Standard' | 'FIFO') => main.getByRole('radio', { name: new RegExp(`^${label}( |$)`) }),
     deduplication: main.getByLabel(DEDUPLICATION, { exact: true }),
+    maxSize: formField(main, MAX_SIZE).getByRole('textbox'),
+    /** An item of "Encryption": "SQS managed key", "KMS key" or "None". */
+    encryption: (label: string) => formField(main, ENCRYPTION).getByRole('radio', { name: new RegExp(`^${label}( |$)`) }),
+    /** The field of the key, shown once "Encryption" is "KMS key" (issue 681). */
+    key: formField(main, KMS_KEY),
     deadLetterOn: main.getByLabel(SET_DEAD_LETTER, { exact: true }),
-    deadLetter: main.locator(SELECT_TRIGGER),
-    deadLetterSearch: page.getByRole('combobox', { name: SEARCH }),
-    options: page.getByRole('option'),
+    /** The field of the dead-letter queue, the area's choice (issue 681). */
+    deadLetterField: formField(main, DEAD_LETTER_QUEUE),
+    /** What the dead-letter field shows as chosen. */
+    deadLetter: triggerOf(formField(main, DEAD_LETTER_QUEUE)),
     maxReceives: main.getByRole('textbox', { name: MAX_RECEIVES, exact: true }),
     submit: main.getByRole('button', { name: CREATE_QUEUE, exact: true }),
     /** The form's alert of a failed create. */
@@ -520,27 +531,34 @@ export function createScreen(page: Page) {
   };
 }
 
-/**
- * Opens the dead-letter field's list, types `prefix` into its search and waits until the queues it offers are exactly
- * `want`, in the list's order.
- */
-export async function expectDeadLetterChoices(page: Page, prefix: string, want: string[]): Promise<void> {
-  const s = createScreen(page);
-  await s.deadLetter.click(ACTION);
-  await s.deadLetterSearch.fill(prefix, ACTION);
-  await expect
-    .poll(async () => (await s.options.allInnerTexts()).map((t) => t.trim()), {
-      message: `the dead-letter field offers ${want.join(', ')} for "${prefix}"`,
-      timeout: 15_000,
-    })
-    .toEqual(want);
+/** The values of the options `list` shows, in its order: an option carries its value, the queue's ARN. */
+export async function optionValues(list: OpenList): Promise<(string | null)[]> {
+  return list.options().evaluateAll((options) => options.map((option) => option.getAttribute('data-value')));
 }
 
-/** Chooses `name` in the open dead-letter list and waits for the page's read of its ARN to be answered. */
-export async function chooseDeadLetter(page: Page, name: string): Promise<void> {
+/**
+ * Opens the dead-letter field's list, types `prefix` into its search and waits until the queues it offers are exactly
+ * `want`, in the list's order. The options are compared by their values, the queues' ARNs (issue 681: an option's text
+ * holds a description).
+ */
+export async function expectDeadLetterChoices(page: Page, prefix: string, want: MadeQueue[]): Promise<OpenList> {
+  const list = await openSelect(createScreen(page).deadLetterField);
+  await list.type(prefix);
+  await expect
+    .poll(() => optionValues(list), {
+      message: `the dead-letter field offers ${want.map((q) => q.name).join(', ')} for "${prefix}"`,
+      timeout: 15_000,
+    })
+    .toEqual(want.map((q) => q.arn));
+  return list;
+}
+
+/** Chooses `queue` in the dead-letter list, by its value, and waits until the field shows its name. */
+export async function chooseDeadLetter(page: Page, queue: MadeQueue): Promise<void> {
   const s = createScreen(page);
-  await answered(page, 'GetQueueAttributes', () => s.options.filter({ hasText: name }).click(ACTION));
-  await expect(s.deadLetter, `the dead-letter field shows ${name}`).toContainText(name);
+  const list = await openSelect(s.deadLetterField);
+  await list.choose(queue.arn);
+  await expect(s.deadLetter, `the dead-letter field shows ${queue.name}`).toContainText(queue.name);
 }
 
 /** The radio that selects the queue `name` on the queue list. */

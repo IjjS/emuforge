@@ -9,8 +9,6 @@ import {
   getSubscriptionSettings,
   getTopic,
   GONE_REASON,
-  listFunctionChoices,
-  listQueueChoices,
   listSubscriptions,
   listTopicTags,
   listTopics,
@@ -34,6 +32,7 @@ import { DENY_REASON } from './policy';
 const TOPIC = 'arn:aws:sns:us-east-1:000000000000:orders';
 const QUEUE = 'arn:aws:sqs:us-east-1:000000000000:jobs';
 const QUEUE_URL = 'http://sqs.us-east-1.localhost:4566/000000000000/jobs';
+const QUEUE_DLQ = 'arn:aws:sqs:us-east-1:000000000000:dead';
 const FUNCTION = 'arn:aws:lambda:us-east-1:000000000000:function:printer';
 const XMLNS = 'http://sns.amazonaws.com/doc/2010-03-31/';
 
@@ -233,6 +232,7 @@ describe('topics', () => {
       ContentBasedDeduplication: 'true',
       SubscriptionsConfirmed: '2',
       SubscriptionsPending: '1',
+      KmsMasterKeyId: 'alias/orders',
     };
     engine.on('GetTopicAttributes', () =>
       snsOk(
@@ -250,6 +250,7 @@ describe('topics', () => {
         policy: entries.Policy,
         fifo: true,
         contentBasedDeduplication: true,
+        kmsKeyId: 'alias/orders',
         confirmed: 2,
         pending: 1,
       },
@@ -336,6 +337,36 @@ describe('topics', () => {
     expect(attributesOf(3).attributes).toEqual({ FifoTopic: 'true', ContentBasedDeduplication: 'false' });
   });
 
+  it('create a topic with a key and tags: the key is Attributes.KmsMasterKeyId, the tags are Tags, an empty value kept', async () => {
+    engine.on('CreateTopic', () => snsOk('CreateTopic', `<TopicArn>${TOPIC}</TopicArn>`));
+    const key = 'arn:aws:kms:us-east-1:000000000000:key/alpha';
+    await createTopic(
+      endpoint,
+      {
+        name: 'orders',
+        fifo: false,
+        contentBasedDeduplication: false,
+        kmsKeyId: key,
+        tags: [
+          { key: 'a', value: '1' },
+          { key: 'b', value: '' },
+        ],
+      },
+      signal(),
+    );
+    const params = engine.of('CreateTopic')[0]?.params ?? new URLSearchParams();
+    expect(params.get('Attributes.entry.1.key')).toBe('KmsMasterKeyId');
+    expect(params.get('Attributes.entry.1.value')).toBe(key);
+    expect(params.get('Tags.member.1.Key')).toBe('a');
+    expect(params.get('Tags.member.1.Value')).toBe('1');
+    expect(params.get('Tags.member.2.Key')).toBe('b');
+    expect(params.get('Tags.member.2.Value')).toBe('');
+
+    await createTopic(endpoint, { name: 'plain', fifo: false, contentBasedDeduplication: false, tags: [] }, signal());
+    const plain = engine.of('CreateTopic')[1]?.params ?? new URLSearchParams();
+    expect([...plain.keys()].filter((name) => name.startsWith('Tags') || name.startsWith('Attributes'))).toEqual([]);
+  });
+
   it("unsubscribe sends the subscription's ARN; delete a topic sends the topic's ARN", async () => {
     await unsubscribe(endpoint, `${TOPIC}:1`, signal());
     expect(engine.of('Unsubscribe')[0]?.params.get('SubscriptionArn')).toBe(`${TOPIC}:1`);
@@ -349,6 +380,8 @@ describe('topic settings', () => {
     { name: 'DisplayName', value: 'Local orders' },
     { name: 'DisplayName', value: '' },
     { name: 'Policy', value: ' {\n  "Statement": []\n} ' },
+    { name: 'KmsMasterKeyId', value: 'arn:aws:kms:us-east-1:000000000000:key/alpha' },
+    { name: 'KmsMasterKeyId', value: '' },
   ];
 
   it.each(settings)('sends only $name with the exact value "$value" for the given ARN', async (setting) => {
@@ -417,41 +450,6 @@ describe('topic settings', () => {
   });
 });
 
-describe('the choices of S4', () => {
-  it('queues: MaxResults 50, the prefix when not empty, the token; names, URLs and the next token', async () => {
-    engine.on('ListQueues', () =>
-      sqsOk({ QueueUrls: [QUEUE_URL, 'http://sqs.us-east-1.localhost:4566/000000000000/jobs-2'], NextToken: 'n2' }),
-    );
-    expect(await listQueueChoices(endpoint, { prefix: 'jo', token: 'n1' }, signal())).toEqual({
-      choices: [
-        { name: 'jobs', url: QUEUE_URL },
-        { name: 'jobs-2', url: 'http://sqs.us-east-1.localhost:4566/000000000000/jobs-2' },
-      ],
-      nextToken: 'n2',
-    });
-    expect(engine.of('ListQueues')[0]?.json).toEqual({ MaxResults: 50, QueueNamePrefix: 'jo', NextToken: 'n1' });
-    engine.on('ListQueues', () => sqsOk({ QueueUrls: [] }));
-    expect(await listQueueChoices(endpoint, { prefix: '' }, signal())).toEqual({ choices: [] });
-    expect(engine.of('ListQueues')[1]?.json).toEqual({ MaxResults: 50 });
-  });
-
-  it('functions: MaxItems 50 and the marker; names, ARNs and the next marker', async () => {
-    engine.on('GET /2015-03-31/functions', () =>
-      lambdaOk({ Functions: [{ FunctionName: 'printer', FunctionArn: FUNCTION }], NextMarker: 'm2' }),
-    );
-    expect(await listFunctionChoices(endpoint, 'm1', signal())).toEqual({
-      choices: [{ name: 'printer', arn: FUNCTION }],
-      nextMarker: 'm2',
-    });
-    const sent = engine.of('GET /2015-03-31/functions')[0];
-    expect(sent?.params.get('MaxItems')).toBe('50');
-    expect(sent?.params.get('Marker')).toBe('m1');
-    engine.on('GET /2015-03-31/functions', () => lambdaOk({ Functions: [] }));
-    expect(await listFunctionChoices(endpoint, undefined, signal())).toEqual({ choices: [] });
-    expect(engine.of('GET /2015-03-31/functions')[1]?.params.has('Marker')).toBe(false);
-  });
-});
-
 describe('subscribe', () => {
   it('sends TopicArn, Protocol, Endpoint and ReturnSubscriptionArn true', async () => {
     engine.on('Subscribe', () => snsOk('Subscribe', `<SubscriptionArn>${TOPIC}:9</SubscriptionArn>`));
@@ -463,6 +461,19 @@ describe('subscribe', () => {
     expect(params?.get('Protocol')).toBe('sqs');
     expect(params?.get('Endpoint')).toBe(QUEUE);
     expect(params?.get('ReturnSubscriptionArn')).toBe('true');
+    expect([...(params?.keys() ?? [])].some((key) => key.startsWith('Attributes'))).toBe(false);
+  });
+
+  it('with a dead-letter queue sends Attributes.RedrivePolicy naming its ARN', async () => {
+    engine.on('Subscribe', () => snsOk('Subscribe', `<SubscriptionArn>${TOPIC}:9</SubscriptionArn>`));
+    await subscribe(
+      endpoint,
+      { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE, deadLetterTargetArn: QUEUE_DLQ },
+      signal(),
+    );
+    const params = engine.of('Subscribe')[0]?.params;
+    expect(params?.get('Attributes.entry.1.key')).toBe('RedrivePolicy');
+    expect(JSON.parse(params?.get('Attributes.entry.1.value') ?? '{}')).toEqual({ deadLetterTargetArn: QUEUE_DLQ });
   });
 });
 
@@ -490,6 +501,37 @@ describe('subscription settings', () => {
     expect(await getSubscriptionSettings(endpoint, arn, signal())).toEqual({ RawMessageDelivery: 'false' });
     engine.on(operation, () => snsOk(operation, ''));
     expect(await getSubscriptionSettings(endpoint, arn, signal())).toEqual({});
+  });
+
+  it('reads the RedrivePolicy as the emulator reports it', async () => {
+    const policy = JSON.stringify({ deadLetterTargetArn: QUEUE_DLQ });
+    engine.on(operation, () =>
+      snsOk(
+        operation,
+        `<Attributes><entry><key>RedrivePolicy</key><value>${policy.replaceAll('"', '&quot;')}</value></entry></Attributes>`,
+      ),
+    );
+    expect(await getSubscriptionSettings(endpoint, arn, signal())).toEqual({ RedrivePolicy: policy });
+  });
+
+  it('a RedrivePolicy is sent with its JSON; "" sends the attribute with no value', async () => {
+    const policy = JSON.stringify({ deadLetterTargetArn: QUEUE_DLQ });
+    await setSubscriptionSetting(endpoint, arn, { name: 'RedrivePolicy', value: policy }, signal());
+    await setSubscriptionSetting(endpoint, arn, { name: 'RedrivePolicy', value: '' }, signal());
+    const [saved, removed] = engine.of('SetSubscriptionAttributes');
+    expect(Object.fromEntries(saved?.params ?? [])).toEqual({
+      Action: 'SetSubscriptionAttributes',
+      Version: '2010-03-31',
+      SubscriptionArn: arn,
+      AttributeName: 'RedrivePolicy',
+      AttributeValue: policy,
+    });
+    expect(Object.fromEntries(removed?.params ?? [])).toEqual({
+      Action: 'SetSubscriptionAttributes',
+      Version: '2010-03-31',
+      SubscriptionArn: arn,
+      AttributeName: 'RedrivePolicy',
+    });
   });
 
   const settings: SubscriptionSetting[] = [
@@ -765,8 +807,6 @@ describe('every call', () => {
     ['Subscribe', () => subscribe(endpoint, { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE }, signal())],
     ['Unsubscribe', () => unsubscribe(endpoint, `${TOPIC}:1`, signal())],
     ['Publish', () => publish(endpoint, { topicArn: TOPIC, message: 'x' }, signal())],
-    ['ListQueues', () => listQueueChoices(endpoint, {}, signal())],
-    ['ListFunctions', () => listFunctionChoices(endpoint, undefined, signal())],
     ['GetQueueUrl', () => readDelivery(endpoint, { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE }, signal())],
     ['GetPolicy', () => readDelivery(endpoint, { topicArn: TOPIC, protocol: 'lambda', endpoint: FUNCTION }, signal())],
   ];
@@ -775,7 +815,6 @@ describe('every call', () => {
     it(`${operation}: a 501 → "not implemented" with the operation's name`, async () => {
       engine.on(operation, () => notImplemented);
       engine.on(LAMBDA_POLICY, () => notImplemented);
-      engine.on('GET /2015-03-31/functions', () => notImplemented);
       expect(await failureOf(call())).toEqual({ kind: 'not-implemented', operation });
     });
   }

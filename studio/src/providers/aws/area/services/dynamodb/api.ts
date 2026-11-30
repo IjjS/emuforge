@@ -16,6 +16,7 @@ import {
   type GlobalSecondaryIndexDescription,
   type KeySchemaElement,
   type LocalSecondaryIndexDescription,
+  type TableClass as SdkTableClass,
   type TableDescription,
 } from '@aws-sdk/client-dynamodb';
 
@@ -97,6 +98,11 @@ export interface Index {
 /** A table's stream, from `StreamSpecification`: on with its view type as the API names it, or off. */
 export type Stream = { enabled: false } | { enabled: true; viewType?: string };
 
+/** A table's encryption, from `SSEDescription`: the key's ARN when the answer names one. */
+export interface Encryption {
+  keyArn?: string;
+}
+
 /** One table, as `DescribeTable` gives it. A value the answer did not give is absent. */
 export interface Table {
   name: string;
@@ -111,6 +117,10 @@ export interface Table {
   /** On-demand when `BillingModeSummary.BillingMode` is `PAY_PER_REQUEST`, else provisioned. */
   capacity: Capacity;
   deletionProtection?: boolean;
+  /** `TableClassSummary.TableClass` as it came; absent when the answer has no summary. */
+  tableClass?: string;
+  /** Present when the answer holds an `SSEDescription`; absent for a table the emulator encrypts itself. */
+  encryption?: Encryption;
   stream: Stream;
   creationTime?: Date;
   arn?: string;
@@ -189,6 +199,8 @@ function toTable(description: TableDescription | undefined, asked: string): Tabl
     BillingModeSummary,
     ProvisionedThroughput,
     DeletionProtectionEnabled,
+    TableClassSummary,
+    SSEDescription,
     StreamSpecification,
     CreationDateTime,
     TableArn,
@@ -219,6 +231,10 @@ function toTable(description: TableDescription | undefined, asked: string): Tabl
       'deletionProtection',
       typeof DeletionProtectionEnabled === 'boolean' ? DeletionProtectionEnabled : undefined,
     ),
+    ...optional('tableClass', text(TableClassSummary?.TableClass)),
+    ...(SSEDescription === undefined
+      ? {}
+      : { encryption: { ...optional('keyArn', text(SSEDescription.KMSMasterKeyArn)) } }),
     stream,
     ...optional(
       'creationTime',
@@ -626,7 +642,20 @@ export interface NewTable {
   partitionKey: { name: string; type: KeyType };
   sortKey?: { name: string; type: KeyType };
   capacity: { mode: 'on-demand' } | { mode: 'provisioned'; read: number; write: number };
+  /** Sent only when it is the infrequent-access class. */
+  tableClass?: 'STANDARD_INFREQUENT_ACCESS';
+  /** Sent as `true` only when on. */
+  deletionProtection?: boolean;
+  /** KMS encryption: sent with the key's ARN when one is chosen, without a key for the default key. */
+  encryption?: { keyArn?: string };
+  /** A stream with the view type chosen. */
+  streamViewType?: StreamViewType;
+  /** The rows the form checked, in order. */
+  tags?: { key: string; value: string }[];
 }
+
+/** The view types of a stream, as the API names them. */
+export type StreamViewType = 'KEYS_ONLY' | 'NEW_IMAGE' | 'OLD_IMAGE' | 'NEW_AND_OLD_IMAGES';
 
 /**
  * The one `CreateTable` of "Create table": the keys and their definitions, and `PAY_PER_REQUEST` with no throughput or
@@ -650,6 +679,23 @@ export async function createTable(endpoint: string, table: NewTable, signal: Abo
     KeySchema: keys.map(({ name, role }) => ({ AttributeName: name, KeyType: role })),
     AttributeDefinitions: keys.map(({ name, type }) => ({ AttributeName: name, AttributeType: type })),
     ...billing,
+    ...(table.tableClass === undefined ? {} : { TableClass: table.tableClass as SdkTableClass }),
+    ...(table.deletionProtection === true ? { DeletionProtectionEnabled: true } : {}),
+    ...(table.encryption === undefined
+      ? {}
+      : {
+          SSESpecification: {
+            Enabled: true,
+            SSEType: 'KMS' as const,
+            ...(table.encryption.keyArn === undefined ? {} : { KMSMasterKeyId: table.encryption.keyArn }),
+          },
+        }),
+    ...(table.streamViewType === undefined
+      ? {}
+      : { StreamSpecification: { StreamEnabled: true, StreamViewType: table.streamViewType } }),
+    ...(table.tags === undefined || table.tags.length === 0
+      ? {}
+      : { Tags: table.tags.map(({ key, value }) => ({ Key: key, Value: value })) }),
   });
   await sendRequest(
     OPERATIONS.createTable,

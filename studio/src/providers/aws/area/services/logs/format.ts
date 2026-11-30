@@ -39,13 +39,17 @@ export function retentionText(days: number | undefined): string {
   return days === 1 ? '1 day' : `${String(days)} days`;
 }
 
-const CLASS_LABELS: Record<LogGroupClass, string> = {
+/** The classes the emulator takes: the SDK's three, and `ESSENTIALS`, which its model lacks. */
+export type EmulatorLogGroupClass = LogGroupClass | 'ESSENTIALS';
+
+const CLASS_LABELS: Record<EmulatorLogGroupClass, string> = {
   STANDARD: 'Standard',
   INFREQUENT_ACCESS: 'Infrequent Access',
   DELIVERY: 'Delivery',
+  ESSENTIALS: 'Essentials',
 };
 
-export function logGroupClassText(logClass: LogGroupClass | undefined): string {
+export function logGroupClassText(logClass: EmulatorLogGroupClass | undefined): string {
   return logClass === undefined ? '-' : (CLASS_LABELS[logClass] ?? logClass);
 }
 

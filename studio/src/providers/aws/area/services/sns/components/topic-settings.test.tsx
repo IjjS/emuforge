@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
@@ -553,5 +553,380 @@ describe('writing topic tags', () => {
     await expectUnavailable('UntagResource');
     expect(screen.getByRole('button', { name: 'Remove tag color' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Edit tag color' })).toBeEnabled();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 681, T2: the "Encryption key" setting and the tag checks.
+// ---------------------------------------------------------------------------------------------------------------
+
+const keyArn = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
+const KEYS = [
+  { id: 'alpha', spec: 'SYMMETRIC_DEFAULT', state: 'Enabled', aliases: ['alias/alpha', 'alias/first'] },
+  { id: 'beta', spec: 'SYMMETRIC_DEFAULT', state: 'Enabled', aliases: ['alias/beta'] },
+  { id: 'rsa', spec: 'RSA_2048', state: 'Enabled', aliases: ['alias/rsa'] },
+  { id: 'off', spec: 'SYMMETRIC_DEFAULT', state: 'Disabled', aliases: ['alias/off'] },
+];
+
+/** The emulator's KMS behind the page's `fetch`; `gate` holds each `ListKeys` until it is opened. */
+const kms: { gate: Promise<void> | undefined } = { gate: undefined };
+
+async function answerKms(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = input instanceof Request ? input : new Request(input, init);
+  if (new URL(request.url).pathname === '/__emuforge/session') {
+    return Response.json({ token: 'token-1' });
+  }
+  const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
+  const body = JSON.parse((await request.text()) || '{}') as { KeyId?: string };
+  if (operation === 'ListKeys') {
+    await kms.gate;
+    return Response.json({ Keys: KEYS.map(({ id }) => ({ KeyId: id, KeyArn: keyArn(id) })) });
+  }
+  if (operation === 'ListAliases') {
+    return Response.json({
+      Aliases: KEYS.flatMap(({ id, aliases }) => aliases.map((AliasName) => ({ AliasName, TargetKeyId: id }))),
+    });
+  }
+  const key = KEYS.find(({ id }) => id === body.KeyId);
+  return key === undefined
+    ? Response.json({ __type: 'NotFoundException', message: 'no such key' }, { status: 400 })
+    : Response.json({
+        KeyMetadata: {
+          KeyId: key.id,
+          Arn: keyArn(key.id),
+          KeyState: key.state,
+          KeySpec: key.spec,
+          KeyUsage: 'ENCRYPT_DECRYPT',
+        },
+      });
+}
+
+const keyed = (kmsKeyId: string | undefined): api.TopicRead => ({
+  found: true,
+  topic: {
+    arn: ARN,
+    displayName: 'Orders',
+    policy: POLICY,
+    fifo: false,
+    contentBasedDeduplication: false,
+    ...(kmsKeyId === undefined ? {} : { kmsKeyId }),
+  },
+});
+
+const norm = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
+const editKey = async () => {
+  const edit = await screen.findByRole('button', { name: 'Edit encryption key' });
+  await waitFor(() => {
+    expect(edit).toBeEnabled();
+  });
+  fireEvent.click(edit);
+};
+/** The key choice, in the edit state ("Edit" opens it; the view shows the key as text). */
+const keySelect = async () => {
+  if (
+    settingsContent()?.findSelect() === undefined &&
+    screen.queryByRole('button', { name: 'Save changes' }) === null
+  ) {
+    await editKey();
+  }
+  return waitFor(() => {
+    const select = settingsContent()?.findSelect();
+    if (!select) throw new Error('Missing the Encryption key field');
+    return select;
+  });
+};
+/** After a save the editor closes and the view shows the saved key; Edit opens the choice again, started on it. */
+const reopenKey = async () => {
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  });
+  await editKey();
+};
+const keyShown = async () => norm((await keySelect()).findTrigger().getElement().textContent);
+const saveKey = () => screen.getByRole('button', { name: 'Save changes' });
+
+async function chooseKey(id: string) {
+  const select = await keySelect();
+  select.openDropdown();
+  await waitFor(() => {
+    expect(select.findDropdown().findOptionByValue(keyArn(id))).not.toBeNull();
+  });
+  select.selectOptionByValue(keyArn(id));
+}
+
+describe('the encryption key setting (issue 681, T2)', () => {
+  beforeEach(() => {
+    kms.gate = undefined;
+    vi.stubGlobal('fetch', answerKms);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('a topic with no key → "No key" with its sentence, the field described, and save unavailable', async () => {
+    open();
+    expect(await keyShown()).toContain('No key');
+    expect(await keyShown()).toContain("The topic's key is removed.");
+    expect(
+      norm(settingsContent()?.findFormField()?.getElement().textContent) !== '' &&
+        settingsPanel().getByText(
+          'Only enabled symmetric keys: the emulator refuses a publish under a disabled key, a key pending deletion and a key that is not symmetric.',
+        ),
+    ).toBeTruthy();
+    expect(saveKey()).toBeDisabled();
+  });
+
+  it('view then Edit: the view shows "No key", Edit opens the choice with Save and Cancel, one "Encryption key" name', async () => {
+    open();
+    const edit = await screen.findByRole('button', { name: 'Edit encryption key' });
+    expect(settingsPanel().getByText('No key')).toBeVisible();
+    expect(settingsContent()?.findSelect()).toBeNull();
+    fireEvent.click(edit);
+    await keySelect();
+    expect(screen.getByRole('button', { name: /^Encryption key/ })).toHaveFocus();
+    expect(screen.getAllByText('Encryption key')).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Encryption key/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(settingsContent()?.findSelect()).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'Edit encryption key' })).toHaveFocus();
+  });
+
+  it('offers "No key" and the enabled symmetric keys only', async () => {
+    open();
+    const select = await keySelect();
+    select.openDropdown();
+    await waitFor(() => {
+      expect(select.findDropdown().findOptionByValue(keyArn('beta'))).not.toBeNull();
+    });
+    expect(
+      select
+        .findDropdown()
+        .findOptions()
+        .map((option) => norm(option.findLabel()?.getElement().textContent)),
+    ).toEqual(['No key', 'alias/alpha', 'alias/beta']);
+  });
+
+  it.each([
+    ['its ARN', keyArn('alpha')],
+    ['its id', 'alpha'],
+    ['one of its aliases', 'alias/first'],
+  ])('a topic whose key is a listed key by %s → the field shows that key, and save is unavailable', async (_, held) => {
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(held));
+    open();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/alpha');
+    });
+    expect(await keyShown()).not.toContain("Not in the emulator's list");
+    expect(saveKey()).toBeDisabled();
+  });
+
+  it('a topic whose key matches no listed key → it stays selected with "Not in the emulator\'s list", save unavailable until another is chosen', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(keyed('alias/gone'));
+    open();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain("Not in the emulator's list");
+    });
+    expect(await keyShown()).toContain('alias/gone');
+    expect(saveKey()).toBeDisabled();
+    await chooseKey('beta');
+    expect(await keyShown()).toContain('alias/beta');
+    expect(saveKey()).toBeEnabled();
+  });
+
+  it('another key, save → SetTopicAttributes KmsMasterKeyId with its ARN, once; the setting shows the new key', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(keyArn('alpha')));
+    open();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/alpha');
+    });
+    await chooseKey('beta');
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(keyArn('beta')));
+    fireEvent.click(saveKey());
+    await waitFor(() => {
+      expect(api.setTopicSetting).toHaveBeenCalledTimes(1);
+    });
+    expect(vi.mocked(api.setTopicSetting).mock.calls[0]?.[2]).toEqual({
+      name: 'KmsMasterKeyId',
+      value: keyArn('beta'),
+    });
+    await waitFor(() => {
+      expect(settingsPanel().getByText(keyArn('beta'))).toBeVisible();
+    });
+    await reopenKey();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/beta');
+    });
+    expect(saveKey()).toBeDisabled();
+    expect(pageResults().getByText('Encryption key saved.')).toBeVisible();
+    expect(api.setTopicSetting).toHaveBeenCalledTimes(1);
+  });
+
+  it('"No key", save → sends an empty value; "No key" there says the key is removed', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(keyArn('alpha')));
+    open();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/alpha');
+    });
+    const select = await keySelect();
+    select.openDropdown();
+    expect(norm(select.findDropdown().findOptions()[0]?.findDescription()?.getElement().textContent)).toBe(
+      "The topic's key is removed.",
+    );
+    select.selectOptionByValue('');
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(undefined));
+    fireEvent.click(saveKey());
+    await waitFor(() => {
+      expect(api.setTopicSetting).toHaveBeenCalledTimes(1);
+    });
+    expect(vi.mocked(api.setTopicSetting).mock.calls[0]?.[2]).toEqual({ name: 'KmsMasterKeyId', value: '' });
+    await waitFor(() => {
+      expect(settingsPanel().getByText('No key')).toBeVisible();
+    });
+    await reopenKey();
+    expect(await keyShown()).toContain('No key');
+  });
+
+  it('(order) the topic answers after the save before the key list → the saved key is shown once both have', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(keyArn('alpha')));
+    open();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/alpha');
+    });
+    await chooseKey('beta');
+    let openList: () => void = () => undefined;
+    kms.gate = new Promise<void>((resolve) => {
+      openList = resolve;
+    });
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(keyArn('beta')));
+    fireEvent.click(saveKey());
+    await waitFor(() => {
+      expect(api.setTopicSetting).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(vi.mocked(api.getTopic).mock.calls.length).toBeGreaterThan(1);
+    });
+    openList();
+    await reopenKey();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/beta');
+    });
+    expect(saveKey()).toBeDisabled();
+  });
+
+  it('(order) the key list answers after the save before the topic → the saved key is shown once both have', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(keyArn('alpha')));
+    open();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/alpha');
+    });
+    await chooseKey('beta');
+    const read = hold<api.TopicRead>();
+    vi.mocked(api.getTopic).mockReturnValue(read.promise);
+    fireEvent.click(saveKey());
+    await waitFor(() => {
+      expect(api.setTopicSetting).toHaveBeenCalledTimes(1);
+    });
+    await reopenKey();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/beta');
+    });
+    read.resolve(keyed(keyArn('beta')));
+    await waitFor(() => {
+      expect(vi.mocked(api.getTopic).mock.calls.length).toBeGreaterThan(1);
+    });
+    expect(await keyShown()).toContain('alias/beta');
+    expect(saveKey()).toBeDisabled();
+  });
+
+  it('the emulator refuses the save → the failure at the setting, the choice kept', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(keyArn('alpha')));
+    vi.mocked(api.setTopicSetting).mockRejectedValue(
+      fail({ kind: 'other', operation: 'SetTopicAttributes', code: 'InvalidParameter', message: 'Refused key' }),
+    );
+    open();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/alpha');
+    });
+    await chooseKey('beta');
+    fireEvent.click(saveKey());
+    await expectSettingsAlert('Save encryption key failed', /InvalidParameter.*Refused key/);
+    expect(await keyShown()).toContain('alias/beta');
+    expect(saveKey()).toBeEnabled();
+  });
+
+  it('SetTopicAttributes answering 501 → the key setting cannot be saved', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(keyed(keyArn('alpha')));
+    vi.mocked(api.setTopicSetting).mockRejectedValue(unavailable('SetTopicAttributes'));
+    open();
+    await waitFor(async () => {
+      expect(await keyShown()).toContain('alias/alpha');
+    });
+    await chooseKey('beta');
+    fireEvent.click(saveKey());
+    await expectUnavailable('SetTopicAttributes');
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit encryption key' })).toBeDisabled();
+  });
+});
+
+describe('checking the tag a topic saves (issue 681, T2)', () => {
+  async function addTag(key: string, value = '') {
+    fireEvent.click(await screen.findByRole('button', { name: 'Add tag' }));
+    setField(screen.getByRole('textbox', { name: 'Key' }), key);
+    if (value !== '') setField(screen.getByRole('textbox', { name: 'Value' }), value);
+  }
+
+  it.each([
+    ['an aws: key', 'aws:x', '', 'A key cannot begin with “aws:”.'],
+    ['a key of 129 characters', 'k'.repeat(129), '', 'A key can have up to 128 characters.'],
+    ['a value of 257 characters', 'k', 'v'.repeat(257), 'A value can have up to 256 characters.'],
+  ])('%s → its message at the field, and nothing is sent', async (_, key, value, message) => {
+    open();
+    await visibleTagCell('color');
+    await addTag(key, value);
+    expect(screen.getByRole('textbox', { name: value === '' ? 'Key' : 'Value' })).toHaveAccessibleDescription(
+      new RegExp(message),
+    );
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    fireEvent.submit(screen.getByRole('textbox', { name: 'Key' }).closest('form') as HTMLFormElement);
+    expect(api.tagTopic).not.toHaveBeenCalled();
+    expect(api.untagTopic).not.toHaveBeenCalled();
+  });
+
+  it('a value of 257 characters on an existing tag → its message, nothing sent', async () => {
+    open();
+    setField(await editTag(), 'v'.repeat(257));
+    expect(screen.getByRole('textbox', { name: 'Value' })).toHaveAccessibleDescription(
+      /A value can have up to 256 characters./,
+    );
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(api.tagTopic).not.toHaveBeenCalled();
+  });
+
+  it('fifty tags held → a new key is the 51st and is refused; an existing key still replaces its value', async () => {
+    vi.mocked(api.listTopicTags).mockResolvedValue(
+      Array.from({ length: 50 }, (_, index) => ({ key: `k${String(index)}`, value: 'v' })),
+    );
+    open();
+    await visibleTagCell('k0');
+    await addTag('extra');
+    expect(screen.getByRole('textbox', { name: 'Key' })).toHaveAccessibleDescription(/A topic can have up to 50 tags./);
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    setField(screen.getByRole('textbox', { name: 'Key' }), 'k7');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(api.tagTopic).not.toHaveBeenCalled();
+  });
+
+  it('a 128-character key, a 256-character value and "AWS:x" are accepted → the tag is saved', async () => {
+    open();
+    await visibleTagCell('color');
+    await addTag('AWS:x', 'v'.repeat(256));
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    save();
+    await waitFor(() => {
+      expect(api.tagTopic).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -12,6 +12,7 @@
 import type { Page } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
+import { formField, openSelect } from './support/form-choices';
 import { ACTION } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
@@ -31,6 +32,7 @@ import {
   receiveDirect,
   redrivePolicy,
   SqsSeeded,
+  type MadeQueue,
   TAB_MESSAGES,
   TAB_REDRIVE,
   TABLE,
@@ -38,8 +40,7 @@ import {
 
 const BACK = 'Back to their source queues';
 const ANOTHER = 'Another queue';
-const CHOOSE = 'Choose a queue';
-const QUEUE_PREFIX = 'Queue name prefix';
+const QUEUE = 'Queue';
 const RATE = 'Messages per second - optional';
 const START = 'Start';
 const CANCEL = 'Cancel';
@@ -56,7 +57,7 @@ function redriveTab(page: Page) {
   return {
     panel,
     radio: (label: string) => panel.getByRole('radio', { name: label, exact: true }),
-    choose: panel.getByRole('button', { name: new RegExp(CHOOSE) }),
+    queue: formField(panel, QUEUE),
     rate: panel.getByRole('textbox', { name: RATE }),
     start: panel.getByRole('button', { name: START, exact: true }),
     tasks: panel.locator(TABLE).first(),
@@ -64,13 +65,11 @@ function redriveTab(page: Page) {
   };
 }
 
-/** Chooses `queue` in the "Another queue" select, filtering by its name. */
-async function chooseQueue(page: Page, name: string): Promise<void> {
-  await redriveTab(page).choose.click(ACTION);
-  await page.getByRole('combobox', { name: QUEUE_PREFIX }).fill(name, ACTION);
-  // An option's accessible name is the queue's name, then its description when it has one ("A source of …").
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  await page.getByRole('option', { name: new RegExp(`^${escaped}( |$)`) }).click(ACTION);
+/** Chooses `queue` in the "Another queue" field, filtering by its name; the option is found by its value, the ARN. */
+async function chooseQueue(page: Page, queue: MadeQueue): Promise<void> {
+  const list = await openSelect(redriveTab(page).queue);
+  await list.type(queue.name);
+  await list.choose(queue.arn);
 }
 
 /** Receives each message of `url` with a visibility of 0 until the dead-letter queue `dlqUrl` holds `count`. */
@@ -175,7 +174,7 @@ test('studio.sqs-redrive-of-several-sources-asks-for-a-queue', async ({ ctx, pag
   await lines.line(
     'Choose the first source, "Start" → the task is listed COMPLETED with 2 of 2 moved, and the emulator reports both messages in the first source and none in the dead-letter queue',
     async () => {
-      await chooseQueue(page, first.name);
+      await chooseQueue(page, first);
       await expect(r.start, '"Start" once the queue\'s ARN is read').toBeEnabled({ timeout: 15_000 });
       await answered(page, 'StartMessageMoveTask', () => r.start.click(ACTION));
       await expectFlash(page, 'success', 'Started');
@@ -212,7 +211,7 @@ test('studio.sqs-redrive-to-another-queue-and-cancel', async ({ ctx, page }) => 
       await open(page, queuePath(dlq.name), dlq.name);
       await s.tab(TAB_REDRIVE).click(ACTION);
       await r.radio(ANOTHER).check(ACTION);
-      await chooseQueue(page, third.name);
+      await chooseQueue(page, third);
       await expect(r.panel.getByText(moveTo(dlq.name, third.name), { exact: true })).toBeVisible();
       await r.rate.fill('1', ACTION);
       await expect(r.start, '"Start" once the queue\'s ARN is read').toBeEnabled({ timeout: 15_000 });

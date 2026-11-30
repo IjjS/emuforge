@@ -1,4 +1,3 @@
-import AttributeEditor from '@cloudscape-design/components/attribute-editor';
 import Button from '@cloudscape-design/components/button';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import Container from '@cloudscape-design/components/container';
@@ -6,21 +5,30 @@ import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
-import Select from '@cloudscape-design/components/select';
+import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
-import type { RequestFailure } from '../../../../../../lib/aws/request';
+import { refusalMessage, reportedServiceCode, type RequestFailure } from '../../../../../../lib/aws/request';
+import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import { actionFailureItem } from '../../../components/failure-states';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
 import { usePageFlash, type FlashResult } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import type { ScreenPageProps } from '../../../screens';
 import { RetentionSelect } from '../components/retention-select';
-import { CREATE_LOG_GROUP_TITLE, LOG_GROUPS_PATH, logGroupClassText, logGroupPath } from '../format';
+import {
+  CREATE_LOG_GROUP_TITLE,
+  LOG_GROUPS_PATH,
+  logGroupClassText,
+  logGroupPath,
+  type EmulatorLogGroupClass,
+} from '../format';
 import { createLogGroup, GROUP_CREATE_OPERATIONS, putRetentionPolicy } from '../group-create-api';
 import {
   createGroupInput,
@@ -31,7 +39,7 @@ import {
   type CreateLogGroupForm,
 } from '../group-form';
 import { LOGS_KEYS } from '../queries';
-import { MAX_TAGS, TAG_LIMIT_MESSAGE, validateTags, type LogGroupTag } from '../tags';
+import { checkLogGroupTags, MAX_TAGS, MAX_TAGS_REASON } from '../tags';
 
 const LIMITED_CLASS_DESCRIPTION = 'Log events can be put. The emulator refuses to read or search them in this class.';
 const CLASS_OPTIONS = (
@@ -39,8 +47,12 @@ const CLASS_OPTIONS = (
     { value: 'STANDARD', description: 'Log events can be put, read and searched.' },
     { value: 'INFREQUENT_ACCESS', description: LIMITED_CLASS_DESCRIPTION },
     { value: 'DELIVERY', description: LIMITED_CLASS_DESCRIPTION },
-  ] as const
+    { value: 'ESSENTIALS', description: LIMITED_CLASS_DESCRIPTION },
+  ] as const satisfies readonly { value: EmulatorLogGroupClass; description: string }[]
 ).map(({ value, description }) => ({ value, label: logGroupClassText(value), description }));
+
+const KMS_KEY_FIELD_DESCRIPTION = "The key's policy must let CloudWatch Logs use the key, or the emulator refuses it.";
+const NO_KEY_DESCRIPTION = 'No key is sent. The group reports no key.';
 
 function groupWriteFailure(failure: RequestFailure, engineOrigin: string | undefined) {
   const item = actionFailureItem(failure, failure.operation, engineOrigin);
@@ -71,15 +83,23 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
   const [askDiscard, setAskDiscard] = useState(false);
   const busy = useRef(false);
   const nameInput = useRef<InputProps.Ref>(null);
-  const tagInputs = useRef(new Map<string, InputProps.Ref>());
+  const tagsRef = useRef<TagsFieldRef>(null);
+  const keySelect = useRef<SelectProps.Ref>(null);
+  const [keyRefusal, setKeyRefusal] = useState<string>();
+
+  useEffect(() => {
+    if (keyRefusal !== undefined) keySelect.current?.focus();
+  }, [keyRefusal]);
 
   function change(patch: Partial<CreateLogGroupForm>) {
-    if (!busy.current) setForm((current) => ({ ...current, ...patch }));
+    if (busy.current) return;
+    if ('kmsKey' in patch) setKeyRefusal(undefined);
+    setForm((current) => ({ ...current, ...patch }));
   }
 
   const leave = () => void navigate(LOG_GROUPS_PATH);
   const nameError = tried ? logGroupNameError(form.name) : undefined;
-  const tagErrors = tried ? validateTags(form.tags) : undefined;
+  const tagCheck = checkLogGroupTags(form.tags);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -91,14 +111,12 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
       nameInput.current?.focus();
       return;
     }
-    const tags = validateTags(form.tags);
-    const invalidRow = tags.rows.findIndex(({ key, value }) => key !== undefined || value !== undefined);
-    if (invalidRow >= 0) {
-      const part = tags.rows[invalidRow]?.key === undefined ? 'value' : 'key';
-      tagInputs.current.get(`${invalidRow.toString()}-${part}`)?.focus();
+    if (tagCheck.firstInvalid !== undefined) {
+      const index = tagCheck.firstInvalid;
+      if (tagCheck.errors[index] !== undefined) tagsRef.current?.focusKey(index);
+      else tagsRef.current?.focusValue(index);
       return;
     }
-    if (tags.limit !== undefined) return;
 
     const { createLogGroup: createOperation, putRetentionPolicy: retentionOperation } = GROUP_CREATE_OPERATIONS;
     if (engineOrigin === undefined) {
@@ -108,9 +126,10 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
 
     const signal = pageSignal();
     busy.current = true;
+    setKeyRefusal(undefined);
     setPending(true);
     try {
-      await createLogGroup(engineOrigin, createGroupInput(form), signal);
+      await createLogGroup(engineOrigin, createGroupInput({ ...form, tags: tagCheck.tags }), signal);
     } catch (error) {
       if (signal.aborted) return;
       const failure = failureOf(error, createOperation);
@@ -118,6 +137,12 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
       setPending(false);
       busy.current = false;
       flash.show([groupWriteFailure(failure, engineOrigin)]);
+      if (form.kmsKey !== undefined && reportedServiceCode(failure) === 'AccessDeniedException') {
+        const message = refusalMessage(failure);
+        if (message !== undefined && message !== '') {
+          setKeyRefusal(message);
+        }
+      }
       return;
     }
     if (signal.aborted) return;
@@ -140,25 +165,6 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
     void queryClient.invalidateQueries({ queryKey: LOGS_KEYS.group(name) });
     void queryClient.invalidateQueries({ queryKey: LOGS_KEYS.tags(name) });
     flash.handOver(logGroupPath(name), result);
-  }
-
-  function tagField(tag: LogGroupTag, index: number, part: keyof LogGroupTag) {
-    const id = `${index.toString()}-${part}`;
-    return (
-      <Input
-        ref={(input) => {
-          if (input === null) tagInputs.current.delete(id);
-          else tagInputs.current.set(id, input);
-        }}
-        value={tag[part]}
-        disabled={pending}
-        autoComplete={false}
-        spellcheck={false}
-        onChange={({ detail }) => {
-          change({ tags: form.tags.map((row, at) => (at === index ? { ...row, [part]: detail.value } : row)) });
-        }}
-      />
-    );
   }
 
   return (
@@ -212,6 +218,19 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
                     }}
                   />
                 </FormField>
+                <FormField label="KMS key" description={KMS_KEY_FIELD_DESCRIPTION} errorText={keyRefusal}>
+                  <ChoiceSelect<KmsKeyChoice>
+                    source={kmsKeyChoices(engineOrigin)}
+                    connection={connection}
+                    things="KMS keys"
+                    selectRef={keySelect}
+                    invalid={keyRefusal !== undefined}
+                    fixed="No key"
+                    fixedDescription={NO_KEY_DESCRIPTION}
+                    value={form.kmsKey}
+                    onChange={(kmsKey) => change({ kmsKey })}
+                  />
+                </FormField>
                 <FormField label="Retention">
                   <RetentionSelect
                     value={form.retention}
@@ -228,35 +247,16 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
                 </Checkbox>
               </SpaceBetween>
             </Container>
-            <Container header={<Header variant="h2">Tags</Header>}>
-              <FormField errorText={tagErrors?.limit}>
-                <AttributeEditor
-                  items={form.tags}
-                  addButtonText="Add tag"
-                  removeButtonText="Remove"
-                  removeButtonAriaLabel={(tag) => (tag.key === '' ? 'Remove tag' : `Remove tag ${tag.key}`)}
-                  disableAddButton={pending || form.tags.length >= MAX_TAGS}
-                  isItemRemovable={() => !pending}
-                  additionalInfo={form.tags.length >= MAX_TAGS ? TAG_LIMIT_MESSAGE : undefined}
-                  onAddButtonClick={() => change({ tags: [...form.tags, { key: '', value: '' }] })}
-                  onRemoveButtonClick={({ detail }) =>
-                    change({ tags: form.tags.filter((_, index) => index !== detail.itemIndex) })
-                  }
-                  definition={[
-                    {
-                      label: 'Key',
-                      control: (tag, index) => tagField(tag, index, 'key'),
-                      errorText: (_, index) => tagErrors?.rows[index]?.key,
-                    },
-                    {
-                      label: 'Value',
-                      control: (tag, index) => tagField(tag, index, 'value'),
-                      errorText: (_, index) => tagErrors?.rows[index]?.value,
-                    },
-                  ]}
-                />
-              </FormField>
-            </Container>
+            <TagsField
+              ref={tagsRef}
+              rows={form.tags}
+              onChange={(tags) => change({ tags })}
+              disabled={pending}
+              errors={tried ? tagCheck.errors : undefined}
+              valueErrors={tried ? tagCheck.valueErrors : undefined}
+              maxRows={MAX_TAGS}
+              maxRowsReason={MAX_TAGS_REASON}
+            />
           </SpaceBetween>
         </Form>
       </form>

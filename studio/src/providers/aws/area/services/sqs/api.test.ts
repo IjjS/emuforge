@@ -8,12 +8,10 @@ import {
   createQueue,
   deleteMessages,
   deleteQueue,
-  getQueueArn,
   getQueueAttributes,
   getQueueUrl,
   isNoSuchQueue,
   isQueueNameTaken,
-  listDeadLetterChoices,
   listMessageMoveTasks,
   listQueuePage,
   NO_SUCH_QUEUE,
@@ -425,15 +423,6 @@ describe('a redrive', () => {
     });
   });
 
-  it('reads a destination’s ARN from its own attribute', async () => {
-    engine.on('GetQueueAttributes', () => ok({ Attributes: { QueueArn: `${ARN}:third` } }));
-    await expect(getQueueArn(endpoint, `${AWS_HOST}/third`, signal())).resolves.toBe(`${ARN}:third`);
-    expect(engine.of('GetQueueAttributes')[0]?.body).toEqual({
-      QueueUrl: `${AWS_HOST}/third`,
-      AttributeNames: ['QueueArn'],
-    });
-  });
-
   it('lists the tasks of the source, at most 10, and cancels one by its handle', async () => {
     engine.on('ListMessageMoveTasks', () =>
       ok({
@@ -602,6 +591,71 @@ describe('create a queue (issue 489)', () => {
     expect(attributes['RedrivePolicy']).toBe(`{"deadLetterTargetArn":"${ARN}:dead","maxReceiveCount":"3"}`);
   });
 
+  it('with a maximum message size: MaximumMessageSize as text', async () => {
+    engine.on('CreateQueue', created('orders'));
+
+    await createQueue(
+      endpoint,
+      { name: 'orders', kind: 'standard', contentBasedDeduplication: false, maximumMessageSize: 2048 },
+      signal(),
+    );
+
+    expect(engine.of('CreateQueue')[0]?.body['Attributes']).toEqual({ MaximumMessageSize: '2048' });
+  });
+
+  it('encryption: a KMS key sends KmsMasterKeyId alone, "none" sends SqsManagedSseEnabled "false"', async () => {
+    engine.on('CreateQueue', created('orders'));
+
+    await createQueue(
+      endpoint,
+      {
+        name: 'orders',
+        kind: 'standard',
+        contentBasedDeduplication: false,
+        encryption: { kind: 'kms', keyArn: 'arn:aws:kms:us-east-1:000000000000:key/k1' },
+      },
+      signal(),
+    );
+    await createQueue(
+      endpoint,
+      { name: 'orders', kind: 'standard', contentBasedDeduplication: false, encryption: { kind: 'none' } },
+      signal(),
+    );
+
+    expect(engine.of('CreateQueue').map((sent) => sent.body['Attributes'])).toEqual([
+      { KmsMasterKeyId: 'arn:aws:kms:us-east-1:000000000000:key/k1' },
+      { SqsManagedSseEnabled: 'false' },
+    ]);
+  });
+
+  it('tags are sent as tags in order, an empty value kept; no tags send no tags', async () => {
+    engine.on('CreateQueue', created('orders'));
+
+    await createQueue(
+      endpoint,
+      {
+        name: 'orders',
+        kind: 'standard',
+        contentBasedDeduplication: false,
+        tags: [
+          { key: 'a', value: '1' },
+          { key: 'b', value: '' },
+        ],
+      },
+      signal(),
+    );
+    await createQueue(
+      endpoint,
+      { name: 'orders', kind: 'standard', contentBasedDeduplication: false, tags: [] },
+      signal(),
+    );
+
+    expect(engine.of('CreateQueue').map((sent) => sent.body)).toEqual([
+      { QueueName: 'orders', tags: { a: '1', b: '' } },
+      { QueueName: 'orders' },
+    ]);
+  });
+
   it('a refusal rejects with its code and message', async () => {
     engine.on('CreateQueue', () =>
       refused(
@@ -664,33 +718,5 @@ describe('delete a queue (issue 490)', () => {
       code: 'AWS.SimpleQueueService.NonExistentQueue',
       message: 'The specified queue does not exist.',
     });
-  });
-});
-
-describe('the dead-letter choices (issue 489)', () => {
-  const urls = ['dead', 'dead.fifo', 'plain', 'jobs.fifo'].map((name) => `${AWS_HOST}/${name}`);
-
-  it('ListQueues with the typed prefix and the page token; only names of the type kept; the next token returned', async () => {
-    engine.on('ListQueues', () => ok({ QueueUrls: urls, NextToken: 'next-2' }));
-
-    await expect(
-      listDeadLetterChoices(endpoint, { kind: 'fifo', prefix: 'd', token: 'next-1' }, signal()),
-    ).resolves.toEqual({
-      choices: [
-        { name: 'dead.fifo', url: `${AWS_HOST}/dead.fifo` },
-        { name: 'jobs.fifo', url: `${AWS_HOST}/jobs.fifo` },
-      ],
-      nextToken: 'next-2',
-    });
-    expect(engine.of('ListQueues')[0]?.body).toEqual({ MaxResults: 50, QueueNamePrefix: 'd', NextToken: 'next-1' });
-
-    engine.on('ListQueues', () => ok({ QueueUrls: urls }));
-    await expect(listDeadLetterChoices(endpoint, { kind: 'standard', prefix: '' }, signal())).resolves.toEqual({
-      choices: [
-        { name: 'dead', url: `${AWS_HOST}/dead` },
-        { name: 'plain', url: `${AWS_HOST}/plain` },
-      ],
-    });
-    expect(engine.of('ListQueues')[1]?.body).toEqual({ MaxResults: 50 });
   });
 });

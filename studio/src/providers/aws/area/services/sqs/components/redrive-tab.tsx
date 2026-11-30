@@ -7,28 +7,30 @@ import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import Link from '@cloudscape-design/components/link';
 import RadioGroup, { type RadioGroupProps } from '@cloudscape-design/components/radio-group';
-import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useState, type FormEvent } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
+import { ChoiceSelect } from '../../../components/choice-select';
 import { actionFailureItem, readFailureState, ReadFailure } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
 import { usePageFlash } from '../../../components/page-flash';
+import { noQueuesText, queueChoices, type QueueItem } from '../../../components/queue-topic-choices';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
-import { NO_SUCH_QUEUE, OPERATIONS, type MoveRequest, type MoveTask, type QueueDetails } from '../api';
-import { nameFromArn, NONE, queuePath, wholeNumber, type QueueSettings } from '../format';
+import { OPERATIONS, type MoveRequest, type MoveTask, type QueueDetails } from '../api';
 import {
-  useCancelMoveTask,
-  useMoveTasks,
-  useQueueArn,
-  useQueueChoices,
-  useStartMoveTask,
-  type QueueChoice,
-} from '../queries';
+  MAX_MOVE_RATE,
+  moveRateMessage,
+  nameFromArn,
+  NONE,
+  queuePath,
+  wholeNumber,
+  type QueueSettings,
+} from '../format';
+import { useCancelMoveTask, useMoveTasks, useStartMoveTask } from '../queries';
 import { actionFailureOf, usePageSignal } from './page-signal';
 
 // S2's tab "Redrive" on a dead-letter queue (issue 481, design task 5): a form that starts a move of the queue's
@@ -52,13 +54,6 @@ function destinations(sources: number): RadioGroupProps.RadioButtonDefinition[] 
 /** Why a move back to the sources cannot be chosen on the dead-letter queue of `sources` queues. */
 function manySourcesReason(name: string, sources: number): string {
   return `${name} is the dead-letter queue of ${String(sources)} queues, so the emulator cannot tell each message's source queue. Choose the queue to move them to.`;
-}
-
-/** The chosen destination and, once read, its `QueueArn`. */
-interface Chosen {
-  queue: QueueChoice;
-  /** `undefined` while it is read. */
-  arn: string | undefined;
 }
 
 /** "Move the messages of {name} back to its source queues" or "… to {destination}". */
@@ -114,7 +109,6 @@ export function RedriveTab({ details, settings, connection, onMoveStarted }: Red
   const handleFollow = useFollow();
   const pageSignal = usePageSignal();
   const tasks = useMoveTasks(engineOrigin, name, sourceArn);
-  const readArn = useQueueArn(engineOrigin);
   const start = useStartMoveTask(engineOrigin);
   const cancel = useCancelMoveTask(engineOrigin);
 
@@ -122,24 +116,21 @@ export function RedriveTab({ details, settings, connection, onMoveStarted }: Red
   const manySources = details.sources.length > 1;
   const [picked, setDestination] = useState<Destination>(manySources ? 'another' : 'source');
   const destination: Destination = manySources ? 'another' : picked;
-  const [filter, setFilter] = useState('');
-  const choices = useQueueChoices(engineOrigin, filter, destination === 'another');
-  const [chosen, setChosen] = useState<Chosen>();
+  const [chosen, setChosen] = useState<QueueItem>();
   const [perSecond, setPerSecond] = useState('');
   const [tried, setTried] = useState(false);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState<string>();
 
   const another = destination === 'another';
-  const destinationName = another ? chosen?.queue.name : undefined;
+  const destinationName = another ? chosen?.name : undefined;
   // With no way back to the sources, the sentence waits for the queue to be chosen.
   const sentence =
     manySources && destinationName === undefined
       ? `Move the messages of ${name} to the queue you choose`
       : moveSentence(name, destinationName);
-  const sourceNames = new Set(details.sources);
   const rate = perSecond.trim();
-  const rateError = rate !== '' && wholeNumber(rate) === undefined ? 'Enter a whole number.' : undefined;
+  const rateError = moveRateMessage(rate);
   const queueError = another && chosen === undefined ? 'Choose a queue.' : undefined;
 
   const fail = (error: unknown, operation: string, what: string, signal: AbortSignal) => {
@@ -148,50 +139,17 @@ export function RedriveTab({ details, settings, connection, onMoveStarted }: Red
     }
   };
 
-  const handleChoose = (queue: QueueChoice) => {
-    const signal = pageSignal();
-    setChosen({ queue, arn: undefined });
-    readArn(queue.url, signal).then(
-      (arn) => {
-        if (signal.aborted) {
-          return;
-        }
-        if (arn === NO_SUCH_QUEUE || arn === undefined) {
-          setChosen(undefined);
-          flash.show([
-            {
-              type: 'error',
-              header: arn === NO_SUCH_QUEUE ? `No queue named ${queue.name}` : `No ARN for ${queue.name}`,
-              content:
-                arn === NO_SUCH_QUEUE
-                  ? 'The emulator no longer holds this queue. Choose another one.'
-                  : 'The emulator gave no QueueArn for this queue, so no move can be started to it.',
-            },
-          ]);
-          return;
-        }
-        setChosen((current) => (current?.queue.url === queue.url ? { queue, arn } : current));
-      },
-      (error: unknown) => {
-        fail(error, OPERATIONS.getQueueAttributes, `Reading the ARN of ${queue.name}`, signal);
-        if (!signal.aborted) {
-          setChosen((current) => (current?.queue.url === queue.url ? undefined : current));
-        }
-      },
-    );
-  };
-
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (starting || sourceArn === undefined) {
       return;
     }
     setTried(true);
-    if (rateError !== undefined || queueError !== undefined || (another && chosen?.arn === undefined)) {
+    if (rateError !== undefined || queueError !== undefined) {
       return;
     }
     const request: MoveRequest = { sourceArn };
-    if (another && chosen?.arn !== undefined) {
+    if (another && chosen !== undefined) {
       request.destinationArn = chosen.arn;
     }
     const max = wholeNumber(rate);
@@ -254,26 +212,11 @@ export function RedriveTab({ details, settings, connection, onMoveStarted }: Red
     );
   };
 
-  // A move of the queue's messages to itself is no destination: the queue is left out of the choices.
-  const options: SelectProps.Option[] = (choices.value ?? [])
-    .filter((queue) => queue.url !== details.url)
-    .map((queue) => ({
-      value: queue.url,
-      label: queue.name,
-      ...(manySources && sourceNames.has(queue.name) ? { description: `A source of ${name}` } : {}),
-    }));
   let startDisabledReason: string | undefined;
   if (sourceArn === undefined) {
     startDisabledReason = 'The emulator gave no QueueArn for this queue';
-  } else if (another && chosen !== undefined && chosen.arn === undefined) {
-    startDisabledReason = "Reading the queue's ARN";
   }
-  let statusType: 'finished' | 'loading' | 'error' = 'finished';
-  if (choices.loading) {
-    statusType = 'loading';
-  } else if (choices.failure !== undefined) {
-    statusType = 'error';
-  }
+  const kindWord = settings.fifo ? 'FIFO' : 'standard';
 
   const columns: TableProps.ColumnDefinition<MoveTask>[] = [
     { id: 'status', header: 'Status', cell: (task) => <TaskStatus task={task} /> },
@@ -327,9 +270,7 @@ export function RedriveTab({ details, settings, connection, onMoveStarted }: Red
               formAction="submit"
               variant="primary"
               loading={starting}
-              disabled={
-                starting || sourceArn === undefined || (another && chosen !== undefined && chosen.arn === undefined)
-              }
+              disabled={starting || sourceArn === undefined}
               disabledReason={startDisabledReason}
             >
               Start
@@ -359,43 +300,31 @@ export function RedriveTab({ details, settings, connection, onMoveStarted }: Red
               {another && (
                 <FormField
                   label="Queue"
+                  description={`Only ${kindWord} queues other than this one: a move stays within the queue's type.`}
                   {...(manySources
                     ? { constraintText: `All messages of ${name} go to this queue, whatever queue they came from.` }
                     : {})}
                   errorText={tried ? queueError : undefined}
                 >
-                  <Select
-                    selectedOption={chosen === undefined ? null : { value: chosen.queue.url, label: chosen.queue.name }}
-                    options={options}
+                  <ChoiceSelect<QueueItem>
+                    source={queueChoices(engineOrigin, {
+                      kind: settings.fifo ? 'fifo' : 'standard',
+                      ...(sourceArn === undefined ? {} : { without: [sourceArn] }),
+                    })}
+                    connection={connection}
+                    things="queues"
                     placeholder="Choose a queue"
-                    filteringType="manual"
-                    filteringPlaceholder="Queue name prefix"
-                    filteringAriaLabel="Queue name prefix"
-                    onLoadItems={({ detail }) => {
-                      // "Retry" of a failed listing asks for the same page again.
-                      if (detail.samePage) {
-                        choices.refresh();
-                      }
-                      setFilter(detail.filteringText);
-                    }}
-                    statusType={statusType}
-                    loadingText="Listing queues"
-                    errorText="The queues could not be listed"
-                    recoveryText="Retry"
-                    empty={choices.prefix === '' ? 'No queues' : `No queue name starts with “${choices.prefix}”.`}
-                    onChange={({ detail }) => {
-                      const url = detail.selectedOption.value;
-                      const queue = (choices.value ?? []).find((each) => each.url === url);
-                      if (queue !== undefined) {
-                        handleChoose(queue);
-                      }
-                    }}
+                    none={noQueuesText(settings.fifo ? 'fifo' : 'standard')}
+                    invalid={tried && queueError !== undefined}
+                    value={chosen}
+                    onChange={setChosen}
                   />
                 </FormField>
               )}
               <FormField
                 label="Messages per second - optional"
                 description="Leave empty to let the emulator choose the rate."
+                constraintText={`1 to ${String(MAX_MOVE_RATE)}`}
                 errorText={tried ? rateError : undefined}
               >
                 <Input

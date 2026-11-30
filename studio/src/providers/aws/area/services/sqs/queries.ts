@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RequestError, type RequestFailure } from '../../../../../lib/aws/request';
@@ -7,19 +7,15 @@ import {
   createQueue,
   deleteMessages,
   deleteQueue,
-  getQueueArn,
   isQueueNameTaken,
-  listDeadLetterChoices,
   listMessageMoveTasks,
   listQueuePage,
-  listQueues,
   OPERATIONS,
   purgeQueue,
   readQueue,
   receiveMessages,
   sendMessage,
   startMessageMoveTask,
-  type ChoicePage,
   type DeleteMessagesResult,
   type MessageToDelete,
   type MoveRequest,
@@ -28,16 +24,13 @@ import {
   type NoSuchQueue,
   type OutgoingMessage,
   type QueueDetails,
-  type QueueChoice,
   type QueuePage,
   type QueueRow,
   type ReadMessage,
   type SendTarget,
   type SentMessage,
 } from './api';
-import { nameFromArn, queueNameFromUrl, type QueueKind } from './format';
-
-export type { QueueChoice } from './api';
+import { nameFromArn } from './format';
 
 // The TanStack Query hooks of the SQS screens (issue 481, design tasks 1 to 5). Every read is a request of its own
 // on every mount, "Refresh" and "Retry", under a key that holds what it was asked with; a read no longer wanted is
@@ -48,14 +41,14 @@ export type { QueueChoice } from './api';
 /** The start of every key of SQS's reads. */
 const SQS_KEY = ['aws', 'sqs'] as const;
 
+/** The start of the key of the area's queue choices (`components/queue-topic-choices.ts`), read for every queue field. */
+const QUEUE_CHOICES_KEY = ['aws', 'area', 'queue-choices'] as const;
+
 /** The search's text is sent once it has not changed for this long. */
 export const FILTER_DELAY_MS = 300;
 
 /** The move tasks are read again this often while one is RUNNING or CANCELLING. */
 export const MOVE_TASKS_POLL_MS = 2000;
-
-/** How many queues the redrive's destination select offers for one prefix. */
-export const QUEUE_CHOICES = 25;
 
 /** A number per mount, so a read of an earlier mount is never shown. */
 let mounts = 0;
@@ -308,116 +301,6 @@ export function useMoveTasks(
   };
 }
 
-/** The queues whose names start with `filter`, as typed: the first `QUEUE_CHOICES` of `ListQueues`. */
-export function useQueueChoices(
-  endpoint: string | undefined,
-  filter: string,
-  enabled: boolean,
-): SqsRead<QueueChoice[]> & { prefix: string } {
-  const prefix = useSettled(filter, FILTER_DELAY_MS);
-  const [mount] = useState(() => (mounts += 1));
-  const [generation, setGeneration] = useState(0);
-  const query = useQuery({
-    queryKey: [...SQS_KEY, 'choices', endpoint, mount, generation, prefix],
-    queryFn: async ({ signal }) => {
-      if (endpoint === undefined) {
-        noEndpoint();
-      }
-      const { urls } = await listQueues(
-        endpoint,
-        { pageSize: QUEUE_CHOICES, ...(prefix === '' ? {} : { prefix }) },
-        signal,
-      );
-      return urls.map((url) => ({ name: queueNameFromUrl(url), url }));
-    },
-    enabled: enabled && endpoint !== undefined,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-    structuralSharing: false,
-  });
-  const refresh = useCallback(() => {
-    setGeneration((current) => current + 1);
-  }, []);
-  return {
-    prefix,
-    value: query.data,
-    failure: query.isError ? failureOf(query.error, OPERATIONS.listQueues) : undefined,
-    loading: query.isFetching || (enabled && endpoint === undefined),
-    refresh,
-  };
-}
-
-/** The dead-letter field's choices as "Create queue" shows them (issue 489). */
-export interface DeadLetterChoices {
-  /** The prefix of this list, the field's filter as last sent; `''` for none. */
-  prefix: string;
-  /** The queues of the type, every page read so far in the emulator's order; `undefined` until the first arrives. */
-  choices: QueueChoice[] | undefined;
-  /** Why the last `ListQueues` failed. */
-  failure: RequestFailure | undefined;
-  /** A page is in flight, or waits for the engine's address. */
-  loading: boolean;
-  /** The last page read carried a `NextToken`. */
-  more: boolean;
-  /** Reads the next page, on the last page's token. */
-  loadMore: () => void;
-  /** Reads the list again from its first page ("Retry"). */
-  refresh: () => void;
-}
-
-/**
- * The dead-letter choices of a queue of `kind`: `ListQueues` a page at a time on its own tokens, the filter as typed
- * its `QueueNamePrefix` once it has settled, only the queues of `kind` kept. Its key holds the prefix and the type, so
- * a change of either asks again from the first page.
- */
-export function useDeadLetterChoices(
-  endpoint: string | undefined,
-  kind: QueueKind,
-  filter: string,
-  enabled: boolean,
-): DeadLetterChoices {
-  const prefix = useSettled(filter, FILTER_DELAY_MS);
-  const [mount] = useState(() => (mounts += 1));
-  const [generation, setGeneration] = useState(0);
-  const query = useInfiniteQuery({
-    queryKey: [...SQS_KEY, 'dead-letter-choices', endpoint, mount, generation, kind, prefix],
-    queryFn: ({ signal, pageParam }): Promise<ChoicePage> =>
-      endpoint === undefined
-        ? noEndpoint()
-        : listDeadLetterChoices(
-            endpoint,
-            { kind, prefix, ...(pageParam === undefined ? {} : { token: pageParam }) },
-            signal,
-          ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.nextToken,
-    enabled: enabled && endpoint !== undefined,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-    structuralSharing: false,
-  });
-  const { hasNextPage, isFetching, fetchNextPage } = query;
-  const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetching) {
-      void fetchNextPage();
-    }
-  }, [hasNextPage, isFetching, fetchNextPage]);
-  const refresh = useCallback(() => {
-    setGeneration((current) => current + 1);
-  }, []);
-  return {
-    prefix,
-    choices: query.data?.pages.flatMap((page) => page.choices),
-    failure: query.isError ? failureOf(query.error, OPERATIONS.listQueues) : undefined,
-    loading: isFetching || (enabled && endpoint === undefined),
-    more: hasNextPage,
-    loadMore,
-    refresh,
-  };
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Actions
 
@@ -503,16 +386,6 @@ export function useCancelMoveTask(
   return useAction(endpoint, cancelMessageMoveTask);
 }
 
-/** The `QueueArn` of a destination chosen in the redrive's select. Changes nothing, so reads nothing again. */
-export function useQueueArn(
-  endpoint: string | undefined,
-): (url: string, signal: AbortSignal) => Promise<string | NoSuchQueue | undefined> {
-  return useCallback(
-    (url: string, signal: AbortSignal) => (endpoint === undefined ? noEndpoint() : getQueueArn(endpoint, url, signal)),
-    [endpoint],
-  );
-}
-
 /** What "Create queue" ends with when no request failed. */
 export type CreateQueueOutcome = { outcome: 'taken' } | { outcome: 'created'; url: string };
 
@@ -534,6 +407,7 @@ export function useCreateQueue(
       }
       const url = await createQueue(endpoint, queue, signal);
       void client.invalidateQueries({ queryKey: [...SQS_KEY, 'list'] });
+      void client.invalidateQueries({ queryKey: QUEUE_CHOICES_KEY });
       return { outcome: 'created', url };
     },
     [endpoint, client],
@@ -558,6 +432,7 @@ export function useDeleteQueue(
         client.removeQueries({ queryKey: queueKey(name) });
       } finally {
         void client.invalidateQueries({ queryKey: [...SQS_KEY, 'list'] });
+        void client.invalidateQueries({ queryKey: QUEUE_CHOICES_KEY });
       }
     },
     [endpoint, client],

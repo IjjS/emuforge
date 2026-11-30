@@ -42,6 +42,10 @@ export interface QueueSettings {
   /** `MaximumMessageSize`, in bytes. */
   maximumMessageSize?: number;
   contentBasedDeduplication: boolean;
+  /** `KmsMasterKeyId`, as it came; absent when the queue has none. */
+  kmsMasterKeyId?: string;
+  /** `SqsManagedSseEnabled`; absent when the answer gave none. */
+  sqsManagedSse?: boolean;
   /** Absent without a policy, and when `RedrivePolicy` is not a JSON object naming a dead-letter queue. */
   redrivePolicy?: RedrivePolicy;
 }
@@ -108,11 +112,30 @@ export function queueSettings(attributes: Readonly<Record<string, string>>): Que
   if (size !== undefined) {
     settings.maximumMessageSize = size;
   }
+  const key = attributes['KmsMasterKeyId'];
+  if (key !== undefined && key !== '') {
+    settings.kmsMasterKeyId = key;
+  }
+  const managed = attributes['SqsManagedSseEnabled'];
+  if (managed === 'true' || managed === 'false') {
+    settings.sqsManagedSse = managed === 'true';
+  }
   const policy = redrivePolicyOf(attributes['RedrivePolicy']);
   if (policy !== undefined) {
     settings.redrivePolicy = policy;
   }
   return settings;
+}
+
+/** A queue's encryption as the page reads it: the key as read, "SQS managed key" or "None"; `undefined` when the answer says nothing. */
+export function queueEncryption(settings: Pick<QueueSettings, 'kmsMasterKeyId' | 'sqsManagedSse'>): string | undefined {
+  if (settings.kmsMasterKeyId !== undefined) {
+    return settings.kmsMasterKeyId;
+  }
+  if (settings.sqsManagedSse === undefined) {
+    return undefined;
+  }
+  return settings.sqsManagedSse ? 'SQS managed key' : 'None';
 }
 
 /** "FIFO" or "Standard". */
@@ -181,11 +204,6 @@ export const FIFO_SUFFIX = '.fifo';
 /** The longest name the emulator takes, a FIFO queue's suffix included. */
 export const MAX_NAME_LENGTH = 80;
 
-/** A name of the type `kind`: a FIFO queue's ends with `.fifo`, a standard queue's does not. */
-export function isNameOfKind(name: string, kind: QueueKind): boolean {
-  return name.endsWith(FIFO_SUFFIX) === (kind === 'fifo');
-}
-
 const NAME_CHARACTERS = /^[A-Za-z0-9_-]+$/;
 
 /**
@@ -214,6 +232,23 @@ export function queueNameMessage(name: string, kind: QueueKind): string | undefi
   return undefined;
 }
 
+/** The smallest and largest maximum message size the emulator takes, in bytes. */
+export const MIN_MESSAGE_SIZE = 1024;
+export const MAX_MESSAGE_SIZE = 1048576;
+
+/** The maximum message size as a number when `text` is a whole number from 1024 to 1048576; else `undefined`. */
+export function maximumMessageSize(text: string): number | undefined {
+  const value = wholeNumber(text.trim());
+  return value !== undefined && value >= MIN_MESSAGE_SIZE && value <= MAX_MESSAGE_SIZE ? value : undefined;
+}
+
+/** The message of a maximum message size the emulator refuses; `undefined` for an empty text or one it takes. */
+export function maximumMessageSizeMessage(text: string): string | undefined {
+  return text.trim() === '' || maximumMessageSize(text) !== undefined
+    ? undefined
+    : 'Enter a whole number of bytes from 1024 to 1048576.';
+}
+
 /** The fewest and most receives a redrive policy takes. */
 export const MIN_RECEIVES = 1;
 export const MAX_RECEIVES = 1000;
@@ -227,4 +262,31 @@ export function maxReceives(text: string): number | undefined {
 /** The message of a maximum receives the emulator refuses; `undefined` for one it takes. */
 export function maxReceivesMessage(text: string): string | undefined {
   return maxReceives(text) === undefined ? 'Enter a whole number from 1 to 1000.' : undefined;
+}
+
+/** The most tags a queue takes. */
+export const MAX_TAGS = 50;
+
+/** Why "Add tag" is unavailable at the most. */
+export const MAX_TAGS_REASON = 'A queue can have up to 50 tags.';
+
+/** What the tags field checks beyond a key being used twice: the emulator refuses an `aws:` key and over-long texts. */
+export const TAG_RULES = { awsPrefix: true, lengths: true } as const;
+
+/** How "Create queue" encrypts the queue. */
+export type QueueEncryption = 'managed' | 'kms' | 'none';
+
+/** The most messages per second a move task takes. */
+export const MAX_MOVE_RATE = 500;
+
+/** The message of a messages-per-second the emulator refuses; `undefined` for an empty text or one it takes. */
+export function moveRateMessage(text: string): string | undefined {
+  const rate = text.trim();
+  if (rate === '') {
+    return undefined;
+  }
+  const value = wholeNumber(rate);
+  return value !== undefined && value >= 1 && value <= MAX_MOVE_RATE
+    ? undefined
+    : 'Enter a whole number from 1 to 500.';
 }

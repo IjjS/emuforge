@@ -1,7 +1,7 @@
 import type { AttributeValue } from '@aws-sdk/client-dynamodb';
 
 import { AWS_PATH } from '../../../identity';
-import type { Capacity, Index, Stream, Table, TableKey, TimeToLiveRead } from './api';
+import type { Capacity, Encryption, Index, Stream, Table, TableKey, TimeToLiveRead } from './api';
 import { bytesToBase64, compactValueText, typeOf } from './item-json';
 
 // How the DynamoDB screens write what the emulator holds (issue 496, design.md; issue 72's paths, status, key and
@@ -79,6 +79,27 @@ export function capacityText(capacity: Capacity): string {
 /** "Deletion protection": true is "On", false or missing "Off". */
 export function deletionProtectionText(enabled: boolean | undefined): string {
   return enabled === true ? 'On' : 'Off';
+}
+
+/** "Table class": "Standard" when the answer has no summary, "Standard-IA", any other class as it came. */
+export function tableClassText(tableClass: string | undefined): string {
+  switch (tableClass) {
+    case undefined:
+    case 'STANDARD':
+      return 'Standard';
+    case 'STANDARD_INFREQUENT_ACCESS':
+      return 'Standard-IA';
+    default:
+      return tableClass;
+  }
+}
+
+/** "Encryption": the key's ARN, "KMS" when the answer names no key, "Owned by DynamoDB" without a description. */
+export function encryptionText(encryption: Encryption | undefined): string {
+  if (encryption === undefined) {
+    return 'Owned by DynamoDB';
+  }
+  return encryption.keyArn ?? 'KMS';
 }
 
 /** An index's "Type": "Global" or "Local". */

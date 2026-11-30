@@ -1,5 +1,6 @@
 import Alert from '@cloudscape-design/components/alert';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
+import Checkbox from '@cloudscape-design/components/checkbox';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import Form from '@cloudscape-design/components/form';
@@ -12,13 +13,17 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 
+import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import { actionFailureItem, useAnnouncer } from '../../../components/failure-states';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { ValueText } from '../../../components/value-text';
+import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
-import type { KeyType, NewTable } from '../api';
+import type { KeyType, NewTable, StreamViewType } from '../api';
 import { tablePath, TABLES_PATH } from '../format';
 import { useCreateTable } from '../queries';
 import { MAX_NAME_LENGTH, MIN_NAME_LENGTH, NAME_ALPHABET } from '../start-name';
@@ -48,18 +53,56 @@ const CREATING = 'Creating the table';
 
 /** The longest key name the emulator takes (probe-5 §1). */
 const MAX_KEY_LENGTH = 255;
+const MAX_TAGS = 50;
+const MAX_TAGS_REASON = 'A table can have up to 50 tags.';
 
 const KEY_TYPES: readonly (SelectProps.Option & { value: KeyType })[] = [
-  { value: 'S', label: 'String' },
-  { value: 'N', label: 'Number' },
-  { value: 'B', label: 'Binary' },
+  { value: 'S', label: 'String', description: 'Attribute type S.' },
+  { value: 'N', label: 'Number', description: 'Attribute type N.' },
+  { value: 'B', label: 'Binary', description: 'Attribute type B.' },
 ];
 
 type Mode = 'on-demand' | 'provisioned';
 
-const MODES: { value: Mode; label: string }[] = [
-  { value: 'on-demand', label: 'On-demand' },
-  { value: 'provisioned', label: 'Provisioned' },
+const MODES: { value: Mode; label: string; description: string }[] = [
+  { value: 'on-demand', label: 'On-demand', description: 'The table reads billing mode PAY_PER_REQUEST.' },
+  {
+    value: 'provisioned',
+    label: 'Provisioned',
+    description: 'The table reads the read and write capacity units given below.',
+  },
+];
+
+type TableClass = 'standard' | 'infrequent';
+
+const TABLE_CLASSES: { value: TableClass; label: string; description: string }[] = [
+  { value: 'standard', label: 'Standard', description: 'The table reads class STANDARD.' },
+  { value: 'infrequent', label: 'Standard-IA', description: 'The table reads class STANDARD_INFREQUENT_ACCESS.' },
+];
+
+const DELETION_PROTECTION_DESCRIPTION = 'The emulator refuses to delete the table while this is on.';
+
+type Encryption = 'owned' | 'kms';
+
+const ENCRYPTIONS: { value: Encryption; label: string; description: string }[] = [
+  { value: 'owned', label: 'Owned by DynamoDB', description: 'Nothing is sent. The table reports no key.' },
+  { value: 'kms', label: 'KMS key', description: 'The table reports encryption KMS and the chosen key.' },
+];
+
+const DEFAULT_KEY_DESCRIPTION = 'No key is sent. The table reports the key of alias/aws/dynamodb.';
+
+type Stream = 'off' | StreamViewType;
+
+const STREAMS: { value: Stream; label: string; description: string }[] = [
+  { value: 'off', label: 'Off', description: 'Nothing is sent. The table has no stream.' },
+  { value: 'KEYS_ONLY', label: 'Keys only', description: 'A stream of the keys of changed items.' },
+  { value: 'NEW_IMAGE', label: 'New image', description: 'A stream of each item as it is after a change.' },
+  { value: 'OLD_IMAGE', label: 'Old image', description: 'A stream of each item as it was before a change.' },
+  {
+    value: 'NEW_AND_OLD_IMAGES',
+    label: 'New and old images',
+    description: 'A stream of each item before and after a change.',
+  },
 ];
 
 /** What the form holds, as typed. */
@@ -72,6 +115,10 @@ interface TableForm {
   mode: Mode;
   read: string;
   write: string;
+  tableClass: TableClass;
+  deletionProtection: boolean;
+  encryption: Encryption;
+  stream: Stream;
 }
 
 const OPENED: TableForm = {
@@ -83,6 +130,10 @@ const OPENED: TableForm = {
   mode: 'on-demand',
   read: '5',
   write: '5',
+  tableClass: 'standard',
+  deletionProtection: false,
+  encryption: 'owned',
+  stream: 'off',
 };
 
 type Field = 'name' | 'partitionKey' | 'sortKey' | 'read' | 'write';
@@ -132,7 +183,7 @@ function formMessages(form: TableForm): Messages {
 }
 
 /** What "Create table" sends for a form that passed every check. */
-function newTable(form: TableForm): NewTable {
+function newTable(form: TableForm, key: KmsKeyChoice | undefined, tags: readonly TagRow[]): NewTable {
   return {
     name: form.name,
     partitionKey: { name: form.partitionKey, type: form.partitionKeyType },
@@ -141,11 +192,19 @@ function newTable(form: TableForm): NewTable {
       form.mode === 'provisioned'
         ? { mode: 'provisioned', read: Number(form.read), write: Number(form.write) }
         : { mode: 'on-demand' },
+    ...(form.tableClass === 'infrequent' ? { tableClass: 'STANDARD_INFREQUENT_ACCESS' as const } : {}),
+    ...(form.deletionProtection ? { deletionProtection: true } : {}),
+    ...(form.encryption === 'kms' ? { encryption: key === undefined ? {} : { keyArn: key.arn } } : {}),
+    ...(form.stream === 'off' ? {} : { streamViewType: form.stream }),
+    ...(tags.length === 0 ? {} : { tags: [...tags] }),
   };
 }
 
-function differs(form: TableForm): boolean {
-  return (Object.keys(OPENED) as (keyof TableForm)[]).some((key) => form[key] !== OPENED[key]);
+/** The key is held only under "KMS key", which already differs from what the form opened with. */
+function differs(form: TableForm, tags: readonly TagRow[]): boolean {
+  return (
+    (Object.keys(OPENED) as (keyof TableForm)[]).some((field) => form[field] !== OPENED[field]) || tags.length !== 0
+  );
 }
 
 function keyTypeOption(type: KeyType): SelectProps.Option {
@@ -172,6 +231,12 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
 
   const [form, setForm] = useState<TableForm>(OPENED);
   const [messages, setMessages] = useState<Messages>({});
+  // Held apart from the form: the key a choice field holds, and the tag rows.
+  const [key, setKey] = useState<KmsKeyChoice>();
+  const [tags, setTags] = useState<TagRow[]>([]);
+  const [tried, setTried] = useState(false);
+  const tagsRef = useRef<TagsFieldRef>(null);
+  const tagCheck = checkTagRows(tags, undefined, { awsPrefix: true, lengths: true });
 
   const nameRef = useRef<InputProps.Ref>(null);
   const partitionKeyRef = useRef<InputProps.Ref>(null);
@@ -225,7 +290,14 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
       focusField(first);
       return;
     }
-    creation.create(newTable(form));
+    setTried(true);
+    if (tagCheck.firstInvalid !== undefined) {
+      const index = tagCheck.firstInvalid;
+      if (tagCheck.errors[index] === undefined) tagsRef.current?.focusValue(index);
+      else tagsRef.current?.focusKey(index);
+      return;
+    }
+    creation.create(newTable(form, key, tagCheck.tags));
   };
 
   // "Cancel" leaves at once while nothing differs from what the form showed when it opened; otherwise it asks
@@ -239,7 +311,7 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
     }
   }, [kept]);
   const handleCancel = () => {
-    if (differs(form)) {
+    if (differs(form, tags)) {
       setAsking(true);
       return;
     }
@@ -346,6 +418,10 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
                     }}
                   />
                 </FormField>
+              </SpaceBetween>
+            </Container>
+            <Container header={<Header variant="h2">Capacity</Header>}>
+              <SpaceBetween size="l">
                 <FormField label="Capacity mode">
                   <RadioGroup
                     value={form.mode}
@@ -387,6 +463,75 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
                 )}
               </SpaceBetween>
             </Container>
+            <Container header={<Header variant="h2">Table class and deletion protection</Header>}>
+              <SpaceBetween size="l">
+                <FormField label="Table class">
+                  <RadioGroup
+                    value={form.tableClass}
+                    items={TABLE_CLASSES}
+                    onChange={({ detail }) => {
+                      change('tableClass', detail.value as TableClass);
+                    }}
+                  />
+                </FormField>
+                <Checkbox
+                  checked={form.deletionProtection}
+                  description={DELETION_PROTECTION_DESCRIPTION}
+                  onChange={({ detail }) => {
+                    change('deletionProtection', detail.checked);
+                  }}
+                >
+                  Deletion protection
+                </Checkbox>
+              </SpaceBetween>
+            </Container>
+            <Container header={<Header variant="h2">Encryption</Header>}>
+              <SpaceBetween size="l">
+                <FormField label="Encryption">
+                  <RadioGroup
+                    value={form.encryption}
+                    items={ENCRYPTIONS}
+                    onChange={({ detail }) => {
+                      change('encryption', detail.value as Encryption);
+                    }}
+                  />
+                </FormField>
+                {form.encryption === 'kms' && (
+                  <FormField label="KMS key">
+                    <ChoiceSelect<KmsKeyChoice>
+                      source={kmsKeyChoices(connection.engineOrigin)}
+                      connection={connection}
+                      things="KMS keys"
+                      fixed="Default key"
+                      fixedDescription={DEFAULT_KEY_DESCRIPTION}
+                      value={key}
+                      onChange={setKey}
+                    />
+                  </FormField>
+                )}
+              </SpaceBetween>
+            </Container>
+            <Container header={<Header variant="h2">Stream</Header>}>
+              <FormField label="Stream">
+                <RadioGroup
+                  value={form.stream}
+                  items={STREAMS}
+                  onChange={({ detail }) => {
+                    change('stream', detail.value as Stream);
+                  }}
+                />
+              </FormField>
+            </Container>
+            <TagsField
+              ref={tagsRef}
+              rows={tags}
+              onChange={setTags}
+              disabled={pending}
+              maxRows={MAX_TAGS}
+              maxRowsReason={MAX_TAGS_REASON}
+              errors={tried ? tagCheck.errors : undefined}
+              valueErrors={tried ? tagCheck.valueErrors : undefined}
+            />
             {failureItem !== undefined && (
               <Alert type={failureItem.type} header={failureItem.header}>
                 {failureItem.content}

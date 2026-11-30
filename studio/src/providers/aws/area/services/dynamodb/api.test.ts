@@ -395,6 +395,28 @@ describe('a table as DescribeTable gives it', () => {
     });
   });
 
+  it('the class and the encryption: read from TableClassSummary and SSEDescription, absent when the answer has none', async () => {
+    engine.handle = () =>
+      ok({
+        Table: {
+          TableName: 'sealed',
+          KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
+          AttributeDefinitions: [{ AttributeName: 'id', AttributeType: 'S' }],
+          TableClassSummary: { TableClass: 'STANDARD_INFREQUENT_ACCESS' },
+          SSEDescription: { Status: 'ENABLED', SSEType: 'KMS', KMSMasterKeyArn: 'arn:aws:kms:us-east-1:0:key/k' },
+        },
+      });
+    expect(await describeTable(endpoint, 'sealed', signal())).toMatchObject({
+      tableClass: 'STANDARD_INFREQUENT_ACCESS',
+      encryption: { keyArn: 'arn:aws:kms:us-east-1:0:key/k' },
+    });
+
+    engine.handle = () => ok({ Table: { TableName: 'plain', KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }] } });
+    const plain = await describeTable(endpoint, 'plain', signal());
+    expect(plain).not.toHaveProperty('tableClass');
+    expect(plain).not.toHaveProperty('encryption');
+  });
+
   it('a name no table can have is "not found" with no request', async () => {
     expect(await describeTable(endpoint, 'ab', signal())).toBe(NOT_FOUND);
     expect(await readTable(endpoint, 'a b', signal())).toEqual({ kind: 'not-found' });
@@ -723,6 +745,57 @@ describe('create and delete a table', () => {
       BillingMode: 'PROVISIONED',
       ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 7 },
     });
+  });
+
+  it('every optional member: the class, protection, encryption with its key, the stream and the tags', async () => {
+    await createTable(
+      endpoint,
+      {
+        name: 'orders',
+        partitionKey: { name: 'pk', type: 'S' },
+        capacity: { mode: 'on-demand' },
+        tableClass: 'STANDARD_INFREQUENT_ACCESS',
+        deletionProtection: true,
+        encryption: { keyArn: 'arn:aws:kms:us-east-1:0:key/k' },
+        streamViewType: 'KEYS_ONLY',
+        tags: [
+          { key: 'a', value: '1' },
+          { key: 'b', value: '' },
+        ],
+      },
+      signal(),
+    );
+    expect(engine.of('CreateTable')[0]?.body).toEqual({
+      TableName: 'orders',
+      KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+      AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
+      BillingMode: 'PAY_PER_REQUEST',
+      TableClass: 'STANDARD_INFREQUENT_ACCESS',
+      DeletionProtectionEnabled: true,
+      SSESpecification: { Enabled: true, SSEType: 'KMS', KMSMasterKeyId: 'arn:aws:kms:us-east-1:0:key/k' },
+      StreamSpecification: { StreamEnabled: true, StreamViewType: 'KEYS_ONLY' },
+      Tags: [
+        { Key: 'a', Value: '1' },
+        { Key: 'b', Value: '' },
+      ],
+    });
+  });
+
+  it('encryption with no key sends no KMSMasterKeyId; no tags sends no Tags', async () => {
+    await createTable(
+      endpoint,
+      {
+        name: 'orders',
+        partitionKey: { name: 'pk', type: 'S' },
+        capacity: { mode: 'on-demand' },
+        encryption: {},
+        tags: [],
+      },
+      signal(),
+    );
+    expect(engine.of('CreateTable')[0]?.body).toMatchObject({ SSESpecification: { Enabled: true, SSEType: 'KMS' } });
+    expect(engine.of('CreateTable')[0]?.body).not.toHaveProperty('Tags');
+    expect(engine.of('CreateTable')[0]?.body['SSESpecification']).not.toHaveProperty('KMSMasterKeyId');
   });
 
   it('delete table → one DeleteTable; a protected table’s refusal is its code and message', async () => {

@@ -11,6 +11,7 @@
 
 import { expect, startStack, test } from './support';
 import { expectPairs } from './support/aws-entries';
+import { addTag } from './support/form-choices';
 import { ACTION, addressOf, heading } from './support/frame';
 import { Lines } from './support/lines';
 import { appeared, checkPrefix, watchText } from './support/service-screens';
@@ -79,9 +80,7 @@ test('studio.logs-create-group-with-settings', async ({ ctx, page }) => {
       await chooseOption(s.logClass, 'INFREQUENT_ACCESS');
       await chooseOption(s.retention, '7');
       await s.protection.check(ACTION);
-      await s.addTag.click(ACTION);
-      await s.tagKey(1).fill('team', ACTION);
-      await s.tagValue(1).fill('core', ACTION);
+      await addTag(s.main, 'team', 'core');
       await s.submit.click(ACTION);
 
       await expect(page, "the group's page, at its address").toHaveURL(addressOf(groupPath(name)), { timeout: 20_000 });

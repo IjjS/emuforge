@@ -15,16 +15,27 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
+import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
+import { noQueuesText, queueChoices, type QueueItem } from '../../../components/queue-topic-choices';
 import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import type { ScreenPageProps } from '../../../screens';
-import { NOT_FOUND, OPERATIONS, type AllowOutcome, type DeliveryProtocol } from '../api';
+import { OPERATIONS, type AllowOutcome, type DeliveryProtocol } from '../api';
 import { EndpointSelect, type EndpointChoice } from '../components/endpoint-select';
-import { topicHref, topicName, TOPICS_PATH } from '../format';
-import { failureOf, useAllowDelivery, usePageSignal, useReadQueue, useSubscribe, useTopic } from '../queries';
+import {
+  DEAD_LETTER_LABEL,
+  deadLetterDescription,
+  LAMBDA_ON_FIFO_REASON,
+  NO_DEAD_LETTER,
+  NO_DEAD_LETTER_ON_CREATE,
+  topicHref,
+  topicName,
+  TOPICS_PATH,
+} from '../format';
+import { failureOf, useAllowDelivery, usePageSignal, useSubscribe, useTopic } from '../queries';
 
 // S4, "Create subscription" (issue 536, design tasks 2 and 6): a queue or a function the emulator holds, chosen by its
 // name, subscribed to the topic of the page's address; then, while "Allow this topic to deliver to it" is on, the
@@ -36,12 +47,19 @@ import { failureOf, useAllowDelivery, usePageSignal, useReadQueue, useSubscribe,
 export const CREATE_SUBSCRIPTION_TITLE = 'Create subscription';
 
 const SUBSCRIBING = 'Subscribing';
-const QUEUE_GONE = 'The queue is no longer in the emulator.';
 
-const PROTOCOL_ITEMS = [
-  { value: 'sqs', label: 'Amazon SQS', description: 'Notifications arrive in a queue as messages.' },
-  { value: 'lambda', label: 'AWS Lambda', description: 'A function is invoked with each notification.' },
-];
+/** The protocol tiles; on a FIFO topic the Lambda tile is unavailable and says why. */
+function protocolItems(fifo: boolean) {
+  return [
+    { value: 'sqs', label: 'Amazon SQS', description: 'Notifications arrive in a queue as messages.' },
+    {
+      value: 'lambda',
+      label: 'AWS Lambda',
+      description: fifo ? LAMBDA_ON_FIFO_REASON : 'A function is invoked with each notification.',
+      disabled: fifo,
+    },
+  ];
+}
 
 const CHOOSE: Record<DeliveryProtocol, string> = { sqs: 'Choose a queue.', lambda: 'Choose a function.' };
 
@@ -54,14 +72,21 @@ const ALLOW_DESCRIPTION: Record<DeliveryProtocol, string> = {
 interface SubscribeForm {
   protocol: DeliveryProtocol;
   endpoint: EndpointChoice | undefined;
+  /** The queue for messages the subscription cannot deliver; `undefined` for "None". */
+  deadLetter: QueueItem | undefined;
   allow: boolean;
 }
 
-const START: SubscribeForm = { protocol: 'sqs', endpoint: undefined, allow: true };
+const START: SubscribeForm = { protocol: 'sqs', endpoint: undefined, deadLetter: undefined, allow: true };
 
 /** Whether anything differs from what the form showed when it opened (`aws-area.md`, entry 5). */
 function differs(form: SubscribeForm): boolean {
-  return form.protocol !== START.protocol || form.endpoint !== undefined || form.allow !== START.allow;
+  return (
+    form.protocol !== START.protocol ||
+    form.endpoint !== undefined ||
+    form.deadLetter !== undefined ||
+    form.allow !== START.allow
+  );
 }
 
 /** Why the policy was not changed, when adding to it failed: the emulator's code and message, or what did not answer. */
@@ -109,7 +134,6 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
   const topic = useTopic(engineOrigin, arn);
-  const readQueue = useReadQueue(engineOrigin);
   const subscribe = useSubscribe(engineOrigin);
   const allowDelivery = useAllowDelivery(engineOrigin);
 
@@ -153,7 +177,7 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
     }
     setTried(true);
     setFailure(undefined);
-    const { protocol, endpoint, allow } = form;
+    const { protocol, endpoint, deadLetter, allow } = form;
     if (endpoint === undefined) {
       endpointRef.current?.focus();
       return;
@@ -177,38 +201,19 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
       setFailure(item);
     };
 
-    // The endpoint's ARN: a queue's read at its URL, a function's as `ListFunctions` gave it.
-    let endpointArn: string;
-    if (endpoint.protocol === 'sqs') {
-      try {
-        const queue = await readQueue(endpoint.url, signal);
-        if (signal.aborted) {
-          return;
-        }
-        if (queue === NOT_FOUND || queue.arn === undefined) {
-          stop({ type: 'error', header: `${CREATE_SUBSCRIPTION_TITLE} failed`, content: QUEUE_GONE });
-          return;
-        }
-        endpointArn = queue.arn;
-      } catch (error) {
-        if (signal.aborted) {
-          return;
-        }
-        stop(
-          actionFailureItem(
-            failureOf(error, OPERATIONS.getQueueAttributes),
-            `Reading the queue ${endpoint.name}`,
-            engineOrigin,
-          ),
-        );
-        return;
-      }
-    } else {
-      endpointArn = endpoint.arn;
-    }
+    // The endpoint's ARN, as the list gave it: a queue's from `GetQueueAttributes`, a function's from `ListFunctions`.
+    const endpointArn = endpoint.arn;
 
     try {
-      await subscribe({ topicArn: arn, protocol, endpoint: endpointArn }, signal);
+      await subscribe(
+        {
+          topicArn: arn,
+          protocol,
+          endpoint: endpointArn,
+          ...(deadLetter === undefined ? {} : { deadLetterTargetArn: deadLetter.arn }),
+        },
+        signal,
+      );
     } catch (error) {
       if (signal.aborted) {
         return;
@@ -278,6 +283,8 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   );
 
   const read = topic.value;
+  // The topic's type, read with the form's own `GetTopicAttributes`; the choices are held until it is.
+  const topicFifo = read?.found === true ? read.topic.fifo : undefined;
   const topicFailure = topic.failure === undefined ? undefined : readFailureState(topic.failure, connection, 'topic');
   let content: ReactNode;
   if (topicFailure !== undefined) {
@@ -317,7 +324,7 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
                 <FormField label="Protocol">
                   <Tiles
                     value={form.protocol}
-                    items={PROTOCOL_ITEMS}
+                    items={protocolItems(topicFifo === true)}
                     onChange={({ detail }) => {
                       const protocol = detail.value as DeliveryProtocol;
                       if (protocol !== form.protocol) {
@@ -331,11 +338,20 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
                   engineOrigin={engineOrigin}
                   connection={connection}
                   protocol={form.protocol}
+                  topicFifo={topicFifo}
                   value={form.endpoint}
                   errorText={endpointError}
                   selectRef={endpointRef}
                   onChange={(endpoint) => {
-                    setForm((current) => ({ ...current, endpoint }));
+                    // The queue chosen as the endpoint cannot also hold its own dead letters: that choice starts again.
+                    setForm((current) => ({
+                      ...current,
+                      endpoint,
+                      deadLetter:
+                        endpoint.protocol === 'sqs' && current.deadLetter?.arn === endpoint.arn
+                          ? undefined
+                          : current.deadLetter,
+                    }));
                   }}
                 />
                 <Checkbox
@@ -347,6 +363,30 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
                 >
                   Allow this topic to deliver to it
                 </Checkbox>
+                <FormField
+                  label={DEAD_LETTER_LABEL}
+                  description={topicFifo === undefined ? undefined : deadLetterDescription(topicFifo)}
+                >
+                  <ChoiceSelect<QueueItem>
+                    source={{
+                      ...queueChoices(engineOrigin, {
+                        kind: topicFifo === true ? 'fifo' : 'standard',
+                        without: form.endpoint?.protocol === 'sqs' ? [form.endpoint.arn] : [],
+                      }),
+                      ready: topicFifo !== undefined,
+                    }}
+                    connection={connection}
+                    things="queues"
+                    none={noQueuesText(topicFifo === true ? 'fifo' : 'standard')}
+                    fixed={NO_DEAD_LETTER}
+                    fixedDescription={NO_DEAD_LETTER_ON_CREATE}
+                    triggerVariant="option"
+                    value={form.deadLetter}
+                    onChange={(deadLetter) => {
+                      setForm((current) => ({ ...current, deadLetter }));
+                    }}
+                  />
+                </FormField>
               </SpaceBetween>
             </Container>
             {failure !== undefined && (

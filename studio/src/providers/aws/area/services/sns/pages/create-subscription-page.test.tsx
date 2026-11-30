@@ -19,9 +19,6 @@ vi.mock('../api', async (importOriginal) => {
   return {
     ...real,
     getTopic: vi.fn(),
-    listQueueChoices: vi.fn(),
-    listFunctionChoices: vi.fn(),
-    readQueue: vi.fn(),
     subscribe: vi.fn(),
     allowDelivery: vi.fn(),
   };
@@ -39,12 +36,51 @@ const ARN = 'arn:aws:sns:us-east-1:000000000000:orders';
 const TOPIC_PATH = `/aws/sns/topics/topic/${encodeURIComponent(ARN)}`;
 const SUBSCRIBE_PATH = `${TOPIC_PATH}/subscribe`;
 
-const QUEUE: api.QueueChoice = { name: 'inbox', url: 'https://127.0.0.1:9314/000000000000/inbox' };
-const QUEUE_ARN = 'arn:aws:sqs:us-east-1:000000000000:inbox';
-const FUNCTION: api.FunctionChoice = {
-  name: 'worker',
-  arn: 'arn:aws:lambda:us-east-1:000000000000:function:worker',
-};
+const queueArn = (name: string) => `arn:aws:sqs:us-east-1:000000000000:${name}`;
+const queueUrl = (name: string) => `https://127.0.0.1:9314/000000000000/${name}`;
+const QUEUE = { name: 'inbox', url: queueUrl('inbox'), arn: queueArn('inbox') };
+const FUNCTION = { name: 'worker', arn: 'arn:aws:lambda:us-east-1:000000000000:function:worker' };
+
+// The area's queue and function lists read the emulator through the engine: the test plays it behind `fetch`, SQS in
+// its JSON protocol and Lambda's `ListFunctions`.
+interface Sent {
+  operation: string;
+  body: Record<string, unknown>;
+}
+let sent: Sent[];
+let queueNames: string[];
+let functionNames: { name: string; runtime?: string; description?: string }[];
+
+async function engine(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = input instanceof Request ? input : new Request(String(input), init);
+  const url = new URL(request.url);
+  if (url.pathname === '/__emuforge/session') {
+    return Response.json({ token: 'token-681-s4' });
+  }
+  if (/^\/2015-03-31\/functions\/?$/.test(url.pathname)) {
+    sent.push({ operation: 'ListFunctions', body: {} });
+    return Response.json({
+      Functions: functionNames.map(({ name, runtime, description }) => ({
+        FunctionName: name,
+        FunctionArn: `arn:aws:lambda:us-east-1:000000000000:function:${name}`,
+        ...(runtime === undefined ? {} : { Runtime: runtime }),
+        ...(description === undefined ? {} : { Description: description }),
+      })),
+    });
+  }
+  const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
+  const body = JSON.parse((await request.text()) || '{}') as Record<string, unknown>;
+  sent.push({ operation, body });
+  if (operation === 'ListQueues') {
+    const prefix = typeof body['QueueNamePrefix'] === 'string' ? body['QueueNamePrefix'] : '';
+    return Response.json({ QueueUrls: queueNames.filter((name) => name.startsWith(prefix)).map(queueUrl) });
+  }
+  if (operation === 'GetQueueAttributes') {
+    const name = String(body['QueueUrl']).split('/').at(-1) ?? '';
+    return Response.json({ Attributes: { QueueArn: queueArn(name) } });
+  }
+  return Response.json({ __type: 'UnknownOperation', message: operation }, { status: 400 });
+}
 
 const ENGINE = 'http://127.0.0.1:8314';
 const EMULATOR = { port: 9314, endpoint: 'https://127.0.0.1:9314' };
@@ -123,13 +159,35 @@ function endpointSelect() {
   return select;
 }
 
-async function choose(value: string, label: string) {
+async function choose(value: string) {
   endpointSelect().openDropdown();
   await waitFor(() => {
-    expect((endpointSelect().findDropdown().findOptions() ?? []).map((o) => text(o.getElement()))).toContain(label);
+    expect(endpointSelect().findDropdown().findOptionByValue(value)).not.toBeNull();
   });
   endpointSelect().selectOptionByValue(value);
 }
+
+/** The "Dead-letter queue" field: the second select of the form. */
+function deadLetterSelect() {
+  const select = PAGE.findAllSelects()[1];
+  if (select === undefined) {
+    throw new Error('no dead-letter field');
+  }
+  return select;
+}
+
+async function chooseDeadLetter(value: string) {
+  deadLetterSelect().openDropdown();
+  await waitFor(() => {
+    expect(deadLetterSelect().findDropdown().findOptionByValue(value)).not.toBeNull();
+  });
+  deadLetterSelect().selectOptionByValue(value);
+}
+
+const deadLetterValues = () =>
+  (deadLetterSelect().findDropdown().findOptions() ?? []).map((option) => option.getElement().dataset['value']);
+
+const operations = () => sent.map(({ operation }) => operation);
 
 function protocolTiles() {
   const tiles = PAGE.findTiles();
@@ -176,9 +234,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('matchMedia', matchMedia);
   vi.mocked(api.getTopic).mockResolvedValue(found());
-  vi.mocked(api.listQueueChoices).mockResolvedValue({ choices: [QUEUE] });
-  vi.mocked(api.listFunctionChoices).mockResolvedValue({ choices: [FUNCTION] });
-  vi.mocked(api.readQueue).mockResolvedValue({ arn: QUEUE_ARN });
+  sent = [];
+  queueNames = ['inbox', 'audit'];
+  functionNames = [{ name: 'worker', runtime: 'nodejs22.x', description: 'Handles orders' }];
+  vi.stubGlobal('fetch', engine);
   vi.mocked(api.subscribe).mockResolvedValue(`${ARN}:sub-1`);
   vi.mocked(api.allowDelivery).mockResolvedValue({ outcome: 'added' });
 });
@@ -215,7 +274,6 @@ describe('Create subscription', () => {
       expect(screen.getByText('Choose a function.')).toBeInTheDocument();
     });
     submit();
-    expect(api.readQueue).not.toHaveBeenCalled();
     expect(api.subscribe).not.toHaveBeenCalled();
     expect(api.allowDelivery).not.toHaveBeenCalled();
   });
@@ -223,19 +281,18 @@ describe('Create subscription', () => {
   it('a queue chosen, the checkbox on, no permission yet → subscribe, then the permission; the topic with the result', async () => {
     const router = open();
     await loaded();
-    await choose(QUEUE.url, 'inbox');
+    await choose(QUEUE.arn);
     submit();
     await onTopicPage(router);
-    expect(vi.mocked(api.readQueue).mock.calls[0]?.[1]).toBe(QUEUE.url);
     expect(vi.mocked(api.subscribe).mock.calls[0]?.[1]).toEqual({
       topicArn: ARN,
       protocol: 'sqs',
-      endpoint: QUEUE_ARN,
+      endpoint: QUEUE.arn,
     });
     expect(vi.mocked(api.allowDelivery).mock.calls[0]?.[1]).toEqual({
       topicArn: ARN,
       protocol: 'sqs',
-      endpoint: QUEUE_ARN,
+      endpoint: QUEUE.arn,
       queueUrl: QUEUE.url,
     });
     expect(vi.mocked(api.subscribe).mock.invocationCallOrder[0]).toBeLessThan(
@@ -250,7 +307,7 @@ describe('Create subscription', () => {
   it('the checkbox off → subscribe only', async () => {
     const router = open();
     await loaded();
-    await choose(QUEUE.url, 'inbox');
+    await choose(QUEUE.arn);
     allowCheckbox().findNativeInput().click();
     submit();
     await onTopicPage(router);
@@ -265,7 +322,7 @@ describe('Create subscription', () => {
     vi.mocked(api.allowDelivery).mockResolvedValue({ outcome: 'already-allowed' });
     const router = open();
     await loaded();
-    await choose(QUEUE.url, 'inbox');
+    await choose(QUEUE.arn);
     submit();
     await onTopicPage(router);
     await waitFor(() => {
@@ -282,7 +339,7 @@ describe('Create subscription', () => {
     });
     const router = open();
     await loaded();
-    await choose(QUEUE.url, 'inbox');
+    await choose(QUEUE.arn);
     submit();
     await onTopicPage(router);
     await waitFor(() => {
@@ -299,7 +356,7 @@ describe('Create subscription', () => {
     );
     const router = open();
     await loaded();
-    await choose(QUEUE.url, 'inbox');
+    await choose(QUEUE.arn);
     submit();
     await onTopicPage(router);
     await waitFor(() => {
@@ -320,7 +377,7 @@ describe('Create subscription', () => {
     );
     const router = open();
     await loaded();
-    await choose(QUEUE.url, 'inbox');
+    await choose(QUEUE.arn);
     submit();
     await waitFor(() => {
       expect(formAlert()).not.toBeNull();
@@ -336,7 +393,7 @@ describe('Create subscription', () => {
   it('"AWS Lambda" → the field is "Function", the earlier choice is gone; a function chosen → subscribe with its ARN', async () => {
     const router = open();
     await loaded();
-    await choose(QUEUE.url, 'inbox');
+    await choose(QUEUE.arn);
     protocolTiles().findItemByValue('lambda')?.findNativeInput().click();
     await waitFor(() => {
       expect(PAGE.findAllFormFields().map((field) => text(field.findLabel()?.getElement()))).toContain('Function');
@@ -346,10 +403,9 @@ describe('Create subscription', () => {
     expect(labels).not.toContain('Queue');
     expect(endpointSelect().findTrigger().getElement().textContent).toContain('Choose a function');
     expect(screen.getByText(/Adds a permission to the function that lets this topic invoke it/)).toBeInTheDocument();
-    await choose(FUNCTION.arn, 'worker');
+    await choose(FUNCTION.arn);
     submit();
     await onTopicPage(router);
-    expect(api.readQueue).not.toHaveBeenCalled();
     expect(vi.mocked(api.subscribe).mock.calls[0]?.[1]).toEqual({
       topicArn: ARN,
       protocol: 'lambda',
@@ -423,7 +479,7 @@ describe('Create subscription', () => {
     );
     const router = open();
     await loaded();
-    await choose(QUEUE.url, 'inbox');
+    await choose(QUEUE.arn);
     submit();
     await waitFor(() => {
       expect(screen.getByText('Subscribing')).toBeInTheDocument();
@@ -434,5 +490,261 @@ describe('Create subscription', () => {
     expect(api.subscribe).toHaveBeenCalledTimes(1);
     answer(`${ARN}:sub-1`);
     await onTopicPage(router);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 681, T3: the endpoint and the dead-letter queue follow the topic's type.
+// ---------------------------------------------------------------------------------------------------------------
+
+const NONE_SENTENCE = 'Nothing is sent. The subscription records no dead-letter queue.';
+
+function fifoTopic(): api.TopicRead {
+  return { found: true, topic: { arn: `${ARN}.fifo`, fifo: true, contentBasedDeduplication: false } };
+}
+
+describe('Create subscription, the endpoint and dead-letter choices (issue 681, T3)', () => {
+  beforeEach(() => {
+    queueNames = ['inbox', 'audit', 'jobs.fifo', 'ledger.fifo'];
+  });
+
+  it('a standard topic, Amazon SQS → "Queue" offers the standard queues only, with why; the Lambda tile can be chosen', async () => {
+    open();
+    await loaded();
+    expect(screen.getByText('Only standard queues: a standard topic does not deliver to a FIFO queue.')).toBeVisible();
+    endpointSelect().openDropdown();
+    await waitFor(() => {
+      expect(endpointSelect().findDropdown().findOptionByValue(queueArn('audit'))).not.toBeNull();
+    });
+    expect((endpointSelect().findDropdown().findOptions() ?? []).map((o) => o.getElement().dataset['value'])).toEqual([
+      queueArn('inbox'),
+      queueArn('audit'),
+    ]);
+    expect(protocolTiles().findItemByValue('lambda')?.findNativeInput().getElement()).not.toBeDisabled();
+  });
+
+  it('a FIFO topic → queues of both kinds and no such description; the Lambda tile cannot be chosen and says why', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(fifoTopic());
+    open(`/aws/sns/topics/topic/${encodeURIComponent(`${ARN}.fifo`)}/subscribe`);
+    await loaded();
+    expect(screen.queryByText(/does not deliver to a FIFO queue/)).toBeNull();
+    endpointSelect().openDropdown();
+    await waitFor(() => {
+      expect(endpointSelect().findDropdown().findOptionByValue(queueArn('jobs.fifo'))).not.toBeNull();
+    });
+    expect((endpointSelect().findDropdown().findOptions() ?? []).map((o) => o.getElement().dataset['value'])).toEqual([
+      queueArn('inbox'),
+      queueArn('audit'),
+      queueArn('jobs.fifo'),
+      queueArn('ledger.fifo'),
+    ]);
+    expect(protocolTiles().findItemByValue('lambda')?.findNativeInput().getElement()).toBeDisabled();
+    expect(screen.getByText('A FIFO topic does not deliver to a Lambda function.')).toBeVisible();
+  });
+
+  it('a standard topic, Lambda → "Function" offers the functions by their unqualified ARN with "{runtime} · {description}"', async () => {
+    open();
+    await loaded();
+    protocolTiles().findItemByValue('lambda')?.findNativeInput().click();
+    await waitFor(() => {
+      expect(PAGE.findAllFormFields().map((field) => text(field.findLabel()?.getElement()))).toContain('Function');
+    });
+    endpointSelect().openDropdown();
+    await waitFor(() => {
+      expect(endpointSelect().findDropdown().findOptionByValue(FUNCTION.arn)).not.toBeNull();
+    });
+    expect(text(endpointSelect().findDropdown().findOptionByValue(FUNCTION.arn)?.findDescription()?.getElement())).toBe(
+      'nodejs22.x · Handles orders',
+    );
+  });
+
+  it("(order) the topic's type not yet read → no queue is read; once it answers FIFO → the lists are the FIFO topic's", async () => {
+    let answer: (read: api.TopicRead) => void = () => undefined;
+    vi.mocked(api.getTopic).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    open();
+    await waitFor(() => {
+      expect(screen.getByText('Loading topic')).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: 'Create subscription' })).toBeNull();
+    expect(operations()).toEqual([]);
+    answer(fifoTopic());
+    await loaded();
+    deadLetterSelect().openDropdown();
+    await waitFor(() => {
+      expect(deadLetterSelect().findDropdown().findOptionByValue(queueArn('jobs.fifo'))).not.toBeNull();
+    });
+    expect(deadLetterValues()).toEqual(['', queueArn('jobs.fifo'), queueArn('ledger.fifo')]);
+  });
+
+  it('"Dead-letter queue" starts on "None" with its sentence; a standard topic offers standard queues, with the kind named', async () => {
+    open();
+    await loaded();
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('None');
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain(NONE_SENTENCE);
+    expect(
+      screen.getByText(
+        "The subscription records this queue for messages it cannot deliver. Its policy must let the topic send to it. Only standard queues: a dead-letter queue is of the topic's type.",
+      ),
+    ).toBeVisible();
+    deadLetterSelect().openDropdown();
+    await waitFor(() => {
+      expect(deadLetterSelect().findDropdown().findOptionByValue(queueArn('audit'))).not.toBeNull();
+    });
+    expect(deadLetterValues()).toEqual(['', queueArn('inbox'), queueArn('audit')]);
+  });
+
+  it("a FIFO topic → the dead-letter queues are FIFO whatever the endpoint's kind, and the description says FIFO", async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(fifoTopic());
+    open(`/aws/sns/topics/topic/${encodeURIComponent(`${ARN}.fifo`)}/subscribe`);
+    await loaded();
+    expect(screen.getByText(/Only FIFO queues: a dead-letter queue is of the topic's type\./)).toBeVisible();
+    await choose(queueArn('inbox'));
+    deadLetterSelect().openDropdown();
+    await waitFor(() => {
+      expect(deadLetterSelect().findDropdown().findOptionByValue(queueArn('jobs.fifo'))).not.toBeNull();
+    });
+    expect(deadLetterValues()).toEqual(['', queueArn('jobs.fifo'), queueArn('ledger.fifo')]);
+  });
+
+  it('the endpoint queue is not offered as the dead-letter queue', async () => {
+    open();
+    await loaded();
+    await choose(queueArn('inbox'));
+    deadLetterSelect().openDropdown();
+    await waitFor(() => {
+      expect(deadLetterSelect().findDropdown().findOptionByValue(queueArn('audit'))).not.toBeNull();
+    });
+    expect(deadLetterValues()).toEqual(['', queueArn('audit')]);
+  });
+
+  it('a dead-letter queue chosen, then chosen as the endpoint → back to "None"; another endpoint, or the protocol changed → kept', async () => {
+    open();
+    await loaded();
+    await chooseDeadLetter(queueArn('audit'));
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('audit');
+    await choose(queueArn('inbox'));
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('audit');
+    protocolTiles().findItemByValue('lambda')?.findNativeInput().click();
+    await waitFor(() => {
+      expect(PAGE.findAllFormFields().map((field) => text(field.findLabel()?.getElement()))).toContain('Function');
+    });
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('audit');
+    protocolTiles().findItemByValue('sqs')?.findNativeInput().click();
+    await waitFor(() => {
+      expect(PAGE.findAllFormFields().map((field) => text(field.findLabel()?.getElement()))).toContain('Queue');
+    });
+    await choose(queueArn('audit'));
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('None');
+  });
+
+  it('create with "None" → Subscribe with the endpoint\'s ARN and no dead-letter queue', async () => {
+    const router = open();
+    await loaded();
+    await choose(queueArn('inbox'));
+    submit();
+    await onTopicPage(router);
+    const request = vi.mocked(api.subscribe).mock.calls[0]?.[1];
+    expect(request).toEqual({ topicArn: ARN, protocol: 'sqs', endpoint: queueArn('inbox') });
+    expect(request).not.toHaveProperty('deadLetterTargetArn');
+  });
+
+  it('create with a dead-letter queue → Subscribe naming its ARN', async () => {
+    const router = open();
+    await loaded();
+    await choose(queueArn('inbox'));
+    await chooseDeadLetter(queueArn('audit'));
+    submit();
+    await onTopicPage(router);
+    expect(vi.mocked(api.subscribe).mock.calls[0]?.[1]).toEqual({
+      topicArn: ARN,
+      protocol: 'sqs',
+      endpoint: queueArn('inbox'),
+      deadLetterTargetArn: queueArn('audit'),
+    });
+  });
+
+  it('create with a dead-letter queue and a function endpoint → Subscribe with both ARNs', async () => {
+    const router = open();
+    await loaded();
+    protocolTiles().findItemByValue('lambda')?.findNativeInput().click();
+    await waitFor(() => {
+      expect(PAGE.findAllFormFields().map((field) => text(field.findLabel()?.getElement()))).toContain('Function');
+    });
+    await choose(FUNCTION.arn);
+    await chooseDeadLetter(queueArn('audit'));
+    submit();
+    await onTopicPage(router);
+    expect(vi.mocked(api.subscribe).mock.calls[0]?.[1]).toEqual({
+      topicArn: ARN,
+      protocol: 'lambda',
+      endpoint: FUNCTION.arn,
+      deadLetterTargetArn: queueArn('audit'),
+    });
+  });
+
+  it('"Allow this topic to deliver to it" on → a queue\'s policy is written to the URL the list gave', async () => {
+    const router = open();
+    await loaded();
+    await choose(queueArn('inbox'));
+    submit();
+    await onTopicPage(router);
+    expect(vi.mocked(api.allowDelivery).mock.calls[0]?.[1]).toEqual({
+      topicArn: ARN,
+      protocol: 'sqs',
+      endpoint: queueArn('inbox'),
+      queueUrl: queueUrl('inbox'),
+    });
+  });
+
+  it('the emulator refuses the create → the form keeps the endpoint and the dead-letter queue', async () => {
+    vi.mocked(api.subscribe).mockRejectedValue(
+      refused('Subscribe', 'InvalidParameter', 'Invalid parameter: RedrivePolicy'),
+    );
+    const router = open();
+    await loaded();
+    await choose(queueArn('inbox'));
+    await chooseDeadLetter(queueArn('audit'));
+    submit();
+    await waitFor(() => {
+      expect(formAlert()).not.toBeNull();
+    });
+    expect(router.state.location.pathname).toBe(SUBSCRIBE_PATH);
+    expect(text(endpointSelect().findTrigger().getElement())).toContain('inbox');
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('audit');
+  });
+});
+
+describe('Create subscription, the checkbox and the field names (issue 681, critique)', () => {
+  beforeEach(() => {
+    sent.length = 0;
+  });
+
+  it('the checkbox follows the endpoint field and the dead-letter queue field follows the checkbox', async () => {
+    open();
+    await loaded();
+    const queue = screen.getByText('Queue', { selector: 'label, label *' });
+    const allow = screen.getByText('Allow this topic to deliver to it');
+    const deadLetter = screen.getByText('Dead-letter queue', { selector: 'label, label *' });
+    const after = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(queue.compareDocumentPosition(allow) & after).toBeTruthy();
+    expect(allow.compareDocumentPosition(deadLetter) & after).toBeTruthy();
+  });
+
+  it('each choice keeps one accessible name from its field label, said once', async () => {
+    open();
+    await loaded();
+    const names = screen
+      .getAllByRole('button', { name: /Queue|Dead-letter queue/ })
+      .map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
+    expect(screen.getAllByRole('button', { name: /^Queue/ }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: /^Dead-letter queue/ }).length).toBeGreaterThan(0);
+    for (const name of names) {
+      expect(name).not.toMatch(/(Queue|Dead-letter queue) \1/);
+    }
   });
 });
