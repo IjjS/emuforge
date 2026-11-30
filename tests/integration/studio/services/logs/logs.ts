@@ -42,7 +42,9 @@ function parsed(answer: DirectAnswer, what: string): Answer {
     }
   }
   const type = typeof json.__type === 'string' ? (json.__type.split('#').at(-1) ?? null) : null;
-  const message = typeof json.message === 'string' ? json.message : null;
+  // The emulator writes a refusal's reason as `message`, and for some codes (`AccessDeniedException`) as `Message`.
+  const reason = json.message ?? json.Message;
+  const message = typeof reason === 'string' ? reason : null;
   return { status: answer.status, json, type, message };
 }
 
