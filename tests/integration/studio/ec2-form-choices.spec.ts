@@ -16,6 +16,7 @@ import {
   ADD_RULE,
   addRulePath,
   button,
+  child,
   chooseOption,
   countActions,
   CREATE_GROUP,
@@ -202,7 +203,27 @@ test('studio.ec2-launch-and-retype-follow-the-vpc-and-the-zone', async ({ ctx, p
   if (offered.length < 2 || offered.includes('t3.micro')) {
     throw new EnvError(`the emulator's offerings of ${ZONE_F} do not fit the scenario: ${offered.slice(0, 5).join(', ')}`);
   }
-  const [T, otherType] = [offered[0]!, offered[1]!];
+  // T and the other type: the first two of them a real instance of the image can have, by the architectures the
+  // emulator reports for each type and for the image.
+  const imageArchitecture = textAt(
+    items((await ec2(ctx, port, 'DescribeImages', { 'ImageId.1': w.image.id })).root, 'imagesSet')[0],
+    'architecture',
+  );
+  if (imageArchitecture === undefined) throw new EnvError(`the emulator reports no architecture of ${w.image.id}`);
+  const fitting: string[] = [];
+  for (const each of offered) {
+    const described = await ec2(ctx, port, 'DescribeInstanceTypes', { 'InstanceType.1': each });
+    const architectures = items(
+      child(items(described.root, 'instanceTypeSet')[0], 'processorInfo'),
+      'supportedArchitectures',
+    ).map((item) => item.text);
+    if (architectures.includes(imageArchitecture)) fitting.push(each);
+    if (fitting.length === 2) break;
+  }
+  if (fitting.length < 2) {
+    throw new EnvError(`${ZONE_F} offers fewer than two types of the image's architecture, ${imageArchitecture}`);
+  }
+  const [T, otherType] = [fitting[0]!, fitting[1]!];
   const main = page.getByRole('main');
   const name = () => field(main, 'Name - optional').getByRole('textbox');
   const vpc = () => field(main, 'VPC');

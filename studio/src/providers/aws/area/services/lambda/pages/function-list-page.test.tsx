@@ -75,18 +75,31 @@ class FakeEngine {
   /** The answer to the next AWS requests; by default the emulator's. */
   answer: (request: SentRequest) => EngineAnswer = (request) => this.emulator(request);
 
-  /** `ListFunctions` with `MaxItems` and `Marker` (the first name greater than it), and `DeleteFunction`. */
+  /** The markers this emulator issued: a `Marker` it did not issue is refused, as 1.0.828 refuses one (issue 721). */
+  readonly issued = new Set<string>();
+
+  /**
+   * `ListFunctions` with `MaxItems` and `Marker` (one it issued: the first name greater than it), and
+   * `DeleteFunction`.
+   */
   emulator({ method, url }: SentRequest): Answer {
     if (method === 'GET' && LIST_PATH.test(url.pathname)) {
       const size = Number(url.searchParams.get('MaxItems') ?? '50');
       const marker = url.searchParams.get('Marker');
+      if (marker !== null && !this.issued.has(marker)) {
+        return errorAnswer(400, 'InvalidParameterValueException', 'Invalid pagination key.');
+      }
       const sorted = [...this.functions].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       const after = marker === null ? sorted : sorted.filter((fn) => fn.name > marker);
       const page = after.slice(0, size);
       const more = after.length > size;
+      const next = page.at(-1)?.name;
+      if (more && next !== undefined) {
+        this.issued.add(next);
+      }
       return json(200, {
         Functions: page.map(item),
-        ...(more ? { NextMarker: page.at(-1)?.name } : {}),
+        ...(more ? { NextMarker: next } : {}),
       });
     }
     const one = FUNCTION_PATH.exec(url.pathname);
@@ -702,7 +715,7 @@ describe('pages', () => {
   });
 
   it.each(['Refresh', 'a page size', 'a filter'])(
-    'on page 2, %s: page 1 is shown, read with no Marker (the filter’s own for the filter), "Previous page" disabled',
+    'on page 2, %s: page 1 is shown, read with no Marker, "Previous page" disabled',
     async (what) => {
       engine.functions = many(30);
       open();
@@ -731,7 +744,7 @@ describe('pages', () => {
       const expected = what === 'a page size' ? 10 : 25;
       await expectNames(many(expected).map((fn) => fn.name));
       const last = engine.lists.at(-1);
-      expect(last?.searchParams.get('Marker')).toBe(what === 'a filter' ? 'f,~' : null);
+      expect(last?.searchParams.get('Marker')).toBeNull();
       expect(isDisabled(previousPage())).toBe(true);
     },
   );
@@ -779,7 +792,7 @@ describe('pages', () => {
 });
 
 describe('the filter', () => {
-  it('`ab` typed without Enter: no request; Enter: one token, a new listing with the marker `aa~`, "<n> matches"; a second text replaces the token', async () => {
+  it('`ab` typed without Enter: no request; Enter: one token, a new listing whose first request carries no Marker, "<n> matches"; a second text replaces the token', async () => {
     await openLoaded([
       { name: 'ab-' },
       { name: 'abb' },
@@ -799,18 +812,58 @@ describe('the filter', () => {
     await expectNames(['ab-', 'abb', 'abc', 'abc-', 'abc-x', 'abd']);
     expect(tokens()).toEqual(['ab']);
     expect(engine.lists).toHaveLength(sent + 1);
-    expect(engine.lists.at(-1)?.searchParams.get('Marker')).toBe('aa~');
+    expect(engine.lists.at(-1)?.searchParams.get('Marker')).toBeNull();
     expect(resultsCount()).toBe('6 matches');
 
     applyFilter('abc');
     await expectNames(['abc', 'abc-', 'abc-x']);
     expect(tokens()).toEqual(['abc']);
-    expect(engine.lists.at(-1)?.searchParams.get('Marker')).toBe('abb~');
+    expect(engine.lists.at(-1)?.searchParams.get('Marker')).toBeNull();
     expect(resultsCount()).toBe('3 matches');
 
     applyFilter('abd');
     await expectNames(['abd']);
     expect(resultsCount()).toBe('1 match');
+  });
+
+  it('a filter whose matches lie after other names, more than a page of them: page 1 a page of matches, "Next page" the rest, no name twice', async () => {
+    const matches = many(30);
+    engine.functions = [...many(20, 'e'), ...matches, ...many(3, 'g')];
+    open();
+    await expectNames([...many(20, 'e'), ...matches.slice(0, 5)].map((fn) => fn.name));
+    const sent = engine.lists.length;
+
+    applyFilter('f');
+    const first = matches.slice(0, 25).map((fn) => fn.name);
+    await expectNames(first);
+    expect(engine.lists[sent]?.searchParams.get('Marker')).toBeNull();
+    expect(isDisabled(nextPage())).toBe(false);
+
+    fireEvent.click(nextPage());
+    const rest = matches.slice(25).map((fn) => fn.name);
+    await expectNames(rest);
+    expect([...first, ...rest]).toEqual(matches.map((fn) => fn.name));
+    for (const url of engine.lists.slice(sent + 1)) {
+      expect(engine.issued.has(url.searchParams.get('Marker') ?? '')).toBe(true);
+    }
+  });
+
+  it('a filtered page whose second request fails: "The function list could not be read" with the failure and "Retry", no row', async () => {
+    engine.functions = [...many(30, 'e'), ...many(3)];
+    open();
+    await expectNames(many(25, 'e').map((fn) => fn.name));
+    engine.answer = (request) =>
+      request.url.searchParams.get('Marker') === null
+        ? engine.emulator(request)
+        : errorAnswer(500, 'ServiceException', 'the second read broke');
+
+    applyFilter('f');
+    await waitFor(() => {
+      expect(within(slot()).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    });
+    expect(slot()).toHaveTextContent('The function list could not be read');
+    expect(slot()).toHaveTextContent('ServiceException: the second read broke');
+    expect(rows()).toHaveLength(0);
   });
 
   it('a filter with no function: "No matches", "No function name starts with “ab”." and "Clear filter", which removes the token and lists everything', async () => {
