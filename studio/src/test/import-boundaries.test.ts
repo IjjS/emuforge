@@ -400,16 +400,36 @@ describe("a service's dialogs are the area's (issue 462, R5)", () => {
     const code = "import { Button } from '@cloudscape-design/components';\n\nexport const used = Button;\n";
     expect(await boundaryErrors(FILE, code)).toEqual([]);
   });
+});
 
-  // Bound: lints every file under providers/aws/area/services/ with ESLint (issue 462 s5, 479d71c).
-  it('every file of the repository under providers/aws/area/services/, linted as it is → no error from the rule', async () => {
-    const results = await eslint.lintFiles(['src/providers/aws/area/services/**/*.{ts,tsx}']);
-    expect(results.length).toBeGreaterThan(0);
-    const errors = results.flatMap((result) =>
-      result.messages
-        .filter((m) => m.ruleId === 'studio/boundaries')
-        .map((m) => `${path.relative(STUDIO, result.filePath)}:${m.line} ${m.message}`),
-    );
-    expect(errors).toEqual([]);
-  }, 60_000);
+describe("Testing Library's default wait is the shared setup's (issue 696, R1)", () => {
+  /** The messages of the shared-wait rule for `code` as the file `src/<file>`. */
+  async function sharedWaitErrors(file: string, code: string): Promise<string[]> {
+    const [result] = await eslint.lintText(code, { filePath: path.join(STUDIO, 'src', file) });
+    if (result === undefined) {
+      throw new Error(`ESLint gave no result for ${file}`);
+    }
+    expect(
+      result.messages.filter((m) => m.fatal === true),
+      `${file} parses`,
+    ).toEqual([]);
+    return result.messages.filter((m) => m.ruleId === 'studio/shared-wait').map((m) => m.message);
+  }
+
+  const SETTING = [
+    "import { configure } from '@testing-library/react';",
+    '',
+    'configure({ asyncUtilTimeout: 3000 });',
+    '',
+  ].join('\n');
+
+  it('a test file under src/ setting the default wait itself → an error that names the shared setup', async () => {
+    const errors = await sharedWaitErrors('providers/aws/area/services/ec2/pages/x.test.tsx', SETTING);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('src/test/setup.ts');
+  });
+
+  it('src/test/setup.ts setting it → no error', async () => {
+    expect(await sharedWaitErrors('test/setup.ts', SETTING)).toEqual([]);
+  });
 });

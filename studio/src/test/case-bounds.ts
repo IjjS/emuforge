@@ -1,9 +1,10 @@
 /// <reference types="node" />
-// Used by unit tests only; nothing in the app imports it. The bounds of Studio's unit cases (issue 469, requirement
-// point 4): a case whose bound is above the default of 5000 ms carries `// Bound: <reason>` on the line directly
-// above it, and nothing in a test file raises the bound of many cases at once. A test file is read with TypeScript's
-// own parser, so a call inside a case (`setTimeout`, `vi.waitFor`, `findBy…`, `waitFor`) is never taken for the
-// case's bound: only the arguments of the `it(` or `test(` call itself are.
+// Used by unit tests and by `bun run lint` (`scripts/repository-rules.ts`); nothing in the app imports it. The bounds
+// of Studio's unit cases (issue 469, requirement point 4): a case whose bound is above the default of 5000 ms carries
+// `// Bound: <reason>` on the line directly above it, and nothing in a test file raises the bound of many cases at
+// once. A test file is read with TypeScript's own parser, so a call inside a case (`setTimeout`, `vi.waitFor`,
+// `findBy…`, `waitFor`) is never taken for the case's bound: only the arguments of the `it(` or `test(` call itself
+// are. The line of 5000 ms is the scan's own, independent of the default bound `vite.config.ts` gives (issue 696, R2).
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import ts from 'typescript';
 /** `studio/`. */
 export const STUDIO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
-/** The default bound of a case, in milliseconds. */
+/** The line above which a bound a case names is a raised one, in milliseconds: the scan's own (issue 696, R2). */
 export const DEFAULT_BOUND_MS = 5000;
 
 /** The suites whose waits are checked after moving their AWS area loads out of timed bodies (issue 466). */
@@ -297,9 +298,9 @@ export function scanWaitBounds(source: string, name: string): Finding[] {
   return findings;
 }
 
-/** Every unit-test file under `studio/src/`, the set `vite.config.ts`'s `include` reads, relative to `studio/`. */
-export function testFiles(): string[] {
-  const src = path.join(STUDIO_DIR, 'src');
+/** Every unit-test file under `<studio>/src/`, the set `vite.config.ts`'s `include` reads, relative to `<studio>`. */
+export function testFiles(studio: string = STUDIO_DIR): string[] {
+  const src = path.join(studio, 'src');
   return readdirSync(src, { recursive: true, encoding: 'utf8' })
     .map((entry) => entry.split(path.sep).join('/'))
     .filter((entry) => /\.test\.tsx?$/.test(entry))
@@ -307,16 +308,19 @@ export function testFiles(): string[] {
     .sort();
 }
 
-/** A file under `studio/` as it is on disk. */
-export function readStudioFile(file: string): string {
-  return readFileSync(path.join(STUDIO_DIR, file), 'utf8');
+/** A file under `<studio>` as it is on disk. */
+export function readStudioFile(file: string, studio: string = STUDIO_DIR): string {
+  return readFileSync(path.join(studio, file), 'utf8');
 }
 
-/** What the scan names in every unit-test file under `studio/src/`. */
-export function scanRepository(): Finding[] {
+/**
+ * What the scan names in every unit-test file under `<studio>/src/`; the waits are scanned in the files issue 466
+ * names, by their paths under `<studio>`. `bun run lint` runs it on `studio/` (`scripts/repository-rules.ts`).
+ */
+export function scanRepository(studio: string = STUDIO_DIR): Finding[] {
   const waitFiles = new Set<string>(AREA_WAIT_FILES);
-  return testFiles().flatMap((file) => {
-    const source = readStudioFile(file);
+  return testFiles(studio).flatMap((file) => {
+    const source = readStudioFile(file, studio);
     const caseFindings = scanCaseBounds(source, file);
     return waitFiles.has(file) ? [...caseFindings, ...scanWaitBounds(source, file)] : caseFindings;
   });
