@@ -101,7 +101,6 @@ function Machine({ connection }: { connection: AreaConnection }) {
 }
 
 function renderPage(result: CheckResult = CONNECTED, address = MACHINE_ADDRESS) {
-  const connection: AreaConnection = { engineOrigin: ENGINE, result };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const resources = vi.fn();
   const handOver = vi.fn();
@@ -139,40 +138,44 @@ function renderPage(result: CheckResult = CONNECTED, address = MACHINE_ADDRESS) 
     );
   }
 
-  render(
-    <MemoryRouter initialEntries={[address]}>
-      <Root>
-        <QueryClientProvider client={client}>
-          <PageResourcesContext.Provider value={resources}>
-            <Flash>
-              {(flash) => (
-                <PageFlashContext.Provider value={flash}>
-                  <Routes>
-                    <Route
-                      path="/aws/states/state-machines"
-                      element={<StateMachineListPage connection={connection} />}
-                    />
-                    <Route
-                      path="/aws/states/state-machines/machine/:arn"
-                      element={<Machine connection={connection} />}
-                    />
-                    <Route path="/aws/states/state-machines/machine/:arn/edit" element={<p>Edit page</p>} />
-                    <Route path="/aws/states/state-machines/machine/:arn/start" element={<p>Start page</p>} />
-                  </Routes>
-                </PageFlashContext.Provider>
-              )}
-            </Flash>
-          </PageResourcesContext.Provider>
-        </QueryClientProvider>
-      </Root>
-    </MemoryRouter>,
-  );
+  const tree = (origin: string | undefined) => {
+    const connection: AreaConnection = { engineOrigin: origin, result };
+    return (
+      <MemoryRouter initialEntries={[address]}>
+        <Root>
+          <QueryClientProvider client={client}>
+            <PageResourcesContext.Provider value={resources}>
+              <Flash>
+                {(flash) => (
+                  <PageFlashContext.Provider value={flash}>
+                    <Routes>
+                      <Route
+                        path="/aws/states/state-machines"
+                        element={<StateMachineListPage connection={connection} />}
+                      />
+                      <Route
+                        path="/aws/states/state-machines/machine/:arn"
+                        element={<Machine connection={connection} />}
+                      />
+                      <Route path="/aws/states/state-machines/machine/:arn/edit" element={<p>Edit page</p>} />
+                      <Route path="/aws/states/state-machines/machine/:arn/start" element={<p>Start page</p>} />
+                    </Routes>
+                  </PageFlashContext.Provider>
+                )}
+              </Flash>
+            </PageResourcesContext.Provider>
+          </QueryClientProvider>
+        </Root>
+      </MemoryRouter>
+    );
+  };
+  const { rerender } = render(tree(ENGINE));
   // Every text the page shows on the way is kept, so a state shown for a moment is seen.
   const observer = new MutationObserver(() => {
     everShown.push(document.body.textContent ?? '');
   });
   observer.observe(document.body, { subtree: true, childList: true, characterData: true });
-  return { resources, handOver, everShown };
+  return { resources, handOver, everShown, withoutEngine: () => rerender(tree(undefined)) };
 }
 
 const heading = () => screen.getByRole('heading', { level: 1 });
@@ -356,7 +359,7 @@ describe("a state machine's page", () => {
     for (const name of ['Start execution', 'Edit']) {
       const control = [...screen.queryAllByRole('button', { name }), ...screen.queryAllByRole('link', { name })][0];
       expect(control).toHaveAttribute('aria-disabled', 'true');
-      expect(control).toHaveAccessibleDescription('The state machine is being deleted.');
+      expect(control).toHaveAccessibleDescription('The state machine is being deleted');
     }
     expect(button('Manage tags')).toHaveAttribute('aria-disabled', 'true');
     expect(button('Delete')).not.toHaveAttribute('aria-disabled');
@@ -572,5 +575,17 @@ describe("a state machine's page", () => {
     expect(must(must(modal().findFooter()).findAllButtons()[1]).getElement()).toBeDisabled();
     fireEvent.click(must(must(modal().findFooter()).findAllButtons()[1]).getElement());
     expect(deleteStateMachine).toHaveBeenCalledTimes(1);
+  });
+
+  it('Delete, with the engine connection gone, is unavailable and says why', async () => {
+    vi.mocked(describeStateMachine).mockResolvedValue(found(ACTIVE));
+    const { withoutEngine } = renderPage();
+    await screen.findByRole('button', { name: 'Copy Role ARN' });
+    expect(button('Delete')).not.toHaveAttribute('aria-disabled');
+    withoutEngine();
+    await waitFor(() => {
+      expect(button('Delete')).toHaveAttribute('aria-disabled', 'true');
+    });
+    expect(button('Delete')).toHaveAccessibleDescription('No engine connection');
   });
 });
