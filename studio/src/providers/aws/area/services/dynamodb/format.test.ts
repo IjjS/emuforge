@@ -5,11 +5,13 @@ import {
   capacityText,
   cellText,
   deletionProtectionText,
+  encryptionText,
   indexesText,
   keyText,
   projectionText,
   statusText,
   streamText,
+  tableClassText,
   tablePath,
   timeToLiveText,
 } from './format';
@@ -55,6 +57,21 @@ describe('a table', () => {
 
   it('the path of its page holds its name as one segment', () => {
     expect(tablePath('a.b-c')).toBe('/aws/dynamodb/tables/table/a.b-c');
+  });
+});
+
+describe('the class and the encryption of a table', () => {
+  it('"Table class": Standard, Standard-IA, the standard class without a summary, any other as it came', () => {
+    expect(tableClassText('STANDARD')).toBe('Standard');
+    expect(tableClassText('STANDARD_INFREQUENT_ACCESS')).toBe('Standard-IA');
+    expect(tableClassText(undefined)).toBe('Standard');
+    expect(tableClassText('OTHER')).toBe('OTHER');
+  });
+
+  it('"Encryption": the key’s ARN, "Owned by DynamoDB" without a description', () => {
+    expect(encryptionText({ keyArn: 'arn:aws:kms:us-east-1:0:key/k' })).toBe('arn:aws:kms:us-east-1:0:key/k');
+    expect(encryptionText(undefined)).toBe('Owned by DynamoDB');
+    expect(encryptionText({})).toBe('KMS');
   });
 });
 

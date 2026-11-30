@@ -1,4 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import type SelectWrapper from '@cloudscape-design/components/test-utils/dom/select';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
@@ -34,6 +35,47 @@ function refused(status: number, code: string, message: string): Answer {
   return { status, body: { __type: `com.amazonaws.dynamodb.v20120810#${code}`, message } };
 }
 
+/** The keys the emulator holds, for the "KMS key" field: any spec, and a disabled one. */
+const KEYS = [
+  { id: 'alpha', spec: 'SYMMETRIC_DEFAULT', state: 'Enabled', alias: 'alias/alpha' },
+  { id: 'rsa', spec: 'RSA_2048', state: 'Enabled', alias: 'alias/rsa' },
+  { id: 'off', spec: 'SYMMETRIC_DEFAULT', state: 'Disabled', alias: 'alias/off' },
+];
+
+const keyArn = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
+
+/** The emulator's answer to the KMS reads of the key field. */
+function kmsAnswer(operation: string, body: Record<string, unknown>): Answer {
+  switch (operation) {
+    case 'ListKeys':
+      return { status: 200, body: { Keys: KEYS.map(({ id }) => ({ KeyId: id, KeyArn: keyArn(id) })) } };
+    case 'ListAliases':
+      return {
+        status: 200,
+        body: { Aliases: KEYS.map(({ id, alias }) => ({ AliasName: alias, TargetKeyId: id })) },
+      };
+    case 'DescribeKey': {
+      const key = KEYS.find(({ id }) => id === body['KeyId']);
+      return key === undefined
+        ? refused(400, 'NotFoundException', 'no such key')
+        : {
+            status: 200,
+            body: {
+              KeyMetadata: {
+                KeyId: key.id,
+                Arn: keyArn(key.id),
+                KeyState: key.state,
+                KeySpec: key.spec,
+                KeyUsage: 'ENCRYPT_DECRYPT',
+              },
+            },
+          };
+    }
+    default:
+      return refused(400, 'UnknownOperation', operation);
+  }
+}
+
 class FakeEngine {
   readonly sent: Sent[] = [];
   /** The answer to `CreateTable`; by default the emulator's acceptance. */
@@ -48,10 +90,13 @@ class FakeEngine {
     if (new URL(request.url).pathname === '/__emuforge/session') {
       return new Response(JSON.stringify({ token: 'emuforge-test-token-496' }), { status: 200 });
     }
-    const operation = (request.headers.get('x-amz-target') ?? '').replace('DynamoDB_20120810.', '');
+    const target = request.headers.get('x-amz-target') ?? '';
+    const operation = target.replace('DynamoDB_20120810.', '').replace('TrentService.', '');
     const body = JSON.parse((await request.text()) || '{}') as Record<string, unknown>;
     this.sent.push({ operation, body });
-    const answer = operation === 'CreateTable' ? await this.createAnswer() : { status: 200, body: {} };
+    let answer: Answer = { status: 200, body: {} };
+    if (target.startsWith('TrentService.')) answer = kmsAnswer(operation, body);
+    else if (operation === 'CreateTable') answer = await this.createAnswer();
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
       headers: { 'content-type': 'application/x-amz-json-1.0' },
@@ -179,6 +224,79 @@ function chooseMode(value: 'on-demand' | 'provisioned') {
   act(() => {
     field('Capacity mode').findControl()?.findRadioGroup()?.findInputByValue(value)?.click();
   });
+}
+
+function radioButtons(label: string) {
+  return field(label).findControl()?.findRadioGroup()?.findButtons() ?? [];
+}
+
+/** The sentence of each option of a radio field, by the option's label. */
+function sentences(label: string): Record<string, string> {
+  return Object.fromEntries(
+    radioButtons(label).map((button) => {
+      const sentence = text(button.findDescription()?.getElement() ?? document.body);
+      return [text(button.findLabel().getElement()).replace(sentence, '').trim(), sentence];
+    }),
+  );
+}
+
+function choose(label: string, value: string) {
+  act(() => {
+    field(label).findControl()?.findRadioGroup()?.findInputByValue(value)?.click();
+  });
+}
+
+function keySelect(): SelectWrapper {
+  return field('KMS key').findControl()?.findSelect() as SelectWrapper;
+}
+
+async function chooseKey(value: string) {
+  const select = keySelect();
+  act(() => {
+    select.openDropdown();
+  });
+  await waitFor(() => {
+    expect(select.findDropdown().findOptionByValue(value)).not.toBeNull();
+  });
+  act(() => {
+    select.selectOptionByValue(value);
+  });
+}
+
+function deletionProtection(): HTMLInputElement {
+  return screen.getByRole('checkbox', { name: /Deletion protection/ });
+}
+
+function addTag(key: string, value: string) {
+  const editor = PAGE.findAttributeEditor();
+  expect(editor).not.toBeNull();
+  act(() => {
+    editor?.findAddButton().click();
+  });
+  const row = (PAGE.findAttributeEditor()?.findRows().length ?? 0) - 1;
+  act(() => {
+    PAGE.findAttributeEditor()
+      ?.findRow(row + 1)
+      ?.findField(1)
+      ?.findControl()
+      ?.findInput()
+      ?.setInputValue(key);
+    PAGE.findAttributeEditor()
+      ?.findRow(row + 1)
+      ?.findField(2)
+      ?.findControl()
+      ?.findInput()
+      ?.setInputValue(value);
+  });
+}
+
+function tagErrors(): string[] {
+  return (PAGE.findAttributeEditor()?.findRows() ?? []).flatMap((row) =>
+    [1, 2].flatMap((column) => {
+      const error = row.findField(column)?.findError()?.getElement();
+      return error === undefined ? [] : [text(error)];
+    }),
+  );
 }
 
 function messageOf(label: string): string | undefined {
@@ -557,5 +675,263 @@ describe('"Cancel"', () => {
       expect(router.state.location.pathname).toBe('/aws/dynamodb/tables');
     });
     expect(engine.of('CreateTable')).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 681: the options described, and what the emulator holds chosen.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The one `CreateTable` the form sent. */
+async function sentCreate(): Promise<Record<string, unknown>> {
+  await waitFor(() => {
+    expect(engine.of('CreateTable')).toHaveLength(1);
+  });
+  return engine.of('CreateTable')[0]?.body as Record<string, unknown>;
+}
+
+const MEMBERS = ['TableClass', 'DeletionProtectionEnabled', 'SSESpecification', 'StreamSpecification', 'Tags'];
+
+describe('the options described', () => {
+  it('each key type shows its sentence', async () => {
+    await opened();
+
+    for (const label of ['Partition key', 'Sort key'] as const) {
+      const select = field(label).findSecondaryControl()?.findSelect();
+      act(() => {
+        select?.openDropdown();
+      });
+      const sentenceOf = (value: string) =>
+        text(select?.findDropdown().findOptionByValue(value)?.findDescription()?.getElement() ?? document.body);
+      expect([sentenceOf('S'), sentenceOf('N'), sentenceOf('B')]).toEqual([
+        'Attribute type S.',
+        'Attribute type N.',
+        'Attribute type B.',
+      ]);
+      act(() => {
+        select?.closeDropdown();
+      });
+    }
+  });
+
+  it('each capacity option shows its sentence', async () => {
+    await opened();
+
+    expect(sentences('Capacity mode')).toEqual({
+      'On-demand': 'The table reads billing mode PAY_PER_REQUEST.',
+      Provisioned: 'The table reads the read and write capacity units given below.',
+    });
+  });
+});
+
+describe('what the form sends beyond its first fields', () => {
+  it('nothing changed: the request holds none of the new members', async () => {
+    await opened();
+    fillValid();
+
+    fireEvent.click(createButton());
+
+    const body = await sentCreate();
+    for (const member of MEMBERS) {
+      expect(body).not.toHaveProperty(member);
+    }
+  });
+
+  it('table class: Standard-IA is sent, each option shows its sentence', async () => {
+    await opened();
+
+    expect(sentences('Table class')).toEqual({
+      Standard: 'The table reads class STANDARD.',
+      'Standard-IA': 'The table reads class STANDARD_INFREQUENT_ACCESS.',
+    });
+    fillValid();
+    choose('Table class', 'infrequent');
+    fireEvent.click(createButton());
+
+    expect((await sentCreate())['TableClass']).toBe('STANDARD_INFREQUENT_ACCESS');
+  });
+
+  it('deletion protection: off at the start; on is sent, its description shown', async () => {
+    await opened();
+
+    expect(deletionProtection()).not.toBeChecked();
+    expect(text(document.body)).toContain('The emulator refuses to delete the table while this is on.');
+    fillValid();
+    fireEvent.click(deletionProtection());
+    fireEvent.click(createButton());
+
+    expect((await sentCreate())['DeletionProtectionEnabled']).toBe(true);
+  });
+
+  it('encryption starts on "Owned by DynamoDB"; "KMS key" shows the key field on "Default key" with its sentence', async () => {
+    await opened();
+
+    expect(sentences('Encryption')).toEqual({
+      'Owned by DynamoDB': 'Nothing is sent. The table reports no key.',
+      'KMS key': 'The table reports encryption KMS and the chosen key.',
+    });
+    expect(PAGE.findAllFormFields().map((each) => text(each.findLabel()?.getElement() ?? document.body))).not.toContain(
+      'KMS key',
+    );
+    choose('Encryption', 'kms');
+
+    expect(text(field('KMS key').getElement())).toContain('Default key');
+    expect(text(field('KMS key').getElement())).toContain(
+      'No key is sent. The table reports the key of alias/aws/dynamodb.',
+    );
+  });
+
+  it('the key field offers every enabled key whatever its spec, and not a disabled one', async () => {
+    await opened();
+    choose('Encryption', 'kms');
+    const select = keySelect();
+
+    act(() => {
+      select.openDropdown();
+    });
+    await waitFor(() => {
+      expect(select.findDropdown().findOptionByValue(keyArn('alpha'))).not.toBeNull();
+    });
+
+    expect(
+      select
+        .findDropdown()
+        .findOptions()
+        .map((option) => option.getElement().getAttribute('data-value')),
+    ).toEqual(['', keyArn('alpha'), keyArn('rsa')]);
+  });
+
+  it('"KMS key" with "Default key": SSESpecification enabled, type KMS, no key', async () => {
+    await opened();
+    fillValid();
+    choose('Encryption', 'kms');
+    fireEvent.click(createButton());
+
+    expect((await sentCreate())['SSESpecification']).toEqual({ Enabled: true, SSEType: 'KMS' });
+  });
+
+  it('"KMS key" with a key: SSESpecification carries its ARN', async () => {
+    await opened();
+    fillValid();
+    choose('Encryption', 'kms');
+    await chooseKey(keyArn('rsa'));
+    fireEvent.click(createButton());
+
+    expect((await sentCreate())['SSESpecification']).toEqual({
+      Enabled: true,
+      SSEType: 'KMS',
+      KMSMasterKeyId: keyArn('rsa'),
+    });
+  });
+
+  it('back to "Owned by DynamoDB": no SSESpecification', async () => {
+    await opened();
+    fillValid();
+    choose('Encryption', 'kms');
+    await chooseKey(keyArn('alpha'));
+    choose('Encryption', 'owned');
+    fireEvent.click(createButton());
+
+    expect(await sentCreate()).not.toHaveProperty('SSESpecification');
+  });
+
+  it('stream: "Off" sends nothing', async () => {
+    await opened();
+    fillValid();
+    fireEvent.click(createButton());
+
+    expect(await sentCreate()).not.toHaveProperty('StreamSpecification');
+  });
+
+  it('stream: each view type sends StreamEnabled true with it, and each option shows its sentence', async () => {
+    await opened();
+
+    expect(sentences('Stream')).toEqual({
+      Off: 'Nothing is sent. The table has no stream.',
+      'Keys only': 'A stream of the keys of changed items.',
+      'New image': 'A stream of each item as it is after a change.',
+      'Old image': 'A stream of each item as it was before a change.',
+      'New and old images': 'A stream of each item before and after a change.',
+    });
+  });
+
+  it.each(['KEYS_ONLY', 'NEW_IMAGE', 'OLD_IMAGE', 'NEW_AND_OLD_IMAGES'])('stream %s is sent', async (view) => {
+    await opened();
+    fillValid();
+    choose('Stream', view);
+    fireEvent.click(createButton());
+
+    expect((await sentCreate())['StreamSpecification']).toEqual({ StreamEnabled: true, StreamViewType: view });
+  });
+});
+
+describe('tags', () => {
+  it('a = 1 and b = "": both sent, the empty value kept', async () => {
+    await opened();
+    fillValid();
+    addTag('a', '1');
+    addTag('b', '');
+    fireEvent.click(createButton());
+
+    expect((await sentCreate())['Tags']).toEqual([
+      { Key: 'a', Value: '1' },
+      { Key: 'b', Value: '' },
+    ]);
+  });
+
+  it.each([
+    [
+      'a key used twice',
+      [
+        ['a', '1'],
+        ['a', '2'],
+      ],
+      'This key is already used.',
+    ],
+    ['an aws: key', [['aws:x', '1']], 'A key cannot begin with “aws:”.'],
+    ['a 51st row', Array.from({ length: 51 }, (_, index) => [`k${String(index)}`, 'v']), undefined],
+    ['a key of 129 characters', [['k'.repeat(129), '1']], 'A key can have up to 128 characters.'],
+    ['a value of 257 characters', [['a', 'v'.repeat(257)]], 'A value can have up to 256 characters.'],
+  ] as const)('%s is refused at the row and nothing is sent', async (_, rows, message) => {
+    await opened();
+    fillValid();
+    for (const [key, value] of rows) addTag(key as string, value as string);
+
+    fireEvent.click(createButton());
+
+    expect(engine.of('CreateTable')).toHaveLength(0);
+    if (message !== undefined) {
+      expect(tagErrors()).toContain(message);
+    }
+  });
+});
+
+describe('a refusal after the new choices', () => {
+  it('the form keeps every choice', async () => {
+    engine.createAnswer = () => refused(400, 'ValidationException', 'no');
+    const { router } = await opened();
+    fillValid();
+    choose('Table class', 'infrequent');
+    fireEvent.click(deletionProtection());
+    choose('Encryption', 'kms');
+    await chooseKey(keyArn('rsa'));
+    choose('Stream', 'NEW_IMAGE');
+    addTag('a', '1');
+
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(formAlert()).not.toBeNull();
+    });
+    expect(router.state.location.pathname).toBe(CREATE_PATH);
+    expect(radioButtons('Table class').map((button) => button.findNativeInput().getElement().checked)).toEqual([
+      false,
+      true,
+    ]);
+    expect(deletionProtection()).toBeChecked();
+    expect(field('Encryption').findControl()?.findRadioGroup()?.findInputByValue('kms')?.getElement()).toBeChecked();
+    expect(text(field('KMS key').getElement())).toContain('alias/rsa');
+    expect(field('Stream').findControl()?.findRadioGroup()?.findInputByValue('NEW_IMAGE')?.getElement()).toBeChecked();
+    expect(PAGE.findAttributeEditor()?.findRows()).toHaveLength(1);
   });
 });
