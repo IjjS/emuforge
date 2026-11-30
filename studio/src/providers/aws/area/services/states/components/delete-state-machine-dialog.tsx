@@ -28,8 +28,7 @@ export interface DeleteStateMachineDialogProps {
   onDismiss: () => void;
 }
 
-const BODY =
-  'The state machine is removed from your local emulator. This cannot be undone.';
+const BODY = 'The state machine is removed from your local emulator. This cannot be undone.';
 
 const NOT_IMPLEMENTED: RequestFailure = { kind: 'not-implemented', operation: OPERATIONS.deleteStateMachine };
 

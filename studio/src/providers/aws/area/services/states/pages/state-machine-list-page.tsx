@@ -83,7 +83,12 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
   if (readItems !== items) {
     // A new read: a selected machine it no longer shows is not selected any more, unless its dialog is open.
     setReadItems(items);
-    if (shown !== undefined && selected !== undefined && !deleteOpen && !shown.some((row) => row.arn === selected.arn)) {
+    if (
+      shown !== undefined &&
+      selected !== undefined &&
+      !deleteOpen &&
+      !shown.some((row) => row.arn === selected.arn)
+    ) {
       setSelected(undefined);
     }
   }
