@@ -482,6 +482,35 @@ describe('S6, stop', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 
+  it('says "ended" and not "stopped" when the stop answers 200 and the read after it answers SUCCEEDED', async () => {
+    vi.mocked(describeExecution).mockResolvedValueOnce(found(RUNNING));
+    vi.mocked(describeExecution).mockResolvedValue(found(ended('SUCCEEDED')));
+    vi.mocked(stopExecution).mockResolvedValue(undefined);
+    renderPage();
+    await stopWith();
+    await waitFor(() => {
+      expect(flashText()).toContain('Execution run-1 ended: Succeeded. It can no longer be stopped.');
+    });
+    expect(flashText()).not.toContain('Execution run-1 stopped.');
+    expect(ui.findModal()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+  });
+
+  it('says "stopped" and focuses "Refresh" when the stop answers 200 and the read after it answers ABORTED', async () => {
+    vi.mocked(describeExecution).mockResolvedValueOnce(found(RUNNING));
+    vi.mocked(describeExecution).mockResolvedValue(found({ ...RUNNING, status: 'ABORTED', stopDate: STOP }));
+    vi.mocked(stopExecution).mockResolvedValue(undefined);
+    renderPage();
+    await stopWith();
+    await waitFor(() => {
+      expect(flashText()).toContain('Execution run-1 stopped.');
+    });
+    expect(flashText()).not.toContain('ended');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+    });
+  });
+
   const ORDERS = [
     ['the execution answers first', true],
     ['the history answers first', false],
@@ -513,9 +542,8 @@ describe('S6, stop', () => {
       await waitFor(() => {
         expect(describes()).toHaveLength(3);
       });
-      await waitFor(() => {
-        expect(flashText()).toContain('Execution run-1 stopped.');
-      });
+      // What the flash says waits for the read after the stop.
+      expect(flashText()).toBe('');
       const stoppedRead = found({ ...RUNNING, status: 'ABORTED', stopDate: STOP });
       await act(async () => {
         if (executionFirst) {
