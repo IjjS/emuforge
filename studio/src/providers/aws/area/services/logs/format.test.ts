@@ -84,6 +84,9 @@ describe('log group values', () => {
     expect(logGroupClassText('STANDARD')).toBe('Standard');
     expect(logGroupClassText('INFREQUENT_ACCESS')).toBe('Infrequent Access');
     expect(logGroupClassText('DELIVERY')).toBe('Delivery');
+    expect(logGroupClassText('ESSENTIALS')).toBe('Essentials');
+    expect(logGroupClassText('FUTURE_CLASS' as 'STANDARD')).toBe('FUTURE_CLASS');
+    expect(logGroupClassText(undefined)).toBe('-');
     expect(deletionProtectionText(true)).toBe('On');
     expect(deletionProtectionText(false)).toBe('Off');
   });

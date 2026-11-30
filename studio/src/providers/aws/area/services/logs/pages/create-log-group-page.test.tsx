@@ -8,6 +8,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { aws, buttonIn, modal as openModal, modalButton } from '../logs-test-utils.test';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
 import { RequestError } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
@@ -16,6 +17,10 @@ import { CREATE_LOG_GROUP_PATH, LOG_GROUPS_PATH } from '../format';
 import { createLogGroup, putRetentionPolicy } from '../group-create-api';
 import { CreateLogGroupPage } from './create-log-group-page';
 
+vi.mock('../../../components/kms-key-choices', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../components/kms-key-choices')>();
+  return { ...real, kmsKeyChoices: vi.fn() };
+});
 vi.mock('../group-create-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../group-create-api')>()),
   createLogGroup: vi.fn(),
@@ -26,6 +31,16 @@ const ENGINE = 'http://127.0.0.1:8309';
 const NAME = '/app#new';
 const GROUP_PATH = '/aws/logs/log-groups/group/%2Fapp%23new';
 const DAYS = [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653];
+const KEYS: KmsKeyChoice[] = [
+  {
+    id: 'alpha',
+    arn: 'arn:aws:kms:us-east-1:000000000000:key/alpha',
+    aliases: ['alias/alpha'],
+    spec: 'SYMMETRIC_DEFAULT',
+  },
+  { id: 'rsa', arn: 'arn:aws:kms:us-east-1:000000000000:key/rsa', aliases: ['alias/rsa'], spec: 'RSA_2048' },
+];
+const keySource = vi.mocked(kmsKeyChoices);
 const create = vi.mocked(createLogGroup);
 const put = vi.mocked(putRetentionPolicy);
 const show = vi.fn<PageFlash['show']>();
@@ -36,6 +51,19 @@ beforeEach(() => {
   vi.resetAllMocks();
   create.mockResolvedValue({ $metadata: {} });
   put.mockResolvedValue({ $metadata: {} });
+  keySource.mockImplementation((endpoint, narrowing) => ({
+    key: ['test', 'kms', narrowing?.spec],
+    endpoint,
+    operation: 'ListKeys',
+    filtering: 'local',
+    readAgainOnOpen: true,
+    read: () => Promise.resolve({ items: KEYS }),
+    optionOf: (key) => ({
+      value: key.arn,
+      label: key.aliases[0] ?? key.id,
+      description: [...key.aliases, key.spec].join(' · '),
+    }),
+  }));
 });
 
 function FormInArea() {
@@ -103,6 +131,13 @@ function choose(label: string, value: string) {
   act(() => control.selectOptionByValue(value));
 }
 
+async function chooseKey(value: string) {
+  const control = select('KMS key');
+  act(() => control.openDropdown());
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
+  act(() => control.selectOptionByValue(value));
+}
+
 function addTag(key: string, value: string) {
   const editor = required(page.findAttributeEditor(), 'Tags');
   act(() => required(editor.findAddButton(), 'Add tag').click());
@@ -162,7 +197,7 @@ const connectionFailures = [
   },
 ] as const;
 
-it('opens with the name constraint, the three described classes, Never expire and protection off', () => {
+it('opens with the name constraint, the four described classes, Never expire and protection off', () => {
   open();
   expect(resources).toHaveBeenCalledWith({ word: 'log groups' });
   expect(field('Log group name').findConstraint()?.getElement()).toHaveTextContent(
@@ -174,7 +209,7 @@ it('opens with the name constraint, the three described classes, Never expire an
   expect(required(page.findCheckbox(), 'Deletion protection').findNativeInput().getElement()).not.toBeChecked();
   act(() => logClass.openDropdown());
   const classes = logClass.findDropdown();
-  expect(classes.findOptions()).toHaveLength(3);
+  expect(classes.findOptions()).toHaveLength(4);
   for (const [value, label, description] of [
     ['STANDARD', 'Standard', 'Log events can be put, read and searched.'],
     [
@@ -183,6 +218,7 @@ it('opens with the name constraint, the three described classes, Never expire an
       'Log events can be put. The emulator refuses to read or search them in this class.',
     ],
     ['DELIVERY', 'Delivery', 'Log events can be put. The emulator refuses to read or search them in this class.'],
+    ['ESSENTIALS', 'Essentials', 'Log events can be put. The emulator refuses to read or search them in this class.'],
   ] as const) {
     const option = classes.findOptionByValue(value);
     expect(option?.findLabel().getElement()).toHaveTextContent(label);
@@ -380,7 +416,7 @@ it('reports an invalid name and an invalid tag on their fields without sending a
   submit();
   const error = page.findAttributeEditor()?.findRows().at(-1)?.findField(1)?.findError()?.getElement();
   expect(error).toBeVisible();
-  expect(error).toHaveTextContent('A tag key cannot start with aws:.');
+  expect(error).toHaveTextContent('A key cannot begin with “aws:”.');
   expect(create).not.toHaveBeenCalled();
   expect(put).not.toHaveBeenCalled();
 });
@@ -408,4 +444,137 @@ it('offers to discard edits, keeps them on request and discards without sending 
   expectLogGroupsPage();
   expect(create).not.toHaveBeenCalled();
   expect(put).not.toHaveBeenCalled();
+});
+
+it('creates in the class Essentials', async () => {
+  open();
+  nameGroup(NAME);
+  choose('Log class', 'ESSENTIALS');
+  submit();
+  await waitFor(expectSuccess);
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    ENGINE,
+    { logGroupName: NAME, logGroupClass: 'ESSENTIALS' },
+    expect.any(AbortSignal),
+  );
+});
+
+it('starts "KMS key" on "No key" with its sentence and offers every enabled key whatever its spec', async () => {
+  open();
+  expect(field('KMS key').findDescription()?.getElement()).toHaveTextContent(
+    "The key's policy must let CloudWatch Logs use the key, or the emulator refuses it.",
+  );
+  const control = select('KMS key');
+  expect(control.findTrigger().getElement()).toHaveTextContent('No key');
+  act(() => control.openDropdown());
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(KEYS[0]?.arn ?? '')).not.toBeNull());
+  const dropdown = control.findDropdown();
+  expect(dropdown.findOptions().map((option) => option.getElement().getAttribute('data-value'))).toEqual([
+    '',
+    ...KEYS.map(({ arn }) => arn),
+  ]);
+  expect(dropdown.findOptionByValue('')?.findDescription()?.getElement()).toHaveTextContent(
+    'No key is sent. The group reports no key.',
+  );
+  expect(keySource).toHaveBeenCalledWith(ENGINE);
+  expect(keySource.mock.calls.every(([, narrowing]) => narrowing === undefined)).toBe(true);
+});
+
+it('sends no kmsKeyId for "No key" and the key\'s ARN for a chosen key', async () => {
+  open();
+  nameGroup(NAME);
+  submit();
+  await waitFor(expectSuccess);
+  expect(create.mock.calls[0]?.[1]).not.toHaveProperty('kmsKeyId');
+
+  create.mockClear();
+  handOver.mockClear();
+  document.body.innerHTML = '';
+  open();
+  nameGroup(NAME);
+  await chooseKey(KEYS[1]?.arn ?? '');
+  submit();
+  await waitFor(expectSuccess);
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    ENGINE,
+    { logGroupName: NAME, logGroupClass: 'STANDARD', kmsKeyId: KEYS[1]?.arn },
+    expect.any(AbortSignal),
+  );
+});
+
+it('sends the tags with an empty value kept', async () => {
+  open();
+  nameGroup(NAME);
+  addTag('a', '1');
+  addTag('b', '');
+  submit();
+  await waitFor(expectSuccess);
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    ENGINE,
+    { logGroupName: NAME, logGroupClass: 'STANDARD', tags: { a: '1', b: '' } },
+    expect.any(AbortSignal),
+  );
+});
+
+it.each([
+  [
+    'a key used twice',
+    [
+      ['a', '1'],
+      ['a', '2'],
+    ],
+    'This key is already used.',
+  ],
+  ['an aws: key', [['aws:x', '1']], 'A key cannot begin with “aws:”.'],
+  ['a key of 129 characters', [['k'.repeat(129), '']], 'A key can have up to 128 characters.'],
+  ['a value of 257 characters', [['team', 'v'.repeat(257)]], 'A value can have up to 256 characters.'],
+] as const)('refuses %s at its row and sends nothing', (_label, rows, message) => {
+  open();
+  nameGroup(NAME);
+  for (const [key, value] of rows) addTag(key, value);
+  submit();
+  const errors = (page.findAttributeEditor()?.findRows() ?? []).flatMap((row) =>
+    [0, 1].flatMap(
+      (at) =>
+        row
+          .findField(at + 1)
+          ?.findError()
+          ?.getElement().textContent ?? [],
+    ),
+  );
+  expect(errors).toEqual([message]);
+  expect(create).not.toHaveBeenCalled();
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('holds "Add tag" back at the 50th tag and says why', () => {
+  open();
+  const editor = required(page.findAttributeEditor(), 'Tags');
+  const add = required(editor.findAddButton(), 'Add tag');
+  for (let at = 0; at < 50; at += 1) act(() => add.click());
+  expect(editor.findRows()).toHaveLength(50);
+  expect(add.getElement()).toBeDisabled();
+  expect(editor.getElement()).toHaveTextContent('A log group can have up to 50 tags.');
+});
+
+it('keeps the key, the class and the tags when the emulator refuses the create', async () => {
+  create.mockRejectedValueOnce(refusal('CreateLogGroup', 'The key is refused.'));
+  open();
+  nameGroup(NAME);
+  choose('Log class', 'ESSENTIALS');
+  await chooseKey(KEYS[0]?.arn ?? '');
+  addTag('team', 'core');
+  submit();
+  await waitFor(() =>
+    expect(show).toHaveBeenCalledWith([expect.objectContaining({ type: 'error', header: 'CreateLogGroup failed' })]),
+  );
+  expect(select('Log class').findTrigger().getElement()).toHaveTextContent('Essentials');
+  expect(select('KMS key').findTrigger().getElement()).toHaveTextContent('alias/alpha');
+  const [key, value] = required(
+    required(page.findAttributeEditor(), 'Tags').findRows()[0],
+    'First tag row',
+  ).findFields();
+  expect(nativeInput(required(key, 'Tag key').getElement())).toHaveValue('team');
+  expect(nativeInput(required(value, 'Tag value').getElement())).toHaveValue('core');
+  expect(handOver).not.toHaveBeenCalled();
 });
