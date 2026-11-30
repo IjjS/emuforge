@@ -222,7 +222,7 @@ export type Seeded = ReturnType<typeof seeded>;
  */
 export function seeded(ctx: Ctx, tag: string) {
   const port = ctx.emulatorPort;
-  const prefix = checkPrefix(ctx, tag);
+  const prefix = checkPrefix(ctx, `sm-${tag}`);
   const sm = new SecretsManager(config(ctx, port));
   const kms = new KMS(config(ctx, port));
   const ec2 = new EC2(config(ctx, port));
@@ -231,6 +231,7 @@ export function seeded(ctx: Ctx, tag: string) {
   const names = new Set<string>();
   const keys: string[] = [];
   const functions: string[] = [];
+  const roles: string[] = [];
 
   /** Every secret a direct `ListSecrets` gives, planned deletions included or not, over its pages. */
   async function listed(planned: boolean): Promise<SecretListEntry[]> {
@@ -250,10 +251,14 @@ export function seeded(ctx: Ctx, tag: string) {
 
   ctx.own({
     dispose: async () => {
+      const failed: unknown[] = [];
+      const each = async <T>(of: Iterable<T>, remove: (one: T) => Promise<unknown>): Promise<void> => {
+        for (const one of of) await remove(one).catch((error: unknown) => failed.push(error));
+      };
       try {
         const present = await held();
-        for (const name of names) {
-          if (!present.has(name)) continue;
+        await each(names, async (name) => {
+          if (!present.has(name)) return;
           try {
             const regions = ((await sm.describeSecret({ SecretId: name })).ReplicationStatus ?? []).flatMap((replica) =>
               replica.Region ? [replica.Region] : [],
@@ -267,12 +272,12 @@ export function seeded(ctx: Ctx, tag: string) {
             const still = (await listed(true)).find((secret) => secret.Name === name);
             if (still !== undefined && still.DeletedDate === undefined) throw error;
           }
-        }
-        for (const name of functions) {
-          await lambda.deleteFunction({ FunctionName: name });
-          await iam.deleteRole({ RoleName: name });
-        }
-        for (const KeyId of keys) await kms.scheduleKeyDeletion({ KeyId, PendingWindowInDays: 7 });
+        });
+        // Each kind is removed on its own: a removal that fails leaves the others to be tried, and is thrown after.
+        await each(functions, (FunctionName) => lambda.deleteFunction({ FunctionName }));
+        await each(roles, (RoleName) => iam.deleteRole({ RoleName }));
+        await each(keys, (KeyId) => kms.scheduleKeyDeletion({ KeyId, PendingWindowInDays: 7 }));
+        if (failed.length > 0) throw failed[0];
       } finally {
         for (const client of [sm, kms, ec2, iam, lambda]) client.destroy();
       }
@@ -331,6 +336,7 @@ export function seeded(ctx: Ctx, tag: string) {
           Statement: [{ Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' }],
         }),
       });
+      roles.push(name);
       if (!role.Role?.Arn) throw new EnvError('a direct CreateRole gave no ARN');
       await lambda.createFunction({
         FunctionName: name,

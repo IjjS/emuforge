@@ -200,7 +200,7 @@ export type Seeded = ReturnType<typeof seeded>;
  */
 export function seeded(ctx: Ctx, tag: string) {
   const port = ctx.emulatorPort;
-  const prefix = `/${checkPrefix(ctx, tag)}`;
+  const prefix = `/${checkPrefix(ctx, `ssm-${tag}`)}`;
   const ssm = new SSM(config(ctx, port));
   const kms = new KMS(config(ctx, port));
   const ec2 = new EC2(config(ctx, port));

@@ -55,15 +55,24 @@ test('studio.secretsmanager-forms-choose-key-function-and-region', async ({ ctx,
   );
   if (!stored) await f.seed({ KmsKeyId: k.arn });
 
-  await lines.line('Change its key to "Default key" → the emulator reports the default key Studio asked for', async () => {
-    await detail(page, f.name);
-    await button(page, 'Change encryption key').click(ACTION);
-    const keys = await openSelect(formField(modal(page), 'KMS key'));
-    await keys.choose('');
-    await expect(triggerOf(formField(modal(page), 'KMS key')), '"Default key" chosen').toContainText('Default key');
-    await submit(page, 'Save changes');
-    expect((await f.describe()).KmsKeyId, "the secret's key, directly").toBe('alias/aws/secretsmanager');
-  });
+  await lines.line(
+    'Change its key to "Default key" → the emulator reports the key it reports for a secret set to the default key directly',
+    async () => {
+      // What the emulator reports for the default key is read from it: a second secret, made with K and set back directly.
+      const other = `${f.name}-direct`;
+      await f.client.createSecret({ Name: other, SecretString: 'fixture text', KmsKeyId: k.arn });
+      await f.client.updateSecret({ SecretId: other, KmsKeyId: '' });
+      const direct = (await f.client.describeSecret({ SecretId: other })).KmsKeyId;
+      if (direct === k.arn) throw new EnvError('a direct UpdateSecret with an empty KmsKeyId left the key K');
+      await detail(page, f.name);
+      await button(page, 'Change encryption key').click(ACTION);
+      const keys = await openSelect(formField(modal(page), 'KMS key'));
+      await keys.choose('');
+      await expect(triggerOf(formField(modal(page), 'KMS key')), '"Default key" chosen').toContainText('Default key');
+      await submit(page, 'Save changes');
+      expect((await f.describe()).KmsKeyId, "the secret's key, directly").toBe(direct);
+    },
+  );
 
   await lines.line(
     'Configure rotation: choose the function, the schedule expression `rate(10 days)`, window `3h`, save → the emulator reports that function, `ScheduleExpression` `rate(10 days)` and `Duration` `3h`',

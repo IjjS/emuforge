@@ -49,8 +49,6 @@ async function expectList(page: Page): Promise<void> {
 
 // ---------------------------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------------------------
-
 /** A text that would be markup if it were not shown as text (R12). */
 const MARKUP = '<img src=x onerror=alert(1)>';
 

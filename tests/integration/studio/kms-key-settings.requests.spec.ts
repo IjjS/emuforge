@@ -118,9 +118,8 @@ test('studio.kms-request-alias-targets-past-a-page-of-aliases', async ({ ctx, st
   await given.kms.createAlias({ AliasName: last, TargetKeyId: first.KeyId });
   const firstPage = await given.kms.listAliases({});
   expect(firstPage.Truncated, 'a direct ListAliases with no limit says there are more').toBe(true);
-  ctx.log(
-    `the alias read for is ${(firstPage.Aliases ?? []).some((alias) => alias.AliasName === last) ? 'on' : 'past'} the first page of a direct ListAliases`,
-  );
+  if ((firstPage.Aliases ?? []).some((alias) => alias.AliasName === last))
+    throw new EnvError('the alias read for is on the first page of a direct ListAliases: the Given is not arranged');
 
   const source = targets.aliasTargetChoices(studio.endpoint, last);
   const offered = (await everyPage((token) => source.read(studio.endpoint, '', token, studio.signal))).flat();

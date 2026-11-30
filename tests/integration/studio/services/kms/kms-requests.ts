@@ -259,7 +259,7 @@ export type Seeded = ReturnType<typeof seeded>;
 /** The Given of one check, and its cleanup (the head of this file). */
 export function seeded(ctx: Ctx, tag: string) {
   const port = ctx.emulatorPort;
-  const prefix = checkPrefix(ctx, tag);
+  const prefix = checkPrefix(ctx, `kms-${tag}`);
   const kms = new KMS(config(ctx, port));
   const iam = new IAM(config(ctx, port));
   const ssm = new SSM(config(ctx, port));
