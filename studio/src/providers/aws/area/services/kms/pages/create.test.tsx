@@ -493,6 +493,24 @@ describe('Create key', () => {
       });
     });
 
+    it('sends the description typed with the spec and the usage', async () => {
+      const { calls } = openCreate((operation) => (operation === 'CreateKey' ? { body: metadata() } : undefined));
+      await waitFor(() => expect(heading('Create key')).toBeVisible());
+
+      chooseOption('Key spec', 'RSA_2048');
+      chooseOption('Key usage', 'SIGN_VERIFY');
+      enterDescription(DESCRIPTION);
+      await click('Create key');
+
+      await waitFor(() => expect(createCalls(calls)).toHaveLength(1));
+      expect(createCalls(calls)[0]?.[1]).toEqual({
+        KeySpec: 'RSA_2048',
+        KeyUsage: 'SIGN_VERIFY',
+        Origin: 'AWS_KMS',
+        Description: DESCRIPTION,
+      });
+    });
+
     it('refuses a tag key that begins aws: and sends nothing', async () => {
       const { calls } = openCreate();
       await waitFor(() => expect(heading('Create key')).toBeVisible());

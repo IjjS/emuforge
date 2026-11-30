@@ -838,6 +838,23 @@ describe('Key lifecycle', () => {
     await waitFor(() => expect(field('Description')).toHaveTextContent(draft));
   });
 
+  it('makes Save unavailable while the description equals the one read, and available once it differs', async () => {
+    emulate(key('Enabled'));
+    open();
+    await expectActions(['Edit description', 'Disable key', 'Schedule key deletion']);
+    await opened('Edit description');
+    const description = within(dialog().findContent().getElement()).getByRole('textbox');
+    expect(description).toHaveValue('Local orders');
+    expect(usable(dialogButton('Save'))).toBe(false);
+
+    fireEvent.change(description, { target: { value: 'Local invoices' } });
+    expect(usable(dialogButton('Save'))).toBe(true);
+
+    fireEvent.change(description, { target: { value: 'Local orders' } });
+    expect(usable(dialogButton('Save'))).toBe(false);
+    expect(sent(UpdateKeyDescriptionCommand)).toHaveLength(0);
+  });
+
   it('blocks submission when refreshed metadata makes an open Disable key dialog ineligible', async () => {
     const client = new QueryClient();
     const emulator = emulate(key('Enabled'));

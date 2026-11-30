@@ -1,5 +1,6 @@
 import {
   CreateAliasCommand,
+  DeleteAliasCommand,
   DescribeKeyCommand,
   ListAliasesCommand,
   ListKeysCommand,
@@ -715,6 +716,100 @@ describe('key labels', () => {
       expect(within(content.getElement()).getByRole('textbox', { name: 'Value' })).toHaveValue('local development');
     },
   );
+
+  it('adds, edits and removes a tag, sending one write each and reading the tags again', async () => {
+    let tags: { TagKey: string; TagValue: string }[] = [];
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListResourceTagsCommand) return { Tags: tags };
+      if (command instanceof TagResourceCommand) {
+        const written = command.input.Tags ?? [];
+        tags = [
+          ...tags.filter((tag) => !written.some((entry) => entry.TagKey === tag.TagKey)),
+          ...written.map((entry) => ({ TagKey: entry.TagKey ?? '', TagValue: entry.TagValue ?? '' })),
+        ];
+        return {};
+      }
+      if (command instanceof UntagResourceCommand) {
+        tags = tags.filter((tag) => !(command.input.TagKeys ?? []).includes(tag.TagKey));
+        return {};
+      }
+      return {};
+    });
+    const writes = (type: typeof TagResourceCommand | typeof UntagResourceCommand) =>
+      send.mock.calls.filter(([command]) => command instanceof type).map(([command]) => command.input);
+    open();
+
+    await waitFor(() => expectEmpty('Tags', 'No tags'));
+    clickButton('Add tag');
+    const add = await labelModal('Add tag');
+    fireEvent.change(within(add.content.getElement()).getByRole('textbox', { name: 'Tag name' }), {
+      target: { value: 'team' },
+    });
+    fireEvent.change(within(add.content.getElement()).getByRole('textbox', { name: 'Value' }), {
+      target: { value: 'original' },
+    });
+    fireEvent.click(add.footer.getByRole('button', { name: 'Add tag' }));
+    await waitFor(() => expectFlash('success', /^Tag added\.$/));
+    expect(writes(TagResourceCommand)).toEqual([{ KeyId: keyId, Tags: [{ TagKey: 'team', TagValue: 'original' }] }]);
+    await waitFor(() => expectTag('team', 'original'));
+
+    const row = labelRow('Tags', 'team');
+    fireEvent.click(within(row.element).getByRole('button', { name: 'Edit tag team' }));
+    const edit = await labelModal('Edit tag');
+    fireEvent.change(within(edit.content.getElement()).getByRole('textbox', { name: 'Value' }), {
+      target: { value: 'updated' },
+    });
+    fireEvent.click(edit.footer.getByRole('button', { name: 'Save tag' }));
+    await waitFor(() => expectFlash('success', /^Tag updated\.$/));
+    expect(writes(TagResourceCommand)).toHaveLength(2);
+    expect(writes(TagResourceCommand)[1]).toEqual({ KeyId: keyId, Tags: [{ TagKey: 'team', TagValue: 'updated' }] });
+    await waitFor(() => expectTag('team', 'updated'));
+
+    fireEvent.click(within(labelRow('Tags', 'team').element).getByRole('button', { name: 'Remove tag team' }));
+    const remove = await labelModal('Remove tag');
+    fireEvent.change(within(remove.content.getElement()).getByRole('textbox'), { target: { value: 'remove' } });
+    fireEvent.click(remove.footer.getByRole('button', { name: 'Remove tag' }));
+    await waitFor(() => expectFlash('success', /^Tag removed\.$/));
+    expect(writes(UntagResourceCommand)).toEqual([{ KeyId: keyId, TagKeys: ['team'] }]);
+    await waitFor(() => expectEmpty('Tags', 'No tags'));
+  });
+
+  it('creates an alias and deletes it after the word is typed, reading the aliases again each time', async () => {
+    let aliases: string[] = [];
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListAliasesCommand) {
+        return { Aliases: aliases.map((name) => ({ AliasName: name, TargetKeyId: keyId })) };
+      }
+      if (command instanceof CreateAliasCommand) {
+        aliases = [command.input.AliasName ?? ''];
+        return {};
+      }
+      if (command instanceof DeleteAliasCommand) {
+        aliases = aliases.filter((name) => name !== command.input.AliasName);
+        return {};
+      }
+      return {};
+    });
+    open();
+
+    await waitFor(() => expectEmpty('Aliases', 'No aliases'));
+    await submitLabel('Create alias', 'Alias name', alias);
+    await waitFor(() => expectFlash('success', /^Alias created\.$/));
+    await waitFor(() => expect(labelRow('Aliases', alias).cell(1)).toBeVisible());
+
+    fireEvent.click(within(labelRow('Aliases', alias).element).getByRole('button', { name: `Delete alias ${alias}` }));
+    const { content, footer } = await labelModal('Delete alias');
+    const confirm = footer.getByRole('button', { name: 'Delete alias' });
+    fireEvent.click(confirm);
+    expect(send.mock.calls.some(([command]) => command instanceof DeleteAliasCommand)).toBe(false);
+    fireEvent.change(within(content.getElement()).getByRole('textbox'), { target: { value: 'delete' } });
+    fireEvent.click(confirm);
+
+    await waitFor(() => expectFlash('success', /^Alias deleted\.$/));
+    await waitFor(() => expectEmpty('Aliases', 'No aliases'));
+    const deletes = send.mock.calls.filter(([command]) => command instanceof DeleteAliasCommand);
+    expect(deletes.map(([command]) => command.input)).toEqual([{ AliasName: alias }]);
+  });
 
   it('offers no alias on a key pending deletion and says why', async () => {
     send.mockResolvedValue({});
