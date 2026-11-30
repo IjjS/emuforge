@@ -5,13 +5,13 @@ import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
-import Select from '@cloudscape-design/components/select';
+import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
-import type { RequestFailure } from '../../../../../../lib/aws/request';
+import { refusalMessage, reportedServiceCode, type RequestFailure } from '../../../../../../lib/aws/request';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import { actionFailureItem } from '../../../components/failure-states';
@@ -84,9 +84,13 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
   const busy = useRef(false);
   const nameInput = useRef<InputProps.Ref>(null);
   const tagsRef = useRef<TagsFieldRef>(null);
+  const keySelect = useRef<SelectProps.Ref>(null);
+  const [keyRefusal, setKeyRefusal] = useState<string>();
 
   function change(patch: Partial<CreateLogGroupForm>) {
-    if (!busy.current) setForm((current) => ({ ...current, ...patch }));
+    if (busy.current) return;
+    if ('kmsKey' in patch) setKeyRefusal(undefined);
+    setForm((current) => ({ ...current, ...patch }));
   }
 
   const leave = () => void navigate(LOG_GROUPS_PATH);
@@ -118,6 +122,7 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
 
     const signal = pageSignal();
     busy.current = true;
+    setKeyRefusal(undefined);
     setPending(true);
     try {
       await createLogGroup(engineOrigin, createGroupInput({ ...form, tags: tagCheck.tags }), signal);
@@ -128,6 +133,13 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
       setPending(false);
       busy.current = false;
       flash.show([groupWriteFailure(failure, engineOrigin)]);
+      if (form.kmsKey !== undefined && reportedServiceCode(failure) === 'AccessDeniedException') {
+        const message = refusalMessage(failure);
+        if (message !== undefined && message !== '') {
+          setKeyRefusal(message);
+          setTimeout(() => keySelect.current?.focus(), 0);
+        }
+      }
       return;
     }
     if (signal.aborted) return;
@@ -203,12 +215,13 @@ export function CreateLogGroupPage({ connection }: ScreenPageProps) {
                     }}
                   />
                 </FormField>
-                <FormField label="KMS key" description={KMS_KEY_FIELD_DESCRIPTION}>
+                <FormField label="KMS key" description={KMS_KEY_FIELD_DESCRIPTION} errorText={keyRefusal}>
                   <ChoiceSelect<KmsKeyChoice>
                     source={kmsKeyChoices(engineOrigin)}
                     connection={connection}
                     things="KMS keys"
-                    ariaLabel="KMS key"
+                    selectRef={keySelect}
+                    invalid={keyRefusal !== undefined}
                     fixed="No key"
                     fixedDescription={NO_KEY_DESCRIPTION}
                     value={form.kmsKey}
