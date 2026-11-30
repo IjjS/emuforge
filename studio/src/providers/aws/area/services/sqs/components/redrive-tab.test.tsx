@@ -632,6 +632,17 @@ describe('the move form', () => {
     });
   });
 
+  it('the description is "… back to its source queues", and "… to {destination}" once another queue is chosen', async () => {
+    await openRedrive();
+    expect(description()).toBe('Move the messages of orders-dlq back to its source queues');
+
+    chooseAnother();
+    expect(description()).toBe('Move the messages of orders-dlq back to its source queues');
+    await filterQueues('', ['orders', 'parking', 'payments']);
+    await chooseQueue('parking');
+    expect(description()).toBe('Move the messages of orders-dlq to parking');
+  });
+
   it('"Another queue" → a select filled by prefix from the queue list; the chosen ARN is sent with no read of it', async () => {
     await openRedrive();
     expect(PAGE.findSelect()).toBeNull();
