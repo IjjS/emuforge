@@ -145,6 +145,32 @@ function Details({ connection }: { connection: AreaConnection }) {
   );
 }
 
+function renderGroupDetails(shown: LogGroup) {
+  function Shown() {
+    const tags = useLogGroupTags(engineOrigin, shown.logGroupName ?? '');
+    return (
+      <GroupDetails
+        connection={{ engineOrigin, result: connected }}
+        group={shown}
+        tags={tags}
+        groupLoading={false}
+        protectionPending={false}
+        protectionUnavailable={false}
+        onEditRetention={vi.fn()}
+        onSwitchProtection={vi.fn()}
+        onManageTags={vi.fn()}
+      />
+    );
+  }
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <Shown />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
 function renderDetails(result: AreaConnection['result'] = connected) {
   return render(
     <MemoryRouter>
@@ -184,6 +210,16 @@ it('shows the group values, the copy control, and tag keys and values as text', 
   expect(table?.findBodyCell(1, 2)?.getElement()).toHaveTextContent(value);
   expect(rowLink(tableByHeading('Tags'), 'example') ?? null).not.toBeInTheDocument();
   expect(read).toHaveBeenCalledWith(engineOrigin, group.logGroupName, expect.any(AbortSignal));
+});
+
+it("shows the class Essentials and the group's KMS key, or None without one", () => {
+  const keyArn = 'arn:aws:kms:us-east-1:000000000000:key/1234';
+  const { unmount } = renderGroupDetails({ ...group, logGroupClass: 'ESSENTIALS' as 'STANDARD', kmsKeyId: keyArn });
+  expect(detailValue('Class')).toHaveTextContent('Essentials');
+  expect(detailValue('KMS key')).toHaveTextContent(keyArn);
+  unmount();
+  renderGroupDetails(group);
+  expect(detailValue('KMS key')).toHaveTextContent('None');
 });
 
 it.each(failures)(

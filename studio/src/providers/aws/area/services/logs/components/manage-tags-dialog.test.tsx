@@ -175,8 +175,44 @@ it('opens with current tags, closes without requests for an unchanged save, and 
     ?.findError()
     ?.getElement();
   expect(error).toBeVisible();
-  expect(error).toHaveTextContent('A tag key cannot start with aws:.');
+  expect(error).toHaveTextContent('A key cannot begin with “aws:”.');
   expect(sent).toEqual([]);
+});
+
+it.each([
+  ['a key used twice', 'a', 'x', 'This key is already used.'],
+  ['a key of 129 characters', 'k'.repeat(129), '', 'A key can have up to 128 characters.'],
+  ['a value of 257 characters', 'fresh', 'v'.repeat(257), 'A value can have up to 256 characters.'],
+])('refuses %s at its row and sends neither TagLogGroup nor UntagLogGroup', async (_label, key, value, message) => {
+  const sent = writes();
+  renderGroup();
+  await waitForInitialTags();
+  const { dialog, save } = await open();
+  fireEvent.click(modalButton(dialog, 'Remove tag b'));
+  addTag(dialog, key, value);
+  fireEvent.click(save);
+  const errors = dialog
+    .findContent()
+    .findAllFormFields()
+    .flatMap((field) => field.findError()?.getElement().textContent ?? []);
+  expect(errors).toEqual([message]);
+  expect(sent).toEqual([]);
+});
+
+it('holds "Add tag" back at 50 tags and says why', async () => {
+  listTags.mockResolvedValue(
+    Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`k${index.toString()}`, ''])),
+  );
+  writes();
+  renderGroup();
+  const action = await waitFor(() =>
+    requiredElement(buttonIn(tableByHeading('Tags')?.findHeaderSlot(), 'Manage tags')),
+  );
+  await waitFor(() => expect(action).toBeEnabled());
+  fireEvent.click(action);
+  const dialog = await openModal('Manage tags');
+  expect(modalButton(dialog, 'Add tag')).toHaveAttribute('aria-disabled', 'true');
+  expect(dialog.getElement()).toHaveTextContent('A log group can have up to 50 tags.');
 });
 
 it('keeps the draft and stops before the tag call when untag is refused', async () => {
