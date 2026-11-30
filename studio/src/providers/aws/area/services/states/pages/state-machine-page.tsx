@@ -37,7 +37,7 @@ import { STATE_MACHINES_TITLE } from './state-machine-list-page';
 // handed over and reads nothing more here.
 
 /** Why "Start execution" and "Edit" are unavailable while the machine is deleting. */
-export const DELETING_REASON = 'The state machine is being deleted';
+export const DELETING_REASON = 'The state machine is being deleted.';
 
 /** Why "Delete" is unavailable with no engine connection. */
 export const NO_ENGINE_REASON = 'No engine connection';
