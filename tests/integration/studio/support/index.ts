@@ -156,6 +156,7 @@ export {
 export { register as registerSecret, redact } from './secrets';
 export { startStack, type Stack, type StackOptions } from './stack';
 export { StudioServer, type StudioOptions } from './studio';
+export { asBrowser, loadStudio, type SentRequest } from './studio-source';
 export { waitFor } from './wait';
 export {
   areaRootStyle,
