@@ -6,7 +6,6 @@ import { randomBytes } from 'node:crypto';
 
 import { expect } from '../../support/check';
 import { ACTION } from '../../support/frame';
-import { type DirectEnv, objectPath, refusalMessage, s3Direct, shownDirect } from './s3';
 
 /** The page's address for bucket `name` at `prefix`: `/aws/s3/bucket/<name>/upload?prefix=<prefix>`. */
 export function uploadAddress(name: string, prefix = ''): string {
@@ -19,14 +18,6 @@ export const MIB = 1024 * 1024;
 /** "Uploaded `{n}` of `{m}` files." */
 export function uploadedText(n: number, m: number): string {
   return `Uploaded ${String(n)} of ${String(m)} files.`;
-}
-
-/** "Folder `{name}` created." and "A folder `{name}` already exists here." */
-export function folderCreated(name: string): string {
-  return `Folder ${name} created.`;
-}
-export function folderExists(name: string): string {
-  return `A folder ${name} already exists here.`;
 }
 
 /** A file to give the picker. */
@@ -97,38 +88,4 @@ export function uploadLink(page: Page) {
     .getByRole('link', { name: 'Upload', exact: true })
     .or(page.getByRole('main').getByRole('button', { name: 'Upload', exact: true }))
     .first();
-}
-
-/**
- * The emulator's message when `body` is put as `key` in one direct `PutObject` of `bucket`, which it refuses. A refusal
- * leaves the bucket as it was.
- */
-export async function putRefusalDirect(
-  env: DirectEnv,
-  port: number,
-  bucket: string,
-  key: string,
-  body: Buffer,
-  contentType: string,
-): Promise<string> {
-  const answer = await s3Direct(env, port, {
-    method: 'PUT',
-    pathname: objectPath(bucket, key),
-    body,
-    headers: { 'content-type': contentType },
-  });
-  return refusalMessage(answer, `direct PutObject ${bucket}/${key}`);
-}
-
-/** `DeleteBucket bucket`, directly: the bucket is gone from the emulator afterwards (issue 721, R4). */
-export async function deleteBucketDirect(env: DirectEnv, port: number, bucket: string): Promise<void> {
-  const answer = await s3Direct(env, port, { method: 'DELETE', pathname: `/${bucket}` });
-  expect('error' in answer ? answer.error : answer.status, `direct DeleteBucket ${bucket}: ${shownDirect(answer)}`).toBe(
-    204,
-  );
-}
-
-/** A row's status for a refused file: "Failed: " and the emulator's message, whole. */
-export function failedText(message: string): string {
-  return `Failed: ${message}`;
 }

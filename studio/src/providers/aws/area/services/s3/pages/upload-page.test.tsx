@@ -554,6 +554,21 @@ describe('the Upload page, the puts', () => {
     });
   });
 
+  it('PutObject of a file of 8 MiB refused by the emulator → the row "Failed:" with the refusal as it came, "Uploaded 0 of 1 files.", and nothing more is sent', async () => {
+    engine.own = (seen) =>
+      seen.operation === 'PutObject'
+        ? errorAnswer(404, 'NoSuchBucket', 'The specified bucket does not exist')
+        : undefined;
+    open();
+    await shownPage();
+    addFiles(bigFile('exact.bin', PART_SIZE));
+    fireEvent.click(action('Upload'));
+    await screen.findByText('Uploaded 0 of 1 files.');
+
+    expect(statusOf('exact.bin')).toBe('Failed: The specified bucket does not exist');
+    expect(engine.writes()).toEqual(['PutObject']);
+  });
+
   it('501 on PutObject or a multipart operation → "Not implemented by the emulator" with its name, in the row', async () => {
     engine.own = (seen) =>
       seen.operation === 'PutObject' || seen.operation === 'UploadPart' ? { status: 501, body: null } : undefined;

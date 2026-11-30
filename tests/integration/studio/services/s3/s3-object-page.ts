@@ -7,17 +7,14 @@ import fs from 'node:fs';
 
 import { expect } from '../../support/check';
 import { ACTION } from '../../support/frame';
-import { creationDateText } from '../../support/service-screens';
 import { bucketPath } from './s3-bucket-page';
 import {
   type Direct,
   type DirectEnv,
   objectPath as directObjectPath,
-  refusalMessage,
   s3Direct,
   shownDirect,
 } from './s3';
-import { sizeText } from './s3-objects';
 
 /** The page's address for `key` of bucket `name`: `/aws/s3/buckets/<name>/object?key=<key>`. */
 export function objectAddress(name: string, key: string): string {
@@ -27,22 +24,9 @@ export function objectAddress(name: string, key: string): string {
 /** The page's and the dialog's words (requirement, "EmuForge's own text"). */
 export const OVERVIEW = 'Object overview';
 export const USER_METADATA = 'User-defined metadata';
-export const TAGS = 'Tags';
 export const PREVIEW = 'Preview';
-export const NO_PREVIEW = 'No preview for this type. Download the object to open it.';
 export const CONFIRM_FIELD = 'To confirm, type "delete"';
 export const CONFIRM_WORD = 'delete';
-export const VERSIONED_SENTENCE = 'A delete marker is added to each; the versions are kept.';
-
-/** "Showing the first 64 KiB of `{size}`." */
-export function truncatedText(bytes: number): string {
-  return `Showing the first 64 KiB of ${sizeText(bytes)}.`;
-}
-
-/** "No object `{key}`" and "Go to `{name}`": the page of a key the bucket does not hold. */
-export function noObject(key: string): string {
-  return `No object ${key}`;
-}
 export function goTo(name: string): string {
   return `Go to ${name}`;
 }
@@ -62,50 +46,6 @@ export function objectPage(page: Page) {
     preview: main.getByRole('region', { name: 'Object preview', exact: true }),
     section: (title: string) => main.getByRole('heading', { level: 2, name: new RegExp(`^${title}(\\s|$)`) }),
   };
-}
-
-/**
- * The values of the section titled `title` as shown: each label (`dt`) with the text of its value (`dd`), white space
- * collapsed. `{}` when the section is not there.
- */
-export async function sectionPairs(page: Page, title: string): Promise<Record<string, string>> {
-  return page.getByRole('main').evaluate((main, wanted) => {
-    const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
-    const heading = [...main.querySelectorAll('h2')].find((h) => norm((h as HTMLElement).innerText) === wanted);
-    // The section's container: the nearest ancestor of the heading that holds a description list.
-    let box: Element | null = heading ?? null;
-    while (box !== null && box !== main && box.querySelector('dl') === null) box = box.parentElement;
-    if (box === null || heading === undefined) return {};
-    const pairs: Record<string, string> = {};
-    for (const dt of box.querySelectorAll('dt')) {
-      const dd = dt.nextElementSibling;
-      pairs[norm((dt as HTMLElement).innerText)] = dd === null ? '' : norm((dd as HTMLElement).innerText);
-    }
-    return pairs;
-  }, title);
-}
-
-/** The rows of the entry table titled `title` ("User-defined metadata", "Tags") as `[key, value]`, in order. */
-export async function entryRows(page: Page, title: string): Promise<[string, string][]> {
-  return page.getByRole('main').evaluate((main, wanted) => {
-    const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
-    const heading = [...main.querySelectorAll('h2')].find((h) =>
-      new RegExp(`^${wanted}(\\s|$)`).test(norm((h as HTMLElement).innerText)),
-    );
-    let box: Element | null = heading ?? null;
-    while (box !== null && box !== main && box.querySelector('table tbody') === null) box = box.parentElement;
-    if (box === null || heading === undefined) return [];
-    const table = [...box.querySelectorAll('table')].find(
-      (t) => t.tBodies.length > 0 && !t.closest('[aria-hidden="true"]'),
-    );
-    if (table === undefined) return [];
-    const rows: [string, string][] = [];
-    for (const row of table.tBodies[0].rows) {
-      if (row.cells.length < 2) continue;
-      rows.push([norm((row.cells[0] as HTMLElement).innerText), norm((row.cells[1] as HTMLElement).innerText)]);
-    }
-    return rows;
-  }, title);
 }
 
 /** "Download", then the file the browser saved: its suggested name and its bytes. */
@@ -130,11 +70,6 @@ export function deleteDialog(page: Page) {
     delete: dialog.getByRole('button', { name: 'Delete', exact: true }),
     cancel: dialog.getByRole('button', { name: 'Cancel', exact: true }),
   };
-}
-
-/** The dialog's text, white space collapsed. */
-export async function dialogText(page: Page): Promise<string> {
-  return (await deleteDialog(page).dialog.innerText(ACTION)).replace(/\s+/g, ' ').trim();
 }
 
 /** A row's selection box on the Objects tab, by the key the row shows (`a.txt`, `tmp/`). */
@@ -196,50 +131,4 @@ export async function getObjectDirect(env: DirectEnv, port: number, bucket: stri
     await s3Direct(env, port, { method: 'GET', pathname: directObjectPath(bucket, key) }),
     `direct GetObject ${bucket}/${key}`,
   ).bytes;
-}
-
-/** A direct `DeleteObject` without a version id. */
-export async function deleteObjectDirect(env: DirectEnv, port: number, bucket: string, key: string): Promise<void> {
-  given(
-    await s3Direct(env, port, { method: 'DELETE', pathname: directObjectPath(bucket, key) }),
-    `direct DeleteObject ${bucket}/${key}`,
-    204,
-  );
-}
-
-/**
- * The overview's values for the headers of a direct `HeadObject` of `key` in `bucket` (design.md, task 2): the size
- * exactly in bytes, then base 1024 from 1024 bytes on; the date in `zone`; S3 Standard when the answer names no class.
- */
-export function expectedOverview(
-  bucket: string,
-  key: string,
-  head: Record<string, string>,
-  zone: { offsetMinutes: number; label: string },
-): Record<string, string> {
-  const size = Number(head['content-length']);
-  const exact = `${size.toLocaleString('en-US')} ${size === 1 ? 'byte' : 'bytes'}`;
-  return {
-    Key: key,
-    'S3 URI': `s3://${bucket}/${key}`,
-    Size: size < 1024 ? exact : `${exact} (${sizeText(size)})`,
-    'Content type': head['content-type'] ?? '-',
-    'Last modified': creationDateText(new Date(head['last-modified'] ?? '').toISOString(), zone),
-    ETag: head.etag ?? '-',
-    'Storage class': head['x-amz-storage-class'] ?? 'STANDARD',
-  };
-}
-
-/** The emulator's message when a direct `DeleteObjects` of `key` in `bucket` is refused (a bucket that is gone). */
-export async function deleteObjectsRefusalDirect(
-  env: DirectEnv,
-  port: number,
-  bucket: string,
-  key: string,
-): Promise<string> {
-  const body =
-    '<Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>true</Quiet>' +
-    `<Object><Key>${key.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</Key></Object></Delete>`;
-  const answer = await s3Direct(env, port, { method: 'POST', pathname: `/${bucket}`, query: [['delete', '']], body });
-  return refusalMessage(answer, `direct DeleteObjects ${bucket}`);
 }

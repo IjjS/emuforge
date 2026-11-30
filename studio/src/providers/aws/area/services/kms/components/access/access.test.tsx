@@ -1224,6 +1224,59 @@ describe('KMS key access', () => {
       expect(second.input).toEqual({ KeyId: KEY_ID, GranteePrincipal: GRANTEE, Operations: ['Encrypt'] });
     });
 
+    it('reads the grants again after CreateGrant and shows the new grant with its grantee and operations', async () => {
+      let grants: (typeof grant)[] = [];
+      send.mockImplementation(async (command: unknown) => {
+        if (command instanceof ListGrantsCommand) return { Grants: grants };
+        if (command instanceof CreateGrantCommand) {
+          grants = [{ GrantId: 'new-grant', GranteePrincipal: GRANTEE, Operations: ['Encrypt'] }];
+          return { GrantId: 'new-grant' };
+        }
+        return fallback(command);
+      });
+      open();
+
+      await waitFor(() => expect(grantsTable().findEmptySlot()?.getElement()).toHaveTextContent('No grants'));
+      const dialog = await openGrantDialog();
+      await chooseGrantee(dialog, GRANTEE);
+      await chooseOperations(dialog, ['Encrypt']);
+      fireEvent.click(dialog.footer.getByRole('button', { name: 'Create grant' }));
+
+      await waitFor(() => expect(successFlash('Grant created.')).toBeVisible());
+      await waitFor(() => {
+        const row = grantRow('new-grant');
+        expect(row).toBeVisible();
+        expect(row).toHaveTextContent(GRANTEE);
+        expect(row).toHaveTextContent('Encrypt');
+      });
+      expect(send.mock.calls.filter(([command]) => command instanceof CreateGrantCommand)).toHaveLength(1);
+    });
+
+    it('offers a role made while the dialog is open at the next opening of the grantee field', async () => {
+      const later = {
+        RoleName: 'later-role',
+        Arn: 'arn:aws:iam::123456789012:role/later-role',
+        Path: '/',
+        Description: 'Made later',
+      };
+      let roles = [ROLE];
+      send.mockImplementation(async (command: unknown) =>
+        command instanceof ListRolesCommand ? { Roles: roles } : fallback(command),
+      );
+      open();
+
+      const dialog = await openGrantDialog();
+      const select = granteeSelect(dialog);
+      act(() => select.openDropdown());
+      await waitFor(() => expect(select.findDropdown().findOptionByValue(GRANTEE)).not.toBeNull());
+      expect(select.findDropdown().findOptionByValue(later.Arn)).toBeNull();
+      act(() => select.closeDropdown());
+
+      roles = [ROLE, later];
+      act(() => select.openDropdown());
+      await waitFor(() => expect(select.findDropdown().findOptionByValue(later.Arn)).not.toBeNull());
+    });
+
     it('refuses a grant with no grantee, no operation or a name outside the pattern, with no request', async () => {
       send.mockImplementation(async (command: unknown) => fallback(command));
       open();

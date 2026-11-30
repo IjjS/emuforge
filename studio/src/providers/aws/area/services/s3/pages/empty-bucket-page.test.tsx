@@ -631,6 +631,21 @@ describe('the result', () => {
     expect(engine.contents[NAME]).toEqual([]);
   });
 
+  it('keys with a space, Hangul, "&<>", "//" and "?#%" and three versions of one key → each version is named as it is held, "8 items deleted", nothing left', async () => {
+    const keys = ['a b', '버킷', 'x&<>y', 'a//b', 'q?#%.txt'];
+    await openBucket([
+      ...keys.map((key) => ({ key, versionId: 'null' })),
+      ...['v1', 'v2', 'v3'].map((versionId) => ({ key: 'versioned', versionId })),
+    ]);
+
+    startEmptying();
+
+    const result = `Bucket “${NAME}” is empty. 8 items deleted from the local emulator.`;
+    expect(await findOnPage(result)).toBeInTheDocument();
+    expect(onPage('8 items deleted')).toBeInTheDocument();
+    expect(engine.contents[NAME]).toEqual([]);
+  });
+
   it('"Delete bucket" of the status leads to the delete page of this bucket', async () => {
     const router = await openBucket(objects(1));
     startEmptying();
@@ -861,6 +876,23 @@ describe('the empty page, its read', () => {
       onPage(`The emulator holds no bucket named “${NAME}”. It may have been deleted, or the emulator restarted.`),
     ).toBeInTheDocument();
     expect(queryField()).toBeNull();
+  });
+
+  it('a bucket whose name only starts with this one, first under the prefix → "Bucket not found", and its link "General purpose buckets" opens the list', async () => {
+    engine.buckets = [`${NAME}-x`];
+    const router = open();
+
+    expect(await findOnPage('Bucket not found')).toBeInTheDocument();
+    expect(queryField()).toBeNull();
+    const link = screen
+      .getAllByRole('link', { name: 'General purpose buckets' })
+      .find((candidate) => candidate.closest('nav') === null);
+    expect(link).toBeDefined();
+    fireEvent.click(link as HTMLElement);
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(LIST_PATH);
+    });
   });
 
   it('while the read is in flight → "Loading bucket", no form; then the form', async () => {

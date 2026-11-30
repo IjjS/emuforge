@@ -1,12 +1,13 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { creationDateText } from '../../../components/format-date';
+import { PageResourcesContext, type PageResources } from '../../../components/page-resources';
 import { SecretsPage } from './secrets-page';
 
 interface ListInput {
@@ -105,6 +106,23 @@ const ENGINE_UP = {
 } as const;
 
 describe('Secrets list', () => {
+  it('names its resources "secrets" to the area, which words the local-emulator notice from it', () => {
+    const named: (PageResources | null)[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <PageResourcesContext.Provider value={(resources) => named.push(resources)}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <SecretsPage connection={connection} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </PageResourcesContext.Provider>,
+    );
+    expect(named).toEqual([{ word: 'secrets' }]);
+    unmount();
+    expect(named).toEqual([{ word: 'secrets' }, null]);
+  });
+
   it('shows the initial loading message while ListSecrets is pending', () => {
     lists.mockImplementation(() => new Promise(() => undefined));
     open();
@@ -187,6 +205,32 @@ describe('Secrets list', () => {
     fireEvent.click(button);
     await waitFor(() => expect(table().findBodyCell(1, 2)?.getElement()).toHaveTextContent(description));
     expect(lists.mock.lastCall?.[0].NextToken).toBe('next-page');
+  });
+
+  it('sends a new ListSecrets and shows its rows when the list is left and entered again', async () => {
+    lists.mockImplementation(() => answer({ SecretList: [] }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/list']}>
+          <Link to="/list">Back to the list</Link>
+          <Link to="/away">Away</Link>
+          <Routes>
+            <Route path="/list" element={<SecretsPage connection={connection} />} />
+            <Route path="/away" element={<p>Somewhere else</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(empty()?.getElement()).toHaveTextContent('No secrets'));
+    expect(lists).toHaveBeenCalledTimes(1);
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/away"]') as HTMLAnchorElement);
+    await waitFor(() => expect(document.body).toHaveTextContent('Somewhere else'));
+    expect(UI.findTable()).toBeNull();
+    lists.mockImplementation(() => page('added-while-away'));
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/list"]') as HTMLAnchorElement);
+    await expectSecret('added-while-away');
+    expect(lists).toHaveBeenCalledTimes(2);
   });
 
   it('returns to the first page when planned deletion changes and drops the previous late reply', async () => {

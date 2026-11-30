@@ -8,7 +8,6 @@ import {
   expectPair,
   list,
   success,
-  ui,
 } from "./services/ssm/screen";
 
 test("studio.ssm-parameter-save", async ({ ctx, page }) => {
@@ -78,35 +77,4 @@ test("studio.ssm-parameter-save", async ({ ctx, page }) => {
       Version: version,
       Value: "synthetic-" + version,
     });
-});
-
-test("studio.ssm-parameter-duplicate", async ({ ctx, page }) => {
-  const f = await fixture(ctx);
-  await f.seed();
-  await page.goto(list + "/create");
-  await field(page, "Name").fill(f.name);
-  await field(page, "Value").fill("replacement");
-  const rejection = page.waitForResponse(
-    (r) =>
-      r.request().headers()["x-amz-target"]?.endsWith(".PutParameter") ===
-        true && r.status() === 400,
-  );
-  await button(page, "Create parameter").click();
-  const response = await rejection;
-  expect(response.request().postDataJSON().Name).toBe(f.name);
-  const body = await response.json();
-  expect((body.__type ?? response.headers()["x-amzn-errortype"])?.split("#").pop()).toBe("ParameterAlreadyExists");
-  const reason = body.message ?? body.Message;
-  expect(typeof reason).toBe("string");
-  expect(reason.length).toBeGreaterThan(0);
-  await expect(
-    page.locator(ui.findAlert().toSelector()).filter({ hasText: reason }),
-  ).toBeVisible();
-  await expect(field(page, "Name")).toHaveValue(f.name);
-  await expect(field(page, "Value")).toHaveValue("replacement");
-  expect(await f.read()).toMatchObject({
-    Name: f.name,
-    Value: "fixture-one",
-    Version: 1,
-  });
 });

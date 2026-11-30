@@ -780,6 +780,29 @@ describe('a bucket’s page, read again', () => {
     await expectTabs();
   });
 
+  it('left for the bucket list and opened again after the tags changed: every section reads again and shows the new tags', async () => {
+    const { router } = await openBucket();
+    expect(tableRows('Tags')).toEqual([]);
+
+    await act(async () => {
+      await router.navigate('/aws/s3/buckets');
+    });
+    engine.parts.tagging = FULL.tagging;
+    await act(async () => {
+      await router.navigate('/aws/s3/buckets/alpha/properties');
+    });
+
+    await waitFor(() => {
+      expect(tableRows('Tags')).toEqual([
+        ['team', 'storage'],
+        ['env', 'dev'],
+      ]);
+    });
+    for (const part of PARTS) {
+      expect(engine.reads(part).length, part).toBeGreaterThan(1);
+    }
+  });
+
   it('"Refresh" of a bucket deleted meanwhile → "Bucket not found"', async () => {
     await openLoaded();
 
@@ -1592,6 +1615,18 @@ describe('the tab "Objects", its filter, "Refresh" and pages', () => {
     await waitFor(() => {
       expect(said).toContain('Objects refreshed');
     });
+  });
+
+  it('the bucket deleted in the emulator, "Refresh" on the tab → "No bucket alpha" with "Go to Buckets"', async () => {
+    await openObjects();
+    await expectKeys(['logs/', '한글/', 'a.txt', 'q?#%.txt']);
+
+    engine.objectList = () => errorAnswer(404, 'NoSuchBucket', 'The specified bucket does not exist');
+    engine.buckets = [];
+    fireEvent.click(objectsAction('Refresh'));
+
+    expect(await findOnPage('No bucket alpha')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Buckets' })).toHaveAttribute('href', '/aws/s3/buckets');
   });
 
   it('next and previous pages follow the tokens; the counter says more remain while truncated', async () => {

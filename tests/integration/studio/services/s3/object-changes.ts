@@ -13,7 +13,7 @@ export const sourceBody = 'local fixture\n';
 
 export async function seedSource(ctx: Ctx, tag: string, headers: Record<string, string> = {}) {
   const { emulatorPort: port } = await startStack(ctx);
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   const bucket = checkPrefix(ctx, tag);
   await seeded.bucket(bucket);
   const result = await s3Direct(ctx, port, {
@@ -112,16 +112,6 @@ export const metadataEditor = wrapper.findAttributeEditor();
 export function metadataInput(page: Page, row: number, column: number) {
   const field = metadataEditor.findRow(row).findField(column);
   return page.locator(field.findControl().findInput().findNativeInput().toSelector());
-}
-
-export function changeAlert(page: Page) {
-  const modal = page.locator(wrapper.findModal().toSelector());
-  return modal.locator(
-    wrapper
-      .findAlert()
-      .toSelector()
-      .replace(/^body /, ''),
-  );
 }
 
 export const successItems = wrapper.findFlashbar().findItemsByType('success');

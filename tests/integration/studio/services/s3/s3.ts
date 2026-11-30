@@ -72,28 +72,16 @@ export const EMPTY = 'Empty';
 export const DELETE = 'Delete';
 export const CREATE = 'Create bucket';
 export const ACTIONS = [REFRESH, COPY_ARN, EMPTY, DELETE, CREATE];
-/** The actions that need a selected row (R6). */
-export const SELECTION_ACTIONS = [COPY_ARN, EMPTY, DELETE];
 
 export const FILTER = 'Find buckets by name';
 export const PREFERENCES = 'Preferences';
 export const INFO = 'Info';
 export const NEXT_PAGE = 'Next page';
 export const PREVIOUS_PAGE = 'Previous page';
-
-/** The states' words (R7). */
-export const LOADING = 'Loading buckets';
 export const NO_BUCKETS = 'No buckets';
 export const NO_MATCHES = 'No matches';
-export const CLEAR_FILTER = 'Clear filter';
 export const RETRY = 'Retry';
 export const NOT_READ = 'The bucket list could not be read.';
-export const ARN_COPIED = 'ARN copied';
-
-/** The sentence of the "No matches" state for the filter `text` (R7). */
-export function noMatchSentence(text: string): string {
-  return `No bucket name starts with “${text}”.`;
-}
 
 /** The notice and its controls (R5.5; `studio/AGENTS.md`). */
 export const NOTICE = 'These buckets are in your local emulator';
@@ -102,16 +90,10 @@ export const ABOUT = 'About the local emulator';
 
 /** The help panel (R5.6, R8.5). */
 export const HELP_OPEN = 'Open help panel';
-export const HELP_CLOSE = 'Close help panel';
 
 /** The preferences (R8.4). */
 export const PAGE_SIZE = 'Page size';
-export const WRAP_LINES = 'Wrap lines';
-export const CONFIRM = 'Confirm';
 export const CANCEL = 'Cancel';
-export function pageSizeOption(size: 10 | 25 | 50): string {
-  return `${String(size)} buckets`;
-}
 
 /** The longest name S3 allows. */
 export const LONGEST_NAME = 63;
@@ -332,18 +314,6 @@ const xmlText = (s: string) =>
 function element(xml: string, name: string): string | null {
   const m = new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml);
   return m ? xmlText(m[1]) : null;
-}
-
-/**
- * The emulator's `<Message>` of a refusal: fails the check unless `answer` arrived with a status of 400 or more and a
- * message.
- */
-export function refusalMessage(answer: Direct, what: string): string {
-  const status = 'error' in answer ? 0 : answer.status;
-  expect(status, `${what} is refused: ${shownDirect(answer)}`).toBeGreaterThanOrEqual(400);
-  const message = element('error' in answer ? '' : answer.body, 'Message');
-  expect(message, `${what}: the emulator's message`).not.toBeNull();
-  return message ?? '';
 }
 
 /** Aborts every unfinished multipart upload of `bucket` directly; each line to `log`. */
@@ -1081,6 +1051,151 @@ export async function createKeyDirect(env: DirectEnv, port: number, description:
   return arn;
 }
 
+// The reads below hold no code of the emulator's (issue 731): the checks kept as browser checks use them, and the
+// functions above stay as they are for the checks of the tier full.
+
+/** What the create form sets on a bucket, read directly by `createdBucketDirect`. */
+export type CreatedBucket = Pick<
+  BucketProperties,
+  'versioning' | 'tags' | 'encryption' | 'objectLock' | 'publicAccessBlock' | 'ownership'
+>;
+
+/**
+ * The body of a direct read of the setting `sub` of `bucket`; `null` when it is not set: the emulator answers the
+ * read with the not-found status while a direct `HeadBucket` of the same bucket, asked after it, answers. Any other
+ * refusal, and a refusal with the bucket not there, fails the check.
+ */
+async function settingDirect(env: DirectEnv, port: number, bucket: string, sub: string, what: string): Promise<string | null> {
+  const answer = await signedS3(env, port, 'GET', `/${bucket}`, [[sub, '']]);
+  if ('error' in answer || answer.status !== 404) return answered(answer, 200, what);
+  answered(await signedS3(env, port, 'HEAD', `/${bucket}`), 200, `${what} answered 404; direct HeadBucket ${bucket}`);
+  return null;
+}
+
+/** The settings of `bucket` the create form sets, read directly, each "not set" as `null` (`settingDirect`). */
+export async function createdBucketDirect(env: DirectEnv, port: number, bucket: string): Promise<CreatedBucket> {
+  const read = (sub: string, operation: string) => settingDirect(env, port, bucket, sub, `direct ${operation} ${bucket}`);
+  const versioning = await read('versioning', 'GetBucketVersioning');
+  const tagsBody = await read('tagging', 'GetBucketTagging');
+  const encryptionBody = await read('encryption', 'GetBucketEncryption');
+  const lockBody = await read('object-lock', 'GetObjectLockConfiguration');
+  const blockBody = await read('publicAccessBlock', 'GetPublicAccessBlock');
+  const ownershipBody = await read('ownershipControls', 'GetBucketOwnershipControls');
+  const rule = encryptionBody === null ? null : (blocks(encryptionBody, 'Rule')[0] ?? '');
+  const retention = lockBody === null ? undefined : blocks(lockBody, 'DefaultRetention')[0];
+  return {
+    versioning: versioning === null ? null : element(versioning, 'Status'),
+    tags:
+      tagsBody === null
+        ? null
+        : blocks(tagsBody, 'Tag').map((t) => [element(t, 'Key') ?? '', element(t, 'Value') ?? ''] as [string, string]),
+    encryption:
+      rule === null
+        ? null
+        : {
+            algorithm: element(rule, 'SSEAlgorithm'),
+            keyId: element(rule, 'KMSMasterKeyID'),
+            bucketKey: element(rule, 'BucketKeyEnabled') === null ? null : element(rule, 'BucketKeyEnabled') === 'true',
+          },
+    objectLock:
+      lockBody === null
+        ? null
+        : {
+            enabled: element(lockBody, 'ObjectLockEnabled'),
+            retention:
+              retention === undefined
+                ? null
+                : {
+                    mode: element(retention, 'Mode'),
+                    days: numberOrNull(element(retention, 'Days')),
+                    years: numberOrNull(element(retention, 'Years')),
+                  },
+          },
+    publicAccessBlock:
+      blockBody === null
+        ? null
+        : {
+            BlockPublicAcls: element(blockBody, 'BlockPublicAcls') === 'true',
+            IgnorePublicAcls: element(blockBody, 'IgnorePublicAcls') === 'true',
+            BlockPublicPolicy: element(blockBody, 'BlockPublicPolicy') === 'true',
+            RestrictPublicBuckets: element(blockBody, 'RestrictPublicBuckets') === 'true',
+          },
+    ownership: ownershipBody === null ? null : element(ownershipBody, 'ObjectOwnership'),
+  };
+}
+
+/**
+ * Every item of `bucket` by a direct `ListObjectVersions`, as `objectVersionsDirect` gives them. `null` when the
+ * bucket is not there: the list is refused and a direct `ListBuckets` names no bucket of exactly that name. A refused
+ * list of a bucket that is there fails the check.
+ */
+export async function versionsListedDirect(
+  env: DirectEnv,
+  port: number,
+  bucket: string,
+  maxKeys = 1000,
+): Promise<DirectItem[] | null> {
+  const items: DirectItem[] = [];
+  let markers: [string, string][] = [];
+  for (let pages = 0; pages < 100; pages++) {
+    const answer = await signedS3(env, port, 'GET', `/${bucket}`, [
+      ['versions', ''],
+      ['max-keys', String(maxKeys)],
+      ...markers,
+    ]);
+    if ('error' in answer || answer.status !== 200) {
+      if (!(await listBucketsDirect(env, port, bucket)).some((held) => held.name === bucket)) return null;
+    }
+    const body = answered(answer, 200, `direct ListObjectVersions ${bucket}`);
+    for (const m of body.matchAll(/<(Version|DeleteMarker)>([\s\S]*?)<\/\1>/g)) {
+      items.push({
+        kind: m[1] === 'Version' ? 'version' : 'delete-marker',
+        key: element(m[2], 'Key') ?? '',
+        versionId: element(m[2], 'VersionId') ?? 'null',
+        isLatest: element(m[2], 'IsLatest') === 'true',
+      });
+    }
+    if (element(body, 'IsTruncated') !== 'true') return items;
+    markers = [
+      ['key-marker', element(body, 'NextKeyMarker') ?? ''],
+      ['version-id-marker', element(body, 'NextVersionIdMarker') ?? ''],
+    ];
+  }
+  throw new Error(`direct ListObjectVersions ${bucket}: more than 100 pages`);
+}
+
+/** `emptyBucketDirect`, listing through `versionsListedDirect`. */
+async function emptyBucketListed(
+  env: DirectEnv,
+  port: number,
+  bucket: string,
+  log: (line: string) => void = () => undefined,
+): Promise<DirectItem[] | null> {
+  const released = new Set<string>();
+  for (let round = 0; round < 10; round++) {
+    const items = await versionsListedDirect(env, port, bucket);
+    if (items === null || items.length === 0) return items;
+    const failures = await deleteItemsDirect(env, port, bucket, items);
+    log(`direct DeleteObjects ${bucket}: ${String(items.length)} items, ${String(failures.length)} failed`);
+    let progress = failures.length < items.length;
+    for (const f of failures) {
+      const id = `${f.key}\u0000${f.versionId ?? ''}`;
+      if (f.versionId === null || released.has(id)) continue;
+      released.add(id);
+      const off = await putLegalHoldDirect(env, port, bucket, f.key, f.versionId, 'OFF');
+      log(`direct PutObjectLegalHold OFF ${bucket}/${f.key}: ${shownDirect(off)}`);
+      progress = true;
+    }
+    if (!progress) return versionsListedDirect(env, port, bucket);
+  }
+  return versionsListedDirect(env, port, bucket);
+}
+
+/** `listed`: the cleanup lists a bucket's versions with `versionsListedDirect`, which holds no code of the emulator's. */
+export interface SeededOptions {
+  listed?: boolean;
+}
+
 /**
  * The buckets, KMS keys and SQS queues a check makes directly on the emulator on `port`, and the buckets its screen
  * makes (`track`). Each bucket is removed when the check ends, emptied first of every version and delete marker and
@@ -1096,8 +1211,16 @@ export class Seeded {
   constructor(
     private readonly ctx: Ctx,
     readonly port: number,
+    private readonly options: SeededOptions = {},
   ) {
     ctx.own(this);
+  }
+
+  /** Empties `name` directly: through the list of `options.listed`, or as before. */
+  private empty(name: string, log: (line: string) => void): Promise<DirectItem[] | null> {
+    return this.options.listed === true
+      ? emptyBucketListed(this.ctx, this.port, name, log)
+      : emptyBucketDirect(this.ctx, this.port, name, log);
   }
 
   /** `CreateBucket name`, signed for `region`, with its `LocationConstraint` when it is not `us-east-1`. */
@@ -1197,6 +1320,27 @@ export class Seeded {
     return arn;
   }
 
+  /**
+   * An SQS queue `name` with no policy, so one that does not allow S3 to send to it; returns its ARN. Removed with
+   * the others when the check ends.
+   */
+  async queueWithNoPolicy(name: string): Promise<string> {
+    const created = given(
+      await directSqs(this.ctx, this.port, 'CreateQueue', { QueueName: name }),
+      `direct SQS CreateQueue ${name}`,
+    );
+    const url = (JSON.parse(created.body) as { QueueUrl?: string }).QueueUrl ?? '';
+    this.queues.push(url);
+    const attributes = given(
+      await directSqs(this.ctx, this.port, 'GetQueueAttributes', { QueueUrl: url, AttributeNames: ['QueueArn'] }),
+      `direct SQS GetQueueAttributes ${name}`,
+    );
+    const arn = (JSON.parse(attributes.body) as { Attributes?: { QueueArn?: string } }).Attributes?.QueueArn;
+    if (typeof arn !== 'string' || arn === '') throw new EnvError(`direct SQS GetQueueAttributes ${name}: no QueueArn`);
+    this.ctx.log(`direct SQS CreateQueue ${name}, with no policy: ${arn}`);
+    return arn;
+  }
+
   /** Whether `name` was made by this check and is not removed yet. */
   has(name: string): boolean {
     return this.made.includes(name);
@@ -1204,7 +1348,7 @@ export class Seeded {
 
   /** Empties and deletes `name` now (a check's step); the bucket is no longer removed at the end. */
   async remove(name: string): Promise<void> {
-    await emptyBucketDirect(this.ctx, this.port, name, (line) => this.ctx.log(line));
+    await this.empty(name, (line) => this.ctx.log(line));
     const answer = await signedS3(this.ctx, this.port, 'DELETE', `/${name}`);
     this.ctx.log(`direct DeleteBucket ${name}: ${shownDirect(answer)}`);
     given(answer, `direct DeleteBucket ${name}`, [204]);
@@ -1216,7 +1360,7 @@ export class Seeded {
     for (const name of this.made.reverse()) {
       try {
         await abortUploadsDirect(this.ctx, this.port, name, log);
-        const left = await emptyBucketDirect(this.ctx, this.port, name, log);
+        const left = await this.empty(name, log);
         if (left !== null && left.length > 0) log(`${name} still holds ${String(left.length)} items`);
       } catch (e) {
         log(`emptying ${name} directly: ${e instanceof Error ? e.message : String(e)}`);
@@ -1356,41 +1500,6 @@ export async function counter(page: Page): Promise<string | null> {
 /** Types `text` into the filter, replacing what it held. */
 export async function filterFor(page: Page, text: string): Promise<void> {
   await screen(page).filter.fill(text, ACTION);
-}
-
-/**
- * Opens "Preferences", sets what is given, and confirms (or cancels with `cancel`). Waits until the dialog is gone.
- */
-export async function setPreferences(
-  page: Page,
-  options: { pageSize?: 10 | 25 | 50; wrapLines?: boolean; cancel?: boolean },
-): Promise<void> {
-  await screen(page).preferences.click(ACTION);
-  const dialog = page.getByRole('dialog', { name: PREFERENCES });
-  await expect(dialog, `the dialog "${PREFERENCES}"`).toBeVisible();
-  if (options.pageSize !== undefined) {
-    await dialog.getByRole('radio', { name: pageSizeOption(options.pageSize), exact: true }).check(ACTION);
-  }
-  if (options.wrapLines !== undefined) await dialog.getByLabel(WRAP_LINES).setChecked(options.wrapLines, ACTION);
-  await dialog.getByRole('button', { name: options.cancel ? CANCEL : CONFIRM, exact: true }).click(ACTION);
-  await expect(dialog, `the dialog "${PREFERENCES}" closes`).toHaveCount(0);
-}
-
-/** What "Preferences" shows when opened (it is closed again with "Cancel"). */
-export async function shownPreferences(page: Page): Promise<{ pageSize: string | null; wrapLines: boolean }> {
-  await screen(page).preferences.click(ACTION);
-  const dialog = page.getByRole('dialog', { name: PREFERENCES });
-  await expect(dialog, `the dialog "${PREFERENCES}"`).toBeVisible();
-  let pageSize: string | null = null;
-  for (const size of [10, 25, 50] as const) {
-    if (await dialog.getByRole('radio', { name: pageSizeOption(size), exact: true }).isChecked(ACTION)) {
-      pageSize = pageSizeOption(size);
-    }
-  }
-  const wrapLines = await dialog.getByLabel(WRAP_LINES).isChecked(ACTION);
-  await dialog.getByRole('button', { name: CANCEL, exact: true }).click(ACTION);
-  await expect(dialog).toHaveCount(0);
-  return { pageSize, wrapLines };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

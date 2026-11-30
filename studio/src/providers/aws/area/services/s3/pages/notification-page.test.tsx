@@ -1231,6 +1231,28 @@ describe('a rule of any destination type is saved and edited', () => {
     expect(engine.writes[0]).toContain('<TopicConfiguration><Topic>');
   });
 
+  it('the edit of a queue rule keeps its other events and its suffix, and every rule of another destination as read', async () => {
+    const peer = `<CloudFunctionConfiguration><Id>function-peer</Id><CloudFunction>${FUNCTION}</CloudFunction><Event>s3:ObjectCreated:Put</Event></CloudFunctionConfiguration>`;
+    engine.document = documentOf(`${SAVED_RULE}${TOPIC}${peer}`);
+    const router = open(editEventNotificationPath(BUCKET, 'saved'));
+    expect(await loaded()).toHaveValue('saved');
+    changeValue(input('Prefix (optional)'), 'edited/');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(PROPERTIES));
+
+    expect(engine.writes).toHaveLength(1);
+    const written = engine.writes[0] ?? '';
+    expect(written).toContain('<Value>edited/</Value>');
+    expect(written).not.toContain('<Value>logs/</Value>');
+    expect(written).toContain('<Value>.txt</Value>');
+    expect(written).toContain('<Event>s3:ObjectCreated:Copy</Event><Event>s3:ObjectCreated:Put</Event>');
+    expect(written).toContain('<Id>saved</Id>');
+    expect(written).toContain(`<Topic>${TOPIC_ARN}</Topic>`);
+    expect(written).toContain('<Id>topic</Id>');
+    expect(written).toContain('<Id>function-peer</Id>');
+    expect(written).toContain(FUNCTION);
+  });
+
   it('keeps a queue the emulator no longer holds chosen, and chosen again when the type returns', async () => {
     engine.document = documentOf(SAVED_RULE);
     engine.queues = ['other'];

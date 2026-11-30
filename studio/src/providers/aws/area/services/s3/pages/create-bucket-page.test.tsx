@@ -901,6 +901,70 @@ describe('the create form, issue 467', () => {
     expect(engine.sent).toEqual([]);
   });
 
+  it.each<[string, string, string]>([
+    ['', 'an empty name', 'Enter a bucket name.'],
+    ['AB', 'a name of two characters', 'The name must have 3 to 63 characters.'],
+    ['my_bucket', 'a name with an underscore', 'Use only lowercase letters, digits, periods (.) and hyphens (-).'],
+    ['-abc', 'a name that begins with a hyphen', 'The name must begin and end with a letter or digit.'],
+    ['192.168.0.1', 'a name formatted as an IP address', 'The name cannot be formatted as an IP address.'],
+    ['xn--bucket', 'a name that begins with “xn--”', 'The name cannot begin with “xn--”.'],
+    ['bucket--x-s3', 'a name that ends with “--x-s3”', 'The name cannot end with “--x-s3”.'],
+  ])(
+    '"Create bucket" with %j (%s): its message and the constraint text under "Bucket name", no request',
+    async (name, _, message) => {
+      await openWithName(name);
+      create();
+
+      await waitFor(() => {
+        expect(messageOf('Bucket name')).toBe(message);
+      });
+      expect(constraintOf('Bucket name')).toBe(NAME_RULE);
+      expect(engine.sent).toEqual([]);
+    },
+  );
+
+  it('a name of 64 characters → the length message beside the constraint text, no request', async () => {
+    await openWithName('a'.repeat(64));
+    create();
+
+    await waitFor(() => {
+      expect(messageOf('Bucket name')).toBe('The name must have 3 to 63 characters.');
+    });
+    expect(constraintOf('Bucket name')).toBe(NAME_RULE);
+    expect(engine.sent).toEqual([]);
+  });
+
+  it('a name of 63 characters with a digit, a period and a hyphen → CreateBucket for that name, then the list', async () => {
+    const name = `b1.a-${'c'.repeat(58)}`;
+    expect(name).toHaveLength(63);
+    const router = await openWithName(name);
+    create();
+
+    await expectList(router);
+    expect(engine.of('CreateBucket')).toHaveLength(1);
+    expect(decodeURIComponent(engine.of('CreateBucket')[0]?.url.pathname ?? '')).toMatch(
+      new RegExp(`^/${name.replaceAll('.', '\\.')}/?$`),
+    );
+  });
+
+  it('the form filled, left by the list, and opened again → the form as at start, and nothing was created', async () => {
+    const router = await openWithName('my-bucket');
+    fireEvent.click(radio('Bucket Versioning', 'Enable'));
+
+    await act(async () => {
+      await router.navigate(LIST_PATH);
+    });
+    await screen.findByRole('heading', { level: 1, name: /Buckets/ });
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Create bucket' });
+
+    expect(field('Bucket name').value).toBe('');
+    expect(radio('Bucket Versioning', 'Disable').checked).toBe(true);
+    expect(engine.of('CreateBucket')).toEqual([]);
+  });
+
   it('"Cancel" with nothing changed: the list, no dialog; opened with ?encryption=sse-kms and nothing changed: the same', async () => {
     const first = await open();
     await cancelLeaves(first);
@@ -1031,6 +1095,30 @@ describe('the create form, its key (issue 679, S1)', () => {
       expect(keyOptionLabels()).toContain('alias/signing');
     });
     expect(keyOptionLabels()).toEqual(['Default key', 'alias/alpha', 'alias/rsa', 'hmac', 'alias/signing']);
+  });
+
+  it('a key made in the emulator while the form is open → the key field, opened again, offers it', async () => {
+    await open();
+    fireEvent.click(radio('Encryption type', SSE_KMS));
+    keySelect().openDropdown();
+    await waitFor(() => {
+      expect(keyOptionLabels()).toContain('alias/alpha');
+    });
+    expect(keyOptionLabels()).not.toContain('alias/late');
+    keySelect().closeDropdown();
+
+    engine.kmsKeys.push({
+      id: 'late',
+      spec: 'SYMMETRIC_DEFAULT',
+      usage: 'ENCRYPT_DECRYPT',
+      state: 'Enabled',
+      aliases: ['alias/late'],
+    });
+    keySelect().openDropdown();
+
+    await waitFor(() => {
+      expect(keyOptionLabels()).toContain('alias/late');
+    });
   });
 
   it('ListKeys answering 501 → "Not implemented by the emulator" with ListKeys at the field', async () => {

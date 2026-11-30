@@ -3,7 +3,8 @@
 // bucket the emulator does not hold is "Bucket not found" on each screen, and the screens talk only to Studio's origin
 // and the engine, keep nothing of a bucket in browser storage and show the emulator's values as text.
 //
-// `studio.s3-bucket-screens-of-a-missing-bucket-say-not-found`, `studio.s3-bucket-screens-talk-only-to-the-engine`.
+// `studio.s3-bucket-screens-talk-only-to-the-engine`.
+// (Issue 731 removed the file's other checks: request checks and unit tests hold what they held.)
 //
 // Each check names its buckets with its own prefix `<p>` and reads them back directly by name; every bucket is made or
 // tracked by `Seeded`, so it is emptied and removed when the check ends. Words and readers:
@@ -16,17 +17,14 @@ import { areaImages } from './support/aws-area';
 import { ACTION, addressOf, heading } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
-import { BUCKETS_PATH, bucketNamesDirect, H1, listBucketsDirect, Seeded } from './services/s3/s3';
+import { BUCKETS_PATH, H1, listBucketsDirect, Seeded } from './services/s3/s3';
 import {
-  bucketPath,
   createdItem,
   expectBucketPage,
   expectSections,
   form,
   openBucketPage,
-  propertiesPath,
   openForm,
-  REFRESH,
   SECTIONS,
   shownSectionTitles,
   WEBSITE,
@@ -34,17 +32,11 @@ import {
 import {
   deletedItem,
   deletePage,
-  deletePath,
   emptiedResult,
-  emptyPath,
   expectFlash,
   expectPageShows,
-  GENERAL_PURPOSE_BUCKETS,
-  NOT_FOUND,
-  notFoundSentence,
   openDeletePage,
   openEmptyPage,
-  pageControl,
   startEmptying,
 } from './services/s3/s3-bucket-actions';
 import { Traffic } from './support/traffic';
@@ -54,89 +46,6 @@ async function expectList(page: Page): Promise<void> {
   await expect(page).toHaveURL(addressOf(BUCKETS_PATH));
   await expect(heading(page, H1), `the bucket list's h1 "${H1}"`).toBeVisible();
 }
-
-/** The three screens that read one bucket, by the route of `name`, with the `h1` each keeps (R4.3, R5.5). */
-const SCREENS: { screen: string; path: (name: string) => string; h1: (name: string) => string }[] = [
-  { screen: "the bucket's Properties", path: propertiesPath, h1: (name) => name },
-  { screen: 'the empty page', path: emptyPath, h1: () => 'Empty bucket' },
-  { screen: 'the delete page', path: deletePath, h1: () => 'Delete bucket' },
-];
-
-/** Waits until the page shows "Bucket not found" for `name`, with its sentence and the link to the list. */
-async function expectNotFound(page: Page, name: string, where: string): Promise<void> {
-  await expectPageShows(page, NOT_FOUND, `${where}: "${NOT_FOUND}"`);
-  await expectPageShows(page, notFoundSentence(name), `${where}: the sentence with the name`);
-  await expect(
-    pageControl(page, GENERAL_PURPOSE_BUCKETS),
-    `${where}: the link "${GENERAL_PURPOSE_BUCKETS}"`,
-  ).toBeVisible();
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-
-test('studio.s3-bucket-screens-of-a-missing-bucket-say-not-found', async ({ ctx, page }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'screens-missing');
-  const seeded = new Seeded(ctx, port);
-
-  await lines.line(
-    'Open the Properties (`/properties`), the empty page and the delete page of a name the emulator does not hold → each shows "Bucket not found" with the name and the link "General purpose buckets", which opens the list; its bare route (issue 480: the tab "Objects") shows "No bucket <name>" with "Go to Buckets", which opens the list',
-    async () => {
-      const missing = `${p}-never`;
-      expect(await bucketNamesDirect(ctx, port, missing), `a direct ListBuckets under ${missing}`).not.toContain(
-        missing,
-      );
-      for (const s of SCREENS) {
-        await page.goto(s.path(missing));
-        await expect(heading(page, s.h1(missing)), `${s.screen}: its h1`).toBeVisible();
-        await expectNotFound(page, missing, s.screen);
-        await pageControl(page, GENERAL_PURPOSE_BUCKETS).click(ACTION);
-        await expectList(page);
-      }
-      await page.goto(bucketPath(missing));
-      await expect(heading(page, missing), 'the bare route: its h1').toBeVisible();
-      await expectPageShows(page, `No bucket ${missing}`, 'the bare route: "No bucket"');
-      await pageControl(page, 'Go to Buckets').click(ACTION);
-      await expectList(page);
-    },
-  );
-
-  await lines.line(
-    'With a bucket\'s page shown, delete the bucket directly and choose "Refresh" → "Bucket not found"',
-    async () => {
-      const name = `${p}-deleted`;
-      await seeded.bucket(name);
-      await openBucketPage(page, name);
-      await expect
-        .poll(async () => (await shownSectionTitles(page)).length, { message: 'the sections are shown' })
-        .toBe(SECTIONS.length);
-      await seeded.remove(name);
-      expect(await bucketNamesDirect(ctx, port, name), `a direct ListBuckets under ${name}`).not.toContain(name);
-      await page.getByRole('button', { name: REFRESH, exact: true }).click(ACTION);
-      await expectNotFound(page, name, 'the page after "Refresh"');
-    },
-  );
-
-  await lines.line(
-    'A name that is the start of an existing bucket\'s name (`<p>-ab` beside `<p>-abc`) → "Bucket not found"',
-    async () => {
-      const [short, long] = [`${p}-ab`, `${p}-abc`];
-      await seeded.bucket(long);
-      const direct = await bucketNamesDirect(ctx, port, short);
-      expect(direct, `a direct ListBuckets under ${short}`).toContain(long);
-      expect(direct, `a direct ListBuckets under ${short}`).not.toContain(short);
-      for (const s of SCREENS) {
-        await page.goto(s.path(short));
-        await expect(heading(page, s.h1(short)), `${s.screen}: its h1`).toBeVisible();
-        await expectNotFound(page, short, `${s.screen} of ${short}`);
-      }
-    },
-  );
-
-  lines.end();
-});
 
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -152,7 +61,7 @@ test('studio.s3-bucket-screens-talk-only-to-the-engine', async ({ ctx, page, con
   const port = stack.emulatorPort;
   const lines = new Lines(ctx);
   const p = checkPrefix(ctx, 'screens-safe');
-  const seeded = new Seeded(ctx, port);
+  const seeded = new Seeded(ctx, port, { listed: true });
   const dialogs: string[] = [];
   page.on('dialog', (dialog) => {
     dialogs.push(`${dialog.type()}: ${dialog.message()}`);
@@ -255,7 +164,7 @@ test('studio.s3-bucket-screens-talk-only-to-the-engine', async ({ ctx, page, con
     'A bucket made directly with the tag value `<img src=x onerror=alert(1)>` and a website index document of the same text → both are shown as text on its page, the page holds no image made from them and no dialog opened',
     async () => {
       // PM decision of 2026-11-17 21:55 (decisions-needed 12, option a): the emulator refuses a tag value with `<`
-      // (400 `InvalidTag`, as AWS does), so the tag part of the Given is dropped; the website index document of that
+      // (as AWS does), so the tag part of the Given is dropped; the website index document of that
       // text, which it stores, carries the case alone.
       const name = `${p}-markup`;
       await seeded.bucket(name);

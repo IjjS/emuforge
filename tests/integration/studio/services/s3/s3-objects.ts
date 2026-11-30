@@ -106,13 +106,6 @@ export async function expectKeys(page: Page, keys: string[], message: string): P
   await expect.poll(() => shownKeys(page), { message, ...ACTION }).toEqual(keys);
 }
 
-/** The table's heading as shown, white space collapsed ("Objects (100+)"); `null` when it is not there. */
-export async function objectsTitleText(page: Page): Promise<string | null> {
-  const title = objectsTab(page).title;
-  if ((await title.count()) === 0) return null;
-  return (await title.first().innerText(ACTION)).replace(/\s+/g, ' ').trim();
-}
-
 /** The crumbs as shown: each one's text and whether it is a link. */
 export async function crumbsShown(page: Page): Promise<{ text: string; link: boolean }[]> {
   return (await crumbTrail(page)).map((c) => ({ text: c.text, link: c.href !== null }));

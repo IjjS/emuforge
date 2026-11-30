@@ -1,6 +1,6 @@
 // A bucket's page and the create form as a user meets them (test-criteria.md, issue 256, Flow checks of a bucket's
 // page and of "Create bucket"; requirement R5, R6, R9, R10, R11), and what the checks compare them with. Imported
-// directly by `s3-bucket-page.spec.ts`, `s3-bucket-page-states.spec.ts` and `s3-create-bucket.spec.ts`; the direct
+// directly by `s3-create-bucket.spec.ts` and the checks of the tier full; the direct
 // calls and `Seeded` are `services/s3/s3.ts`'s.
 //
 // - The words: the tabs, the thirteen sections built (every section of the spec but "AWS CloudTrail data events",
@@ -26,7 +26,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { BrowserContext, CDPSession, Locator, Page } from '@playwright/test';
 
 import { expect, type Ctx } from '../../support/check';
-import { formField, openSelect } from '../../support/form-choices';
+import { formField } from '../../support/form-choices';
 import { ACTION, heading } from '../../support/frame';
 import { creationDateText } from '../../support/service-screens';
 
@@ -57,8 +57,6 @@ export const PROPERTIES = 'Properties';
 
 /** The page's own words (R3 row 10, R5.1, R9.2, R11.1). */
 export const REFRESH = 'Refresh';
-export const LOADING_BUCKET = 'Loading bucket';
-export const SECTION_LOADING = 'Loading';
 export const NO_TAGS = 'No tags';
 export const NO_CONFIGURATIONS = 'No configurations';
 export const NO_NOTIFICATIONS = 'No event notifications';
@@ -314,11 +312,6 @@ export async function shownSectionTitles(page: Page): Promise<string[]> {
   return shown.sort((a, b) => a.y - b.y).map((s) => s.title);
 }
 
-/** The names of the page's tabs, in order. */
-export async function shownTabs(page: Page): Promise<string[]> {
-  return (await page.getByRole('tab').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
-}
-
 /** The page's tabs. */
 export function tab(page: Page, name: string): Locator {
   return page.getByRole('tab', { name, exact: true });
@@ -414,11 +407,6 @@ export function form(page: Page) {
   };
 }
 
-/** Chooses the key of `arn` in the form's key field (issue 679: the key is chosen, not typed). */
-export async function chooseKmsKey(page: Page, arn: string): Promise<void> {
-  await (await openSelect(form(page).kmsKey)).choose(arn);
-}
-
 /** Opens the form at `path` and waits for its `h1`. */
 export async function openForm(page: Page, path = CREATE_PATH): Promise<void> {
   await page.goto(path);
@@ -437,19 +425,6 @@ export interface FormState {
   bucketKeyShown: boolean;
   objectLock: string | null;
 }
-
-/** The form as it is at start (R6.1). */
-export const FORM_AT_START: FormState = {
-  name: '',
-  ownership: OWNERSHIP_CHOICES[0],
-  blocks: [true, true, true, true],
-  versioning: 'Disable',
-  tags: 0,
-  encryption: SSE_S3,
-  kmsKeyShown: false,
-  bucketKeyShown: false,
-  objectLock: 'Disable',
-};
 
 async function checked(locator: Locator): Promise<boolean | null> {
   return (await locator.count()) === 1 ? locator.isChecked(ACTION) : null;
