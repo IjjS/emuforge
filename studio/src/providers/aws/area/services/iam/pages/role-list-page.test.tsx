@@ -1148,14 +1148,20 @@ describe('preferences and wrapping', () => {
   it('12 roles, "10 roles": "(10+)" and a next page; "Next page" shows the other 2 as "(12)" with no next page; "Previous page" asks for page 1 again and shows what the emulator then holds', async () => {
     await openLoaded(many(12, 'role'));
     const modal = await preferencesModal();
-    fireEvent.click(within(modal.getElement()).getByRole('radio', { name: '10 roles' }));
+    const pageSize10 = modal
+      .findPageSizePreference()
+      ?.findOptions()
+      .find((option) => option.findNativeInput().getElement().value === '10');
+    expect(pageSize10).toBeDefined();
+    pageSize10?.findNativeInput().click();
     confirmPreferences(modal);
     await expectNames(many(10, 'role').map((role) => role.name));
-    expect(h1Text()).toBe('Roles (10+)');
+    expect(PAGE.findHeader()?.findHeadingText().getElement().textContent?.trim()).toBe('Roles');
+    expect(PAGE.findHeader()?.findCounter()?.getElement().textContent?.trim()).toBe('(10+)');
 
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await expectNames(['role-11', 'role-12']);
-    expect(h1Text()).toBe('Roles (12)');
+    expect(PAGE.findHeader()?.findCounter()?.getElement().textContent?.trim()).toBe('(12)');
     expect(isDisabled(screen.getByRole('button', { name: 'Next page' }))).toBe(true);
     expect(engine.lists.at(-1)?.params.has('Marker')).toBe(true);
 
