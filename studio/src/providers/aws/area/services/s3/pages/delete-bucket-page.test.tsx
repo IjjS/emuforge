@@ -734,6 +734,23 @@ describe('the delete page, its read', () => {
     expect(engine.of('ListObjectVersions')).toHaveLength(0);
   });
 
+  it('a bucket whose name only starts with this one, first under the prefix → "Bucket not found", and its link "General purpose buckets" opens the list', async () => {
+    engine.buckets = [`${NAME}-x`];
+    const router = open();
+
+    expect(await findOnPage('Bucket not found')).toBeInTheDocument();
+    expect(queryField()).toBeNull();
+    const link = screen
+      .getAllByRole('link', { name: 'General purpose buckets' })
+      .find((candidate) => candidate.closest('nav') === null);
+    expect(link).toBeDefined();
+    fireEvent.click(link as HTMLElement);
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(LIST_PATH);
+    });
+  });
+
   it('while the read is in flight → "Loading bucket", no form; then the form', async () => {
     engine.buckets = [NAME];
     const answer = held();
