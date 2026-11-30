@@ -11,9 +11,8 @@ const base: ChoiceSource<string> = {
   endpoint: 'http://127.0.0.1:1',
   operation: 'List',
   filtering: 'sent',
-  read: (_endpoint, text) =>
-    Promise.resolve({ items: LISTED.filter((item) => item.startsWith(text)), next: undefined }),
-  optionOf: (choice) => ({ label: choice }),
+  read: (_endpoint, text) => Promise.resolve({ items: LISTED.filter((item) => item.startsWith(text)) }),
+  optionOf: (choice) => ({ value: choice, label: choice }),
 };
 
 describe('useStartedChoice', () => {
