@@ -48,10 +48,14 @@ export function useStartedChoice<T>(
     ...base,
     read: async (at, text, token, signal) => {
       const page = await base.read(at, text, token, signal);
-      setListed((current) => ({
-        items: [...(token === undefined || current === undefined ? [] : current.items), ...page.items],
-        ended: page.next === undefined,
-      }));
+      // Only the unfiltered list is the one the start is matched against: a typed prefix that the start does not match
+      // gives an empty page that says nothing about whether the emulator holds it.
+      if (text === '') {
+        setListed((current) => ({
+          items: [...(token === undefined || current === undefined ? [] : current.items), ...page.items],
+          ended: page.next === undefined,
+        }));
+      }
       return page;
     },
     optionOf: (choice) => {
