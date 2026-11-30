@@ -680,14 +680,14 @@ describe('the encryption key setting (issue 681, T2)', () => {
     open();
     const edit = await screen.findByRole('button', { name: 'Edit encryption key' });
     expect(settingsPanel().getByText('No key')).toBeVisible();
-    expect(settingsContent()?.findSelect()).toBeUndefined();
+    expect(settingsContent()?.findSelect()).toBeNull();
     fireEvent.click(edit);
     await keySelect();
     expect(screen.getAllByText('Encryption key')).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /^Encryption key/ })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel', description: '' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => {
-      expect(settingsContent()?.findSelect()).toBeUndefined();
+      expect(settingsContent()?.findSelect()).toBeNull();
     });
     expect(screen.getByRole('button', { name: 'Edit encryption key' })).toHaveFocus();
   });
