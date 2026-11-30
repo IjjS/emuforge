@@ -12,7 +12,7 @@
 import type { Page } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
-import { ACTION, addressOf, heading } from './support/frame';
+import { ACTION, addressOf } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix, SEOUL } from './support/service-screens';
 import {
@@ -109,6 +109,11 @@ async function historyTypes(page: Page): Promise<string[]> {
   return (await historyRows(page)).map((row) => row.Type ?? '');
 }
 
+/** S5's Express result: the heading of its container, below the form ("Execution {name}: {status}"). */
+function resultHeading(page: Page) {
+  return page.getByRole('main').getByRole('heading', { level: 2 }).filter({ hasText: /^Execution try-1:/ });
+}
+
 test('studio.states-express-machine-start-shows-result', async ({ ctx, page }) => {
   const stack = await startStack(ctx);
   const port = stack.emulatorPort;
@@ -141,7 +146,7 @@ test('studio.states-express-machine-start-shows-result', async ({ ctx, page }) =
       await s.name.fill('try-1', ACTION);
       await fillInput(page, '{"fail":false}');
       await s.start.click(ACTION);
-      await expect(heading(page, 'Execution try-1: Succeeded'), 'the result').toBeVisible({ timeout: 30_000 });
+      await expect(resultHeading(page), 'the result').toHaveText(/^Execution try-1:\s*Succeeded$/, { timeout: 30_000 });
       await expect(s.main, 'the note of the result').toContainText(EXPRESS_RESULT_NOTE);
       await expectValue(page, 'Start time', ':');
       await expectValue(page, 'Stop time', ':');
@@ -154,7 +159,7 @@ test('studio.states-express-machine-start-shows-result', async ({ ctx, page }) =
   await lines.line('Change the input to `{"fail":true}` and start → the result says "Failed" with the error `Boom` and the cause `On purpose`', async () => {
     await fillInput(page, '{"fail":true}');
     await s.start.click(ACTION);
-    await expect(heading(page, 'Execution try-1: Failed'), 'the result').toBeVisible({ timeout: 30_000 });
+    await expect(resultHeading(page), 'the result').toHaveText(/^Execution try-1:\s*Failed$/, { timeout: 30_000 });
     const alert = alertsIn(s.main).filter({ hasText: FAIL_ERROR });
     await expect(alert, 'the error').toHaveCount(1);
     await expect(alert, 'the cause').toContainText(FAIL_CAUSE);

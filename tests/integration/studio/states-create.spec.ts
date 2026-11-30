@@ -285,7 +285,8 @@ test('studio.states-create-encrypted-with-customer-key', async ({ ctx, page }) =
   await lines.line("The emulator reports the machine with the encryption `CUSTOMER_MANAGED_KMS_KEY`, the key's ARN and the reuse period 300", async () => {
     expect(arn, 'the machine was made').not.toBe('');
     const encryption = (await machineDirect(ctx, port, arn))?.encryptionConfiguration;
-    expect(encryption, 'the encryption').toEqual({
+    // The emulator may add members of its own (1.0.828 adds `__type`); the three asked for are compared.
+    expect(encryption, 'the encryption').toMatchObject({
       type: 'CUSTOMER_MANAGED_KMS_KEY',
       kmsKeyId: key,
       kmsDataKeyReusePeriodSeconds: 300,
