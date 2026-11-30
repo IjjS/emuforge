@@ -124,6 +124,161 @@ export const cognitoPools = (studio: StudioCode) =>
     'user-format',
   ]);
 
+export interface StudioUserRow {
+  username: string;
+  email?: string;
+  status?: string;
+  enabled?: boolean;
+}
+
+export interface StudioUserAttribute {
+  name: string;
+  value: string;
+}
+
+export interface StudioUser {
+  username: string;
+  sub?: string;
+  status?: string;
+  enabled?: boolean;
+  attributes: StudioUserAttribute[];
+}
+
+/** A failure as Studio's request layer gives it, on the error a request function rejects with. */
+export type StudioFailure = Record<string, unknown>;
+
+/** The modules of the screens of a pool's users. */
+export interface Users {
+  USERS_PAGE_SIZE: number;
+  listUsers(
+    e: string,
+    poolId: string,
+    filter: { attribute: string; value: string } | undefined,
+    token: string | undefined,
+    s: AbortSignal,
+  ): Promise<StudioTokenPage<StudioUserRow>>;
+  createUser(
+    e: string,
+    poolId: string,
+    user: { username: string; temporaryPassword?: string; attributes: StudioUserAttribute[] },
+    s: AbortSignal,
+  ): Promise<string>;
+  deleteUser(e: string, poolId: string, username: string, s: AbortSignal): Promise<void>;
+  createUserRefusal(failure: StudioFailure): { kind: string; message?: string } | undefined;
+  getUser(
+    e: string,
+    poolId: string,
+    username: string,
+    s: AbortSignal,
+  ): Promise<{ kind: 'found'; user: StudioUser } | { kind: 'not-found'; message?: string }>;
+  setUserPassword(
+    e: string,
+    poolId: string,
+    username: string,
+    password: string,
+    permanent: boolean,
+    s: AbortSignal,
+  ): Promise<void>;
+  confirmUser(e: string, poolId: string, username: string, s: AbortSignal): Promise<void>;
+  disableUser(e: string, poolId: string, username: string, s: AbortSignal): Promise<void>;
+  enableUser(e: string, poolId: string, username: string, s: AbortSignal): Promise<void>;
+  updateUserAttributes(
+    e: string,
+    poolId: string,
+    username: string,
+    attributes: StudioUserAttribute[],
+    s: AbortSignal,
+  ): Promise<void>;
+  deleteUserAttributes(e: string, poolId: string, username: string, names: string[], s: AbortSignal): Promise<void>;
+  isEditableAttribute(name: string, schema: readonly { name: string }[]): boolean;
+  saveAttributes(
+    e: string,
+    poolId: string,
+    username: string,
+    plan: { remove: string[]; update: StudioUserAttribute[] },
+    s: AbortSignal,
+  ): Promise<{ kind: string }>;
+  statusText(status: string | undefined): string;
+  statusIndicatorType(status: string | undefined): string | undefined;
+  describeUserPool(e: string, poolId: string, s: AbortSignal): Promise<StudioPoolRead>;
+}
+
+export const cognitoUsers = (studio: StudioCode) =>
+  loaded<Users>(studio, ['users-api', 'user-api', 'user-attributes', 'user-format', 'pool-api']);
+
+export interface StudioValidity {
+  amount: string;
+  unit: string;
+}
+
+export interface StudioClientForm {
+  name: string;
+  generateSecret: boolean;
+  flows: string[];
+  accessToken: StudioValidity;
+  idToken: StudioValidity;
+  refreshToken: StudioValidity;
+}
+
+export interface StudioClient {
+  id: string;
+  name?: string;
+  secret?: string;
+  flows: string[];
+  accessTokenValidity?: number;
+  idTokenValidity?: number;
+  refreshTokenValidity?: number;
+  units: { accessToken?: string; idToken?: string; refreshToken?: string };
+  oauthEnabled?: boolean;
+  rotation?: string;
+}
+
+/** A client as the SDK gives it to `readClientForSave`: the emulator's members under their own names. */
+export type StudioClientSource = Record<string, unknown>;
+
+/** The modules of the screens of a pool's clients. */
+export interface Clients {
+  CLIENTS_PAGE_SIZE: number;
+  REFRESH_FLOW: string;
+  listUserPoolClients(
+    e: string,
+    poolId: string,
+    token: string | undefined,
+    s: AbortSignal,
+  ): Promise<StudioTokenPage<{ id: string; name?: string }>>;
+  describeUserPoolClient(
+    e: string,
+    poolId: string,
+    clientId: string,
+    s: AbortSignal,
+  ): Promise<{ kind: 'found'; client: StudioClient } | { kind: 'not-found'; message?: string }>;
+  clientOf(source: StudioClientSource, fallbackId: string): StudioClient;
+  createUserPoolClient(e: string, poolId: string, form: StudioClientForm, s: AbortSignal): Promise<string>;
+  deleteUserPoolClient(e: string, poolId: string, clientId: string, s: AbortSignal): Promise<void>;
+  readClientForSave(
+    e: string,
+    poolId: string,
+    clientId: string,
+    s: AbortSignal,
+  ): Promise<{ kind: 'found'; source: StudioClientSource } | { kind: 'not-found' }>;
+  updateUserPoolClient(e: string, poolId: string, clientId: string, input: object, s: AbortSignal): Promise<void>;
+  clientSave(
+    opening: StudioClient,
+    saved: StudioClientSource,
+    entries: StudioClientForm,
+  ): { kind: 'input'; input: object } | { kind: 'conflict' } | { kind: 'rotation' };
+  rotationRefuses(rotation: string | undefined, flows: readonly string[]): boolean;
+  initialClientForm(): StudioClientForm;
+  clientFormOf(client: StudioClient): StudioClientForm;
+  flowWord(value: string): string;
+  isValidityUnit(value: string | undefined): boolean;
+  rotationText(feature: string | undefined): string;
+  isClientId(text: string): boolean;
+}
+
+export const cognitoClients = (studio: StudioCode) =>
+  loaded<Clients>(studio, ['clients-api', 'update-client-api', 'client-save', 'client-form', 'client-format', 'paths']);
+
 // ---------------------------------------------------------------------------------------------------------------
 // What a check makes and asks directly.
 // ---------------------------------------------------------------------------------------------------------------
@@ -143,6 +298,25 @@ export function instant(date: Date | number | undefined): number | null {
 /** An ID of the form of `id` (a pool's, `<region>_<text>`) that the check then shows the emulator does not hold. */
 export function poolIdNotHeld(id: string): string {
   return `${id.slice(0, id.indexOf('_'))}_0Zz0Zz0Zz`;
+}
+
+/** An ID of the form of a client's (`id` with its characters turned round) that the check then shows the pool does not hold. */
+export function clientIdNotHeld(id: string): string {
+  const turned = [...id].reverse().join('');
+  return turned === id ? `${id.slice(1)}0` : turned;
+}
+
+/** The failure of a request function of Studio's that rejected; fails the check when it resolved. */
+export async function failureOf(what: string, call: () => Promise<unknown>): Promise<StudioFailure> {
+  let failure: unknown;
+  try {
+    await call();
+  } catch (error) {
+    failure = (error as { failure?: unknown }).failure;
+    if (failure === undefined || failure === null) throw error;
+    return failure as StudioFailure;
+  }
+  throw new Error(`${what}: the request was not refused`);
 }
 
 /** How long a check waits for what the emulator reports to stay the same over a read of Studio's. */
