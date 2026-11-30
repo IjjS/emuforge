@@ -33,6 +33,7 @@ function Host({ children }: { children: ReactElement }) {
 
 interface Handlers {
   onStopped: () => void;
+  onPendingChange: () => void;
   onDismiss: () => void;
   onUnavailable: () => void;
 }
@@ -49,7 +50,7 @@ function Dialog({ handlers, unavailable = false }: { handlers: Handlers; unavail
 }
 
 function handlers(): Handlers {
-  return { onStopped: vi.fn(), onDismiss: vi.fn(), onUnavailable: vi.fn() };
+  return { onStopped: vi.fn(), onPendingChange: vi.fn(), onDismiss: vi.fn(), onUnavailable: vi.fn() };
 }
 
 function modal() {

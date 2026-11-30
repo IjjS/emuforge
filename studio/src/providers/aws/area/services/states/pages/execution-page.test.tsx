@@ -563,6 +563,36 @@ describe('S6, stop', () => {
     );
   });
 
+  it('keeps the dialog while its stop is pending when a read answers ABORTED, then says "stopped" and not "ended"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const stopping = deferred<undefined>();
+    vi.mocked(describeExecution).mockResolvedValueOnce(found(RUNNING));
+    vi.mocked(describeExecution).mockResolvedValue(found({ ...RUNNING, status: 'ABORTED', stopDate: STOP }));
+    vi.mocked(stopExecution).mockReturnValue(stopping.promise);
+    renderPage();
+    await openStop();
+    const [, stop] = must(modal().findFooter()).findAllButtons();
+    fireEvent.click(must(stop).getElement());
+    await waitFor(() => {
+      expect(vi.mocked(stopExecution)).toHaveBeenCalledOnce();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await screen.findByText('Aborted');
+    expect(ui.findModal()).not.toBeNull();
+    await act(async () => {
+      stopping.resolve(undefined);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(flashText()).toContain('Execution run-1 stopped.');
+    });
+    expect(ui.findModal()).toBeNull();
+    expect(flashText()).not.toContain('ended');
+    expect(document.querySelector('[aria-live="polite"]')?.textContent ?? '').not.toContain('ended');
+  });
+
   it('shows no flash when the execution ends with the dialog closed', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.mocked(describeExecution).mockResolvedValueOnce(found(RUNNING));

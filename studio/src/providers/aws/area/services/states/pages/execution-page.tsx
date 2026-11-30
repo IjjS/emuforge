@@ -66,6 +66,7 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   const failure = read.failure ? readFailureState(read.failure, connection, 'execution') : undefined;
 
   const [stopOpen, setStopOpen] = useState(false);
+  const [stopPending, setStopPending] = useState(false);
   const [stopUnavailable, setStopUnavailable] = useState(false);
   const [redriving, setRedriving] = useState(false);
   const [redriveUnavailable, setRedriveUnavailable] = useState(false);
@@ -89,13 +90,14 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   const [wasRunningShown, setWasRunningShown] = useState(running);
   if (wasRunningShown !== running) {
     setWasRunningShown(running);
-    if (!running) setStopOpen(false);
+    // A stop in flight keeps its dialog: the stop's own answer decides what is said.
+    if (!running && !stopPending) setStopOpen(false);
   }
   const foundStatus = found?.status;
   useEffect(() => {
     if (wasRunning.current && !running) {
       history.current?.refresh();
-      if (stopWasOpen.current) {
+      if (stopWasOpen.current && !stopPending) {
         const word = executionStatusWord(foundStatus);
         announce(`Execution ${name} ended: ${word}. It can no longer be stopped.`);
         flash.show([
@@ -112,7 +114,28 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
       }
     }
     wasRunning.current = running;
-  }, [running, announce, flash, foundStatus, name]);
+  }, [running, stopPending, announce, flash, foundStatus, name]);
+  // A stop refused after the run ended: the dialog it was in is closed, and the end is said.
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !stopPending && !running && stopOpen) {
+      setStopOpen(false);
+      const word = executionStatusWord(foundStatus);
+      announce(`Execution ${name} ended: ${word}. It can no longer be stopped.`);
+      flash.show([
+        {
+          type: 'info',
+          content: (
+            <>
+              Execution <NameText name={name} /> ended: {word}. It can no longer be stopped.
+            </>
+          ),
+        },
+      ]);
+      refreshButton.current?.focus();
+    }
+    wasPending.current = stopPending;
+  }, [stopPending, running, stopOpen, announce, flash, foundStatus, name]);
   useEffect(() => {
     stopWasOpen.current = stopOpen;
   }, [stopOpen]);
@@ -120,6 +143,7 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   // Both reads start again, each under a key of its own: an answer of a read that was out before is never shown after.
   const readAgain = () => {
     setStopOpen(false);
+    setStopPending(false);
     read.refresh();
     history.current?.refresh();
   };
@@ -255,7 +279,7 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
             <HistoryTable ref={history} connection={connection} arn={found.arn} running={running} />
           </>
         )}
-        {engineOrigin !== undefined && found !== undefined && stopOpen && running && (
+        {engineOrigin !== undefined && found !== undefined && stopOpen && (running || stopPending) && (
           <StopExecutionDialog
             endpoint={engineOrigin}
             arn={found.arn}
@@ -264,6 +288,7 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
             onUnavailable={() => {
               setStopUnavailable(true);
             }}
+            onPendingChange={setStopPending}
             onDismiss={() => {
               setStopOpen(false);
               stopButton.current?.focus();
