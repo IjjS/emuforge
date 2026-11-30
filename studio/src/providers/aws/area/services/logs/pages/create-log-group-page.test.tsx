@@ -2,14 +2,14 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { aws, buttonIn, modal as openModal, modalButton } from '../logs-test-utils.test';
 import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
-import { RequestError } from '../../../../../../lib/aws/request';
+import { requestFailure, RequestError } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
 import { PageResourcesContext } from '../../../components/page-resources';
@@ -577,4 +577,45 @@ it('keeps the key, the class and the tags when the emulator refuses the create',
   expect(nativeInput(required(key, 'Tag key').getElement())).toHaveValue('team');
   expect(nativeInput(required(value, 'Tag value').getElement())).toHaveValue('core');
   expect(handOver).not.toHaveBeenCalled();
+});
+
+function deniedBy(name: string, message: string) {
+  const answer = { name, message, $fault: 'client', $metadata: { httpStatusCode: 400 } };
+  return new RequestError(requestFailure('CreateLogGroup', answer));
+}
+
+it('also shows the emulator\'s message at the "KMS key" field and focuses it when a chosen key is refused with AccessDeniedException', async () => {
+  const message = 'The key policy does not allow CloudWatch Logs to use it.';
+  create.mockRejectedValueOnce(deniedBy('AccessDeniedException', message));
+  open();
+  nameGroup(NAME);
+  await chooseKey(KEYS[0]?.arn ?? '');
+  submit();
+  await waitFor(() => expect(show).toHaveBeenCalled());
+  await waitFor(() => expect(field('KMS key').findError()?.getElement()).toHaveTextContent(message));
+  await waitFor(() => expect(select('KMS key').findTrigger().getElement()).toHaveFocus());
+  expect(show).toHaveBeenCalledWith([expect.objectContaining({ type: 'error', header: 'CreateLogGroup failed' })]);
+});
+
+it('matches the refusal on its code only, and only with a key chosen', async () => {
+  create.mockRejectedValueOnce(deniedBy('AccessDenied', 'The key policy does not allow it.'));
+  open();
+  nameGroup(NAME);
+  submit();
+  await waitFor(() => expect(show).toHaveBeenCalled());
+  expect(field('KMS key').findError()).toBeNull();
+  show.mockClear();
+  create.mockRejectedValueOnce(refusal('CreateLogGroup', 'access denied to the key'));
+  await chooseKey(KEYS[0]?.arn ?? '');
+  submit();
+  await waitFor(() => expect(show).toHaveBeenCalled());
+  expect(field('KMS key').findError()).toBeNull();
+});
+
+it('names the "KMS key" select once, from its field label', () => {
+  open();
+  const trigger = select('KMS key').findTrigger().getElement();
+  expect(trigger.getAttribute('aria-label') ?? '').not.toContain('KMS key');
+  expect(within(document.body).getByRole('button', { name: /^KMS key\b/ })).toBe(trigger);
+  expect(within(document.body).queryByRole('button', { name: /KMS key.*KMS key/ })).toBeNull();
 });
