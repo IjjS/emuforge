@@ -3,14 +3,14 @@
 // and the form keeps what was entered; a key whose policy lets the Logs service use it is taken.
 //
 // The check makes KMS keys, which the API cannot delete at once, so it runs on an emulator of its own. Options are
-// found by value (`support/form-choices.ts`). The refusal's code is the one a direct `CreateLogGroup` of the same
+// found by value (`support/form-choices.ts`). The refusal's reason is the one a direct `CreateLogGroup` of the same
 // request gets, read at run time. What the emulator holds afterwards is read directly. Words, direct calls and
 // readers: `services/logs/logs.ts`.
 
 import { EnvError, expect, startStack, test } from './support';
 import { directKms } from './support/aws-clients-general';
 import { expectPairs } from './support/aws-entries';
-import { addTag, makeKey, openSelect, triggerOf } from './support/form-choices';
+import { addTag, fieldError, makeKey, openSelect, triggerOf } from './support/form-choices';
 import { ACTION, addressOf, heading } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
@@ -23,9 +23,9 @@ import {
   expectFlash,
   groupPath,
   groupsNamedDirect,
-  logs,
   LogsSeeded,
   open,
+  refusalDirect,
   selectOf,
   tagsDirect,
 } from './services/logs/logs';
@@ -65,15 +65,13 @@ test('studio.logs-create-group-with-a-key', async ({ ctx, page }) => {
   const s = createScreen(page);
 
   await lines.line(
-    'On Create log group: a name, Log class Essentials, "KMS key" the second key, create → the form shows that the create failed with the code a direct `CreateLogGroup` of the same request gets, keeps what was entered, and the emulator reports no group of that name',
+    'On Create log group: a name, Log class Essentials, "KMS key" the second key, create → the form shows that the create failed with the reason a direct `CreateLogGroup` of the same request gets, in the flash and at the key field, keeps what was entered, and the emulator reports no group of that name',
     async () => {
-      const direct = await logs(ctx, port, 'CreateLogGroup', {
+      const reason = await refusalDirect(ctx, port, 'CreateLogGroup', {
         logGroupName: name,
         logGroupClass: 'ESSENTIALS',
         kmsKeyId: second.arn,
       });
-      expect(direct.status, 'the direct CreateLogGroup with the second key is refused').not.toBe(200);
-      expect(direct.type, 'the code of the direct refusal').not.toBeNull();
 
       await open(page, CREATE_LOG_GROUP_PATH, CREATE_LOG_GROUP);
       await s.name.fill(name, ACTION);
@@ -81,7 +79,8 @@ test('studio.logs-create-group-with-a-key', async ({ ctx, page }) => {
       await (await openSelect(s.kmsKey)).choose(second.arn);
       await answered(page, 'CreateLogGroup', () => s.submit.click(ACTION));
 
-      await expectFlash(page, 'error', 'CreateLogGroup', direct.type as string);
+      await expectFlash(page, 'error', 'CreateLogGroup', reason);
+      await expect(fieldError(s.kmsKey), 'the reason at the key field').toContainText(reason);
       await expect(page, 'the form is still open').toHaveURL(addressOf(CREATE_LOG_GROUP_PATH));
       await expect(s.name, 'the name is still in the field').toHaveValue(name);
       await expect(selectOf(s.logClass), 'the class is still chosen').toContainText('Essentials');
