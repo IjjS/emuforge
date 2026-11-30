@@ -781,6 +781,31 @@ describe('what the form sends beyond its first fields', () => {
     );
   });
 
+  it('the settings sit in containers: Table, Capacity, Table class and deletion protection, Encryption, Stream', async () => {
+    await opened();
+
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((each) => each.textContent);
+    expect(headings.slice(headings.indexOf('Table'), headings.indexOf('Table') + 5)).toEqual([
+      'Table',
+      'Capacity',
+      'Table class and deletion protection',
+      'Encryption',
+      'Stream',
+    ]);
+  });
+
+  it('the key select is named once by its field label, and its trigger still reads the chosen option', async () => {
+    await opened();
+    choose('Encryption', 'kms');
+
+    const trigger = within(field('KMS key').getElement()).getByRole('button', { name: /KMS key/ });
+    expect(trigger.getAttribute('aria-label') ?? '').not.toMatch(/KMS key.*KMS key/);
+    expect(
+      (trigger.getAttribute('aria-labelledby') ?? '').length + (trigger.getAttribute('aria-label') ?? '').length,
+    ).toBeGreaterThan(0);
+    expect(trigger.textContent).toContain('Default key');
+  });
+
   it('the key field offers every enabled key whatever its spec, and not a disabled one', async () => {
     await opened();
     choose('Encryption', 'kms');
