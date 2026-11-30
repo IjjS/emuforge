@@ -75,8 +75,22 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
   const listing = useStateMachineListing(connection.engineOrigin);
   const { items, refresh, currentPage, goToPage } = listing;
   const loaded = items !== undefined && !listing.loading;
-  const state = bodyState(listing, connection);
-  const rows: StateMachineRow[] = items ?? [];
+  // A machine deleted is left out until a read of the list no longer holds it: the emulator may still list it right after.
+  const [deletedArns, setDeletedArns] = useState<string[]>([]);
+  const [readItems, setReadItems] = useState(items);
+  if (readItems !== items) {
+    // A new read: an ARN the read no longer holds is forgotten.
+    setReadItems(items);
+    if (items !== undefined) {
+      const kept = deletedArns.filter((arn) => items.some((row) => row.arn === arn));
+      if (kept.length !== deletedArns.length) {
+        setDeletedArns(kept);
+      }
+    }
+  }
+  const shown = items === undefined ? undefined : items.filter((row) => !deletedArns.includes(row.arn));
+  const state = bodyState({ items: shown, failure: listing.failure }, connection);
+  const rows: StateMachineRow[] = shown ?? [];
 
   const handleRetry = () => {
     goToPage(currentPage);
@@ -100,6 +114,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
         setDeleting(false);
         setDeleteOpen(false);
         setSelected(undefined);
+        setDeletedArns((previous) => (previous.includes(arn) ? previous : [...previous, arn]));
         // The page shown is then empty: the list goes to its first page and reads it.
         if (lastOnPage) {
           goToPage(1);
@@ -196,7 +211,7 @@ export function StateMachineListPage({ connection }: { connection: AreaConnectio
         header={
           <Header
             variant="awsui-h1-sticky"
-            counter={items === undefined ? undefined : counterText(items.length, listing.openEnd)}
+            counter={shown === undefined ? undefined : counterText(shown.length, listing.openEnd)}
             actions={
               <SpaceBetween direction="horizontal" size="xs" alignItems="center">
                 <Button

@@ -379,6 +379,40 @@ describe('the state machines page', () => {
     expect(vi.mocked(listStateMachines).mock.calls[1]?.[1]).toBeUndefined();
   });
 
+  it('the read after the delete still lists the machine: its row is not shown, until a read without it, after which a machine of the same ARN is shown again', async () => {
+    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    vi.mocked(deleteStateMachine).mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByRole('link', { name: 'orders' });
+
+    await openDelete('orders');
+    typeName('orders');
+    fireEvent.click(footerButtons().action);
+
+    await waitFor(() => {
+      expect(listStateMachines).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(flashText()).toBe('State machine orders deleted.');
+    });
+    expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'ship' })).toBeInTheDocument();
+
+    vi.mocked(listStateMachines).mockResolvedValue(LATER);
+    fireEvent.click(headerButton('Refresh'));
+    await waitFor(() => {
+      expect(listStateMachines).toHaveBeenCalledTimes(3);
+    });
+    await waitFor(() => {
+      expect(headerButton('Refresh')).not.toHaveAttribute('aria-disabled', 'true');
+    });
+    expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+
+    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    fireEvent.click(headerButton('Refresh'));
+    expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
+  });
+
   it('a refusal of the delete keeps the dialog open with DeleteStateMachine and the reason, and shows no flash', async () => {
     vi.mocked(listStateMachines).mockResolvedValue(ROWS);
     vi.mocked(deleteStateMachine).mockRejectedValue(
