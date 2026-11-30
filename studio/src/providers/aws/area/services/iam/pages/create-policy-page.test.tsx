@@ -314,9 +314,9 @@ describe('"Create policy"', () => {
     submit();
 
     await waitFor(() => {
-      expect(createWrapper(document.body).findForm()?.findContent()?.findAlert()?.findContent().getElement().textContent).toContain(
-        'MalformedPolicyDocument: Syntax errors in policy.',
-      );
+      expect(
+        createWrapper(document.body).findForm()?.findContent()?.findAlert()?.findContent().getElement().textContent,
+      ).toContain('MalformedPolicyDocument: Syntax errors in policy.');
     });
     expect(router.state.location.pathname).toBe('/aws/iam/policies/create');
     expect(screen.getByRole('heading', { level: 1, name: 'Create policy' })).toBeInTheDocument();
