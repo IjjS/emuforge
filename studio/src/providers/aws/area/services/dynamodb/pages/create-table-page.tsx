@@ -53,6 +53,8 @@ const CREATING = 'Creating the table';
 
 /** The longest key name the emulator takes (probe-5 §1). */
 const MAX_KEY_LENGTH = 255;
+const MAX_TAGS = 50;
+const MAX_TAGS_REASON = 'A table can have up to 50 tags.';
 
 const KEY_TYPES: readonly (SelectProps.Option & { value: KeyType })[] = [
   { value: 'S', label: 'String', description: 'Attribute type S.' },
@@ -525,6 +527,8 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
               rows={tags}
               onChange={setTags}
               disabled={pending}
+              maxRows={MAX_TAGS}
+              maxRowsReason={MAX_TAGS_REASON}
               errors={tried ? tagCheck.errors : undefined}
               valueErrors={tried ? tagCheck.valueErrors : undefined}
             />
