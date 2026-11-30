@@ -3,7 +3,7 @@
 //
 // `studio.states-machine-page-shows-details-and-executions`, `studio.states-manage-tags`,
 // `studio.states-delete-machine-from-the-list`, `studio.states-delete-machine-from-its-page`,
-// `studio.states-delete-machine-with-running-execution-is-deleting`.
+// `studio.states-delete-machine-with-running-execution`.
 //
 // Each check names its roles and machines with its own prefix `<p>`; when it ends every running execution of its
 // machines is stopped and every machine under `<p>` deleted (`StatesSeeded`). Words, direct calls and readers:
@@ -24,15 +24,12 @@ import {
   dateText,
   DELETE,
   deleted,
-  DELETING,
-  DELETING_REASON,
-  DELETING_SENTENCE,
   dialogOf,
   emptyText,
   executionPath,
+  executionDirect,
   executionRows,
   executionsDirect,
-  EDIT,
   expectFlash,
   expectValue,
   FAILED,
@@ -49,11 +46,9 @@ import {
   openMachine,
   PASS_DEFINITION,
   rowsOf,
-  RUNNING,
   SAVE,
   shownTags,
   STANDARD,
-  START_EXECUTION,
   STATE_MACHINE_NOT_FOUND,
   STATE_MACHINES,
   STATE_MACHINES_PATH,
@@ -268,7 +263,7 @@ test('studio.states-delete-machine-from-its-page', async ({ ctx, page }) => {
   lines.end();
 });
 
-test('studio.states-delete-machine-with-running-execution-is-deleting', async ({ ctx, page }) => {
+test('studio.states-delete-machine-with-running-execution', async ({ ctx, page }) => {
   const stack = await startStack(ctx);
   const port = stack.emulatorPort;
   const lines = new Lines(ctx);
@@ -278,39 +273,27 @@ test('studio.states-delete-machine-with-running-execution-is-deleting', async ({
   const name = `${p}-busy`;
   const arn = await seeded.machine(name, WAIT_DEFINITION, role, { tags: { k: 'v' } });
   const running = await seeded.start(arn, 'w-1', {});
-  // The cleanup stops `w-1` itself: a machine being deleted may be missing from the list `StatesSeeded` reads.
+  // The cleanup stops `w-1` itself, should the delete not take it: `StatesSeeded` reads only the machines listed.
   ctx.own({ dispose: () => seeded.stop(running) });
 
   await lines.line(
-    'Delete `<p>-busy` from its page → State machines with "State machine `<p>-busy` deleted."; the emulator reports it `DELETING`',
+    'Delete `<p>-busy` from its page → State machines with "State machine `<p>-busy` deleted." and no row `<p>-busy`; the emulator reports neither the machine `<p>-busy` nor the execution `w-1` within 5 seconds',
     async () => {
       await openMachine(page, arn);
       await control(page, DELETE).click(ACTION);
       await confirmDelete(page, name);
       await expect(page).toHaveURL(addressOf(STATE_MACHINES_PATH), { timeout: 15_000 });
       await expectFlash(page, 'success', deleted(name));
-      expect((await machineDirect(ctx, port, arn))?.status, 'the machine, directly').toBe('DELETING');
+      expect(await findMachineRow(page, name), 'no row `<p>-busy` on S1').toBeNull();
+      expect(await goneWithin5s(ctx, port, arn), 'the emulator holds no `<p>-busy` within 5 seconds').toBe(true);
+      expect(await executionDirect(ctx, port, running), 'the emulator holds no `w-1`').toBeNull();
     },
   );
 
-  await lines.line(
-    'Open its page → "Deleting" with "The state machine is being deleted. The emulator removes it once its running executions stop."; "Start execution" and "Edit" cannot be pressed and say "The state machine is being deleted.", "Manage tags" cannot be pressed, the tags are said not to be shown while it is deleting; `w-1` is listed "Running"',
-    async () => {
-      await openMachine(page, arn);
-      await expectValue(page, 'Status', DELETING);
-      await expect(page.getByRole('main'), 'the deleting sentence').toContainText(DELETING_SENTENCE, { timeout: 15_000 });
-      for (const name of [START_EXECUTION, EDIT]) {
-        await expect(control(page, name), `"${name}" cannot be pressed`).toBeDisabled();
-        await expect(control(page, name), `the reason of "${name}"`).toHaveAccessibleDescription(DELETING_REASON);
-      }
-      await expect(control(page, MANAGE_TAGS), '"Manage tags" cannot be pressed').toBeDisabled();
-      const tags = machineScreen(page).tags;
-      expect(await rowsOf(tags), 'no tag is shown').toEqual([]);
-      await expect.poll(() => emptyText(tags), { message: "the tags' place" }).toMatch(/not shown while the state machine is being deleted/);
-      const rows = await executionRows(page);
-      expect(rows.map((row) => [row.Name, row.Status]), 'the executions').toEqual([['w-1', RUNNING]]);
-    },
-  );
+  await lines.line('Open its page → "State machine not found"', async () => {
+    await page.goto(machinePath(arn));
+    await expect(page.getByRole('main').getByText(STATE_MACHINE_NOT_FOUND, { exact: true }).first(), `"${STATE_MACHINE_NOT_FOUND}"`).toBeVisible({ timeout: 15_000 });
+  });
 
   lines.end();
 });
