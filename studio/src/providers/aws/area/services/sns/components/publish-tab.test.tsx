@@ -138,6 +138,22 @@ describe('the Publish tab', () => {
     expect(screen.getByRole('button', { name: 'Add attribute' })).toBeInTheDocument();
   });
 
+  it("an attribute's Type → String and Number each show their sentence", () => {
+    open();
+    fireEvent.click(screen.getByRole('button', { name: 'Add attribute' }));
+    PAGE.findSelect()?.openDropdown();
+    const options = PAGE.findSelect()?.findDropdown().findOptions() ?? [];
+    expect(
+      options.map((option) => [
+        option.findLabel()?.getElement().textContent,
+        option.findDescription()?.getElement().textContent,
+      ]),
+    ).toEqual([
+      ['String', 'The value is sent as text.'],
+      ['Number', 'The value is sent as text and must be a number.'],
+    ]);
+  });
+
   it('a FIFO topic → both ID fields; with content-based deduplication on, the deduplication one optional with its description', () => {
     open({ arn: FIFO_ARN, fifo: true });
     expect(labels()).toContain('Message group ID');
