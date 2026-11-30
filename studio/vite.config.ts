@@ -19,6 +19,10 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,
     passWithNoTests: true,
+    // The bound of a case that names none (issue 696, R2): a guard against waiting for ever, above the wait guard of
+    // `src/test/setup.ts` so a case that fails by a wait names what it waited for. The bounds scan of
+    // `src/test/case-bounds.ts` keeps its own line of 5000 ms for a bound a case names.
+    testTimeout: 30_000,
     // Each test file runs in its own jsdom process; unbounded, a run takes every core and two checks saturate them.
     maxWorkers: 3,
   },
