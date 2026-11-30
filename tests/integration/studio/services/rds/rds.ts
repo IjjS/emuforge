@@ -273,9 +273,9 @@ export async function instanceAnswer(
   return found === undefined ? null : { instance: instanceOf(found), body: answer.body };
 }
 
-/** The DB instance `id`, or `null`. */
+/** The DB instance `id` among all the emulator lists, or `null`: one read, so a wait on a deletion meets no refusal. */
 export async function instanceDirect(ctx: Ctx, port: number, id: string): Promise<DirectInstance | null> {
-  return (await instanceAnswer(ctx, port, id))?.instance ?? null;
+  return (await instancesDirect(ctx, port)).find((each) => each.id === id) ?? null;
 }
 
 /** How long a check waits for a status the emulator moves by itself. */

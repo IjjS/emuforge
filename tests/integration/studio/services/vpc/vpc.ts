@@ -407,23 +407,6 @@ async function natGatewayStates(ctx: Ctx, port: number, filters: Filters): Promi
   }));
 }
 
-/**
- * Waits, with a bound, until two direct reads in a row report the same state for the NAT gateway `id`, another than
- * `otherThan` when that is given (the state before a deletion). Studio has no function for a NAT gateway's state,
- * and no state's word is held here; whether it settled.
- */
-async function natGatewaySettled(ctx: Ctx, port: number, id: string, otherThan?: string): Promise<boolean> {
-  let last: string | undefined;
-  const found = await waitFor(STATE_BOUND_MS, async () => {
-    const state = (await natGatewayStates(ctx, port, { 'nat-gateway-id': id }))[0]?.state;
-    const settled = state !== undefined && state !== otherThan && state === last;
-    last = state;
-    return settled ? true : undefined;
-  });
-  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} settled`);
-  return found === true;
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // What a check makes.
 // ---------------------------------------------------------------------------------------------------------------
@@ -579,11 +562,7 @@ export class VpcSeeded {
       SubnetId: subnetId,
       ConnectivityType: 'private',
     });
-    const id = this.id(answer, `the NAT gateway in ${subnetId}`, 'natGateway', 'natGatewayId');
-    if (!(await natGatewaySettled(this.ctx, this.port, id))) {
-      throw new EnvError(`the NAT gateway ${id} did not settle`);
-    }
-    return id;
+    return this.id(answer, `the NAT gateway in ${subnetId}`, 'natGateway', 'natGatewayId');
   }
 
   /** An x86_64 Linux image of the emulator's catalogue, read once. */
@@ -648,10 +627,9 @@ export class VpcSeeded {
         for (const each of live) await instanceAtRest(ctx, port, each.id, each.state);
       });
       await step('the NAT gateways', async () => {
-        // One the emulator takes the deletion of is waited for until it settles in another state than it had.
+        // Asked of every one listed; that a deletion ended is waited for where it matters, at its subnet's deletion.
         for (const each of await natGatewayStates(ctx, port, { 'vpc-id': ids })) {
-          const deleted = await ec2(ctx, port, 'DeleteNatGateway', { NatGatewayId: each.id });
-          if (deleted.status === 200) await natGatewaySettled(ctx, port, each.id, each.state);
+          await ec2(ctx, port, 'DeleteNatGateway', { NatGatewayId: each.id });
         }
       });
       await step('the associations and the route tables', async () => {
@@ -691,7 +669,11 @@ export class VpcSeeded {
     });
     await step('the subnets', async () => {
       for (const each of await subnetsDirect(ctx, port, { 'vpc-id': ids })) {
-        await ec2(ctx, port, 'DeleteSubnet', { SubnetId: each.id });
+        // Repeated, with a bound, until the emulator takes it: a NAT gateway still being deleted holds its subnet.
+        const taken = await waitFor(STATE_BOUND_MS, async () =>
+          (await ec2(ctx, port, 'DeleteSubnet', { SubnetId: each.id })).status === 200 ? true : undefined,
+        );
+        if (taken === undefined) ctx.log(`cleanup: the emulator did not take the deletion of ${each.id}`);
       }
     });
     await step('the VPCs', async () => {

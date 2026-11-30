@@ -139,8 +139,8 @@ test('studio.ec2-request-security-group-rules', async ({ ctx, studio }) => {
     ['tcp', '443', '443', 'web'],
     ['udp', '1000', '2000', undefined],
   ]);
-  expect(outDirect?.description, 'the outbound rule, directly: no description').toBeUndefined();
   expect(outDirect, 'the outbound rule to the second group, directly').toBeDefined();
+  expect(outDirect?.description, 'the outbound rule, directly: no description').toBeUndefined();
   expect(
     await tagsDirect(ctx, port, 'DescribeSecurityGroupRules', 'securityGroupRuleSet', {
       'SecurityGroupRuleId.1': webDirect?.id ?? '',
