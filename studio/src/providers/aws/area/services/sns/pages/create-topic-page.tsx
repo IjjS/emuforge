@@ -331,7 +331,6 @@ export function CreateTopicPage({ connection }: ScreenPageProps) {
                   source={kmsKeyChoices(engineOrigin, { spec: 'SYMMETRIC_DEFAULT' })}
                   connection={connection}
                   things="KMS keys"
-                  ariaLabel={KEY_LABEL}
                   fixed={NO_KEY}
                   fixedDescription={NO_KEY_ON_CREATE}
                   value={form.key}

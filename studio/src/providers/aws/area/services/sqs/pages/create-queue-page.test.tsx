@@ -631,6 +631,40 @@ describe('"Create queue", the dead-letter field', () => {
     expect(engine.of('CreateQueue')).toEqual([]);
   });
 
+  it('a Type change that clears the chosen queue says so at the field, naming it, until a queue is chosen or the toggle is off', async () => {
+    await openForm([standardQueue('dead'), fifoQueue('dead.fifo')]);
+    const notice = () => text(field('Dead-letter queue').getElement());
+    const sentence = "dead.fifo was cleared: a dead-letter queue is of the queue's own type.";
+    typeName('orders.fifo');
+    chooseType('fifo');
+    toggleDeadLetter();
+    await openChoices(['dead.fifo']);
+    await chooseDeadLetter('dead.fifo');
+    expect(notice()).not.toContain('was cleared');
+
+    chooseType('standard');
+    expect(notice()).toContain(sentence);
+
+    await openChoices(['dead']);
+    await chooseDeadLetter('dead');
+    expect(notice()).not.toContain('was cleared');
+
+    chooseType('fifo');
+    expect(notice()).toContain("dead was cleared: a dead-letter queue is of the queue's own type.");
+    toggleDeadLetter();
+    toggleDeadLetter();
+    expect(notice()).not.toContain('was cleared');
+  });
+
+  it('the dead-letter and KMS selects keep their names from their fields', async () => {
+    await openForm([standardQueue('dead')]);
+    toggleDeadLetter();
+    const form = within(PAGE.findForm()?.getElement() as HTMLElement);
+    expect(form.getByRole('button', { name: /Dead-letter queue/ })).toBeDefined();
+    chooseEncryption('kms');
+    expect(form.getByRole('button', { name: /KMS key/ })).toBeDefined();
+  });
+
   it('(order) the list for Standard answers after Type changed to FIFO: the field shows the FIFO list', async () => {
     await openForm([standardQueue('dead'), fifoQueue('dead.fifo')]);
     toggleDeadLetter();

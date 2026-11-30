@@ -416,6 +416,10 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
                     }}
                   />
                 </FormField>
+              </SpaceBetween>
+            </Container>
+            <Container header={<Header variant="h2">Capacity</Header>}>
+              <SpaceBetween size="l">
                 <FormField label="Capacity mode">
                   <RadioGroup
                     value={form.mode}
@@ -457,7 +461,7 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
                 )}
               </SpaceBetween>
             </Container>
-            <Container header={<Header variant="h2">Settings</Header>}>
+            <Container header={<Header variant="h2">Table class and deletion protection</Header>}>
               <SpaceBetween size="l">
                 <FormField label="Table class">
                   <RadioGroup
@@ -477,6 +481,10 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
                 >
                   Deletion protection
                 </Checkbox>
+              </SpaceBetween>
+            </Container>
+            <Container header={<Header variant="h2">Encryption</Header>}>
+              <SpaceBetween size="l">
                 <FormField label="Encryption">
                   <RadioGroup
                     value={form.encryption}
@@ -492,7 +500,6 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
                       source={kmsKeyChoices(connection.engineOrigin)}
                       connection={connection}
                       things="KMS keys"
-                      ariaLabel="KMS key"
                       fixed="Default key"
                       fixedDescription={DEFAULT_KEY_DESCRIPTION}
                       value={key}
@@ -500,16 +507,18 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
                     />
                   </FormField>
                 )}
-                <FormField label="Stream">
-                  <RadioGroup
-                    value={form.stream}
-                    items={STREAMS}
-                    onChange={({ detail }) => {
-                      change('stream', detail.value as Stream);
-                    }}
-                  />
-                </FormField>
               </SpaceBetween>
+            </Container>
+            <Container header={<Header variant="h2">Stream</Header>}>
+              <FormField label="Stream">
+                <RadioGroup
+                  value={form.stream}
+                  items={STREAMS}
+                  onChange={({ detail }) => {
+                    change('stream', detail.value as Stream);
+                  }}
+                />
+              </FormField>
             </Container>
             <TagsField
               ref={tagsRef}

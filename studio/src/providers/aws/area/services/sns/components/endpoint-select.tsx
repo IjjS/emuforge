@@ -55,7 +55,6 @@ function QueueField({
         things="queues"
         none={noQueuesText(kind)}
         placeholder="Choose a queue"
-        ariaLabel={LABELS.sqs}
         invalid={errorText !== undefined}
         selectRef={selectRef}
         triggerVariant="option"
@@ -88,7 +87,6 @@ function FunctionField({
         things="functions"
         none="No functions in the emulator"
         placeholder="Choose a function"
-        ariaLabel={LABELS.lambda}
         invalid={errorText !== undefined}
         selectRef={selectRef}
         triggerVariant="option"

@@ -529,6 +529,7 @@ function KeyEditor({
   pending,
   onSave,
   onSaved,
+  onCancel,
 }: {
   start: string | undefined;
   connection: AreaConnection;
@@ -536,6 +537,7 @@ function KeyEditor({
   pending: boolean;
   onSave: TopicSettingsProps['onSaveSetting'];
   onSaved: (value: string | undefined) => void;
+  onCancel: () => void;
 }) {
   const [error, setError] = useState<FlashItem>();
   const choice = useStartedChoice<KmsKeyChoice>(
@@ -564,20 +566,26 @@ function KeyEditor({
     >
       <Form
         actions={
-          <Button
-            variant="primary"
-            formAction="submit"
-            ariaLabel={`Save ${KEY_LABEL.toLowerCase()}`}
-            loading={pending}
-            disabled={unavailable || !choice.changed}
-          >
-            Save changes
-          </Button>
+          <SpaceBetween direction="horizontal" size="xs">
+            <Button formAction="none" disabled={pending} onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              formAction="submit"
+              ariaLabel={`Save ${KEY_LABEL.toLowerCase()}`}
+              loading={pending}
+              disabled={unavailable || !choice.changed}
+            >
+              Save changes
+            </Button>
+          </SpaceBetween>
         }
       >
         <SpaceBetween size="m">
           <WriteError error={error} />
-          <FormField label={KEY_LABEL} description={KEY_DESCRIPTION}>
+          {/* The section's heading is the field's label; the select carries it as its accessible name. */}
+          <FormField description={KEY_DESCRIPTION}>
             <ChoiceSelect<KmsKeyChoice>
               source={choice.source}
               connection={connection}
@@ -597,25 +605,76 @@ function KeyEditor({
 }
 
 /**
- * "Encryption key": a setting of its own, started on the topic's `KmsMasterKeyId`. After a saved change it starts on the
- * saved value until the topic's own answer differs from the one it was saved over, so a second press sends nothing.
+ * "Encryption key": a setting of its own like Display name and Access policy: the view shows the topic's current key
+ * or "No key"; Edit opens the choice, started on the topic's `KmsMasterKeyId`, with Save and Cancel. After a saved
+ * change the view shows the saved value until the topic's own answer differs from the one it was saved over.
  */
 function KeySetting(
-  props: Omit<Parameters<typeof KeyEditor>[0], 'start' | 'onSaved'> & { reported: string | undefined },
+  props: Omit<Parameters<typeof KeyEditor>[0], 'start' | 'onSaved' | 'onCancel'> & { reported: string | undefined },
 ) {
   const [saved, setSaved] = useState<{ over: string | undefined; value: string | undefined }>();
+  const [editing, setEditing] = useState(false);
   const { reported, ...rest } = props;
   const start = saved !== undefined && saved.over === reported ? saved.value : reported;
+  const open = editing && !props.unavailable;
+  const editButton = useRef<ButtonProps.Ref>(null);
+  const heading = useRef<HTMLSpanElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!open && !props.pending && returnFocus.current) {
+      returnFocus.current = false;
+      editButton.current?.focus();
+    }
+  }, [open, props.pending]);
+  const close = () => {
+    returnFocus.current = true;
+    setEditing(false);
+  };
   return (
-    <Container header={<Header variant="h2">{KEY_LABEL}</Header>}>
-      <KeyEditor
-        key={start ?? ''}
-        {...rest}
-        start={start}
-        onSaved={(value) => {
-          setSaved({ over: reported, value });
-        }}
-      />
+    <Container
+      header={
+        <Header
+          variant="h2"
+          actions={
+            open ? undefined : (
+              <Button
+                ref={editButton}
+                ariaLabel={`Edit ${KEY_LABEL.toLowerCase()}`}
+                disabled={props.unavailable || props.pending}
+                onClick={() => {
+                  setEditing(true);
+                }}
+              >
+                Edit
+              </Button>
+            )
+          }
+        >
+          <span ref={heading} tabIndex={-1}>
+            {KEY_LABEL}
+          </span>
+        </Header>
+      }
+    >
+      <SectionFocus unavailable={props.unavailable} source={formRef} heading={heading}>
+        <div ref={formRef}>
+          {open ? (
+            <KeyEditor
+              key={start ?? ''}
+              {...rest}
+              start={start}
+              onSaved={(value) => {
+                setSaved({ over: reported, value });
+                close();
+              }}
+              onCancel={close}
+            />
+          ) : (
+            <ValueText kind="text" value={start} none={NO_KEY} />
+          )}
+        </div>
+      </SectionFocus>
     </Container>
   );
 }
