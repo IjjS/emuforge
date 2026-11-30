@@ -8,7 +8,9 @@ import Textarea from '@cloudscape-design/components/textarea';
 import { useState, type ReactNode } from 'react';
 
 import { AreaModal } from '../../../../components/area-modal';
+import { ChoiceSelect } from '../../../../components/choice-select';
 import type { AreaConnection } from '../../../../components/emulator-line';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../../components/kms-key-choices';
 import { ValueText } from '../../../../components/value-text';
 import {
   DELETE_SECRET,
@@ -25,9 +27,29 @@ import {
   updateSecret,
 } from '../../lifecycle-api';
 import { LifecycleFeedback } from './lifecycle-feedback';
-import { EMPTY_SECRET_DRAFT, hasValue, secretValueInput, type SecretDraft } from './secret-draft';
+import {
+  DEFAULT_KEY_ALIAS,
+  EMPTY_SECRET_DRAFT,
+  hasValue,
+  KEY_FIELD_DESCRIPTION,
+  RESET_KEY_DESCRIPTION,
+  secretValueInput,
+  type SecretDraft,
+} from './secret-draft';
 import { SecretValueFields } from './secret-value-fields';
+import { useStartedChoice } from './started-choice';
 import type { LifecycleAction } from './use-lifecycle-action';
+
+/** The key the secret reports as a choice, or `undefined` for a secret on its default key. */
+function startingKey(reported: string | undefined): KmsKeyChoice | undefined {
+  if (reported === undefined || reported === '' || reported === DEFAULT_KEY_ALIAS) return undefined;
+  return { id: reported, arn: reported, aliases: [] };
+}
+
+/** Whether a listed key is the one the secret reports, by its id, its ARN or one of its aliases. */
+function isReportedKey(listed: KmsKeyChoice, start: KmsKeyChoice): boolean {
+  return listed.arn === start.arn || listed.id === start.id || listed.aliases.includes(start.id);
+}
 
 export type SecretEdit =
   | { kind: 'description' | 'key' | 'value' | 'schedule' | 'permanent' | 'restore' | 'add-tag' }
@@ -47,12 +69,16 @@ interface Props {
 export function LifecycleDialog({ edit, action, connection, name, details, onClose, onSuccess }: Props) {
   const [text, setText] = useState(() => {
     if (edit.kind === 'description') return details.Description ?? '';
-    if (edit.kind === 'key') return details.KmsKeyId ?? '';
     if (edit.kind === 'schedule') return '7';
     if (edit.kind === 'edit-tag') return edit.value;
     return '';
   });
   const [tagKey, setTagKey] = useState('');
+  const keyChoice = useStartedChoice(
+    kmsKeyChoices(connection.engineOrigin, { spec: 'SYMMETRIC_DEFAULT' }),
+    startingKey(details.KmsKeyId),
+    isReportedKey,
+  );
   const [draft, setDraft] = useState<SecretDraft>(EMPTY_SECRET_DRAFT);
   const busy = action.pending !== undefined;
   const secret = { SecretId: name };
@@ -85,13 +111,25 @@ export function LifecycleDialog({ edit, action, connection, name, details, onClo
       operation = UPDATE_SECRET;
       title = 'Change encryption key';
       message = 'Encryption key updated.';
-      ready = text.trim() !== '' && text.trim() !== details.KmsKeyId;
+      ready = keyChoice.changed;
       content = (
-        <FormField label="KMS key ARN" description="Use an existing KMS key in your local emulator.">
-          <Input value={text} disabled={busy} onChange={({ detail }) => setText(detail.value)} />
+        <FormField label="KMS key" description={KEY_FIELD_DESCRIPTION}>
+          <ChoiceSelect<KmsKeyChoice>
+            source={keyChoice.source}
+            connection={connection}
+            things="KMS keys"
+            ariaLabel="KMS key"
+            fixed="Default key"
+            fixedDescription={RESET_KEY_DESCRIPTION}
+            held={busy ? 'The key is being saved.' : undefined}
+            triggerVariant={keyChoice.missing ? 'option' : undefined}
+            value={keyChoice.value}
+            onChange={keyChoice.choose}
+          />
         </FormField>
       );
-      send = (endpoint, signal) => updateSecret(endpoint, { ...secret, KmsKeyId: text.trim() }, signal);
+      // "Default key" is sent as an empty id, which the emulator reads back as the default key.
+      send = (endpoint, signal) => updateSecret(endpoint, { ...secret, KmsKeyId: keyChoice.made?.arn ?? '' }, signal);
       break;
     case 'value':
       operation = PUT_SECRET_VALUE;

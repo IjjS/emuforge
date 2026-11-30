@@ -285,3 +285,177 @@ describe.each(ORDERS)('Policy refresh with %s', (order) => {
     expect(calls).toHaveBeenCalledWith(DELETE, { SecretId: NAME });
   });
 });
+
+describe('Block public policy', () => {
+  const PUBLIC = ORIGINAL.replace('Deny', 'Allow');
+
+  it('is off at the start, with its sentence, and a save with it off sends no BlockPublicPolicy', async () => {
+    const { calls } = openSecret({ handler: (operation) => (operation === VALIDATE ? VALID : undefined) });
+    await openPolicy();
+    const dialog = await editPolicy();
+    const box = required(dialogContent(dialog).findCheckbox(), 'Block public policy');
+    expect(box.findNativeInput().getElement()).not.toBeChecked();
+    expect(box.findLabel().getElement()).toHaveTextContent('Block public policy');
+    expect(box.findDescription()?.getElement()).toHaveTextContent(
+      'The emulator refuses a policy that lets any principal use the secret.',
+    );
+    enter(dialog, ORIGINAL);
+    await validate(dialog);
+    press(dialog, 'Save policy');
+    await waitFor(() => expect(calls).toHaveBeenCalledWith(PUT, { SecretId: NAME, ResourcePolicy: ORIGINAL }));
+  });
+
+  it('sends BlockPublicPolicy true with a save when it is on', async () => {
+    const { calls } = openSecret({ handler: (operation) => (operation === VALIDATE ? VALID : undefined) });
+    await openPolicy();
+    const dialog = await editPolicy();
+    required(dialogContent(dialog).findCheckbox(), 'Block public policy').findNativeInput().click();
+    enter(dialog, ORIGINAL);
+    await validate(dialog);
+    press(dialog, 'Save policy');
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith(PUT, { SecretId: NAME, ResourcePolicy: ORIGINAL, BlockPublicPolicy: true }),
+    );
+  });
+
+  it('shows PublicPolicyException and keeps the editor text', async () => {
+    const message = 'This resource policy contains an unsupported public principal.';
+    openSecret({
+      handler: (operation) =>
+        operation === VALIDATE
+          ? VALID
+          : operation === PUT
+            ? { body: { __type: 'PublicPolicyException', message }, status: 400 }
+            : undefined,
+    });
+    await openPolicy();
+    const dialog = await editPolicy();
+    required(dialogContent(dialog).findCheckbox(), 'Block public policy').findNativeInput().click();
+    enter(dialog, PUBLIC);
+    await validate(dialog);
+    press(dialog, 'Save policy');
+    await expectAlert(dialogContent(dialog), 'PublicPolicyException');
+    expect(policyField(dialog).getTextareaValue()).toBe(PUBLIC);
+  });
+});
+
+describe('Public-access validation failure', () => {
+  const PUBLIC = ORIGINAL.replace('Deny', 'Allow');
+  const PUBLIC_CHECK = {
+    CheckName: 'BlockPublicPolicyCheck',
+    ErrorMessage: 'You can not attach a resource policy that grants Public access to your secret.',
+  };
+  const failing = (...errors: object[]) => ({
+    body: { PolicyValidationPassed: false, ValidationErrors: errors },
+  });
+
+  async function validated(handler: (operation: string) => unknown, shown = 'BlockPublicPolicyCheck') {
+    const secret = openSecret({ handler: handler as never });
+    await openPolicy();
+    const dialog = await editPolicy();
+    enter(dialog, PUBLIC);
+    press(dialog, 'Validate policy');
+    await expectAlert(dialogContent(dialog), shown);
+    return { ...secret, dialog };
+  }
+
+  it('keeps Save available, shows the result and says the box decides; box on shows the refusal, text kept', async () => {
+    const message = 'This resource policy contains an unsupported public principal.';
+    const { calls, dialog } = await validated((operation) =>
+      operation === VALIDATE
+        ? failing(PUBLIC_CHECK)
+        : operation === PUT
+          ? { body: { __type: 'PublicPolicyException', message }, status: 400 }
+          : undefined,
+    );
+    expect(dialogContent(dialog).getElement()).toHaveTextContent(
+      'with Block public policy on, the emulator refuses it',
+    );
+    expect(dialogButton(dialog, 'Save policy').isDisabled()).toBe(false);
+    required(dialogContent(dialog).findCheckbox(), 'Block public policy').findNativeInput().click();
+    press(dialog, 'Save policy');
+    await waitFor(() =>
+      expect(calls).toHaveBeenCalledWith(PUT, { SecretId: NAME, ResourcePolicy: PUBLIC, BlockPublicPolicy: true }),
+    );
+    await expectAlert(dialogContent(dialog), 'PublicPolicyException');
+    expect(policyField(dialog).getTextareaValue()).toBe(PUBLIC);
+  });
+
+  it('saves with the box off, sending no BlockPublicPolicy', async () => {
+    const { calls, dialog } = await validated((operation) =>
+      operation === VALIDATE ? failing(PUBLIC_CHECK) : undefined,
+    );
+    press(dialog, 'Save policy');
+    await waitFor(() => expect(calls).toHaveBeenCalledWith(PUT, { SecretId: NAME, ResourcePolicy: PUBLIC }));
+  });
+
+  const OTHER = { CheckName: 'Policy syntax', ErrorMessage: 'Missing Statement.' };
+  it.each([
+    ['alone', [OTHER]],
+    ['with the public one', [PUBLIC_CHECK, OTHER]],
+  ])('holds Save back when another check failed %s', async (_, errors) => {
+    const { dialog } = await validated(
+      (operation) => (operation === VALIDATE ? failing(...errors) : undefined),
+      OTHER.CheckName,
+    );
+    expect(dialogButton(dialog, 'Save policy').isDisabled()).toBe(true);
+  });
+
+  it('needs a new validation after the text changes', async () => {
+    const { dialog } = await validated((operation) => (operation === VALIDATE ? failing(PUBLIC_CHECK) : undefined));
+    enter(dialog, UPDATED);
+    expect(dialogButton(dialog, 'Save policy').isDisabled()).toBe(true);
+  });
+});
+
+describe('Example policy', () => {
+  const ARN = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:dev/key-AbCdEf';
+
+  function insertButton(dialog: PolicyDialog) {
+    return dialogContent(dialog)
+      .findAllButtons()
+      .find((button) => button.getElement().textContent === 'Insert example');
+  }
+
+  it('offers an example built from the secret ARN when the secret has no policy, and sends nothing for it', async () => {
+    const { calls } = openSecret({ metadata: { ARN } });
+    await openPolicy();
+    const dialog = await editPolicy();
+    const insert = insertButton(dialog);
+    if (insert === undefined) throw new Error('Missing Insert example');
+    fireEvent.click(insert.getElement());
+    const written = JSON.parse(policyField(dialog).getTextareaValue()) as {
+      Statement: { Principal: { AWS: string }; Resource: string }[];
+    };
+    expect(written.Statement[0]?.Resource).toBe(ARN);
+    expect(written.Statement[0]?.Principal.AWS).toBe('arn:aws:iam::123456789012:root');
+    expect(insertButton(dialog)).toBeUndefined();
+    expect(calls.mock.calls.some(([operation]) => operation === PUT)).toBe(false);
+  });
+
+  it('is not offered when the secret already has a policy', async () => {
+    openSecret({
+      metadata: { ARN },
+      handler: (operation) => (operation === GET ? { body: { ResourcePolicy: ORIGINAL } } : undefined),
+    });
+    await openPolicy();
+    const dialog = await editPolicy();
+    expect(insertButton(dialog)).toBeUndefined();
+  });
+
+  it('is not offered when the emulator gave no ARN', async () => {
+    openSecret();
+    await openPolicy();
+    const dialog = await editPolicy();
+    expect(insertButton(dialog)).toBeUndefined();
+  });
+
+  it('asks before discarding when only Block public policy was turned on', async () => {
+    openSecret();
+    await openPolicy();
+    const dialog = await editPolicy();
+    required(dialogContent(dialog).findCheckbox(), 'Block public policy').findNativeInput().click();
+    press(dialog, 'Cancel');
+    expect(await findDialog('Discard what you entered?')).toBeDefined();
+  });
+});

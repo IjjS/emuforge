@@ -36,13 +36,19 @@ export function openSecret({
   handler,
   stages = { [CURRENT]: ['AWSCURRENT'], [OLDER]: [] },
   observe,
-}: { handler?: Handler; stages?: Record<string, string[]>; observe?: readonly string[] } = {}) {
+  metadata: extra = {},
+}: {
+  handler?: Handler;
+  stages?: Record<string, string[]>;
+  observe?: readonly string[];
+  metadata?: Record<string, unknown>;
+} = {}) {
   const connection: AreaConnection = {
     engineOrigin: `http://127.0.0.1:${String(port++)}`,
     result: { kind: 'connected', checkedAt: Date.now(), emulator: { port: 9308, endpoint: 'https://127.0.0.1:9308' } },
   };
   const calls = vi.fn<(operation: string, input: Input) => void>();
-  const metadata = { Name: NAME, VersionIdsToStages: stages };
+  const metadata = { Name: NAME, VersionIdsToStages: stages, ...extra };
   vi.stubGlobal('matchMedia', (media: string) => ({
     media,
     matches: false,

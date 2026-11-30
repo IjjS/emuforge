@@ -85,20 +85,34 @@ export async function listGrants(
   return answer.Truncated && answer.NextMarker ? { items, next: answer.NextMarker } : { items };
 }
 
+/** What the create-grant form sends: the grantee, the operations, and the retiring principal and name when given. */
+export interface NewGrant {
+  grantee: string;
+  operations: GrantOperation[];
+  retiring?: string | undefined;
+  name?: string | undefined;
+}
+
 export async function createGrant(
   endpoint: string,
   keyId: string,
-  grantee: string,
-  operations: GrantOperation[],
+  grant: NewGrant,
   signal: AbortSignal,
 ): Promise<void> {
   await sendKms(
     endpoint,
     ACCESS_OPERATIONS.createGrant,
     (client, abortSignal) =>
-      client.send(new CreateGrantCommand({ KeyId: keyId, GranteePrincipal: grantee, Operations: operations }), {
-        abortSignal,
-      }),
+      client.send(
+        new CreateGrantCommand({
+          KeyId: keyId,
+          GranteePrincipal: grant.grantee,
+          Operations: grant.operations,
+          ...(grant.retiring === undefined || grant.retiring === '' ? {} : { RetiringPrincipal: grant.retiring }),
+          ...(grant.name === undefined || grant.name === '' ? {} : { Name: grant.name }),
+        }),
+        { abortSignal },
+      ),
     signal,
   );
 }

@@ -20,6 +20,7 @@ import type { Page } from '@playwright/test';
 import { expect, startStack, test } from './support';
 import { crumbLink } from './support/aws-area';
 import { ACTION, addressOf, heading } from './support/frame';
+import { triggerOf } from './support/form-choices';
 import { Lines } from './support/lines';
 import { appeared, checkPrefix, watchText } from './support/service-screens';
 import {
@@ -38,6 +39,7 @@ import {
 } from './services/s3/s3';
 import {
   CREATE_H1,
+  chooseKmsKey,
   CREATE_PATH,
   createdItem,
   DSSE_KMS,
@@ -177,7 +179,7 @@ test('studio.s3-create-bucket-stores-every-setting', async ({ ctx, page }) => {
       await f.addTag.click(ACTION);
       await f.key(1).fill('empty', ACTION);
       await f.encryption(SSE_KMS).check(ACTION);
-      await f.kmsKey.fill(key, ACTION);
+      await chooseKmsKey(page, key);
       await f.bucketKey('Disable').check(ACTION);
       await f.create.click(ACTION);
       await expectList(page);
@@ -209,7 +211,7 @@ test('studio.s3-create-bucket-stores-every-setting', async ({ ctx, page }) => {
       await f.name.fill(lock, ACTION);
       await f.objectLock('Enable').check(ACTION);
       await f.encryption(DSSE_KMS).check(ACTION);
-      await f.kmsKey.fill(key, ACTION);
+      await chooseKmsKey(page, key);
       await f.create.click(ACTION);
       await expectList(page);
       ended.set(lock, await flashOnArrival(page));
@@ -278,7 +280,7 @@ test('studio.s3-create-bucket-refusals-create-nothing', async ({ ctx, page, cont
   );
 
   await lines.line(
-    'A tag with an empty key, a key `aws:x`, the same key twice; SSE-KMS without a key → each shows its message and no bucket is made',
+    'A tag with an empty key, a key `aws:x`, the same key twice → each shows its message and no bucket is made',
     async () => {
       const name = `${p}-tags`;
       seeded.track(name);
@@ -303,12 +305,6 @@ test('studio.s3-create-bucket-refusals-create-nothing', async ({ ctx, page, cont
       await submit();
       await expectFieldMessage(f.key(1), MESSAGES.usedKey, 'the second tag with the key env');
       await nothingMade('the same key twice');
-      await openForm(page);
-      await f.name.fill(name, ACTION);
-      await f.encryption(SSE_KMS).check(ACTION);
-      await submit();
-      await expectFieldMessage(f.kmsKey, MESSAGES.emptyKms, 'SSE-KMS without a key');
-      await nothingMade('SSE-KMS without a key');
     },
   );
 
@@ -346,6 +342,7 @@ test('studio.s3-create-bucket-repeated-and-abandoned', async ({ ctx, page, conte
   const seeded = new Seeded(ctx, port);
   const record = EngineRecord.attach(ctx, context, stack.engine.url);
   const f = form(page);
+  const key = await seeded.kmsKey();
 
   /** Fills the form with `name` and a few settings changed. */
   async function fill(name: string): Promise<void> {
@@ -356,7 +353,7 @@ test('studio.s3-create-bucket-repeated-and-abandoned', async ({ ctx, page, conte
     await f.addTag.click(ACTION);
     await f.key(0).fill('env', ACTION);
     await f.encryption(SSE_KMS).check(ACTION);
-    await f.kmsKey.fill('arn:aws:kms:us-east-1:000000000000:key/check', ACTION);
+    await chooseKmsKey(page, key);
   }
 
   /** Waits until the form shows what it shows at start. */
@@ -393,7 +390,7 @@ test('studio.s3-create-bucket-repeated-and-abandoned', async ({ ctx, page, conte
     return {
       ...(await formState(page)),
       tagKey: (await f.keys.count()) > 0 ? await f.key(0).inputValue(ACTION) : null,
-      kmsKey: (await f.kmsKey.count()) > 0 ? await f.kmsKey.inputValue(ACTION) : null,
+      kmsKey: (await f.kmsKey.count()) > 0 ? await triggerOf(f.kmsKey).innerText(ACTION) : null,
     };
   }
 

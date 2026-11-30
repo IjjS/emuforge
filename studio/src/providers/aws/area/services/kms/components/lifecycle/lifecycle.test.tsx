@@ -247,7 +247,7 @@ describe('Key detail panel lifetime', () => {
       tab: 'labels',
       openerName: 'Create alias',
       fieldName: 'Alias name',
-      draft: 'r9-alias',
+      draft: 'alias/r9-alias',
       submitName: 'Create alias',
       commandType: CreateAliasCommand,
       refusal: false,

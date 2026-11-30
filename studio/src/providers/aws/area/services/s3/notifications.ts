@@ -1,4 +1,4 @@
-import type { FilterRule } from '@aws-sdk/client-s3';
+import type { Event, FilterRule } from '@aws-sdk/client-s3';
 
 import type { NotificationConfiguration } from './api';
 
@@ -6,14 +6,15 @@ type Queue = NonNullable<NotificationConfiguration['QueueConfigurations']>[numbe
 type FunctionRule = NonNullable<NotificationConfiguration['LambdaFunctionConfigurations']>[number];
 type Topic = NonNullable<NotificationConfiguration['TopicConfigurations']>[number];
 
-export type DestinationType = 'SQS queue' | 'Lambda function';
+export type DestinationType = 'SQS queue' | 'SNS topic' | 'Lambda function';
 
 export type NotificationRule =
   | { type: 'SQS queue'; data: Queue; arn: string | undefined }
   | { type: 'Lambda function'; data: FunctionRule; arn: string | undefined }
   | { type: 'SNS topic'; data: Topic; arn: string | undefined };
 
-export type EditableNotification = Exclude<NotificationRule, { type: 'SNS topic' }>;
+/** Every rule is editable, a topic's like a queue's and a function's (issue 679). */
+export type EditableNotification = NotificationRule;
 
 export function notificationRules(configuration: NotificationConfiguration): NotificationRule[] {
   return [
@@ -53,35 +54,26 @@ export function editableNotification(
   rule: NotificationRule,
   counts: ReadonlyMap<string, number>,
 ): rule is EditableNotification {
-  return rule.type !== 'SNS topic' && rule.data.Id !== undefined && counts.get(rule.data.Id) === 1;
+  return rule.data.Id !== undefined && counts.get(rule.data.Id) === 1;
 }
-
-export const ALL_CREATIONS = 's3:ObjectCreated:*';
-export const OBJECT_PUT = 's3:ObjectCreated:Put';
-export const KEEP_EVENTS = 'keep';
 
 export interface NotificationDraft {
   id: string;
   type: DestinationType;
+  /** The ARN of the destination chosen; empty for none. */
   arn: string;
-  event: typeof ALL_CREATIONS | typeof OBJECT_PUT | typeof KEEP_EVENTS;
+  /** The event types chosen, in the order they were chosen. */
+  events: string[];
   prefix: string;
   suffix: string;
 }
 
 export function notificationDraft(rule?: EditableNotification): NotificationDraft {
-  const events = rule?.data.Events ?? [];
-  const event = events[0];
   return {
     id: rule?.data.Id ?? '',
     type: rule?.type ?? 'SQS queue',
     arn: rule?.arn ?? '',
-    event:
-      events.length === 1 && (event === ALL_CREATIONS || event === OBJECT_PUT)
-        ? event
-        : rule === undefined
-          ? ALL_CREATIONS
-          : KEEP_EVENTS,
+    events: [...(rule?.data.Events ?? [])],
     prefix: rule === undefined ? '' : (filterValue(rule, 'prefix') ?? ''),
     suffix: rule === undefined ? '' : (filterValue(rule, 'suffix') ?? ''),
   };
@@ -140,12 +132,7 @@ export function replaceNotification(
     if (matches.length !== 0) return { problem: 'duplicate' };
   } else {
     const match = matches[0];
-    if (
-      matches.length !== 1 ||
-      match === undefined ||
-      match.type === 'SNS topic' ||
-      ruleSignature(match) !== ruleSignature(change.target)
-    )
+    if (matches.length !== 1 || match === undefined || ruleSignature(match) !== ruleSignature(change.target))
       return { problem: 'changed' };
     current = match;
   }
@@ -153,30 +140,34 @@ export function replaceNotification(
   const next = { ...configuration };
   const draft = change.kind === 'delete' ? undefined : change.draft;
   if (draft !== undefined) {
-    const fields = {
-      Id: id,
-      Events: draft.event === KEEP_EVENTS ? current?.data.Events : [draft.event],
-      Filter: filtersWithDraft(current, draft),
-    };
+    const fields = { Id: id, Events: draft.events as Event[], Filter: filtersWithDraft(current, draft) };
     if (draft.type === 'SQS queue') {
-      const updated = { ...fields, QueueArn: draft.arn };
-      next.QueueConfigurations =
-        current?.type === draft.type
-          ? next.QueueConfigurations?.map((entry) => (entry === current.data ? updated : entry))
-          : [...(next.QueueConfigurations ?? []), updated];
+      next.QueueConfigurations = replaced(next.QueueConfigurations, current?.data, { ...fields, QueueArn: draft.arn });
+    } else if (draft.type === 'SNS topic') {
+      next.TopicConfigurations = replaced(next.TopicConfigurations, current?.data, { ...fields, TopicArn: draft.arn });
     } else {
-      const updated = { ...fields, LambdaFunctionArn: draft.arn };
-      next.LambdaFunctionConfigurations =
-        current?.type === draft.type
-          ? next.LambdaFunctionConfigurations?.map((entry) => (entry === current.data ? updated : entry))
-          : [...(next.LambdaFunctionConfigurations ?? []), updated];
+      next.LambdaFunctionConfigurations = replaced(next.LambdaFunctionConfigurations, current?.data, {
+        ...fields,
+        LambdaFunctionArn: draft.arn,
+      });
     }
   }
-  if (current?.type === 'SQS queue' && draft?.type !== current.type) {
-    next.QueueConfigurations = next.QueueConfigurations?.filter((entry) => entry !== current.data);
-  }
-  if (current?.type === 'Lambda function' && draft?.type !== current.type) {
-    next.LambdaFunctionConfigurations = next.LambdaFunctionConfigurations?.filter((entry) => entry !== current.data);
+  if (current !== undefined && draft?.type !== current.type) {
+    if (current.type === 'SQS queue') {
+      next.QueueConfigurations = next.QueueConfigurations?.filter((entry) => entry !== current.data);
+    } else if (current.type === 'SNS topic') {
+      next.TopicConfigurations = next.TopicConfigurations?.filter((entry) => entry !== current.data);
+    } else {
+      next.LambdaFunctionConfigurations = next.LambdaFunctionConfigurations?.filter((entry) => entry !== current.data);
+    }
   }
   return { configuration: next };
+}
+
+/** `list` with `current` put in place by `updated` when it holds it, else `updated` added at the end. */
+function replaced<T extends object>(list: T[] | undefined, current: object | undefined, updated: T): T[] {
+  const entries = list ?? [];
+  return current !== undefined && entries.some((entry) => entry === current)
+    ? entries.map((entry) => (entry === current ? updated : entry))
+    : [...entries, updated];
 }

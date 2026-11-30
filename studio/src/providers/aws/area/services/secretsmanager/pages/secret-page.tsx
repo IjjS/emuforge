@@ -389,6 +389,7 @@ function SecretDetails({ connection, name }: { connection: AreaConnection; name:
                 connection={connection}
                 endpoint={endpoint}
                 name={name}
+                arn={details.ARN}
                 open={policyOpen}
                 scheduled={scheduled}
                 onOpen={setPolicyOpen}
@@ -407,6 +408,7 @@ function SecretDetails({ connection, name }: { connection: AreaConnection; name:
           <Replication
             action={action}
             compact={compact}
+            arn={details.ARN}
             connection={connection}
             name={name}
             replicas={details.ReplicationStatus ?? []}

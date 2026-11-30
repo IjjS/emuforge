@@ -26,6 +26,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { BrowserContext, CDPSession, Locator, Page } from '@playwright/test';
 
 import { expect, type Ctx } from '../../support/check';
+import { formField, openSelect } from '../../support/form-choices';
 import { ACTION, heading } from '../../support/frame';
 import { creationDateText } from '../../support/service-screens';
 
@@ -378,7 +379,6 @@ export const MESSAGES = {
   emptyKey: 'Enter a key.',
   awsKey: 'A key cannot begin with “aws:”.',
   usedKey: 'This key is already used.',
-  emptyKms: 'Enter a KMS key ARN.',
   taken: (name: string) => `The emulator already holds a bucket named “${name}”.`,
 };
 
@@ -399,11 +399,12 @@ export function form(page: Page) {
       group('Bucket Versioning').getByRole('radio', { name: choice, exact: true }),
     addTag: page.getByRole('button', { name: ADD_TAG, exact: true }),
     key: (i: number) => page.getByRole('textbox', { name: 'Key', exact: true }).nth(i),
-    value: (i: number) => page.getByRole('textbox', { name: 'Value', exact: true }).nth(i),
+    value: (i: number) => page.getByRole('textbox', { name: 'Value - optional', exact: true }).nth(i),
     keys: page.getByRole('textbox', { name: 'Key', exact: true }),
     removeTag: page.getByRole('button', { name: REMOVE, exact: true }),
     encryption: (choice: string) => page.getByRole('radio', { name: choice, exact: true }),
-    kmsKey: page.getByRole('textbox', { name: 'AWS KMS key', exact: true }),
+    /** The key field, a choice of the emulator's keys (issue 679). */
+    kmsKey: formField(page.locator('body'), 'AWS KMS key'),
     bucketKeyGroup: group('Bucket Key'),
     bucketKey: (choice: 'Enable' | 'Disable') => group('Bucket Key').getByRole('radio', { name: choice, exact: true }),
     objectLock: (choice: 'Enable' | 'Disable') =>
@@ -411,6 +412,11 @@ export function form(page: Page) {
     cancel: page.getByRole('button', { name: CANCEL, exact: true }),
     create: page.getByRole('button', { name: CREATE_BUTTON, exact: true }),
   };
+}
+
+/** Chooses the key of `arn` in the form's key field (issue 679: the key is chosen, not typed). */
+export async function chooseKmsKey(page: Page, arn: string): Promise<void> {
+  await (await openSelect(form(page).kmsKey)).choose(arn);
 }
 
 /** Opens the form at `path` and waits for its `h1`. */

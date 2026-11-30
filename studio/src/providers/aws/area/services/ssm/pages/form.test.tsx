@@ -12,6 +12,7 @@ import { PARAMETER_CREATE_PATH, PARAMETERS_PATH, parameterEditPath, parameterPat
 import { useParameterListing } from '../queries';
 
 const NAME = '/app/database/password';
+const PRESENT_VALUE = 'the-present-secret-value';
 const POLICY = { Type: 'Expiration', Attributes: { Timestamp: '2027-01-01T00:00:00Z' } };
 const OTHER_POLICY = { Type: 'NoChangeNotification', Attributes: { After: '14', Unit: 'Days' } };
 const NEXT_POLICY = { Type: 'Expiration', Attributes: { Timestamp: '2028-01-01T00:00:00Z' } };
@@ -43,7 +44,34 @@ const DISCONNECTED = [
   { ...CONNECTED, kind: 'emulator-unreachable', checkedAt: 2, reason: 'not_started', message: '' },
 ] as const satisfies readonly CheckResult[];
 
+interface TestKey {
+  id: string;
+  alias?: string;
+  spec?: string;
+  state?: string;
+  description?: string;
+}
+function keyArn(id: string) {
+  return `arn:aws:kms:us-east-1:000000000000:key/${id}`;
+}
+const APP_KEY = { id: 'key-app', alias: 'alias/app-key', spec: 'SYMMETRIC_DEFAULT', description: 'Application key' };
+const OTHER_KEY = { id: 'key-other', alias: 'alias/other-key', spec: 'SYMMETRIC_DEFAULT' };
+const KEYS: TestKey[] = [
+  APP_KEY,
+  OTHER_KEY,
+  { id: 'key-rsa', alias: 'alias/rsa-key', spec: 'RSA_2048' },
+  { id: 'key-off', alias: 'alias/off-key', spec: 'SYMMETRIC_DEFAULT', state: 'Disabled' },
+];
+const IMAGES = [
+  { id: 'ami-0001', name: 'base-image', description: 'The base image' },
+  { id: 'ami-0002', name: 'other-image', description: 'Another image' },
+];
+
 const describeParameters = vi.fn<(input: DescribeParametersCommandInput) => Response | Promise<Response>>();
+const getParameter = vi.fn<(input: { Name: string; WithDecryption?: boolean }) => Response | Promise<Response>>();
+const describeImages = vi.fn<(params: URLSearchParams) => Response | Promise<Response>>();
+const reads: string[] = [];
+let keys: TestKey[];
 const putParameter = vi.fn<(input: PutParameterCommandInput) => Response | Promise<Response>>();
 const requests: string[] = [];
 let nextPort = 8930;
@@ -51,6 +79,19 @@ let engineOrigin: string;
 
 function answer(body: object, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/x-amz-json-1.1' } });
+}
+
+function imagesAnswer(images: readonly { id: string; name?: string; description?: string }[]) {
+  const items = images
+    .map(
+      ({ id, name, description }) =>
+        `<item><imageId>${id}</imageId>${name ? `<name>${name}</name>` : ''}${description ? `<description>${description}</description>` : ''}</item>`,
+    )
+    .join('');
+  return new Response(
+    `<DescribeImagesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>r</requestId><imagesSet>${items}</imagesSet></DescribeImagesResponse>`,
+    { status: 200, headers: { 'content-type': 'text/xml' } },
+  );
 }
 
 function pendingResponse() {
@@ -63,9 +104,17 @@ function pendingResponse() {
 
 beforeEach(() => {
   requests.length = 0;
+  reads.length = 0;
+  keys = [...KEYS];
   engineOrigin = `http://127.0.0.1:${String(nextPort++)}`;
   describeParameters.mockReset().mockImplementation(() => answer({ Parameters: [PARAMETER] }));
   putParameter.mockReset().mockImplementation(() => answer({ Version: 2, Tier: 'Advanced' }));
+  describeImages.mockReset().mockImplementation(() => imagesAnswer(IMAGES));
+  getParameter
+    .mockReset()
+    .mockImplementation(({ Name }) =>
+      answer({ Parameter: { Name, Type: 'String', Value: PRESENT_VALUE, Version: 1 } }),
+    );
   vi.stubGlobal('matchMedia', (media: string) => ({
     media,
     matches: false,
@@ -76,13 +125,51 @@ beforeEach(() => {
     const request = input instanceof Request ? input : new Request(input, init);
     if (new URL(request.url).pathname === '/__emuforge/session') return answer({ token: 'test-session' });
     const operation = request.headers.get('x-amz-target')?.split('.').at(-1);
-    if (operation === undefined) throw new Error('Missing AWS operation');
-    requests.push(operation);
+    if (operation === undefined) {
+      // EC2 answers in its query protocol: the action is a form field.
+      const params = new URLSearchParams(await request.text());
+      const action = params.get('Action') ?? '';
+      reads.push(action);
+      if (action === 'DescribeImages') return describeImages(params);
+      throw new Error(`Unexpected AWS request: ${action}`);
+    }
     switch (operation) {
       case 'DescribeParameters':
+        requests.push(operation);
         return describeParameters((await request.json()) as DescribeParametersCommandInput);
+      case 'GetParameter':
+        requests.push(operation);
+        return getParameter((await request.json()) as { Name: string; WithDecryption?: boolean });
       case 'PutParameter':
+        requests.push(operation);
         return putParameter((await request.json()) as PutParameterCommandInput);
+      case 'ListKeys':
+        reads.push(operation);
+        return answer({ Keys: keys.map(({ id }) => ({ KeyId: id, KeyArn: keyArn(id) })) });
+      case 'ListAliases':
+        reads.push(operation);
+        return answer({
+          Aliases: keys.flatMap(({ id, alias }) =>
+            alias === undefined ? [] : [{ AliasName: alias, TargetKeyId: id }],
+          ),
+        });
+      case 'DescribeKey': {
+        reads.push(operation);
+        const { KeyId } = (await request.json()) as { KeyId: string };
+        const key = keys.find(({ id }) => id === KeyId);
+        return key === undefined
+          ? answer({ __type: 'NotFoundException' }, 400)
+          : answer({
+              KeyMetadata: {
+                KeyId,
+                Arn: keyArn(KeyId),
+                KeyState: key.state ?? 'Enabled',
+                KeySpec: key.spec ?? 'SYMMETRIC_DEFAULT',
+                KeyUsage: 'ENCRYPT_DECRYPT',
+                ...(key.description === undefined ? {} : { Description: key.description }),
+              },
+            });
+      }
       default:
         throw new Error(`Unexpected AWS request: ${operation}`);
     }
@@ -181,6 +268,16 @@ function select(label: string, value: string) {
   act(() => dropdown.selectOptionByValue(value));
 }
 
+async function choose(label: string, value: string) {
+  const dropdown = required(formField(label)?.findControl()?.findSelect(), `select field ${label}`);
+  act(() => dropdown.openDropdown());
+  await waitFor(() => expect(dropdown.findDropdown().findOptionByValue(value)).not.toBeNull());
+  act(() => dropdown.selectOptionByValue(value));
+}
+
+const selectField = (label: string) => required(formField(label)?.findControl()?.findSelect(), `select field ${label}`);
+const shown = (label: string) => selectField(label).findTrigger().getElement();
+
 async function discardButton(name: string) {
   return waitFor(() => {
     const dialog = required(ui.findModal(), 'discard dialog');
@@ -223,7 +320,7 @@ describe('Parameter Store forms', () => {
     fireEvent.click(edit);
     await waitFor(() => expect(field('New value')).toHaveValue(''));
     expect(field('New value')).toHaveAccessibleDescription(
-      /Enter a new value for every save\. Saving creates a new version\./,
+      /Leave it empty to keep the present value\. Saving creates a new version\./,
     );
     expect(where()).toBe(parameterEditPath(NAME));
     expect(crumb(5)).toHaveTextContent(NAME);
@@ -238,7 +335,7 @@ describe('Parameter Store forms', () => {
     ['String', 'literal value ', undefined],
     ['StringList', 'one,two,three', undefined],
     ['SecureString', 'default key\nvalue', undefined],
-    ['SecureString', 'custom key value', 'alias/local-key'],
+    ['SecureString', 'custom key value', OTHER_KEY.id],
   ])('F2 creates %s with its original value and requested settings (%s)', async (type, value, key) => {
     open(PARAMETER_CREATE_PATH);
     change('Name', NAME);
@@ -246,13 +343,13 @@ describe('Parameter Store forms', () => {
     change('Value', value);
     const advanced = key !== undefined;
     if (advanced) {
-      change('KMS key ID', key);
+      await choose('KMS key', keyArn(key));
       change('Description', 'Service setting');
       change('Allowed pattern', '.*');
       select('Tier', 'Advanced');
       change('Parameter policies', JSON.stringify([POLICY], null, 2));
     } else if (type === 'SecureString') {
-      expect(field('KMS key ID')).toHaveValue('');
+      expect(shown('KMS key')).toHaveTextContent('Default key');
     }
     fireEvent.click(create());
     await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
@@ -263,7 +360,12 @@ describe('Parameter Store forms', () => {
       Tier: advanced ? 'Advanced' : 'Standard',
       Overwrite: false,
       ...(advanced
-        ? { KeyId: key, Description: 'Service setting', AllowedPattern: '.*', Policies: JSON.stringify([POLICY]) }
+        ? {
+            KeyId: keyArn(key),
+            Description: 'Service setting',
+            AllowedPattern: '.*',
+            Policies: JSON.stringify([POLICY]),
+          }
         : {}),
     });
     await visibleHeading('Parameter details');
@@ -282,7 +384,7 @@ describe('Parameter Store forms', () => {
     expect(putParameter).not.toHaveBeenCalled();
     fillCreate();
     expect(formField('Tier')?.findDescription()?.getElement()).toHaveTextContent(
-      'Choose Advanced to configure parameter policies.',
+      'Choose Advanced or Intelligent-Tiering to configure parameter policies.',
     );
     select('Tier', 'Advanced');
     for (const text of ['[', '{}', '"policy"', '["policy"]']) {
@@ -301,6 +403,7 @@ describe('Parameter Store forms', () => {
     await openEdit();
     change('Description', 'Edited description');
     change('Parameter policies', '[');
+    change('New value', 'a'.repeat(8193));
     const value = field('New value');
     const revealValue = vi.fn();
     Object.defineProperty(value, 'scrollIntoView', { value: revealValue });
@@ -308,8 +411,8 @@ describe('Parameter Store forms', () => {
     fireEvent.click(save());
     expect(revealValue).toHaveBeenCalledWith({ block: 'center' });
     expect(value).toHaveFocus();
-    expect(fieldError('New value')).toHaveTextContent('Enter a parameter value.');
-    expect(value).toHaveAccessibleDescription(/Enter a parameter value\./);
+    expect(fieldError('New value')).toHaveTextContent('Up to 8192 characters.');
+    expect(value).toHaveAccessibleDescription(/Up to 8192 characters\./);
     expect(field('Description')).toHaveValue('Edited description');
     expect(field('Parameter policies')).toHaveValue('[');
     expect(requests).toEqual(['DescribeParameters']);
@@ -381,10 +484,6 @@ describe('Parameter Store forms', () => {
     expect(where()).toBe(parameterPath(NAME));
     expect(putParameter).toHaveBeenCalledExactlyOnceWith({
       Name: NAME,
-      Type: PARAMETER.Type,
-      Tier: PARAMETER.Tier,
-      KeyId: PARAMETER.KeyId,
-      DataType: PARAMETER.DataType,
       Overwrite: true,
       Value: 'newvalue2',
       Description: description,
@@ -489,18 +588,7 @@ describe('Parameter Store forms', () => {
     change('New value', 'replacement');
     fireEvent.click(save());
     await visibleHeading('Parameter details');
-    expect(putParameter).toHaveBeenCalledExactlyOnceWith({
-      Name: NAME,
-      Type: PARAMETER.Type,
-      Tier: PARAMETER.Tier,
-      KeyId: PARAMETER.KeyId,
-      DataType: PARAMETER.DataType,
-      Overwrite: true,
-      Value: 'replacement',
-      Description: PARAMETER.Description,
-      AllowedPattern: PARAMETER.AllowedPattern,
-      Policies: JSON.stringify([POLICY, OTHER_POLICY]),
-    });
+    expect(putParameter).toHaveBeenCalledExactlyOnceWith({ Name: NAME, Overwrite: true, Value: 'replacement' });
   });
 
   it('F12 preserves input when preflight fails and retries from page one before writing', async () => {
@@ -600,10 +688,6 @@ describe('Parameter Store forms', () => {
     await visibleHeading('Parameter details');
     expect(putParameter).toHaveBeenCalledExactlyOnceWith({
       Name: NAME,
-      Type: PARAMETER.Type,
-      Tier: PARAMETER.Tier,
-      KeyId: 'alias/fresh-key',
-      DataType: PARAMETER.DataType,
       Overwrite: true,
       Value: 'replacement',
       Description: 'Buffered description',
@@ -638,7 +722,7 @@ describe('Parameter Store forms', () => {
     const { connect } = await openEdit();
     change('New value', 'replacement');
     change('Description', 'Buffered description');
-    expect(detailValue('KMS key ID')).toHaveTextContent(PARAMETER.KeyId);
+    expect(shown('KMS key')).toHaveTextContent('alias/app-key');
 
     connect(DISCONNECTED[0]);
     expect(save()).toBeDisabled();
@@ -646,9 +730,11 @@ describe('Parameter Store forms', () => {
     await waitFor(() => expect(save()).toBeEnabled());
     expect(detailValue('Name')).toHaveTextContent(NAME);
     expect(detailValue('Type')).toHaveTextContent(recovered.Type);
-    expect(detailValue('Tier')).toHaveTextContent(recovered.Tier);
+    expect(formField('Tier')?.findDescription()?.getElement()).toHaveTextContent(
+      'An Advanced parameter cannot go back to Standard.',
+    );
     expect(detailValue('Data type')).toHaveTextContent(recovered.DataType);
-    expect(detailValue('KMS key ID')).toHaveTextContent(recovered.KeyId);
+    expect(shown('KMS key')).toHaveTextContent('alias/recovered-key');
     expect(field('Allowed pattern')).toHaveValue(recovered.AllowedPattern);
     expect(field('Parameter policies')).toHaveValue(JSON.stringify([NEXT_POLICY], null, 2));
     expect(field('Description')).toHaveValue('Buffered description');
@@ -658,18 +744,12 @@ describe('Parameter Store forms', () => {
     await waitFor(() =>
       expect(putParameter).toHaveBeenCalledExactlyOnceWith({
         Name: NAME,
-        Type: preflight.Type,
-        Tier: preflight.Tier,
-        KeyId: preflight.KeyId,
-        DataType: preflight.DataType,
         Overwrite: true,
         Value: 'replacement',
         Description: 'Buffered description',
-        AllowedPattern: preflight.AllowedPattern,
-        Policies: JSON.stringify([OTHER_POLICY]),
       }),
     );
-    expect(detailValue('KMS key ID')).toHaveTextContent(preflight.KeyId);
+    expect(shown('KMS key')).toHaveTextContent(preflight.KeyId);
     expect(field('Allowed pattern')).toHaveValue(preflight.AllowedPattern);
     expect(field('Parameter policies')).toHaveValue(JSON.stringify([OTHER_POLICY], null, 2));
     expect(field('Description')).toHaveValue('Buffered description');
@@ -742,5 +822,537 @@ describe('Parameter Store forms', () => {
     expect(ui.findForm()).toBeNull();
     expect(screen.getByRole('link', { name: 'Back to Parameter Store' })).toBeVisible();
     expect(putParameter).not.toHaveBeenCalled();
+  });
+
+  describe('create (issue 679, P1)', () => {
+    const createdWith = () => {
+      expect(putParameter).toHaveBeenCalledTimes(1);
+      return putParameter.mock.calls[0]?.[0];
+    };
+    const optionDescription = (label: string, value: string) =>
+      selectField(label).findDropdown().findOptionByValue(value)?.findDescription()?.getElement();
+
+    it('P1 offers the key field for SecureString only, "Default key" first, from the symmetric enabled keys', async () => {
+      open(PARAMETER_CREATE_PATH);
+      expect(formField('KMS key')).toBeUndefined();
+      select('Type', 'StringList');
+      expect(formField('KMS key')).toBeUndefined();
+      select('Type', 'SecureString');
+      expect(formField('KMS key')?.findDescription()?.getElement()).toHaveTextContent(
+        'Only enabled symmetric keys can encrypt a parameter in the emulator.',
+      );
+      expect(shown('KMS key')).toHaveTextContent('Default key');
+      expect(reads).toEqual([]);
+      act(() => selectField('KMS key').openDropdown());
+      await waitFor(() =>
+        expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn(APP_KEY.id))).not.toBeNull(),
+      );
+      const dropdown = selectField('KMS key').findDropdown();
+      expect(dropdown.findOptions().map((option) => option.getElement().getAttribute('data-value'))).toEqual([
+        '',
+        keyArn(APP_KEY.id),
+        keyArn(OTHER_KEY.id),
+      ]);
+      expect(optionDescription('KMS key', '')).toHaveTextContent(
+        'No key is sent. The parameter reports the key alias/aws/ssm.',
+      );
+    });
+
+    it('P1 holds the key and image choices while the save is pending', async () => {
+      const write = pendingResponse();
+      putParameter.mockReturnValueOnce(write.response);
+      open(PARAMETER_CREATE_PATH);
+      fillCreate();
+      select('Type', 'SecureString');
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(formField('KMS key')?.getElement()).toHaveTextContent('The parameter is being saved.');
+      act(() => selectField('KMS key').openDropdown());
+      await waitFor(() =>
+        expect(selectField('KMS key').findDropdown().findOptionByValue(keyArn(APP_KEY.id))).not.toBeNull(),
+      );
+      const option = selectField('KMS key')
+        .findDropdown()
+        .findOptionByValue(keyArn(APP_KEY.id))
+        ?.getElement()
+        .closest('[role="option"]');
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      await act(async () => write.resolve(answer({ Version: 1 })));
+    });
+
+    it('P1 holds the image choice while the save is pending', async () => {
+      const write = pendingResponse();
+      putParameter.mockReturnValueOnce(write.response);
+      open(PARAMETER_CREATE_PATH);
+      select('Data type', 'aws:ec2:image');
+      change('Name', NAME);
+      await choose('Value', 'ami-0001');
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(formField('Value')?.getElement()).toHaveTextContent('The parameter is being saved.');
+      act(() => selectField('Value').openDropdown());
+      await waitFor(() => expect(selectField('Value').findDropdown().findOptionByValue('ami-0002')).not.toBeNull());
+      const option = selectField('Value')
+        .findDropdown()
+        .findOptionByValue('ami-0002')
+        ?.getElement()
+        .closest('[role="option"]');
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      await act(async () => write.resolve(answer({ Version: 1 })));
+    });
+
+    it('P1 sends no KeyId for "Default key"', async () => {
+      open(PARAMETER_CREATE_PATH);
+      fillCreate();
+      select('Type', 'SecureString');
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(createdWith()).not.toHaveProperty('KeyId');
+    });
+
+    it('P1 sends the ARN of a key chosen', async () => {
+      open(PARAMETER_CREATE_PATH);
+      fillCreate();
+      select('Type', 'SecureString');
+      await choose('KMS key', keyArn(APP_KEY.id));
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(createdWith()).toHaveProperty('KeyId', keyArn(APP_KEY.id));
+    });
+
+    it('P1 describes the type options', () => {
+      open(PARAMETER_CREATE_PATH);
+      act(() => selectField('Type').openDropdown());
+      expect(optionDescription('Type', 'String')).toHaveTextContent('Text, stored as given.');
+      expect(optionDescription('Type', 'StringList')).toHaveTextContent('Values separated by commas.');
+      expect(optionDescription('Type', 'SecureString')).toHaveTextContent('Text encrypted with a KMS key.');
+    });
+
+    it('P1 offers the three tiers described, and policies on Advanced and Intelligent-Tiering only', () => {
+      open(PARAMETER_CREATE_PATH);
+      expect(formField('Parameter policies')).toBeUndefined();
+      act(() => selectField('Tier').openDropdown());
+      expect(optionDescription('Tier', 'Standard')).toHaveTextContent('Values up to 4096 characters. No policies.');
+      expect(optionDescription('Tier', 'Advanced')).toHaveTextContent('Values up to 8192 characters, with policies.');
+      expect(optionDescription('Tier', 'Intelligent-Tiering')).toHaveTextContent(
+        'The emulator stores Standard, or Advanced when the value or policies need it.',
+      );
+      expect(selectField('Tier').findDropdown().findOptions()).toHaveLength(3);
+      act(() => selectField('Tier').selectOptionByValue('Intelligent-Tiering'));
+      expect(formField('Parameter policies')).toBeDefined();
+      select('Tier', 'Advanced');
+      expect(formField('Parameter policies')).toBeDefined();
+      select('Tier', 'Standard');
+      expect(formField('Parameter policies')).toBeUndefined();
+    });
+
+    it.each([
+      ['Standard', 4097, 'Up to 4096 characters.'],
+      ['Advanced', 8193, 'Up to 8192 characters.'],
+      ['Intelligent-Tiering', 8193, 'Up to 8192 characters.'],
+    ])('P1 refuses a value over the limit of %s', (tier, length, message) => {
+      open(PARAMETER_CREATE_PATH);
+      change('Name', NAME);
+      select('Tier', tier);
+      change('Value', 'a'.repeat(length));
+      expect(formField('Value')?.findConstraint()?.getElement()).toHaveTextContent(
+        `Up to ${tier === 'Standard' ? '4096' : '8192'} characters.`,
+      );
+      fireEvent.click(create());
+      expect(fieldError('Value')).toHaveTextContent(message);
+      expect(field('Value')).toHaveFocus();
+      expect(putParameter).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['Standard', 4096],
+      ['Advanced', 8192],
+    ])('P1 sends a value of the limit of %s', async (tier, length) => {
+      open(PARAMETER_CREATE_PATH);
+      change('Name', NAME);
+      select('Tier', tier);
+      change('Value', 'a'.repeat(length));
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(createdWith()).toMatchObject({ Tier: tier, Value: 'a'.repeat(length) });
+    });
+
+    it.each(['a b', 'aws-x', 'SSM/x', '/aws/x'])('P1 refuses the name %s before any request', (name) => {
+      open(PARAMETER_CREATE_PATH);
+      change('Name', name);
+      change('Value', 'value');
+      fireEvent.click(create());
+      expect(fieldError('Name')).toHaveTextContent('No spaces. Cannot begin with aws or ssm.');
+      expect(formField('Name')?.findConstraint()?.getElement()).toHaveTextContent(
+        'No spaces. Cannot begin with aws or ssm.',
+      );
+      expect(field('Name')).toHaveFocus();
+      expect(putParameter).not.toHaveBeenCalled();
+      expect(requests).toEqual([]);
+    });
+
+    it('P1 offers the data type for String only and the images of the emulator for aws:ec2:image', async () => {
+      open(PARAMETER_CREATE_PATH);
+      expect(shown('Data type')).toHaveTextContent('text');
+      act(() => selectField('Data type').openDropdown());
+      expect(optionDescription('Data type', 'text')).toHaveTextContent('Any text.');
+      expect(optionDescription('Data type', 'aws:ec2:image')).toHaveTextContent(
+        'The value is an image the emulator holds.',
+      );
+      act(() => selectField('Data type').selectOptionByValue('aws:ec2:image'));
+      expect(reads).toEqual([]);
+      change('Name', NAME);
+      act(() => selectField('Value').openDropdown());
+      await waitFor(() => expect(selectField('Value').findDropdown().findOptionByValue('ami-0001')).not.toBeNull());
+      expect(optionDescription('Value', 'ami-0001')).toHaveTextContent('base-image · The base image');
+      expect(optionDescription('Value', 'ami-0002')).toHaveTextContent('other-image · Another image');
+      expect(describeImages.mock.calls[0]?.[0].get('Owner.1')).toBe('amazon');
+      act(() => selectField('Value').selectOptionByValue('ami-0001'));
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(createdWith()).toEqual({
+        Name: NAME,
+        Type: 'String',
+        Value: 'ami-0001',
+        Tier: 'Standard',
+        DataType: 'aws:ec2:image',
+        Overwrite: false,
+      });
+    });
+
+    it('P1 offers no data type for StringList', () => {
+      open(PARAMETER_CREATE_PATH);
+      select('Type', 'StringList');
+      expect(formField('Data type')).toBeUndefined();
+    });
+
+    it('P1 sends no DataType for text', async () => {
+      open(PARAMETER_CREATE_PATH);
+      fillCreate();
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(createdWith()).not.toHaveProperty('DataType');
+    });
+
+    it('P1 asks for an image when none is chosen', () => {
+      open(PARAMETER_CREATE_PATH);
+      change('Name', NAME);
+      select('Data type', 'aws:ec2:image');
+      fireEvent.click(create());
+      expect(fieldError('Value')).toHaveTextContent('Choose an image.');
+      expect(selectField('Value').findTrigger().getElement()).toHaveFocus();
+      expect(putParameter).not.toHaveBeenCalled();
+    });
+
+    it('P1 keeps the value field text when the image read answers after the data type is set back to text (order)', async () => {
+      const read = pendingResponse();
+      describeImages.mockReturnValueOnce(read.response);
+      open(PARAMETER_CREATE_PATH);
+      change('Name', NAME);
+      select('Data type', 'aws:ec2:image');
+      act(() => selectField('Value').openDropdown());
+      await waitFor(() => expect(describeImages).toHaveBeenCalledTimes(1));
+      select('Data type', 'text');
+      await act(async () => read.resolve(imagesAnswer(IMAGES)));
+      change('Value', 'typed value');
+      expect(formField('Value')?.findControl()?.findSelect()).toBeNull();
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(createdWith()).toMatchObject({ Value: 'typed value' });
+      expect(createdWith()).not.toHaveProperty('DataType');
+    });
+
+    it('P1 shows "Not implemented by the emulator" with DescribeImages when the image read answers 501 (501)', async () => {
+      describeImages.mockImplementation(() => new Response('', { status: 501 }));
+      open(PARAMETER_CREATE_PATH);
+      select('Data type', 'aws:ec2:image');
+      act(() => selectField('Value').openDropdown());
+      await waitFor(() =>
+        expect(selectField('Value').findDropdown().getElement()).toHaveTextContent('Not implemented by the emulator'),
+      );
+      expect(selectField('Value').findDropdown().getElement()).toHaveTextContent('DescribeImages');
+    });
+
+    it('P1 sends the tags and refuses a key that begins aws:', async () => {
+      open(PARAMETER_CREATE_PATH);
+      fillCreate();
+      fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'aws:x' } });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Value - optional' }), { target: { value: 'v' } });
+      fireEvent.click(create());
+      expect(ui.findAttributeEditor()?.findRows()[0]?.findField(1)?.findError()?.getElement()).toHaveTextContent(
+        'A key cannot begin with “aws:”.',
+      );
+      expect(screen.getByRole('textbox', { name: 'Key' })).toHaveFocus();
+      expect(putParameter).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'team' } });
+      fireEvent.click(create());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(createdWith()).toMatchObject({ Tags: [{ Key: 'team', Value: 'v' }] });
+    });
+  });
+
+  describe('edit (issue 679, P2)', () => {
+    const STANDARD = { ...PARAMETER, Type: 'String', Tier: 'Standard', KeyId: undefined, Policies: undefined };
+    const SECURE_STANDARD = { ...STANDARD, Type: 'SecureString', KeyId: 'alias/aws/ssm' };
+    const reportedAs = (parameter: object) =>
+      describeParameters.mockImplementation(() => answer({ Parameters: [parameter] }));
+    const sent = () => {
+      expect(putParameter).toHaveBeenCalledTimes(1);
+      return putParameter.mock.calls[0]?.[0];
+    };
+
+    it('P2 saves a new value with Name, Value and Overwrite alone', async () => {
+      await openEdit();
+      change('New value', 'replacement');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({ Name: NAME, Value: 'replacement', Overwrite: true });
+    });
+
+    it('P2 sends a changed description and an empty one to clear it', async () => {
+      await openEdit();
+      change('New value', 'replacement');
+      change('Description', 'Another description');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({ Name: NAME, Value: 'replacement', Overwrite: true, Description: 'Another description' });
+      await visibleHeading('Parameter details');
+      putParameter.mockClear();
+      fireEvent.click(screen.getByRole('link', { name: 'Edit parameter' }));
+      await waitFor(() => expect(field('New value')).toBeVisible());
+      change('New value', 'replacement');
+      change('Description', '');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toMatchObject({ Description: '' });
+    });
+
+    it('P2 shows the present value of a String parameter beside Name, Type and Data type', async () => {
+      reportedAs(STANDARD);
+      await openEdit();
+      await waitFor(() => expect(detailValue('Present value')).toHaveTextContent(PRESENT_VALUE));
+      expect(detailValue('Type')).toHaveTextContent('String');
+      expect(getParameter).toHaveBeenCalledExactlyOnceWith({ Name: NAME, WithDecryption: true });
+      expect(field('New value')).toHaveValue('');
+    });
+
+    it('P2 shows the present value of a StringList parameter', async () => {
+      reportedAs({ ...STANDARD, Type: 'StringList' });
+      await openEdit();
+      await waitFor(() => expect(detailValue('Present value')).toHaveTextContent(PRESENT_VALUE));
+    });
+
+    it('P2 says when the present value cannot be read', async () => {
+      reportedAs(STANDARD);
+      getParameter.mockImplementation(() => answer({ __type: 'NotImplemented' }, 501));
+      await openEdit();
+      await waitFor(() =>
+        expect(detailValue('Present value')).toHaveTextContent('Not implemented by the emulator: GetParameter'),
+      );
+    });
+
+    it("P2 shows a SecureString's value nowhere in the page and reads none on opening", async () => {
+      await openEdit();
+      await waitFor(() => expect(shown('KMS key')).toHaveTextContent('alias/app-key'));
+      expect(detailValue('Present value')).toBeUndefined();
+      expect(getParameter).not.toHaveBeenCalled();
+      expect(document.body).not.toHaveTextContent(PRESENT_VALUE);
+    });
+
+    it('P2 keeps Save changes unavailable until something is changed', async () => {
+      await openEdit();
+      expect(save()).toBeDisabled();
+      change('Description', 'Another description');
+      expect(save()).toBeEnabled();
+      change('Description', PARAMETER.Description);
+      expect(save()).toBeDisabled();
+      change('New value', 'typed');
+      expect(save()).toBeEnabled();
+      change('New value', '');
+      await choose('KMS key', keyArn(OTHER_KEY.id));
+      expect(save()).toBeEnabled();
+      await choose('KMS key', keyArn(APP_KEY.id));
+      expect(save()).toBeDisabled();
+      expect(putParameter).not.toHaveBeenCalled();
+    });
+
+    it('P2 sends the present value read at the save when "New value" is left empty', async () => {
+      await openEdit();
+      change('Description', 'Another description');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(fieldError('New value')).toBeUndefined();
+      expect(getParameter).toHaveBeenCalledExactlyOnceWith({ Name: NAME, WithDecryption: true });
+      expect(requests.slice(0, 4)).toEqual([
+        'DescribeParameters',
+        'DescribeParameters',
+        'GetParameter',
+        'PutParameter',
+      ]);
+      expect(sent()).toEqual({
+        Name: NAME,
+        Value: PRESENT_VALUE,
+        Overwrite: true,
+        Description: 'Another description',
+      });
+    });
+
+    it('P2 keeps the present value of a SecureString out of the page when its key is changed', async () => {
+      await openEdit();
+      await choose('KMS key', keyArn(OTHER_KEY.id));
+      const write = pendingResponse();
+      putParameter.mockReturnValueOnce(write.response);
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({ Name: NAME, Value: PRESENT_VALUE, Overwrite: true, KeyId: keyArn(OTHER_KEY.id) });
+      expect(document.body).not.toHaveTextContent(PRESENT_VALUE);
+      expect(field('New value')).toHaveValue('');
+      await act(async () => write.resolve(answer({ Version: 2 })));
+    });
+
+    it('P2 sends a typed value without reading the present one', async () => {
+      await openEdit();
+      change('New value', 'typed');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(getParameter).not.toHaveBeenCalled();
+    });
+
+    it('P2 shows a GetParameter 501 and sends nothing', async () => {
+      getParameter.mockImplementation(() => answer({ __type: 'NotImplemented' }, 501));
+      await openEdit();
+      change('Description', 'Another description');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(alertContent()).toHaveTextContent('The emulator answered 501 Not Implemented for GetParameter.'),
+      );
+      expect(putParameter).not.toHaveBeenCalled();
+      expect(save()).toBeEnabled();
+    });
+
+    it('P2 makes the tier a choice on a Standard parameter, starting on Standard', async () => {
+      reportedAs(STANDARD);
+      await openEdit();
+      expect(shown('Tier')).toHaveTextContent('Standard');
+      expect(formField('Parameter policies')).toBeUndefined();
+      select('Tier', 'Advanced');
+      change('New value', 'replacement');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({ Name: NAME, Value: 'replacement', Overwrite: true, Tier: 'Advanced' });
+    });
+
+    it('P2 shows the tier of an Advanced parameter read-only with its sentence', async () => {
+      await openEdit();
+      expect(formField('Tier')?.findDescription()?.getElement()).toHaveTextContent(
+        'An Advanced parameter cannot go back to Standard.',
+      );
+      expect(formField('Tier')?.findControl()?.findSelect()).toBeNull();
+    });
+
+    it('P2 starts a SecureString parameter on "Default key" when it reports alias/aws/ssm', async () => {
+      reportedAs(SECURE_STANDARD);
+      await openEdit();
+      expect(shown('KMS key')).toHaveTextContent('Default key');
+    });
+
+    it('P2 starts on the option of the listed key', async () => {
+      await openEdit();
+      await waitFor(() => expect(shown('KMS key')).toHaveTextContent('alias/app-key'));
+      await waitFor(() => expect(shown('KMS key')).not.toHaveTextContent("Not in the emulator's list"));
+    });
+
+    it('P2 starts on the reported value with "Not in the emulator\'s list" when no listed key is it', async () => {
+      reportedAs({ ...PARAMETER, KeyId: 'alias/gone-key' });
+      await openEdit();
+      await waitFor(() => expect(shown('KMS key')).toHaveTextContent("Not in the emulator's list"));
+      expect(shown('KMS key')).toHaveTextContent('alias/gone-key');
+      change('New value', 'replacement');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).not.toHaveProperty('KeyId');
+    });
+
+    it('P2 sends alias/aws/ssm for "Default key" chosen from a key, with its sentence', async () => {
+      await openEdit();
+      await waitFor(() => expect(shown('KMS key')).toHaveTextContent('alias/app-key'));
+      act(() => selectField('KMS key').openDropdown());
+      await waitFor(() => expect(selectField('KMS key').findDropdown().findOptionByValue('')).not.toBeNull());
+      expect(
+        selectField('KMS key').findDropdown().findOptionByValue('')?.findDescription()?.getElement(),
+      ).toHaveTextContent('The parameter is set back to its default key, alias/aws/ssm.');
+      act(() => selectField('KMS key').selectOptionByValue(''));
+      change('New value', 'replacement');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({ Name: NAME, Value: 'replacement', Overwrite: true, KeyId: 'alias/aws/ssm' });
+    });
+
+    it('P2 sends the ARN of another key chosen', async () => {
+      await openEdit();
+      await choose('KMS key', keyArn(OTHER_KEY.id));
+      change('New value', 'replacement');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({ Name: NAME, Value: 'replacement', Overwrite: true, KeyId: keyArn(OTHER_KEY.id) });
+    });
+
+    it('P2 sends nothing for the key when it is chosen again as it started', async () => {
+      await openEdit();
+      await waitFor(() => expect(shown('KMS key')).toHaveTextContent('alias/app-key'));
+      await choose('KMS key', keyArn(OTHER_KEY.id));
+      await choose('KMS key', keyArn(APP_KEY.id));
+      change('New value', 'replacement');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).not.toHaveProperty('KeyId');
+    });
+
+    it('P2 shows the policies of an Intelligent-Tiering choice and sends [] when they are cleared', async () => {
+      reportedAs({ ...PARAMETER, Tier: 'Intelligent-Tiering' });
+      await openEdit();
+      expect(shown('Tier')).toHaveTextContent('Intelligent-Tiering');
+      expect(JSON.parse(field('Parameter policies').value)).toEqual([POLICY, OTHER_POLICY]);
+      change('Parameter policies', '');
+      change('New value', 'replacement');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({ Name: NAME, Value: 'replacement', Overwrite: true, Policies: '[]' });
+    });
+
+    it('P2 shows policies when a Standard parameter is given another tier', async () => {
+      reportedAs(STANDARD);
+      await openEdit();
+      select('Tier', 'Intelligent-Tiering');
+      expect(formField('Parameter policies')).toBeDefined();
+    });
+
+    it('P2 limits the value to the tier chosen', async () => {
+      reportedAs(STANDARD);
+      await openEdit();
+      change('New value', 'a'.repeat(4097));
+      fireEvent.click(save());
+      expect(fieldError('New value')).toHaveTextContent('Up to 4096 characters.');
+      select('Tier', 'Advanced');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+    });
+
+    it('P2 never sends Type, DataType or Tags', async () => {
+      reportedAs({ ...PARAMETER, DataType: 'aws:ec2:image' });
+      await openEdit();
+      expect(formField('Tags - optional')).toBeUndefined();
+      expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
+      change('New value', 'replacement');
+      change('Description', 'Changed');
+      change('Allowed pattern', '.*');
+      await choose('KMS key', keyArn(OTHER_KEY.id));
+      change('Parameter policies', '[]');
+      fireEvent.click(save());
+      await waitFor(() => expect(putParameter).toHaveBeenCalledTimes(1));
+      const input = sent();
+      for (const member of ['Type', 'DataType', 'Tags']) expect(input).not.toHaveProperty(member);
+    });
   });
 });

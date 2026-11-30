@@ -71,6 +71,10 @@ class FakeEngine {
   head: ((key: string) => EngineAnswer | undefined) | undefined;
   tagging: ((key: string) => EngineAnswer | undefined) | undefined;
   get: ((key: string, range: string | null) => EngineAnswer | undefined) | undefined;
+  /** The Region of each bucket a case names; the others are in us-east-1. */
+  regions: Record<string, string> = {};
+  /** A case's own answer to `ListBuckets`, tried before the emulator's. */
+  listBuckets: (() => Answer | undefined) | undefined;
 
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(String(input), init);
@@ -148,16 +152,29 @@ class FakeEngine {
     return ok('<CopyObjectResult><ETag>"copied"</ETag></CopyObjectResult>');
   }
 
+  /** A page of `ListBuckets`: the buckets with the Prefix, MaxBuckets of them from the ContinuationToken (issue 679, S4). */
+  private listing(url: URL): Answer {
+    const prefix = url.searchParams.get('prefix') ?? '';
+    const size = Number(url.searchParams.get('max-buckets') ?? '1');
+    const start = Number(url.searchParams.get('continuation-token') ?? '0');
+    const matching = this.buckets.filter((name) => name.startsWith(prefix));
+    const next = start + size < matching.length ? `<ContinuationToken>${String(start + size)}</ContinuationToken>` : '';
+    const names = matching
+      .slice(start, start + size)
+      .map(
+        (name) =>
+          `<Bucket><Name>${xml(name)}</Name><BucketRegion>${xml(this.regions[name] ?? 'us-east-1')}</BucketRegion></Bucket>`,
+      )
+      .join('');
+    return ok(`<ListAllMyBucketsResult><Buckets>${names}</Buckets>${next}</ListAllMyBucketsResult>`);
+  }
+
   private answer(method: string, url: URL, headers: Headers, body: string): EngineAnswer {
     const range = headers.get('range');
     if (url.pathname === '/' && url.searchParams.get('x-id') === 'ListBuckets') {
-      const prefix = url.searchParams.get('prefix') ?? '';
-      const names = this.buckets.filter((name) => name.startsWith(prefix)).slice(0, 1);
-      return ok(
-        `<ListAllMyBucketsResult><Buckets>${names
-          .map((name) => `<Bucket><Name>${xml(name)}</Name><BucketRegion>us-east-1</BucketRegion></Bucket>`)
-          .join('')}</Buckets></ListAllMyBucketsResult>`,
-      );
+      const refusal = this.listBuckets?.();
+      if (refusal !== undefined) return refusal;
+      return this.listing(url);
     }
     const [, bucket = '', ...rest] = url.pathname.split('/');
     const key = rest.map((part) => decodeURIComponent(part)).join('/');
@@ -874,6 +891,29 @@ function changeInput(dialog: ModalWrapper, name: string, value: string) {
   fireEvent.change(fieldInput(formField(dialog, name)), { target: { value } });
 }
 
+/** The "Destination bucket" choice of a copy dialog, its only select (issue 679, S4). */
+function bucketChoice(dialog: ModalWrapper) {
+  const select = createWrapper(dialogBody(dialog)).findSelect();
+  if (select === null) throw new Error('No destination bucket field');
+  return select;
+}
+
+/** The option of the destination bucket `name`, once the list the emulator gives has been read. */
+function bucketOption(dialog: ModalWrapper, name: string) {
+  const option = bucketChoice(dialog).findDropdown()?.findOptionByValue(name);
+  if (option === null || option === undefined) throw new Error(`No destination bucket option ${name}`);
+  return option;
+}
+
+/** Opens "Destination bucket" and chooses the bucket `name` from the list the emulator gives. */
+async function chooseBucket(dialog: ModalWrapper, name: string) {
+  bucketChoice(dialog).openDropdown();
+  await waitFor(() => {
+    expect(bucketChoice(dialog).findDropdown().findOptionByValue(name)).not.toBeNull();
+  });
+  bucketChoice(dialog).selectOptionByValue(name);
+}
+
 function dialogButton(dialog: ModalWrapper, name: string) {
   const footer = dialog.findFooter();
   if (footer === null) throw new Error('No dialog footer');
@@ -924,6 +964,113 @@ function flash(type: FlashType) {
   return item;
 }
 
+describe('the copy dialog’s destination bucket (issue 679, S4)', () => {
+  beforeEach(() => {
+    engine.objects = [APP_JSON];
+  });
+
+  it('starts on the object’s bucket; the options come from ListBuckets, each with its Region, a code the table lacks alone', async () => {
+    engine.buckets = ['alpha', 'beta', 'gamma'];
+    engine.regions = { beta: 'us-west-2', gamma: 'mars-1' };
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog('copy');
+    expect(bucketChoice(dialog).findTrigger().getElement()).toHaveTextContent(/^alpha$/);
+    bucketChoice(dialog).openDropdown();
+    await waitFor(() => bucketOption(dialog, 'gamma'));
+    expect(bucketOption(dialog, 'alpha').findDescription()?.getElement()).toHaveTextContent(
+      'US East (N. Virginia) us-east-1',
+    );
+    expect(bucketOption(dialog, 'beta').findDescription()?.getElement()).toHaveTextContent(
+      'US West (Oregon) us-west-2',
+    );
+    expect(bucketOption(dialog, 'gamma').findDescription()?.getElement()).toHaveTextContent(/^mars-1$/);
+  });
+
+  it('typing sends its text as Prefix; "Load more" reads the next page with its ContinuationToken', async () => {
+    engine.buckets = ['alpha', ...Array.from({ length: 101 }, (_, index) => `b-${String(index).padStart(3, '0')}`)];
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog('copy');
+    bucketChoice(dialog).openDropdown();
+    bucketChoice(dialog).findFilteringInput()?.setInputValue('b-');
+    await waitFor(() => bucketOption(dialog, 'b-099'));
+    expect(bucketChoice(dialog).findDropdown()?.findOptionByValue('b-100')).toBeNull();
+
+    const footer = bucketChoice(dialog).findDropdownFooter()?.getElement();
+    const loadMore = footer && createWrapper(footer).findButton();
+    expect(loadMore?.getElement()).toHaveAccessibleName('Load more');
+    loadMore?.click();
+    await waitFor(() => bucketOption(dialog, 'b-100'));
+
+    const reads = engine
+      .requests('GET', (seen) => seen.url.searchParams.get('x-id') === 'ListBuckets')
+      .map(({ url }) => ({
+        prefix: url.searchParams.get('prefix'),
+        token: url.searchParams.get('continuation-token'),
+      }));
+    expect(reads).toContainEqual({ prefix: 'b-', token: null });
+    expect(reads).toContainEqual({ prefix: 'b-', token: '100' });
+  });
+
+  it('a bucket chosen → HeadObject and CopyObject go to that bucket', async () => {
+    engine.buckets.push('beta');
+    const router = open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog('copy');
+    await chooseBucket(dialog, 'beta');
+    changeInput(dialog, 'Destination key', DESTINATION_KEY);
+    fireEvent.click(dialogButton(dialog, 'Copy object'));
+
+    await waitFor(() => expectAddress(router, DESTINATION_KEY, 'beta'));
+    expect(engine.requests('HEAD').some(({ url }) => url.pathname.startsWith('/beta/'))).toBe(true);
+    const copies = engine.requests('PUT');
+    expect(copies).toHaveLength(1);
+    expect(copies[0]?.url.pathname.startsWith('/beta/')).toBe(true);
+    expect(copies[0]?.headers.get('x-amz-copy-source')).toContain('alpha/');
+  });
+
+  it('CopyObject refused NoSuchBucket → the dialog shows the refusal and stays open with the choice kept', async () => {
+    engine.buckets.push('beta');
+    engine.beforeCopy = () => {
+      engine.buckets = ['alpha'];
+      return undefined;
+    };
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog('copy');
+    await chooseBucket(dialog, 'beta');
+    changeInput(dialog, 'Destination key', DESTINATION_KEY);
+    fireEvent.click(dialogButton(dialog, 'Copy object'));
+
+    await waitFor(() => expect(dialogAlertContent(dialog)).toHaveTextContent('NoSuchBucket'));
+    expect(modal()).not.toBeNull();
+    expect(bucketChoice(dialog).findTrigger().getElement()).toHaveTextContent(/^beta$/);
+    expect(engine.objects.map(({ key }) => key)).toEqual([ORIGINAL_KEY]);
+  });
+
+  it('ListBuckets answering 501 → "Not implemented by the emulator" with ListBuckets at the field', async () => {
+    engine.listBuckets = () => errorAnswer(501, 'NotImplemented', 'not here');
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog('copy');
+    bucketChoice(dialog).openDropdown();
+    await waitFor(() => {
+      expect(bucketChoice(dialog).findDropdown()?.getElement()).toHaveTextContent(
+        'Not implemented by the emulator. The emulator answered 501 Not Implemented for ListBuckets.',
+      );
+    });
+  });
+
+  it.each(['rename', 'edit'] as const)('%s has no destination bucket field, as on main', async (id) => {
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog(id);
+    expect(createWrapper(dialogBody(dialog)).findSelect()).toBeNull();
+    expect(within(dialogBody(dialog)).queryByText('Destination bucket')).toBeNull();
+  });
+});
+
 describe('changing an object from its detail', () => {
   beforeEach(() => {
     engine.objects = [APP_JSON];
@@ -945,7 +1092,7 @@ describe('changing an object from its detail', () => {
     const router = open(ORIGINAL_KEY);
     await shown();
     const dialog = await changeDialog('copy');
-    expect(fieldInput(formField(dialog, 'Destination bucket'))).toHaveValue('alpha');
+    expect(bucketChoice(dialog).findTrigger().getElement()).toHaveTextContent(/^alpha$/);
     changeInput(dialog, 'Destination key', DESTINATION_KEY);
     fireEvent.click(dialogButton(dialog, 'Copy object'));
 
@@ -953,6 +1100,17 @@ describe('changing an object from its detail', () => {
     await waitFor(() => expect(previewText()).toHaveTextContent('"name":"app"'));
     expect(flash('success').findHeader()?.getElement()).toHaveTextContent('Object copied.');
     expect(engine.objects.map(({ key }) => key)).toEqual([ORIGINAL_KEY, DESTINATION_KEY]);
+  });
+
+  it.each([
+    { id: 'copy', field: 'Destination key' },
+    { id: 'rename', field: 'New key' },
+  ] as const)('$field says a key is required, and starts empty', async ({ id, field }) => {
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog(id);
+    expect(formField(dialog, field).findConstraint()?.getElement()).toHaveTextContent('A key is required.');
+    expect(fieldInput(formField(dialog, field)).value).toBe('');
   });
 
   it.each([
@@ -1006,7 +1164,7 @@ describe('changing an object from its detail', () => {
     open(ORIGINAL_KEY);
     await shown();
     const form = await changeDialog('copy');
-    changeInput(form, 'Destination bucket', 'beta');
+    await chooseBucket(form, 'beta');
     changeInput(form, 'Destination key', DESTINATION_KEY);
     fireEvent.click(dialogButton(form, 'Copy object'));
     const dialog = await findDialog('Replace existing object?');
@@ -1236,6 +1394,25 @@ describe('changing an object from its detail', () => {
     expect(flash('success').findContent()?.getElement()).toHaveTextContent('Object properties updated.');
   });
 
+  it('holds the destination bucket choice while the copy is pending', async () => {
+    engine.buckets.push('beta');
+    const copy = delayed<undefined>();
+    engine.beforeCopy = () => copy.promise;
+    open(ORIGINAL_KEY);
+    await shown();
+    const dialog = await changeDialog('copy');
+    changeInput(dialog, 'Destination key', DESTINATION_KEY);
+    fireEvent.click(dialogButton(dialog, 'Copy object'));
+    await waitFor(() => expect(engine.requests('PUT')).toHaveLength(1));
+    bucketChoice(dialog).openDropdown();
+    await waitFor(() => expect(dialogBody(dialog)).toHaveTextContent('The object is being copied.'));
+    await waitFor(() => expect(bucketChoice(dialog).findDropdown().findOptionByValue('beta')).not.toBeNull());
+    bucketChoice(dialog).selectOptionByValue('beta');
+    expect(bucketChoice(dialog).findTrigger().getElement()).toHaveTextContent('alpha');
+    expect(bucketChoice(dialog).findTrigger().getElement()).not.toHaveTextContent('beta');
+    await act(async () => copy.finish(undefined));
+  });
+
   it('sends only one write when Save changes is clicked repeatedly', async () => {
     const copy = delayed<undefined>();
     engine.beforeCopy = () => copy.promise;
@@ -1331,7 +1508,7 @@ describe('changing an object from its detail', () => {
     const router = open(ORIGINAL_KEY);
     await shown();
     const dialog = await changeDialog('copy');
-    changeInput(dialog, 'Destination bucket', 'beta');
+    await chooseBucket(dialog, 'beta');
     changeInput(dialog, 'Destination key', DESTINATION_KEY);
     fireEvent.click(dialogButton(dialog, 'Copy object'));
     await waitFor(() => expectAddress(router, DESTINATION_KEY, 'beta'));

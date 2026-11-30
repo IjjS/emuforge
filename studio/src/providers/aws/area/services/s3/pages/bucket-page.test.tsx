@@ -215,6 +215,11 @@ class FakeEngine {
     if (url.pathname === '/__emuforge/session') {
       return new Response(JSON.stringify({ token: 'token-1' }), { status: 200 });
     }
+    // The destination field's queues: one standard queue, `QUEUE`, as SQS answers in its JSON protocol.
+    const sqs = request.headers.get('x-amz-target');
+    if (sqs?.endsWith('.ListQueues') === true)
+      return Response.json({ QueueUrls: ['http://127.0.0.1:9/0/alpha-events'] });
+    if (sqs?.endsWith('.GetQueueAttributes') === true) return Response.json({ Attributes: { QueueArn: QUEUE } });
     this.aws.push(url);
     const notification = partOf(url) === 'notification';
     const writing = notification && request.method === 'PUT';
@@ -1719,6 +1724,14 @@ function notificationFlashes(message: string) {
 const NOTIFICATION_CREATE = '/aws/s3/bucket/alpha/property/event-notification/create';
 const NOTIFICATION_EDIT = '/aws/s3/bucket/alpha/property/event-notification/~to-queue/edit';
 
+function fieldOf(label: string) {
+  const found = createWrapper(document.body)
+    .findAllFormFields()
+    .find((each) => each.findLabel()?.getElement().textContent === label);
+  if (found === undefined) throw new Error(`Missing form field ${label}`);
+  return createWrapper(found.getElement());
+}
+
 function queueRule(id: string | undefined, arn = QUEUE) {
   return `<QueueConfiguration>${id === undefined ? '' : `<Id>${xml(id)}</Id>`}<Queue>${xml(arn)}</Queue><Event>s3:ObjectCreated:Put</Event></QueueConfiguration>`;
 }
@@ -2007,7 +2020,16 @@ describe('bucket event notifications', () => {
         fireEvent.change(screen.getByRole('textbox', { name: 'Prefix (optional)' }), { target: { value: 'ready/' } });
       } else {
         fireEvent.change(name, { target: { value: 'new' } });
-        fireEvent.change(screen.getByRole('textbox', { name: 'Destination ARN' }), { target: { value: QUEUE } });
+        const destination = fieldOf('Destination').findSelect();
+        if (destination === null) throw new Error('Missing the destination field');
+        destination.openDropdown();
+        await waitFor(() => expect(destination.findDropdown().findOptionByValue(QUEUE)).not.toBeNull());
+        destination.selectOptionByValue(QUEUE);
+        const events = fieldOf('Event types').findMultiselect();
+        if (events === null) throw new Error('Missing the event types field');
+        events.openDropdown();
+        await waitFor(() => expect(events.findDropdown().findOptionByValue('s3:ObjectCreated:*')).not.toBeNull());
+        events.selectOptionByValue('s3:ObjectCreated:*');
       }
       fireEvent.click(screen.getByRole('button', { name: editing ? 'Save changes' : 'Create event notification' }));
       await waitFor(() => expect(engine.notificationReads).toHaveLength(3));

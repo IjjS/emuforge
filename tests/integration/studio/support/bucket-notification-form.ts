@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Page } from '@playwright/test';
 import { expect } from './check';
+import { chosenOf, formField, openMultiselect, openSelect } from './form-choices';
 
 export const wrappers = createWrapper();
 export const properties = (bucket: string) => '/aws/s3/buckets/' + bucket + '/properties';
@@ -15,6 +16,11 @@ export async function openCreate(page: Page, bucket: string) {
   await expect(nameField(page)).toBeVisible();
 }
 
+/** The rule form's "Destination" field (a choice of the type's destinations) and its "Event types" (a multiselect). */
+export const destinationField = (page: Page) => formField(page.getByRole('main'), 'Destination');
+export const eventsField = (page: Page) => formField(page.getByRole('main'), 'Event types');
+
+/** Names the rule, picks the destination type, chooses the destination by its ARN and the one event (issue 679). */
 export async function fillRule(
   page: Page,
   id: string,
@@ -23,8 +29,13 @@ export async function fillRule(
   event: string,
 ) {
   await nameField(page).fill(id);
-  const radio = (value: string) => page.locator(wrappers.findRadioGroup().findInputByValue(value).toSelector());
-  await radio(type).check();
-  await page.getByRole('textbox', { name: 'Destination ARN' }).fill(arn);
-  await radio(event).check();
+  await page.locator(wrappers.findRadioGroup().findInputByValue(type).toSelector()).check();
+  // The shared emulator's lists page: "Load more" until the destination is offered.
+  const destinations = await openSelect(destinationField(page));
+  await destinations.loadUntil(arn);
+  await destinations.choose(arn);
+  const events = await openMultiselect(eventsField(page));
+  await events.choose(event);
+  await events.close();
+  await expect(chosenOf(eventsField(page)), 'the event chosen').toContainText(event);
 }

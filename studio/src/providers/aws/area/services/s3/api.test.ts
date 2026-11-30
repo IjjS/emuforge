@@ -33,7 +33,6 @@ import {
   filterValue,
   notificationDraft,
   notificationRules,
-  OBJECT_PUT,
   replaceNotification,
   sameNotifications,
 } from './notifications';
@@ -592,6 +591,7 @@ describe('the reads of a bucket’s page', () => {
         ...notificationDraft(),
         id: 'new',
         arn: 'arn:aws:sqs:us-east-1:000000000000:new',
+        events: ['s3:ObjectCreated:*'],
         prefix: 'uploads/',
         suffix: '.json',
       },
@@ -663,8 +663,10 @@ describe('the reads of a bucket’s page', () => {
         ],
       },
     });
-    expect(replaceNotification(fresh, { kind: 'edit', target, draft: { ...draft, event: OBJECT_PUT } })).toMatchObject({
-      configuration: { QueueConfigurations: [{ Events: [OBJECT_PUT] }, sibling] },
+    expect(
+      replaceNotification(fresh, { kind: 'edit', target, draft: { ...draft, events: ['s3:ObjectCreated:Put'] } }),
+    ).toMatchObject({
+      configuration: { QueueConfigurations: [{ Events: ['s3:ObjectCreated:Put'] }, sibling] },
     });
     for (const queues of [[], [queue, queue], [{ ...queue, Events: [] }]]) {
       expect(replaceNotification({ QueueConfigurations: queues }, { kind: 'delete', target })).toEqual({

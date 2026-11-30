@@ -35,6 +35,7 @@ import {
   NO_SUCH_BUCKET,
   OPERATIONS,
   readBucketVersioning,
+  readVersioningEditor,
   type Bucket,
   type BucketPage,
   type DeleteBucketResult,
@@ -567,10 +568,13 @@ export function useBucketProperty<P extends BucketProperty>(
   );
 }
 
-/** Read versioning for the editor, retaining the details of any refusal. */
+/**
+ * Read versioning and the Object Lock configuration for the editor (S2), retaining the details of any refusal. A
+ * refusal of the Object Lock read is the page's read failure too, named by its own operation.
+ */
 export function useVersioningEditorStatus(endpoint: string | undefined, name: string) {
   return useFreshRead(endpoint, name, 'versioning', OPERATIONS.getBucketVersioning, 0, (at, signal) =>
-    readBucketVersioning(at, name, signal),
+    readVersioningEditor(at, name, signal),
   );
 }
 

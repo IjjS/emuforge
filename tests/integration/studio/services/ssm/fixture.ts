@@ -46,7 +46,7 @@ export async function localKey(ctx: Ctx, port: number, region?: string) {
 export async function fixture(ctx: Ctx, ownEmulator = false) {
   const stack = await startStack(ctx, { ownEmulator });
   const client = direct(ctx, stack.emulatorPort);
-  const prefix = "/" + checkPrefix(ctx, ctx.id.split("ssm-parameter-")[1]!);
+  const prefix = "/" + checkPrefix(ctx, ctx.id.split("ssm-parameter-")[1] ?? ctx.id.split(".ssm-")[1]!);
   const name = prefix + "/target";
   const names = new Set([name]);
   if (!ownEmulator)

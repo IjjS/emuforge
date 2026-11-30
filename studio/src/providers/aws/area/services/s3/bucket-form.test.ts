@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../lib/aws/request';
-import { NO_SUCH_BUCKET, type Bucket, type NoSuchBucket } from './api';
+import type { KmsKeyChoice } from '../../components/kms-key-choices';
+import { checkTagRows } from '../../lib/tag-rows';
+import { NO_SUCH_BUCKET, type Bucket, type NoSuchBucket, type Tag } from './api';
 import {
   bucketNameMessage,
   bucketRequests,
-  canAddTag,
-  firstMessageField,
   formMessages,
   initialBucketForm,
   kmsKeyShown,
-  MAX_TAGS,
+  S3_TAG_RULES,
   submitBucketForm,
   versioningShown,
   withObjectLock,
@@ -21,9 +21,15 @@ import {
 const CHARACTERS = 'Use only lowercase letters, digits, periods (.) and hyphens (-).';
 const LENGTH = 'The name must have 3 to 63 characters.';
 const ENDS = 'The name must begin and end with a letter or digit.';
+const ARN = 'arn:aws:kms:us-east-1:000000000000:key/k';
 
 function form(changes: Partial<BucketForm> = {}): BucketForm {
   return { ...initialBucketForm(), name: 'my-bucket', ...changes };
+}
+
+/** A key chosen from the emulator's list (issue 679, S1). */
+function key(arn: string): KmsKeyChoice {
+  return { id: 'k', arn, aliases: [] };
 }
 
 describe('the bucket name', () => {
@@ -74,53 +80,38 @@ describe('the bucket name', () => {
 });
 
 describe('the tags', () => {
-  const tag = (key: string, value = '') => ({ key, value });
+  // The area's tag rows check the tags with S3's rules (`S3_TAG_RULES`), the messages and their order as on `main`.
+  const tag = (key: string, value = ''): Tag => ({ key, value });
+  const check = (tags: Tag[]) => checkTagRows(tags, undefined, S3_TAG_RULES);
 
   it('need a key of 1 to 128 characters; a key of one space is a key', () => {
-    expect(formMessages(form({ tags: [tag('')] })).tags).toEqual([{ key: 'Enter a key.' }]);
-    expect(formMessages(form({ tags: [tag(' ')] })).tags).toEqual([{}]);
-    expect(formMessages(form({ tags: [tag('k'.repeat(129))] })).tags).toEqual([
-      { key: 'A key can have up to 128 characters.' },
-    ]);
-    expect(formMessages(form({ tags: [tag('k'.repeat(128))] })).tags).toEqual([{}]);
+    expect(check([tag('')]).errors).toEqual(['Enter a key.']);
+    expect(check([tag(' ')]).errors).toEqual([undefined]);
+    expect(check([tag('k'.repeat(129))]).errors).toEqual(['A key can have up to 128 characters.']);
+    expect(check([tag('k'.repeat(128))]).errors).toEqual([undefined]);
   });
 
   it('refuse a key beginning “aws:”, and a key used by an earlier tag on the later one only, case told apart', () => {
-    expect(formMessages(form({ tags: [tag('aws:name')] })).tags).toEqual([{ key: 'A key cannot begin with “aws:”.' }]);
-    expect(formMessages(form({ tags: [tag('env', 'a'), tag('env', 'b')] })).tags).toEqual([
-      {},
-      { key: 'This key is already used.' },
-    ]);
-    expect(formMessages(form({ tags: [tag('env'), tag('Env')] })).tags).toEqual([{}, {}]);
+    expect(check([tag('aws:name')]).errors).toEqual(['A key cannot begin with “aws:”.']);
+    expect(check([tag('env', 'a'), tag('env', 'b')]).errors).toEqual([undefined, 'This key is already used.']);
+    expect(check([tag('env'), tag('Env')]).errors).toEqual([undefined, undefined]);
   });
 
   it('allow a value of up to 256 characters, and an empty value', () => {
-    expect(formMessages(form({ tags: [tag('k', 'v'.repeat(257))] })).tags).toEqual([
-      { value: 'A value can have up to 256 characters.' },
-    ]);
-    expect(formMessages(form({ tags: [tag('k', 'v'.repeat(256))] })).tags).toEqual([{}]);
-    expect(formMessages(form({ tags: [tag('k', '')] })).tags).toEqual([{}]);
+    expect(check([tag('k', 'v'.repeat(257))]).valueErrors).toEqual(['A value can have up to 256 characters.']);
+    expect(check([tag('k', 'v'.repeat(256))]).valueErrors).toEqual([undefined]);
+    expect(check([tag('k', '')]).valueErrors).toEqual([undefined]);
   });
 
-  it(`can be added up to ${String(MAX_TAGS)}`, () => {
-    const tags = Array.from({ length: MAX_TAGS }, (_, index) => tag(`k${String(index)}`));
-    expect(canAddTag(form({ tags: tags.slice(1) }))).toBe(true);
-    expect(canAddTag(form({ tags }))).toBe(false);
+  it('refuse a blank row with "Enter a key.", not drop it', () => {
+    expect(check([tag('', '')]).errors).toEqual(['Enter a key.']);
   });
 });
 
 describe('the KMS key', () => {
-  it.each(['SSE-KMS', 'DSSE-KMS'] as const)(
-    'is asked for, empty or spaces only, while the type is %s',
-    (encryption) => {
-      expect(formMessages(form({ encryption, kmsKey: '' })).kmsKey).toBe('Enter a KMS key ARN.');
-      expect(formMessages(form({ encryption, kmsKey: '   ' })).kmsKey).toBe('Enter a KMS key ARN.');
-      expect(formMessages(form({ encryption, kmsKey: 'arn:k' })).kmsKey).toBeUndefined();
-    },
-  );
-
-  it('is not asked for while the type is SSE-S3', () => {
-    expect(formMessages(form({ encryption: 'SSE-S3', kmsKey: '' })).kmsKey).toBeUndefined();
+  it('is shown while the type is SSE-KMS or DSSE-KMS, and not while it is SSE-S3', () => {
+    expect(kmsKeyShown(form({ encryption: 'SSE-KMS' }))).toBe(true);
+    expect(kmsKeyShown(form({ encryption: 'DSSE-KMS' }))).toBe(true);
     expect(kmsKeyShown(form({ encryption: 'SSE-S3' }))).toBe(false);
   });
 });
@@ -130,21 +121,15 @@ describe('the form as it opens', () => {
     expect(initialBucketForm().encryption).toBe('SSE-S3');
     expect(initialBucketForm(new URLSearchParams('encryption=sse-kms'))).toMatchObject({
       encryption: 'SSE-KMS',
-      kmsKey: '',
+      kmsKey: undefined,
       name: '',
     });
     expect(initialBucketForm(new URLSearchParams('encryption=dsse-kms')).encryption).toBe('SSE-S3');
   });
 
-  it('has no message but the name’s, and puts focus on the first field with a message', () => {
-    const messages = formMessages({ ...initialBucketForm(), tags: [{ key: '', value: '' }], encryption: 'SSE-KMS' });
-    expect(firstMessageField(messages)).toEqual({ field: 'name' });
-    expect(firstMessageField(formMessages(form({ tags: [{ key: 'a', value: 'v'.repeat(300) }] })))).toEqual({
-      field: 'tag-value',
-      index: 0,
-    });
-    expect(firstMessageField(formMessages(form({ encryption: 'DSSE-KMS' })))).toEqual({ field: 'kms-key' });
-    expect(firstMessageField(formMessages(form()))).toBeUndefined();
+  it('has the name’s message only: none for the tags or the key', () => {
+    expect(formMessages(form({ tags: [{ key: '', value: '' }], encryption: 'SSE-KMS' }))).toEqual({});
+    expect(formMessages(form({ name: 'A' }))).toEqual({ name: LENGTH });
   });
 
   it('shows "Enable" under versioning while Object Lock is on, and keeps it when Object Lock is turned off', () => {
@@ -199,13 +184,21 @@ describe('the requests', () => {
     expect(bucketRequests(form({ versioning: true })).settings).toEqual([{ setting: 'versioning' }]);
   });
 
-  it('put aws:kms with the ARN without its spaces and the bucket key off, and aws:kms:dsse with the ARN and no bucket key', () => {
-    const arn = 'arn:aws:kms:us-east-1:000000000000:key/k';
-    expect(bucketRequests(form({ encryption: 'SSE-KMS', kmsKey: ` ${arn} `, bucketKey: false })).settings).toEqual([
-      { setting: 'encryption', encryption: { algorithm: 'aws:kms', kmsKeyId: arn, bucketKey: false } },
+  it('put aws:kms with the chosen key’s ARN and the bucket key off, and aws:kms:dsse with the ARN and no bucket key', () => {
+    expect(bucketRequests(form({ encryption: 'SSE-KMS', kmsKey: key(ARN), bucketKey: false })).settings).toEqual([
+      { setting: 'encryption', encryption: { algorithm: 'aws:kms', kmsKeyId: ARN, bucketKey: false } },
     ]);
-    expect(bucketRequests(form({ encryption: 'DSSE-KMS', kmsKey: arn })).settings).toEqual([
-      { setting: 'encryption', encryption: { algorithm: 'aws:kms:dsse', kmsKeyId: arn } },
+    expect(bucketRequests(form({ encryption: 'DSSE-KMS', kmsKey: key(ARN) })).settings).toEqual([
+      { setting: 'encryption', encryption: { algorithm: 'aws:kms:dsse', kmsKeyId: ARN } },
+    ]);
+  });
+
+  it('send no key for "Default key": aws:kms with the bucket key as chosen, and aws:kms:dsse alone', () => {
+    expect(bucketRequests(form({ encryption: 'SSE-KMS', kmsKey: undefined, bucketKey: true })).settings).toEqual([
+      { setting: 'encryption', encryption: { algorithm: 'aws:kms', bucketKey: true } },
+    ]);
+    expect(bucketRequests(form({ encryption: 'DSSE-KMS', kmsKey: undefined })).settings).toEqual([
+      { setting: 'encryption', encryption: { algorithm: 'aws:kms:dsse' } },
     ]);
   });
 
@@ -214,7 +207,7 @@ describe('the requests', () => {
       publicAccess: { ...initialBucketForm().publicAccess, ignorePublicAcls: false },
       versioning: true,
       encryption: 'SSE-KMS',
-      kmsKey: 'arn:k',
+      kmsKey: key(ARN),
     });
 
     expect(bucketRequests(changed).settings.map((request) => request.setting)).toEqual([
@@ -255,7 +248,7 @@ describe('"Create bucket"', () => {
     publicAccess: { ...initialBucketForm().publicAccess, ignorePublicAcls: false },
     versioning: true,
     encryption: 'DSSE-KMS',
-    kmsKey: 'arn:k',
+    kmsKey: key(ARN),
   });
   const signal = new AbortController().signal;
 

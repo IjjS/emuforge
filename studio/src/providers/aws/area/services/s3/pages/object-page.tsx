@@ -301,6 +301,7 @@ function ObjectView({ bucket, objectKey, connection }: ObjectViewProps) {
       {change !== undefined && (
         <ObjectChangeDialog
           action={change.action}
+          connection={connection}
           endpoint={connection.engineOrigin}
           bucket={bucket}
           head={change.head}

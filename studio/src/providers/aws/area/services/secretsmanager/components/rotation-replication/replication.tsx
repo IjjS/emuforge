@@ -8,15 +8,25 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
 import { useState } from 'react';
 
+import { ChoiceSelect } from '../../../../components/choice-select';
 import { CopyValue } from '../../../../components/copy-value';
 import { ValueText } from '../../../../components/value-text';
+import { regionChoices, regionOfArn, type RegionChoice } from '../../region-choices';
 import { REMOVE_REPLICA, REPLICATE_SECRET, removeReplica, replicateSecret } from '../../rotation-replication-api';
 import { ChangeDialog, type ChangeDialogContext } from './change-dialog';
 
-function AddReplicaDialog(context: ChangeDialogContext) {
-  const [region, setRegion] = useState('');
+function AddReplicaDialog({
+  arn,
+  replicas,
+  ...context
+}: ChangeDialogContext & { arn: string | undefined; replicas: readonly ReplicationStatusType[] }) {
+  const [region, setRegion] = useState<RegionChoice>();
   const [key, setKey] = useState('');
+  const [tried, setTried] = useState(false);
   const pending = context.action.pending !== undefined;
+  // The secret's own Region is refused by the emulator and a Region it has a replica in adds nothing.
+  const own = regionOfArn(arn);
+  const taken = [...(own === undefined ? [] : [own]), ...replicas.flatMap(({ Region }) => (Region ? [Region] : []))];
   return (
     <ChangeDialog
       {...context}
@@ -24,21 +34,46 @@ function AddReplicaDialog(context: ChangeDialogContext) {
       title="Add replica"
       submit="Add replica"
       result="Replication request accepted."
-      valid={region.trim() !== ''}
+      check={() => {
+        setTried(true);
+        return region !== undefined;
+      }}
       send={(endpoint, signal) =>
         replicateSecret(
           endpoint,
           context.name,
-          { Region: region.trim(), ...(key.trim() !== '' && { KmsKeyId: key.trim() }) },
+          { Region: region?.code ?? '', ...(key.trim() !== '' && { KmsKeyId: key.trim() }) },
           signal,
         )
       }
     >
-      <FormField label="Target Region">
-        <Input value={region} onChange={({ detail }) => setRegion(detail.value)} disabled={pending} />
+      <FormField label="Replica Region" errorText={tried && region === undefined ? 'Choose a Region.' : undefined}>
+        <ChoiceSelect<RegionChoice>
+          source={regionChoices(context.connection.engineOrigin, taken)}
+          connection={context.connection}
+          things="Regions"
+          none="No other Region of the emulator"
+          placeholder="Choose a Region"
+          held={pending ? 'The replica is being added.' : undefined}
+          ariaLabel="Replica Region"
+          invalid={tried && region === undefined}
+          value={region}
+          onChange={(choice) => {
+            // A key belongs to one Region: a key typed for another is not carried over.
+            if (choice?.code !== region?.code) setKey('');
+            setRegion(choice);
+          }}
+        />
       </FormField>
-      <FormField label="KMS key ARN (optional)" description="Use an existing local key in the target Region.">
-        <Input value={key} onChange={({ detail }) => setKey(detail.value)} disabled={pending} />
+      <FormField
+        label="KMS key of the replica - optional"
+        description={
+          region === undefined
+            ? 'Choose a Region first'
+            : `A key id, ARN or alias of ${region.code}. Leave it empty to send no key.`
+        }
+      >
+        <Input value={key} onChange={({ detail }) => setKey(detail.value)} disabled={pending || region === undefined} />
       </FormField>
     </ChangeDialog>
   );
@@ -92,11 +127,13 @@ function replicaKey({ KmsKeyId }: ReplicationStatusType) {
 }
 
 export function Replication({
+  arn,
   replicas,
   scheduled,
   compact,
   ...props
 }: Omit<ChangeDialogContext, 'onClose'> & {
+  arn: string | undefined;
   replicas: ReplicationStatusType[];
   scheduled: boolean;
   compact: boolean;
@@ -187,7 +224,7 @@ export function Replication({
               ]
         }
       />
-      {edit?.kind === 'add' && <AddReplicaDialog {...context} />}
+      {edit?.kind === 'add' && <AddReplicaDialog {...context} arn={arn} replicas={replicas} />}
       {edit?.kind === 'remove' && <RemoveReplicaDialog {...context} region={edit.region} />}
     </>
   );

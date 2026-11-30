@@ -6,6 +6,7 @@ import Container from '@cloudscape-design/components/container';
 import Form from '@cloudscape-design/components/form';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
+import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -19,21 +20,30 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import type { KmsKeyChoice } from '../../../components/kms-key-choices';
+import type { TagsFieldRef } from '../../../components/tags-field';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
+import { checkTagRows } from '../../../lib/tag-rows';
 import { DESCRIBE_PARAMETERS, findParameter } from '../api';
 import {
   createInput,
   editInput,
   initialDraft,
+  nameRefused,
   policyObjects,
+  startKeyOf,
+  takesPolicies,
+  valueLimit,
+  type KeyPick,
   type ParameterDraft,
 } from '../components/form/parameter-draft';
-import { ParameterFields, type ParameterErrors } from '../components/form/parameter-fields';
-import { PUT_PARAMETER, putParameter } from '../form-api';
+import { NAME_CONSTRAINT, ParameterFields, type ParameterErrors } from '../components/form/parameter-fields';
+import { useStartKey } from '../components/form/start-key';
+import { GET_PARAMETER, getParameterValue, PUT_PARAMETER, putParameter } from '../form-api';
 import { PARAMETERS_PATH, parameterName, parameterPath } from '../paths';
-import { useParameterMetadata, useRefreshParameterSave, useUnsupportedOperation } from '../queries';
+import { useParameterMetadata, useParameterValue, useRefreshParameterSave, useUnsupportedOperation } from '../queries';
 
 function MissingParameter({ name }: { name: string }) {
   const follow = useFollow();
@@ -57,12 +67,24 @@ function MissingParameter({ name }: { name: string }) {
   );
 }
 
-function validate(draft: ParameterDraft) {
+const TAG_RULES = { awsPrefix: true } as const;
+
+function validate(draft: ParameterDraft, editing: boolean) {
   const errors: ParameterErrors = {};
   let policies: string | undefined;
-  if (draft.name.trim() === '') errors.name = 'Enter a parameter name.';
-  if (draft.value === '') errors.value = 'Enter a parameter value.';
-  if (draft.tier === 'Advanced' && draft.policies.trim() !== '') {
+  if (!editing) {
+    if (draft.name.trim() === '') errors.name = 'Enter a parameter name.';
+    else if (nameRefused(draft.name)) errors.name = NAME_CONSTRAINT;
+  }
+  if (!editing && draft.type === 'String' && draft.dataType === 'aws:ec2:image') {
+    if (draft.image === undefined) errors.image = 'Choose an image.';
+  } else if (draft.value === '' && !editing) {
+    // An edit may leave "New value" empty: the save then sends the value the emulator holds.
+    errors.value = 'Enter a parameter value.';
+  } else if ([...draft.value].length > valueLimit(draft.tier)) {
+    errors.value = `Up to ${String(valueLimit(draft.tier))} characters.`;
+  }
+  if (takesPolicies(draft.tier) && draft.policies.trim() !== '') {
     try {
       policies = policyObjects(draft.policies);
     } catch {
@@ -94,6 +116,13 @@ function ParameterForm({
   const initial = useMemo(() => initialDraft(name, metadata), [name, metadata]);
   const [changes, setChanges] = useState<Partial<ParameterDraft>>({});
   const draft = { ...initial, ...changes };
+  // The key an edit starts on, found in the emulator's keys; a pick of the developer's replaces it.
+  const reportedKey = startKeyOf(metadata);
+  const startKey = useStartKey(connection.engineOrigin, reportedKey);
+  const [keyPick, setKeyPick] = useState<KeyPick>();
+  const keyChoice = keyPick === undefined ? startKey?.choice : keyPick.choice;
+  const imageRef = useRef<SelectProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
   const [submitted, setSubmitted] = useState(false);
   const [asking, setAsking] = useState(false);
   const [pendingRequest, setPending] = useState<AbortController>();
@@ -112,12 +141,27 @@ function ParameterForm({
     [connected, endpoint],
   );
 
-  const { errors, policies } = validate(draft);
+  const present = useParameterValue(connection, name, editing && metadata.Type !== 'SecureString');
+  const { errors, policies } = validate(draft, editing);
+  const tagCheck = checkTagRows(draft.tags, undefined, TAG_RULES);
+  const invalid = Object.keys(errors).length > 0 || tagCheck.firstInvalid !== undefined;
   const cancelPath = editing ? parameterPath(name) : PARAMETERS_PATH;
   const blocked = writes.failure ?? (editing ? reads.failure : undefined);
-  const saveDisabled = !connected || endpoint === undefined || awaitingMetadata || pending || blocked !== undefined;
+  // An edit with nothing changed writes nothing: it would only make a new version.
+  const changed = Object.keys(changes).length > 0 || keyPick !== undefined || draft.value !== '';
+  const saveDisabled =
+    !connected ||
+    endpoint === undefined ||
+    awaitingMetadata ||
+    pending ||
+    blocked !== undefined ||
+    (editing && !changed);
   const reason = writes.failure ?? failure;
   const feedback = reason === undefined ? undefined : actionFailureItem(reason, 'Saving the parameter', endpoint);
+
+  const handleKeyChange = (choice: KmsKeyChoice | undefined) => {
+    setKeyPick(choice?.arn === startKey?.choice.arn ? undefined : { choice });
+  };
 
   const handleChange = <Field extends keyof ParameterDraft>(field: Field, value: ParameterDraft[Field]) => {
     setChanges((previous) => {
@@ -128,22 +172,30 @@ function ParameterForm({
   };
 
   const handleCancel = () => {
-    if (Object.keys(changes).length > 0) setAsking(true);
+    if (Object.keys(changes).length > 0 || keyPick !== undefined) setAsking(true);
     else void navigate(cancelPath);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saveDisabled || endpoint === undefined || request.current !== null || missing) return;
-    if (Object.keys(errors).length > 0) {
+    if (invalid) {
       const form = event.currentTarget;
       // Commit the inline errors before focusing so the input already describes the error.
       flushSync(() => setSubmitted(true));
+      if (errors.name === undefined && errors.image !== undefined) {
+        imageRef.current?.focus();
+        return;
+      }
       const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
         'input[aria-invalid="true"], textarea[aria-invalid="true"]',
       );
-      first?.scrollIntoView?.({ block: 'center' });
-      first?.focus({ preventScroll: true });
+      if (first === null) {
+        if (tagCheck.firstInvalid !== undefined) tagsRef.current?.focusKey(tagCheck.firstInvalid);
+        return;
+      }
+      first.scrollIntoView?.({ block: 'center' });
+      first.focus({ preventScroll: true });
       return;
     }
     setSubmitted(true);
@@ -165,9 +217,17 @@ function ParameterForm({
           return;
         }
         onPreflight?.(current);
-        input = editInput(name, draft.value, changes, current, policies);
+        input = editInput(name, draft.value, changes, keyPick, policies);
       } else {
-        input = createInput(draft, policies);
+        input = createInput(draft, keyChoice, policies, tagCheck.tags);
+      }
+      if (editing && draft.value === '') {
+        // Read at the save, so a value changed elsewhere meanwhile is the one kept; it stays in this request only.
+        operation = GET_PARAMETER;
+        const present = await getParameterValue(endpoint, name, signal);
+        signal.throwIfAborted();
+        if (present === undefined) throw new Error('The emulator gave no value for the parameter.');
+        input = { ...input, Value: present };
       }
       operation = PUT_PARAMETER;
       await putParameter(endpoint, input, signal);
@@ -187,7 +247,7 @@ function ParameterForm({
     } catch (cause) {
       if (signal.aborted) return;
       const rejection = failureOf(cause, operation);
-      if (rejection.kind === 'not-implemented') {
+      if (rejection.kind === 'not-implemented' && operation !== GET_PARAMETER) {
         if (operation === PUT_PARAMETER) writes.markUnsupported(rejection);
         else reads.markUnsupported(rejection);
       } else {
@@ -222,8 +282,16 @@ function ParameterForm({
               metadata={metadata}
               draft={draft}
               errors={submitted ? errors : {}}
+              tagErrors={submitted ? tagCheck.errors : undefined}
               disabled={pending}
+              connection={connection}
+              presentValue={present}
+              keyChoice={keyChoice}
+              startKey={startKey}
+              imageRef={imageRef}
+              tagsRef={tagsRef}
               onChange={handleChange}
+              onKeyChange={handleKeyChange}
             />
             {feedback !== undefined && (
               <Alert type={reason?.kind === 'not-implemented' ? 'info' : 'error'} header={feedback.header}>

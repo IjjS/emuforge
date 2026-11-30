@@ -29,6 +29,9 @@ function refusal(status: number, code: string, message: string) {
 
 class FakeEngine {
   readVersioning = () => versioning();
+  /** A bucket without Object Lock answers so, unless a case says it has it (issue 679, S2). */
+  readObjectLock = (): Response | Promise<Response> =>
+    refusal(404, 'ObjectLockConfigurationNotFoundError', 'Object Lock configuration not found');
   readTags = (): Response | Promise<Response> => new Response('<Tagging><TagSet/></Tagging>');
   saveVersioning = (): Response | Promise<Response> => new Response(null, { status: 204 });
   writes: string[] = [];
@@ -59,6 +62,7 @@ class FakeEngine {
       this.reads.push('tags');
       return this.readTags();
     }
+    if (url.searchParams.has('object-lock')) return this.readObjectLock();
     if (url.searchParams.has('encryption')) {
       return refusal(404, 'ServerSideEncryptionConfigurationNotFoundError', 'No encryption configuration');
     }
@@ -157,6 +161,62 @@ it('shows Disabled when Status is absent and lets the user choose Enable', async
   expect(enable).toBeChecked();
   expect(button('Save changes')).toBeEnabled();
 });
+
+it('a never-versioned bucket: Suspend says versioning was never enabled, not that the emulator reports Suspended', async () => {
+  open();
+  expect(await statusOption('Suspended', 'Suspend')).toBeDisabled();
+  expect(screen.getByText('Versioning was never enabled on this bucket, so it cannot be suspended.')).toBeVisible();
+  expect(screen.queryByText('The emulator reports versioning as Suspended.')).not.toBeInTheDocument();
+});
+
+// Issue 679, S2: "Suspend" is unavailable on a bucket with Object Lock, read on each opening, and says why.
+it('a bucket with Object Lock: Suspend is disabled with "A bucket with Object Lock keeps versioning on."', async () => {
+  engine.readVersioning = () => versioning('Enabled');
+  engine.readObjectLock = () =>
+    new Response('<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled></ObjectLockConfiguration>');
+  open();
+  expect(await statusOption('Enabled', 'Enable')).toBeChecked();
+  expect(await statusOption('Suspended', 'Suspend')).toBeDisabled();
+  expect(screen.getByText('A bucket with Object Lock keeps versioning on.')).toBeVisible();
+});
+
+it('a bucket without Object Lock (its configuration not found): Suspend is chosen and saved as Suspended', async () => {
+  engine.readVersioning = () => versioning('Enabled');
+  open();
+  const suspend = await statusOption('Suspended', 'Suspend');
+  expect(suspend).toBeEnabled();
+  expect(screen.getByText('The emulator reports versioning as Suspended.')).toBeVisible();
+  fireEvent.click(suspend);
+  fireEvent.click(button('Save changes'));
+  await waitFor(() => expect(engine.writes).toHaveLength(1));
+  expect(engine.writes[0]).toContain('<Status>Suspended</Status>');
+});
+
+it('each option shows its section-8 sentence', async () => {
+  engine.readVersioning = () => versioning('Enabled');
+  open();
+  expect(await statusOption('Enabled', 'Enable')).toBeChecked();
+  expect(screen.getByText('The emulator reports versioning as Enabled.')).toBeVisible();
+  expect(screen.getByText('The emulator reports versioning as Suspended.')).toBeVisible();
+});
+
+it.each([
+  [403, 'AccessDenied', 'Access denied'],
+  [501, 'ReadNotImplemented', 'Not implemented by the emulator'],
+])(
+  'the Object Lock read answering %s → the page’s read failure, naming GetObjectLockConfiguration',
+  async (status, code, label) => {
+    engine.readVersioning = () => versioning('Enabled');
+    engine.readObjectLock = () => refusal(status, code, 'Refused for the test');
+    open();
+    await waitFor(() => {
+      const state = readState(label)?.findContent().getElement();
+      expect(state).toBeVisible();
+      expect(state).toHaveTextContent('GetObjectLockConfiguration');
+    });
+    expect(form()).toBeNull();
+  },
+);
 
 it('returns to Properties on Cancel without saving a selected Suspend', async () => {
   engine.readVersioning = () => versioning('Enabled');

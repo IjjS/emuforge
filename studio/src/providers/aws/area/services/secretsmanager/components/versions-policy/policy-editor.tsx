@@ -2,6 +2,7 @@ import type { ValidateResourcePolicyCommandOutput } from '@aws-sdk/client-secret
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Checkbox from '@cloudscape-design/components/checkbox';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
@@ -19,11 +20,15 @@ import {
 } from '../../versions-policy-api';
 import { LifecycleFeedback } from '../lifecycle/lifecycle-feedback';
 import type { LifecycleAction } from '../lifecycle/use-lifecycle-action';
+import { examplePolicy } from './example-policy';
+
+const PUBLIC_CHECK = 'BlockPublicPolicyCheck';
 
 export function PolicyEditor({
   action,
   connection,
   name,
+  arn,
   initial,
   onClose,
   onSaved,
@@ -31,6 +36,8 @@ export function PolicyEditor({
   action: LifecycleAction;
   connection: AreaConnection;
   name: string;
+  /** The secret's ARN, which the example policy is built from. */
+  arn: string | undefined;
   initial: string;
   onClose: () => void;
   onSaved: (origin: string) => void;
@@ -38,10 +45,19 @@ export function PolicyEditor({
   const [document, setDocument] = useState(initial);
   const [validation, setValidation] = useState<{ document: string; result: ValidateResourcePolicyCommandOutput }>();
   const [discard, setDiscard] = useState(false);
+  const [blockPublic, setBlockPublic] = useState(false);
   const pending = action.pending !== undefined;
+  const example = document.trim() === '' ? examplePolicy(arn) : undefined;
   const passed = validation?.document === document && validation.result.PolicyValidationPassed === true;
+  const errors = validation?.document === document ? (validation.result.ValidationErrors ?? []) : [];
+  // A validation that fails only the public-access check does not hold Save back: the box decides what the emulator does.
+  const onlyPublic =
+    validation?.document === document &&
+    validation.result.PolicyValidationPassed !== true &&
+    errors.length > 0 &&
+    errors.every(({ CheckName }) => CheckName === PUBLIC_CHECK);
   const canValidate = !pending && document.trim() !== '' && !action.disabled(VALIDATE_RESOURCE_POLICY);
-  const canSave = passed && !pending && !action.disabled(PUT_RESOURCE_POLICY);
+  const canSave = (passed || onlyPublic) && !pending && !action.disabled(PUT_RESOURCE_POLICY);
 
   const handleValidate = () => {
     if (!canValidate) return;
@@ -57,14 +73,14 @@ export function PolicyEditor({
     if (!canSave) return;
     void action.run(
       PUT_RESOURCE_POLICY,
-      (endpoint, signal) => putResourcePolicy(endpoint, name, document, signal),
+      (endpoint, signal) => putResourcePolicy(endpoint, name, document, blockPublic, signal),
       (_, origin) => onSaved(origin),
     );
   };
 
   const handleDismiss = () => {
     if (pending) return;
-    if (document !== initial) setDiscard(true);
+    if (document !== initial || blockPublic) setDiscard(true);
     else onClose();
   };
 
@@ -114,15 +130,43 @@ export function PolicyEditor({
               action.clearFailure();
             }}
           />
+          {example !== undefined && (
+            <Box>
+              <Button
+                disabled={pending}
+                onClick={() => {
+                  setDocument(example);
+                  setValidation(undefined);
+                  action.clearFailure();
+                }}
+              >
+                Insert example
+              </Button>
+            </Box>
+          )}
+          <Checkbox
+            checked={blockPublic}
+            disabled={pending}
+            description="The emulator refuses a policy that lets any principal use the secret."
+            onChange={({ detail }) => setBlockPublic(detail.checked)}
+          >
+            Block public policy
+          </Checkbox>
           {validation !== undefined &&
             (passed ? (
               <StatusIndicator type="success">Policy validation passed.</StatusIndicator>
             ) : (
-              <Alert type="error" header="Policy validation failed">
+              <Alert type={onlyPublic ? 'warning' : 'error'} header="Policy validation failed">
                 <SpaceBetween size="xs">
                   {validation.result.ValidationErrors?.map(({ CheckName, ErrorMessage }, index) => (
                     <Box key={index}>{[CheckName, ErrorMessage].filter(Boolean).join(': ')}</Box>
                   ))}
+                  {onlyPublic && (
+                    <Box>
+                      This policy grants public access. You can still save it: with Block public policy on, the emulator
+                      refuses it when you save; with it off, the emulator takes it.
+                    </Box>
+                  )}
                 </SpaceBetween>
               </Alert>
             ))}

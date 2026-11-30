@@ -9,16 +9,29 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Link from '@cloudscape-design/components/link';
 import RadioGroup from '@cloudscape-design/components/radio-group';
+import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
+import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 
+import { ChoiceMultiselect } from '../../../components/choice-multiselect';
+import { ChoiceSelect, NOT_IN_LIST } from '../../../components/choice-select';
 import { CopyValue } from '../../../components/copy-value';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { lambdaFunctionChoices, type LambdaFunctionChoice } from '../../../components/lambda-function-choices';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import {
+  standardQueueChoices,
+  standardTopicChoices,
+  type QueueChoice,
+  type TopicChoice,
+} from '../../../components/queue-topic-choices';
+import type { ChoiceSource } from '../../../components/use-paged-choices';
+import { CREATE_FUNCTION_PATH, CREATE_QUEUE_PATH, CREATE_TOPIC_PATH } from '../../../components/resource-paths';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
@@ -27,15 +40,14 @@ import { connectionStatus, pageFailure } from '../components/bucket-read';
 import { BucketNotFound, BucketReadFailure } from '../components/bucket-read-state';
 import { NotificationChangeStatus } from '../components/notification-change-status';
 import { NotificationLoadUnavailable } from '../components/notification-read-state';
-import { bucketPropertiesPath, eventNotificationId, notificationDestinationPath } from '../format';
+import { eventChoices, eventTypeOf, withoutCovered } from '../event-types';
+import { bucketPropertiesPath, eventNotificationId } from '../format';
 import {
-  ALL_CREATIONS,
   editableNotification,
-  KEEP_EVENTS,
   notificationDraft,
   notificationIdCounts,
   notificationRules,
-  OBJECT_PUT,
+  type DestinationType,
   type EditableNotification,
   type NotificationDraft,
   type NotificationChange,
@@ -46,14 +58,36 @@ import { useNotificationChange, type NotificationChangeControl } from '../use-no
 export const CREATE_TITLE = 'Create event notification';
 export const EDIT_TITLE = 'Edit event notification';
 
-const DESTINATIONS = [
-  { value: 'SQS queue', label: 'SQS queue' },
-  { value: 'Lambda function', label: 'Lambda function' },
+const DESTINATIONS: { value: DestinationType; label: string; description: string }[] = [
+  { value: 'SQS queue', label: 'SQS queue', description: 'The events go to a standard SQS queue.' },
+  { value: 'SNS topic', label: 'SNS topic', description: 'The rule names a standard SNS topic.' },
+  { value: 'Lambda function', label: 'Lambda function', description: 'The rule names a Lambda function.' },
 ];
-const EVENTS = [
-  { value: ALL_CREATIONS, label: 'All object creation events' },
-  { value: OBJECT_PUT, label: 'Object PUTs', description: 'Uploads made with one PUT request.' },
-];
+
+/** What each destination type is called in the field's words. */
+const THINGS: Record<DestinationType, { one: string; many: string; none: string }> = {
+  'SQS queue': { one: 'queue', many: 'queues', none: 'No standard queues in the emulator' },
+  'SNS topic': { one: 'topic', many: 'topics', none: 'No standard topics in the emulator' },
+  'Lambda function': { one: 'function', many: 'functions', none: 'No functions in the emulator' },
+};
+
+/** Where each destination type is created in Studio, and what the link says. */
+const CREATING: Record<DestinationType, { href: string; text: string }> = {
+  'SQS queue': { href: CREATE_QUEUE_PATH, text: 'Create a queue' },
+  'SNS topic': { href: CREATE_TOPIC_PATH, text: 'Create a topic' },
+  'Lambda function': { href: CREATE_FUNCTION_PATH, text: 'Create a function' },
+};
+
+/** What the destination field says beside its choices; a FIFO queue or topic is left out of the first two. */
+const POLICY = 'Its policy must let S3 send events to it.';
+const STANDARD_ONLY =
+  'Only standard queues and topics are offered, because the emulator refuses a FIFO queue or topic as a destination.';
+
+/** Why the destination and the event types cannot be changed while the rule cannot be saved. */
+export const SAVING = 'The notification is being saved.';
+export const UNAVAILABLE = 'The notification cannot be changed now.';
+
+export const DUPLICATE_NAME = 'Another notification of this bucket has this name.';
 
 type NotificationSave = Exclude<NotificationChange, { kind: 'delete' }>;
 
@@ -126,7 +160,7 @@ export function NotificationPage({ connection, params }: ScreenPageProps) {
         ? 'The notification was not found.'
         : counts.get(id) !== 1
           ? 'More than one notification has this name.'
-          : 'Only queue and function notifications can be edited.';
+          : 'The notification was not found.';
   const unsupportedRead = read.failure?.kind === 'not-implemented';
 
   const returnLink = (
@@ -251,17 +285,12 @@ function NotificationReference({
   interrupted?: boolean;
 }) {
   const { draft } = save;
-  const events =
-    draft.event === KEEP_EVENTS
-      ? save.kind === 'edit'
-        ? save.target.data.Events?.join(', ')
-        : undefined
-      : EVENTS.find(({ value }) => value === draft.event)?.label;
+  const events = draft.events.join(', ');
   const fields = [
     { label: 'Notification name', value: draft.id, kind: 'name' },
     { label: 'Destination type', value: draft.type, kind: 'fixed' },
     { label: 'Destination ARN', value: draft.arn, kind: 'address' },
-    { label: 'Event type', value: events, kind: 'fixed' },
+    { label: 'Event types', value: events, kind: 'fixed' },
     { label: 'Prefix', value: draft.prefix, kind: 'text' },
     { label: 'Suffix', value: draft.suffix, kind: 'text' },
   ] as const;
@@ -309,6 +338,116 @@ function NotificationReference({
   );
 }
 
+/** A destination as a choice field offers it, whichever type it is of. */
+type DestinationChoice = QueueChoice | TopicChoice | LambdaFunctionChoice;
+
+/** The last part of an ARN: a queue's or topic's name, a function's name before any qualifier. */
+function nameOfArn(type: DestinationType, arn: string): string {
+  if (type === 'Lambda function') return arn.split(':function:')[1]?.split(':')[0] ?? arn;
+  return arn.split(':').at(-1) ?? arn;
+}
+
+/** The source with what it lists noted, so a start that the finished list lacks is told from one not yet found. */
+function noting<T extends DestinationChoice>(
+  source: ChoiceSource<T>,
+  note: (arns: readonly string[], first: boolean, last: boolean) => void,
+  start: DestinationChoice | undefined,
+  missing: boolean,
+): ChoiceSource<T> {
+  return {
+    ...source,
+    read: async (at, text, token, signal) => {
+      const page = await source.read(at, text, token, signal);
+      note(
+        page.items.map((item) => item.arn),
+        token === undefined,
+        page.next === undefined,
+      );
+      return page;
+    },
+    optionOf: (choice) => {
+      const option = source.optionOf(choice);
+      return missing && start !== undefined && choice.arn === start.arn
+        ? { ...option, description: NOT_IN_LIST }
+        : option;
+    },
+  };
+}
+
+/** The destination field of a type: the emulator's queues, topics or functions, read again on each opening. */
+function DestinationField({
+  type,
+  connection,
+  value,
+  startArn,
+  error,
+  selectRef,
+  held,
+  onChange,
+}: {
+  type: DestinationType;
+  connection: AreaConnection;
+  /** The choice made, or the rule's own destination as `{ arn, name }` before a choice is made. */
+  value: DestinationChoice | undefined;
+  /** The ARN of the rule's destination when this type is the rule's. */
+  startArn: string | undefined;
+  error: string | undefined;
+  selectRef: React.Ref<SelectProps.Ref>;
+  /** Why the field cannot be changed now, while the rule cannot be saved. */
+  held: string | undefined;
+  onChange: (choice: DestinationChoice | undefined) => void;
+}) {
+  const [listed, setListed] = useState<{ arns: ReadonlySet<string>; ended: boolean }>();
+  const words = THINGS[type];
+  const endpoint = connection.engineOrigin;
+  const missing =
+    value !== undefined && value.arn === startArn && listed?.ended === true && !listed.arns.has(value.arn);
+  function note(arns: readonly string[], first: boolean, last: boolean) {
+    setListed((current) => ({
+      arns: new Set([...(first || current === undefined ? [] : current.arns), ...arns]),
+      ended: last,
+    }));
+  }
+  const field = {
+    connection,
+    things: words.many,
+    placeholder: `Choose a ${words.one}`,
+    none: words.none,
+    invalid: error !== undefined,
+    ariaLabel: 'Destination',
+    selectRef,
+    held,
+    // The closed field keeps the destination's ARN (or the note that the emulator's list lacks it) under its name.
+    triggerVariant: 'option' as const,
+    value,
+  };
+  if (type === 'SQS queue') {
+    return (
+      <ChoiceSelect<QueueChoice>
+        {...field}
+        source={noting(standardQueueChoices(endpoint), note, value, missing)}
+        onChange={onChange}
+      />
+    );
+  }
+  if (type === 'SNS topic') {
+    return (
+      <ChoiceSelect<TopicChoice>
+        {...field}
+        source={noting(standardTopicChoices(endpoint), note, value, missing)}
+        onChange={onChange}
+      />
+    );
+  }
+  return (
+    <ChoiceSelect<LambdaFunctionChoice>
+      {...field}
+      source={noting(lambdaFunctionChoices(endpoint), note, value, missing)}
+      onChange={onChange}
+    />
+  );
+}
+
 function NotificationForm({
   configuration,
   target,
@@ -328,13 +467,20 @@ function NotificationForm({
 }) {
   const [initial] = useState(() => notificationDraft(target));
   const [draft, setDraft] = useState(initial);
+  // The destination as a choice: the rule's own, named from its ARN, until another is chosen.
+  const [start] = useState<DestinationChoice | undefined>(() =>
+    initial.arn === '' ? undefined : { arn: initial.arn, name: nameOfArn(initial.type, initial.arn) },
+  );
+  const [chosen, setChosen] = useState(start);
   const [asking, setAsking] = useState(false);
-  const [invalidAttempt, setInvalidAttempt] = useState<{ field: 'name' | 'arn' }>();
+  const [invalidAttempt, setInvalidAttempt] = useState<{ field: 'name' | 'arn' | 'events' }>();
   const nameRef = useRef<InputProps.Ref>(null);
-  const arnRef = useRef<InputProps.Ref>(null);
+  const destinationRef = useRef<SelectProps.Ref>(null);
+  const eventsRef = useRef<MultiselectProps.Ref>(null);
   useEffect(() => {
     if (invalidAttempt?.field === 'name') nameRef.current?.focus();
-    if (invalidAttempt?.field === 'arn') arnRef.current?.focus();
+    if (invalidAttempt?.field === 'arn') destinationRef.current?.focus();
+    if (invalidAttempt?.field === 'events') eventsRef.current?.focus();
   }, [invalidAttempt]);
   const cancelRef = useRef<ButtonProps.Ref>(null);
   const [kept, setKept] = useState(0);
@@ -343,37 +489,39 @@ function NotificationForm({
   }, [kept]);
   const editing = target !== undefined;
   const id = draft.id.trim();
-  const arn = draft.arn.trim();
-  const duplicate = !editing && notificationRules(configuration).some((rule) => rule.data.Id === id);
-  const idError =
-    id === '' ? 'Enter a notification name.' : duplicate ? 'A notification with this name already exists.' : undefined;
-  const arnError =
-    arn === ''
-      ? 'Enter a destination ARN.'
-      : notificationDestinationPath(draft.type, arn) === undefined ||
-          (draft.type === 'SQS queue' && arn.endsWith('.fifo'))
-        ? draft.type === 'SQS queue'
-          ? 'Enter a valid standard SQS queue ARN.'
-          : 'Enter a valid Lambda function ARN.'
-        : undefined;
+  const duplicate = notificationRules(configuration).some((rule) => rule.data.Id === id && rule.data !== target?.data);
+  const idError = id === '' ? 'Enter a notification name.' : duplicate ? DUPLICATE_NAME : undefined;
+  const arnError = draft.arn === '' ? `Choose a ${THINGS[draft.type].one}.` : undefined;
+  const eventsError = draft.events.length === 0 ? 'Choose at least one event type.' : undefined;
   const locked =
     change.locked || change.state.kind === 'changed' || change.state.kind === 'missing' || change.readFailed;
+
+  const held = !locked ? undefined : change.pending ? SAVING : UNAVAILABLE;
 
   function set<K extends keyof NotificationDraft>(field: K, value: NotificationDraft[K]) {
     setDraft((current) => ({ ...current, [field]: value }));
   }
 
+  function handleType(type: DestinationType) {
+    if (type === draft.type) return;
+    // A change of type clears the destination; the rule's own comes back when the type returns to the rule's.
+    const back = type === initial.type ? start : undefined;
+    setChosen(back);
+    setDraft((current) => ({ ...current, type, arn: back?.arn ?? '' }));
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (locked || connectionStatus(connection) !== undefined || connection.engineOrigin === undefined) return;
-    if (idError !== undefined || arnError !== undefined) {
-      setInvalidAttempt({ field: idError !== undefined ? 'name' : 'arn' });
+    if (idError !== undefined || arnError !== undefined || eventsError !== undefined) {
+      setInvalidAttempt({ field: idError !== undefined ? 'name' : arnError !== undefined ? 'arn' : 'events' });
       return;
     }
-    const savedDraft = { ...draft, id, arn };
+    const savedDraft = { ...draft, id };
     onSave(target === undefined ? { kind: 'create', draft: savedDraft } : { kind: 'edit', target, draft: savedDraft });
   }
 
+  const shown = invalidAttempt !== undefined;
   return (
     <form onSubmit={handleSubmit}>
       <Form
@@ -386,9 +534,10 @@ function NotificationForm({
               disabled={change.pending}
               onClick={() => {
                 if (
-                  !editing &&
                   Object.keys(initial).some(
-                    (field) => initial[field as keyof NotificationDraft] !== draft[field as keyof NotificationDraft],
+                    (field) =>
+                      JSON.stringify(initial[field as keyof NotificationDraft]) !==
+                      JSON.stringify(draft[field as keyof NotificationDraft]),
                   )
                 ) {
                   setAsking(true);
@@ -413,7 +562,7 @@ function NotificationForm({
         <SpaceBetween size="l">
           <Container header={<Header variant="h2">Notification rule</Header>}>
             <SpaceBetween size="l">
-              <FormField label="Notification name" errorText={invalidAttempt === undefined ? undefined : idError}>
+              <FormField label="Notification name" errorText={shown ? idError : undefined}>
                 <Input
                   ref={nameRef}
                   value={draft.id}
@@ -425,52 +574,54 @@ function NotificationForm({
                 <RadioGroup
                   value={draft.type}
                   items={DESTINATIONS.map((item) => ({ ...item, disabled: change.locked }))}
-                  onChange={({ detail }) => set('type', detail.value === 'SQS queue' ? 'SQS queue' : 'Lambda function')}
+                  onChange={({ detail }) => {
+                    const type = DESTINATIONS.find((item) => item.value === detail.value)?.value;
+                    if (type !== undefined) handleType(type);
+                  }}
                 />
               </FormField>
               <FormField
-                label="Destination ARN"
-                description="Enter the ARN of the queue or function that should receive matching object events."
-                errorText={invalidAttempt === undefined ? undefined : arnError}
+                label="Destination"
+                description={draft.type === 'Lambda function' ? POLICY : `${POLICY} ${STANDARD_ONLY}`}
+                constraintText={
+                  <Link
+                    href={CREATING[draft.type].href}
+                    external
+                    target="_blank"
+                    externalIconAriaLabel="Opens in a new tab"
+                  >
+                    {CREATING[draft.type].text}
+                  </Link>
+                }
+                errorText={shown ? arnError : undefined}
               >
-                <Input
-                  ref={arnRef}
-                  value={draft.arn}
-                  onChange={({ detail }) => set('arn', detail.value)}
-                  readOnly={change.locked}
+                <DestinationField
+                  key={draft.type}
+                  type={draft.type}
+                  connection={connection}
+                  value={chosen}
+                  startArn={initial.type === draft.type ? initial.arn : undefined}
+                  error={shown ? arnError : undefined}
+                  selectRef={destinationRef}
+                  held={held}
+                  onChange={(choice) => {
+                    setChosen(choice);
+                    set('arn', choice?.arn ?? '');
+                  }}
                 />
               </FormField>
-              {target?.arn !== undefined && target.arn !== '' && (
-                <SpaceBetween size="xxs">
-                  <Box variant="strong">Saved destination ARN</Box>
-                  <CopyValue label="saved destination ARN" value={target.arn} />
-                </SpaceBetween>
-              )}
-              <FormField label="Event type">
-                <RadioGroup
-                  value={draft.event}
-                  items={[
-                    ...(initial.event === KEEP_EVENTS
-                      ? [
-                          {
-                            value: KEEP_EVENTS,
-                            label: 'Keep existing events',
-                            description: (target?.data.Events ?? []).join(', ') || 'No saved events',
-                          },
-                        ]
-                      : []),
-                    ...EVENTS,
-                  ].map((item) => ({ ...item, disabled: change.locked }))}
-                  onChange={({ detail }) =>
-                    set(
-                      'event',
-                      detail.value === OBJECT_PUT
-                        ? OBJECT_PUT
-                        : detail.value === KEEP_EVENTS
-                          ? KEEP_EVENTS
-                          : ALL_CREATIONS,
-                    )
-                  }
+              <FormField label="Event types" errorText={shown ? eventsError : undefined}>
+                <ChoiceMultiselect
+                  source={eventChoices(connection.engineOrigin, draft.events)}
+                  connection={connection}
+                  things="event types"
+                  placeholder="Choose event types"
+                  invalid={shown && eventsError !== undefined}
+                  ariaLabel="Event types"
+                  multiselectRef={eventsRef}
+                  {...(held === undefined ? {} : { held })}
+                  value={draft.events.map(eventTypeOf)}
+                  onChange={(types) => set('events', withoutCovered(types.map((type) => type.name)))}
                 />
               </FormField>
             </SpaceBetween>

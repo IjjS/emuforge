@@ -16,6 +16,9 @@ import { usePagedChoices, type ChoiceSource, type PagedChoices } from './use-pag
 // source that sends it, starts the choices again; a failed page says so with "Retry" and keeps the choices shown. A
 // choice made stays shown as chosen whatever the list then shows. It names no service.
 
+/** The description of a value a modify form starts on that the emulator's list no longer holds (C2a), for the four services. */
+export const NOT_IN_LIST = "Not in the emulator's list";
+
 /** The option value of the fixed first choice; no source's value is empty. */
 const FIXED = '';
 
@@ -77,6 +80,8 @@ interface FieldParts<T> {
   fixedOption: SelectProps.Option | undefined;
   items: T[];
   options: SelectProps.Option[];
+  /** The options as the list shows them: `options`, those that name a group gathered under its heading. */
+  shown: SelectProps.Options;
   props: Pick<
     SelectProps,
     | 'statusType'
@@ -101,6 +106,38 @@ function LocalFilterText({ text, onChange }: { text: string; onChange: (text: st
     onChange(text);
   }, [text, onChange]);
   return null;
+}
+
+/** An option as Cloudscape takes it, without the heading the source named for it. */
+function withoutGroup(option: SelectProps.Option & { group?: string }): SelectProps.Option {
+  const rest = { ...option };
+  delete rest.group;
+  return rest;
+}
+
+/**
+ * The options with those that name a group gathered under it, the group standing where its first option stood;
+ * options that name none stay as they are, so a source that names no group lists exactly as before.
+ */
+function grouped(flat: readonly (SelectProps.Option & { group?: string })[]): SelectProps.Options {
+  if (!flat.some((option) => option.group !== undefined)) return flat as SelectProps.Option[];
+  const result: (SelectProps.Option | SelectProps.OptionGroup)[] = [];
+  const groups = new Map<string, SelectProps.Option[]>();
+  for (const option of flat) {
+    if (option.group === undefined) {
+      result.push(option);
+      continue;
+    }
+    const members = groups.get(option.group);
+    if (members === undefined) {
+      const created: SelectProps.Option[] = [withoutGroup(option)];
+      groups.set(option.group, created);
+      result.push({ label: option.group, options: created });
+    } else {
+      members.push(withoutGroup(option));
+    }
+  }
+  return result;
 }
 
 /** The choices of `source` and the props a `Select` or `Multiselect` shows them with. */
@@ -156,7 +193,9 @@ export function useChoiceField<T>(
   const available = (
     filtering === 'local' ? suppliedOptions.filter((option) => optionMatches(option, text)) : suppliedOptions
   ).map(identityOption);
-  const options = held === undefined ? available : available.map((option) => ({ ...option, disabled: true }));
+  const flat = held === undefined ? available : available.map((option) => ({ ...option, disabled: true }));
+  const options = flat.map(withoutGroup);
+  const shown = grouped(flat);
 
   let statusType: NonNullable<SelectProps['statusType']> = 'finished';
   if (choices.failure !== undefined) {
@@ -179,6 +218,7 @@ export function useChoiceField<T>(
     fixedOption,
     items,
     options,
+    shown,
     props: {
       statusType,
       loadingText: `Loading ${things}`,
@@ -258,7 +298,7 @@ export function FixedChoiceDescription({ children }: { children: string }) {
 /** A field of one choice of `source`, read a page at a time. */
 export function ChoiceSelect<T>(props: ChoiceSelectProps<T>) {
   const { source, value, onChange, placeholder, invalid, ariaLabel, selectRef, triggerVariant, lockedBy, held } = props;
-  const { fieldRef, fixedOption, items, options, props: parts } = useChoiceField(props);
+  const { fieldRef, fixedOption, items, options, shown: listed, props: parts } = useChoiceField(props);
   const shown = value === undefined ? fixedOption : source.optionOf(value);
   const selected = shown === undefined ? null : identityOption(shown);
   const description = value === undefined && lockedBy === undefined ? fixedOption?.description : undefined;
@@ -269,7 +309,7 @@ export function ChoiceSelect<T>(props: ChoiceSelectProps<T>) {
         ref={selectRef}
         {...parts}
         selectedOption={lockedBy === undefined ? selected : null}
-        options={options}
+        options={listed}
         {...optional({
           placeholder: lockedBy === undefined ? placeholder : `Choose ${lockedBy} first`,
           invalid,

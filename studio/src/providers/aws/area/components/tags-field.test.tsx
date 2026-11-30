@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { expect, it, vi } from 'vitest';
 
-import { checkTagRows, type TagRow, type TagRowError } from '../lib/tag-rows';
+import { checkTagRows, type TagRow, type TagRowError, type TagRowsCheck } from '../lib/tag-rows';
 import { TagsField, type TagsFieldRef } from './tags-field';
 
 function TestForm({ onChange }: { onChange: (rows: TagRow[]) => void }) {
@@ -65,4 +65,113 @@ it('shows a failing row message at its key and focuses that key when the form ch
   const key = screen.getByRole('textbox', { name: 'Key' });
   expect(key).toHaveAccessibleDescription('Enter a key.');
   expect(key).toHaveFocus();
+});
+
+const LIMIT_REASON = 'A bucket can have up to 50 tags.';
+
+function givenRows(count: number): TagRow[] {
+  return Array.from({ length: count }, (_, at) => ({ key: `key${String(at + 1)}`, value: 'v' }));
+}
+
+function LimitedField({ start, maxRows }: { start: number; maxRows?: number | undefined }) {
+  const [rows, setRows] = useState<TagRow[]>(() => givenRows(start));
+  return (
+    <TagsField
+      rows={rows}
+      onChange={setRows}
+      maxRows={maxRows}
+      maxRowsReason={maxRows === undefined ? undefined : LIMIT_REASON}
+    />
+  );
+}
+
+function keyFields() {
+  return screen.queryAllByRole('textbox', { name: 'Key' });
+}
+
+function addTag(): HTMLElement {
+  return screen.getByRole('button', { name: 'Add tag' });
+}
+
+it('with a limit of fifty, forty-nine rows leave "Add tag" available and show no reason', () => {
+  render(<LimitedField start={49} maxRows={50} />);
+  expect(keyFields()).toHaveLength(49);
+  expect(addTag()).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.queryByText(LIMIT_REASON)).toBeNull();
+});
+
+it('with a limit of fifty, "Add tag" at forty-nine makes fifty rows, then "Add tag" is unavailable with the reason', () => {
+  render(<LimitedField start={49} maxRows={50} />);
+  fireEvent.click(addTag());
+  expect(keyFields()).toHaveLength(50);
+  expect(addTag()).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByText(LIMIT_REASON)).toBeInTheDocument();
+
+  fireEvent.click(addTag());
+  expect(keyFields()).toHaveLength(50);
+});
+
+it('with no limit, "Add tag" stays available past fifty rows', () => {
+  render(<LimitedField start={50} />);
+  fireEvent.click(addTag());
+  fireEvent.click(addTag());
+  expect(keyFields()).toHaveLength(52);
+  expect(addTag()).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.queryByText(LIMIT_REASON)).toBeNull();
+});
+
+function CheckedValueField() {
+  const tags = useRef<TagsFieldRef>(null);
+  const [rows, setRows] = useState<TagRow[]>([{ key: 'big', value: 'v'.repeat(257) }]);
+  const [check, setCheck] = useState<TagRowsCheck>();
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const checked = checkTagRows(rows, undefined, { lengths: true });
+        setCheck(checked);
+        if (checked.firstInvalid === undefined) return;
+        if (checked.valueErrors[checked.firstInvalid] === undefined) {
+          tags.current?.focusKey(checked.firstInvalid);
+        } else {
+          tags.current?.focusValue(checked.firstInvalid);
+        }
+      }}
+    >
+      <TagsField ref={tags} rows={rows} onChange={setRows} errors={check?.errors} valueErrors={check?.valueErrors} />
+      <button type="submit">Create</button>
+    </form>
+  );
+}
+
+it('shows a value over the limit at its value field and focuses that field when the form checks', () => {
+  render(<CheckedValueField />);
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+  const value = screen.getByRole('textbox', { name: 'Value - optional' });
+  expect(value).toHaveAccessibleDescription('A value can have up to 256 characters.');
+  expect(value).toHaveFocus();
+  expect(screen.getByRole('textbox', { name: 'Key' })).not.toHaveAccessibleDescription();
+});
+
+function FocusValueHarness() {
+  const tags = useRef<TagsFieldRef>(null);
+  const rows: TagRow[] = [
+    { key: 'a', value: '1' },
+    { key: 'b', value: '2' },
+  ];
+  return (
+    <>
+      <TagsField ref={tags} rows={rows} onChange={vi.fn()} />
+      <button type="button" onClick={() => tags.current?.focusValue(1)}>
+        Focus second value
+      </button>
+    </>
+  );
+}
+
+it('focusValue moves the focus to the value field of that row', () => {
+  render(<FocusValueHarness />);
+  fireEvent.click(screen.getByRole('button', { name: 'Focus second value' }));
+  expect(screen.getAllByRole('textbox', { name: 'Value - optional' })[1]).toHaveFocus();
 });

@@ -28,7 +28,18 @@ import { BucketReadFailure, StateLineText } from '../components/bucket-read-stat
 import { bucketPropertiesPath } from '../format';
 import { useVersioningEditorStatus } from '../queries';
 
+/** Why "Suspend" is off, or what it does: a bucket never versioned cannot be suspended. */
+function suspendDescription(status: string, objectLock: boolean): string {
+  if (objectLock) return OBJECT_LOCK_KEEPS_VERSIONING;
+  if (status === 'Disabled') return NEVER_VERSIONED;
+  return 'The emulator reports versioning as Suspended.';
+}
+
 export const VERSIONING_TITLE = 'Edit bucket versioning';
+
+/** Why "Suspend" is unavailable on a bucket with Object Lock: the emulator refuses that suspend (issue 679, S2). */
+const NEVER_VERSIONED = 'Versioning was never enabled on this bucket, so it cannot be suspended.';
+const OBJECT_LOCK_KEEPS_VERSIONING = 'A bucket with Object Lock keeps versioning on.';
 
 function refusalLine(code: string | undefined, message: string | undefined, context = ''): StateLine {
   if (code === undefined) return { before: [context, message].filter(Boolean).join(' ') };
@@ -108,6 +119,7 @@ export function VersioningPage({ connection, params }: ScreenPageProps) {
           bucket={bucket}
           endpoint={connection.engineOrigin}
           status={read.value.status}
+          objectLock={read.value.objectLock}
           disconnected={connection.result !== undefined && connection.result.kind !== 'connected'}
         />
       )}
@@ -119,11 +131,13 @@ function VersioningForm({
   bucket,
   endpoint,
   status,
+  objectLock,
   disconnected,
 }: {
   bucket: string;
   endpoint: string;
   status: string;
+  objectLock: boolean;
   disconnected: boolean;
 }) {
   const navigate = useNavigate();
@@ -209,11 +223,17 @@ function VersioningForm({
                 value={selected}
                 onChange={({ detail }) => setChoice(detail.value === 'Enabled' ? 'Enabled' : 'Suspended')}
                 items={[
-                  { value: 'Enabled', label: 'Enable', disabled: pending },
+                  {
+                    value: 'Enabled',
+                    label: 'Enable',
+                    description: 'The emulator reports versioning as Enabled.',
+                    disabled: pending,
+                  },
                   {
                     value: 'Suspended',
                     label: 'Suspend',
-                    disabled: pending || status === 'Disabled',
+                    description: suspendDescription(status, objectLock),
+                    disabled: pending || status === 'Disabled' || objectLock,
                   },
                 ]}
               />

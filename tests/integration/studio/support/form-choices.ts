@@ -36,8 +36,28 @@ const MULTISELECT_TRIGGER = inside(wrapper.findMultiselect().findTrigger());
 const MULTISELECT_OPEN = inside(wrapper.findMultiselect().findDropdown().findOpenDropdown());
 const MULTISELECT_FILTER = inside(wrapper.findMultiselect().findFilteringInput().findNativeInput());
 const MULTISELECT_TOKENS = inside(wrapper.findMultiselect().findTokens());
+const FORM_FIELD = rel(wrapper.findFormField());
+const FORM_FIELD_LABEL = inside(wrapper.findFormField().findLabel());
+const FORM_FIELD_ERROR = inside(wrapper.findFormField().findError());
 function optionByValue(value: string): string {
   return inside(wrapper.findSelect().findDropdown().findOptionByValue(value));
+}
+
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** The form field inside `scope` whose label is exactly `label` (issue 679: the forms of S3, KMS, Secrets Manager, SSM). */
+export function formField(scope: Locator, label: string): Locator {
+  return scope
+    .locator(FORM_FIELD)
+    .filter({ has: scope.page().locator(FORM_FIELD_LABEL).filter({ hasText: new RegExp(`^${escaped(label)}$`) }) })
+    .last();
+}
+
+/** The error a form field shows. */
+export function fieldError(field: Locator): Locator {
+  return field.locator(FORM_FIELD_ERROR);
 }
 
 /** How long a list may take to show an option its read has to bring. */
@@ -76,8 +96,15 @@ export interface OpenList {
   unavailable(value: string): Locator;
   /** Waits for the option of `value` and asserts that it holds every text of `texts`. */
   expectOption(value: string, ...texts: string[]): Promise<void>;
-  /** Asserts, on the list as it stands, that no option has one of `values`. */
+  /** Asserts, on the list as it stands, that no option has one of `values`; after `readToEnd` it is the whole list. */
   expectNone(...values: string[]): Promise<void>;
+  /**
+   * Reads the list to its end: presses "Load more" at its end until none is left and nothing is loading (seen on two
+   * polls in a row, so the moment between a press and its loading words is not taken for the end).
+   */
+  readToEnd(): Promise<void>;
+  /** Presses "Load more" until the option of `value` is offered. */
+  loadUntil(value: string): Promise<void>;
   /** Waits until the list itself says `text` (its empty, no-match or end words). */
   expectSays(text: string): Promise<void>;
   /** Types `text` in the list's filter. */
@@ -101,6 +128,42 @@ function listOf(root: Locator, parts: { trigger: string; open: string; filter: s
     },
     async expectNone(...values) {
       for (const value of values) await expect(option(value), `no option ${value}`).toHaveCount(0);
+    },
+    async readToEnd() {
+      const more = root.getByRole('button', { name: 'Load more' });
+      const loading = list.getByText(/^Loading /);
+      let quiet = 0;
+      await expect
+        .poll(
+          async () => {
+            if ((await loading.count()) > 0) {
+              quiet = 0;
+              return false;
+            }
+            if ((await more.count()) > 0) {
+              quiet = 0;
+              await more.click(ACTION);
+              return false;
+            }
+            quiet += 1;
+            return quiet >= 2;
+          },
+          { message: 'the list read to its end (no "Load more", nothing loading)', timeout: 60_000 },
+        )
+        .toBe(true);
+    },
+    async loadUntil(value) {
+      const more = root.getByRole('button', { name: 'Load more' });
+      await expect
+        .poll(
+          async () => {
+            if ((await option(value).count()) > 0) return true;
+            if ((await more.count()) > 0) await more.click(ACTION);
+            return false;
+          },
+          { message: `the option ${value} after "Load more"`, timeout: 30_000 },
+        )
+        .toBe(true);
     },
     async expectSays(text) {
       await expect(list, `the list says "${text}"`).toContainText(text, { timeout: OPTION_BOUND_MS });
@@ -164,7 +227,16 @@ export interface MadeKey {
 export async function makeKey(
   ctx: Ctx,
   port: number,
-  make: { alias?: string; description?: string; disabled?: boolean },
+  make: {
+    alias?: string;
+    description?: string;
+    disabled?: boolean;
+    /** `KeySpec` and `KeyUsage` of `CreateKey`; a symmetric encryption key when left out (issue 679). */
+    spec?: string;
+    usage?: string;
+    /** Scheduled for deletion in the shortest window, seven days: the key stays, pending deletion (issue 679). */
+    pendingDeletion?: boolean;
+  },
 ): Promise<MadeKey> {
   const call = async (action: string, input: object) => {
     const answer = await directKms(ctx, port, action, input);
@@ -173,11 +245,16 @@ export async function makeKey(
     if (answer.status !== 200) throw new EnvError(`direct ${action} answered ${String(answer.status)}`);
     return JSON.parse(answer.body === '' ? '{}' : answer.body) as { KeyMetadata?: { KeyId?: string; Arn?: string } };
   };
-  const created = await call('CreateKey', make.description === undefined ? {} : { Description: make.description });
+  const created = await call('CreateKey', {
+    ...(make.description === undefined ? {} : { Description: make.description }),
+    ...(make.spec === undefined ? {} : { KeySpec: make.spec }),
+    ...(make.usage === undefined ? {} : { KeyUsage: make.usage }),
+  });
   const id = created.KeyMetadata?.KeyId;
   const arn = created.KeyMetadata?.Arn;
   if (id === undefined || arn === undefined) throw new EnvError('the emulator gave the key no id or ARN');
   if (make.alias !== undefined) await call('CreateAlias', { AliasName: make.alias, TargetKeyId: id });
   if (make.disabled === true) await call('DisableKey', { KeyId: id });
+  if (make.pendingDeletion === true) await call('ScheduleKeyDeletion', { KeyId: id, PendingWindowInDays: 7 });
   return { id, arn };
 }

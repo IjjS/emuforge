@@ -12,19 +12,25 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
+import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
+import { kmsKeyChoices } from '../../../components/kms-key-choices';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import type { ObjectOwnership, PublicAccessBlock, Tag } from '../api';
+import { checkTagRows } from '../../../lib/tag-rows';
+import type { ObjectOwnership, PublicAccessBlock } from '../api';
 import {
   bucketKeyShown,
-  firstMessageField,
   formMessages,
   initialBucketForm,
   kmsKeyShown,
+  MAX_TAGS,
+  MAX_TAGS_REASON,
   nameTakenMessage,
+  S3_TAG_RULES,
   SETTING_WHAT,
   versioningShown,
   withObjectLock,
@@ -32,22 +38,21 @@ import {
   type CreateOutcome,
   type EncryptionChoice,
   type FormMessages,
-  type MessageField,
 } from '../bucket-form';
 import { actionFailure, type ActionFailure } from '../components/action-failure';
-import { BucketTags } from '../components/bucket-tags';
 import { Quoted } from '../components/quoted';
 import { useAnnouncer } from '../components/use-announcer';
 import { BUCKETS_PATH, encryptionTypeLabel } from '../format';
 import { useCreateBucket } from '../queries';
-import { regionText } from '../regions';
+import { regionText } from '../../../lib/region-names';
 
 // S2, "Create bucket" (issue 256, requirement R6, R9.3, R11.4): the console's sections and fields in the console's
 // words (`studio/references/console/s3/create-bucket.yaml`), its field messages and failures in EmuForge's own.
 // Nothing is read on opening, and nothing typed is kept anywhere: the form lives as long as the page is open. "Copy
-// settings from existing bucket" and choosing a KMS key from a list are not built (R14 item 7). Issue 467: the `h1` has
-// no description, the area's frame says where the bucket is made (requirement R3); "Bucket name" states its rule from
-// the start (R4); and "Cancel" asks before it discards what was entered (R7).
+// settings from existing bucket" is not built (R14 item 7). Issue 467: the `h1` has no description, the area's frame
+// says where the bucket is made (requirement R3); "Bucket name" states its rule from the start (R4); and "Cancel"
+// asks before it discards what was entered (R7). Issue 679: the key is a choice of the emulator's keys, "Default key"
+// first, and the tags are the area's tags field, checked on submit and then as they change.
 
 const TITLE = 'Create bucket';
 /**
@@ -59,41 +64,86 @@ export const NAME_RULE =
 /** Studio creates every bucket in this Region of the emulator: no `LocationConstraint` is sent (R6.4). */
 const REGION = 'us-east-1';
 const REGION_DESCRIPTION = 'Studio creates buckets in this Region of the emulator.';
-const KMS_KEY_DESCRIPTION = 'The ARN of a KMS key in the emulator.';
+/** "Default key" sends no key, so the emulator encrypts under the key of `alias/aws/s3` (issue 679, S1). */
+const DEFAULT_KEY_DESCRIPTION = 'No key is sent. Objects put into the bucket report the key of alias/aws/s3.';
 const LOCKED_VERSIONING = 'Object Lock enables Bucket Versioning.';
 const CREATING = 'Creating the bucket';
 const WITHOUT_IT = 'The bucket was created without it.';
 
-const OWNERSHIP_ITEMS: { value: ObjectOwnership; label: string }[] = [
-  { value: 'BucketOwnerEnforced', label: 'Bucket owner enforced' },
-  { value: 'BucketOwnerPreferred', label: 'Bucket owner preferred' },
-  { value: 'ObjectWriter', label: 'Object writer' },
+const OWNERSHIP_ITEMS: { value: ObjectOwnership; label: string; description: string }[] = [
+  {
+    value: 'BucketOwnerEnforced',
+    label: 'Bucket owner enforced',
+    description: 'The emulator refuses a request that sets an ACL on the bucket.',
+  },
+  {
+    value: 'BucketOwnerPreferred',
+    label: 'Bucket owner preferred',
+    description: 'The emulator records the bucket owner as preferred owner of its objects.',
+  },
+  {
+    value: 'ObjectWriter',
+    label: 'Object writer',
+    description: 'The emulator takes a request that sets an ACL on the bucket.',
+  },
 ];
 
 /** The four settings of "Block Public Access settings for this bucket", named as the guide names them (R6.1). */
-const BLOCK_SETTINGS: { key: keyof PublicAccessBlock; label: string }[] = [
-  { key: 'blockPublicAcls', label: 'BlockPublicAcls' },
-  { key: 'ignorePublicAcls', label: 'IgnorePublicAcls' },
-  { key: 'blockPublicPolicy', label: 'BlockPublicPolicy' },
-  { key: 'restrictPublicBuckets', label: 'RestrictPublicBuckets' },
+const BLOCK_SETTINGS: { key: keyof PublicAccessBlock; label: string; description: string }[] = [
+  { key: 'blockPublicAcls', label: 'BlockPublicAcls', description: 'The emulator stores this setting for the bucket.' },
+  {
+    key: 'ignorePublicAcls',
+    label: 'IgnorePublicAcls',
+    description: 'The emulator stores this setting for the bucket.',
+  },
+  {
+    key: 'blockPublicPolicy',
+    label: 'BlockPublicPolicy',
+    description: 'The emulator stores this setting for the bucket.',
+  },
+  {
+    key: 'restrictPublicBuckets',
+    label: 'RestrictPublicBuckets',
+    description: 'The emulator stores this setting for the bucket.',
+  },
 ];
 
-/** The three encryption types, by the console's full names (R5.3, R6.1). */
-const ENCRYPTION_ITEMS: { value: EncryptionChoice; label: string }[] = [
-  { value: 'SSE-S3', label: encryptionTypeLabel('AES256') },
-  { value: 'SSE-KMS', label: encryptionTypeLabel('aws:kms') },
-  { value: 'DSSE-KMS', label: encryptionTypeLabel('aws:kms:dsse') },
+/** The three encryption types, by the console's full names (R5.3, R6.1), each described by what an object put reports. */
+const ENCRYPTION_ITEMS: { value: EncryptionChoice; label: string; description: string }[] = [
+  {
+    value: 'SSE-S3',
+    label: encryptionTypeLabel('AES256'),
+    description: "The bucket's default encryption reads AES256.",
+  },
+  {
+    value: 'SSE-KMS',
+    label: encryptionTypeLabel('aws:kms'),
+    description: 'Objects report aws:kms and the chosen key.',
+  },
+  {
+    value: 'DSSE-KMS',
+    label: encryptionTypeLabel('aws:kms:dsse'),
+    description: 'Objects report aws:kms:dsse and the chosen key.',
+  },
 ];
 
 const DISABLE = 'disable';
 const ENABLE = 'enable';
-const SWITCH_ITEMS = [
-  { value: DISABLE, label: 'Disable' },
-  { value: ENABLE, label: 'Enable' },
-];
 const switchValue = (on: boolean) => (on ? ENABLE : DISABLE);
+const VERSIONING_ITEMS = [
+  { value: DISABLE, label: 'Disable', description: 'The bucket is created with versioning off.' },
+  { value: ENABLE, label: 'Enable', description: 'The emulator reports versioning as Enabled.' },
+];
+const BUCKET_KEY_ITEMS = [
+  { value: DISABLE, label: 'Disable', description: "The bucket's encryption reads Bucket Key disabled." },
+  { value: ENABLE, label: 'Enable', description: "The bucket's encryption reads Bucket Key enabled." },
+];
+const OBJECT_LOCK_ITEMS = [
+  { value: DISABLE, label: 'Disable', description: 'The bucket has no Object Lock configuration.' },
+  { value: ENABLE, label: 'Enable', description: 'Versioning is turned on and cannot be suspended.' },
+];
 
-const NO_MESSAGES: FormMessages = { tags: [] };
+const NO_MESSAGES: FormMessages = {};
 
 /**
  * Whether any field, choice or row differs from what the form showed when it opened, what its address preselected
@@ -160,13 +210,15 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
   const [opened] = useState<BucketForm>(() => initialBucketForm(new URLSearchParams(search)));
   const [form, setForm] = useState<BucketForm>(opened);
   const [messages, setMessages] = useState<FormMessages>(NO_MESSAGES);
+  // Once "Create bucket" has been pressed, the tags are checked as they change, as the form's other fields are not.
+  const [tried, setTried] = useState(false);
   const [nameTaken, setNameTaken] = useState<string>();
   const [failure, setFailure] = useState<ActionFailure>();
   const [pending, setPending] = useState(false);
 
   const nameRef = useRef<InputProps.Ref>(null);
-  const kmsKeyRef = useRef<InputProps.Ref>(null);
-  const tagRefs = useRef(new Map<string, InputProps.Ref>());
+  const tagsRef = useRef<TagsFieldRef>(null);
+  const tagCheck = checkTagRows(form.tags, undefined, S3_TAG_RULES);
 
   // A press while an earlier one is in flight sends nothing, also before the page has rendered that it is (a double
   // click). The requests stop when the page is left, so nothing is handed to a page the user did not go to.
@@ -183,20 +235,6 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
     setForm(update);
   }, []);
 
-  const focusField = useCallback((field: MessageField) => {
-    switch (field.field) {
-      case 'name':
-        nameRef.current?.focus();
-        return;
-      case 'kms-key':
-        kmsKeyRef.current?.focus();
-        return;
-      case 'tag-key':
-      case 'tag-value':
-        tagRefs.current.get(`${field.field}-${String(field.index)}`)?.focus();
-    }
-  }, []);
-
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy.current) {
@@ -204,11 +242,21 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
     }
     const found = formMessages(form);
     setMessages(found);
+    setTried(true);
     setNameTaken(undefined);
     setFailure(undefined);
-    const first = firstMessageField(found);
-    if (first !== undefined) {
-      focusField(first);
+    if (found.name !== undefined) {
+      nameRef.current?.focus();
+      return;
+    }
+    if (tagCheck.firstInvalid !== undefined) {
+      // The first field with a message, the key before the value of its row, gets focus.
+      const index = tagCheck.firstInvalid;
+      if (tagCheck.errors[index] !== undefined) {
+        tagsRef.current?.focusKey(index);
+      } else {
+        tagsRef.current?.focusValue(index);
+      }
       return;
     }
     if (engineOrigin === undefined) {
@@ -289,10 +337,6 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
     [navigate],
   );
 
-  const setTags = (update: (tags: Tag[]) => Tag[]) => {
-    change((current) => ({ ...current, tags: update(current.tags) }));
-  };
-
   const nameMessage = nameTaken === undefined ? messages.name : nameTakenMessage(nameTaken);
   // A field's message is free text, the name it quotes included, as on Lambda's and IAM's forms (issue 467, R6): the
   // field is described by the message's sentence as it is written.
@@ -350,18 +394,20 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
 
             <Container header={<Header variant="h2">Block Public Access settings for this bucket</Header>}>
               <SpaceBetween size="s">
-                {BLOCK_SETTINGS.map(({ key, label }) => (
-                  <FormField key={key} label={label}>
-                    <Checkbox
-                      checked={form.publicAccess[key]}
-                      onChange={({ detail }) => {
-                        change((current) => ({
-                          ...current,
-                          publicAccess: { ...current.publicAccess, [key]: detail.checked },
-                        }));
-                      }}
-                    />
-                  </FormField>
+                {BLOCK_SETTINGS.map(({ key, label, description }) => (
+                  <Checkbox
+                    key={key}
+                    checked={form.publicAccess[key]}
+                    description={description}
+                    onChange={({ detail }) => {
+                      change((current) => ({
+                        ...current,
+                        publicAccess: { ...current.publicAccess, [key]: detail.checked },
+                      }));
+                    }}
+                  >
+                    {label}
+                  </Checkbox>
                 ))}
               </SpaceBetween>
             </Container>
@@ -370,7 +416,7 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
               <FormField label="Bucket Versioning" {...(locked && { description: LOCKED_VERSIONING })}>
                 <RadioGroup
                   value={switchValue(versioningShown(form))}
-                  items={SWITCH_ITEMS}
+                  items={VERSIONING_ITEMS}
                   readOnly={locked}
                   onChange={({ detail }) => {
                     change((current) => ({ ...current, versioning: detail.value === ENABLE }));
@@ -379,14 +425,16 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
               </FormField>
             </Container>
 
-            <BucketTags
-              form={form}
-              messages={messages.tags}
-              onChange={setTags}
-              onRemove={(index) => {
-                setMessages((current) => ({ ...current, tags: current.tags.filter((_, at) => at !== index) }));
+            <TagsField
+              ref={tagsRef}
+              rows={form.tags}
+              onChange={(rows) => {
+                change((current) => ({ ...current, tags: rows }));
               }}
-              tagRefs={tagRefs}
+              errors={tried ? tagCheck.errors : undefined}
+              valueErrors={tried ? tagCheck.valueErrors : undefined}
+              maxRows={MAX_TAGS}
+              maxRowsReason={MAX_TAGS_REASON}
             />
 
             <Container header={<Header variant="h2">Default encryption</Header>}>
@@ -401,15 +449,17 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
                   />
                 </FormField>
                 {kmsKeyShown(form) && (
-                  <FormField label="AWS KMS key" description={KMS_KEY_DESCRIPTION} errorText={messages.kmsKey}>
-                    <Input
-                      ref={kmsKeyRef}
+                  <FormField label="AWS KMS key">
+                    <ChoiceSelect
+                      source={kmsKeyChoices(engineOrigin)}
+                      connection={connection}
+                      things="KMS keys"
+                      ariaLabel="AWS KMS key"
+                      fixed="Default key"
+                      fixedDescription={DEFAULT_KEY_DESCRIPTION}
                       value={form.kmsKey}
-                      invalid={messages.kmsKey !== undefined}
-                      autoComplete={false}
-                      spellcheck={false}
-                      onChange={({ detail }) => {
-                        change((current) => ({ ...current, kmsKey: detail.value }));
+                      onChange={(kmsKey) => {
+                        change((current) => ({ ...current, kmsKey }));
                       }}
                     />
                   </FormField>
@@ -418,7 +468,7 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
                   <FormField label="Bucket Key">
                     <RadioGroup
                       value={switchValue(form.bucketKey)}
-                      items={SWITCH_ITEMS}
+                      items={BUCKET_KEY_ITEMS}
                       onChange={({ detail }) => {
                         change((current) => ({ ...current, bucketKey: detail.value === ENABLE }));
                       }}
@@ -432,7 +482,7 @@ export function CreateBucketPage({ connection }: ScreenPageProps) {
               <FormField label="Object Lock">
                 <RadioGroup
                   value={switchValue(form.objectLock)}
-                  items={SWITCH_ITEMS}
+                  items={OBJECT_LOCK_ITEMS}
                   onChange={({ detail }) => {
                     change((current) => withObjectLock(current, detail.value === ENABLE));
                   }}

@@ -1,9 +1,12 @@
 import {
+  CreateKeyCommand,
   DescribeKeyCommand,
   KMSClient,
   ListAliasesCommand,
   ListKeysCommand,
   type KeyMetadata,
+  type KeySpec,
+  type KeyUsageType,
 } from '@aws-sdk/client-kms';
 
 import { createAwsClient } from '../../../../../lib/aws/client-factory';
@@ -15,6 +18,8 @@ export const KMS_OPERATIONS = {
   describeKey: 'DescribeKey',
   listAliases: 'ListAliases',
 } as const;
+
+export const CREATE_KEY = 'CreateKey';
 
 export const KEY_PAGE_SIZE = 20;
 
@@ -111,4 +116,39 @@ export async function listCustomerKeys(
 
   const items = listed.filter((key) => key !== undefined);
   return answer.Truncated && answer.NextMarker ? { items, next: answer.NextMarker } : { items };
+}
+
+/** What the create form sends: the kind of key, whether it is multi-Region, its description and its tags. */
+export interface NewKey {
+  spec: KeySpec;
+  usage: KeyUsageType;
+  multiRegion: boolean;
+  description: string;
+  tags: readonly { key: string; value: string }[];
+}
+
+/** Creates a key of the chosen kind with key material KMS generates, and returns its ID. */
+export async function createKeyOfKind(endpoint: string, key: NewKey, signal: AbortSignal): Promise<string> {
+  const answer = await sendKms(
+    endpoint,
+    CREATE_KEY,
+    (client, abortSignal) =>
+      client.send(
+        new CreateKeyCommand({
+          KeySpec: key.spec,
+          KeyUsage: key.usage,
+          Origin: 'AWS_KMS',
+          ...(key.multiRegion ? { MultiRegion: true } : {}),
+          ...(key.description === '' ? {} : { Description: key.description }),
+          ...(key.tags.length === 0
+            ? {}
+            : { Tags: key.tags.map(({ key, value }) => ({ TagKey: key, TagValue: value })) }),
+        }),
+        { abortSignal },
+      ),
+    signal,
+  );
+  const keyId = answer.KeyMetadata?.KeyId;
+  if (!keyId) throw new RequestError({ kind: 'other', operation: CREATE_KEY, code: UNREADABLE_ANSWER });
+  return keyId;
 }

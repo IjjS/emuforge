@@ -14,9 +14,12 @@ import {
   type RequestFailure,
 } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { ChoiceSelect } from '../../../components/choice-select';
+import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
-import { OPERATIONS, type MetadataEntry, type ObjectHead, type ObjectLocation } from '../api';
+import { OPERATIONS, type Bucket, type MetadataEntry, type ObjectHead, type ObjectLocation } from '../api';
+import { bucketChoices } from '../bucket-choices';
 import { objectPath, s3Uri } from '../format';
 import { useObjectChanges } from '../queries';
 import { actionFailure } from './action-failure';
@@ -27,6 +30,8 @@ export type ObjectChange = 'copy' | 'rename' | 'edit';
 
 interface ObjectChangeDialogProps {
   action: ObjectChange;
+  /** The area's connection: the engine the buckets of "Destination bucket" are read through, and its state. */
+  connection: AreaConnection;
   endpoint: string | undefined;
   bucket: string;
   head: ObjectHead;
@@ -120,6 +125,7 @@ function PartialRenameHeading() {
 
 export function ObjectChangeDialog({
   action,
+  connection,
   endpoint,
   bucket,
   head,
@@ -137,7 +143,8 @@ export function ObjectChangeDialog({
   useLayoutEffect(() => {
     if (feedback?.focus) refusal.current?.focus();
   }, [feedback]);
-  const [destinationBucket, setDestinationBucket] = useState(bucket);
+  // "Destination bucket" starts on the object's bucket (issue 679, S4); a bucket chosen from the emulator's list.
+  const [destinationBucket, setDestinationBucket] = useState<Bucket>({ name: bucket });
   const [destinationKey, setDestinationKey] = useState('');
   const [confirmation, setConfirmation] = useState<'replace' | 'rename'>();
   const [typed, setTyped] = useState('');
@@ -145,10 +152,9 @@ export function ObjectChangeDialog({
   const [metadata, setMetadata] = useState(head.user);
   const label = LABELS[action];
   const source = { bucket, key: head.key };
-  const destination = action === 'edit' ? source : { bucket: destinationBucket, key: destinationKey };
-  const sameLocation = destinationBucket === bucket && destinationKey === head.key;
+  const destination = action === 'edit' ? source : { bucket: destinationBucket.name, key: destinationKey };
+  const sameLocation = destinationBucket.name === bucket && destinationKey === head.key;
   const sourceKeyError = action !== 'copy' && hasDotSegments(source.key);
-  const bucketPathError = destinationBucket === '.' || destinationBucket === '..';
   const destinationKeyError = hasDotSegments(destinationKey)
     ? 'Use a key without . or .. path segments.'
     : sameLocation
@@ -159,10 +165,9 @@ export function ObjectChangeDialog({
   const keyErrors = metadataKeyErrors(metadata);
   const valid =
     !sourceKeyError &&
-    !bucketPathError &&
     (action === 'edit'
       ? keyErrors.every((error) => error === undefined)
-      : destinationBucket.trim() !== '' &&
+      : destinationBucket.name !== '' &&
         destinationKey !== '' &&
         destinationKeyError === undefined &&
         (confirmation === undefined || keyMatches));
@@ -363,19 +368,25 @@ export function ObjectChangeDialog({
               items={[{ label: 'Original object', value: <Location bucket={source.bucket} objectKey={source.key} /> }]}
             />
             {action === 'copy' && (
-              <FormField
-                label="Destination bucket"
-                errorText={bucketPathError ? 'Use a bucket name other than . or ..' : undefined}
-              >
-                <Input
+              <FormField label="Destination bucket">
+                <ChoiceSelect
+                  source={bucketChoices(endpoint)}
+                  connection={connection}
+                  things="buckets"
+                  ariaLabel="Destination bucket"
                   value={destinationBucket}
-                  onChange={({ detail }) => setDestinationBucket(detail.value)}
-                  disabled={pending}
-                  spellcheck={false}
+                  {...(pending && { held: 'The object is being copied.' })}
+                  onChange={(choice) => {
+                    if (choice !== undefined) setDestinationBucket(choice);
+                  }}
                 />
               </FormField>
             )}
-            <FormField label={action === 'copy' ? 'Destination key' : 'New key'} errorText={destinationKeyError}>
+            <FormField
+              label={action === 'copy' ? 'Destination key' : 'New key'}
+              errorText={destinationKeyError}
+              constraintText="A key is required."
+            >
               <Input
                 value={destinationKey}
                 onChange={({ detail }) => setDestinationKey(detail.value)}
