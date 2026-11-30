@@ -113,8 +113,8 @@ test('studio.s3-upload-shows-the-emulator-refusal', async ({ ctx, page }) => {
     'With the Upload page of `<p>-full` open and the bucket then deleted directly, add a file of 8 MiB and "Upload" → its row reads "Failed:" with the message of the emulator\'s refusal, the one a direct `PutObject` into `<p>-full` answers in the same run; the page says "Uploaded 0 of 1 files."; the emulator lists no bucket `<p>-full`',
     async () => {
       await page.goto(uploadAddress(name));
-      await addFiles(page, [file]);
       await deleteBucketDirect(ctx, port, name);
+      await addFiles(page, [file]);
       await uploadPage(page).upload.click(ACTION);
       await expect
         .poll(async () => (await fileRows(page))[0]?.status ?? '', { message: 'the row', timeout: 60_000 })

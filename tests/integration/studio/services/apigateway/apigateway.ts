@@ -746,17 +746,20 @@ export function nextTestInvocation(page: Page): Promise<TestInvocation> {
 
 /**
  * The open "Test method" panel shows, under "Log", the whole `log` text of the emulator's answer to the page's own
- * `TestInvokeMethod`, and that invocation was of `verb` on the resource at `resourcePath` (the emulator's own path
- * of the resource the request named). The log's lines are the emulator's: none of their form is asserted.
+ * `TestInvokeMethod`, and that invocation was of `verb` on the resource of the API `apiId` at `resourcePath` (the
+ * emulator's own path of the resource the request named). The log's lines are the emulator's: none of their form is
+ * asserted.
  */
 export async function expectExecutionLog(
   panel: Locator,
   rest: APIGateway,
+  apiId: string,
   invocation: Promise<TestInvocation>,
   verb: string,
   resourcePath: string,
 ): Promise<void> {
   const invoked = await invocation;
+  expect(invoked.restApiId, 'the API the page asked the emulator to test').toBe(apiId);
   expect(invoked.verb, 'the verb the page asked the emulator to test').toBe(verb);
   const resource = await rest.getResource({ restApiId: invoked.restApiId, resourceId: invoked.resourceId });
   expect(resource.path, 'the path of the resource the page asked the emulator to test').toBe(resourcePath);

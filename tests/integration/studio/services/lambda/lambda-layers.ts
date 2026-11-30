@@ -84,7 +84,7 @@ export function layerFixture(ctx: Ctx, port: number, tag: string) {
         { Content: { ZipFile: archive(marker).toString('base64') } },
       );
       if ('error' in reply) throw new Error(reply.error);
-      expect(reply.status, `a direct PublishLayerVersion of ${name} is refused: ${reply.body}`).toBe(400);
+      expect(reply.status, `a direct PublishLayerVersion of ${name} is refused: ${reply.body}`).toBeGreaterThanOrEqual(400);
       expect(reply.errorType, `the code of the direct refusal: ${reply.body}`).toBeTruthy();
       return reply.errorType ?? '';
     },

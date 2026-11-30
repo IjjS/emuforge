@@ -89,6 +89,7 @@ async function createMockGet(page: Page, id: string, resourcePath: string, body:
 async function testFromScreen(
   page: Page,
   rest: APIGateway,
+  apiId: string,
   resourcePath: string,
   verb: string,
   body: string,
@@ -100,7 +101,7 @@ async function testFromScreen(
   await button(panel, 'Test').click();
   await expect.poll(() => pairValue(panel, 'Status code')).toBe('200');
   await expect(panel.locator('pre').nth(0)).toHaveText(body);
-  await expectExecutionLog(panel, rest, invoked, verb, resourcePath);
+  await expectExecutionLog(panel, rest, apiId, invoked, verb, resourcePath);
 }
 
 test('studio.apigateway-build-a-rest-api-with-a-mock-and-call-it', async ({ ctx, page }) => {
@@ -183,7 +184,7 @@ test('studio.apigateway-create-method-with-a-lambda-gives-the-permission', async
   const statements = await policyStatements(f.lambda, fn.name);
   expect(statements.filter((statement) => allowsApi(statement, id))).toHaveLength(1);
 
-  await testFromScreen(page, f.rest, '/', 'ANY', fn.answer);
+  await testFromScreen(page, f.rest, id, '/', 'ANY', fn.answer);
 });
 
 test('studio.apigateway-lambda-permission-conflict-is-verified', async ({ ctx, page }) => {
@@ -292,5 +293,5 @@ test('studio.apigateway-create-method-refusals-leave-nothing-half-made', async (
     httpMethod: 'GET',
   });
 
-  await testFromScreen(page, f.rest, '/', 'POST', known);
+  await testFromScreen(page, f.rest, id, '/', 'POST', known);
 });
