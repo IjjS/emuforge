@@ -277,6 +277,29 @@ describe('creating', () => {
     expect(container).toHaveTextContent('User Carol-sub-1 created.');
   });
 
+  it('in a pool that signs in by email asks for an "Email address" and opens the page of the user name the answer gave, not of the email typed', async () => {
+    describe_.mockResolvedValue(found({ usernameAttributes: ['email'] }));
+    create.mockResolvedValue('0a1b2c3d-sub');
+    const { handOver } = await renderPage();
+    await ready();
+    expect(fieldOf('Email address')).toBeDefined();
+    fireEvent.change(username('Email address'), { target: { value: 'e@example.com' } });
+    fireEvent.click(submit());
+    await waitFor(() => expect(handOver).toHaveBeenCalledOnce());
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      ENGINE,
+      POOL,
+      { username: 'e@example.com', attributes: [] },
+      expect.any(AbortSignal),
+    );
+    const [to, items] = handOver.mock.calls[0] ?? [];
+    expect(to).toBe(`/aws/cognito/user-pools/${POOL}/users/user?username=0a1b2c3d-sub`);
+    expect(to).not.toContain('example.com');
+    const { container } = render(<>{items?.[0].content}</>);
+    expect(container).toHaveTextContent('User 0a1b2c3d-sub created.');
+    expect(container).not.toHaveTextContent('e@example.com');
+  });
+
   it('sends no password and no rows when there are none', async () => {
     await renderPage();
     await ready();
