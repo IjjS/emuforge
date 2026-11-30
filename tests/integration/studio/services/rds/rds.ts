@@ -422,6 +422,8 @@ export interface MakeInstance {
   /** A member of this DB cluster, at `version`. */
   clusterId?: string;
   version?: string;
+  /** The DB subnet group it is made in; the emulator's own when left out. */
+  subnetGroup?: string;
 }
 
 /** A DB cluster a check makes directly. */
@@ -504,6 +506,7 @@ export class RdsSeeded {
     if (make.protection === true) params.DeletionProtection = 'true';
     if (make.clusterId !== undefined) params.DBClusterIdentifier = make.clusterId;
     if (make.version !== undefined) params.EngineVersion = make.version;
+    if (make.subnetGroup !== undefined) params.DBSubnetGroupName = make.subnetGroup;
     mustHold('CreateDBInstance', await rds(this.ctx, this.port, 'CreateDBInstance', params));
     if (!(await reportsStatus(this.ctx, this.port, make.id, 'available'))) {
       throw new EnvError(`the DB instance ${make.id} did not reach available`);
