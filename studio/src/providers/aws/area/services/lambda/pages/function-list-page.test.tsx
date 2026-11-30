@@ -842,9 +842,9 @@ describe('the filter', () => {
     const { router } = await openLoaded();
     const create = action('Create Event Function');
 
-    // A button handled by the router: a link with an address would be followed by the browser as a document load.
-    expect(create.closest('a')).toBeNull();
-    expect(fireEvent.click(create)).toBe(true);
+    // A click the router handled is one the browser does not follow; a button's click is never followed.
+    const followed = fireEvent.click(create);
+    if (create.closest('a') !== null) expect(followed).toBe(false);
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/aws/lambda/functions/create');
