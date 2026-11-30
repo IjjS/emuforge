@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RequestError, type RequestFailure } from '../../../../../lib/aws/request';
@@ -8,15 +8,12 @@ import {
   deleteTopic,
   getSubscriptionSettings,
   getTopic,
-  listFunctionChoices,
-  listQueueChoices,
   listSubscriptions,
   listTopicTags,
   listTopics,
   OPERATIONS,
   publish,
   readDelivery,
-  readQueue,
   setSubscriptionSetting,
   setTopicSetting,
   subscribe,
@@ -27,14 +24,10 @@ import {
   type AllowTarget,
   type Delivery,
   type DeliveryProtocol,
-  type FunctionChoice,
   type NewSubscription,
   type NewTopic,
-  type NotFound,
   type OutgoingMessage,
   type Published,
-  type QueueChoice,
-  type QueuePolicy,
   type Subscription,
   type SubscriptionSetting,
   type SubscriptionSettingsAttributes,
@@ -51,9 +44,6 @@ import {
 /** The start of every key of SNS's reads. */
 const SNS_KEY = ['aws', 'sns'] as const;
 
-/** The queue choices' prefix is sent once it has not changed for this long. */
-export const FILTER_DELAY_MS = 300;
-
 /** A number per mount, so a read of an earlier mount is never shown. */
 let mounts = 0;
 
@@ -64,20 +54,6 @@ export function failureOf(error: unknown, operation: string): RequestFailure {
 
 function noEndpoint(): never {
   throw new Error('The engine endpoint is not known yet.');
-}
-
-/** `value`, once it has not changed for `delay` ms. */
-function useSettled(value: string, delay: number): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSettled(value);
-    }, delay);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [value, delay]);
-  return settled;
 }
 
 /**
@@ -395,111 +371,6 @@ export function useDelivery(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The choices of S4
-
-/** S4's choices, as many pages as read so far. */
-export interface Choices<T> {
-  /** Every page read so far in the emulator's order; `undefined` until the first arrives. */
-  choices: T[] | undefined;
-  /** Why the last page's read failed; the choices read before it are kept. */
-  failure: RequestFailure | undefined;
-  /** A page is in flight, or waits for the engine's address. */
-  loading: boolean;
-  /** The last page read carried a token: more follow. */
-  more: boolean;
-  /** Reads the next page on the last page's token. */
-  loadMore: () => void;
-  /** After a failure: the page that failed again, the first or a further one. */
-  retry: () => void;
-}
-
-interface ChoicesOptions<T> {
-  key: readonly unknown[];
-  endpoint: string | undefined;
-  enabled: boolean;
-  operation: string;
-  read: (endpoint: string, token: string | undefined, signal: AbortSignal) => Promise<{ items: T[]; next?: string }>;
-}
-
-function useChoices<T>({ key, endpoint, enabled, operation, read }: ChoicesOptions<T>): Choices<T> {
-  const [mount] = useState(() => (mounts += 1));
-  const [generation, setGeneration] = useState(0);
-  const query = useInfiniteQuery({
-    queryKey: [...SNS_KEY, ...key, endpoint, mount, generation],
-    queryFn: ({ signal, pageParam }) => (endpoint === undefined ? noEndpoint() : read(endpoint, pageParam, signal)),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next,
-    enabled: enabled && endpoint !== undefined,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-    structuralSharing: false,
-  });
-  const { hasNextPage, isFetching, fetchNextPage, data } = query;
-  const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetching) {
-      void fetchNextPage();
-    }
-  }, [hasNextPage, isFetching, fetchNextPage]);
-  const retry = useCallback(() => {
-    if (data === undefined) {
-      setGeneration((current) => current + 1);
-    } else if (!isFetching) {
-      void fetchNextPage();
-    }
-  }, [data, isFetching, fetchNextPage]);
-  return {
-    choices: data?.pages.flatMap((page) => page.items),
-    failure: query.isError ? failureOf(query.error, operation) : undefined,
-    loading: isFetching || (enabled && endpoint === undefined),
-    more: hasNextPage,
-    loadMore,
-    retry,
-  };
-}
-
-/**
- * S4's queues: `ListQueues` 50 at a time on its own tokens, the field's text as typed its `QueueNamePrefix` once it
- * has settled; a changed prefix asks again from the first page.
- */
-export function useQueueChoices(
-  endpoint: string | undefined,
-  filter: string,
-  enabled: boolean,
-): Choices<QueueChoice> & { prefix: string } {
-  const prefix = useSettled(filter, FILTER_DELAY_MS);
-  const choices = useChoices({
-    key: ['queue-choices', prefix],
-    endpoint,
-    enabled,
-    operation: OPERATIONS.listQueues,
-    read: async (at, token, signal) => {
-      const page = await listQueueChoices(
-        at,
-        { ...(prefix === '' ? {} : { prefix }), ...(token === undefined ? {} : { token }) },
-        signal,
-      );
-      return page.nextToken === undefined ? { items: page.choices } : { items: page.choices, next: page.nextToken };
-    },
-  });
-  return { ...choices, prefix };
-}
-
-/** S4's functions: `ListFunctions` 50 at a time on its own markers; it has no filter. */
-export function useFunctionChoices(endpoint: string | undefined, enabled: boolean): Choices<FunctionChoice> {
-  return useChoices({
-    key: ['function-choices'],
-    endpoint,
-    enabled,
-    operation: OPERATIONS.listFunctions,
-    read: async (at, marker, signal) => {
-      const page = await listFunctionChoices(at, marker, signal);
-      return page.nextMarker === undefined ? { items: page.choices } : { items: page.choices, next: page.nextMarker };
-    },
-  });
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // Actions
 
 /** `action` at the engine's address; once it has succeeded, and only then, every shown SNS read is read again. */
@@ -620,11 +491,4 @@ export function usePublish(
   endpoint: string | undefined,
 ): (message: OutgoingMessage, signal: AbortSignal) => Promise<Published> {
   return useAction(endpoint, publish, false);
-}
-
-/** The ARN and policy of a queue chosen in S4, by its URL. Changes nothing, so reads nothing again. */
-export function useReadQueue(
-  endpoint: string | undefined,
-): (url: string, signal: AbortSignal) => Promise<QueuePolicy | NotFound> {
-  return useAction(endpoint, readQueue, false);
 }

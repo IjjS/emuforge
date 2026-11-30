@@ -448,6 +448,7 @@ export function SubscriptionsTab({
         <SubscriptionSettings
           key={settingsFor.arn}
           subscription={settingsFor}
+          topicArn={topicArn}
           connection={connection}
           onSave={onSaveSetting}
           pending={settingsSave.pending}
