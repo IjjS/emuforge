@@ -19,7 +19,7 @@ import {
 
 import { createAwsClient } from '../../../../../lib/aws/client-factory';
 import { RequestError, sendRequest, type RequestFailure } from '../../../../../lib/aws/request';
-import { base64ToBytes, bytesToBase64, isNameOfKind, queueNameFromUrl, wholeNumber, type QueueKind } from './format';
+import { base64ToBytes, bytesToBase64, queueNameFromUrl, wholeNumber, type QueueKind } from './format';
 
 // The SQS calls of the AWS area (issue 481, design tasks 1 to 5), through the engine, mapped to plain typed results.
 // Every command goes through the shared `sendRequest` with its operation's name, so a failed request rejects with
@@ -159,23 +159,6 @@ export function getQueueAttributes(
   );
 }
 
-/** The `QueueArn` attribute of the queue at `url`, as it came; `undefined` when the answer gave none. */
-export function getQueueArn(
-  endpoint: string,
-  url: string,
-  signal: AbortSignal,
-): Promise<string | NoSuchQueue | undefined> {
-  return orNoSuchQueue(
-    send(
-      endpoint,
-      OPERATIONS.getQueueAttributes,
-      (client, abortSignal) =>
-        client.send(new GetQueueAttributesCommand({ QueueUrl: url, AttributeNames: ['QueueArn'] }), { abortSignal }),
-      signal,
-    ).then((output) => text(output.Attributes?.QueueArn)),
-  );
-}
-
 /** The URL the emulator gives for the queue named `name`, or `NO_SUCH_QUEUE`. */
 export function getQueueUrl(endpoint: string, name: string, signal: AbortSignal): Promise<string | NoSuchQueue> {
   return orNoSuchQueue(
@@ -300,6 +283,9 @@ export async function isQueueNameTaken(endpoint: string, name: string, signal: A
   return (await getQueueUrl(endpoint, name, signal)) !== NO_SUCH_QUEUE;
 }
 
+/** How a new queue is encrypted when the form does not leave it to the emulator's own managed key. */
+export type NewQueueEncryption = { kind: 'none' } | { kind: 'kms'; keyArn: string };
+
 /** A queue to create, as "Create queue" sets it; every other setting stays the emulator's default. */
 export interface NewQueue {
   name: string;
@@ -308,10 +294,22 @@ export interface NewQueue {
   contentBasedDeduplication: boolean;
   /** The redrive policy, when a dead-letter queue is set. */
   deadLetter?: { arn: string; maxReceiveCount: number };
+  /** `MaximumMessageSize`, in bytes; absent leaves the emulator's own. */
+  maximumMessageSize?: number;
+  /** Absent leaves the queue on the SQS managed key and sends neither member. */
+  encryption?: NewQueueEncryption;
+  /** The tags, in order; none sends no `tags`. */
+  tags?: readonly { key: string; value: string }[];
 }
 
 /** The `Attributes` of `CreateQueue` for `queue`: only what the form set, nothing of FIFO for a standard queue. */
-export function newQueueAttributes({ kind, contentBasedDeduplication, deadLetter }: NewQueue): Record<string, string> {
+export function newQueueAttributes({
+  kind,
+  contentBasedDeduplication,
+  deadLetter,
+  maximumMessageSize,
+  encryption,
+}: NewQueue): Record<string, string> {
   const attributes: Record<string, string> = {};
   if (kind === 'fifo') {
     attributes['FifoQueue'] = 'true';
@@ -323,12 +321,21 @@ export function newQueueAttributes({ kind, contentBasedDeduplication, deadLetter
       maxReceiveCount: String(deadLetter.maxReceiveCount),
     });
   }
+  if (maximumMessageSize !== undefined) {
+    attributes['MaximumMessageSize'] = String(maximumMessageSize);
+  }
+  if (encryption?.kind === 'kms') {
+    attributes['KmsMasterKeyId'] = encryption.keyArn;
+  } else if (encryption?.kind === 'none') {
+    attributes['SqsManagedSseEnabled'] = 'false';
+  }
   return attributes;
 }
 
 /** `CreateQueue` of `queue`; the new queue's URL, as it came. */
 export async function createQueue(endpoint: string, queue: NewQueue, signal: AbortSignal): Promise<string> {
   const attributes = newQueueAttributes(queue);
+  const tags = Object.fromEntries((queue.tags ?? []).map(({ key, value }) => [key, value]));
   const output = await send(
     endpoint,
     OPERATIONS.createQueue,
@@ -337,6 +344,7 @@ export async function createQueue(endpoint: string, queue: NewQueue, signal: Abo
         new CreateQueueCommand({
           QueueName: queue.name,
           ...(Object.keys(attributes).length === 0 ? {} : { Attributes: attributes }),
+          ...(Object.keys(tags).length === 0 ? {} : { tags }),
         }),
         { abortSignal },
       ),
@@ -353,51 +361,6 @@ export async function deleteQueue(endpoint: string, url: string, signal: AbortSi
     (client, abortSignal) => client.send(new DeleteQueueCommand({ QueueUrl: url }), { abortSignal }),
     signal,
   );
-}
-
-/** A queue the dead-letter field offers. */
-export interface QueueChoice {
-  name: string;
-  url: string;
-}
-
-/** What one page of the dead-letter choices is asked with. */
-export interface ChoicePageRequest {
-  kind: QueueKind;
-  /** `QueueNamePrefix`; an empty text is not sent. */
-  prefix: string;
-  /** `NextToken`, the token of the page before. */
-  token?: string;
-}
-
-/** One page of the dead-letter choices: the queues of the kind asked, and the token when more follow. */
-export interface ChoicePage {
-  choices: QueueChoice[];
-  nextToken?: string;
-}
-
-/** How many queues one page of the dead-letter choices asks for. */
-export const CHOICE_PAGE_SIZE = 50;
-
-/**
- * One page of `ListQueues` for the dead-letter field: the typed prefix and the page's token, keeping only the queues
- * of `kind` (a FIFO queue's name ends with `.fifo`, a standard queue's does not), since the emulator refuses a
- * dead-letter queue of the other type.
- */
-export async function listDeadLetterChoices(
-  endpoint: string,
-  { kind, prefix, token }: ChoicePageRequest,
-  signal: AbortSignal,
-): Promise<ChoicePage> {
-  const { urls, nextToken } = await listQueues(
-    endpoint,
-    { pageSize: CHOICE_PAGE_SIZE, prefix, ...(token === undefined ? {} : { token }) },
-    signal,
-  );
-  const choices = urls
-    .map((url) => ({ name: queueNameFromUrl(url), url }))
-    .filter((choice) => isNameOfKind(choice.name, kind));
-  return nextToken === undefined ? { choices } : { choices, nextToken };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

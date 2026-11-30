@@ -13,7 +13,7 @@ import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { QueueDetails } from '../api';
 import { receives } from './counts';
-import { NONE, queuePath, queueType, type QueueSettings } from '../format';
+import { NONE, queueEncryption, queuePath, queueType, type QueueSettings } from '../format';
 
 // S2's summary "Details" (issue 481, design task 2): the queue's URL and ARN with their copy controls, its type and
 // counts, its dead-letter queue and the queues it is one for. Every value is the emulator's, rendered as text.
@@ -59,6 +59,16 @@ export function QueueDetailsSection({ details, settings }: { details: QueueDetai
             },
             { label: 'ARN', value: <CopyValue label="ARN" value={settings.arn} kind="address" none={NONE} /> },
             { label: 'Type', value: <ValueText kind="fixed" value={queueType(settings)} /> },
+            {
+              label: 'Encryption',
+              value: (
+                <ValueText
+                  kind={settings.kmsMasterKeyId === undefined ? 'fixed' : 'address'}
+                  value={queueEncryption(settings)}
+                  none={NONE}
+                />
+              ),
+            },
           ]}
         />
         <KeyValuePairs
