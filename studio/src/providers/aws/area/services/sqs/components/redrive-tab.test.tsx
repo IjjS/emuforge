@@ -347,8 +347,8 @@ function wireTask(status: string, extra: Record<string, unknown> = {}) {
 }
 
 /** The queue's page of the dead-letter queue, on its tab "Redrive". */
-async function openRedrive(queue: FakeQueue = DLQ) {
-  engine.queues = [queue, ...[DLQ, ORDERS, PARKING, PAYMENTS].filter((other) => other.name !== queue.name)];
+async function openRedrive(queue: FakeQueue = DLQ, extra: FakeQueue[] = []) {
+  engine.queues = [queue, ...[DLQ, ORDERS, PARKING, PAYMENTS, ...extra].filter((other) => other.name !== queue.name)];
   open(`/aws/sqs/queues/queue/${queue.name}`);
   const link = await waitFor(() => {
     expect(PAGE.findAllHeaders().some((header) => text(header.findHeadingText().getElement()) === 'Details')).toBe(
@@ -411,18 +411,10 @@ async function filterQueues(prefix: string, expected: string[]) {
 
 async function chooseQueue(name: string) {
   act(() => {
-    queueSelect().selectOptionByValue(urlOf(name));
+    queueSelect().selectOptionByValue(`${ARN}:${name}`);
   });
   await waitFor(() => {
-    expect(
-      engine
-        .of('GetQueueAttributes')
-        .some(
-          (sent) =>
-            sent.body['QueueUrl'] === urlOf(name) &&
-            JSON.stringify(sent.body['AttributeNames']) === JSON.stringify(['QueueArn']),
-        ),
-    ).toBe(true);
+    expect(text(queueSelect().findTrigger().getElement())).toContain(name);
   });
 }
 
@@ -529,7 +521,11 @@ describe('the destinations', () => {
     chooseAnother();
     expect(formField('Queue').constraint).toBe('');
     await filterQueues('', ['orders', 'parking', 'payments']);
-    expect(optionDescriptions()).toEqual(['', '', '']);
+    expect(optionDescriptions()).toEqual([
+      `Standard · ${ARN}:orders`,
+      `Standard · ${ARN}:parking`,
+      `Standard · ${ARN}:payments`,
+    ]);
   });
 
   it('more than one source: "Back to their source queues" is disabled; "Another queue" is chosen', async () => {
@@ -567,13 +563,12 @@ describe('the destinations', () => {
     expect(description()).toBe('Move the messages of shared-dlq to parking');
   });
 
-  it('more than one source: the Queue field’s constraint, and "A source of {name}" on each source', async () => {
+  it('more than one source: the Queue field’s constraint, the queue itself left out', async () => {
     await openRedrive(SHARED_DLQ);
     expect(formField('Queue').constraint).toBe(
       'All messages of shared-dlq go to this queue, whatever queue they came from.',
     );
     await filterQueues('', ['orders-dlq', 'orders', 'parking', 'payments']);
-    expect(optionDescriptions()).toEqual(['', 'A source of shared-dlq', '', 'A source of shared-dlq']);
   });
 });
 
@@ -585,62 +580,72 @@ describe('the move form', () => {
     expect(engine.of('ListQueues').at(-1)?.body['QueueNamePrefix']).toBe('orders');
   });
 
-  it('Start is disabled while the chosen queue’s ARN is read, with "Reading the queue\'s ARN"', async () => {
-    let answer: (value: Answer) => void = () => undefined;
-    engine.on('GetQueueAttributes', (body) =>
-      body['QueueUrl'] === urlOf('parking')
-        ? new Promise<Answer>((done) => {
-            answer = done;
-          })
-        : undefined,
+  it('on a standard dead-letter queue: the standard queues but itself, described; on a FIFO one: the FIFO queues but itself', async () => {
+    const fifoDlq: FakeQueue = {
+      name: 'jobs-dlq.fifo',
+      attributes: { ...standard('jobs-dlq.fifo'), FifoQueue: 'true' },
+    };
+    const other: FakeQueue = { name: 'other.fifo', attributes: { ...standard('other.fifo'), FifoQueue: 'true' } };
+    await openRedrive(DLQ, [fifoDlq, other]);
+    chooseAnother();
+    expect(formField('Queue').description).toBe(
+      "Only standard queues other than this one: a move stays within the queue's type.",
     );
-    await openRedrive();
-    chooseAnother();
-    await filterQueues('park', ['parking']);
-    await chooseQueue('parking');
-    const startElement = button('Start');
-    const startButton = PAGE.findAllButtons().find((each) => each.getElement() === startElement);
-    expect(startButton).toBeDefined();
-    expect(startButton?.getElement().getAttribute('aria-disabled')).toBe('true');
-    act(() => {
-      startButton?.focus();
-    });
-    await waitFor(() => {
-      expect(text(startButton?.findDisabledReason()?.getElement() ?? document.createElement('i'))).toBe(
-        "Reading the queue's ARN",
-      );
-    });
-
-    act(() => {
-      answer(ok({ Attributes: { QueueArn: `${ARN}:parking` } }));
-    });
-    await waitFor(() => {
-      expect(startButton?.getElement().getAttribute('aria-disabled')).not.toBe('true');
-    });
-  });
-
-  it('the description is "… back to its source queues", and "… to {destination}" once another queue is chosen', async () => {
-    await openRedrive();
-    expect(description()).toBe('Move the messages of orders-dlq back to its source queues');
-
-    chooseAnother();
-    expect(description()).toBe('Move the messages of orders-dlq back to its source queues');
     await filterQueues('', ['orders', 'parking', 'payments']);
-    await chooseQueue('parking');
-    expect(description()).toBe('Move the messages of orders-dlq to parking');
   });
 
-  it('"Another queue" → a select filled by prefix from the queue list; choosing one reads its ARN', async () => {
+  it('on a FIFO dead-letter queue: the FIFO queues but itself, with the FIFO sentence', async () => {
+    const fifoDlq: FakeQueue = {
+      name: 'jobs-dlq.fifo',
+      attributes: { ...standard('jobs-dlq.fifo'), FifoQueue: 'true' },
+      sources: ['jobs.fifo'],
+    };
+    const other: FakeQueue = { name: 'other.fifo', attributes: { ...standard('other.fifo'), FifoQueue: 'true' } };
+    await openRedrive(fifoDlq, [other]);
+    chooseAnother();
+    expect(formField('Queue').description).toBe(
+      "Only FIFO queues other than this one: a move stays within the queue's type.",
+    );
+    await filterQueues('', ['other.fifo']);
+    expect(optionDescriptions()).toEqual([`FIFO · ${ARN}:other.fifo`]);
+  });
+
+  it('a destination whose redrive allow policy is denyAll is offered', async () => {
+    const closed: FakeQueue = {
+      name: 'closed',
+      attributes: { ...standard('closed'), RedriveAllowPolicy: JSON.stringify({ redrivePermission: 'denyAll' }) },
+    };
+    await openRedrive(DLQ, [closed]);
+    chooseAnother();
+    await filterQueues('', ['orders', 'parking', 'payments', 'closed']);
+  });
+
+  it('no other queue of the type: "No standard queues in the emulator"', async () => {
+    await openRedrive();
+    engine.queues = [DLQ];
+    chooseAnother();
+    act(() => {
+      queueSelect().openDropdown();
+    });
+    await waitFor(() => {
+      expect(text(queueSelect().findDropdown().getElement())).toContain('No standard queues in the emulator');
+    });
+  });
+
+  it('"Another queue" → a select filled by prefix from the queue list; the chosen ARN is sent with no read of it', async () => {
     await openRedrive();
     expect(PAGE.findSelect()).toBeNull();
     chooseAnother();
     await filterQueues('pa', ['parking', 'payments']);
     const listed = engine.of('ListQueues').filter((sent) => sent.body['QueueNamePrefix'] === 'pa');
     expect(listed.length).toBeGreaterThan(0);
-    expect(listed[0]?.body['MaxResults']).toBe(25);
+    expect(listed[0]?.body['MaxResults']).toBe(50);
 
     await chooseQueue('payments');
+    const readsOf = () => engine.of('GetQueueAttributes').filter((sent) => sent.body['QueueUrl'] === urlOf('payments'));
+    const reads = readsOf().length;
     await start();
+    expect(readsOf()).toHaveLength(reads);
     expect(engine.of('StartMessageMoveTask').at(-1)?.body).toEqual({
       SourceArn: `${ARN}:orders-dlq`,
       DestinationArn: `${ARN}:payments`,
@@ -654,8 +659,19 @@ describe('the move form', () => {
     await screen.findByText('Choose a queue.');
     setRate('1.5');
     fireEvent.click(button('Start'));
-    await screen.findByText('Enter a whole number.');
+    await screen.findByText('Enter a whole number from 1 to 500.');
     expect(engine.of('StartMessageMoveTask')).toHaveLength(0);
+  });
+
+  it('"Messages per second" shows "1 to 500"; 0 and 501 are refused at the field', async () => {
+    await openRedrive();
+    expect(formField('Messages per second - optional').constraint).toBe('1 to 500');
+    for (const value of ['0', '501']) {
+      setRate(value);
+      fireEvent.click(button('Start'));
+      await screen.findByText('Enter a whole number from 1 to 500.');
+      expect(engine.of('StartMessageMoveTask')).toHaveLength(0);
+    }
   });
 });
 
