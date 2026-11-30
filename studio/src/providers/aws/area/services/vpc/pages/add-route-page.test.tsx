@@ -310,7 +310,9 @@ describe('Add route', () => {
     chooseKind('GatewayId');
     const target = selectOf('Target');
     target.openDropdown();
-    expect(await screen.findByText('No internet gateways in vpc-a')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(text(target.findDropdown().getElement())).toContain('No internet gateways in vpc-a');
+    });
     submit();
     expect(errorOf('Target')).toBe('Choose a target.');
     expect(changes.createRoute).not.toHaveBeenCalled();
