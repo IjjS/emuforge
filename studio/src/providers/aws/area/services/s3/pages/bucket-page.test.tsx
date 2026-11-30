@@ -1617,6 +1617,18 @@ describe('the tab "Objects", its filter, "Refresh" and pages', () => {
     });
   });
 
+  it('the bucket deleted in the emulator, "Refresh" on the tab → "No bucket alpha" with "Go to Buckets"', async () => {
+    await openObjects();
+    await expectKeys(['logs/', '한글/', 'a.txt', 'q?#%.txt']);
+
+    engine.objectList = () => errorAnswer(404, 'NoSuchBucket', 'The specified bucket does not exist');
+    engine.buckets = [];
+    fireEvent.click(objectsAction('Refresh'));
+
+    expect(await findOnPage('No bucket alpha')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Buckets' })).toHaveAttribute('href', '/aws/s3/buckets');
+  });
+
   it('next and previous pages follow the tokens; the counter says more remain while truncated', async () => {
     engine.objectPageSize = 2;
     await openObjects();
