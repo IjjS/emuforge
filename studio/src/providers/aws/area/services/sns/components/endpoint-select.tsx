@@ -7,7 +7,6 @@ import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { lambdaFunctionChoices, type LambdaFunctionChoice } from '../../../components/lambda-function-choices';
 import { CREATE_FUNCTION_PATH, CREATE_QUEUE_PATH } from '../../../components/resource-paths';
-import { useFollow } from '../../../components/use-follow';
 import { noQueuesText, queueChoices, type QueueItem } from '../../../components/queue-topic-choices';
 import type { DeliveryProtocol } from '../api';
 import { queueFieldDescription } from '../format';
@@ -20,13 +19,12 @@ import { queueFieldDescription } from '../format';
 /** The endpoint chosen: a queue as the area's list gave it (its ARN and URL), a function by its ARN. */
 export type EndpointChoice = ({ protocol: 'sqs' } & QueueItem) | ({ protocol: 'lambda' } & LambdaFunctionChoice);
 
-/** The way to the create form, under the field, so an empty list still leads to making what it would hold. */
+/** The way to the create form, in a new tab so the form keeps its choices, under the field whether or not the list is empty. */
 function CreateLink({ path, children }: { path: string; children: string }) {
-  const follow = useFollow();
   return (
     <>
-      None to choose?{' '}
-      <Link href={path} onFollow={follow}>
+      Not in the list?{' '}
+      <Link href={path} external target="_blank" externalIconAriaLabel="Opens in a new tab">
         {children}
       </Link>
     </>

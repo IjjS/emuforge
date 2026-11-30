@@ -195,17 +195,20 @@ describe('the queues', () => {
     });
   });
 
-  it('none → "Create queue" stays under the field and leads to SQS\'s create form', async () => {
+  it('none → "Create queue" stays under the field and opens SQS\'s create form in a new tab', async () => {
     queues = [];
     render(tree('sqs', false));
     select().openDropdown();
     await waitFor(() => {
       expect(text(select().findDropdown().getElement())).toContain('No standard queues in the emulator');
     });
-    fireEvent.click(screen.getByRole('link', { name: 'Create queue' }));
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/aws/sqs/queues/create');
-    });
+    const link = screen.getByRole('link', { name: /^Create queue/ });
+    expect(link).toHaveAttribute('href', '/aws/sqs/queues/create');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(screen.getByLabelText('Opens in a new tab')).toBeTruthy();
+    expect(screen.getByText(/Not in the list\?/)).toBeTruthy();
+    fireEvent.click(link);
+    expect(router.state.location.pathname).toBe('/');
   });
 
   it('text typed → the choices start again with that prefix', async () => {
@@ -249,17 +252,20 @@ describe('the functions', () => {
     expect(chosen).toMatchObject({ protocol: 'lambda', arn: functionArn('worker'), name: 'worker' });
   });
 
-  it('none → "No functions in the emulator", and "Create function" leads to Lambda\'s create form', async () => {
+  it('none → "No functions in the emulator", and "Create function" opens Lambda\'s create form in a new tab', async () => {
     render(tree('lambda', false));
     functions = [];
     select().openDropdown();
     await waitFor(() => {
       expect(text(select().findDropdown().getElement())).toContain('No functions in the emulator');
     });
-    fireEvent.click(screen.getByRole('link', { name: 'Create function' }));
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/aws/lambda/functions/create');
-    });
+    const link = screen.getByRole('link', { name: /^Create function/ });
+    expect(link).toHaveAttribute('href', '/aws/lambda/functions/create');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(screen.getByLabelText('Opens in a new tab')).toBeTruthy();
+    expect(screen.getByText(/Not in the list\?/)).toBeTruthy();
+    fireEvent.click(link);
+    expect(router.state.location.pathname).toBe('/');
   });
 
   it('none → "No functions in the emulator"', async () => {
