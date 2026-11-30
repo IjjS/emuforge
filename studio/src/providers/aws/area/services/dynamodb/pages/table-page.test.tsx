@@ -561,6 +561,8 @@ describe('"Details"', () => {
         'Sort key',
         'Capacity mode',
         'Deletion protection',
+        'Table class',
+        'Encryption',
         'Time to live',
         'Stream',
         'Creation date',
@@ -612,6 +614,47 @@ describe('"Details"', () => {
         'Partition key': 'customer (S)',
         'Time to live': 'Not read',
       });
+    });
+  });
+
+  it('"Table class": the class the table reads, or the standard class when the answer has no summary', async () => {
+    await openTable({ ...ORDERS, TableClassSummary: { TableClass: 'STANDARD_INFREQUENT_ACCESS' } });
+
+    showTab('details');
+
+    await waitFor(() => {
+      expect(Object.fromEntries(details())['Table class']).toBe('Standard-IA');
+    });
+  });
+
+  it('"Table class": no class summary shows the standard class', async () => {
+    await openTable(ORDERS);
+
+    showTab('details');
+
+    await waitFor(() => {
+      expect(Object.fromEntries(details())['Table class']).toBe('Standard');
+    });
+  });
+
+  it('"Encryption": the key’s ARN from SSEDescription, "Owned by DynamoDB" without one', async () => {
+    const keyArn = 'arn:aws:kms:us-east-1:000000000000:key/abc-123';
+    await openTable({ ...ORDERS, SSEDescription: { Status: 'ENABLED', SSEType: 'KMS', KMSMasterKeyArn: keyArn } });
+
+    showTab('details');
+
+    await waitFor(() => {
+      expect(Object.fromEntries(details()).Encryption).toBe(keyArn);
+    });
+  });
+
+  it('"Encryption": a table with no SSEDescription is owned by DynamoDB', async () => {
+    await openTable(ORDERS);
+
+    showTab('details');
+
+    await waitFor(() => {
+      expect(Object.fromEntries(details()).Encryption).toBe('Owned by DynamoDB');
     });
   });
 
