@@ -1,69 +1,55 @@
 import { describe, expect, it } from 'vitest';
 
-import { cutAtText, firstPageMarker } from './marker';
+import * as marker from './marker';
+import { canMatch, NAME_MAX_LENGTH, readRun } from './marker';
 
-// The `Marker` of a filtered first page (issue 84, requirement R4.7): one case per row of its table, and its limits.
+// The filter of the function list (issue 84, requirement R4.7; issue 721, R1): which texts can match a name, and the
+// run of names that start with a text in a list in the emulator's order.
 
-const LONG_B = `${'x'.repeat(63)}b`;
-
-const WITH_MARKER: readonly (readonly [string, string])[] = [
-  ['abc', 'abb~'],
-  ['abc-', 'abc,~'],
-  ['ab', 'aa~'],
-  ['a', '`~'],
-  ['abd', 'abc~'],
-  ['a0', 'a/~'],
-  ['aA', 'a@~'],
-  ['a_', 'a^~'],
-  ['-', ',~'],
-  [LONG_B, `${'x'.repeat(63)}a~`],
-];
-
-describe('the marker of a filtered first page', () => {
-  it.each([
-    ['abc', 'abb~'],
-    ['abc-', 'abc,~'],
-    ['ab', 'aa~'],
-    ['a', '`~'],
-    ['abd', 'abc~'],
-  ])('is %s → %s for the rows of R4.7', (text, marker) => {
-    expect(firstPageMarker(text)).toBe(marker);
+describe('a text that can match a name', () => {
+  it.each([['a'], ['ab'], ['A_b-0'], ['x'.repeat(NAME_MAX_LENGTH)]])('is %s', (text) => {
+    expect(canMatch(text)).toBe(true);
   });
 
-  it.each([
-    ['a0', 'a/~'],
-    ['aA', 'a@~'],
-    ['a_', 'a^~'],
-    ['-', ',~'],
-  ])('is %s → %s below a digit, an upper case letter, an underscore and a hyphen', (text, marker) => {
-    expect(firstPageMarker(text)).toBe(marker);
-  });
-
-  it('keeps the first 63 characters of a text of 64 ending with b, then a, then ~', () => {
-    expect(firstPageMarker(LONG_B)).toBe(`${LONG_B.slice(0, 63)}a~`);
-  });
-
-  it.each([['y'.repeat(65)], ['a b'], ['a.b'], ['a/b'], ['café'], ['함수'], ['a한']])(
-    'is "matches nothing" for %s',
+  it.each([['y'.repeat(65)], ['a b'], ['a.b'], ['a/b'], ['é'], ['café'], ['함수'], ['a한'], ['']])(
+    'is not "%s"',
     (text) => {
-      expect(firstPageMarker(text)).toBeUndefined();
+      expect(canMatch(text)).toBe(false);
     },
   );
 });
 
-describe('the run of names a marker starts', () => {
-  const NAMES = ['Q84', '_a', 'ab-', 'abb', 'abc', 'abc-', 'abc-x', 'abd'];
+describe('the run of names that start with a text', () => {
+  const LONG_B = `${'x'.repeat(63)}b`;
+  const NAMES = ['Q84', '_a', '-z', 'a', 'a-', 'a0', 'aA', 'a_', 'aa', 'ab-', 'abb', 'abc', 'abc-', 'abc-x', 'abd', 'b'];
   // Code point order, as the emulator sorts: every name here is ASCII, so UTF-16 order is code point order.
   const sorted = [...NAMES, LONG_B].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const items = sorted.map((name) => ({ name }));
 
-  it.each(WITH_MARKER)('gives, after the marker of %s, exactly the names that start with it', (text, marker) => {
-    expect(firstPageMarker(text)).toBe(marker);
-    const after = sorted.filter((name) => name > marker);
-    const { kept } = cutAtText(
-      after.map((name) => ({ name })),
-      text,
-    );
+  it.each([['abc'], ['abc-'], ['ab'], ['a'], ['a0'], ['aA'], ['a_'], ['-']])(
+    'passes over the names before %s, keeps its run and ends at the first name after it',
+    (text) => {
+      const { kept, ended } = readRun(items, text);
 
-    expect(kept.map(({ name }) => name)).toEqual(sorted.filter((name) => name.startsWith(text)));
+      expect(kept.map(({ name }) => name)).toEqual(sorted.filter((name) => name.startsWith(text)));
+      expect(ended).toBe(sorted.some((name) => name > text && !name.startsWith(text)));
+    },
+  );
+
+  it('ends at the first name after the run and keeps no match beyond it', () => {
+    const { kept, ended } = readRun([{ name: 'aa' }, { name: 'ab' }, { name: 'ac' }, { name: 'ab-late' }], 'ab');
+
+    expect(kept.map(({ name }) => name)).toEqual(['ab']);
+    expect(ended).toBe(true);
+  });
+
+  it('does not end on names that all sort before the text', () => {
+    expect(readRun([{ name: 'Q' }, { name: '_a' }, { name: 'aa' }], 'ab')).toEqual({ kept: [], ended: false });
+  });
+});
+
+describe('the module', () => {
+  it('returns no marker: it has no function that makes one', () => {
+    expect(Object.keys(marker).sort()).toEqual(['NAME_MAX_LENGTH', 'canMatch', 'readRun']);
   });
 });

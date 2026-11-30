@@ -165,6 +165,44 @@ function functionList(names: string[], nextMarker?: string): Response {
   });
 }
 
+/** The `ListFunctions` requests sent, in order. */
+function listed(): SentRequest[] {
+  return engine.sent.filter(({ operation }) => operation === 'ListFunctions');
+}
+
+/** Q, _a, aa, ab-, abb, abc, abd, ac: in the emulator's order, the run of `ab` after three names. */
+const FILTER_LIST = ['Q', '_a', 'aa', 'ab-', 'abb', 'abc', 'abd', 'ac'];
+
+/**
+ * The emulator's `ListFunctions` over `names` (in its order): it answers at most `MaxItems` names and at most `cap`,
+ * from after the marker it issued, and issues an opaque marker of its own for every answer with names after it.
+ * A marker it did not issue is refused, as 1.0.828 refuses one.
+ */
+function emulatorList(names: readonly string[], cap = Number.POSITIVE_INFINITY) {
+  const issued: string[] = [];
+  const positions = new Map<string, number>();
+  const answer = (request: SentRequest): Response => {
+    if (request.operation !== 'ListFunctions') {
+      return defaultAnswer(request);
+    }
+    const asked = request.url.searchParams.get('Marker');
+    const from = asked === null ? 0 : positions.get(asked);
+    if (from === undefined) {
+      return lambdaError(400, 'InvalidParameterValueException', 'Invalid pagination key.');
+    }
+    const size = Math.min(Number(request.url.searchParams.get('MaxItems') ?? '50'), cap);
+    const end = Math.min(from + size, names.length);
+    let next: string | undefined;
+    if (end < names.length) {
+      next = `emulator-marker-${issued.length + 1}`;
+      issued.push(next);
+      positions.set(next, end);
+    }
+    return functionList(names.slice(from, end), next);
+  };
+  return { answer, issued };
+}
+
 function roleXml(name: string, path = '/service-role/'): string {
   return `<member><Path>${path}</Path><RoleName>${name}</RoleName><RoleId>AROA${name.length}</RoleId><Arn>arn:aws:iam::000000000000:role${path}${name}</Arn><CreateDate>2026-11-17T02:22:16Z</CreateDate></member>`;
 }
@@ -246,8 +284,8 @@ afterEach(() => {
 });
 
 describe('the clients', () => {
-  it('sends ListFunctions with MaxItems 25 and Marker abb~ once to the engine, as GET /2015-03-31/functions with the session and the Studio credential', async () => {
-    await lambdaClient(endpoint).send(new ListFunctionsCommand({ MaxItems: 25, Marker: 'abb~' }));
+  it('sends ListFunctions with MaxItems 25 and no Marker once to the engine for a filtered first page, as GET /2015-03-31/functions with the session and the Studio credential', async () => {
+    await listFunctions(endpoint, { pageSize: 25, filter: 'ab' }, signal());
 
     expect(engine.sent).toHaveLength(1);
     const [sent] = engine.sent;
@@ -255,7 +293,7 @@ describe('the clients', () => {
     expect(sent?.url.origin).toBe(endpoint);
     expect(sent?.url.pathname).toBe('/2015-03-31/functions');
     expect(sent?.url.searchParams.get('MaxItems')).toBe('25');
-    expect(sent?.url.searchParams.get('Marker')).toBe('abb~');
+    expect(sent?.url.searchParams.has('Marker')).toBe(false);
     expect(sent?.headers.get('x-emuforge-session')).toBe(TOKENS[0]);
     expect(sent?.headers.get('authorization')).toMatch(/^AWS4-HMAC-SHA256 Credential=emuforge-studio\//);
   });
@@ -371,29 +409,142 @@ describe('the function list', () => {
     expect(page).toEqual({ functions: [] });
   });
 
-  it('asks a first page filtered by ab with Marker aa~, keeps ab- and abb, and drops the next marker at the cut', async () => {
-    engine.answer = () => functionList(['ab-', 'abb', 'ac'], 'ac');
+  it('asks the first page filtered by ab with no Marker', async () => {
+    await listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal());
 
-    const page = await listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal());
-
-    expect(engine.sent[0]?.url.searchParams.get('Marker')).toBe('aa~');
-    expect(page.functions.map(({ name }) => name)).toEqual(['ab-', 'abb']);
-    expect(page).not.toHaveProperty('nextMarker');
+    expect(engine.sent).toHaveLength(1);
+    expect(engine.sent[0]?.url.searchParams.has('Marker')).toBe(false);
   });
 
-  it('keeps every name and the next marker when every name of a filtered answer starts with the text', async () => {
-    engine.answer = () => functionList(['ab-', 'abb', 'abc'], 'abc');
+  it('reads a filtered page forward from the start by the answers’ markers, passing over the names before the run', async () => {
+    const list = emulatorList(FILTER_LIST, 2);
+    engine.answer = list.answer;
 
     const page = await listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal());
 
     expect(page.functions.map(({ name }) => name)).toEqual(['ab-', 'abb', 'abc']);
-    expect(page.nextMarker).toBe('abc');
+    const markers = listed().map(({ url }) => url.searchParams.get('Marker'));
+    expect(markers[0]).toBeNull();
+    expect(markers.slice(1)).toEqual(list.issued.slice(0, -1));
+    expect(page.nextMarker).toBe(list.issued.at(-1));
   });
 
-  it('asks a later filtered page with the marker given, not the text’s', async () => {
-    await listFunctions(endpoint, { pageSize: 3, filter: 'ab', marker: 'abc' }, signal());
+  it('asks each request of a filtered page for the number of names the page still lacks', async () => {
+    engine.answer = emulatorList(FILTER_LIST, 2).answer;
 
-    expect(engine.sent[0]?.url.searchParams.get('Marker')).toBe('abc');
+    await listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal());
+
+    // Q, _a: none kept; aa, ab-: one kept; abb, abc: the page is full.
+    expect(listed().map(({ url }) => url.searchParams.get('MaxItems'))).toEqual(['3', '3', '2']);
+  });
+
+  it('reads the second filtered page from the first page’s next marker: abd alone, ended by ac', async () => {
+    engine.answer = emulatorList(FILTER_LIST).answer;
+    const first = await listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal());
+    const before = listed().length;
+
+    const second = await listFunctions(
+      endpoint,
+      { pageSize: 3, filter: 'ab', ...(first.nextMarker === undefined ? {} : { marker: first.nextMarker }) },
+      signal(),
+    );
+
+    expect(listed()[before]?.url.searchParams.get('Marker')).toBe(first.nextMarker);
+    expect(second).toEqual({ functions: [expect.objectContaining({ name: 'abd' })] });
+  });
+
+  it.each([1, 2, 3, 10])(
+    'gives, over the pages read in turn with page size %i, every name of the run once and in order',
+    async (pageSize) => {
+      const names = ['A', 'Q', '_a', 'aa', 'ab', 'ab-', 'ab0', 'abA', 'ab_', 'abb', 'abc', 'abd', 'abz', 'ac', 'b'];
+      engine.answer = emulatorList(names, 4).answer;
+      const seen: string[] = [];
+      let marker: string | undefined;
+      for (let read = 0; read < 50; read += 1) {
+        const page = await listFunctions(
+          endpoint,
+          { pageSize, filter: 'ab', ...(marker === undefined ? {} : { marker }) },
+          signal(),
+        );
+        seen.push(...page.functions.map(({ name }) => name));
+        marker = page.nextMarker;
+        if (marker === undefined) {
+          break;
+        }
+      }
+
+      expect(marker).toBeUndefined();
+      expect(seen).toEqual(names.filter((name) => name.startsWith('ab')));
+    },
+  );
+
+  it('gives a page without a next marker for a list that ends with the run', async () => {
+    engine.answer = emulatorList(['Q', 'aa', 'ab-', 'abb', 'abc']).answer;
+
+    const page = await listFunctions(endpoint, { pageSize: 10, filter: 'ab' }, signal());
+
+    expect(page.functions.map(({ name }) => name)).toEqual(['ab-', 'abb', 'abc']);
+    expect(page).not.toHaveProperty('nextMarker');
+  });
+
+  it('gives an empty page without a next marker for a last answer whose names all sort before the text', async () => {
+    engine.answer = () => functionList(['Q', '_a', 'aa']);
+
+    const page = await listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal());
+
+    expect(page).toEqual({ functions: [] });
+  });
+
+  it('gives an empty page without a next marker and asks no more when a name after the run comes before any match', async () => {
+    engine.answer = () => functionList(['aa', 'ac', 'ad'], 'emulator-marker-ad');
+
+    const page = await listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal());
+
+    expect(page).toEqual({ functions: [] });
+    expect(listed()).toHaveLength(1);
+  });
+
+  it('keeps the next marker of a full page whose last answer ended on a match', async () => {
+    engine.answer = () => functionList(['ab-', 'abb', 'abc'], 'emulator-marker-abc');
+
+    const page = await listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal());
+
+    expect(page.functions.map(({ name }) => name)).toEqual(['ab-', 'abb', 'abc']);
+    expect(page.nextMarker).toBe('emulator-marker-abc');
+    expect(listed()).toHaveLength(1);
+  });
+
+  it('asks a later filtered page with the marker given', async () => {
+    await listFunctions(endpoint, { pageSize: 3, filter: 'ab', marker: 'emulator-marker-abc' }, signal());
+
+    expect(engine.sent[0]?.url.searchParams.get('Marker')).toBe('emulator-marker-abc');
+  });
+
+  it('rejects with the signal’s reason alone when it aborts between two requests of a filtered read, and sends no second', async () => {
+    const controller = new AbortController();
+    const reason = new Error('not wanted any more');
+    engine.answer = () => {
+      controller.abort(reason);
+      return functionList(['Q', 'aa'], 'emulator-marker-aa');
+    };
+
+    const outcome = await rejection(listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, controller.signal));
+
+    expect(outcome).toBe(reason);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listed()).toHaveLength(1);
+  });
+
+  it('rejects with the failure of the second request of a filtered read, and gives no page', async () => {
+    engine.answer = () =>
+      listed().length === 1
+        ? functionList(['aa', 'ab-'], 'emulator-marker-ab-')
+        : lambdaError(400, 'InvalidParameterValueException', 'Invalid pagination key.');
+
+    const failed = await failure(listFunctions(endpoint, { pageSize: 3, filter: 'ab' }, signal()));
+
+    expect(failed).toMatchObject({ operation: 'ListFunctions' });
+    expect(listed()).toHaveLength(2);
   });
 
   it.each(['a b', 'x'.repeat(65), 'é'])('gives an empty page and sends nothing for the filter %s', async (filter) => {
