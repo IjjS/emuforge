@@ -138,7 +138,7 @@ function DeadLetterEditor({
           connection={connection}
           things="queues"
           none={noQueuesText(topicFifo === true ? 'fifo' : 'standard')}
-            fixed={NO_DEAD_LETTER}
+          fixed={NO_DEAD_LETTER}
           fixedDescription={NO_DEAD_LETTER_ON_SETTINGS}
           triggerVariant="option"
           value={choice.value}
