@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { createGroupInput, INITIAL_GROUP_FORM, logGroupNameError } from './group-form';
+import { createGroupInput, groupFormChanged, INITIAL_GROUP_FORM, logGroupNameError } from './group-form';
 
 it.each([
   ['', '1 to 512 characters'],
@@ -35,4 +35,30 @@ it('includes the chosen class and only sends protection and tags when set', () =
     logGroupName: '/app#cold',
     logGroupClass: 'INFREQUENT_ACCESS',
   });
+});
+
+it('sends the chosen key by its ARN and the class ESSENTIALS, and no key when none is chosen', () => {
+  const key = { id: 'k1', arn: 'arn:aws:kms:us-east-1:000000000000:key/k1', aliases: ['alias/logs'] };
+  const form = { ...INITIAL_GROUP_FORM, name: '/app#keyed', logClass: 'ESSENTIALS' } as const;
+  expect(createGroupInput({ ...form, kmsKey: key })).toEqual({
+    logGroupName: '/app#keyed',
+    logGroupClass: 'ESSENTIALS',
+    kmsKeyId: key.arn,
+  });
+  expect(createGroupInput(form)).not.toHaveProperty('kmsKeyId');
+});
+
+it('counts a chosen key as an edit, and keeps an empty tag value', () => {
+  expect(groupFormChanged(INITIAL_GROUP_FORM)).toBe(false);
+  expect(groupFormChanged({ ...INITIAL_GROUP_FORM, kmsKey: { id: 'k1', arn: 'arn:k1', aliases: [] } })).toBe(true);
+  expect(
+    createGroupInput({
+      ...INITIAL_GROUP_FORM,
+      name: '/app#t',
+      tags: [
+        { key: 'a', value: '1' },
+        { key: 'b', value: '' },
+      ],
+    }).tags,
+  ).toEqual({ a: '1', b: '' });
 });
