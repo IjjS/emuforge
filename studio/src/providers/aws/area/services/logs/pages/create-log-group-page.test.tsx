@@ -594,7 +594,9 @@ it('also shows the emulator\'s message at the "KMS key" field and focuses it whe
   await waitFor(() => expect(show).toHaveBeenCalled());
   await waitFor(() => expect(field('KMS key').findError()?.getElement()).toHaveTextContent(message));
   await waitFor(() => expect(select('KMS key').findTrigger().getElement()).toHaveFocus());
-  expect(show).toHaveBeenCalledWith([expect.objectContaining({ type: 'error', header: 'CreateLogGroup failed' })]);
+  expect(show).toHaveBeenCalledWith([
+    expect.objectContaining({ type: 'error', header: 'Access denied', content: expect.stringContaining(message) }),
+  ]);
 });
 
 it('matches the refusal on its code only, and only with a key chosen', async () => {
