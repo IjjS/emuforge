@@ -38,7 +38,7 @@ import {
   machinesNamed,
   nameHeld,
   offeredOption,
-  ONE_PROBLEM,
+  TWO_PROBLEMS,
   open,
   PASS_DEFINITION,
   sfn,
@@ -204,22 +204,23 @@ test('studio.states-create-refused-definition', async ({ ctx, page }) => {
   const validation = await sfn(ctx, port, 'ValidateStateMachineDefinition', { definition, type: 'STANDARD' });
   const diagnostics = (validation.body.diagnostics ?? []) as { code?: string; message?: string; location?: string }[];
   expect(validation.body.result, 'the emulator fails the definition').toBe('FAIL');
-  expect(diagnostics.map((d) => d.code), "the emulator's diagnostics").toEqual(['MISSING_TRANSITION_TARGET']);
+  expect(diagnostics.map((d) => d.code), "the emulator's diagnostics").toEqual(['MISSING_TRANSITION_TARGET', 'MISSING_END_STATE']);
   const f = formScreen(page);
 
   await lines.line(
-    'On Create state machine enter the name `<p>-bad`, the definition and the role, press "Check definition" → "The emulator found 1 problem in the definition." with the diagnostic\'s code `MISSING_TRANSITION_TARGET`, its message and its location, as the emulator gives them',
+    'On Create state machine enter the name `<p>-bad`, the definition and the role, press "Check definition" → "The emulator found 2 problems in the definition." with each diagnostic\'s code (`MISSING_TRANSITION_TARGET`, `MISSING_END_STATE`), its message and its location, as the emulator gives them',
     async () => {
       await openCreate(page);
       await fillCreate(page, name, definition, role);
       await f.checkDefinition.click(ACTION);
-      await expect(f.main.getByText(ONE_PROBLEM, { exact: true }), `"${ONE_PROBLEM}"`).toBeVisible({ timeout: 15_000 });
+      await expect(f.main.getByText(TWO_PROBLEMS, { exact: true }), `"${TWO_PROBLEMS}"`).toBeVisible({ timeout: 15_000 });
       const items = f.problems.getByRole('listitem');
-      await expect(items, 'one problem listed').toHaveCount(1);
-      const shown = ((await items.first().textContent()) ?? '').replace(/\s+/g, ' ');
-      const d = diagnostics[0]!;
-      for (const part of [d.code, d.message, d.location]) {
-        if (part !== undefined) expect(shown, 'the problem shown').toContain(part.replace(/\s+/g, ' '));
+      await expect(items, 'two problems listed').toHaveCount(diagnostics.length);
+      for (const [i, d] of diagnostics.entries()) {
+        const shown = ((await items.nth(i).textContent()) ?? '').replace(/\s+/g, ' ');
+        for (const part of [d.code, d.message, d.location]) {
+          if (part !== undefined) expect(shown, `problem ${i + 1} shown`).toContain(part.replace(/\s+/g, ' '));
+        }
       }
     },
   );
@@ -243,7 +244,7 @@ test('studio.states-create-refused-definition', async ({ ctx, page }) => {
     await expect(f.problems, 'the problems before the change').toBeVisible();
     await f.definition.fill(PASS_DEFINITION, ACTION);
     await expect(f.problems, 'the problems after the change').toHaveCount(0);
-    await expect(f.main.getByText(ONE_PROBLEM, { exact: true }), 'the count of problems after the change').toHaveCount(0);
+    await expect(f.main.getByText(TWO_PROBLEMS, { exact: true }), 'the count of problems after the change').toHaveCount(0);
   });
 
   lines.end();

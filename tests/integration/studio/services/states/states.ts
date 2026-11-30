@@ -538,7 +538,7 @@ export const EXPRESS_EXECUTIONS =
   'The emulator lists no executions of an Express state machine. Start one to see its result.';
 export const EXPRESS_RESULT_NOTE = 'This result is shown once: the emulator keeps no Express execution to read again.';
 export const DEFINITION_VALID = 'The definition is valid.';
-export const ONE_PROBLEM = 'The emulator found 1 problem in the definition.';
+export const TWO_PROBLEMS = 'The emulator found 2 problems in the definition.';
 export const DELETING_SENTENCE =
   'The state machine is being deleted. The emulator removes it once its running executions stop.';
 export const DELETING_REASON = 'The state machine is being deleted.';
