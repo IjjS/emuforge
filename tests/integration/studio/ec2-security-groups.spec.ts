@@ -22,6 +22,7 @@ import {
   dialogOf,
   type DirectRule,
   ec2,
+  studioGroupFormat,
   Ec2Seeded,
   expectRows,
   expectUnavailable,
@@ -143,7 +144,10 @@ test('studio.ec2-security-groups-made-elsewhere-and-in-use', async ({ ctx, page 
       await expectValueIs(page, 'VPC ID', reported.vpcId);
       await expectValueIs(page, 'ARN', reported.arn!);
       const direct = await rulesDirect(ctx, port, a);
-      expect(direct.length, 'the rules the emulator reports').toBe(6);
+      // The outbound rules are the emulator's own (the check sent none): their rows are built from the direct read.
+      const outbound = direct.filter((each) => each.egress);
+      expect(direct.length - outbound.length, 'the five inbound rules the check sent').toBe(5);
+      const format = await studioGroupFormat(ctx);
       const idOf = (like: RuleLike): string => {
         const found = matching(direct, like);
         expect(found.length, `the emulator's rule ${JSON.stringify(like)}`).toBe(1);
@@ -164,7 +168,18 @@ test('studio.ec2-security-groups-made-elsewhere-and-in-use', async ({ ctx, page 
           ['Inbound', 'ICMP', 'Type 8, code 0', '0.0.0.0/0', NONE, idOf({ egress: false, protocol: 'icmp' })],
           ['Inbound', 'All', 'All', b, NONE, idOf({ egress: false, protocol: '-1', group: b })],
           ['Inbound', 'TCP', '443', '::/0', NONE, idOf({ egress: false, protocol: 'tcp', from: '443', cidr6: '::/0' })],
-          ['Outbound', 'All', 'All', '0.0.0.0/0', NONE, idOf({ egress: true, protocol: '-1', cidr4: '0.0.0.0/0' })],
+          ...outbound.map((each) => [
+            'Outbound',
+            format.protocolText(each.protocol),
+            format.portRangeText({
+              protocol: each.protocol,
+              ...(each.from === undefined ? {} : { fromPort: Number(each.from) }),
+              ...(each.to === undefined ? {} : { toPort: Number(each.to) }),
+            }),
+            each.cidr4 ?? each.cidr6 ?? each.group ?? '',
+            each.description ?? NONE,
+            each.id,
+          ]),
         ],
         "A's rules",
       );

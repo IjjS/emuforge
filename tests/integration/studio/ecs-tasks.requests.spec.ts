@@ -126,7 +126,9 @@ test('studio.ecs-request-run-and-stop-a-task', async ({ ctx, studio }) => {
   expect(reported.stopCode, 'the emulator reports a stop code').toBeTruthy();
   expect(await ids('STOPPED'), 'listTasks under STOPPED holds it').toContain(id);
 
-  const none = '0'.repeat(32);
+  // An ID of the form of the task's own, its characters turned round.
+  const turned = [...id].reverse().join('');
+  const none = turned === id ? `${id.slice(1)}0` : turned;
   if (
     [
       ...(await taskIdsDirect(ctx, port, cluster, 'RUNNING')),
@@ -218,7 +220,7 @@ test('studio.ecs-request-task-logs', async ({ ctx, studio }) => {
     const read = await api.getLogLines(studio.endpoint, log, undefined, studio.signal);
     return read.lines.length > 0 ? read : undefined;
   });
-  if (first === undefined) throw new EnvError(`the log of ${id} held no line within the bound`);
+  if (first === undefined) throw new Error(`the log of ${id} held no line within the bound`);
   expect(
     first.lines.map((each) => each.message),
     "getLogLines with no token, repeated until it holds a line: the check's line",

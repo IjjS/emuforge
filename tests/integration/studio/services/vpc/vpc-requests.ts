@@ -239,9 +239,12 @@ export async function fill(count: number, make: (index: number) => Promise<strin
   return ids;
 }
 
-/** A well-formed id of `kind` (`vpc`, `subnet`, `rtb`, `igw`) that the check then shows the emulator does not hold. */
-export function idNotHeld(kind: string): string {
-  return `${kind}-0123456789abcdef0`;
+/** An id of the form of `held` (its text after the last hyphen turned round) that the check then shows the emulator does not hold. */
+export function idNotHeld(held: string): string {
+  const cut = held.lastIndexOf('-') + 1;
+  const text = held.slice(cut);
+  const turned = [...text].reverse().join('');
+  return held.slice(0, cut) + (turned === text ? `${text.slice(1)}${text.startsWith('0') ? '1' : '0'}` : turned);
 }
 
 /** The names of the Availability Zones the emulator lists. */

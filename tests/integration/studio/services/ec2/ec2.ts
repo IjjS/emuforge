@@ -284,6 +284,14 @@ export async function restingInstance(
   return found ?? null;
 }
 
+/** Studio's own texts for a rule's protocol and port range (`ec2/group-format.ts`). */
+export function studioGroupFormat(ctx: Pick<Ctx, 'studioDir'>): Promise<{
+  protocolText(protocol: string): string;
+  portRangeText(rule: { protocol: string; fromPort?: number; toPort?: number }): string;
+}> {
+  return loadStudio(ctx, 'providers/aws/area/services/ec2/group-format.ts');
+}
+
 /** Which of starting, stopping, rebooting and terminating Studio's `availability` offers for the instance as read directly. */
 export async function offeredFor(ctx: Ctx, instance: DirectInstance): Promise<string[]> {
   const { availability } = await studioState(ctx);

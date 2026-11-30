@@ -77,6 +77,7 @@ test('studio.vpc-request-list-vpcs', async ({ ctx, studio }) => {
   const otherCase = prefix.toUpperCase();
   expect(otherCase, 'the prefix has another letter case').not.toBe(prefix);
   const cased = await everyPage((token) => api.listVpcs(studio.endpoint, { name: otherCase }, token, studio.signal));
+  // The filter Studio's private `nameFilter` builds for a name (`*<text>*` on `tag:Name`), rebuilt here by hand.
   const casedDirect = await vpcsDirect(ctx, port, { 'tag:Name': `*${otherCase}*` });
   expect(
     sorted(cased.map((vpc) => vpc.id)),
@@ -127,7 +128,7 @@ test('studio.vpc-request-read-a-vpc', async ({ ctx, studio }) => {
     'getDnsSetting gives the changed value',
   ).toBe(!before);
 
-  const none = idNotHeld('vpc');
+  const none = idNotHeld(id);
   if ((await vpcDirect(ctx, port, none)) !== null) throw new EnvError(`the emulator holds ${none}`);
   expect(await api.getVpc(studio.endpoint, none, studio.signal), 'getVpc of an ID not held').toEqual({ found: false });
 });
@@ -204,7 +205,7 @@ test('studio.vpc-request-list-and-read-subnets', async ({ ctx, studio }) => {
     publicAddresses: direct?.publicOnLaunch,
   });
 
-  const none = idNotHeld('subnet');
+  const none = idNotHeld(otherSubnet);
   if ((await subnetDirect(ctx, port, none)) !== null) throw new EnvError(`the emulator holds ${none}`);
   expect(await api.getSubnet(studio.endpoint, none, studio.signal), 'getSubnet of an ID not held').toEqual({
     found: false,
@@ -278,7 +279,7 @@ test('studio.vpc-request-list-and-read-route-tables', async ({ ctx, studio }) =>
     { id: association, subnetId: associated, main: false },
   ]);
 
-  const none = idNotHeld('rtb');
+  const none = idNotHeld(table);
   if ((await routeTableDirect(ctx, port, none)) !== null) throw new EnvError(`the emulator holds ${none}`);
   expect(await api.getRouteTable(studio.endpoint, none, studio.signal), 'getRouteTable of an ID not held').toEqual({
     found: false,
@@ -289,7 +290,13 @@ test('studio.vpc-request-list-and-read-route-tables', async ({ ctx, studio }) =>
   const first = await api.listRouteTables(studio.endpoint, { vpcId: full }, undefined, studio.signal);
   expect(first.items.length, 'the first page of the tables of a VPC holds a page').toBe(api.PAGE_SIZE);
   expect(first.nextToken, 'and gives a token').toBeTruthy();
-  const every = await everyPage((token) => api.listRouteTables(studio.endpoint, { vpcId: full }, token, studio.signal));
+  // The pages after the first, read from the token the first page gave.
+  const every = [
+    ...first.items,
+    ...(await everyPage((token) =>
+      api.listRouteTables(studio.endpoint, { vpcId: full }, token ?? first.nextToken, studio.signal),
+    )),
+  ];
   expect(sorted(every.map((each) => each.id)), 'the pages hold every table of the VPC once').toEqual(
     sorted((await routeTablesOf(ctx, port, full)).map((each) => each.id)),
   );
@@ -343,7 +350,7 @@ test('studio.vpc-request-list-and-read-internet-gateways', async ({ ctx, studio 
   expect(readDetached.found && readDetached.value.vpcId, 'a detached gateway is found with no VPC').toBeUndefined();
   expect(readDetached.found, 'a detached gateway is found').toBe(true);
 
-  const none = idNotHeld('igw');
+  const none = idNotHeld(detached);
   if ((await gatewayDirect(ctx, port, none)) !== null) throw new EnvError(`the emulator holds ${none}`);
   expect(
     await api.getInternetGateway(studio.endpoint, none, studio.signal),

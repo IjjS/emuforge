@@ -47,18 +47,24 @@ test('studio.ecs-request-clusters', async ({ ctx, studio }) => {
   );
   expect(listed.studio.firstGaveToken, 'listClusters with no token: the first page gives a token').toBe(true);
   for (const name of names) {
-    const reported = await clusterDirect(ctx, port, name);
-    if (reported === null) throw new EnvError(`a direct DescribeClusters gives no cluster ${name}`);
+    const reported = ((await direct(ctx, port, 'DescribeClusters', { clusters: [name] })).clusters as Json[] | undefined)?.[0];
+    if (reported === undefined) throw new EnvError(`a direct DescribeClusters gives no cluster ${name}`);
     expect(
       listed.studio.items
         .filter((cluster) => cluster.name === name)
         .map((cluster) => ({
-          services: cluster.activeServices ?? 0,
-          running: cluster.runningTasks ?? 0,
-          pending: cluster.pendingTasks ?? 0,
+          services: cluster.activeServices,
+          running: cluster.runningTasks,
+          pending: cluster.pendingTasks,
         })),
-      `${name}: once, with the counts the emulator reports`,
-    ).toEqual([{ services: reported.services, running: reported.running, pending: reported.pending }]);
+      `${name}: once, with the counts as the emulator reports them`,
+    ).toEqual([
+      {
+        services: reported.activeServicesCount,
+        running: reported.runningTasksCount,
+        pending: reported.pendingTasksCount,
+      },
+    ]);
   }
 
   const one = names[7] as string;

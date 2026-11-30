@@ -106,7 +106,7 @@ test('studio.ec2-request-volumes', async ({ ctx, studio }) => {
     rowOfDirect(await volumeDirect(ctx, port, given[1]!)),
   );
   expect(read.volume.attachments, 'with no attachment').toEqual([]);
-  const absent = idNotHeld('vol');
+  const absent = idNotHeld(given[0]!);
   expect(await volumeDirect(ctx, port, absent), 'the emulator holds no volume of the ID').toBeNull();
   expect(await api.getVolume(studio.endpoint, absent, studio.signal), 'getVolume of an ID not held').toEqual({
     found: false,

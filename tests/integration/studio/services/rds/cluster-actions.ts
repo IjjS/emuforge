@@ -1,6 +1,6 @@
 
 import { expect, type Ctx } from '../../support/check';
-import { rds, rdsPrefix, RdsSeeded, runPassword, studioStatus, type Xml } from './rds';
+import { clusterSnapshotsDirect, rds, rdsPrefix, RdsSeeded, runPassword, studioStatus, type Xml } from './rds';
 
 export const SNAPSHOTS = '/aws/rds/cluster-snapshots';
 export const SNAPSHOT_ID = 'DB cluster snapshot identifier';
@@ -21,10 +21,10 @@ export function xmlField(root: Xml, ...names: string[]) {
 }
 
 export async function snapshotDirect(ctx: Ctx, port: number, id: string) {
-  const answer = await rds(ctx, port, 'DescribeDBClusterSnapshots', { DBClusterSnapshotIdentifier: id });
-  if (answer.code === 'DBClusterSnapshotNotFoundFault') return null;
-  expect(answer.status).toBe(200);
-  const row = xmlField(answer.root, 'DescribeDBClusterSnapshotsResult', 'DBClusterSnapshots', 'DBClusterSnapshot');
+  // Found among all the snapshots the emulator lists: no code of a refusal decides that it holds none.
+  const row = (await clusterSnapshotsDirect(ctx, port)).find(
+    (each) => xmlField(each, 'DBClusterSnapshotIdentifier')?.text === id,
+  );
   if (!row) return null;
   return {
     id: xmlField(row, 'DBClusterSnapshotIdentifier')?.text, source: xmlField(row, 'DBClusterIdentifier')?.text,
@@ -34,10 +34,9 @@ export async function snapshotDirect(ctx: Ctx, port: number, id: string) {
 
 export function ownSnapshot(ctx: Ctx, port: number, id: string) {
   ctx.own({ async dispose() {
+    if ((await snapshotDirect(ctx, port, id)) === null) return;
     const answer = await rds(ctx, port, 'DeleteDBClusterSnapshot', { DBClusterSnapshotIdentifier: id });
-    if (answer.status !== 200 && answer.code !== 'DBClusterSnapshotNotFoundFault') {
-      throw new Error('Snapshot cleanup failed for ' + id + ': ' + answer.code);
-    }
+    if (answer.status !== 200) throw new Error('Snapshot cleanup failed for ' + id + ': ' + answer.code);
   } });
 }
 

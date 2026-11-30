@@ -112,7 +112,7 @@ test('studio.ecs-request-create-update-and-delete-a-service', async ({ ctx, stud
       const read = await api.getService(studio.endpoint, cluster, name, studio.signal);
       return read.found && !api.followsService(read.service) ? read.service : undefined;
     });
-    if (found === undefined) throw new EnvError(`service ${name} was still followed after the bound`);
+    if (found === undefined) throw new Error(`service ${name} was still followed after the bound`);
     return found;
   };
 

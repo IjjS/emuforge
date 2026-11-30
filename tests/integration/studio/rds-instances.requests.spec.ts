@@ -304,7 +304,6 @@ test('studio.rds-request-modify-an-instance', async ({ ctx, studio }) => {
   test.setTimeout(480_000);
   const { port, prefix, seed, net } = await seededInNetwork(ctx, 'rqmod', 72);
   const api = await rdsApi(studio);
-  await net.group(`${prefix}-second`, net.vpcId);
   const engine = 'postgres';
   const id = await seed.instance({
     id: `${prefix}-db`,

@@ -163,7 +163,7 @@ test('studio.ec2-request-list-and-read-instances', async ({ ctx, studio }) => {
   ).toEqual(['start']);
 
   // A well-formed ID not held.
-  const absent = idNotHeld('i');
+  const absent = idNotHeld(a);
   expect(await instanceDirect(ctx, port, absent), 'the emulator holds no instance of the ID').toBeNull();
   expect(await api.getInstance(studio.endpoint, absent, studio.signal), 'getInstance of an ID not held').toEqual({
     found: false,

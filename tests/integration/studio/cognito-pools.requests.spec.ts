@@ -274,13 +274,22 @@ test('studio.cognito-request-update-a-user-pool', async ({ ctx, studio }) => {
   const before = await heldPool(ctx, port, id);
   const source = await forSave(id);
   expect(
-    { id: source.Id, name: source.Name, verified: source.AutoVerifiedAttributes, device: source.DeviceConfiguration },
+    {
+      id: source.Id,
+      name: source.Name,
+      verified: source.AutoVerifiedAttributes,
+      device: source.DeviceConfiguration,
+      policies: source.Policies,
+      tags: source.UserPoolTags,
+    },
     'readPoolForSave of the first: the pool as the emulator reports it',
   ).toEqual({
     id: before.Id,
     name: before.Name,
     verified: before.AutoVerifiedAttributes,
     device: before.DeviceConfiguration,
+    policies: before.Policies,
+    tags: before.UserPoolTags,
   });
   const opening = pools.poolOf(source, id);
   const form = pools.poolFormOf(opening);

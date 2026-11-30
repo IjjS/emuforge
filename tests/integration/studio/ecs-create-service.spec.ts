@@ -2,10 +2,10 @@ import { expect, startStack, test } from './support';
 import { EnvError } from './support/check';
 import { ACTION, addressOf } from './support/frame';
 import { checkPrefix } from './support/service-screens';
-import { CREATE, enterForm, expectService, expectVisibleResult, groupPicker, input, network, publicIpInput, tokens } from './services/ecs/create-service';
+import { CREATE, enterForm, expectService, groupPicker, input, network, publicIpInput, tokens } from './services/ecs/create-service';
 import {
   button, chooseInMultiselect, chooseOption, clusterPath, ecs, EcsSeeded,
-  field, selectOf, serviceNamesDirect,
+  errorOf, expectFlash, field, selectOf, serviceNamesDirect,
 } from './services/ecs/ecs';
 
 test('studio.ecs-create-service-keeps-input-on-duplicate-name', async ({ ctx, page }) => {
@@ -43,7 +43,9 @@ test('studio.ecs-create-service-keeps-input-on-duplicate-name', async ({ ctx, pa
   }
   await button(main, CREATE).click(ACTION);
 
-  await expectVisibleResult(page, 'error', 'The emulator did not create the service.', refused.code, refused.message);
+  await expectFlash(page, 'error', 'The emulator did not create the service.', refused.code, refused.message);
+  // Studio's own message under the name field (create-service-page.tsx, RENAME_SERVICE).
+  await expect(errorOf(field(main, 'Service name'))).toContainText('Choose a different service name.');
   await expect(page).toHaveURL(addressOf(clusterPath(cluster) + '/services/create'));
   await expect(input(main, 'Service name')).toHaveValue(name);
   await expect(selectOf(field(main, 'Task definition family'))).toContainText(family);

@@ -259,15 +259,15 @@ export async function instancesDirect(ctx: Ctx, port: number): Promise<DirectIns
 
 /**
  * The DB instance `id` by `DBInstanceIdentifier`, with the answer's body as it came (to see what it does not
- * hold); `null` when the emulator holds none (`DBInstanceNotFound`).
+ * hold); `null` when the emulator, asked for all its DB instances, lists none of the identifier.
  */
 export async function instanceAnswer(
   ctx: Ctx,
   port: number,
   id: string,
 ): Promise<{ instance: DirectInstance; body: string } | null> {
+  if (!(await instancesDirect(ctx, port)).some((each) => each.id === id)) return null;
   const answer = await rds(ctx, port, 'DescribeDBInstances', { DBInstanceIdentifier: id });
-  if (answer.code === 'DBInstanceNotFound') return null;
   if (answer.status !== 200) throw new Error(`direct DescribeDBInstances ${id} answered ${String(answer.status)}`);
   const found = members(child(answer.root, 'DescribeDBInstancesResult'), 'DBInstances')[0];
   return found === undefined ? null : { instance: instanceOf(found), body: answer.body };
@@ -397,13 +397,14 @@ export async function clustersDirect(ctx: Ctx, port: number): Promise<DirectClus
   return (await everyPage(ctx, port, 'DescribeDBClusters', 'DBClusters', {})).map(clusterOf);
 }
 
-/** The DB cluster `id`; `null` when the emulator holds none (`DBClusterNotFoundFault`). */
+/** The DB cluster `id`; `null` when the emulator, asked for all its DB clusters, lists none of the identifier. */
 export async function clusterDirect(ctx: Ctx, port: number, id: string): Promise<DirectCluster | null> {
-  const answer = await rds(ctx, port, 'DescribeDBClusters', { DBClusterIdentifier: id });
-  if (answer.code === 'DBClusterNotFoundFault') return null;
-  if (answer.status !== 200) throw new Error(`direct DescribeDBClusters ${id} answered ${String(answer.status)}`);
-  const found = members(child(answer.root, 'DescribeDBClustersResult'), 'DBClusters')[0];
-  return found === undefined ? null : clusterOf(found);
+  return (await clustersDirect(ctx, port)).find((each) => each.id === id) ?? null;
+}
+
+/** Every manual and automated DB cluster snapshot the emulator lists, each as its node of the answer. */
+export function clusterSnapshotsDirect(ctx: Ctx, port: number): Promise<Xml[]> {
+  return everyPage(ctx, port, 'DescribeDBClusterSnapshots', 'DBClusterSnapshots', {});
 }
 
 /** Waits, with a bound, until the emulator reports the DB cluster `id` at rest; the cluster, or `null`. */

@@ -17,7 +17,6 @@ import {
 } from './services/iam/iam-requests';
 import {
   attachedPoliciesDirect,
-  callerUserDirect,
   DOC_A,
   DOC_B,
   getRoleAnswer,
@@ -112,6 +111,9 @@ test('studio.iam-request-list-policies', async ({ ctx, studio }) => {
     found.policies.map((policy) => policy.arn),
     'the scope All, the name of a policy of the scope AWS: that policy',
   ).toContain(theirs.arn);
+  for (const policy of found.policies) {
+    expect(policy.name.toLowerCase(), `${policy.name}: a listed name holds the filter`).toContain(theirs.name.toLowerCase());
+  }
 });
 
 test('studio.iam-request-read-a-policy', async ({ ctx, studio }) => {
@@ -189,8 +191,11 @@ test('studio.iam-request-read-a-policy', async ({ ctx, studio }) => {
     isDefault: false,
   });
 
-  const account = (await callerUserDirect(ctx, port)).account;
-  const none = `arn:aws:iam::${account}:policy/${prefix}-none`;
+  // An ARN not held, made from the held policy's own; the emulator, asked directly, lists no policy of it.
+  const none = `${arn}-none`;
+  if ((await policiesDirect(ctx, port, 'Local')).some((policy) => policy.arn === none)) {
+    throw new EnvError(`the emulator holds a policy ${none}`);
+  }
   expect(await api.getPolicy(studio.endpoint, none, studio.signal), 'getPolicy of an ARN not held: not found').toEqual({
     kind: 'not-found',
   });

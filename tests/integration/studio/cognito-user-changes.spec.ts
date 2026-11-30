@@ -2,10 +2,10 @@
 // deleting a user from the list (S5) and from its page, with the password and the attribute the emulator refuses, in
 // the built app in front of a real engine and emulator (test-criteria.md, issue 134).
 //
-// `studio.cognito-user-set-password-and-sign-in`, `studio.cognito-user-password-refused-by-the-policy`,
-// `studio.cognito-confirm-signed-up-user`, `studio.cognito-disable-and-enable-user`,
-// `studio.cognito-edit-user-attributes`, `studio.cognito-delete-user-from-the-list`,
-// `studio.cognito-delete-user-from-its-page`.
+// `studio.cognito-user-set-password-and-sign-in`,
+// `studio.cognito-confirm-signed-up-user`,
+// `studio.cognito-disable-and-enable-user`,
+// `studio.cognito-delete-user-from-the-list`.
 //
 // Each check names its pools with its own prefix `<p>` and deletes every pool under it, with its users and clients,
 // when it ends (`CognitoSeeded`). A sign-in from outside is the check's own `AdminInitiateAuth` (`signIn`). A
@@ -159,8 +159,6 @@ test('studio.cognito-user-set-password-and-sign-in', async ({ ctx, page }) => {
 
 // ---------------------------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------------------------
-
 test('studio.cognito-confirm-signed-up-user', async ({ ctx, page }) => {
   const stack = await startStack(ctx);
   const port = stack.emulatorPort;
@@ -251,8 +249,6 @@ test('studio.cognito-disable-and-enable-user', async ({ ctx, page }) => {
 
 // ---------------------------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------------------------
-
 test('studio.cognito-delete-user-from-the-list', async ({ ctx, page }) => {
   const stack = await startStack(ctx);
   const port = stack.emulatorPort;
@@ -289,5 +285,3 @@ test('studio.cognito-delete-user-from-the-list', async ({ ctx, page }) => {
 
   await finish(lines, seeded);
 });
-
-// ---------------------------------------------------------------------------------------------------------------

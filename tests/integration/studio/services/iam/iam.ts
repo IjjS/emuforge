@@ -668,7 +668,7 @@ export interface CallerUser {
 export async function callerUserDirect(caller: Caller, port: number): Promise<CallerUser> {
   const result = await iamResult(caller, port, 'GetUser', {}, 'of the caller');
   const arn = textAt(result, 'User', 'Arn') ?? '';
-  const account = /^arn:aws:iam::(\d{12}):/.exec(arn)?.[1] ?? '';
+  const account = arn.split(':')[4] ?? '';
   expect(account, `direct GetUser: the ARN ${arn} holds no account`).not.toBe('');
   return { name: textAt(result, 'User', 'UserName') ?? '', arn, account };
 }

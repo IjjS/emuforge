@@ -2,9 +2,8 @@
 // pool and in an email pool, with the usernames the emulator refuses, in the built app in front of a real engine and
 // emulator (test-criteria.md, issue 134).
 //
-// `studio.cognito-users-made-outside-are-listed-and-found`, `studio.cognito-user-list-pages`,
-// `studio.cognito-create-user`, `studio.cognito-create-user-in-an-email-pool`,
-// `studio.cognito-create-existing-user-is-refused`.
+// `studio.cognito-users-made-outside-are-listed-and-found`,
+// `studio.cognito-create-user`.
 //
 // Each check names its pools with its own prefix `<p>` and deletes every pool under it, with its users, when it ends
 // (`CognitoSeeded`). What the emulator holds is read directly. Words, direct calls and readers:
@@ -137,8 +136,6 @@ test('studio.cognito-users-made-outside-are-listed-and-found', async ({ ctx, pag
 
 // ---------------------------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------------------------
-
 test('studio.cognito-create-user', async ({ ctx, page }) => {
   const stack = await startStack(ctx);
   const port = stack.emulatorPort;
@@ -228,7 +225,3 @@ test('studio.cognito-create-user', async ({ ctx, page }) => {
 
   await finish(lines, seeded);
 });
-
-// ---------------------------------------------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------------------------------------------

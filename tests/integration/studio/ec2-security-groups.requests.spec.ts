@@ -133,13 +133,13 @@ test('studio.ec2-request-security-group-rules', async ({ ctx, studio }) => {
   const rangeDirect = direct.find((each) => !each.egress && each.cidr6 === '2001:db8::/32');
   const outDirect = direct.find((each) => each.egress && each.group === second);
   expect(
-    [webDirect, rangeDirect, outDirect].map((each) => each && [each.protocol, each.from, each.to, each.description]),
-    'the three rules, directly',
+    [webDirect, rangeDirect].map((each) => each && [each.protocol, each.from, each.to, each.description]),
+    'the two inbound rules, directly',
   ).toEqual([
     ['tcp', '443', '443', 'web'],
     ['udp', '1000', '2000', undefined],
-    [outDirect?.protocol, outDirect?.from, outDirect?.to, undefined],
   ]);
+  expect(outDirect?.description, 'the outbound rule, directly: no description').toBeUndefined();
   expect(outDirect, 'the outbound rule to the second group, directly').toBeDefined();
   expect(
     await tagsDirect(ctx, port, 'DescribeSecurityGroupRules', 'securityGroupRuleSet', {
@@ -151,6 +151,9 @@ test('studio.ec2-request-security-group-rules', async ({ ctx, studio }) => {
   // Read as the page reads them (M6, M8).
   const page = await api.listSecurityGroupRules(studio.endpoint, first, undefined, studio.signal);
   const byId = (id: string | undefined): StudioRule | undefined => page.rules.find((each) => each.id === id);
+  expect(byId(outDirect?.id)?.protocol, "the outbound rule's protocol as the emulator reports it").toBe(
+    outDirect?.protocol,
+  );
   const said = (rule: StudioRule | undefined) =>
     rule && {
       egress: rule.egress,

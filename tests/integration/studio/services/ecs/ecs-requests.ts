@@ -348,7 +348,7 @@ export function attachmentDetail(task: Json, name: string): string | undefined {
 
 /**
  * Waits, with a bound, until `holds` is true of the last status a direct `DescribeTasks` reports for the task (the
- * caller gives one of Studio's own functions); the task's direct answer then. An `EnvError` when the bound passes.
+ * caller gives one of Studio's own functions); the task's direct answer then. It follows a request of Studio's, so a bound passed is the check's failure.
  */
 export async function taskUntil(
   ctx: Ctx,
@@ -362,7 +362,7 @@ export async function taskUntil(
     const task = await taskAnswer(ctx, port, cluster, id);
     return holds(task.lastStatus as string | undefined) ? task : undefined;
   });
-  if (found === undefined) throw new EnvError(`task ${id} of ${cluster} was not ${what} within the bound`);
+  if (found === undefined) throw new Error(`task ${id} of ${cluster} was not ${what} within the bound`);
   return found;
 }
 

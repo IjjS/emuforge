@@ -14,6 +14,7 @@ import { waitFor } from '../../support/wait';
 import { RdsNetwork } from './choices';
 import {
   clusterDirect,
+  clusterSnapshotsDirect,
   instanceDirect,
   rds,
   rdsPrefix,
@@ -467,9 +468,8 @@ export async function snapshotDirect(
   status: string;
   tags: Record<string, string>;
 } | null> {
-  const answer = await rds(ctx, port, 'DescribeDBClusterSnapshots', { DBClusterSnapshotIdentifier: id });
-  if (answer.status !== 200) return null;
-  const row = every(answer.root, 'DBClusterSnapshot').find((each) => own(each, 'DBClusterSnapshotIdentifier') === id);
+  // Among all the snapshots the emulator lists (an answer other than 200 throws): a refusal is not "holds none".
+  const row = (await clusterSnapshotsDirect(ctx, port)).find((each) => own(each, 'DBClusterSnapshotIdentifier') === id);
   if (row === undefined) return null;
   const tags: Record<string, string> = {};
   for (const tag of row.children.find((each) => each.name === 'TagList')?.children ?? []) {
@@ -495,8 +495,7 @@ export function ownSnapshots(ctx: Ctx, port: number, prefix: string): void {
   ctx.own({
     dispose: async () => {
       try {
-        const answer = await rds(ctx, port, 'DescribeDBClusterSnapshots', { MaxRecords: '100' });
-        for (const row of every(answer.root, 'DBClusterSnapshot')) {
+        for (const row of await clusterSnapshotsDirect(ctx, port)) {
           const id = own(row, 'DBClusterSnapshotIdentifier');
           if (id?.startsWith(prefix))
             await rds(ctx, port, 'DeleteDBClusterSnapshot', { DBClusterSnapshotIdentifier: id });

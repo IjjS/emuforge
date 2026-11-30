@@ -21,6 +21,7 @@ import type { Locator, Page } from '@playwright/test';
 import { directEc2, type DirectAnswer } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, heading } from '../../support/frame';
+import { loadStudio } from '../../support/studio-source';
 import { waitFor } from '../../support/wait';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -373,11 +374,29 @@ export async function instanceDirect(ctx: Ctx, port: number, id: string): Promis
   return (await instancesDirect(ctx, port, { 'instance-id': id }))[0] ?? null;
 }
 
-async function reportsInstanceState(ctx: Ctx, port: number, id: string, state: string): Promise<boolean> {
-  const found = await waitFor(STATE_BOUND_MS, async () =>
-    (await instanceDirect(ctx, port, id))?.state === state ? true : undefined,
-  );
-  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} as ${state}`);
+/** Studio's own reading of an instance's state (`ec2/instance-state.ts`), so no check holds a state's word. */
+type StudioInstanceState = {
+  stateKind(state: string): string | undefined;
+  availability(action: 'terminate', state: string): { available: boolean };
+};
+
+function studioInstanceState(ctx: Pick<Ctx, 'studioDir'>): Promise<StudioInstanceState> {
+  return loadStudio<StudioInstanceState>(ctx, 'providers/aws/area/services/ec2/instance-state.ts');
+}
+
+/**
+ * Waits, with a bound, until the emulator reports the instance `id` at rest by Studio's `stateKind`, in another
+ * state than `otherThan` when that is given (the state before an action that moves it); whether it did.
+ */
+async function instanceAtRest(ctx: Ctx, port: number, id: string, otherThan?: string): Promise<boolean> {
+  const { stateKind } = await studioInstanceState(ctx);
+  const found = await waitFor(STATE_BOUND_MS, async () => {
+    const state = (await instanceDirect(ctx, port, id))?.state;
+    if (state === undefined || state === otherThan) return undefined;
+    const kind = stateKind(state);
+    return kind !== undefined && kind !== 'in-progress' ? true : undefined;
+  });
+  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} at rest`);
   return found === true;
 }
 
@@ -388,11 +407,20 @@ async function natGatewayStates(ctx: Ctx, port: number, filters: Filters): Promi
   }));
 }
 
-async function reportsNatGatewayState(ctx: Ctx, port: number, id: string, state: string): Promise<boolean> {
-  const found = await waitFor(STATE_BOUND_MS, async () =>
-    (await natGatewayStates(ctx, port, { 'nat-gateway-id': id }))[0]?.state === state ? true : undefined,
-  );
-  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} as ${state}`);
+/**
+ * Waits, with a bound, until two direct reads in a row report the same state for the NAT gateway `id`, another than
+ * `otherThan` when that is given (the state before a deletion). Studio has no function for a NAT gateway's state,
+ * and no state's word is held here; whether it settled.
+ */
+async function natGatewaySettled(ctx: Ctx, port: number, id: string, otherThan?: string): Promise<boolean> {
+  let last: string | undefined;
+  const found = await waitFor(STATE_BOUND_MS, async () => {
+    const state = (await natGatewayStates(ctx, port, { 'nat-gateway-id': id }))[0]?.state;
+    const settled = state !== undefined && state !== otherThan && state === last;
+    last = state;
+    return settled ? true : undefined;
+  });
+  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} settled`);
   return found === true;
 }
 
@@ -551,7 +579,11 @@ export class VpcSeeded {
       SubnetId: subnetId,
       ConnectivityType: 'private',
     });
-    return this.id(answer, `the NAT gateway in ${subnetId}`, 'natGateway', 'natGatewayId');
+    const id = this.id(answer, `the NAT gateway in ${subnetId}`, 'natGateway', 'natGatewayId');
+    if (!(await natGatewaySettled(this.ctx, this.port, id))) {
+      throw new EnvError(`the NAT gateway ${id} did not settle`);
+    }
+    return id;
   }
 
   /** An x86_64 Linux image of the emulator's catalogue, read once. */
@@ -569,7 +601,7 @@ export class VpcSeeded {
     return image.id;
   }
 
-  /** `RunInstances` of one `t3.micro` of a Linux image into `subnetId`, waited for until it is `running`; its id. */
+  /** `RunInstances` of one `t3.micro` of a Linux image into `subnetId`, waited for until it is at rest; its id. */
   async instance(name: string, subnetId: string): Promise<string> {
     this.named(name);
     const answer = await given(this.ctx, this.port, 'RunInstances', {
@@ -582,8 +614,8 @@ export class VpcSeeded {
     });
     const id = textAt(items(answer.root, 'instancesSet')[0], 'instanceId');
     if (id === undefined || id === '') throw new EnvError(`the emulator gave the instance ${name} no id`);
-    if (!(await reportsInstanceState(this.ctx, this.port, id, 'running'))) {
-      throw new EnvError(`the instance ${id} did not reach running`);
+    if (!(await instanceAtRest(this.ctx, this.port, id))) {
+      throw new EnvError(`the instance ${id} did not come to rest`);
     }
     return id;
   }
@@ -608,14 +640,19 @@ export class VpcSeeded {
     const ids = [...vpcs];
     if (ids.length > 0) {
       await step('the instances', async () => {
-        const live = (await instancesDirect(ctx, port, { 'vpc-id': ids })).filter((each) => each.state !== 'terminated');
+        const { availability } = await studioInstanceState(ctx);
+        const live = (await instancesDirect(ctx, port, { 'vpc-id': ids })).filter(
+          (each) => availability('terminate', each.state).available,
+        );
         for (const each of live) await ec2(ctx, port, 'TerminateInstances', { 'InstanceId.1': each.id });
-        for (const each of live) await reportsInstanceState(ctx, port, each.id, 'terminated');
+        for (const each of live) await instanceAtRest(ctx, port, each.id, each.state);
       });
       await step('the NAT gateways', async () => {
-        const live = (await natGatewayStates(ctx, port, { 'vpc-id': ids })).filter((each) => each.state !== 'deleted');
-        for (const each of live) await ec2(ctx, port, 'DeleteNatGateway', { NatGatewayId: each.id });
-        for (const each of live) await reportsNatGatewayState(ctx, port, each.id, 'deleted');
+        // One the emulator takes the deletion of is waited for until it settles in another state than it had.
+        for (const each of await natGatewayStates(ctx, port, { 'vpc-id': ids })) {
+          const deleted = await ec2(ctx, port, 'DeleteNatGateway', { NatGatewayId: each.id });
+          if (deleted.status === 200) await natGatewaySettled(ctx, port, each.id, each.state);
+        }
       });
       await step('the associations and the route tables', async () => {
         for (const table of await routeTablesDirect(ctx, port, { 'vpc-id': ids })) {

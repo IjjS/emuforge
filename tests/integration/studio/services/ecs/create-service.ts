@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test';
 import { directEc2 } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, addressOf, heading } from '../../support/frame';
-import { action, clusterPath, ecs, emptyOf, expectRow, field, lastPart, open, tableOf, world } from './ecs';
+import { action, clusterPath, ecs, emptyOf, expectRow, field, lastPart, open, studioStatusText, tableOf, world } from './ecs';
 
 export const CREATE = 'Create service';
 
@@ -52,12 +52,6 @@ export function tokens(main: Locator, label: string) {
 
 const wrapper = createWrapper();
 
-export async function expectVisibleResult(page: Page, type: 'success' | 'error', ...messages: string[]) {
-  let items = page.locator(wrapper.findFlashbar().findItemsByType(type).toSelector()).filter({ visible: true });
-  for (const message of messages) items = items.filter({ hasText: message });
-  await expect(items).toBeVisible({ timeout: 30_000 });
-}
-
 export function publicIpInput(main: Locator) {
   return main.locator(wrapper.findCheckbox().findNativeInput().toSelector().replace(/^body /, ''));
 }
@@ -75,8 +69,10 @@ export async function expectService(ctx: Ctx, port: number, cluster: string, nam
   expect(response.json.services).toHaveLength(1);
   const service = response.json.services[0];
   expect(service).toMatchObject({
-    serviceName: name, status: 'ACTIVE', desiredCount: count, launchType: 'FARGATE',
+    serviceName: name, desiredCount: count, launchType: 'FARGATE',
     networkConfiguration: { awsvpcConfiguration: { subnets: [subnet], securityGroups: [group], assignPublicIp: 'ENABLED' } },
   });
   expect(lastPart(service.taskDefinition)).toBe(revision);
+  // The emulator's status of the service, through Studio's own word for it.
+  expect((await studioStatusText(ctx))(service.status)).toBe('Active');
 }

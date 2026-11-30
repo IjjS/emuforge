@@ -76,6 +76,7 @@ test('studio.rds-request-choices', async ({ ctx, studio }) => {
     sorted(types.map((type) => type.type)),
     "storageTypes of those rows: the storage types the emulator's rows give",
   ).toEqual(sorted([...new Set(reportedRows.flatMap((row) => row.storageType ?? []))]));
+  let sized = 0;
   for (const type of types) {
     const reported = reportedRows.find((row) => row.storageType === type.type);
     // A type that takes a number of IOPS in the form is one the emulator's row gives limits of IOPS for.
@@ -86,22 +87,25 @@ test('studio.rds-request-choices', async ({ ctx, studio }) => {
       ).toEqual([true, true]);
     }
     if (type.minSize === undefined || type.minSize < 1) continue;
+    sized += 1;
     expect(
       api.storageError(String(type.minSize), type),
       `storageError of ${type.type} accepts the row's own smallest size`,
     ).toBeUndefined();
     expect(api.storageError(String(type.minSize - 1), type), 'and refuses one below it').toBeDefined();
   }
+  if (sized === 0) throw new EnvError(`no row of ${engine} carries a smallest size to ask storageError with`);
   expect(types, 'impliedStorageType is one of the types the rows give').toContainEqual(api.impliedStorageType(types));
 
-  // A version the emulator gives targets for, when it gives any for a version it lists.
+  // A version the emulator gives targets for, searched among every version it lists.
   let from = versions[0]!;
   let reportedTargets = await upgradeTargetsDirect(ctx, port, engine, from);
-  for (const candidate of versions.slice(1, 8)) {
+  for (const candidate of versions.slice(1)) {
     if (reportedTargets.length > 0) break;
     from = candidate;
     reportedTargets = await upgradeTargetsDirect(ctx, port, engine, from);
   }
+  if (reportedTargets.length === 0) throw new EnvError(`the emulator gives no upgrade target for any version of ${engine}`);
   expect(
     await api.readUpgradeTargets(studio.endpoint, engine, from, studio.signal),
     `readUpgradeTargets of ${engine} ${from}: the targets the emulator gives, each marked major as the emulator marks it`,

@@ -154,7 +154,7 @@ test('studio.rds-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Choose A\'s DB identifier → S3 at the address that holds the identifier: "Connection" shows the endpoint address, the port, the master user name and `appdb`; "DB instance details" the identifier, `available`, the engine with its version, the class, "20 GiB", the storage type, "DB cluster" "-", the Availability Zone, the ARN, the resource ID, the parameter group and "Deletion protection" "Off"; "Network" the DB subnet group `default`, its VPC ID, its subnets\' IDs, and G\'s ID with its status; "Tags" both tags; each as the emulator reports it',
+    'Choose A\'s DB identifier → S3 at the address that holds the identifier: "Connection" shows the endpoint address, the port, the master user name and `appdb`; "DB instance details" the identifier, the status, the engine with its version, the class, "20 GiB", the storage type, "DB cluster" "-", the Availability Zone, the ARN, the resource ID, the parameter group and "Deletion protection" "Off"; "Network" the DB subnet group `default`, its VPC ID, its subnets\' IDs, and G\'s ID with its status; "Tags" both tags; each as the emulator reports it',
     async () => {
       await open(page, INSTANCES_PATH, INSTANCES_H1);
       await rowOf(table, ID, a);

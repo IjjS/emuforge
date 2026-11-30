@@ -524,8 +524,17 @@ export class Network {
   }
 
   async dispose(): Promise<void> {
-    for (const id of this.subnets) await ec2(this.ctx, this.port, 'DeleteSubnet', { SubnetId: id });
-    for (const id of this.vpcs) await ec2(this.ctx, this.port, 'DeleteVpc', { VpcId: id });
+    // A step per item: one that fails is logged and the rest still go.
+    const step = async (action: string, params: Record<string, string>) => {
+      try {
+        const answer = await ec2(this.ctx, this.port, action, params);
+        if (answer.status !== 200) this.ctx.log(`cleanup: ${action} ${JSON.stringify(params)} answered ${String(answer.status)}`);
+      } catch (e) {
+        this.ctx.log(`cleanup: ${action} ${JSON.stringify(params)} failed: ${(e as Error).message}`);
+      }
+    };
+    for (const id of this.subnets) await step('DeleteSubnet', { SubnetId: id });
+    for (const id of this.vpcs) await step('DeleteVpc', { VpcId: id });
   }
 }
 
@@ -544,9 +553,12 @@ export async function seeded(
   };
 }
 
-/** A well-formed id of `kind` (`i`, `sg`, `vol`) that the check then shows the emulator does not hold. */
-export function idNotHeld(kind: string): string {
-  return `${kind}-0123456789abcdef0`;
+/** An id of the form of `held` (its text after the last hyphen turned round) that the check then shows the emulator does not hold. */
+export function idNotHeld(held: string): string {
+  const cut = held.lastIndexOf('-') + 1;
+  const text = held.slice(cut);
+  const turned = [...text].reverse().join('');
+  return held.slice(0, cut) + (turned === text ? `${text.slice(1)}${text.startsWith('0') ? '1' : '0'}` : turned);
 }
 
 /** The names of the Availability Zones the emulator lists, with their ids. */

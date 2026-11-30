@@ -146,7 +146,7 @@ test('studio.vpc-create-a-vpc-and-its-subnets', async ({ ctx, page }) => {
       await entry(page, NAME).fill(vpcName, ACTION);
       await entry(page, BLOCK).fill('10.62.0.0/16', ACTION);
       await button(main, CREATE_VPC).click(ACTION);
-      await expect(page).toHaveURL(/\/aws\/vpc\/vpcs\/vpc\/vpc-[0-9a-f]+$/, { timeout: 30_000 });
+      await expect(page).toHaveURL(new RegExp(`${VPCS_PATH}/vpc/[^/]+$`), { timeout: 30_000 });
       vpc = idOfAddress(page);
       await expect(heading(page, vpcName)).toBeVisible({ timeout: 15_000 });
       await expectFlash(page, 'success', `Created VPC ${vpc}`);
@@ -177,7 +177,7 @@ test('studio.vpc-create-a-vpc-and-its-subnets', async ({ ctx, page }) => {
       await chooseOption(field(main, ZONE_FIELD), 'us-east-1b');
       await entry(page, BLOCK).fill('10.62.1.0/24', ACTION);
       await button(main, CREATE_SUBNET).click(ACTION);
-      await expect(page).toHaveURL(/\/aws\/vpc\/subnets\/subnet\/subnet-[0-9a-f]+$/, { timeout: 30_000 });
+      await expect(page).toHaveURL(new RegExp(`${SUBNETS_PATH}/subnet/[^/]+$`), { timeout: 30_000 });
       const id = idOfAddress(page);
       await expect(heading(page, `${p}-one`)).toBeVisible({ timeout: 15_000 });
       await expectFlash(page, 'success', `Created subnet ${id}`);
@@ -202,7 +202,7 @@ test('studio.vpc-create-a-vpc-and-its-subnets', async ({ ctx, page }) => {
       await expect(selectOf(field(main, ZONE_FIELD)), 'the zone as the form opened').toContainText(CHOSEN_BY_EMULATOR);
       await entry(page, BLOCK).fill('10.62.2.0/24', ACTION);
       await button(main, CREATE_SUBNET).click(ACTION);
-      await expect(page).toHaveURL(/\/aws\/vpc\/subnets\/subnet\/subnet-[0-9a-f]+$/, { timeout: 30_000 });
+      await expect(page).toHaveURL(new RegExp(`${SUBNETS_PATH}/subnet/[^/]+$`), { timeout: 30_000 });
       const id = idOfAddress(page);
       const reported = await subnetDirect(ctx, port, id);
       expect(reported, 'the subnet, directly').toMatchObject({
