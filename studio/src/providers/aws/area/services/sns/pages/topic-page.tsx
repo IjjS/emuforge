@@ -20,7 +20,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import { OPERATIONS, type Topic } from '../api';
+import { OPERATIONS, type Topic, type TopicSetting } from '../api';
 import { DeleteTopicDialog } from '../components/delete-topic-dialog';
 import { PublishTab } from '../components/publish-tab';
 import type { FilterPolicyRecovery } from '../components/subscription-settings';
@@ -215,6 +215,13 @@ function TopicTabs({
   );
 }
 
+/** What a saved topic setting is called in the page's messages. */
+const SETTING_NAMES: Record<TopicSetting['name'], string> = {
+  DisplayName: 'Display name',
+  Policy: 'Access policy',
+  KmsMasterKeyId: 'Encryption key',
+};
+
 /**
  * `/aws/sns/topics/topic/{arn}`: the topic `arn`, read on every opening and refresh, and after each action that
  * changes it. A failed read is read again once the connection is connected again, so after an emulator restart the
@@ -378,7 +385,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   };
 
   const handleSaveTopicSetting: TopicSettingsProps['onSaveSetting'] = (setting) => {
-    const name = setting.name === 'DisplayName' ? 'Display name' : 'Access policy';
+    const name = SETTING_NAMES[setting.name];
     return writeTopic(
       OPERATIONS.setTopicAttributes,
       (signal) => setTopicSetting(arn, setting, signal),
