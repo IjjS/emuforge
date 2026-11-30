@@ -1,9 +1,6 @@
-import createWrapper from '@cloudscape-design/components/test-utils/selectors';
-import type { Page } from '@playwright/test';
 
 import { expect, type Ctx } from '../../support/check';
-import { ACTION } from '../../support/frame';
-import { button, rds, rdsPrefix, RdsSeeded, runPassword, type Xml } from './rds';
+import { rds, rdsPrefix, RdsSeeded, runPassword, studioStatus, type Xml } from './rds';
 
 export const SNAPSHOTS = '/aws/rds/cluster-snapshots';
 export const SNAPSHOT_ID = 'DB cluster snapshot identifier';
@@ -15,11 +12,6 @@ export async function clusterFixture(ctx: Ctx, port: number, tag: string, protec
     id: prefix + '-source', engine: 'aurora-postgresql', masterUsername: 'dbadmin', password: runPassword(), protection,
   });
   return { prefix, cluster, seeded };
-}
-
-export async function clusterAction(page: Page, id: 'stop' | 'start' | 'modify' | 'failover') {
-  await button(page.getByRole('main'), 'Actions').click(ACTION);
-  await page.locator(createWrapper().findButtonDropdown().findItemById(id).toSelector()).click(ACTION);
 }
 
 export function xmlField(root: Xml, ...names: string[]) {
@@ -55,5 +47,10 @@ export async function seedSnapshot(ctx: Ctx, port: number, cluster: string, id: 
     DBClusterIdentifier: cluster, DBClusterSnapshotIdentifier: id,
   });
   expect(answer.status).toBe(200);
-  await expect.poll(() => snapshotDirect(ctx, port, id), { timeout: 60_000 }).toMatchObject({ status: 'available' });
+  // The snapshot is waited for until Studio's own `isInProgress` is false for the status the emulator reports.
+  const { isInProgress } = await studioStatus(ctx);
+  await expect.poll(async () => {
+    const status = (await snapshotDirect(ctx, port, id))?.status;
+    return status !== undefined && !isInProgress(status);
+  }, { timeout: 60_000 }).toBe(true);
 }

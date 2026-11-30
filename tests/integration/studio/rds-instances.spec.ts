@@ -10,6 +10,7 @@
 // `services/rds/rds.ts`. No password is logged or put in an assertion's message.
 
 import { expect, startStack, test } from './support';
+import { EnvError } from './support/check';
 import { connectedAt, expectLine, notStartedOn } from './support/aws-area';
 import { ACTION, addressOf, heading } from './support/frame';
 import { openSelect, triggerOf } from './support/form-choices';
@@ -62,6 +63,7 @@ import {
   NO_CLUSTERS,
   NO_INSTANCES,
   NONE,
+  offeredFor,
   ONLY_AVAILABLE_REBOOTS,
   ONLY_AVAILABLE_STOPS,
   ONLY_STOPPED_STARTS,
@@ -75,7 +77,7 @@ import {
   REBOOT,
   REFRESH,
   reportsNoInstance,
-  reportsStatus,
+  restingInstance,
   rowOf,
   rowsOf,
   runPassword,
@@ -124,12 +126,12 @@ test('studio.rds-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
   const table = main.locator(TABLE).first();
 
   await lines.line(
-    'Open S1 → a row for A and one for B, each with its DB identifier, status (`available`, `stopped`), engine with its version, class, port and creation time as the emulator reports them, and "DB cluster" "-"',
+    'Open S1 → a row for A and one for B, each with its DB identifier, status, engine with its version, class, port and creation time as the emulator reports them, and "DB cluster" "-"; for the status of A Studio offers stopping and rebooting, for that of B, stopped by the Given, starting alone',
     async () => {
       await open(page, INSTANCES_PATH, INSTANCES_H1);
-      for (const [id, status] of [
-        [a, 'available'],
-        [b, 'stopped'],
+      for (const [id, offered] of [
+        [a, ['stop', 'reboot']],
+        [b, ['start']],
       ] as const) {
         const row = await rowOf(table, ID, id);
         const reported = await instanceDirect(ctx, port, id);
@@ -146,7 +148,7 @@ test('studio.rds-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
           reported!.port ?? NONE,
           creationDateText(reported!.created ?? null, SEOUL),
         ]);
-        expect(row.Status, `the status of ${id}`).toBe(status);
+        expect(await offeredFor(ctx, reported!), `what Studio offers for the status of ${id}`).toEqual(offered);
       }
     },
   );
@@ -174,7 +176,7 @@ test('studio.rds-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
       await expectValueIs(page, 'Database name', 'appdb');
 
       await expectValueIs(page, ID, a);
-      await expectValueIs(page, 'Status', 'available');
+      await expectValueIs(page, 'Status', reported.status);
       await expectValueIs(page, 'Engine', engineText(reported.engine, reported.version));
       await expectValueIs(page, 'Class', reported.instanceClass);
       expect(reported.storage, 'the storage, directly').toBe('20');
@@ -188,8 +190,8 @@ test('studio.rds-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
       await expectValueParts(page, 'Parameter group', reported.parameterGroups);
       await expectValueIs(page, 'Deletion protection', 'Off');
 
-      expect(reported.subnetGroup, 'the DB subnet group, directly').toBe('default');
-      await expectValueIs(page, 'DB subnet group', 'default');
+      expect(reported.subnetGroup, 'the DB subnet group, directly').toBeDefined();
+      await expectValueIs(page, 'DB subnet group', reported.subnetGroup!);
       await expectValueIs(page, 'VPC ID', reported.vpcId!);
       expect(reported.subnets.length, 'the subnets the emulator reports').toBeGreaterThan(0);
       await expectValueParts(page, 'Subnets', reported.subnets);
@@ -227,10 +229,10 @@ test('studio.rds-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'S3 of B → `stopped`; "Master user name" "-", "Database name" "-", "Allocated storage" "-"',
+    'S3 of B → the status the emulator reports for it; "Master user name" "-", "Database name" "-", "Allocated storage" "-"',
     async () => {
       await open(page, instancePath(b), b);
-      await expectValueIs(page, 'Status', 'stopped');
+      await expectValueIs(page, 'Status', (await instanceDirect(ctx, port, b))!.status);
       await expectValueIs(page, 'Master user name', NONE);
       await expectValueIs(page, 'Database name', NONE);
       await expectValueIs(page, 'Allocated storage', NONE);
@@ -267,6 +269,9 @@ test('studio.rds-create-a-db-instance-reaches-the-emulator', async ({ ctx, page 
   const group = await seeded.group(`${p}-sg`);
   const x = await seeded.instance({ id: `${p}-held`, engine: 'postgres', instanceClass: CLASS });
   const held = (await instanceDirect(ctx, port, x))!;
+  // The DB subnet group the emulator puts a DB instance made with none in: its name is the emulator's, read here.
+  if (held.subnetGroup === undefined) throw new EnvError(`the emulator reports no DB subnet group of ${x}`);
+  const ownSubnetGroup = held.subnetGroup;
   const main = page.getByRole('main');
   const identifier = () => field(main, 'DB instance identifier').getByRole('textbox');
   const instanceClass = () => field(main, 'DB instance class');
@@ -307,7 +312,7 @@ test('studio.rds-create-a-db-instance-reaches-the-emulator', async ({ ctx, page 
   let chosen = '';
 
   await lines.line(
-    'S1, "Create DB instance" → S2; the identifier `<prefix>-WEB` (upper case in it), "PostgreSQL" as it stands, a version of the emulator\'s list for `postgres` chosen, the class `db.t3.micro` as the choice stands and the storage as it stands, a master user name, a password, the database name `webdb`, the DB subnet group `default` chosen, G chosen by typing its name; "Create DB instance" → S3 at `<prefix>-web` with "Creating DB instance <prefix>-web"; S3 reads `available` without a refresh (changed, issue 651)',
+    'S1, "Create DB instance" → S2; the identifier `<prefix>-WEB` (upper case in it), "PostgreSQL" as it stands, a version of the emulator\'s list for `postgres` chosen, the class `db.t3.micro` as the choice stands and the storage as it stands, a master user name, a password, the database name `webdb`, the DB subnet group the emulator put X in chosen, G chosen by typing its name; "Create DB instance" → S3 at `<prefix>-web` with "Creating DB instance <prefix>-web"; S3 reads, without a refresh, the status the emulator reports once the instance is at rest (changed, issues 651 and 740)',
     async () => {
       await open(page, INSTANCES_PATH, INSTANCES_H1);
       await main.getByRole('link', { name: CREATE_INSTANCE, exact: true }).first().click(ACTION);
@@ -324,17 +329,17 @@ test('studio.rds-create-a-db-instance-reaches-the-emulator', async ({ ctx, page 
       await user().fill('webadmin', ACTION);
       await secret().fill(password, ACTION);
       await database().fill('webdb', ACTION);
-      await chooseOption(subnetGroup(), 'default');
+      await chooseOption(subnetGroup(), ownSubnetGroup);
       await chooseInMultiselect(groups(), group, `${p}-sg`);
       await send();
       await expect(page).toHaveURL(addressOf(instancePath(`${p}-web`)), { timeout: 30_000 });
       await expectFlash(page, 'success', `Creating DB instance ${p}-web`);
-      await expectValueIs(page, 'Status', 'available');
+      await expectValueIs(page, 'Status', (await restingInstance(ctx, port, `${p}-web`))?.status ?? '(not at rest)');
     },
   );
 
   await lines.line(
-    'The emulator reports the DB instance `<prefix>-web`, in lower case, with `postgres`, that version, `db.t3.micro`, 20 GiB, the master user name, `webdb`, the DB subnet group `default` and the group G; the address of S3 holds no password',
+    'The emulator reports the DB instance `<prefix>-web`, in lower case, with `postgres`, that version, `db.t3.micro`, 20 GiB, the master user name, `webdb`, the DB subnet group chosen and the group G; the address of S3 holds no password',
     async () => {
       expect(chosen, 'the version of the first line').not.toBe('');
       const named = (await instancesDirect(ctx, port)).filter((each) => each.id.toLowerCase() === `${p}-web`);
@@ -355,35 +360,38 @@ test('studio.rds-create-a-db-instance-reaches-the-emulator', async ({ ctx, page 
           reported.groups.map((each) => each.id),
         ],
         'the DB instance, directly',
-      ).toEqual(['postgres', chosen, CLASS, '20', 'webadmin', 'webdb', 'default', [group]]);
+      ).toEqual(['postgres', chosen, CLASS, '20', 'webadmin', 'webdb', ownSubnetGroup, [group]]);
       expect(page.url().includes(password), 'the address holds the password').toBe(false);
     },
   );
 
   await lines.line(
-    'S2, the identifier `<prefix>-bare`, "MySQL", a master user name and a password, everything else as it stands → S3; the emulator reports the instance with `mysql`, a version of the emulator\'s list for `mysql` that S3 shows too, and the DB subnet group `default`',
+    'S2, the identifier `<prefix>-bare`, "MySQL", a master user name and a password, everything else as it stands → S3; the emulator reports the instance with `mysql`, a version of the emulator\'s list for `mysql` that S3 shows too, and the DB subnet group S3 shows',
     async () => {
       await formWith(`${p}-bare`, 'bareadmin');
       await radio(main, 'mysql').click(ACTION);
       await expect(radio(main, 'mysql'), '"MySQL" chosen').toBeChecked();
       await send();
       await expect(page).toHaveURL(addressOf(instancePath(`${p}-bare`)), { timeout: 30_000 });
-      await expectValueIs(page, 'Status', 'available');
-      const reported = await instanceDirect(ctx, port, `${p}-bare`);
-      expect([reported?.engine, reported?.subnetGroup], 'the DB instance, directly').toEqual(['mysql', 'default']);
+      const reported = await restingInstance(ctx, port, `${p}-bare`);
+      await expectValueIs(page, 'Status', reported?.status ?? '(not at rest)');
+      expect(reported?.engine, 'the engine of the DB instance, directly').toBe('mysql');
+      await expectValueIs(page, 'DB subnet group', reported?.subnetGroup ?? '(none reported)');
       expect(await engineVersions(ctx, port, 'mysql'), "the emulator's versions of mysql").toContain(reported!.version);
       await expectValueIs(page, 'Engine', `mysql ${reported!.version!}`);
     },
   );
 
   await lines.line(
-    "S2, the identifier `<prefix>-held` with the required fields → the form stays with the emulator's `DBInstanceAlreadyExists` and its message, every entry as it was; the emulator still reports X as it was made",
+    "S2, the identifier `<prefix>-held` with the required fields → the form stays with the code and the message the emulator gives the same `CreateDBInstance` asked directly, every entry as it was; the emulator still reports X as it was made",
     async () => {
       const direct = await refusal({ DBInstanceIdentifier: x });
-      expect(direct.code, "the emulator's code, directly").toBe('DBInstanceAlreadyExists');
+      if (direct.code === null || direct.message === null) {
+        throw new EnvError('the emulator refused the direct CreateDBInstance with no code or no message');
+      }
       await formWith(x, 'heldadmin');
       await send();
-      await expect(alertWith(main, 'DBInstanceAlreadyExists'), 'the refusal in the form').toBeVisible({
+      await expect(alertWith(main, direct.code), 'the refusal in the form').toBeVisible({
         timeout: 20_000,
       });
       await expect(alertWith(main, direct.message!), "the emulator's message").toBeVisible();
@@ -488,56 +496,67 @@ test('studio.rds-stop-start-reboot-delete-a-db-instance', async ({ ctx, page }) 
   );
 
   await lines.line(
-    '"Stop" → "Stopping <prefix>-a"; the row reads `stopped` without a refresh; the emulator reports `stopped`',
+    '"Stop" → "Stopping <prefix>-a"; the emulator comes to report A at rest with another status than before, for which Studio offers starting alone; the row reads that status without a refresh',
     async () => {
+      const before = (await instanceDirect(ctx, port, a))?.status;
       await selectA();
       await button(main, STOP).click(ACTION);
       await expectFlash(page, 'success', `Stopping ${a}`);
-      await expectCell(table, ID, a, 'Status', 'stopped');
-      expect(await reportsStatus(ctx, port, a, 'stopped'), 'stopped, directly').toBe(true);
+      const stopped = await restingInstance(ctx, port, a, before);
+      if (stopped === null) throw new Error(`the emulator did not come to report ${a} at rest with another status`);
+      expect(await offeredFor(ctx, stopped), 'what Studio offers for A as read directly').toEqual(['start']);
+      await expectCell(table, ID, a, 'Status', stopped.status);
     },
   );
 
   await lines.line(
-    'A selected and `stopped` → "Stop" and "Reboot" unavailable with their reasons; "Start" → "Starting <prefix>-a", the row reads `available` without a refresh; the emulator reports `available`',
+    'A selected and stopped → "Stop" and "Reboot" unavailable with their reasons; "Start" → "Starting <prefix>-a"; the emulator comes to report A at rest with another status, for which Studio offers stopping and rebooting; the row reads that status without a refresh',
     async () => {
-      expect(await reportsStatus(ctx, port, a, 'stopped'), 'A is stopped, directly').toBe(true);
+      const stopped = await restingInstance(ctx, port, a);
+      if (stopped === null) throw new EnvError(`the emulator does not report ${a} at rest`);
+      expect(await offeredFor(ctx, stopped), 'A is stopped: what Studio offers for it as read directly').toEqual(['start']);
       await selectA();
-      await expectCell(table, ID, a, 'Status', 'stopped');
+      await expectCell(table, ID, a, 'Status', stopped.status);
       await expectUnavailable(button(main, STOP), ONLY_AVAILABLE_STOPS, '"Stop" of a stopped DB instance');
       await expectUnavailable(button(main, REBOOT), ONLY_AVAILABLE_REBOOTS, '"Reboot" of a stopped DB instance');
       await button(main, START).click(ACTION);
       await expectFlash(page, 'success', `Starting ${a}`);
-      await expectCell(table, ID, a, 'Status', 'available');
-      expect(await reportsStatus(ctx, port, a, 'available'), 'available, directly').toBe(true);
+      const started = await restingInstance(ctx, port, a, stopped.status);
+      if (started === null) throw new Error(`the emulator did not come to report ${a} at rest with another status`);
+      expect(await offeredFor(ctx, started), 'what Studio offers for A as read directly').toEqual(['stop', 'reboot']);
+      await expectCell(table, ID, a, 'Status', started.status);
     },
   );
 
   await lines.line(
-    '"Reboot" → "Rebooting <prefix>-a"; the row reads `available` again and the emulator reports `available`',
+    '"Reboot" → "Rebooting <prefix>-a"; the emulator comes to report A at rest again, with a status for which Studio offers stopping and rebooting, and the row reads it',
     async () => {
-      expect(await reportsStatus(ctx, port, a, 'available'), 'A is available, directly').toBe(true);
+      const running = await restingInstance(ctx, port, a);
+      if (running === null) throw new EnvError(`the emulator does not report ${a} at rest`);
       await selectA();
-      await expectCell(table, ID, a, 'Status', 'available');
+      await expectCell(table, ID, a, 'Status', running.status);
       await button(main, REBOOT).click(ACTION);
       await expectFlash(page, 'success', `Rebooting ${a}`);
-      expect(await reportsStatus(ctx, port, a, 'available'), 'available, directly').toBe(true);
-      await expectCell(table, ID, a, 'Status', 'available');
+      const again = await restingInstance(ctx, port, a);
+      if (again === null) throw new Error(`the emulator did not come to report ${a} at rest after the reboot`);
+      expect(await offeredFor(ctx, again), 'what Studio offers for A as read directly').toEqual(['stop', 'reboot']);
+      await expectCell(table, ID, a, 'Status', again.status);
     },
   );
 
   await lines.line(
     'S3 of A, "Delete" → "Delete DB instance?" naming A; "Cancel" → the emulator still reports A',
     async () => {
-      expect(await reportsStatus(ctx, port, a, 'available'), 'A is available, directly').toBe(true);
+      const running = await restingInstance(ctx, port, a);
+      if (running === null) throw new EnvError(`the emulator does not report ${a} at rest`);
       await open(page, instancePath(a), a);
-      await expectValueIs(page, 'Status', 'available');
+      await expectValueIs(page, 'Status', running.status);
       await button(main, DELETE).click(ACTION);
       const dialog = dialogOf(page);
       await expect(dialog, 'the dialog').toContainText('Delete DB instance?');
       await expect(dialog, 'the dialog names A').toContainText(a);
       await cancelDialog(page);
-      expect((await instanceDirect(ctx, port, a))?.status, 'A after "Cancel", directly').toBe('available');
+      expect((await instanceDirect(ctx, port, a))?.status, 'A after "Cancel", directly').toBe(running.status);
     },
   );
 
@@ -545,7 +564,7 @@ test('studio.rds-stop-start-reboot-delete-a-db-instance', async ({ ctx, page }) 
     '"Delete", type `delete`, "Delete" → S1 with "Deleting <prefix>-a" and no row for A; the emulator reports no DB instance of that identifier and no DB snapshot of it',
     async () => {
       await open(page, instancePath(a), a);
-      await expectValueIs(page, 'Status', 'available');
+      await expectValueIs(page, 'Status', (await restingInstance(ctx, port, a))?.status ?? '(not at rest)');
       await button(main, DELETE).click(ACTION);
       await confirmWith(page, 'delete', DELETE);
       await expect(page).toHaveURL(addressOf(INSTANCES_PATH), { timeout: 30_000 });
@@ -564,14 +583,14 @@ test('studio.rds-stop-start-reboot-delete-a-db-instance', async ({ ctx, page }) 
       await open(page, INSTANCES_PATH, INSTANCES_H1);
       await selectRow(table, ID, prot);
       await expectUnavailable(button(main, DELETE), PROTECTION_IS_ON, '"Delete" of a protected DB instance');
+      const before = (await instanceDirect(ctx, port, prot))?.status;
       const answer = await rds(ctx, port, 'DeleteDBInstance', {
         DBInstanceIdentifier: prot,
         SkipFinalSnapshot: 'true',
       });
       expect(answer.status, 'the status of the direct delete').not.toBe(200);
-      expect((await instanceDirect(ctx, port, prot))?.status, 'P after the refused delete, directly').toBe(
-        'available',
-      );
+      expect(before, 'the status of P before the refused delete, directly').toBeDefined();
+      expect((await instanceDirect(ctx, port, prot))?.status, 'P after the refused delete, directly').toBe(before);
     },
   );
 
@@ -586,11 +605,10 @@ test('studio.rds-stop-start-reboot-delete-a-db-instance', async ({ ctx, page }) 
         ApplyImmediately: 'true',
       });
       expect(modified.status, 'the status of the direct ModifyDBInstance').toBe(200);
-      const off = await waitFor(60_000, async () => {
-        const found = await instanceDirect(ctx, port, prot);
-        return found?.protection === false && found.status === 'available' ? true : undefined;
-      });
-      expect(off, 'the protection is off and P available, directly').toBe(true);
+      const off = await waitFor(60_000, async () =>
+        (await restingInstance(ctx, port, prot))?.protection === false ? true : undefined,
+      );
+      expect(off, 'the protection is off and P at rest, directly').toBe(true);
       await button(main, REFRESH).click(ACTION);
       await expectValueIs(page, 'Deletion protection', 'Off');
       await button(main, DELETE).click(ACTION);

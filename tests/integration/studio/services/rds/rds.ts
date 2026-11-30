@@ -20,6 +20,7 @@ import { directEc2, directRds, type DirectAnswer } from '../../support/aws-clien
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, heading } from '../../support/frame';
 import { shortPrefix } from '../../support/screen-rules';
+import { loadStudio } from '../../support/studio-source';
 import { waitFor } from '../../support/wait';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -280,13 +281,49 @@ export async function instanceDirect(ctx: Ctx, port: number, id: string): Promis
 /** How long a check waits for a status the emulator moves by itself. */
 export const STATUS_BOUND_MS = 60_000;
 
-/** Waits, with a bound, until the emulator reports the DB instance `id` as `status`; whether it did. */
-export async function reportsStatus(ctx: Ctx, port: number, id: string, status: string): Promise<boolean> {
-  const found = await waitFor(STATUS_BOUND_MS, async () =>
-    (await instanceDirect(ctx, port, id))?.status === status ? true : undefined,
-  );
-  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} as ${status}`);
-  return found === true;
+/** What a check uses of Studio's `status.ts`. */
+export interface StudioStatus {
+  isInProgress(status: string): boolean;
+  availability(
+    action: 'start' | 'stop' | 'reboot',
+    subject: { status: string; engine?: string | undefined; deletionProtection: boolean },
+  ): { available: boolean };
+}
+
+/**
+ * Studio's own `status.ts` of the checkout's `studio/src`: whether a status is one in progress, and which actions a
+ * status offers. A check holds no status of the emulator's as a text of its own (issue 740, R2): it waits until
+ * `isInProgress` is false for the status a direct answer reports ("at rest"), compares what a screen shows with that
+ * status, and tells that a stop or a start took hold by `availability` of the direct answer.
+ */
+export function studioStatus(ctx: Pick<Ctx, 'studioDir'>): Promise<StudioStatus> {
+  return loadStudio<StudioStatus>(ctx, 'providers/aws/area/services/rds/status.ts');
+}
+
+/**
+ * Waits, with a bound, until the emulator reports the DB instance `id` at rest, with another status than `otherThan`
+ * when that is given (the status before an action that moves it); the instance, or `null` when the bound passed.
+ */
+export async function restingInstance(
+  ctx: Ctx,
+  port: number,
+  id: string,
+  otherThan?: string,
+): Promise<DirectInstance | null> {
+  const { isInProgress } = await studioStatus(ctx);
+  const found = await waitFor(STATUS_BOUND_MS, async () => {
+    const instance = await instanceDirect(ctx, port, id);
+    return instance !== null && !isInProgress(instance.status) && instance.status !== otherThan ? instance : undefined;
+  });
+  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} at rest`);
+  return found ?? null;
+}
+
+/** Which of starting, stopping and rebooting Studio's `availability` offers for the DB instance as read directly. */
+export async function offeredFor(ctx: Ctx, instance: DirectInstance): Promise<string[]> {
+  const { availability } = await studioStatus(ctx);
+  const subject = { status: instance.status, engine: instance.engine, deletionProtection: instance.protection };
+  return (['start', 'stop', 'reboot'] as const).filter((action) => availability(action, subject).available);
 }
 
 /** Waits, with a bound, until the emulator reports no DB instance `id`; whether it did. */
@@ -369,13 +406,15 @@ export async function clusterDirect(ctx: Ctx, port: number, id: string): Promise
   return found === undefined ? null : clusterOf(found);
 }
 
-/** Waits, with a bound, until the emulator reports the DB cluster `id` as `status`; whether it did. */
-export async function reportsClusterStatus(ctx: Ctx, port: number, id: string, status: string): Promise<boolean> {
-  const found = await waitFor(STATUS_BOUND_MS, async () =>
-    (await clusterDirect(ctx, port, id))?.status === status ? true : undefined,
-  );
-  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} the DB cluster ${id} as ${status}`);
-  return found === true;
+/** Waits, with a bound, until the emulator reports the DB cluster `id` at rest; the cluster, or `null`. */
+export async function restingCluster(ctx: Ctx, port: number, id: string): Promise<DirectCluster | null> {
+  const { isInProgress } = await studioStatus(ctx);
+  const found = await waitFor(STATUS_BOUND_MS, async () => {
+    const cluster = await clusterDirect(ctx, port, id);
+    return cluster !== null && !isInProgress(cluster.status) ? cluster : undefined;
+  });
+  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} the DB cluster ${id} at rest`);
+  return found ?? null;
 }
 
 /** Waits, with a bound, until the emulator reports no DB cluster `id`; whether it did. */
@@ -385,13 +424,6 @@ export async function reportsNoCluster(ctx: Ctx, port: number, id: string): Prom
   );
   ctx.log(`the emulator ${gone ? 'reports no' : 'still reports the'} DB cluster ${id}`);
   return gone === true;
-}
-
-/** The identifiers of the DB cluster snapshots the emulator holds of the DB cluster `id`. */
-export async function clusterSnapshotsOf(ctx: Ctx, port: number, id: string): Promise<string[]> {
-  return (await everyPage(ctx, port, 'DescribeDBClusterSnapshots', 'DBClusterSnapshots', {}))
-    .filter((each) => textAt(each, 'DBClusterIdentifier') === id)
-    .map((each) => textAt(each, 'DBClusterSnapshotIdentifier') ?? '');
 }
 
 /** The versions the emulator lists for `engine`, in its order. */
@@ -456,8 +488,6 @@ function groupParams(ids: string[] | undefined): Record<string, string> {
   return params;
 }
 
-const IN_PROGRESS = new Set(['creating', 'starting', 'stopping', 'rebooting', 'modifying']);
-
 /**
  * The security groups, DB instances and DB clusters a check makes directly on the emulator on `port`, each named
  * under the check's prefix. Making one that the emulator refuses is an environment failure: the check's Given would
@@ -489,7 +519,7 @@ export class RdsSeeded {
     return id;
   }
 
-  /** `CreateDBInstance`, waited for until it is `available`. */
+  /** `CreateDBInstance`, waited for until the emulator reports it at rest. */
   async instance(make: MakeInstance): Promise<string> {
     this.named(make.id);
     const params: Record<string, string> = {
@@ -508,21 +538,22 @@ export class RdsSeeded {
     if (make.version !== undefined) params.EngineVersion = make.version;
     if (make.subnetGroup !== undefined) params.DBSubnetGroupName = make.subnetGroup;
     mustHold('CreateDBInstance', await rds(this.ctx, this.port, 'CreateDBInstance', params));
-    if (!(await reportsStatus(this.ctx, this.port, make.id, 'available'))) {
-      throw new EnvError(`the DB instance ${make.id} did not reach available`);
+    if ((await restingInstance(this.ctx, this.port, make.id)) === null) {
+      throw new EnvError(`the DB instance ${make.id} did not come to rest`);
     }
     return make.id;
   }
 
-  /** `StopDBInstance id`, waited for until it is `stopped`. */
+  /** `StopDBInstance id`, waited for until the emulator reports it at rest with another status than before. */
   async stop(id: string): Promise<void> {
+    const before = (await instanceDirect(this.ctx, this.port, id))?.status;
     mustHold('StopDBInstance', await rds(this.ctx, this.port, 'StopDBInstance', { DBInstanceIdentifier: id }));
-    if (!(await reportsStatus(this.ctx, this.port, id, 'stopped'))) {
-      throw new EnvError(`the DB instance ${id} did not reach stopped`);
+    if ((await restingInstance(this.ctx, this.port, id, before)) === null) {
+      throw new EnvError(`the DB instance ${id} did not come to rest after the stop`);
     }
   }
 
-  /** `CreateDBCluster`, waited for until it is `available`; the cluster as the emulator then reports it. */
+  /** `CreateDBCluster`, waited for until the emulator reports it at rest; the cluster as it then reports it. */
   async cluster(make: MakeCluster): Promise<DirectCluster> {
     this.named(make.id);
     const params: Record<string, string> = {
@@ -537,10 +568,9 @@ export class RdsSeeded {
     if (make.databaseName !== undefined) params.DatabaseName = make.databaseName;
     if (make.protection === true) params.DeletionProtection = 'true';
     mustHold('CreateDBCluster', await rds(this.ctx, this.port, 'CreateDBCluster', params));
-    if (!(await reportsClusterStatus(this.ctx, this.port, make.id, 'available'))) {
-      throw new EnvError(`the DB cluster ${make.id} did not reach available`);
-    }
-    return (await clusterDirect(this.ctx, this.port, make.id))!;
+    const made = await restingCluster(this.ctx, this.port, make.id);
+    if (made === null) throw new EnvError(`the DB cluster ${make.id} did not come to rest`);
+    return made;
   }
 
   /** Removes everything of the emulator under the check's prefix, in the order the criteria name. */
@@ -553,12 +583,14 @@ export class RdsSeeded {
         ctx.log(`cleanup of ${what} failed: ${(e as Error).message}`);
       }
     };
-    /** Waits until `read` reports a status that is not in progress, so a modify or a delete is taken. */
-    const settled = (read: () => Promise<string | undefined>) =>
-      waitFor(STATUS_BOUND_MS, async () => {
+    /** Waits until `read` reports a status Studio's `isInProgress` is false for, so a modify or a delete is taken. */
+    const settled = async (read: () => Promise<string | undefined>) => {
+      const { isInProgress } = await studioStatus(ctx);
+      return waitFor(STATUS_BOUND_MS, async () => {
         const status = await read();
-        return status === undefined || !IN_PROGRESS.has(status) ? true : undefined;
+        return status === undefined || !isInProgress(status) ? true : undefined;
       });
+    };
     await step(`the DB instances ${this.prefix}*`, async () => {
       const mine = (await instancesDirect(ctx, port)).filter((each) => each.id.startsWith(this.prefix));
       for (const each of mine) {
@@ -641,15 +673,11 @@ export const NO_CLUSTERS = 'No DB clusters';
 export const INSTANCE_NOT_FOUND = 'DB instance not found';
 export const VIEW_INSTANCES = 'View DB instances';
 export const CLUSTER_NOT_FOUND = 'DB cluster not found';
-export const VIEW_CLUSTERS = 'View DB clusters';
 export const ONLY_STOPPED_STARTS = 'Only a stopped DB instance can be started.';
 export const ONLY_AVAILABLE_STOPS = 'Only an available DB instance can be stopped.';
 export const ONLY_AVAILABLE_REBOOTS = 'Only an available DB instance can be rebooted.';
-export const AURORA_NOT_BY_ITSELF = 'An Aurora DB instance starts and stops only with its DB cluster.';
 export const PROTECTION_IS_ON = 'Deletion protection is on.';
-export const MEMBERS_FIRST = "Delete the cluster's DB instances first, each from its own page.";
 export const CHANGED_WITH_INSTANCE = 'Changed with ModifyDBInstance.';
-export const CHANGED_WITH_CLUSTER = 'Changed with ModifyDBCluster.';
 export const IDENTIFIER_BEGINS = 'An identifier begins with a letter.';
 export const PASSWORD_AT_LEAST = 'A master password has at least 8 characters.';
 export const DISCARD_HEADER = 'Discard what you entered?';
@@ -933,11 +961,6 @@ export async function chooseOption(formField: Locator, value: string): Promise<v
 /** The select of `formField`, for what it shows as chosen. */
 export function selectOf(formField: Locator): Locator {
   return formField.locator(SELECT).first().locator(SELECT_TRIGGER);
-}
-
-/** The chosen items of the multiselect of `formField`. */
-export function tokensOf(formField: Locator): Locator {
-  return formField.locator(MULTISELECT).first().locator(MULTISELECT_TOKENS);
 }
 
 /** In the multiselect of `formField`: types `typed`, chooses the option of `value` and closes the list. */
