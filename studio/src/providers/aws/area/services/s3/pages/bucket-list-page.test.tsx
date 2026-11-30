@@ -688,6 +688,38 @@ describe('loading, empty and no match', () => {
     expect(engine.lists.at(-1)?.searchParams.has('prefix')).toBe(false);
   });
 
+  it('an empty answer, a bucket made meanwhile, "Refresh Buckets": the one row and the counter "(1)"', async () => {
+    open();
+    await waitFor(() => {
+      expect(emptySlot()).toHaveTextContent('No buckets');
+    });
+    expect(titleText()).toBe('General purpose buckets (0)');
+
+    engine.buckets = [bucket('only')];
+    fireEvent.click(action('Refresh Buckets'));
+
+    await expectNames(['only']);
+    expect(titleText()).toBe('General purpose buckets (1)');
+    expect(emptySlot()).toBeNull();
+  });
+
+  it('shown, left for the landing page and opened again after the emulator changed: a new request, the emulator’s buckets and not the one gone', async () => {
+    const { router } = await openLoaded([ALPHA, BETA]);
+    expect(engine.lists).toHaveLength(1);
+
+    await act(async () => {
+      await router.navigate('/aws/s3');
+    });
+    engine.buckets = [BETA, bucket('delta')];
+    await act(async () => {
+      await router.navigate('/aws/s3/buckets');
+    });
+
+    await expectNames(['beta', 'delta']);
+    expect(engine.lists.length).toBeGreaterThan(1);
+    expect(names()).not.toContain('alpha');
+  });
+
   it('a filter with two results: "2 matches"; with one: "1 match"', async () => {
     await openLoaded([bucket('alpha'), bucket('alto'), bucket('beta')]);
 
@@ -762,6 +794,27 @@ describe('the control that started a listing (decisions-needed 12)', () => {
       expect(names()).toHaveLength(10);
     });
     expect(isDisabled(preferencesButton())).toBe(false);
+  });
+
+  it('thirty buckets, 25 a page: the counter says more remain, "Next page" shows the other five and the exact count, "Previous page" the first 25 again', async () => {
+    await openThirty();
+    expect(titleText()).toBe('General purpose buckets (25+)');
+    expect(isDisabled(previousPage())).toBe(true);
+
+    fireEvent.click(nextPage());
+    await waitFor(() => {
+      expect(names()).toEqual(THIRTY.slice(25).map((b) => b.name));
+    });
+    expect(titleText()).toBe('General purpose buckets (30)');
+    expect(isDisabled(nextPage())).toBe(true);
+    expect(PAGE.findPagination()?.findCurrentPage().getElement()).toHaveTextContent('2');
+
+    fireEvent.click(previousPage());
+    await waitFor(() => {
+      expect(names()).toEqual(THIRTY.slice(0, 25).map((b) => b.name));
+    });
+    expect(PAGE.findPagination()?.findCurrentPage().getElement()).toHaveTextContent('1');
+    expect(engine.lists.every((url) => Number(url.searchParams.get('max-buckets')) <= 25)).toBe(true);
   });
 
   it('"Next page": while the page is in flight the pagination stays enabled; the filter and "Preferences" are disabled', async () => {
