@@ -10,6 +10,9 @@
 //   greeting, so a direct `Invoke` that returns `GREETING` proves the code is the one Studio wrote.
 // - `waitForState`: a function's `State` through `GetFunctionConfiguration`, waited for with a bound (the emulator
 //   takes 1 to 2 s from `Pending` to `Active`, R2), never with a sleep.
+// - `settledFunction` (issue 730, R5): a function is settled when Studio's own `isChanging` and `functionStatus`,
+//   applied to a direct `GetFunctionConfiguration`, say it is neither changing nor in any state but ready. The words
+//   of the emulator's states are Studio's to read, in `studio/src`; the support holds none for it.
 // - `LambdaSeeded`: the functions and roles a check makes, all named under the check's prefix `<p>`. When the check
 //   ends it deletes every function and every role of the emulator whose name starts with `<p>`, those Studio made
 //   during the check included, each role's attached policies detached first.
@@ -24,6 +27,7 @@ import path from 'node:path';
 
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { emulatorDir, readEmulatorFiles } from '../../support/emulator';
+import { loadStudio } from '../../support/studio-source';
 import { waitFor } from '../../support/wait';
 
 const REGION = 'us-east-1';
@@ -465,6 +469,79 @@ export async function waitForState(
   });
   caller.log(`direct GetFunctionConfiguration ${name}: State ${String(last)} (waited for ${state})`);
   return last;
+}
+
+/** How long a function may take to settle after it was made or changed (issue 730, design: 30 s). */
+export const SETTLE_BOUND_MS = 30_000;
+
+const STUDIO_LAMBDA = 'providers/aws/area/services/lambda';
+
+/** What Studio's `functionStatus` reads of a function, and what it gives for one that is not ready. */
+interface StudioFunctionState {
+  name: string;
+  durable: boolean;
+  environment: never[];
+  url: { kind: 'none' };
+  state?: string;
+  stateReason?: string;
+  lastUpdateStatus?: string;
+  lastUpdateStatusReason?: string;
+}
+
+const optionalText = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+
+/**
+ * Waits up to `SETTLE_BOUND_MS` until the function `name`, read directly with `GetFunctionConfiguration`, is settled
+ * as Studio reads it: `isChanging` of `queries.ts` is false and `functionStatus` of `components/function-status.ts`
+ * gives no status. Returns the configuration of that read. A status that is not "in progress" ends the wait at once.
+ * A function that does not settle is an `EnvError` when it was `given` (a check's Given does not hold) and a failure
+ * of the check when the check itself `changed` it; the error names Studio's text for the status and its reason.
+ */
+export async function settledFunction(
+  caller: Caller & Pick<Ctx, 'studioDir'>,
+  port: number,
+  name: string,
+  made: 'given' | 'changed',
+): Promise<FunctionConfiguration> {
+  const { isChanging } = await loadStudio<{
+    isChanging(read: { found: true; function: StudioFunctionState }): boolean;
+  }>(caller, `${STUDIO_LAMBDA}/queries.ts`);
+  const { functionStatus } = await loadStudio<{
+    functionStatus(fn: StudioFunctionState): { type: string; text: string; reason?: string } | undefined;
+  }>(caller, `${STUDIO_LAMBDA}/components/function-status.ts`);
+  let shown = 'not read';
+  type Outcome = { configuration: FunctionConfiguration } | { gone: true } | { stopped: true };
+  const settled = await waitFor(SETTLE_BOUND_MS, async (): Promise<Outcome | undefined> => {
+    const configuration = await functionConfigurationDirect(caller, port, name);
+    if (configuration === null) return { gone: true };
+    const fn: StudioFunctionState = {
+      name,
+      durable: false,
+      environment: [],
+      url: { kind: 'none' },
+      state: optionalText(configuration.State),
+      stateReason: optionalText(configuration.StateReason),
+      lastUpdateStatus: optionalText(configuration.LastUpdateStatus),
+      lastUpdateStatusReason: optionalText(configuration.LastUpdateStatusReason),
+    };
+    const status = functionStatus(fn);
+    if (status === undefined && !isChanging({ found: true, function: fn })) return { configuration };
+    shown = status === undefined ? 'changing' : `"${status.text}"${status.reason ? ` (${status.reason})` : ''}`;
+    if (status !== undefined && status.type !== 'in-progress') return { stopped: true };
+    return undefined;
+  });
+  if (settled !== undefined && 'configuration' in settled) {
+    caller.log(`direct GetFunctionConfiguration ${name}: settled as Studio reads it`);
+    return settled.configuration;
+  }
+  const why =
+    settled === undefined
+      ? `function ${name} was still ${shown} after ${String(SETTLE_BOUND_MS)} ms`
+      : 'gone' in settled
+        ? `function ${name} is not held by the emulator`
+        : `function ${name} is ${shown}`;
+  caller.log(why);
+  throw made === 'given' ? new EnvError(why) : new Error(why);
 }
 
 /** What a direct `Invoke` returned: its status, the function's error when it raised one, and the payload. */
@@ -1033,8 +1110,9 @@ export class LambdaSeeded {
   }
 
   /**
-   * `CreateFunction name` with the check's own code, then waits until it is `Active` (an `EnvError` when it is not
-   * within the bound). Returns its configuration as `GetFunctionConfiguration` gives it once `Active`.
+   * `CreateFunction name` with the check's own code, then waits until it is settled as Studio reads it
+   * (`settledFunction`; an `EnvError` when it is not within the bound). Returns its configuration as
+   * `GetFunctionConfiguration` gives it once settled.
    */
   async function(
     name: string,
@@ -1051,10 +1129,9 @@ export class LambdaSeeded {
       201,
       `direct CreateFunction ${name}`,
     );
-    const state = await waitForState(this.ctx, this.port, name);
-    if (state !== 'Active')
-      throw new EnvError(`function ${name} was ${String(state)}, not Active, within ${STATE_BOUND_MS} ms`);
-    if (options.url) await this.url(name);
+    const settled = await settledFunction(this.ctx, this.port, name, 'given');
+    if (!options.url) return settled;
+    await this.url(name);
     const configuration = await functionConfigurationDirect(this.ctx, this.port, name);
     if (configuration === null) throw new EnvError(`function ${name} is gone right after it was made`);
     return configuration;

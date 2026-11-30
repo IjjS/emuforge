@@ -32,7 +32,10 @@ export interface SentRequest {
 }
 
 /** The module at `studio/src/<relative>` of the checkout. */
-export async function loadStudio<T = Record<string, unknown>>(ctx: Ctx, relative: string): Promise<T> {
+export async function loadStudio<T = Record<string, unknown>>(
+  ctx: Pick<Ctx, 'studioDir'>,
+  relative: string,
+): Promise<T> {
   const file = path.join(ctx.studioDir, 'src', relative);
   if (!fs.existsSync(file)) throw new Error(`Studio source missing at ${file}`);
   return (await import(file)) as T;
