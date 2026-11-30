@@ -29,9 +29,9 @@ import {
 // the form keeps its values after a send, so the same message can be sent again, and "Clear" empties it.
 
 const TYPES: readonly SelectProps.Option[] = [
-  { value: 'String', label: 'String' },
-  { value: 'Number', label: 'Number' },
-  { value: 'Binary', label: 'Binary' },
+  { value: 'String', label: 'String', description: 'The value is sent as text.' },
+  { value: 'Number', label: 'Number', description: 'The value is sent as text and must be a number.' },
+  { value: 'Binary', label: 'Binary', description: 'The value is sent as bytes.' },
 ];
 
 /** What a FIFO queue does with a repeat (probe §2–§3): the send succeeds and nothing is added. */

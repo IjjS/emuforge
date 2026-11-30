@@ -59,9 +59,24 @@ function refused(status: number, type: string, message: string, queryCode?: stri
 
 const urlOf = (name: string) => `${AWS_HOST}/${name}`;
 
+interface KmsKey {
+  id: string;
+  spec: string;
+  state: 'Enabled' | 'Disabled';
+  aliases: string[];
+}
+
+const keyArn = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
+
 class FakeEngine {
   /** The queues the emulator holds, in its order. */
   queues: FakeQueue[] = [];
+  /** The keys the emulator holds for the key field. */
+  kmsKeys: KmsKey[] = [
+    { id: 'alpha', spec: 'SYMMETRIC_DEFAULT', state: 'Enabled', aliases: ['alias/alpha'] },
+    { id: 'rsa', spec: 'RSA_2048', state: 'Enabled', aliases: ['alias/rsa'] },
+    { id: 'off', spec: 'SYMMETRIC_DEFAULT', state: 'Disabled', aliases: ['alias/off'] },
+  ];
   readonly sent: Sent[] = [];
   /** A case's own answer to an operation; `undefined` from it leaves the emulator's. */
   readonly handlers = new Map<string, Handler>();
@@ -137,10 +152,45 @@ class FakeEngine {
     }
   }
 
+  /** A KMS answer, by the operation the SDK names in `X-Amz-Target`. */
+  private kms(operation: string, body: { KeyId?: string }): Response {
+    const key = this.kmsKeys.find(({ id }) => id === body.KeyId);
+    switch (operation) {
+      case 'ListKeys':
+        return Response.json({ Keys: this.kmsKeys.map(({ id }) => ({ KeyId: id, KeyArn: keyArn(id) })) });
+      case 'ListAliases':
+        return Response.json({
+          Aliases: this.kmsKeys.flatMap(({ id, aliases }) =>
+            aliases.map((AliasName) => ({ AliasName, TargetKeyId: id })),
+          ),
+        });
+      case 'DescribeKey':
+        return key === undefined
+          ? Response.json({ __type: 'NotFoundException', message: 'no such key' }, { status: 400 })
+          : Response.json({
+              KeyMetadata: {
+                KeyId: key.id,
+                Arn: keyArn(key.id),
+                KeyState: key.state,
+                KeySpec: key.spec,
+                KeyUsage: 'ENCRYPT_DECRYPT',
+                KeyManager: 'CUSTOMER',
+              },
+            });
+      default:
+        return Response.json({ __type: 'UnknownOperation', message: operation }, { status: 400 });
+    }
+  }
+
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(String(input), init);
     if (new URL(request.url).pathname === '/__emuforge/session') {
       return new Response(JSON.stringify({ token: 'emuforge-test-token-481' }), { status: 200 });
+    }
+    const target = request.headers.get('x-amz-target') ?? '';
+    if (target.startsWith('TrentService.')) {
+      const kmsBody = JSON.parse((await request.text()) || '{}') as { KeyId?: string };
+      return this.kms(target.split('.').at(-1) ?? '', kmsBody);
     }
     const operation = (request.headers.get('x-amz-target') ?? '').replace(/^AmazonSQS\./, '');
     const body = JSON.parse((await request.text()) || '{}') as Record<string, unknown>;
@@ -328,14 +378,24 @@ function toggleDeadLetter() {
   });
 }
 
-function deadLetterSelect() {
-  const found = PAGE.findSelect();
-  expect(found).not.toBeNull();
+function selectOf(label: string) {
+  const found = field(label).findControl()?.findSelect();
+  expect(found, label).toBeDefined();
   return found as NonNullable<typeof found>;
 }
 
-function optionLabels(): string[] {
-  return (deadLetterSelect().findDropdown().findOptions() ?? []).map((option) => text(option.findLabel().getElement()));
+function deadLetterSelect() {
+  return selectOf('Dead-letter queue');
+}
+
+function optionLabels(select = deadLetterSelect()): string[] {
+  return (select.findDropdown().findOptions() ?? []).map((option) => text(option.findLabel().getElement()));
+}
+
+function optionDescriptions(select = deadLetterSelect()): string[] {
+  return (select.findDropdown().findOptions() ?? []).map((option) =>
+    text(option.findDescription()?.getElement() ?? document.createElement('i')),
+  );
 }
 
 async function openChoices(expected: string[]) {
@@ -349,11 +409,54 @@ async function openChoices(expected: string[]) {
 
 async function chooseDeadLetter(name: string) {
   act(() => {
-    deadLetterSelect().selectOptionByValue(urlOf(name));
+    deadLetterSelect().selectOptionByValue(`${ARN}:${name}`);
   });
   await waitFor(() => {
-    expect(engine.of('GetQueueAttributes').some((sent) => sent.body['QueueUrl'] === urlOf(name))).toBe(true);
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain(name);
   });
+}
+
+function typeText(label: string, value: string) {
+  act(() => {
+    field(label).findControl()?.findInput()?.setInputValue(value);
+  });
+}
+
+function chooseEncryption(value: 'managed' | 'kms' | 'none') {
+  act(() => {
+    field('Encryption').findControl()?.findRadioGroup()?.findInputByValue(value)?.click();
+  });
+}
+
+async function chooseKey(id: string) {
+  act(() => {
+    selectOf('KMS key').openDropdown();
+  });
+  await waitFor(() => {
+    expect(optionLabels(selectOf('KMS key')).length).toBeGreaterThan(0);
+  });
+  act(() => {
+    selectOf('KMS key').selectOptionByValue(keyArn(id));
+  });
+}
+
+function addTag(key: string, value: string) {
+  act(() => {
+    PAGE.findAttributeEditor()?.findAddButton().click();
+  });
+  const rows = PAGE.findAttributeEditor()?.findRows() ?? [];
+  const row = rows.at(-1);
+  act(() => {
+    row?.findField(1)?.findControl()?.findInput()?.setInputValue(key);
+    row?.findField(2)?.findControl()?.findInput()?.setInputValue(value);
+  });
+}
+
+function tagErrors(): string[] {
+  return (PAGE.findAttributeEditor()?.findRows() ?? [])
+    .flatMap((row) => [row.findField(1)?.findError(), row.findField(2)?.findError()])
+    .map((error) => text(error?.getElement() ?? document.createElement('i')))
+    .filter((message) => message !== '');
 }
 
 function submitButton(): HTMLElement {
@@ -483,20 +586,79 @@ describe('"Create queue", checked before sending', () => {
 });
 
 describe('"Create queue", the dead-letter field', () => {
-  it('only queues of the chosen type; a type change clears a choice of the other type', async () => {
+  it('with Standard: the standard queues, described, and the description names the kind; with FIFO: the FIFO ones', async () => {
     await openForm([standardQueue('dead'), fifoQueue('dead.fifo'), standardQueue('plain')]);
     toggleDeadLetter();
 
+    expect(text(field('Dead-letter queue').findDescription()?.getElement() as HTMLElement)).toBe(
+      "Only standard queues: a dead-letter queue is of the queue's own type.",
+    );
     await openChoices(['dead', 'plain']);
-    await chooseDeadLetter('dead');
-    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('dead');
+    expect(optionDescriptions()).toEqual([`Standard · ${ARN}:dead`, `Standard · ${ARN}:plain`]);
 
     chooseType('fifo');
+    expect(text(field('Dead-letter queue').findDescription()?.getElement() as HTMLElement)).toBe(
+      "Only FIFO queues: a dead-letter queue is of the queue's own type.",
+    );
+    await openChoices(['dead.fifo']);
+    expect(optionDescriptions()).toEqual([`FIFO · ${ARN}:dead.fifo`]);
+  });
+
+  it('a FIFO queue chosen, then Standard: the choice is cleared and create is refused until a queue is chosen; the name or maximum receives changed keeps it', async () => {
+    await openForm([standardQueue('dead'), fifoQueue('dead.fifo')]);
+    typeName('orders.fifo');
+    chooseType('fifo');
+    toggleDeadLetter();
+    await openChoices(['dead.fifo']);
+    await chooseDeadLetter('dead.fifo');
+
+    typeName('jobs.fifo');
+    typeText('Maximum receives', '5');
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('dead.fifo');
+
+    chooseType('standard');
+    typeName('orders');
     expect(text(deadLetterSelect().findTrigger().getElement())).toContain('Choose a queue');
+    submit();
+    expect(fieldError('Dead-letter queue')).toBe('Choose a dead-letter queue.');
+    expect(engine.of('CreateQueue')).toEqual([]);
+
+    chooseType('fifo');
+    typeName('orders.fifo');
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('Choose a queue');
+    submit();
+    expect(fieldError('Dead-letter queue')).toBe('Choose a dead-letter queue.');
+    expect(engine.of('CreateQueue')).toEqual([]);
+  });
+
+  it('(order) the list for Standard answers after Type changed to FIFO: the field shows the FIFO list', async () => {
+    await openForm([standardQueue('dead'), fifoQueue('dead.fifo')]);
+    toggleDeadLetter();
+    let release: (answer: Answer) => void = () => undefined;
+    let held = false;
+    engine.on('ListQueues', () => {
+      if (held) {
+        return undefined;
+      }
+      held = true;
+      return new Promise<Answer>((resolve) => (release = resolve));
+    });
+    act(() => {
+      deadLetterSelect().openDropdown();
+    });
+    await waitFor(() => {
+      expect(engine.of('ListQueues')).toHaveLength(1);
+    });
+
+    chooseType('fifo');
+    await act(async () => {
+      release({ status: 200, body: { QueueUrls: [urlOf('dead')] } });
+      await Promise.resolve();
+    });
     await openChoices(['dead.fifo']);
   });
 
-  it('no queue of the type, no filter: "No standard queue in the emulator"; a filter zz matching none: "No standard queue name starts with zz"', async () => {
+  it('no queue of the kind: "No standard queues in the emulator", "No FIFO queues in the emulator"', async () => {
     await openForm([fifoQueue('dead.fifo')]);
     toggleDeadLetter();
 
@@ -504,19 +666,41 @@ describe('"Create queue", the dead-letter field', () => {
       deadLetterSelect().openDropdown();
     });
     await waitFor(() => {
-      expect(text(deadLetterSelect().findDropdown().getElement())).toContain('No standard queue in the emulator');
+      expect(text(deadLetterSelect().findDropdown().getElement())).toContain('No standard queues in the emulator');
+    });
+    act(() => {
+      deadLetterSelect().closeDropdown();
+    });
+
+    engine.queues = [standardQueue('dead')];
+    chooseType('fifo');
+    act(() => {
+      deadLetterSelect().openDropdown();
+    });
+    await waitFor(() => {
+      expect(text(deadLetterSelect().findDropdown().getElement())).toContain('No FIFO queues in the emulator');
+    });
+  });
+
+  it('a filter is sent as the name prefix', async () => {
+    await openForm([standardQueue('dead')]);
+    toggleDeadLetter();
+    act(() => {
+      deadLetterSelect().openDropdown();
+    });
+    await waitFor(() => {
+      expect(optionLabels()).toEqual(['dead']);
     });
 
     act(() => {
       deadLetterSelect().findFilteringInput()?.setInputValue('zz');
     });
     await waitFor(() => {
-      expect(text(deadLetterSelect().findDropdown().getElement())).toContain('No standard queue name starts with zz');
+      expect(engine.of('ListQueues').at(-1)?.body).toEqual({ MaxResults: 50, QueueNamePrefix: 'zz' });
     });
-    expect(engine.of('ListQueues').at(-1)?.body).toEqual({ MaxResults: 50, QueueNamePrefix: 'zz' });
   });
 
-  it('the list fails to load: the area’s read failure in the field, with a retry', async () => {
+  it('the list fails to load: the failure in the field, with a retry', async () => {
     engine.on('ListQueues', () => refused(500, 'InternalError', 'boom'));
     await openForm([standardQueue('dead')]);
     toggleDeadLetter();
@@ -525,7 +709,7 @@ describe('"Create queue", the dead-letter field', () => {
       deadLetterSelect().openDropdown();
     });
     await waitFor(() => {
-      expect(text(deadLetterSelect().findDropdown().getElement())).toContain('The queue list could not be read');
+      expect(text(deadLetterSelect().findDropdown().getElement())).toContain('The queues could not be loaded');
     });
     const retry = deadLetterSelect().findErrorRecoveryButton();
     expect(retry).not.toBeNull();
@@ -540,19 +724,207 @@ describe('"Create queue", the dead-letter field', () => {
     expect(engine.of('ListQueues').length).toBeGreaterThan(before);
   });
 
-  it('a chosen queue whose ARN cannot be read: the field shows the failure and the choice is cleared', async () => {
-    engine.on('GetQueueAttributes', () => refused(500, 'InternalError', 'boom'));
-    await openForm([standardQueue('dead')]);
+  it('a queue chosen and maximum receives 3, create: RedrivePolicy with the chosen ARN and 3, no read of the queue between the choice and the create', async () => {
+    const { router } = await openForm([standardQueue('dead')]);
+    typeName('orders');
     toggleDeadLetter();
     await openChoices(['dead']);
-
     await chooseDeadLetter('dead');
+    typeText('Maximum receives', '3');
+    const reads = engine.of('GetQueueAttributes').length;
+
+    submit();
 
     await waitFor(() => {
-      expect(fieldError('Dead-letter queue')).toContain('The queue could not be read');
+      expect(router.state.location.pathname).toBe('/aws/sqs/queues/queue/orders');
     });
-    expect(fieldError('Dead-letter queue')).toContain('InternalError: boom');
-    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('Choose a queue');
+    expect(engine.of('CreateQueue').map((sent) => sent.body)).toEqual([
+      {
+        QueueName: 'orders',
+        Attributes: { RedrivePolicy: `{"deadLetterTargetArn":"${ARN}:dead","maxReceiveCount":"3"}` },
+      },
+    ]);
+    const createdAt = engine.sent.findIndex((sent) => sent.operation === 'CreateQueue');
+    expect(engine.sent.slice(0, createdAt).filter((sent) => sent.operation === 'GetQueueAttributes')).toHaveLength(
+      reads,
+    );
+  });
+});
+
+describe('"Create queue", maximum message size', () => {
+  it('shows its rule; empty sends nothing, 2048 sends 2048', async () => {
+    await openForm();
+    expect(text(field('Maximum message size - optional').findConstraint()?.getElement() as HTMLElement)).toBe(
+      "In bytes, 1024 to 1048576. Empty: the emulator's own, 1048576.",
+    );
+    typeName('orders');
+    submit();
+    await waitFor(() => {
+      expect(engine.of('CreateQueue')).toHaveLength(1);
+    });
+    expect(engine.of('CreateQueue')[0]?.body).toEqual({ QueueName: 'orders' });
+  });
+
+  it('2048: MaximumMessageSize "2048"', async () => {
+    await openForm();
+    typeName('orders');
+    typeText('Maximum message size - optional', '2048');
+    submit();
+    await waitFor(() => {
+      expect(engine.of('CreateQueue')).toHaveLength(1);
+    });
+    expect(engine.of('CreateQueue')[0]?.body).toEqual({
+      QueueName: 'orders',
+      Attributes: { MaximumMessageSize: '2048' },
+    });
+  });
+
+  it.each(['1023', '1048577', '1.5', 'abc'])('%s: refused at the field, nothing sent', async (value) => {
+    await openForm();
+    typeName('orders');
+    typeText('Maximum message size - optional', value);
+
+    submit();
+
+    expect(fieldError('Maximum message size - optional')).toBe('Enter a whole number of bytes from 1024 to 1048576.');
+    expect(engine.of('CreateQueue')).toEqual([]);
+    expect(engine.of('GetQueueUrl')).toEqual([]);
+  });
+});
+
+describe('"Create queue", encryption', () => {
+  it('starts on "SQS managed key" with each option’s sentence; create sends neither KmsMasterKeyId nor SqsManagedSseEnabled', async () => {
+    await openForm();
+    const group = field('Encryption').findControl()?.findRadioGroup();
+    expect(group?.findInputByValue('managed')?.getElement().checked).toBe(true);
+    const sentences = (group?.findButtons() ?? []).map((button) => text(button.getElement()));
+    expect(sentences).toEqual([
+      'SQS managed keyNothing is sent. The queue reports SQS managed encryption.',
+      'KMS keyThe queue reports the chosen key.',
+      'NoneThe queue reports no encryption.',
+    ]);
+    typeName('orders');
+
+    submit();
+
+    await waitFor(() => {
+      expect(engine.of('CreateQueue')).toHaveLength(1);
+    });
+    expect(engine.of('CreateQueue')[0]?.body).toEqual({ QueueName: 'orders' });
+  });
+
+  it('"None": SqsManagedSseEnabled "false"', async () => {
+    await openForm();
+    typeName('orders');
+    chooseEncryption('none');
+
+    submit();
+
+    await waitFor(() => {
+      expect(engine.of('CreateQueue')).toHaveLength(1);
+    });
+    expect(engine.of('CreateQueue')[0]?.body['Attributes']).toEqual({ SqsManagedSseEnabled: 'false' });
+  });
+
+  it('"KMS key": the key field offers only enabled symmetric keys, with its description', async () => {
+    await openForm();
+    chooseEncryption('kms');
+
+    expect(text(field('KMS key').findDescription()?.getElement() as HTMLElement)).toBe(
+      'Only enabled symmetric keys: the emulator refuses a message sent under a disabled key, a key pending deletion and a key that is not symmetric.',
+    );
+    act(() => {
+      selectOf('KMS key').openDropdown();
+    });
+    await waitFor(() => {
+      expect(optionLabels(selectOf('KMS key'))).toEqual(['alias/alpha']);
+    });
+  });
+
+  it('"KMS key": without a key refused at the field; with one KmsMasterKeyId its ARN alone', async () => {
+    await openForm();
+    typeName('orders');
+    chooseEncryption('kms');
+
+    submit();
+    expect(fieldError('KMS key')).toBe('Choose a KMS key.');
+    expect(engine.of('CreateQueue')).toEqual([]);
+
+    await chooseKey('alpha');
+    submit();
+    await waitFor(() => {
+      expect(engine.of('CreateQueue')).toHaveLength(1);
+    });
+    expect(engine.of('CreateQueue')[0]?.body['Attributes']).toEqual({ KmsMasterKeyId: keyArn('alpha') });
+  });
+
+  it('back to "SQS managed key": the key field is gone and no key is sent', async () => {
+    await openForm();
+    typeName('orders');
+    chooseEncryption('kms');
+    await chooseKey('alpha');
+    chooseEncryption('managed');
+    expect(
+      PAGE.findAllFormFields().some((each) => text(each.findLabel()?.getElement() ?? document.body) === 'KMS key'),
+    ).toBe(false);
+
+    submit();
+
+    await waitFor(() => {
+      expect(engine.of('CreateQueue')).toHaveLength(1);
+    });
+    expect(engine.of('CreateQueue')[0]?.body).toEqual({ QueueName: 'orders' });
+  });
+});
+
+describe('"Create queue", tags', () => {
+  it('a = 1 and b = empty: both sent, the empty value kept', async () => {
+    await openForm();
+    typeName('orders');
+    addTag('a', '1');
+    addTag('b', '');
+
+    submit();
+
+    await waitFor(() => {
+      expect(engine.of('CreateQueue')).toHaveLength(1);
+    });
+    expect(engine.of('CreateQueue')[0]?.body).toEqual({ QueueName: 'orders', tags: { a: '1', b: '' } });
+  });
+
+  it.each([
+    [
+      'a key used twice',
+      [
+        ['a', '1'],
+        ['a', '2'],
+      ],
+      'This key is already used.',
+    ],
+    ['a key starting aws:', [['aws:x', '1']], 'A key cannot begin with “aws:”.'],
+    ['a key of 129 characters', [['k'.repeat(129), '1']], 'A key can have up to 128 characters.'],
+    ['a value of 257 characters', [['a', 'v'.repeat(257)]], 'A value can have up to 256 characters.'],
+  ] as const)('%s: refused at its row, nothing sent', async (_name, rows, message) => {
+    await openForm();
+    typeName('orders');
+    for (const [key, value] of rows) {
+      addTag(key, value);
+    }
+
+    submit();
+
+    expect(tagErrors()).toEqual([message]);
+    expect(engine.of('CreateQueue')).toEqual([]);
+    expect(engine.of('GetQueueUrl')).toEqual([]);
+  });
+
+  it('a 51st row cannot be added', async () => {
+    await openForm();
+    for (let index = 0; index < 50; index += 1) {
+      addTag(`k${String(index)}`, '');
+    }
+    expect(PAGE.findAttributeEditor()?.findAddButton().getElement()).toHaveAttribute('aria-disabled', 'true');
+    expect(text(PAGE.findAttributeEditor()?.getElement() as HTMLElement)).toContain('A queue can have up to 50 tags.');
   });
 });
 
@@ -604,6 +976,29 @@ describe('"Create queue", sent', () => {
     await waitFor(() => {
       expect(formAlertElement()?.contains(document.activeElement)).toBe(true);
     });
+  });
+
+  it('a refused CreateQueue keeps the chosen key, queue, size and tags', async () => {
+    engine.on('CreateQueue', () => refused(400, 'InvalidParameterValue', 'no'));
+    await openForm([standardQueue('dead')]);
+    typeName('orders');
+    typeText('Maximum message size - optional', '2048');
+    chooseEncryption('kms');
+    await chooseKey('alpha');
+    toggleDeadLetter();
+    await openChoices(['dead']);
+    await chooseDeadLetter('dead');
+    addTag('a', '1');
+
+    submit();
+
+    await waitFor(() => {
+      expect(formAlert()).toContain('Create queue failed');
+    });
+    expect(text(selectOf('KMS key').findTrigger().getElement())).toContain('alias/alpha');
+    expect(text(deadLetterSelect().findTrigger().getElement())).toContain('dead');
+    expect(field('Maximum message size - optional').findControl()?.findInput()?.getInputValue()).toBe('2048');
+    expect(PAGE.findAttributeEditor()?.findRows()).toHaveLength(1);
   });
 
   it.each(['GetQueueUrl', 'CreateQueue'])(

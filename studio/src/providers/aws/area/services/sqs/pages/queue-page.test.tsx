@@ -483,6 +483,7 @@ describe('opening a queue', () => {
       URL: `${urlOf('orders')}As the emulator returns it. Studio never sends a request to this address.`,
       ARN: `${ARN}:orders`,
       Type: 'Standard',
+      Encryption: '-',
       Available: '3',
       'In flight': '1',
       Delayed: '1',
@@ -498,6 +499,20 @@ describe('opening a queue', () => {
     expect(screen.getByText('These queues are in your local emulator')).toBeInTheDocument();
     const crumbs = (PAGE.findBreadcrumbGroup()?.findBreadcrumbLinks() ?? []).map((crumb) => text(crumb.getElement()));
     expect(crumbs).toEqual(['EmuForge', 'AWS', 'SQS', 'Queues', 'orders']);
+  });
+
+  it.each([
+    ['SqsManagedSseEnabled true', { SqsManagedSseEnabled: 'true' }, 'SQS managed key'],
+    [
+      'a KmsMasterKeyId',
+      { SqsManagedSseEnabled: 'false', KmsMasterKeyId: 'arn:aws:kms:us-east-1:000000000000:key/k1' },
+      'arn:aws:kms:us-east-1:000000000000:key/k1',
+    ],
+    ['SqsManagedSseEnabled false and no key', { SqsManagedSseEnabled: 'false' }, 'None'],
+  ])('the details show "Encryption" for %s', async (_case, extra, expected) => {
+    await openQueue({ name: 'plain', attributes: { ...PLAIN.attributes, ...extra } });
+
+    expect(details()['Encryption']).toBe(expected);
   });
 
   it('a dead-letter queue: the queues it is one for, as links; no read on a tab change or a refresh', async () => {
@@ -1153,6 +1168,28 @@ describe('the send form', () => {
     const found = field(label).findError()?.getElement();
     return found === undefined ? undefined : text(found);
   }
+
+  it('an attribute’s "Type": String, Number and Binary each show their sentence', async () => {
+    await openSend(PLAIN);
+    act(() => {
+      editor().findAddButton().click();
+    });
+    const select = editor().findRow(1)?.findField(2)?.findControl()?.findSelect();
+    act(() => {
+      select?.openDropdown();
+    });
+    const options = select?.findDropdown().findOptions() ?? [];
+    expect(
+      options.map((option) => [
+        text(option.findLabel().getElement()),
+        text(option.findDescription()?.getElement() ?? document.createElement('i')),
+      ]),
+    ).toEqual([
+      ['String', 'The value is sent as text.'],
+      ['Number', 'The value is sent as text and must be a number.'],
+      ['Binary', 'The value is sent as bytes.'],
+    ]);
+  });
 
   it('an empty body, a body over MaximumMessageSize, a delay outside 0 to 900 → refused before sending', async () => {
     await openSend(PLAIN);

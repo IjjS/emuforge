@@ -6,7 +6,11 @@ import {
   bytesToBase64,
   formattedJson,
   maxReceivesMessage,
+  maximumMessageSize,
+  maximumMessageSizeMessage,
+  moveRateMessage,
   nameFromArn,
+  queueEncryption,
   queueNameFromUrl,
   queueNameMessage,
   queuePath,
@@ -154,5 +158,44 @@ describe('"Create queue": maximum receives (issue 489)', () => {
     for (const text of ['0', '1001', '2.5', '', 'abc']) {
       expect(maxReceivesMessage(text), text).toBe('Enter a whole number from 1 to 1000.');
     }
+  });
+});
+
+describe('"Create queue": maximum message size (issue 681)', () => {
+  it('empty, 1024, 2048 and 1048576: no message, the number read when there is one', () => {
+    for (const text of ['', '1024', '2048', '1048576']) {
+      expect(maximumMessageSizeMessage(text), text).toBeUndefined();
+    }
+    expect(maximumMessageSize('')).toBeUndefined();
+    expect(maximumMessageSize('2048')).toBe(2048);
+  });
+
+  it('1023, 1048577, 1.5 and abc: the rule', () => {
+    for (const text of ['1023', '1048577', '1.5', 'abc']) {
+      expect(maximumMessageSizeMessage(text), text).toBe('Enter a whole number of bytes from 1024 to 1048576.');
+      expect(maximumMessageSize(text), text).toBeUndefined();
+    }
+  });
+});
+
+describe('"Start": messages per second (issue 681)', () => {
+  it('empty, 1 and 500: no message; 0, 501, 1.5 and abc: the rule', () => {
+    for (const text of ['', '1', '500']) {
+      expect(moveRateMessage(text), text).toBeUndefined();
+    }
+    for (const text of ['0', '501', '1.5', 'abc']) {
+      expect(moveRateMessage(text), text).toBe('Enter a whole number from 1 to 500.');
+    }
+  });
+});
+
+describe('a queue’s encryption (issue 681)', () => {
+  it('reads SQS managed key, the key as read, or None', () => {
+    expect(queueEncryption(queueSettings({ SqsManagedSseEnabled: 'true' }))).toBe('SQS managed key');
+    expect(queueEncryption(queueSettings({}))).toBeUndefined();
+    expect(queueEncryption(queueSettings({ SqsManagedSseEnabled: 'false', KmsMasterKeyId: 'alias/orders' }))).toBe(
+      'alias/orders',
+    );
+    expect(queueEncryption(queueSettings({ SqsManagedSseEnabled: 'false' }))).toBe('None');
   });
 });
