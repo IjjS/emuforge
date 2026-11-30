@@ -933,8 +933,13 @@ describe('tags', () => {
 describe('the tag limit', () => {
   it('a 51st row cannot be added: "Add tag" is unavailable at 50 rows with the reason', async () => {
     await opened();
-    for (let index = 0; index < 50; index += 1) addTag(`k${String(index)}`, 'v');
+    for (let index = 0; index < 50; index += 1) {
+      act(() => {
+        PAGE.findAttributeEditor()?.findAddButton().click();
+      });
+    }
 
+    expect(PAGE.findAttributeEditor()?.findRows()).toHaveLength(50);
     expect(PAGE.findAttributeEditor()?.findAddButton().getElement()).toHaveAttribute('aria-disabled', 'true');
     expect(PAGE.findAttributeEditor()?.getElement().textContent).toContain('A table can have up to 50 tags.');
   });
