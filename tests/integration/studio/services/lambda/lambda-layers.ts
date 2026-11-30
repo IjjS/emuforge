@@ -70,6 +70,24 @@ export function layerFixture(ctx: Ctx, port: number, tag: string) {
       );
     },
     catalogue,
+    /**
+     * The code of the emulator's refusal of a direct `PublishLayerVersion` of `name`, read now (issue 721, R2): the
+     * check holds no code of the emulator's own.
+     */
+    async refusalCode(name: string, marker: string): Promise<string> {
+      const reply = await lambdaDirect(
+        ctx,
+        port,
+        'POST',
+        versionPath(name),
+        {},
+        { Content: { ZipFile: archive(marker).toString('base64') } },
+      );
+      if ('error' in reply) throw new Error(reply.error);
+      expect(reply.status, `a direct PublishLayerVersion of ${name} is refused: ${reply.body}`).toBe(400);
+      expect(reply.errorType, `the code of the direct refusal: ${reply.body}`).toBeTruthy();
+      return reply.errorType ?? '';
+    },
     async createFunction() {
       const seeded = new LambdaSeeded(ctx, port, prefix);
       await seeded.function(prefix, {

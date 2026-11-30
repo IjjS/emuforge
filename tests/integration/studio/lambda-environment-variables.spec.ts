@@ -32,12 +32,15 @@ import {
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
 
-/** The six keys in the order of R1: upper case, then `_`, then lower case. */
-const BY_KEY = ['BETA', 'MID', 'ZETA', '_under', 'alpha', 'beta2'];
+/**
+ * The six keys in the order of R1: an upper-case letter, then `_`, then a lower-case letter, each compared at a place
+ * inside a key (`ZETA`, `Z_under`, `Zeta`), since the emulator takes no key that starts with `_` (issue 721, R3).
+ */
+const BY_KEY = ['BETA', 'MID', 'ZETA', 'Z_under', 'Zeta', 'alpha'];
 
 /** The six variables, `MID` with the value `mid`, written in the order of `keys`. */
 function six(keys: readonly string[], mid: string): Record<string, string> {
-  const values: Record<string, string> = { ZETA: '1', alpha: '2', MID: mid, BETA: '4', _under: '5', beta2: '6' };
+  const values: Record<string, string> = { ZETA: '1', alpha: '2', MID: mid, BETA: '4', Z_under: '5', Zeta: '6' };
   return Object.fromEntries(keys.map((key) => [key, values[key] ?? '']));
 }
 
@@ -91,12 +94,12 @@ test('studio.lambda-environment-variables-are-listed-by-key', async ({ ctx, page
   const name = `${p}-six`;
   await seeded.function(name, {
     runtime: PYTHON.id,
-    environment: six(['ZETA', 'alpha', 'MID', 'BETA', '_under', 'beta2'], '3'),
+    environment: six(['ZETA', 'alpha', 'MID', 'Z_under', 'BETA', 'Zeta'], '3'),
     code: { zip: envZip(), handler: PYTHON_HANDLER },
   });
 
   await lines.line(
-    'S2, the tab "Configuration" → the rows of "Environment variables" are `BETA` `4`, `MID` `3`, `ZETA` `1`, `_under` `5`, `alpha` `2`, `beta2` `6`, in that order',
+    'S2, the tab "Configuration" → the rows of "Environment variables" are `BETA` `4`, `MID` `3`, `ZETA` `1`, `Z_under` `5`, `Zeta` `6`, `alpha` `2`, in that order',
     async () => {
       await openOnTest(page, name);
       await toConfiguration(page, name);
@@ -107,10 +110,10 @@ test('studio.lambda-environment-variables-are-listed-by-key', async ({ ctx, page
   await lines.line(
     'The six set directly again, sent in another order, with `MID`=`3b`; "Refresh" → the same six rows in the same places, `MID` now `3b`; once more with `MID`=`3c` and a third order sent, "Refresh" → the same places, `MID` `3c`',
     async () => {
-      await setDirect(ctx, port, name, ['MID', 'beta2', 'ZETA', '_under', 'BETA', 'alpha'], '3b');
+      await setDirect(ctx, port, name, ['MID', 'Zeta', 'ZETA', 'Z_under', 'BETA', 'alpha'], '3b');
       await functionPage(page, name).refresh.click(ACTION);
       await expectRows(page, rowsOf('3b'), 'after the first "Refresh"');
-      await setDirect(ctx, port, name, ['alpha', '_under', 'beta2', 'BETA', 'ZETA', 'MID'], '3c');
+      await setDirect(ctx, port, name, ['alpha', 'Z_under', 'Zeta', 'BETA', 'ZETA', 'MID'], '3c');
       await functionPage(page, name).refresh.click(ACTION);
       await expectRows(page, rowsOf('3c'), 'after the second "Refresh"');
     },

@@ -12,6 +12,7 @@ import {
   expandHeader,
   expectExecutionLog,
   expectNamed,
+  nextTestInvocation,
   pairGroups,
   responsesOf,
   confirmDelete,
@@ -170,19 +171,21 @@ test('studio.apigateway-test-a-method-shows-answer-and-log', async ({ ctx, page 
   await textbox(panel, 'Path with query').fill('/echo?from=studio');
   await textbox(panel, 'Headers').fill('X-Check: yes');
   await textbox(panel, 'Body').fill('{"sent": true}');
+  const echoInvoked = nextTestInvocation(page);
   await button(panel, 'Test').click();
   await answered('200');
   await expect(panel.getByRole('heading', { name: 'Response', exact: true })).toBeVisible();
   await expect(panel.locator('pre').nth(0)).toHaveText(known);
-  await expectExecutionLog(panel, 'GET', '/echo');
+  await expectExecutionLog(panel, f.rest, echoInvoked, 'GET', '/echo');
 
   await button(methodOf(resourceOf(page, '/any'), 'ANY'), 'Test').click();
   await expect.poll(() => pairValue(panel, 'Method')).toBe('ANY');
   await expect(panel.locator(sel(ui.findSelect()))).toHaveCount(0);
   await expect(panel.getByRole('radio')).toHaveCount(0);
+  const anyInvoked = nextTestInvocation(page);
   await button(panel, 'Test').click();
   await expect(panel.locator('pre').nth(0)).toHaveText(anyKnown);
-  await expectExecutionLog(panel, 'ANY', '/any');
+  await expectExecutionLog(panel, f.rest, anyInvoked, 'ANY', '/any');
   await answered('200');
 
   await button(methodOf(resourceOf(page, '/echo'), 'POST'), 'Test').click();

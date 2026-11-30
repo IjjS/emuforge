@@ -25,6 +25,7 @@ import {
   link,
   loadingOf,
   methodOf,
+  nextTestInvocation,
   pageHeading,
   pairValue,
   policyStatements,
@@ -44,6 +45,7 @@ import {
   warnings,
   type Fixture,
 } from './services/apigateway/apigateway';
+import type { APIGateway } from '@aws-sdk/client-api-gateway';
 import type { Page } from '@playwright/test';
 
 /** The API's screen as Create method leaves it: its "Resources" part asked for. */
@@ -84,14 +86,21 @@ async function createMockGet(page: Page, id: string, resourcePath: string, body:
 }
 
 /** Tests the method `verb` of the resource at `resourcePath` from the screen and waits for its answer. */
-async function testFromScreen(page: Page, resourcePath: string, verb: string, body: string): Promise<void> {
+async function testFromScreen(
+  page: Page,
+  rest: APIGateway,
+  resourcePath: string,
+  verb: string,
+  body: string,
+): Promise<void> {
   await button(methodOf(resourceOf(page, resourcePath), verb), 'Test').click();
   const panel = testPanel(page);
   await expect.poll(() => pairValue(panel, 'Method')).toBe(verb);
+  const invoked = nextTestInvocation(page);
   await button(panel, 'Test').click();
   await expect.poll(() => pairValue(panel, 'Status code')).toBe('200');
   await expect(panel.locator('pre').nth(0)).toHaveText(body);
-  await expectExecutionLog(panel, verb, resourcePath);
+  await expectExecutionLog(panel, rest, invoked, verb, resourcePath);
 }
 
 test('studio.apigateway-build-a-rest-api-with-a-mock-and-call-it', async ({ ctx, page }) => {
@@ -174,7 +183,7 @@ test('studio.apigateway-create-method-with-a-lambda-gives-the-permission', async
   const statements = await policyStatements(f.lambda, fn.name);
   expect(statements.filter((statement) => allowsApi(statement, id))).toHaveLength(1);
 
-  await testFromScreen(page, '/', 'ANY', fn.answer);
+  await testFromScreen(page, f.rest, '/', 'ANY', fn.answer);
 });
 
 test('studio.apigateway-lambda-permission-conflict-is-verified', async ({ ctx, page }) => {
@@ -283,5 +292,5 @@ test('studio.apigateway-create-method-refusals-leave-nothing-half-made', async (
     httpMethod: 'GET',
   });
 
-  await testFromScreen(page, '/', 'POST', known);
+  await testFromScreen(page, f.rest, '/', 'POST', known);
 });

@@ -712,23 +712,61 @@ export const expandControl = (scope: Locator) => scope.locator(sel(ui.findExpand
 /** The open "Test method" panel. */
 export const testPanel = (page: Page) => page.getByRole('region', { name: 'Test method', exact: true });
 
+/** The page's own `TestInvokeMethod`: the API, the resource and the verb its request named, and the emulator's answer. */
+export interface TestInvocation {
+  restApiId: string;
+  resourceId: string;
+  verb: string;
+  /** The answer's body as it reached the page. */
+  body: string;
+}
+
+const TEST_INVOKE_PATH = /\/restapis\/([^/]+)\/resources\/([^/]+)\/methods\/([^/]+)$/;
+
 /**
- * The open "Test method" panel shows, drawn, the emulator's execution log of an invocation of `verb` on
- * `resourcePath`: the log's one line that names a method and a resource names these two, whole.
+ * Listens for the page's next `TestInvokeMethod` and its answer. Called before the "Test" click that sends it, awaited
+ * after: the answer is read as it reached the page, not asked for a second time.
  */
-export async function expectExecutionLog(panel: Locator, verb: string, resourcePath: string): Promise<void> {
+export function nextTestInvocation(page: Page): Promise<TestInvocation> {
+  return page
+    .waitForResponse(
+      (response) => response.request().method() === 'POST' && TEST_INVOKE_PATH.test(new URL(response.url()).pathname),
+      { timeout: 60_000 },
+    )
+    .then(async (response) => {
+      const [, restApiId, resourceId, verb] = TEST_INVOKE_PATH.exec(new URL(response.url()).pathname)!;
+      return {
+        restApiId: decodeURIComponent(restApiId!),
+        resourceId: decodeURIComponent(resourceId!),
+        verb: decodeURIComponent(verb!),
+        body: await response.text(),
+      };
+    });
+}
+
+/**
+ * The open "Test method" panel shows, under "Log", the whole `log` text of the emulator's answer to the page's own
+ * `TestInvokeMethod`, and that invocation was of `verb` on the resource at `resourcePath` (the emulator's own path
+ * of the resource the request named). The log's lines are the emulator's: none of their form is asserted.
+ */
+export async function expectExecutionLog(
+  panel: Locator,
+  rest: APIGateway,
+  invocation: Promise<TestInvocation>,
+  verb: string,
+  resourcePath: string,
+): Promise<void> {
+  const invoked = await invocation;
+  expect(invoked.verb, 'the verb the page asked the emulator to test').toBe(verb);
+  const resource = await rest.getResource({ restApiId: invoked.restApiId, resourceId: invoked.resourceId });
+  expect(resource.path, 'the path of the resource the page asked the emulator to test').toBe(resourcePath);
+  const answer = JSON.parse(invoked.body) as { log?: unknown };
+  if (typeof answer.log !== 'string') throw new Error("the emulator's answer to TestInvokeMethod holds no log text");
+  expect(answer.log, "the log of the emulator's answer").not.toBe('');
   await expect(panel.getByRole('heading', { name: 'Log', exact: true })).toBeVisible();
   const log = panel.locator('pre').nth(1);
   await expect(log).toBeVisible();
-  // One line of the log, after its time, is exactly the method and the whole resource path: the line ends where the
-  // path ends, so the log of `/hello` is not taken for the log of `/`.
-  const wanted = `: HTTP Method: ${verb}, Resource Path: ${resourcePath}`;
-  await expect
-    .poll(async () => {
-      const lines = ((await log.textContent()) ?? '').split('\n').map((line) => line.trimEnd());
-      return lines.filter((line) => /^\S+ : HTTP Method: /.test(line));
-    }, 'the lines of the shown log that name a method and a resource')
-    .toEqual([expect.stringMatching(new RegExp(`^\\S+ ${escapeText(wanted)}$`))]);
+  await expect.poll(() => log.textContent(), 'the log the panel shows, whole').toBe(answer.log);
 }
 
 /** A Cloudscape alert below `scope`. */
