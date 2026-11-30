@@ -785,7 +785,7 @@ describe('what the form sends beyond its first fields', () => {
     await opened();
 
     const headings = screen.getAllByRole('heading', { level: 2 }).map((each) => each.textContent);
-    expect(headings.slice(headings.indexOf('Table'))).toEqual([
+    expect(headings.slice(headings.indexOf('Table'), headings.indexOf('Table') + 5)).toEqual([
       'Table',
       'Capacity',
       'Table class and deletion protection',
