@@ -454,6 +454,29 @@ export class VpcSeeded {
     return id;
   }
 
+  /** `CreateVpc cidr` with no tag at all; its id. Found again by its id alone, so it is removed with the rest. */
+  async bareVpc(cidr: string): Promise<string> {
+    const answer = await given(this.ctx, this.port, 'CreateVpc', { CidrBlock: cidr });
+    const id = this.id(answer, `the VPC ${cidr}`, 'vpc', 'vpcId');
+    this.vpcs.add(id);
+    return id;
+  }
+
+  /** Takes the VPC `vpcId`, made by Studio's own request, as the check's: it is removed with the rest. */
+  adopt(vpcId: string): void {
+    this.vpcs.add(vpcId);
+  }
+
+  /** Takes the internet gateway `id`, made by Studio's own request, as the check's. */
+  adoptGateway(id: string): void {
+    this.gateways.add(id);
+  }
+
+  /** `DetachInternetGateway`. */
+  async detach(gatewayId: string, vpcId: string): Promise<void> {
+    await given(this.ctx, this.port, 'DetachInternetGateway', { InternetGatewayId: gatewayId, VpcId: vpcId });
+  }
+
   /** `CreateSubnet cidr` in `vpcId`, named `name` when given, in `zone` when given; its id. */
   async subnet(vpcId: string, name: string | undefined, cidr: string, zone?: string): Promise<string> {
     if (name !== undefined) this.named(name);
