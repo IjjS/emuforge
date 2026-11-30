@@ -633,10 +633,10 @@ export function required(text: string | null | undefined, what: string): string 
 const ROWS_BOUND = 100;
 
 /**
- * The data rows of the table `table` as shown, each a record of its column headings' texts to its cells' texts (a
- * column without a heading, as the selection column, left out). Rows, cells and headings are found with Cloudscape's
- * table selectors (`findRows`, `findBodyCell`, `findColumnHeaders`); a row lacking a cell of a headed column is not
- * a data row.
+ * The data rows of the table `table` as shown, each a record of its column headings' texts to its cells' texts (the
+ * selection column, the cell holding the row's selection area, and a column without a heading left out). Rows, cells,
+ * headings and selection areas are found with Cloudscape's table selectors (`findRows`, `findBodyCell`,
+ * `findColumnHeaders`, `findRowSelectionArea`); a row lacking a cell of a headed column is not a data row.
  */
 export async function rowsOf(table: Locator): Promise<Record<string, string>[]> {
   const headers = inside(wrapper.findTable().findColumnHeaders());
@@ -644,31 +644,35 @@ export async function rowsOf(table: Locator): Promise<Record<string, string>[]> 
   const columns = await table.locator(headers).count();
   const count = Math.min(await table.locator(rows).count(), ROWS_BOUND);
   const cells: string[][] = [];
+  const selections: string[] = [];
   for (let r = 1; r <= count; r++) {
     const row: string[] = [];
     for (let c = 1; c <= columns; c++) row.push(inside(wrapper.findTable().findBodyCell(r, c)));
     cells.push(row);
+    selections.push(inside(wrapper.findTable().findRowSelectionArea(r)));
   }
   return table.evaluate(
-    (root, { headers, cells }) => {
+    (root, { headers, cells, selections }) => {
       const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       const names = [...root.querySelectorAll(headers)].map((th) => norm(th.textContent));
       const read: Record<string, string>[] = [];
-      for (const row of cells) {
+      cells.forEach((row, r) => {
+        const selection = root.querySelector(selections[r] ?? '');
         const record: Record<string, string> = {};
         let whole = true;
         row.forEach((selector, i) => {
           const name = names[i] ?? '';
           if (name === '') return;
           const cell = root.querySelector(selector);
+          if (selection !== null && cell !== null && cell.contains(selection)) return;
           if (cell === null) whole = false;
           else record[name] = norm(cell.textContent);
         });
         if (whole) read.push(record);
-      }
+      });
       return read;
     },
-    { headers, cells },
+    { headers, cells, selections },
   );
 }
 

@@ -177,7 +177,8 @@ test('studio.states-start-standard-execution-and-see-it-end', async ({ ctx, page
   const seeded = new StatesSeeded(ctx, port, p);
   const role = await seeded.plainRole(`${p}-role`);
   const name = `${p}-walk`;
-  const states: Record<string, object> = { W: { Type: 'Wait', Seconds: 3, Next: 'P01' } };
+  // A Wait of 10 seconds (the pm's decision of 2026-11-30), so S6 reads "Running" after the start on a slow machine too.
+  const states: Record<string, object> = { W: { Type: 'Wait', Seconds: 10, Next: 'P01' } };
   for (let i = 1; i <= 13; i++) {
     const id = `P${String(i).padStart(2, '0')}`;
     states[id] = i === 13 ? { Type: 'Pass', End: true } : { Type: 'Pass', Next: `P${String(i + 1).padStart(2, '0')}` };
