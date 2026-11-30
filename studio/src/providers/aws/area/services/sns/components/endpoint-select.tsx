@@ -1,10 +1,13 @@
 import FormField from '@cloudscape-design/components/form-field';
+import Link from '@cloudscape-design/components/link';
 import type { SelectProps } from '@cloudscape-design/components/select';
 import type { ReactNode, Ref } from 'react';
 
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { lambdaFunctionChoices, type LambdaFunctionChoice } from '../../../components/lambda-function-choices';
+import { CREATE_FUNCTION_PATH, CREATE_QUEUE_PATH } from '../../../components/resource-paths';
+import { useFollow } from '../../../components/use-follow';
 import { noQueuesText, queueChoices, type QueueItem } from '../../../components/queue-topic-choices';
 import type { DeliveryProtocol } from '../api';
 import { queueFieldDescription } from '../format';
@@ -16,6 +19,19 @@ import { queueFieldDescription } from '../format';
 
 /** The endpoint chosen: a queue as the area's list gave it (its ARN and URL), a function by its ARN. */
 export type EndpointChoice = ({ protocol: 'sqs' } & QueueItem) | ({ protocol: 'lambda' } & LambdaFunctionChoice);
+
+/** The way to the create form, under the field, so an empty list still leads to making what it would hold. */
+function CreateLink({ path, children }: { path: string; children: string }) {
+  const follow = useFollow();
+  return (
+    <>
+      None to choose?{' '}
+      <Link href={path} onFollow={follow}>
+        {children}
+      </Link>
+    </>
+  );
+}
 
 /** The field's label for `protocol`: "Queue" or "Function". */
 const LABELS: Record<DeliveryProtocol, string> = { sqs: 'Queue', lambda: 'Function' };
@@ -48,7 +64,12 @@ function QueueField({
   const source = { ...queueChoices(engineOrigin, { kind }), ready: topicFifo !== undefined };
   const description = topicFifo === undefined ? undefined : queueFieldDescription(topicFifo);
   return (
-    <FormField label={LABELS.sqs} errorText={errorText} description={description}>
+    <FormField
+      label={LABELS.sqs}
+      errorText={errorText}
+      description={description}
+      constraintText={<CreateLink path={CREATE_QUEUE_PATH}>Create queue</CreateLink>}
+    >
       <ChoiceSelect<QueueItem>
         source={source}
         connection={connection}
@@ -80,7 +101,11 @@ function FunctionField({
 }: EndpointSelectProps) {
   const source = { ...lambdaFunctionChoices(engineOrigin), ready: topicFifo !== undefined };
   return (
-    <FormField label={LABELS.lambda} errorText={errorText}>
+    <FormField
+      label={LABELS.lambda}
+      errorText={errorText}
+      constraintText={<CreateLink path={CREATE_FUNCTION_PATH}>Create function</CreateLink>}
+    >
       <ChoiceSelect<LambdaFunctionChoice>
         source={source}
         connection={connection}
