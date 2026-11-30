@@ -1,5 +1,5 @@
 // The Upload page and "Create folder" (issue 480, task 3) for the checks: their words and parts, the rows of the
-// files as shown, and the direct `ListMultipartUploads`. Files are given to the page's picker from memory.
+// files as shown, and the direct calls of a refused upload. Files are given to the page's picker from memory.
 
 import type { Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
@@ -13,9 +13,6 @@ export function uploadAddress(name: string, prefix = ''): string {
   const base = `/aws/s3/bucket/${encodeURIComponent(name)}/upload`;
   return prefix === '' ? base : `${base}?${new URLSearchParams({ prefix }).toString()}`;
 }
-
-/** What the bucket keeps at most in the emulator (requirement, "Sizes"). */
-export const BUCKET_LIMIT = 67108864;
 
 export const MIB = 1024 * 1024;
 
@@ -102,17 +99,6 @@ export function uploadLink(page: Page) {
     .first();
 }
 
-/** The keys of the multipart uploads a direct `ListMultipartUploads` of `bucket` lists. */
-export async function multipartUploadsDirect(env: DirectEnv, port: number, bucket: string): Promise<string[]> {
-  const answer = await s3Direct(env, port, { method: 'GET', pathname: `/${bucket}`, query: [['uploads', '']] });
-  expect(
-    'error' in answer ? answer.error : answer.status,
-    `direct ListMultipartUploads ${bucket}: ${shownDirect(answer)}`,
-  ).toBe(200);
-  const body = 'error' in answer ? '' : answer.body;
-  return [...body.matchAll(/<Upload>[\s\S]*?<Key>([^<]*)<\/Key>[\s\S]*?<\/Upload>/g)].map((m) => m[1]);
-}
-
 /**
  * The emulator's message when `body` is put as `key` in one direct `PutObject` of `bucket`, which it refuses. A refusal
  * leaves the bucket as it was.
@@ -134,54 +120,15 @@ export async function putRefusalDirect(
   return refusalMessage(answer, `direct PutObject ${bucket}/${key}`);
 }
 
-/**
- * The emulator's message when a direct multipart upload of `key` in `bucket` sends `part` as its part 1, which it
- * refuses; the upload is aborted again, and `ListMultipartUploads` must list none of `key` afterwards.
- */
-export async function partRefusalDirect(
-  env: DirectEnv,
-  port: number,
-  bucket: string,
-  key: string,
-  part: Buffer,
-  contentType: string,
-): Promise<string> {
-  const path = objectPath(bucket, key);
-  const created = await s3Direct(env, port, {
-    method: 'POST',
-    pathname: path,
-    query: [['uploads', '']],
-    headers: { 'content-type': contentType },
-  });
-  expect('error' in created ? created.error : created.status, `direct CreateMultipartUpload ${bucket}/${key}`).toBe(
-    200,
+/** `DeleteBucket bucket`, directly: the bucket is gone from the emulator afterwards (issue 721, R4). */
+export async function deleteBucketDirect(env: DirectEnv, port: number, bucket: string): Promise<void> {
+  const answer = await s3Direct(env, port, { method: 'DELETE', pathname: `/${bucket}` });
+  expect('error' in answer ? answer.error : answer.status, `direct DeleteBucket ${bucket}: ${shownDirect(answer)}`).toBe(
+    204,
   );
-  const uploadId = /<UploadId>([^<]*)<\/UploadId>/.exec('error' in created ? '' : created.body)?.[1] ?? '';
-  expect(uploadId, `direct CreateMultipartUpload ${bucket}/${key}: its upload id`).not.toBe('');
-  try {
-    const answer = await s3Direct(env, port, {
-      method: 'PUT',
-      pathname: path,
-      query: [
-        ['partNumber', '1'],
-        ['uploadId', uploadId],
-      ],
-      body: part,
-    });
-    return refusalMessage(answer, `direct UploadPart 1 of ${bucket}/${key}`);
-  } finally {
-    const aborted = await s3Direct(env, port, { method: 'DELETE', pathname: path, query: [['uploadId', uploadId]] });
-    expect('error' in aborted ? aborted.error : aborted.status, `direct AbortMultipartUpload ${bucket}/${key}`).toBe(
-      204,
-    );
-  }
 }
 
-/**
- * `message` as a pattern that a row's status must match: the emulator's words exactly, with only the count of bytes
- * the bucket would hold left open, since it counts each request's own overhead.
- */
-export function refusalPattern(message: string): RegExp {
-  const escaped = message.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^Failed: ${escaped.replace(/holding \d+ bytes/, 'holding \\d+ bytes')}$`);
+/** A row's status for a refused file: "Failed: " and the emulator's message, whole. */
+export function failedText(message: string): string {
+  return `Failed: ${message}`;
 }

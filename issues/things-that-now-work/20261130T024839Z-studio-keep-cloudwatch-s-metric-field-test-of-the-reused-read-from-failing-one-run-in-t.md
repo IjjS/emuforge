@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|cloudwatch.metric-field|flaky-reuse-read-test
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/services/cloudwatch/components/metric-field.test.tsx
 Issue-Commit: 6b124a26332e9fe28eec19c5f6d2ed86c9bea66d
 
 # Keep CloudWatch's metric-field test of the reused read from failing one run in three

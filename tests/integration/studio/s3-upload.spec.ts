@@ -1,13 +1,14 @@
 // The Upload page and "Create folder" (issue 480, task 3) in the built app served by `bun run serve`, in front of a
 // real engine and the run's emulator (test-criteria.md, Integration): files are put in a folder, one `PutObject` up
-// to 8 MiB and in parts above; the emulator's refusal is shown, and a refused multipart upload is aborted; "Create
-// folder" puts the empty object of a new folder and refuses one that already exists.
+// to 8 MiB and in parts above; the emulator's refusal is shown; "Create folder" puts the empty object of a new folder
+// and refuses one that already exists.
 //
-// `studio.s3-upload-puts-files-in-a-folder`, `studio.s3-upload-shows-the-emulator-refusal`,
-// `studio.s3-upload-in-parts-aborts-on-refusal`, `studio.s3-create-folder`.
+// `studio.s3-upload-puts-files-in-a-folder`, `studio.s3-upload-shows-the-emulator-refusal`, `studio.s3-create-folder`.
+// (`studio.s3-upload-in-parts-aborts-on-refusal` was removed by issue 721, requirement R4: the emulator refuses no
+// part for a bucket's size any more.)
 //
 // "The test's client" is the check's own signed requests to the emulator. Every bucket carries the check's prefix
-// `<p>`. The files are given to the page's picker from memory. Words, parts and `ListMultipartUploads`:
+// `<p>`. The files are given to the page's picker from memory. Words, parts and the direct calls of a refusal:
 // `services/s3/s3-upload.ts`; the object calls: `services/s3/s3-object-page.ts`; the Objects tab:
 // `services/s3/s3-objects.ts`; `Seeded`: `services/s3/s3.ts`.
 
@@ -15,35 +16,26 @@ import { expect, startStack, test } from './support';
 import { ACTION, addressOf } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
-import { objectKeysDirect, Seeded } from './services/s3/s3';
+import { bucketNamesDirect, objectKeysDirect, Seeded } from './services/s3/s3';
 import { flashTexts, openObjectsTab } from './services/s3/s3-bucket-page';
-import { getObjectDirect, headObjectDirect, putObjectWith } from './services/s3/s3-object-page';
+import { getObjectDirect, headObjectDirect } from './services/s3/s3-object-page';
 import { expectKeys, objectsAddress, objectsTab } from './services/s3/s3-objects';
 import {
   addFiles,
-  BUCKET_LIMIT,
   createFolder,
+  deleteBucketDirect,
+  failedText,
   fileRows,
   folderCreated,
   folderExists,
   MIB,
-  multipartUploadsDirect,
-  partRefusalDirect,
   putRefusalDirect,
   randomFile,
-  refusalPattern,
   uploadAddress,
   uploadedText,
   uploadLink,
   uploadPage,
 } from './services/s3/s3-upload';
-
-/** Puts four objects of 15 MiB (60 MiB) into `bucket` with the test's client. */
-async function fill(ctx: Parameters<typeof putObjectWith>[0], port: number, bucket: string): Promise<void> {
-  for (let i = 0; i < 4; i++) {
-    await putObjectWith(ctx, port, bucket, `fill/${String(i)}.bin`, randomFile('fill', 15 * MIB).buffer);
-  }
-}
 
 test('studio.s3-upload-puts-files-in-a-folder', async ({ ctx, page }) => {
   test.setTimeout(180_000);
@@ -113,13 +105,24 @@ test('studio.s3-upload-shows-the-emulator-refusal', async ({ ctx, page }) => {
   const name = `${p}-full`;
   const seeded = new Seeded(ctx, port);
   await seeded.bucket(name);
-  await fill(ctx, port, name);
   const file = randomFile('eight.bin', 8 * MIB);
 
+  // Issue 721 (requirement R4): the emulator keeps no size limit for a bucket any more, so the refusal is the one it
+  // still gives, a bucket that is gone; its words are read from the emulator in this run.
   await lines.line(
-    'Upload the file → its row reads "Failed:" with the emulator\'s message naming the 67108864 bytes the bucket keeps, the page says "Uploaded 0 of 1 files.", and the emulator holds no object of the file\'s name',
+    'With the Upload page of `<p>-full` open and the bucket then deleted directly, add a file of 8 MiB and "Upload" → its row reads "Failed:" with the message of the emulator\'s refusal, the one a direct `PutObject` into `<p>-full` answers in the same run; the page says "Uploaded 0 of 1 files."; the emulator lists no bucket `<p>-full`',
     async () => {
+      // The page is open once its own read of the bucket (`ListBuckets` with the name as prefix) is answered: it shows
+      // its form before that, and a bucket deleted before the answer is "No bucket" with no form. Nothing on the
+      // screen tells the two apart, so the check waits for that answer.
+      const lookedUp = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return response.request().method() === 'GET' && url.pathname === '/' && url.searchParams.get('prefix') === name;
+      }, ACTION);
       await page.goto(uploadAddress(name));
+      expect((await lookedUp).status(), "the page's own read of the bucket").toBe(200);
+      await expect(uploadPage(page).upload, 'the Upload page of the bucket, open').toBeVisible(ACTION);
+      await deleteBucketDirect(ctx, port, name);
       await addFiles(page, [file]);
       await uploadPage(page).upload.click(ACTION);
       await expect
@@ -128,63 +131,10 @@ test('studio.s3-upload-shows-the-emulator-refusal', async ({ ctx, page }) => {
       const status = (await fileRows(page))[0]?.status ?? '';
       ctx.log(`the row: ${status}`);
       await expect.poll(() => flashTexts(page), { message: 'the flash', ...ACTION }).toContain(uploadedText(0, 1));
-      expect(await objectKeysDirect(ctx, port, name), `a direct ListObjectsV2 of ${name}`).not.toContain(file.name);
-      // The emulator's own words for the same file in one PutObject, read now: "storing … would leave the bucket".
       const message = await putRefusalDirect(ctx, port, name, file.name, file.buffer, file.mimeType);
       ctx.log(`direct PutObject refused: ${message}`);
-      expect(message, 'the direct refusal names the limit').toContain(String(BUCKET_LIMIT));
-      expect(status, "the row: the emulator's message of a single PutObject").toMatch(refusalPattern(message));
-    },
-  );
-
-  lines.end();
-});
-
-test('studio.s3-upload-in-parts-aborts-on-refusal', async ({ ctx, page }) => {
-  test.setTimeout(180_000);
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'upload-fullm');
-  const name = `${p}-fullm`;
-  const seeded = new Seeded(ctx, port);
-  await seeded.bucket(name);
-  await fill(ctx, port, name);
-  const file = randomFile('twelve.bin', 12 * MIB);
-
-  await lines.line(
-    'Upload the file → its row reads "Failed:" with the emulator\'s message that recording a part would leave the bucket past the 67108864 bytes it keeps (`UploadPart` refuses, requirement "Sizes"); the emulator holds no object of the file\'s name, and `ListMultipartUploads` of the test\'s client lists no upload for its key',
-    async () => {
-      await page.goto(uploadAddress(name));
-      await addFiles(page, [file]);
-      await uploadPage(page).upload.click(ACTION);
-      await expect
-        .poll(async () => (await fileRows(page))[0]?.status ?? '', { message: 'the row', timeout: 60_000 })
-        .toMatch(/^Failed:/);
-      const status = (await fileRows(page))[0]?.status ?? '';
-      ctx.log(`the row: ${status}`);
-      expect(await objectKeysDirect(ctx, port, name), `a direct ListObjectsV2 of ${name}`).not.toContain(file.name);
-      await expect
-        .poll(() => multipartUploadsDirect(ctx, port, name), {
-          message: `a direct ListMultipartUploads of ${name}`,
-          ...ACTION,
-        })
-        .not.toContain(file.name);
-      // The emulator's own words for the file's first 8 MiB part, read now: "recording part 1 would leave the bucket".
-      const message = await partRefusalDirect(
-        ctx,
-        port,
-        name,
-        file.name,
-        file.buffer.subarray(0, 8 * MIB),
-        file.mimeType,
-      );
-      ctx.log(`direct UploadPart refused: ${message}`);
-      expect(message, 'the direct refusal names the limit').toContain(String(BUCKET_LIMIT));
-      expect(status, "the row: the emulator's message of a part").toMatch(refusalPattern(message));
-      expect(await multipartUploadsDirect(ctx, port, name), 'no upload left after the direct one').not.toContain(
-        file.name,
-      );
+      expect(status, "the row: the emulator's message of a single PutObject").toBe(failedText(message));
+      expect(await bucketNamesDirect(ctx, port, name), `a direct ListBuckets for ${name}`).not.toContain(name);
     },
   );
 
