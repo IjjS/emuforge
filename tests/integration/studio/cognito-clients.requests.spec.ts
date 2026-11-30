@@ -207,10 +207,8 @@ test('studio.cognito-request-update-a-client', async ({ ctx, studio }) => {
       TokenValidityUnits: { AccessToken: 'minutes', IdToken: 'hours', RefreshToken: 'days' },
     })
   ).id;
-  const rotating = (await seed.client(pool, `${prefix}-rot`, {
-      RefreshTokenRotation: { Feature: 'ENABLED' },
-      ExplicitAuthFlows: [clients.REFRESH_FLOW],
-    })).id;
+  // Made without the refresh flow: the emulator refuses a client with rotation on and that flow (focused-r2-1.log).
+  const rotating = (await seed.client(pool, `${prefix}-rot`, { RefreshTokenRotation: { Feature: 'ENABLED' } })).id;
   const forSave = async (client: string) => {
     const read = await clients.readClientForSave(studio.endpoint, pool, client, studio.signal);
     if (read.kind !== 'found') throw new Error(`readClientForSave of ${client}: ${read.kind}`);
