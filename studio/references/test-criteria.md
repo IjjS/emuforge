@@ -35,7 +35,7 @@ removes the browser checks outside it, each with its reason.
 - Given <what the emulator holds, and where it came from>
   - [ ] <the developer does the task> → <what the screen shows> and <what the emulator holds afterwards>
 
-### Request — <check id>                one request check; the id is studio.<service>-request-<slug>
+### Request — <check id>                one request check; the id is studio.<service>-request-<slug> (`studio.request-<slug>` for a check of no service)
 - Given <what the emulator holds, made directly>
   - [ ] <the request function>, with <the input a screen gives it> → <its result as the screens read it> and <what the emulator reports afterwards>
 

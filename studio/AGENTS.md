@@ -107,7 +107,8 @@ studio/
   user sees and does, with Testing Library. A worker writes the unit tests its brief's scenarios ask.
 - Integration checks, in `/tests/integration/studio`, are written by the plan, against the real engine and a real
   emulator. Flows through the built app are browser checks, of a service's core scenarios only (listing, creating,
-  changing and deleting reflected in the emulator; the safety checks). Studio's requests are request checks: each
+  changing and deleting reflected in the emulator; the safety checks) and, beyond them, a browser check that
+  holds a reading inside a component or a page (`references/test-criteria.md`, Readings). Studio's requests are request checks: each
   request function, with each shape of input its screens give it, called outside a browser
   (`references/test-criteria.md`). Everything else is a unit test.
 - Fixtures and fakes exist only in test files and under `src/test/`. A test reads Studio's English text unless it

@@ -55,7 +55,7 @@ the plan set. The module's `references/workflow.md` and `references/test-criteri
      the set when the workflow skips the design for the issue's kind.
    - `test-criteria.md`, from the requirement: per unit, the unit-test scenarios that are its worker's end
      condition; for the issue, the scenarios its integration tests will be, each of the kind the module's
-     `references/test-criteria.md` gives it (for Studio: a browser check for a core scenario only, a request check
+     `references/test-criteria.md` gives it (for Studio: a browser check for a core scenario and, beyond them, a browser check that holds a reading inside a component or a page (`references/test-criteria.md`, Readings), a request check
      for each request function and shape of input its screens give it, a unit test for everything else). When you
      can already tell that an integration test will be left out (the issue is too slight, or the test would cost
      more than it shows), say so here, with the reason. If the issue will make no integration changes, record the
