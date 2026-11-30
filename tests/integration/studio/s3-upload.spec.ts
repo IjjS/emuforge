@@ -112,8 +112,15 @@ test('studio.s3-upload-shows-the-emulator-refusal', async ({ ctx, page }) => {
   await lines.line(
     'With the Upload page of `<p>-full` open and the bucket then deleted directly, add a file of 8 MiB and "Upload" → its row reads "Failed:" with the message of the emulator\'s refusal, the one a direct `PutObject` into `<p>-full` answers in the same run; the page says "Uploaded 0 of 1 files."; the emulator lists no bucket `<p>-full`',
     async () => {
+      // The page is open once its own read of the bucket (`ListBuckets` with the name as prefix) is answered: it shows
+      // its form before that, and a bucket deleted before the answer is "No bucket" with no form. Nothing on the
+      // screen tells the two apart, so the check waits for that answer.
+      const lookedUp = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return response.request().method() === 'GET' && url.pathname === '/' && url.searchParams.get('prefix') === name;
+      }, ACTION);
       await page.goto(uploadAddress(name));
-      // The page is open once it has read the bucket and shows its form; a bucket deleted before that is "No bucket".
+      expect((await lookedUp).status(), "the page's own read of the bucket").toBe(200);
       await expect(uploadPage(page).upload, 'the Upload page of the bucket, open').toBeVisible(ACTION);
       await deleteBucketDirect(ctx, port, name);
       await addFiles(page, [file]);
