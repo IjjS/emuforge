@@ -687,6 +687,32 @@ describe.each([DELETION, PERMANENT])('$scenario', (flow) => {
   });
 });
 
+describe('a tag changed from the detail page', () => {
+  const tagFlow = (scenario: string) => {
+    const flow = CHANGES.find((item) => item.scenario === scenario);
+    if (flow === undefined) throw new Error(`Missing ${scenario}`);
+    return flow;
+  };
+
+  it.each([
+    ['"Add tag" with a key and a value', 'tag addition', 'TagResource', { Tags: [ADDED_TAG] }],
+    [
+      '"Edit" of a tag with a new value',
+      'tag editing',
+      'TagResource',
+      { Tags: [{ Key: ORIGINAL_TAG.Key, Value: NEXT_TAG_VALUE }] },
+    ],
+    ['"Remove" confirmed', 'tag removal', 'UntagResource', { TagKeys: [ORIGINAL_TAG.Key] }],
+  ])('%s sends one %s request with that tag alone', async (_what, scenario, operation, command) => {
+    const { calls, count } = openLifecycle();
+    await submitEdit(tagFlow(scenario));
+    await waitFor(() => expect(successFlash(tagFlow(scenario).result)).toBeVisible());
+    expect(count(operation)).toBe(1);
+    expect(count(operation === 'TagResource' ? 'UntagResource' : 'TagResource')).toBe(0);
+    expect(calls).toHaveBeenCalledWith(operation, { SecretId: NAME, ...command });
+  });
+});
+
 it('disables both DeleteSecret entry points after a 501 and keeps other operations available', async () => {
   openLifecycle({
     handler: (operation) =>
