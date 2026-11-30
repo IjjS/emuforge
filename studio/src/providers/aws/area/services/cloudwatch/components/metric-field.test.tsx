@@ -173,16 +173,20 @@ it('reuses the read while focused and starts another after returning focus', asy
   act(() => trigger.focus());
   namespace.openDropdown();
   await checkOption('Namespace', 'App');
-  namespace.openDropdown();
-  namespace.openDropdown();
-  await checkOption('Namespace', 'App');
+  // Kept open and focused: the dropdown stays as it is, so the read made for this opening is the only one.
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'));
+  expect(field('Namespace').getElement()).toContainElement(document.activeElement as HTMLElement);
+  await checkOption('Namespace', 'Other');
+  expect(listNamespaces).toHaveBeenCalledTimes(1);
+
+  // Focus leaves the field, which closes it, and comes back to the trigger; the next opening reads again.
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
+  act(() => trigger.focus());
   expect(listNamespaces).toHaveBeenCalledTimes(1);
   namespace.openDropdown();
-  act(() => {
-    trigger.blur();
-    trigger.focus();
-  });
   await waitFor(() => expect(listNamespaces).toHaveBeenCalledTimes(2));
+  await checkOption('Namespace', 'App');
 });
 
 it('switches to text with the chosen values and clears the choices when switched off', async () => {
