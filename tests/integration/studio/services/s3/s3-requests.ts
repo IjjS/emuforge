@@ -604,7 +604,8 @@ export type Seeded = ReturnType<typeof seeded>;
 /** The Given of one check, and its cleanup (the head of this file). */
 export function seeded(ctx: Ctx, tag: string) {
   const port = ctx.emulatorPort;
-  const prefix = checkPrefix(ctx, tag);
+  // Qualified by service: the cleanup sweeps by this prefix, which no other service's tag may start with.
+  const prefix = checkPrefix(ctx, `s3-${tag}`);
   const s3 = new S3({ ...config(ctx, port), forcePathStyle: true });
   const kms = new KMS(config(ctx, port));
   const sqs = new SQS(config(ctx, port));
