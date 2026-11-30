@@ -184,6 +184,8 @@ export function CreateQueuePage({ connection }: ScreenPageProps) {
   const [taken, setTaken] = useState<string>();
   const [failure, setFailure] = useState<FlashItem>();
   const [pending, setPending] = useState(false);
+  // The name of a dead-letter queue a change of Type cleared, told at its field until another is chosen.
+  const [clearedName, setClearedName] = useState<string>();
 
   const nameRef = useRef<InputProps.Ref>(null);
   const deadLetterRef = useRef<SelectProps.Ref>(null);
@@ -401,6 +403,7 @@ export function CreateQueuePage({ connection }: ScreenPageProps) {
                       if (kind !== form.kind) {
                         // A chosen dead-letter queue is of the other type now: the emulator would refuse it.
                         change({ kind, deadLetter: undefined });
+                        setClearedName(form.deadLetterOn ? form.deadLetter?.name : undefined);
                       }
                     }}
                   />
@@ -451,7 +454,6 @@ export function CreateQueuePage({ connection }: ScreenPageProps) {
                       source={kmsKeyChoices(engineOrigin, { spec: 'SYMMETRIC_DEFAULT' })}
                       connection={connection}
                       things="KMS keys"
-                      ariaLabel="KMS key"
                       placeholder="Choose a KMS key"
                       selectRef={keyRef}
                       invalid={messages.key !== undefined}
@@ -471,6 +473,7 @@ export function CreateQueuePage({ connection }: ScreenPageProps) {
                   checked={form.deadLetterOn}
                   onChange={({ detail }) => {
                     change({ deadLetterOn: detail.checked });
+                    setClearedName(undefined);
                   }}
                 >
                   Set a dead-letter queue
@@ -481,12 +484,16 @@ export function CreateQueuePage({ connection }: ScreenPageProps) {
                       label="Dead-letter queue"
                       description={`Only ${kindWord(form.kind)} queues: a dead-letter queue is of the queue's own type.`}
                       errorText={deadLetterError}
+                      {...(clearedName !== undefined && chosen === undefined
+                        ? {
+                            constraintText: `${clearedName} was cleared: a dead-letter queue is of the queue's own type.`,
+                          }
+                        : {})}
                     >
                       <ChoiceSelect<QueueItem>
                         source={queueChoices(engineOrigin, { kind: form.kind, redriveAllow: true })}
                         connection={connection}
                         things="queues"
-                        ariaLabel="Dead-letter queue"
                         placeholder="Choose a queue"
                         none={noQueuesText(form.kind)}
                         selectRef={deadLetterRef}

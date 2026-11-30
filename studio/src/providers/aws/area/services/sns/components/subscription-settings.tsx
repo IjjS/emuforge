@@ -138,7 +138,6 @@ function DeadLetterEditor({
           connection={connection}
           things="queues"
           none={noQueuesText(topicFifo === true ? 'fifo' : 'standard')}
-          ariaLabel={DEAD_LETTER_LABEL}
           fixed={NO_DEAD_LETTER}
           fixedDescription={NO_DEAD_LETTER_ON_SETTINGS}
           triggerVariant="option"

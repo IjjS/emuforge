@@ -718,3 +718,33 @@ describe('Create subscription, the endpoint and dead-letter choices (issue 681, 
     expect(text(deadLetterSelect().findTrigger().getElement())).toContain('audit');
   });
 });
+
+describe('Create subscription, the checkbox and the field names (issue 681, critique)', () => {
+  beforeEach(() => {
+    sent.length = 0;
+  });
+
+  it('the checkbox follows the endpoint field and the dead-letter queue field follows the checkbox', async () => {
+    open();
+    await loaded();
+    const queue = screen.getByText('Queue', { selector: 'label, label *' });
+    const allow = screen.getByText('Allow this topic to deliver to it');
+    const deadLetter = screen.getByText('Dead-letter queue', { selector: 'label, label *' });
+    const after = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(queue.compareDocumentPosition(allow) & after).toBeTruthy();
+    expect(allow.compareDocumentPosition(deadLetter) & after).toBeTruthy();
+  });
+
+  it('each choice keeps one accessible name from its field label, said once', async () => {
+    open();
+    await loaded();
+    const names = screen
+      .getAllByRole('button', { name: /Queue|Dead-letter queue/ })
+      .map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
+    expect(screen.getAllByRole('button', { name: /^Queue/ }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: /^Dead-letter queue/ }).length).toBeGreaterThan(0);
+    for (const name of names) {
+      expect(name).not.toMatch(/(Queue|Dead-letter queue) \1/);
+    }
+  });
+});
