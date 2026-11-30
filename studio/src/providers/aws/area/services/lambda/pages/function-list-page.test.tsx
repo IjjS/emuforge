@@ -826,6 +826,45 @@ describe('the filter', () => {
     expect(resultsCount()).toBe('1 match');
   });
 
+  it('a filter that one function matches: the count beside the filter reads "1 match"; two: "2 matches" (issue 730)', async () => {
+    await openLoaded([{ name: 'ab-one' }, { name: 'ab-two' }, { name: 'cd' }]);
+
+    applyFilter('ab-');
+    await expectNames(['ab-one', 'ab-two']);
+    expect(resultsCount()).toBe('2 matches');
+
+    applyFilter('ab-one');
+    await expectNames(['ab-one']);
+    expect(resultsCount()).toBe('1 match');
+  });
+
+  it('"Create Event Function" in the header: the create form’s route, opened by Studio’s router with no document load (issue 730)', async () => {
+    const { router } = await openLoaded();
+    const create = action('Create Event Function');
+
+    // A button handled by the router: a link with an address would be followed by the browser as a document load.
+    expect(create.closest('a')).toBeNull();
+    expect(fireEvent.click(create)).toBe(true);
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/aws/lambda/functions/create');
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Create Event Function' })).toBeInTheDocument();
+  });
+
+  it('a function’s name chosen: the function’s route with its name as the h1, followed by Studio’s router and not as a document load (issue 730)', async () => {
+    const { router } = await openLoaded();
+    const link = within(tableElement()).getByRole('link', { name: 'report' });
+
+    // A click the router handled is one the browser does not follow.
+    expect(fireEvent.click(link)).toBe(false);
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/aws/lambda/functions/function/report');
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'report' })).toBeInTheDocument();
+  });
+
   it('a filter whose matches lie after other names, more than a page of them: page 1 a page of matches, "Next page" the rest, no name twice', async () => {
     const matches = many(30);
     engine.functions = [...many(20, 'e'), ...matches, ...many(3, 'g')];

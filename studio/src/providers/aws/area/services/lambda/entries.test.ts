@@ -75,3 +75,16 @@ describe("Lambda's landing page and list (issue 699)", () => {
     }
   });
 });
+
+describe("Lambda's function page paths that name a tab by a segment (issue 730)", () => {
+  const FUNCTION_PATH = '/aws/lambda/functions/function/orders';
+
+  it.each(['code', 'configuration', 'test', 'monitor', 'aliases', 'versions'])(
+    'shows the area’s "No screen yet" page at …/function/<name>/%s, below the function’s own screen',
+    (segment) => {
+      expect(areaPage(FUNCTION_PATH)).toMatchObject({ kind: 'screen', params: { name: 'orders' } });
+      const page = areaPage(`${FUNCTION_PATH}/${segment}`);
+      expect(page).toMatchObject({ kind: 'part', service: { route: '/lambda' }, first: { address: '/aws/lambda' } });
+    },
+  );
+});
