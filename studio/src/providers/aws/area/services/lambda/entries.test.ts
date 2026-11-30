@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { areaPage } from '../../area-page';
+import { areaPage, areaPageTitle } from '../../area-page';
 import { entryFaults } from '../../entries';
 import { collectScreens } from '../../screens';
 import { ENTRIES, INTRODUCTION } from './entries';
@@ -84,7 +84,13 @@ describe("Lambda's function page paths that name a tab by a segment (issue 730)"
     (segment) => {
       expect(areaPage(FUNCTION_PATH)).toMatchObject({ kind: 'screen', params: { name: 'orders' } });
       const page = areaPage(`${FUNCTION_PATH}/${segment}`);
-      expect(page).toMatchObject({ kind: 'part', service: { route: '/lambda' }, first: { address: '/aws/lambda' } });
+      expect(page).toMatchObject({
+        kind: 'part',
+        service: { route: '/lambda' },
+        first: { address: '/aws/lambda' },
+        above: { params: { name: 'orders' } },
+      });
+      expect(areaPageTitle(page)).toBe('No screen yet');
     },
   );
 });
