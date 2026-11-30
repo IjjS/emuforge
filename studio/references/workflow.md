@@ -30,6 +30,9 @@ that order. Its screens serve those tasks and need not match the AWS console (`a
 - The AWS service's list of entries, by the rule in `aws-area.md`, "A service's entries".
 - The service's tasks, each with the operations it calls, in order of importance, the core ones marked; and which of
   them this issue builds.
+- For an issue that moves a service's checks to the kinds of `references/test-criteria.md`, every place the
+  service's code reads an answer of the emulator's to decide what a screen shows, found by the search there
+  (Readings), with what holds each, and every line the search gave with what it is.
 - The parameter table for AWS area create and modify forms, by `create-forms.md`.
 - The routes and the layer of each screen: Studio's own, or a provider area (`/aws/...`).
 - What is out of scope, and why.
@@ -71,6 +74,7 @@ that unit (`languages.md`, "Adding a string"). Text inside a provider area is En
 
 The units pass their fast checks. `crit` critiques each changed screen on the built app of the issue branch
 (`critique.md`). Clear the critique before `rev` reviews the implementation and unit tests. The plan then
-writes and runs the integration tests from stage 3 (`tests/integration/AGENTS.md`), and `rev` reviews those
-changes against the scenarios. The issue branch passes its whole check after its reviews, and the `pm` merges
-on that record. See the PM skill's `references/lead.md` for the stage order and omissions.
+writes and runs the integration tests from stage 3, a browser check for each browser scenario and a request check
+for each request scenario (`tests/integration/AGENTS.md`), and `rev` reviews those changes against the scenarios.
+The issue branch passes its whole check after its reviews, and the `pm` merges on that record. See the PM skill's
+`references/lead.md` for the stage order and omissions.

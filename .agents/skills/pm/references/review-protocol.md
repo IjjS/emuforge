@@ -97,8 +97,13 @@ praise, no summaries. A finding without a location and a fix is not a finding.
   - **test-criteria**: the module's `references/test-criteria.md` form; each line is observable and maps to one
     test; every coverage axis is checked or marked `(Not Scope)`; success and failure are paired; each case sits at
     the lowest level that can prove it; a studio screen that reads again after a change has the unit case of those
-    reads answering in another order (`studio/references/test-criteria.md`); an engine case waits for what it
-    asserts (`engine/references/test-criteria.md`). A tests-stage omission has a reason consistent with the
+    reads answering in another order (`studio/references/test-criteria.md`); a studio scenario has the kind that
+    file gives it: a browser scenario is a core one or holds a reading inside a component or a page, every request
+    function the issue's screens call has a request scenario for each shape of input they give it, and everything
+    else is a unit scenario; an issue that moves a service's checks lists every reading its search gave, each held
+    or with the reason it is not; no scenario holds the emulator's own limits, messages, codes or formats word for
+    word, or takes elapsed time as its passing condition; an engine case waits for what it asserts
+    (`engine/references/test-criteria.md`). A tests-stage omission has a reason consistent with the
     confirmed scenarios.
   - **breakdown**: every criteria line belongs to exactly one unit or to the plan's integration tests; each unit is
     `e<n>` or `s<n>`, never both sides; owned files do not overlap between parallel units; the order leaves the
@@ -116,7 +121,9 @@ praise, no summaries. A finding without a location and a fix is not a finding.
 - **tests**: read only the integration changes under `tests/integration/` against the merge base with main.
   Read `test-criteria.md`, the focused run record and any referenced omission reasons as evidence. A runnable
   affected ID has a passing result for the submitted tests. Each test maps to a confirmed scenario and each
-  scenario is covered or has a reason recorded for its omission. Check the tests, support and manifest rows
+  scenario is covered, by a check of its kind (a browser check or a request check), or has a reason recorded for
+  its omission. No check holds the emulator's own limits, messages, codes or formats word for word; none takes
+  elapsed time as its passing condition. Check the tests, support and manifest rows
   against `tests/integration/AGENTS.md`, including isolation, cleanup, condition waits, loopback and Studio
   selectors and settled assertions. Keep product code, unit tests and implementation review files outside this
   round.
