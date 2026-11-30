@@ -7,8 +7,8 @@ import { NameText } from '../../../components/name-text';
 import { OPERATIONS } from '../machines-api';
 
 // "Delete state machine {name}?" (issue 86, requirement, "Deleting a state machine"; design task 6): from S1 and S3,
-// the area's `ConfirmNameDialog`, confirmed by typing the machine's name. It says that a machine with running
-// executions is kept, marked Deleting, until they stop. Every refusal names `DeleteStateMachine` with the emulator's
+// the area's `ConfirmNameDialog`, confirmed by typing the machine's name. It says the machine is removed and
+// that this cannot be undone. Every refusal names `DeleteStateMachine` with the emulator's
 // reason and stays in the dialog; a 501 leaves the action disabled, and the page keeps it so for the next opening
 // (`unavailable`).
 
@@ -28,8 +28,7 @@ export interface DeleteStateMachineDialogProps {
   onDismiss: () => void;
 }
 
-const BODY =
-  'The state machine is removed from your local emulator. This cannot be undone. A state machine with running executions is kept, marked Deleting, until they stop.';
+const BODY = 'The state machine is removed from your local emulator. This cannot be undone.';
 
 const NOT_IMPLEMENTED: RequestFailure = { kind: 'not-implemented', operation: OPERATIONS.deleteStateMachine };
 

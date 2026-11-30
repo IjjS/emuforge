@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import { creationDateText } from '../../../components/format-date';
 import { PageFlashContext, type FlashResult, type PageFlash } from '../../../components/page-flash';
 import { PageResourcesContext } from '../../../components/page-resources';
 import { deleteStateMachine, listStateMachines, type MachinePage } from '../machines-api';
+import { useDeleteStateMachine } from '../queries';
 import { StateMachineListPage } from './state-machine-list-page';
 
 vi.mock('../machines-api', async (importOriginal) => {
@@ -74,8 +75,10 @@ function Harness({ children }: { children: ReactNode }) {
 }
 
 /** The page under the area's flash: what it shows is kept in the page's "Flash" region, as the area keeps it. */
-function renderPage(connection: AreaConnection = withResult(CONNECTED)) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderPage(
+  connection: AreaConnection = withResult(CONNECTED),
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const show = vi.fn<(result: FlashResult) => void>();
   const resources = vi.fn();
 
@@ -411,6 +414,53 @@ describe('the state machines page', () => {
     vi.mocked(listStateMachines).mockResolvedValue(ROWS);
     fireEvent.click(headerButton('Refresh'));
     expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
+  });
+
+  it('a machine deleted through the hook (from its own page) is not shown on a list whose first read still holds it, until a read without it, after which a machine of the same ARN is shown again', async () => {
+    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    vi.mocked(deleteStateMachine).mockResolvedValue(undefined);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hook = renderHook(() => useDeleteStateMachine(ENGINE), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await hook.result.current(ORDERS, new AbortController().signal);
+    hook.unmount();
+
+    renderPage(withResult(CONNECTED), client);
+    await screen.findByRole('link', { name: 'ship' });
+    expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'orders' })).toBeNull();
+
+    vi.mocked(listStateMachines).mockResolvedValue(LATER);
+    fireEvent.click(headerButton('Refresh'));
+    await waitFor(() => {
+      expect(listStateMachines).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(headerButton('Refresh')).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    fireEvent.click(headerButton('Refresh'));
+    expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
+  });
+
+  it('a read without the selected machine clears the selection: "Delete" is disabled with its reason and no row is checked', async () => {
+    vi.mocked(listStateMachines).mockResolvedValue(ROWS);
+    renderPage();
+    await screen.findByRole('link', { name: 'orders' });
+    fireEvent.click(screen.getByRole('radio', { name: 'orders' }));
+    expect(headerButton('Delete')).not.toHaveAttribute('aria-disabled', 'true');
+
+    vi.mocked(listStateMachines).mockResolvedValue(LATER);
+    fireEvent.click(headerButton('Refresh'));
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: 'orders' })).toBeNull();
+    });
+    expect(headerButton('Delete')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('radio', { name: 'ship' })).not.toBeChecked();
+    const reason = headerButton('Delete').getAttribute('aria-describedby');
+    expect(document.getElementById(reason ?? '')?.textContent).toBe('Select a state machine.');
   });
 
   it('a refusal of the delete keeps the dialog open with DeleteStateMachine and the reason, and shows no flash', async () => {
