@@ -586,6 +586,18 @@ describe('the object page, when the object or the bucket is gone', () => {
     expect(engine.requests('GET', (seen) => seen.url.searchParams.get('x-id') === 'ListBuckets')).toHaveLength(1);
   });
 
+  it('an object shown, deleted in the emulator, "Refresh" → "No object" with "Go to alpha"', async () => {
+    engine.objects = [{ ...APP_JSON, key: 'x.txt' }];
+    open('x.txt');
+    await shown();
+
+    engine.objects = [];
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+
+    await findOnPage('No object x.txt');
+    expect(linkTo('Go to alpha')).toBe('/aws/s3/buckets/alpha');
+  });
+
   it('HeadObject not found and ListBuckets not listing the bucket → "No bucket"', async () => {
     engine.buckets = [];
     open('x.txt');
@@ -707,6 +719,28 @@ describe('the object page, its frame', () => {
     const visibleName = heading?.find('[aria-hidden="true"]')?.getElement();
     expect(visibleName).toBeVisible();
     expect(visibleName?.textContent).toBe('a  b (a\\u0020\\u0020b)');
+  });
+
+  it('a key with two spaces: the last crumb and the h1 both carry the exact identity beside the name', async () => {
+    engine.objects = [{ ...APP_JSON, key: 'logs/a  b' }];
+    open('logs/a  b');
+    await shown();
+
+    const last = crumbLinks().at(-1);
+    expect(last?.[1]).toBeNull();
+    expect(last?.[0]).toContain('a\\u0020\\u0020b');
+    expect(h1()).toHaveTextContent('a\\u0020\\u0020b');
+    expect(crumbLinks().at(-2)).toEqual(['logs', '/aws/s3/buckets/alpha?prefix=logs%2F']);
+  });
+
+  it('a folder of two spaces above the object: its crumb is a link to that exact prefix and carries the identity', async () => {
+    engine.objects = [{ ...APP_JSON, key: 'd  x/k.txt' }];
+    open('d  x/k.txt');
+    await shown();
+
+    const folder = crumbLinks().at(-2);
+    expect(folder?.[1]).toBe('/aws/s3/buckets/alpha?prefix=d++x%2F');
+    expect(folder?.[0]).toContain('d\\u0020\\u0020x');
   });
 
   it('a key ending in "/": the h1 is the whole key, and "Download" is unavailable with "This key names a folder."', async () => {
