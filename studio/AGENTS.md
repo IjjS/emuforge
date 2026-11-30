@@ -34,7 +34,8 @@ studio/
   brand/                       EmuForge's brand files (DESIGN.md, The logo), for use outside Studio, never shown on a
                                Studio screen
   public/                      what Studio serves at a fixed path: favicon.svg, favicon.ico, apple-touch-icon.png
-  scripts/                     brand.ts (bun run brand), serve.ts (bun run serve), aws-area-styles.ts
+  scripts/                     brand.ts (bun run brand), serve.ts (bun run serve), aws-area-styles.ts,
+                               repository-rules.ts (part of bun run lint)
   src/app/                     router, frame, providers list (provider-list.ts), query client, config
   src/ui/                      Studio's own design system: tokens.css (--st-*), components, brand-paths.ts
   src/features/<feature>/      Studio's own screens: home/, not-found/
@@ -112,11 +113,22 @@ studio/
   (`references/test-criteria.md`). Everything else is a unit test.
 - Fixtures and fakes exist only in test files and under `src/test/`. A test reads Studio's English text unless it
   tests a language, and sets a language the way a user's browser does, never by changing a catalogue or the code.
+- A wait of Testing Library that names no timeout waits up to one guard of 10 000 ms, set once for every test file
+  in `src/test/setup.ts`; no other file sets it (`bun run lint` refuses it). A wait ends when its result comes; its
+  bound is a guard against waiting for ever, never the case's passing condition.
+- A case that names no bound has 30 000 ms, set once in `vite.config.ts`, above the wait's guard so a case that
+  fails by a wait names what it waited for. A case that names a bound above 5000 ms carries `// Bound: <reason>` on
+  the line directly above it (issue 469).
+- A rule checked on every file of the repository (a linter, a parser or a compiler run over a whole tree) is part of
+  `bun run lint` (ESLint, then `scripts/repository-rules.ts`), never a case of the unit suite; a unit case gives a
+  rule a text, a named file or a folder of its own.
 
 ## Checks
 
 `bun run typecheck`, `bun run lint`, `bun run format:check`, `bun run test:unit` and `bun run build` all pass. They
-run in `pm-check`, which records them and keeps their logs under the worktree's `output/logs/`.
+run in `pm-check`, which records them and keeps their logs under the worktree's `output/logs/`. `bun run lint` is
+ESLint over `studio/`, then the repository rules of `scripts/repository-rules.ts` (the bounds of the unit cases,
+where test support lives), each on every file.
 
 ## References
 
