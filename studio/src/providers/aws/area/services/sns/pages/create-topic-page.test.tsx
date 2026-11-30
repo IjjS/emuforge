@@ -423,6 +423,14 @@ describe('Create topic, its key and tags (issue 681, T1)', () => {
     expect(norm(keySelect().findTrigger().getElement().textContent)).toContain(KEY_SENTENCE);
   });
 
+  it('"Encryption key" has one accessible name, from its field label (no doubled name)', async () => {
+    open();
+    await opened();
+    const named = screen.getAllByRole('button', { name: /Encryption key/ });
+    expect(named).toHaveLength(1);
+    expect(named[0]).toHaveAccessibleName(/^Encryption key\b(?!.*Encryption key)/s);
+  });
+
   it('offers "No key" and the enabled symmetric keys only, each described', async () => {
     open();
     await opened();
