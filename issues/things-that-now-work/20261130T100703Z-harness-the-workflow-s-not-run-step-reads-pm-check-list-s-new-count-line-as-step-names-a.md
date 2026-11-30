@@ -4,7 +4,7 @@ Issue-Module: harness
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: harness|ci-not-run|list-line-read-as-steps
-Issue-Check-Ids:
+Issue-Check-Ids: none (harness issue, no kept guard shows it)
 Issue-Commit: 0e01ee2604113948d032b1e683282833cb7895a2
 
 # The workflow's not-run step reads pm-check --list's new count line as step names and fails every push run

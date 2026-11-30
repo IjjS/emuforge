@@ -7,8 +7,9 @@
   .github/ci services
   .github/ci run [--tails] -- <command> [<argument>...]
 
-not-run   Reads .github/not-run.json, the manifest (below) and the step names `.pm/bin/pm-check
-          <checkout> --list` prints, and refuses the list (exit 1, one line `not-run: <entry>: <what is wrong>`
+not-run   Reads .github/not-run.json, the manifest (below) and the step names from the module lines (marked
+          present or absent) of `.pm/bin/pm-check <checkout> --list`. The integration count line is ignored.
+          Refuses the list (exit 1, one line `not-run: <entry>: <what is wrong>`
           per fault) when it is not the shape {"checks": [{"id", "reason", "issue"}], "steps": [{"step",
           "reason"}]}, a `checks` id is not a manifest id or is there twice, a `steps` entry is not a pm-check step
           or is one of the nine this workflow runs (RUN_HERE), a pm-check step outside the nine is missing from
@@ -112,7 +113,7 @@ def summary(text):
 # ---------------------------------------------------------------------------------------------- not-run
 
 def pm_check_steps():
-    """The step names `pm-check <checkout> --list` prints, in its order."""
+    """The step names from present or absent module lines of `pm-check <checkout> --list`, in their order."""
     p = subprocess.run([str(PM_CHECK), str(CHECKOUT), "--list"], capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, timeout=60)
     if p.returncode != 0:
@@ -120,7 +121,7 @@ def pm_check_steps():
     names = []
     for line in p.stdout.splitlines():
         parts = line.split(None, 2)  # module, present|absent, the step names joined by ", "
-        if len(parts) == 3:
+        if len(parts) == 3 and parts[1] in ("present", "absent"):
             names += [n.strip() for n in parts[2].split(",") if n.strip()]
     if not names:
         raise ValueError(f"{PM_CHECK.relative_to(CHECKOUT)} --list named no step")
