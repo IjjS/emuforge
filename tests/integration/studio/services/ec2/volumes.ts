@@ -91,7 +91,10 @@ export async function attachmentConfirmed(
 export async function freeVolume(ctx: Ctx, port: number, id: string): Promise<Read> {
   const found = await waitFor(30_000, async () => {
     const volume = await readVolume(ctx, port, id);
-    return volume !== null && (await attachmentConfirmed(ctx, volume, 'detach')) ? volume : undefined;
+    // With no target, Studio's function confirms a detach of a volume still attached elsewhere: ask it of none left.
+    return volume !== null && volume.attachments.length === 0 && (await attachmentConfirmed(ctx, volume, 'detach'))
+      ? volume
+      : undefined;
   });
   if (found === undefined) throw new EnvError(`the emulator does not report the volume ${id} free`);
   return found;
