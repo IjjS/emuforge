@@ -614,12 +614,34 @@ const keyed = (kmsKeyId: string | undefined): api.TopicRead => ({
 });
 
 const norm = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
-const keySelect = async () =>
-  waitFor(() => {
+const editKey = async () => {
+  const edit = await screen.findByRole('button', { name: 'Edit encryption key' });
+  await waitFor(() => {
+    expect(edit).toBeEnabled();
+  });
+  fireEvent.click(edit);
+};
+/** The key choice, in the edit state ("Edit" opens it; the view shows the key as text). */
+const keySelect = async () => {
+  if (
+    settingsContent()?.findSelect() === undefined &&
+    screen.queryByRole('button', { name: 'Save encryption key' }) === null
+  ) {
+    await editKey();
+  }
+  return waitFor(() => {
     const select = settingsContent()?.findSelect();
     if (!select) throw new Error('Missing the Encryption key field');
     return select;
   });
+};
+/** After a save the editor closes and the view shows the saved key; Edit opens the choice again, started on it. */
+const reopenKey = async () => {
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Save encryption key' })).toBeNull();
+  });
+  await editKey();
+};
 const keyShown = async () => norm((await keySelect()).findTrigger().getElement().textContent);
 const saveKey = () => screen.getByRole('button', { name: 'Save encryption key' });
 
@@ -652,6 +674,22 @@ describe('the encryption key setting (issue 681, T2)', () => {
         ),
     ).toBeTruthy();
     expect(saveKey()).toBeDisabled();
+  });
+
+  it('view then Edit: the view shows "No key", Edit opens the choice with Save and Cancel, one "Encryption key" name', async () => {
+    open();
+    const edit = await screen.findByRole('button', { name: 'Edit encryption key' });
+    expect(settingsPanel().getByText('No key')).toBeVisible();
+    expect(settingsContent()?.findSelect()).toBeUndefined();
+    fireEvent.click(edit);
+    await keySelect();
+    expect(screen.getAllByText('Encryption key')).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Encryption key/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', description: '' }));
+    await waitFor(() => {
+      expect(settingsContent()?.findSelect()).toBeUndefined();
+    });
+    expect(screen.getByRole('button', { name: 'Edit encryption key' })).toHaveFocus();
   });
 
   it('offers "No key" and the enabled symmetric keys only', async () => {
@@ -712,6 +750,10 @@ describe('the encryption key setting (issue 681, T2)', () => {
       name: 'KmsMasterKeyId',
       value: keyArn('beta'),
     });
+    await waitFor(() => {
+      expect(settingsPanel().getByText(keyArn('beta'))).toBeVisible();
+    });
+    await reopenKey();
     await waitFor(async () => {
       expect(await keyShown()).toContain('alias/beta');
     });
@@ -738,9 +780,11 @@ describe('the encryption key setting (issue 681, T2)', () => {
       expect(api.setTopicSetting).toHaveBeenCalledTimes(1);
     });
     expect(vi.mocked(api.setTopicSetting).mock.calls[0]?.[2]).toEqual({ name: 'KmsMasterKeyId', value: '' });
-    await waitFor(async () => {
-      expect(await keyShown()).toContain('No key');
+    await waitFor(() => {
+      expect(settingsPanel().getByText('No key')).toBeVisible();
     });
+    await reopenKey();
+    expect(await keyShown()).toContain('No key');
   });
 
   it('(order) the topic answers after the save before the key list → the saved key is shown once both have', async () => {
@@ -763,6 +807,7 @@ describe('the encryption key setting (issue 681, T2)', () => {
       expect(vi.mocked(api.getTopic).mock.calls.length).toBeGreaterThan(1);
     });
     openList();
+    await reopenKey();
     await waitFor(async () => {
       expect(await keyShown()).toContain('alias/beta');
     });
@@ -782,6 +827,7 @@ describe('the encryption key setting (issue 681, T2)', () => {
     await waitFor(() => {
       expect(api.setTopicSetting).toHaveBeenCalledTimes(1);
     });
+    await reopenKey();
     await waitFor(async () => {
       expect(await keyShown()).toContain('alias/beta');
     });
@@ -819,7 +865,8 @@ describe('the encryption key setting (issue 681, T2)', () => {
     await chooseKey('beta');
     fireEvent.click(saveKey());
     await expectUnavailable('SetTopicAttributes');
-    expect(saveKey()).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Save encryption key' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit encryption key' })).toBeDisabled();
   });
 });
 
