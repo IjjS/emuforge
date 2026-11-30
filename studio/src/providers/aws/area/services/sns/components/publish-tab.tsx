@@ -51,8 +51,8 @@ export interface PublishTabProps {
 }
 
 const TYPES: readonly SelectProps.Option[] = [
-  { value: 'String', label: 'String' },
-  { value: 'Number', label: 'Number' },
+  { value: 'String', label: 'String', description: 'The value is sent as text.' },
+  { value: 'Number', label: 'Number', description: 'The value is sent as text and must be a number.' },
 ];
 
 const PUBLISHED = 'Published';
