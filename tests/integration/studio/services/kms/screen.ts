@@ -25,17 +25,6 @@ export const keyLink = (page: Page, id: string) =>
   tableSlot(page, 'Customer managed keys', table.findRows().toSelector()).getByRole('link', { name: id, exact: true });
 export const empty = (page: Page) => tableSlot(page, 'Customer managed keys', table.findEmptySlot().toSelector());
 
-export async function expectTableRows(page: Page, title: string, columns: number[], expected: string[][]) {
-  const rows = tableSlot(page, title, table.findRows().toSelector());
-  await expect(rows).toHaveCount(expected.length);
-  for (let i = 0; i < expected.length; i++) {
-    for (const [j, column] of columns.entries()) {
-      const cell = tableSlot(page, title, table.findBodyCell(i + 1, column).toSelector());
-      await expect(cell).toHaveText(expected[i]![j]!);
-    }
-  }
-}
-
 /** Snapshot without auto-wait so the next comparison can fetch a fresh emulator result. */
 export async function rotationHistoryView(page: Page) {
   const slot = (selector: string) => tableSlot(page, 'Rotation history', selector);
@@ -45,11 +34,6 @@ export async function rotationHistoryView(page: Page) {
     return [await cell(1), await cell(2)].map(text => text.join('').trim());
   }));
   return { entries, empty: await slot(table.findEmptySlot().toSelector()).allTextContents() };
-}
-
-export async function expectEmptyTable(page: Page, title: string, message: string) {
-  await expect(tableSlot(page, title, table.findEmptySlot().toSelector())).toHaveText(message);
-  await expect(tableSlot(page, title, table.findRows().toSelector())).toHaveCount(0);
 }
 
 export async function expectListedAlias(page: Page, id: string, alias: string) {

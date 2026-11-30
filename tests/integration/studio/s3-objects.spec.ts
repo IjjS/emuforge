@@ -2,8 +2,8 @@
 // and the run's emulator (test-criteria.md, Integration): it shows what an app wrote, folder by folder; it pages
 // through the emulator's answer; it says so when the bucket is gone.
 //
-// `studio.s3-objects-show-what-an-app-wrote`, `studio.s3-objects-page-through-the-emulator-answer`,
-// `studio.s3-objects-of-a-bucket-that-is-gone`.
+// `studio.s3-objects-show-what-an-app-wrote`.
+// (Issue 731 removed the file's other checks: request checks and unit tests hold what they held.)
 //
 // "The test's client" is the check's own signed requests to the emulator (`Seeded`, `listObjectsDirect`), standing
 // for the developer's app or the AWS CLI. Every bucket carries the check's prefix `<p>`. Words and readers of the tab:
@@ -11,11 +11,11 @@
 // `services/s3/s3.ts`.
 
 import { expect, startStack, test } from './support';
-import { ACTION, addressOf, heading } from './support/frame';
+import { ACTION, addressOf } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix, SEOUL } from './support/service-screens';
-import { H1 as BUCKETS_H1, openList, screen, Seeded } from './services/s3/s3';
-import { EngineRecord, expectBucketPage, OBJECTS, openObjectsTab } from './services/s3/s3-bucket-page';
+import { openList, screen, Seeded } from './services/s3/s3';
+import { expectBucketPage, OBJECTS, openObjectsTab } from './services/s3/s3-bucket-page';
 import {
   crumb,
   crumbsShown,
@@ -24,10 +24,8 @@ import {
   expectKeys,
   listObjectsDirect,
   NO_MATCHES,
-  noBucket,
   objectsAddress,
   objectsTab,
-  objectsTitleText,
   shownObjectRows,
 } from './services/s3/s3-objects';
 
@@ -125,73 +123,4 @@ test.describe(() => {
 
     lines.end();
   });
-});
-
-test('studio.s3-objects-page-through-the-emulator-answer', async ({ ctx, page, context }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'objects-many');
-  const name = `${p}-many`;
-  const seeded = new Seeded(ctx, port);
-  await seeded.bucket(name);
-  const keys = Array.from({ length: 120 }, (_, i) => `k/${String(i).padStart(3, '0')}.txt`);
-  await seeded.objects(name, keys, 'one of many');
-  const record = EngineRecord.attach(ctx, context, stack.engine.url);
-  const tab = objectsTab(page);
-  const shown = (from: number, to: number) => keys.slice(from, to).map((k) => k.slice('k/'.length));
-
-  await lines.line(
-    'Open `k/` with the page size 100 → 100 rows and the counter shows more remain; the next page → the other 20; the previous page → the first 100 again; every `ListObjectsV2` Studio sent asked at most 100 keys',
-    async () => {
-      await openObjectsTab(page, name, 'k/');
-      await expectKeys(page, shown(0, 100), 'the first page: 100 rows');
-      await expect.poll(() => objectsTitleText(page), { message: 'the counter', ...ACTION }).toBe('Objects (100+)');
-      await tab.nextPage.click(ACTION);
-      await expectKeys(page, shown(100, 120), 'the next page: the other 20');
-      await tab.previousPage.click(ACTION);
-      await expectKeys(page, shown(0, 100), 'the previous page: the first 100 again');
-      const lists = record.requests.filter((r) => r.bucket === name && r.query['list-type'] === '2');
-      record.log();
-      expect(lists.length, 'Studio sent ListObjectsV2').toBeGreaterThan(0);
-      expect(
-        lists.filter((r) => !(Number(r.query['max-keys']) > 0 && Number(r.query['max-keys']) <= 100)),
-        'ListObjectsV2 that asked more than 100 keys, or named no limit',
-      ).toEqual([]);
-    },
-  );
-
-  lines.end();
-});
-
-test('studio.s3-objects-of-a-bucket-that-is-gone', async ({ ctx, page }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'objects-gone');
-  const gone = `${p}-gone`;
-  const never = `${p}-never`;
-  const seeded = new Seeded(ctx, port);
-  await seeded.bucket(gone);
-  const tab = objectsTab(page);
-
-  await lines.line(
-    'Open its Objects tab, delete the bucket with the test\'s client, "Refresh" → "No bucket `<p>-gone`" with "Go to Buckets"; open `/aws/s3/buckets/<p>-never` → the same state for that name',
-    async () => {
-      await openObjectsTab(page, gone);
-      await expect(tab.refresh, '"Refresh"').toBeEnabled(ACTION);
-      await seeded.remove(gone);
-      await tab.refresh.click(ACTION);
-      await expect(page.getByRole('main').getByText(noBucket(gone), { exact: true })).toBeVisible(ACTION);
-      await expect(tab.goToBuckets, '"Go to Buckets"').toBeVisible();
-      await tab.goToBuckets.click(ACTION);
-      await expect(heading(page, BUCKETS_H1), `the bucket list's h1 "${BUCKETS_H1}"`).toBeVisible(ACTION);
-
-      await page.goto(objectsAddress(never));
-      await expect(page.getByRole('main').getByText(noBucket(never), { exact: true })).toBeVisible(ACTION);
-      await expect(tab.goToBuckets, '"Go to Buckets"').toBeVisible();
-    },
-  );
-
-  lines.end();
 });

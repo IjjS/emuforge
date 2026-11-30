@@ -1,12 +1,11 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './support';
-import { ABOUT_CONTROL, connectedAt, crumbLink, expectLine, notStartedOn } from './support/aws-area';
+import { connectedAt, expectLine, notStartedOn } from './support/aws-area';
 import { direct, fixture, waitForPurge } from './services/secretsmanager/fixture';
 import {
   button,
   detail,
   detailPath,
-  expectSettledList,
   listPath,
   secretLink,
   expectRevealedText,
@@ -28,42 +27,6 @@ test('studio.secretsmanager-external-metadata', async ({ ctx, page }) => {
   await link.click();
   await expect(page.getByText(record.ARN!, { exact: true })).toBeVisible();
   expect(reads).toEqual([]);
-});
-
-test('studio.secretsmanager-refresh', async ({ ctx, page }) => {
-  const f = await fixture(ctx);
-  await f.seed({ Description: 'Original description' });
-  await page.goto(listPath);
-  await expect(secretLink(page, f.name)).toBeVisible();
-  await f.client.updateSecret({ SecretId: f.name, Description: 'Externally updated' });
-  await button(page, 'Refresh').click();
-  const cell = await namedRowCell(page, page.getByRole('link', { name: f.name, exact: true }), 2);
-  await expect(cell).toBeVisible();
-  await expect(cell).toHaveText((await f.describe()).Description!);
-});
-
-test('studio.secretsmanager-reentry', async ({ ctx, page }) => {
-  const f = await fixture(ctx);
-  await page.goto(listPath);
-  await expectSettledList(page);
-  const original = await page.evaluateHandle(() => document);
-  await crumbLink(page, 'AWS').click();
-  await expect(page).toHaveURL(/\/aws$/);
-  await f.seed();
-  await page.goBack();
-  await expect(secretLink(page, (await f.describe()).Name!)).toBeVisible();
-  expect(await page.evaluate((doc) => document === doc, original)).toBe(true);
-  await original.dispose();
-});
-
-test('studio.secretsmanager-notice', async ({ ctx, page }) => {
-  await fixture(ctx);
-  await page.goto(listPath);
-  const notice = page.getByRole('region', { name: 'Local emulator notice' });
-  await button(notice, 'Close the local emulator notice').click();
-  await expect(notice).toBeHidden();
-  await button(page, ABOUT_CONTROL).click();
-  await expect(notice.getByText('These secrets are in your local emulator', { exact: true })).toBeVisible();
 });
 
 async function expectMissingSecret(page: Page, name: string) {

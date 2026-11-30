@@ -1,7 +1,7 @@
 // The delete page, the empty page and its status as a user meets them, and what every one of the four screens of a
 // bucket shows when the bucket is missing or a read fails (test-criteria.md, issue 256, Flow checks of delete, empty
 // and of all four screens; requirement R5.5, R7, R8, R9.4, R9.5, R11, R12). Imported directly by
-// `s3-delete-bucket.spec.ts`, `s3-empty-bucket.spec.ts`, `s3-bucket-screens.spec.ts`,
+// `s3-delete-bucket.spec.ts`, `s3-bucket-screens.spec.ts`,
 // `s3-bucket-screens-states.spec.ts` and `s3-bucket-screens-keyboard.spec.ts`; the words of a bucket's page and of
 // the create form, `EngineHold` and the flash are `services/s3/s3-bucket-page.ts`'s, the direct calls and `Seeded`
 // `services/s3/s3.ts`'s.
@@ -52,9 +52,6 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** "Bucket not found" of every screen (R5.5), and the list's link in it. */
 export const NOT_FOUND = 'Bucket not found';
 export const GENERAL_PURPOSE_BUCKETS = 'General purpose buckets';
-export function notFoundSentence(name: string): string {
-  return `The emulator holds no bucket named “${name}”. It may have been deleted, or the emulator restarted.`;
-}
 
 /** The states of a read (R11.1) and of an action (R11.4). */
 export const NOT_READ = 'The bucket could not be read.';
@@ -72,8 +69,6 @@ export const DELETE_BUTTON = 'Delete bucket';
 export const DELETE_FIELD = 'To confirm deletion, enter the name of the bucket.';
 export const CANCEL = 'Cancel';
 export const NOT_EMPTY = 'This bucket is not empty';
-export const NOT_EMPTY_TEXT =
-  'A bucket can be deleted only when it holds no object, object version or delete marker. Empty it, then come back to this page.';
 export const EMPTY_BUCKET = 'Empty bucket';
 /** The delete page's sentence, connected to the emulator on `port` (R9.5). */
 export function deleteSentence(name: string, port: number): RegExp {
@@ -92,15 +87,7 @@ export const STATUS_H1 = 'Empty bucket: Status';
 export const EMPTY_BUTTON = 'Empty';
 export const EMPTY_FIELD = 'To confirm, enter the name of the bucket.';
 export const EMPTYING = 'Emptying the bucket';
-export const ITEM_MEANS = 'An item is an object version or a delete marker.';
-export const FAILURES_TITLE = 'Could not be deleted';
 export const FAILURE_COLUMNS = ['Key', 'Version ID', 'Error'];
-/** The empty page's sentence, connected to the emulator on `port` (R9.4). */
-export function emptySentence(name: string, port: number): RegExp {
-  return new RegExp(
-    `Every object, object version and delete marker in bucket “${escape(name)}” will be deleted from your local emulator at ${endpointPattern(port)}\\. This cannot be undone\\.`,
-  );
-}
 
 /** "1 item", "<n> items" (R8.5). */
 export function items(n: number): string {
@@ -115,10 +102,6 @@ export function emptiedResult(name: string, n: number): string {
   return n === 0
     ? `Bucket “${name}” was already empty.`
     : `Bucket “${name}” is empty. ${items(n)} deleted from the local emulator.`;
-}
-/** The result when `m` items failed and `n` were deleted (R8.5). */
-export function failedResult(name: string, m: number, n: number): string {
-  return `${items(m)} could not be deleted from bucket “${name}”. ${items(n)} deleted.`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -233,30 +216,6 @@ export async function expectPageShows(
 export async function expectFlash(page: Page, type: 'success' | 'error', text: string): Promise<void> {
   const typed = page.locator(createWrapper().findFlashbar().findItemsByType(type).toSelector());
   await expect(typed.filter({ hasText: text }), `a flash item of type ${type} holds "${text}"`).toHaveCount(1);
-}
-
-/**
- * Whether the page itself (outside the flash) shows an error: a Cloudscape alert or status indicator of type `error`
- * holding `text`.
- */
-export async function pageShowsError(page: Page, text: string): Promise<boolean> {
-  return page.evaluate(
-    ({ wanted, flash }) => {
-      const norm = (s: string) => s.replace(/\s+/g, ' ');
-      const errors = [...document.querySelectorAll('[class*="awsui_"]')].filter(
-        (el) => [...el.classList].some((c) => /^awsui_(type|status)-error(_|$)/.test(c)) && el.closest(flash) === null,
-      );
-      // The error's own box, or the nearest container around it, holds the text.
-      return errors.some((el) => {
-        for (let a: Element | null = el; a && a !== document.body; a = a.parentElement) {
-          if (norm((a as HTMLElement).innerText).includes(wanted)) return true;
-          if (a.tagName === 'MAIN') return false;
-        }
-        return false;
-      });
-    },
-    { wanted: text, flash: FLASHBAR },
-  );
 }
 
 /** Where the topmost element the page itself shows with `text` is drawn; `null` when there is none. */

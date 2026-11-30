@@ -57,9 +57,6 @@ export function valueRequests(page: Page) {
   return operations;
 }
 
-export const secretValue = (page: Page) =>
-  page.locator(ui.findContainer().toSelector()).filter({ has: button(page, 'Hide secret value') });
-
 /** Locate the value text regardless of whether the other controls in its panel change. */
 export function revealedText(page: Page, value: string) {
   return page
@@ -77,62 +74,4 @@ export async function openSection(page: Page, name: string) {
   const toggle = button(page, name);
   await toggle.click();
   return page.locator(ui.findExpandableSection().toSelector()).filter({ has: toggle });
-}
-
-export const versionRadio = (page: Page, id: string) =>
-  page
-    .locator(ui.findTable().findRows().toSelector())
-    .getByRole('radio', { name: 'Select version ' + id, exact: true });
-
-export async function expectVersionRows(page: Page, versions: { VersionId?: string; VersionStages?: string[] }[]) {
-  const table = ui.findTable();
-  const section = page
-    .locator(ui.findExpandableSection().toSelector())
-    .filter({ has: button(page, 'Version history') });
-  const inside = (selector: string) => section.locator(selector.replace(/^body /, ''));
-  const expected = versions
-    .map((v) => [v.VersionId, v.VersionStages?.join(', ') || 'No labels'])
-    .sort(([a], [b]) => a!.localeCompare(b!));
-  await expect(inside(table.findRows().toSelector())).toHaveCount(expected.length);
-  await expect
-    .poll(async () => {
-      const rows = await Promise.all(
-        expected.map(async (_, index) => {
-          // Column one is the row's selection control.
-          const id = await inside(table.findBodyCell(index + 1, 2).toSelector()).innerText();
-          const labels = await inside(table.findBodyCell(index + 1, 3).toSelector()).innerText();
-          return [id, labels];
-        }),
-      );
-      return rows.sort(([a], [b]) => a.localeCompare(b));
-    })
-    .toEqual(expected);
-}
-
-export async function expectSettledList(page: Page) {
-  const table = ui.findTable();
-  const empty = page.locator(table.findEmptySlot().toSelector()).getByText('No secrets', { exact: true });
-  await expect(page.locator(table.findRows().toSelector()).first().or(empty)).toBeVisible();
-  await expect(page.locator(table.findLoadingText().toSelector())).toBeHidden();
-}
-
-export async function chooseStage(page: Page, kind: 'add' | 'move' | 'remove', version: string, label: string) {
-  await versionRadio(page, version).check();
-  await button(page, 'Manage staging labels').click();
-  await page.locator(ui.findButtonDropdown().findItemById(kind).toSelector()).click();
-  if (kind === 'add') await textbox(modal(page), 'Staging label').fill(label);
-  else {
-    await modal(page)
-      .locator(
-        ui
-          .findSelect()
-          .findTrigger()
-          .toSelector()
-          .replace(/^body /, ''),
-      )
-      .click();
-    await page.locator(ui.findSelect().findDropdown().findOptionByValue(label).toSelector()).click();
-  }
-  const title = { add: 'Add staging label', move: 'Move staging label', remove: 'Remove staging label' }[kind];
-  await submit(page, title);
 }

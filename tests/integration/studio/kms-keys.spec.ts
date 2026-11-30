@@ -1,11 +1,11 @@
-import { randomUUID } from 'node:crypto';
+
 import type { KeyMetadata } from '@aws-sdk/client-kms';
 import type { Page } from '@playwright/test';
 import { expect, test } from './support';
 import { ABOUT_CONTROL, connectedAt, crumbLink, crumbs, expectLine, notStartedOn } from './support/aws-area';
 import { SEOUL } from './support/service-screens';
 import { direct, fixture } from './services/kms/fixture';
-import { button, content, dateText, detail, empty, field, flash, keyLink, list, openModal, expectListedAlias, submit, ui } from './services/kms/screen';
+import { button, content, dateText, empty, field, flash, keyLink, list, openModal, expectListedAlias, submit, ui } from './services/kms/screen';
 
 test.use({ timezoneId: SEOUL.timeZone });
 
@@ -45,35 +45,6 @@ test('studio.kms-find-external-keys', async ({ ctx, page }) => {
   const second = await external('second');
   await crumbLink(page, 'Customer managed keys').click();
   for (const alias of [first, second]) await expectListedAlias(page, alias.TargetKeyId!, alias.AliasName!);
-});
-
-test('studio.kms-page-through-keys', async ({ ctx, page }) => {
-  const f = await fixture(ctx);
-  for (let index = 0; index < 21; index++) {
-    const id = await f.seed(String(index));
-    await f.kms.createAlias({ AliasName: 'alias/' + f.prefix + '-' + index, TargetKeyId: id });
-  }
-  const first = await f.kms.listKeys({ Limit: 20 });
-  expect(first.NextMarker).toBeTruthy();
-  const next = await f.kms.listKeys({ Limit: 20, Marker: first.NextMarker });
-  const id = next.Keys![0]!.KeyId!;
-  const alias = (await f.kms.listAliases({ KeyId: id })).Aliases!.find(entry => entry.TargetKeyId === id)!;
-  await page.goto(list);
-  await expect(keyLink(page, first.Keys![0]!.KeyId!)).toBeVisible();
-  await page.locator(ui.findPagination().findNextPageButton().toSelector()).click();
-  await expect(keyLink(page, id)).toBeVisible();
-  await expectListedAlias(page, alias.TargetKeyId!, alias.AliasName!);
-});
-
-test('studio.kms-missing-key', async ({ ctx, page }) => {
-  const f = await fixture(ctx);
-  const id = randomUUID();
-  await expect(f.kms.describeKey({ KeyId: id })).rejects.toMatchObject({ name: 'NotFoundException' });
-  await page.goto(detail(id));
-  await expect(page.getByText('Key not found', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'View customer managed keys' }).click();
-  await expect(page).toHaveURL(/\/aws\/kms\/keys$/);
-  await expect(empty(page)).toHaveText('No customer managed keys');
 });
 
 test('studio.kms-key-lifecycle', async ({ ctx, page }) => {

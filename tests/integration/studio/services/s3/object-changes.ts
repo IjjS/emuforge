@@ -114,14 +114,4 @@ export function metadataInput(page: Page, row: number, column: number) {
   return page.locator(field.findControl().findInput().findNativeInput().toSelector());
 }
 
-export function changeAlert(page: Page) {
-  const modal = page.locator(wrapper.findModal().toSelector());
-  return modal.locator(
-    wrapper
-      .findAlert()
-      .toSelector()
-      .replace(/^body /, ''),
-  );
-}
-
 export const successItems = wrapper.findFlashbar().findItemsByType('success');

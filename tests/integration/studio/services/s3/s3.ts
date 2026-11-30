@@ -72,28 +72,16 @@ export const EMPTY = 'Empty';
 export const DELETE = 'Delete';
 export const CREATE = 'Create bucket';
 export const ACTIONS = [REFRESH, COPY_ARN, EMPTY, DELETE, CREATE];
-/** The actions that need a selected row (R6). */
-export const SELECTION_ACTIONS = [COPY_ARN, EMPTY, DELETE];
 
 export const FILTER = 'Find buckets by name';
 export const PREFERENCES = 'Preferences';
 export const INFO = 'Info';
 export const NEXT_PAGE = 'Next page';
 export const PREVIOUS_PAGE = 'Previous page';
-
-/** The states' words (R7). */
-export const LOADING = 'Loading buckets';
 export const NO_BUCKETS = 'No buckets';
 export const NO_MATCHES = 'No matches';
-export const CLEAR_FILTER = 'Clear filter';
 export const RETRY = 'Retry';
 export const NOT_READ = 'The bucket list could not be read.';
-export const ARN_COPIED = 'ARN copied';
-
-/** The sentence of the "No matches" state for the filter `text` (R7). */
-export function noMatchSentence(text: string): string {
-  return `No bucket name starts with “${text}”.`;
-}
 
 /** The notice and its controls (R5.5; `studio/AGENTS.md`). */
 export const NOTICE = 'These buckets are in your local emulator';
@@ -102,16 +90,10 @@ export const ABOUT = 'About the local emulator';
 
 /** The help panel (R5.6, R8.5). */
 export const HELP_OPEN = 'Open help panel';
-export const HELP_CLOSE = 'Close help panel';
 
 /** The preferences (R8.4). */
 export const PAGE_SIZE = 'Page size';
-export const WRAP_LINES = 'Wrap lines';
-export const CONFIRM = 'Confirm';
 export const CANCEL = 'Cancel';
-export function pageSizeOption(size: 10 | 25 | 50): string {
-  return `${String(size)} buckets`;
-}
 
 /** The longest name S3 allows. */
 export const LONGEST_NAME = 63;
@@ -332,18 +314,6 @@ const xmlText = (s: string) =>
 function element(xml: string, name: string): string | null {
   const m = new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml);
   return m ? xmlText(m[1]) : null;
-}
-
-/**
- * The emulator's `<Message>` of a refusal: fails the check unless `answer` arrived with a status of 400 or more and a
- * message.
- */
-export function refusalMessage(answer: Direct, what: string): string {
-  const status = 'error' in answer ? 0 : answer.status;
-  expect(status, `${what} is refused: ${shownDirect(answer)}`).toBeGreaterThanOrEqual(400);
-  const message = element('error' in answer ? '' : answer.body, 'Message');
-  expect(message, `${what}: the emulator's message`).not.toBeNull();
-  return message ?? '';
 }
 
 /** Aborts every unfinished multipart upload of `bucket` directly; each line to `log`. */
@@ -1530,41 +1500,6 @@ export async function counter(page: Page): Promise<string | null> {
 /** Types `text` into the filter, replacing what it held. */
 export async function filterFor(page: Page, text: string): Promise<void> {
   await screen(page).filter.fill(text, ACTION);
-}
-
-/**
- * Opens "Preferences", sets what is given, and confirms (or cancels with `cancel`). Waits until the dialog is gone.
- */
-export async function setPreferences(
-  page: Page,
-  options: { pageSize?: 10 | 25 | 50; wrapLines?: boolean; cancel?: boolean },
-): Promise<void> {
-  await screen(page).preferences.click(ACTION);
-  const dialog = page.getByRole('dialog', { name: PREFERENCES });
-  await expect(dialog, `the dialog "${PREFERENCES}"`).toBeVisible();
-  if (options.pageSize !== undefined) {
-    await dialog.getByRole('radio', { name: pageSizeOption(options.pageSize), exact: true }).check(ACTION);
-  }
-  if (options.wrapLines !== undefined) await dialog.getByLabel(WRAP_LINES).setChecked(options.wrapLines, ACTION);
-  await dialog.getByRole('button', { name: options.cancel ? CANCEL : CONFIRM, exact: true }).click(ACTION);
-  await expect(dialog, `the dialog "${PREFERENCES}" closes`).toHaveCount(0);
-}
-
-/** What "Preferences" shows when opened (it is closed again with "Cancel"). */
-export async function shownPreferences(page: Page): Promise<{ pageSize: string | null; wrapLines: boolean }> {
-  await screen(page).preferences.click(ACTION);
-  const dialog = page.getByRole('dialog', { name: PREFERENCES });
-  await expect(dialog, `the dialog "${PREFERENCES}"`).toBeVisible();
-  let pageSize: string | null = null;
-  for (const size of [10, 25, 50] as const) {
-    if (await dialog.getByRole('radio', { name: pageSizeOption(size), exact: true }).isChecked(ACTION)) {
-      pageSize = pageSizeOption(size);
-    }
-  }
-  const wrapLines = await dialog.getByLabel(WRAP_LINES).isChecked(ACTION);
-  await dialog.getByRole('button', { name: CANCEL, exact: true }).click(ACTION);
-  await expect(dialog).toHaveCount(0);
-  return { pageSize, wrapLines };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
