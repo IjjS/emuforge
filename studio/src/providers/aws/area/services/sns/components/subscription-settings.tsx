@@ -13,19 +13,33 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { AreaModal } from '../../../components/area-modal';
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { ChoiceSelect } from '../../../components/choice-select';
 import { ReadFailure, readFailureState } from '../../../components/failure-states';
+import { noQueuesText, queueChoices, type QueueItem } from '../../../components/queue-topic-choices';
 import { ValueText } from '../../../components/value-text';
 import type { Subscription, SubscriptionSetting, SubscriptionSettingsAttributes } from '../api';
-import { usePageSignal, useSubscriptionSettings } from '../queries';
+import {
+  DEAD_LETTER_LABEL,
+  deadLetterArnOf,
+  deadLetterDescription,
+  NO_DEAD_LETTER,
+  NO_DEAD_LETTER_ON_SETTINGS,
+  RAW_ON_LAMBDA_REASON,
+  RAW_SENTENCES,
+  redrivePolicyOf,
+  SCOPE_SENTENCES,
+} from '../format';
+import { usePageSignal, useSubscriptionSettings, useTopic } from '../queries';
+import { useStartedChoice } from './started-choice';
 
 const SCOPE_OPTIONS = [
-  { value: 'MessageAttributes', label: 'Message attributes' },
-  { value: 'MessageBody', label: 'Message body' },
+  { value: 'MessageAttributes', label: 'Message attributes', description: SCOPE_SENTENCES.MessageAttributes },
+  { value: 'MessageBody', label: 'Message body', description: SCOPE_SENTENCES.MessageBody },
 ] as const;
 
 const RAW_OPTIONS = [
-  { value: 'true', label: 'On' },
-  { value: 'false', label: 'Off' },
+  { value: 'true', label: 'On', description: RAW_SENTENCES.true },
+  { value: 'false', label: 'Off', description: RAW_SENTENCES.false },
 ] as const;
 
 export interface FilterPolicyRecovery {
@@ -36,6 +50,8 @@ export interface FilterPolicyRecovery {
 
 interface SubscriptionSettingsProps {
   subscription: Subscription;
+  /** The subscription's topic, whose type narrows the dead-letter queues. */
+  topicArn: string;
   connection: AreaConnection;
   pending: { arn: string; setting: SubscriptionSetting } | undefined;
   saveUnavailable: boolean;
@@ -45,6 +61,12 @@ interface SubscriptionSettingsProps {
 
 interface SettingsFieldsProps {
   settings: SubscriptionSettingsAttributes;
+  subscription: Subscription;
+  connection: AreaConnection;
+  /** Whether the subscription's topic is FIFO; `undefined` while its type is not read. */
+  topicFifo: boolean | undefined;
+  /** Why the topic's type could not be read. */
+  topicFailure: string | undefined;
   arn: string;
   disabled: boolean;
   saving: SubscriptionSetting | undefined;
@@ -52,9 +74,135 @@ interface SettingsFieldsProps {
   onSave: (setting: SubscriptionSetting, recovery?: FilterPolicyRecovery) => Promise<boolean>;
 }
 
-type Drafts = Record<SubscriptionSetting['name'], string | undefined>;
+type DraftName = Exclude<SubscriptionSetting['name'], 'RedrivePolicy'>;
+type Drafts = Record<DraftName, string | undefined>;
 
-function SettingsFields({ settings, arn, disabled, saving, settingsClose, onSave }: SettingsFieldsProps) {
+/** The queue a subscription's `RedrivePolicy` names, as a choice, before the list says more of it. */
+function startedQueue(arn: string): QueueItem {
+  return { arn, name: arn, url: '', fifo: arn.endsWith('.fifo'), byQueue: false };
+}
+
+interface DeadLetterEditorProps {
+  start: string | undefined;
+  connection: AreaConnection;
+  subscription: Subscription;
+  topicFifo: boolean | undefined;
+  topicFailure: string | undefined;
+  disabled: boolean;
+  saving: boolean;
+  onSave: (setting: SubscriptionSetting) => Promise<boolean>;
+  onSaved: (arn: string | undefined) => void;
+}
+
+function DeadLetterEditor({
+  start,
+  connection,
+  subscription,
+  topicFifo,
+  topicFailure,
+  disabled,
+  saving,
+  onSave,
+  onSaved,
+}: DeadLetterEditorProps) {
+  const [failed, setFailed] = useState(false);
+  // The list is of the topic's kind and leaves out the subscription's own queue; nothing is read before the kind is known.
+  const choice = useStartedChoice<QueueItem>(
+    queueChoices(topicFifo === undefined ? undefined : connection.engineOrigin, {
+      kind: topicFifo === true ? 'fifo' : 'standard',
+      without: subscription.protocol === 'sqs' ? [subscription.endpoint] : [],
+    }),
+    start === undefined ? undefined : startedQueue(start),
+    (listed, started) => listed.arn === started.arn,
+  );
+  const handleSave = async () => {
+    setFailed(false);
+    const arn = choice.made?.arn;
+    const saved = await onSave({ name: 'RedrivePolicy', value: arn === undefined ? '' : redrivePolicyOf(arn) });
+    if (saved) {
+      onSaved(arn);
+    } else {
+      setFailed(true);
+    }
+  };
+  return (
+    <SpaceBetween size="xs">
+      <FormField
+        data-testid="subscription-dead-letter-queue"
+        label={DEAD_LETTER_LABEL}
+        description={topicFifo === undefined ? undefined : deadLetterDescription(topicFifo)}
+        {...(topicFailure === undefined ? {} : { errorText: topicFailure })}
+      >
+        <ChoiceSelect<QueueItem>
+          source={choice.source}
+          connection={connection}
+          things="queues"
+          none={noQueuesText(topicFifo === true ? 'fifo' : 'standard')}
+          ariaLabel={DEAD_LETTER_LABEL}
+          fixed={NO_DEAD_LETTER}
+          fixedDescription={NO_DEAD_LETTER_ON_SETTINGS}
+          triggerVariant="option"
+          value={choice.value}
+          onChange={(queue) => {
+            setFailed(false);
+            choice.choose(queue);
+          }}
+        />
+      </FormField>
+      <div role="status" aria-atomic="true">
+        {failed && (
+          <StatusIndicator type="error">
+            The dead-letter queue was not saved. The notification above says why; the choice is kept.
+          </StatusIndicator>
+        )}
+      </div>
+      <Button
+        data-testid="subscription-settings-save-dead-letter"
+        disabled={!saving && (disabled || !choice.changed)}
+        loading={saving}
+        onClick={() => {
+          void handleSave();
+        }}
+      >
+        Save dead-letter queue
+      </Button>
+    </SpaceBetween>
+  );
+}
+
+/**
+ * "Dead-letter queue": a setting of its own, started on the subscription's `RedrivePolicy`. After a saved change it
+ * starts on the saved value until the subscription's own answer differs from the one it was saved over, so a second
+ * press sends nothing and the field shows the saved queue whichever of the two reads answers first.
+ */
+function DeadLetterSetting(props: Omit<DeadLetterEditorProps, 'start' | 'onSaved'> & { reported: string | undefined }) {
+  const [saved, setSaved] = useState<{ over: string | undefined; value: string | undefined }>();
+  const { reported, ...rest } = props;
+  const start = saved !== undefined && saved.over === reported ? saved.value : reported;
+  return (
+    <DeadLetterEditor
+      key={start ?? ''}
+      {...rest}
+      start={start}
+      onSaved={(value) => {
+        setSaved({ over: reported, value });
+      }}
+    />
+  );
+}
+
+function SettingsFields({
+  settings,
+  subscription,
+  connection,
+  topicFifo,
+  topicFailure,
+  arn,
+  disabled,
+  saving,
+  settingsClose,
+  onSave,
+}: SettingsFieldsProps) {
   const policyInput = useRef<TextareaProps.Ref>(null);
   const clearOpener = useRef<ButtonProps.Ref>(null);
   const wasClearOpen = useRef(false);
@@ -69,7 +217,7 @@ function SettingsFields({ settings, arn, disabled, saving, settingsClose, onSave
   });
   const [clearDialog, setClearDialog] = useState<'closed' | 'open' | 'cleared'>('closed');
   const [submitted, setSubmitted] = useState<{
-    name: SubscriptionSetting['name'];
+    name: DraftName;
     before: SubscriptionSettingsAttributes;
   }>();
   const savedPolicy = settings.FilterPolicy ?? '';
@@ -118,13 +266,15 @@ function SettingsFields({ settings, arn, disabled, saving, settingsClose, onSave
   const savingPolicy = saving?.name === 'FilterPolicy' && saving.value !== '';
   const savingScope = saving?.name === 'FilterPolicyScope';
   const savingRawDelivery = saving?.name === 'RawMessageDelivery';
+  // A Lambda subscription does not take raw message delivery: the emulator refuses it.
+  const rawUnavailable = subscription.protocol === 'lambda';
 
-  const handleDraft = (name: SubscriptionSetting['name'], value: string | undefined) => {
+  const handleDraft = (name: DraftName, value: string | undefined) => {
     const saved = name === 'FilterPolicy' ? savedPolicy : settings[name];
     setDrafts((current) => ({ ...current, [name]: value === saved ? undefined : value }));
   };
 
-  const handleSave = async (setting: SubscriptionSetting) => {
+  const handleSave = async (setting: Exclude<SubscriptionSetting, { name: 'RedrivePolicy' }>) => {
     let recovery: FilterPolicyRecovery | undefined;
     if (setting.name === 'FilterPolicy') {
       setPolicyError(undefined);
@@ -252,12 +402,16 @@ function SettingsFields({ settings, arn, disabled, saving, settingsClose, onSave
         </Button>
       </SpaceBetween>
       <SpaceBetween size="xs">
-        <FormField data-testid="subscription-raw-message-delivery" label="Raw message delivery">
+        <FormField
+          data-testid="subscription-raw-message-delivery"
+          label="Raw message delivery"
+          {...(rawUnavailable ? { description: RAW_ON_LAMBDA_REASON } : {})}
+        >
           <Select
             options={RAW_OPTIONS}
             selectedOption={raw ?? null}
             placeholder={settings.RawMessageDelivery ?? 'Not set'}
-            disabled={disabled}
+            disabled={disabled || rawUnavailable}
             onChange={({ detail }) => {
               handleDraft('RawMessageDelivery', detail.selectedOption.value);
             }}
@@ -265,7 +419,10 @@ function SettingsFields({ settings, arn, disabled, saving, settingsClose, onSave
         </FormField>
         <Button
           data-testid="subscription-settings-save-raw-delivery"
-          disabled={!savingRawDelivery && (disabled || raw === undefined || raw.value === settings.RawMessageDelivery)}
+          disabled={
+            !savingRawDelivery &&
+            (disabled || rawUnavailable || raw === undefined || raw.value === settings.RawMessageDelivery)
+          }
           loading={savingRawDelivery}
           onClick={() => {
             if (raw !== undefined) {
@@ -276,6 +433,16 @@ function SettingsFields({ settings, arn, disabled, saving, settingsClose, onSave
           Save raw message delivery
         </Button>
       </SpaceBetween>
+      <DeadLetterSetting
+        reported={deadLetterArnOf(settings.RedrivePolicy)}
+        connection={connection}
+        subscription={subscription}
+        topicFifo={topicFifo}
+        topicFailure={topicFailure}
+        disabled={disabled}
+        saving={saving?.name === 'RedrivePolicy'}
+        onSave={onSave}
+      />
       {/* Keep the modal's autofocus target stable while the header button is disabled. */}
       <AreaModal
         visible={clearOpen}
@@ -336,6 +503,7 @@ function SettingsFields({ settings, arn, disabled, saving, settingsClose, onSave
 
 export function SubscriptionSettings({
   subscription,
+  topicArn,
   connection,
   pending,
   saveUnavailable,
@@ -344,6 +512,14 @@ export function SubscriptionSettings({
 }: SubscriptionSettingsProps) {
   const { arn, endpoint } = subscription;
   const { value, failure, loading, refresh } = useSubscriptionSettings(connection.engineOrigin, arn);
+  const topic = useTopic(connection.engineOrigin, topicArn);
+  const topicFifo = topic.value?.found === true ? topic.value.topic.fifo : undefined;
+  const topicFailure =
+    topic.failure === undefined
+      ? topic.value?.found === false
+        ? 'The topic is not in the emulator, so its type is not known and no queue is offered.'
+        : undefined
+      : `The topic's type could not be read: ${readFailureState(topic.failure, connection, 'topic').firstText}`;
   const failureState =
     failure === undefined ? undefined : readFailureState(failure, connection, 'subscription settings');
   const readUnavailable = failure?.kind === 'not-implemented';
@@ -407,6 +583,10 @@ export function SubscriptionSettings({
         {value !== undefined && (
           <SettingsFields
             settings={value}
+            subscription={subscription}
+            connection={connection}
+            topicFifo={topicFifo}
+            topicFailure={topicFailure}
             arn={arn}
             disabled={disabled}
             saving={pending?.arn === arn ? pending.setting : undefined}

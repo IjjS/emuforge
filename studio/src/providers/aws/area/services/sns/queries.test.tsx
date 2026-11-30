@@ -6,13 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestError } from '../../../../../lib/aws/request';
 import * as api from './api';
 import {
-  FILTER_DELAY_MS,
   useAllowDelivery,
   useCreateTopic,
   useDeleteTopic,
   useDelivery,
-  useFunctionChoices,
-  useQueueChoices,
   useSetSubscriptionSetting,
   useSetTopicSetting,
   useSubscribe,
@@ -41,8 +38,6 @@ vi.mock('./api', async (importOriginal) => {
     getSubscriptionSettings: vi.fn(),
     setSubscriptionSetting: vi.fn(),
     readDelivery: vi.fn(),
-    listQueueChoices: vi.fn(),
-    listFunctionChoices: vi.fn(),
     createTopic: vi.fn(),
     deleteTopic: vi.fn(),
     subscribe: vi.fn(),
@@ -487,100 +482,6 @@ describe('topic settings', () => {
       expect(result.current.topic.value).toEqual(newTopic);
       expect(result.current.list.items).toEqual(updatedArns);
     });
-  });
-});
-
-describe('the queue choices', () => {
-  it('the first page when enabled; "more" adds the next; a changed prefix starts again; a failed page keeps the choices', async () => {
-    const calls = held(api.listQueueChoices);
-    const { result, rerender } = renderHook(
-      ({ filter, enabled }: { filter: string; enabled: boolean }) => useQueueChoices(ENDPOINT, filter, enabled),
-      { wrapper, initialProps: { filter: '', enabled: false } },
-    );
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(calls).toHaveLength(0);
-    rerender({ filter: '', enabled: true });
-    const first = await nth(calls, 0);
-    expect(first.args.slice(0, 2)).toEqual([ENDPOINT, {}]);
-    act(() => {
-      first.resolve({ choices: [{ name: 'a', url: 'u/a' }], nextToken: 'n2' });
-    });
-    await waitFor(() => {
-      expect(result.current.choices).toEqual([{ name: 'a', url: 'u/a' }]);
-    });
-    expect(result.current.more).toBe(true);
-
-    act(() => {
-      result.current.loadMore();
-    });
-    const second = await nth(calls, 1);
-    expect(second.args[1]).toEqual({ token: 'n2' });
-    act(() => {
-      second.resolve({ choices: [{ name: 'b', url: 'u/b' }], nextToken: 'n3' });
-    });
-    await waitFor(() => {
-      expect(result.current.choices?.map((choice) => choice.name)).toEqual(['a', 'b']);
-    });
-
-    act(() => {
-      result.current.loadMore();
-    });
-    const third = await nth(calls, 2);
-    expect(third.args[1]).toEqual({ token: 'n3' });
-    act(() => {
-      third.reject(failed());
-    });
-    await waitFor(() => {
-      expect(result.current.failure).toEqual({
-        kind: 'other',
-        operation: 'X',
-        code: 'InternalError',
-        message: 'it broke',
-      });
-    });
-    expect(result.current.choices?.map((choice) => choice.name)).toEqual(['a', 'b']);
-    act(() => {
-      result.current.retry();
-    });
-    expect((await nth(calls, 3)).args[1]).toEqual({ token: 'n3' });
-
-    rerender({ filter: 'jo', enabled: true });
-    await waitFor(
-      () => {
-        expect(calls.length).toBeGreaterThan(4);
-      },
-      { timeout: FILTER_DELAY_MS * 4 },
-    );
-    expect(calls[4]?.args[1]).toEqual({ prefix: 'jo' });
-    expect(result.current.prefix).toBe('jo');
-  });
-});
-
-describe('the function choices', () => {
-  it('the first page when enabled; "more" asks with the marker and adds; no prefix; a failed page keeps the choices', async () => {
-    const calls = held(api.listFunctionChoices);
-    const { result } = renderHook(() => useFunctionChoices(ENDPOINT, true), { wrapper });
-    const first = await nth(calls, 0);
-    expect(first.args.slice(0, 2)).toEqual([ENDPOINT, undefined]);
-    expect(first.args).toHaveLength(3);
-    act(() => {
-      first.resolve({ choices: [{ name: 'f1', arn: 'arn:f1' }], nextMarker: 'm2' });
-    });
-    await waitFor(() => {
-      expect(result.current.choices).toEqual([{ name: 'f1', arn: 'arn:f1' }]);
-    });
-    act(() => {
-      result.current.loadMore();
-    });
-    const second = await nth(calls, 1);
-    expect(second.args[1]).toBe('m2');
-    act(() => {
-      second.reject(failed());
-    });
-    await waitFor(() => {
-      expect(result.current.failure).toBeDefined();
-    });
-    expect(result.current.choices).toEqual([{ name: 'f1', arn: 'arn:f1' }]);
   });
 });
 

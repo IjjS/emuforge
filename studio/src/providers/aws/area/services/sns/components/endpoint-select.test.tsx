@@ -1,22 +1,15 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RequestError } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
-import * as api from '../api';
 import type { DeliveryProtocol } from '../api';
 import { EndpointSelect, type EndpointChoice } from './endpoint-select';
 
-// S4's endpoint field with the calls of `api.ts` answered by the case (`api.test.ts` proves the calls themselves).
-
-vi.mock('../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../api')>();
-  return { ...real, listQueueChoices: vi.fn(), listFunctionChoices: vi.fn() };
-});
+// S4's endpoint field (issue 681, T3) over the area's own queue and function sources. The test plays the engine behind
+// the page's `fetch`: SQS in its JSON protocol and Lambda's `ListFunctions`, as the emulator answers them.
 
 const ENGINE = 'http://127.0.0.1:8314';
 const CONNECTION: AreaConnection = {
@@ -24,21 +17,64 @@ const CONNECTION: AreaConnection = {
   engineOrigin: ENGINE,
 };
 
-const queue = (name: string): api.QueueChoice => ({ name, url: `https://127.0.0.1:9314/000000000000/${name}` });
-const fn = (name: string): api.FunctionChoice => ({
-  name,
-  arn: `arn:aws:lambda:us-east-1:000000000000:function:${name}`,
-});
+const queueArn = (name: string) => `arn:aws:sqs:us-east-1:000000000000:${name}`;
+const queueUrl = (name: string) => `https://127.0.0.1:9314/000000000000/${name}`;
+const functionArn = (name: string) => `arn:aws:lambda:us-east-1:000000000000:function:${name}`;
+
+interface Sent {
+  operation: string;
+  body: Record<string, unknown>;
+}
+
+let sent: Sent[];
+let queues: string[];
+let functions: { name: string; runtime?: string; description?: string }[];
+let refuseQueues: boolean;
+
+async function engine(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = input instanceof Request ? input : new Request(String(input), init);
+  const url = new URL(request.url);
+  if (url.pathname === '/__emuforge/session') {
+    return Response.json({ token: 'token-681-s4' });
+  }
+  if (/^\/2015-03-31\/functions\/?$/.test(url.pathname)) {
+    sent.push({ operation: 'ListFunctions', body: Object.fromEntries(url.searchParams) });
+    return Response.json({
+      Functions: functions.map(({ name, runtime, description }) => ({
+        FunctionName: name,
+        FunctionArn: functionArn(name),
+        ...(runtime === undefined ? {} : { Runtime: runtime }),
+        ...(description === undefined ? {} : { Description: description }),
+      })),
+    });
+  }
+  const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
+  const body = JSON.parse((await request.text()) || '{}') as Record<string, unknown>;
+  sent.push({ operation, body });
+  if (operation === 'ListQueues') {
+    if (refuseQueues) {
+      return Response.json({ __type: 'InternalError', message: 'went wrong' }, { status: 500 });
+    }
+    const prefix = typeof body['QueueNamePrefix'] === 'string' ? body['QueueNamePrefix'] : '';
+    return Response.json({ QueueUrls: queues.filter((name) => name.startsWith(prefix)).map(queueUrl) });
+  }
+  if (operation === 'GetQueueAttributes') {
+    const name = String(body['QueueUrl']).split('/').at(-1) ?? '';
+    return Response.json({ Attributes: { QueueArn: queueArn(name) } });
+  }
+  return Response.json({ __type: 'UnknownOperation', message: operation }, { status: 400 });
+}
 
 let chosen: EndpointChoice | undefined;
 
-function Field({ protocol }: { protocol: DeliveryProtocol }) {
+function Field({ protocol, fifo }: { protocol: DeliveryProtocol; fifo: boolean | undefined }) {
   const [value, setValue] = useState<EndpointChoice>();
   return (
     <EndpointSelect
       engineOrigin={ENGINE}
       connection={CONNECTION}
       protocol={protocol}
+      topicFifo={fifo}
       value={value}
       onChange={(choice) => {
         chosen = choice;
@@ -48,21 +84,14 @@ function Field({ protocol }: { protocol: DeliveryProtocol }) {
   );
 }
 
-function open(protocol: DeliveryProtocol) {
-  const router = createMemoryRouter(
-    [
-      { path: '/form', element: <Field protocol={protocol} /> },
-      { path: '*', element: <p>Elsewhere</p> },
-    ],
-    { initialEntries: ['/form'] },
-  );
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+let client: QueryClient;
+
+function tree(protocol: DeliveryProtocol, fifo: boolean | undefined) {
+  return (
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+      <Field protocol={protocol} fifo={fifo} />
+    </QueryClientProvider>
   );
-  return router;
 }
 
 const PAGE = createWrapper(document.body);
@@ -80,196 +109,147 @@ function shown(): string[] {
   return (select().findDropdown().findOptions() ?? []).map((option) => text(option.findLabel().getElement()));
 }
 
-function dropdownText(): string {
-  return text(select().findDropdown().getElement());
+function descriptions(): string[] {
+  return (select().findDropdown().findOptions() ?? []).map((option) => text(option.findDescription()?.getElement()));
 }
 
-const failed = (code: string) =>
-  new RequestError({ kind: 'other', operation: 'ListQueues', code, message: 'went wrong' });
+/** Opens the list and waits for the first read to show. */
+async function openList(expected: number) {
+  select().openDropdown();
+  await waitFor(() => {
+    expect(shown()).toHaveLength(expected);
+  });
+}
+
+const operations = () => sent.map(({ operation }) => operation);
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  sent = [];
+  queues = [];
+  functions = [];
+  refuseQueues = false;
   chosen = undefined;
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal('fetch', engine);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('the queues', () => {
-  it('opened → "Loading queues", then the first page; "Load more" while a token remains → the next page added', async () => {
-    let answer: (page: api.QueueChoicePage) => void = () => undefined;
-    vi.mocked(api.listQueueChoices)
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            answer = resolve;
-          }),
-      )
-      .mockResolvedValueOnce({ choices: [queue('gamma')] });
-    open('sqs');
-    expect(PAGE.findFormField()?.findLabel()?.getElement().textContent).toBe('Queue');
-    select().openDropdown();
-    await waitFor(() => {
-      expect(dropdownText()).toContain('Loading queues');
-    });
-    expect(vi.mocked(api.listQueueChoices).mock.calls[0]?.[1]).toEqual({});
-    act(() => {
-      answer({ choices: [queue('alpha'), queue('beta')], nextToken: 't-1' });
-    });
-    await waitFor(() => {
-      expect(shown()).toEqual(['alpha', 'beta']);
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    await waitFor(() => {
-      expect(shown()).toEqual(['alpha', 'beta', 'gamma']);
-    });
-    expect(vi.mocked(api.listQueueChoices).mock.calls[1]?.[1]).toEqual({ token: 't-1' });
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
-    select().selectOptionByValue(queue('beta').url);
-    expect(chosen).toEqual({ protocol: 'sqs', ...queue('beta') });
+  beforeEach(() => {
+    queues = ['inbox', 'orders.fifo', 'audit'];
   });
 
-  it('text typed → the choices start again with that prefix; none then → "No queues match"', async () => {
-    vi.mocked(api.listQueueChoices)
-      .mockResolvedValueOnce({ choices: [queue('alpha')], nextToken: 't-1' })
-      .mockResolvedValueOnce({ choices: [queue('orders')] })
-      .mockResolvedValueOnce({ choices: [] });
-    open('sqs');
-    select().openDropdown();
-    await waitFor(() => {
-      expect(shown()).toEqual(['alpha']);
-    });
-    select().findFilteringInput()?.setInputValue('ord');
-    await waitFor(() => {
-      expect(shown()).toEqual(['orders']);
-    });
-    expect(vi.mocked(api.listQueueChoices).mock.calls[1]?.[1]).toEqual({ prefix: 'ord' });
-    select().findFilteringInput()?.setInputValue('zz');
-    await waitFor(() => {
-      expect(dropdownText()).toContain('No queues match');
-    });
-    expect(vi.mocked(api.listQueueChoices).mock.calls[2]?.[1]).toEqual({ prefix: 'zz' });
-    expect(screen.queryByRole('link', { name: 'Create queue' })).toBeNull();
+  it('a standard topic → only the standard queues, described with their kind and ARN; the field says why', async () => {
+    render(tree('sqs', false));
+    expect(screen.getByText('Only standard queues: a standard topic does not deliver to a FIFO queue.')).toBeVisible();
+    await openList(2);
+    expect(shown()).toEqual(['inbox', 'audit']);
+    expect(descriptions()).toEqual([`Standard · ${queueArn('inbox')}`, `Standard · ${queueArn('audit')}`]);
   });
 
-  it('none → "No queues" with "Create queue", which leads to SQS\'s create form', async () => {
-    vi.mocked(api.listQueueChoices).mockResolvedValue({ choices: [] });
-    const router = open('sqs');
+  it('a FIFO topic → queues of both kinds and no such description', async () => {
+    render(tree('sqs', true));
+    expect(screen.queryByText(/does not deliver to a FIFO queue/)).toBeNull();
+    await openList(3);
+    expect(shown()).toEqual(['inbox', 'orders.fifo', 'audit']);
+    expect(descriptions()[1]).toBe(`FIFO · ${queueArn('orders.fifo')}`);
+  });
+
+  it('a queue chosen → the choice holds its ARN and the URL the list gave it', async () => {
+    render(tree('sqs', false));
+    await openList(2);
+    select().selectOptionByValue(queueArn('inbox'));
+    expect(chosen).toMatchObject({ protocol: 'sqs', arn: queueArn('inbox'), name: 'inbox', url: queueUrl('inbox') });
+    expect(text(select().findTrigger().getElement())).toContain('inbox');
+  });
+
+  it("(order) the topic's type not yet read → nothing is read; once it answers FIFO → the lists are the FIFO topic's", async () => {
+    const { rerender } = render(tree('sqs', undefined));
     select().openDropdown();
     await waitFor(() => {
-      expect(dropdownText()).toContain('No queues');
+      expect(text(select().findDropdown().getElement())).toContain('Loading queues');
     });
-    fireEvent.click(screen.getByRole('link', { name: 'Create queue' }));
+    expect(operations()).toEqual([]);
+
+    rerender(tree('sqs', true));
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/aws/sqs/queues/create');
+      expect(shown()).toEqual(['inbox', 'orders.fifo', 'audit']);
+    });
+    // A standard topic's list would have left the FIFO queue out without a read; the FIFO one reads all three.
+    expect(operations().filter((operation) => operation === 'GetQueueAttributes')).toHaveLength(3);
+  });
+
+  it('none of the topic\'s kind → "No standard queues in the emulator"', async () => {
+    queues = ['orders.fifo'];
+    render(tree('sqs', false));
+    select().openDropdown();
+    await waitFor(() => {
+      expect(text(select().findDropdown().getElement())).toContain('No standard queues in the emulator');
     });
   });
 
-  it('a failed page → "The queues could not be loaded" with "Retry", the choices already shown kept', async () => {
-    vi.mocked(api.listQueueChoices)
-      .mockResolvedValueOnce({ choices: [queue('alpha')], nextToken: 't-1' })
-      .mockRejectedValueOnce(failed('InvalidParameterValue'))
-      .mockResolvedValueOnce({ choices: [queue('beta')] });
-    open('sqs');
-    select().openDropdown();
+  it('text typed → the choices start again with that prefix', async () => {
+    render(tree('sqs', false));
+    await openList(2);
+    const input = select().findFilteringInput();
+    fireEvent.change(input?.findNativeInput().getElement() as HTMLElement, { target: { value: 'au' } });
     await waitFor(() => {
-      expect(shown()).toEqual(['alpha']);
+      expect(shown()).toEqual(['audit']);
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    await waitFor(() => {
-      expect(dropdownText()).toContain('The queues could not be loaded');
-    });
-    expect(dropdownText()).toContain('InvalidParameterValue');
-    expect(shown()).toEqual(['alpha']);
-    const retry = select().findErrorRecoveryButton();
-    expect(retry?.getElement().textContent).toBe('Retry');
-    retry?.click();
-    await waitFor(() => {
-      expect(shown()).toEqual(['alpha', 'beta']);
-    });
-    expect(vi.mocked(api.listQueueChoices).mock.calls[2]?.[1]).toEqual({ token: 't-1' });
+    expect(sent.some(({ body }) => body['QueueNamePrefix'] === 'au')).toBe(true);
   });
 
-  it('a failed first page → the same words with "Retry", which reads the first page again', async () => {
-    vi.mocked(api.listQueueChoices)
-      .mockRejectedValueOnce(failed('InternalError'))
-      .mockResolvedValueOnce({ choices: [queue('alpha')] });
-    open('sqs');
+  it('a failed read → "The queues could not be loaded" with "Retry", which reads again', async () => {
+    refuseQueues = true;
+    render(tree('sqs', false));
     select().openDropdown();
     await waitFor(() => {
-      expect(dropdownText()).toContain('The queues could not be loaded');
+      expect(text(select().findDropdown().getElement())).toContain('The queues could not be loaded');
     });
-    select().findErrorRecoveryButton()?.click();
+    expect(text(select().findDropdown().getElement())).toContain('InternalError');
+    refuseQueues = false;
+    fireEvent.click(screen.getByText('Retry'));
     await waitFor(() => {
-      expect(shown()).toEqual(['alpha']);
+      expect(shown()).toEqual(['inbox', 'audit']);
     });
   });
 });
 
 describe('the functions', () => {
-  it('opened → "Loading functions", then the first page; "Load more" asks with the marker; no filter is sent', async () => {
-    let answer: (page: api.FunctionChoicePage) => void = () => undefined;
-    vi.mocked(api.listFunctionChoices)
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            answer = resolve;
-          }),
-      )
-      .mockResolvedValueOnce({ choices: [fn('three')] });
-    open('lambda');
-    expect(PAGE.findFormField()?.findLabel()?.getElement().textContent).toBe('Function');
-    select().openDropdown();
-    await waitFor(() => {
-      expect(dropdownText()).toContain('Loading functions');
-    });
-    expect(select().findFilteringInput()).toBeNull();
-    expect(vi.mocked(api.listFunctionChoices).mock.calls[0]?.[1]).toBeUndefined();
-    act(() => {
-      answer({ choices: [fn('one'), fn('two')], nextMarker: 'm-1' });
-    });
-    await waitFor(() => {
-      expect(shown()).toEqual(['one', 'two']);
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    await waitFor(() => {
-      expect(shown()).toEqual(['one', 'two', 'three']);
-    });
-    expect(vi.mocked(api.listFunctionChoices).mock.calls[1]?.[1]).toBe('m-1');
-    expect(api.listQueueChoices).not.toHaveBeenCalled();
-    select().selectOptionByValue(fn('two').arn);
-    expect(chosen).toEqual({ protocol: 'lambda', ...fn('two') });
+  beforeEach(() => {
+    functions = [{ name: 'worker', runtime: 'nodejs22.x', description: 'Handles orders' }, { name: 'bare' }];
   });
 
-  it('none → "No functions" with "Create function", which leads to Lambda\'s create form', async () => {
-    vi.mocked(api.listFunctionChoices).mockResolvedValue({ choices: [] });
-    const router = open('lambda');
+  it('each function by its unqualified ARN, its name and "{runtime} · {description}"', async () => {
+    render(tree('lambda', false));
+    await openList(2);
+    expect(shown()).toEqual(['worker', 'bare']);
+    expect(descriptions()[0]).toBe('nodejs22.x · Handles orders');
+    select().selectOptionByValue(functionArn('worker'));
+    expect(chosen).toMatchObject({ protocol: 'lambda', arn: functionArn('worker'), name: 'worker' });
+  });
+
+  it('none → "No functions in the emulator"', async () => {
+    functions = [];
+    render(tree('lambda', false));
     select().openDropdown();
     await waitFor(() => {
-      expect(dropdownText()).toContain('No functions');
-    });
-    fireEvent.click(screen.getByRole('link', { name: 'Create function' }));
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/aws/lambda/functions/create');
+      expect(text(select().findDropdown().getElement())).toContain('No functions in the emulator');
     });
   });
 
-  it('a failed page → "The functions could not be loaded" with "Retry", the choices already shown kept', async () => {
-    vi.mocked(api.listFunctionChoices)
-      .mockResolvedValueOnce({ choices: [fn('one')], nextMarker: 'm-1' })
-      .mockRejectedValueOnce(failed('ServiceException'))
-      .mockResolvedValueOnce({ choices: [fn('two')] });
-    open('lambda');
+  it('read again on each opening: a function made meanwhile is offered', async () => {
+    render(tree('lambda', false));
+    await openList(2);
+    select().closeDropdown();
+    functions = [...functions, { name: 'late' }];
     select().openDropdown();
     await waitFor(() => {
-      expect(shown()).toEqual(['one']);
+      expect(shown()).toContain('late');
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    await waitFor(() => {
-      expect(dropdownText()).toContain('The functions could not be loaded');
-    });
-    expect(shown()).toEqual(['one']);
-    select().findErrorRecoveryButton()?.click();
-    await waitFor(() => {
-      expect(shown()).toEqual(['one', 'two']);
-    });
-    expect(vi.mocked(api.listFunctionChoices).mock.calls[2]?.[1]).toBe('m-1');
+    expect(operations().filter((operation) => operation === 'ListFunctions')).toHaveLength(2);
   });
 });

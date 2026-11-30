@@ -1,10 +1,4 @@
-import {
-  AddPermissionCommand,
-  GetFunctionCommand,
-  GetPolicyCommand,
-  LambdaClient,
-  ListFunctionsCommand,
-} from '@aws-sdk/client-lambda';
+import { AddPermissionCommand, GetFunctionCommand, GetPolicyCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import {
   CreateTopicCommand,
   DeleteTopicCommand,
@@ -26,7 +20,6 @@ import {
 import {
   GetQueueAttributesCommand,
   GetQueueUrlCommand,
-  ListQueuesCommand,
   SQSClient,
   SetQueueAttributesCommand,
 } from '@aws-sdk/client-sqs';
@@ -58,18 +51,13 @@ export const OPERATIONS = {
   subscribe: 'Subscribe',
   unsubscribe: 'Unsubscribe',
   publish: 'Publish',
-  listQueues: 'ListQueues',
   getQueueUrl: 'GetQueueUrl',
   getQueueAttributes: 'GetQueueAttributes',
   setQueueAttributes: 'SetQueueAttributes',
-  listFunctions: 'ListFunctions',
   getPolicy: 'GetPolicy',
   getFunction: 'GetFunction',
   addPermission: 'AddPermission',
 } as const;
-
-/** How many queues or functions one page of S4's choices asks for. */
-export const CHOICES_PAGE_SIZE = 50;
 
 /** SNS's answer for a topic it does not hold. */
 const TOPIC_NOT_FOUND = 'NotFound';
@@ -415,12 +403,16 @@ export interface SubscriptionSettingsAttributes {
   FilterPolicy?: string;
   FilterPolicyScope?: string;
   RawMessageDelivery?: string;
+  /** The raw `RedrivePolicy` document, as the emulator reports it. */
+  RedrivePolicy?: string;
 }
 
 export type SubscriptionSetting =
   | { name: 'FilterPolicy'; value: string }
   | { name: 'FilterPolicyScope'; value: 'MessageAttributes' | 'MessageBody' }
-  | { name: 'RawMessageDelivery'; value: 'true' | 'false' };
+  | { name: 'RawMessageDelivery'; value: 'true' | 'false' }
+  /** The `RedrivePolicy` JSON; `''` removes the dead-letter queue (the attribute is sent with no value). */
+  | { name: 'RedrivePolicy'; value: string };
 
 export async function getSubscriptionSettings(
   endpoint: string,
@@ -435,7 +427,7 @@ export async function getSubscriptionSettings(
   );
   const attributes = output.Attributes;
   const settings: SubscriptionSettingsAttributes = {};
-  for (const name of ['FilterPolicy', 'FilterPolicyScope', 'RawMessageDelivery'] as const) {
+  for (const name of ['FilterPolicy', 'FilterPolicyScope', 'RawMessageDelivery', 'RedrivePolicy'] as const) {
     const value = attributes?.[name];
     if (value !== undefined) {
       settings[name] = value;
@@ -457,7 +449,8 @@ export async function setSubscriptionSetting(
         new SetSubscriptionAttributesCommand({
           SubscriptionArn: arn,
           AttributeName: setting.name,
-          AttributeValue: setting.value,
+          // The emulator refuses `""` and `{}` for a policy that is removed: the attribute goes with no value.
+          ...(setting.name === 'RedrivePolicy' && setting.value === '' ? {} : { AttributeValue: setting.value }),
         }),
         { abortSignal },
       ),
@@ -474,6 +467,8 @@ export interface NewSubscription {
   protocol: DeliveryProtocol;
   /** The queue's or the function's ARN. */
   endpoint: string;
+  /** The queue the subscription records for the messages it cannot deliver: `Attributes.RedrivePolicy`. */
+  deadLetterTargetArn?: string;
 }
 
 /** `Subscribe` with `ReturnSubscriptionArn`: the subscription's ARN as it came. */
@@ -491,6 +486,13 @@ export async function subscribe(
           Protocol: subscription.protocol,
           Endpoint: subscription.endpoint,
           ReturnSubscriptionArn: true,
+          ...(subscription.deadLetterTargetArn === undefined
+            ? {}
+            : {
+                Attributes: {
+                  RedrivePolicy: JSON.stringify({ deadLetterTargetArn: subscription.deadLetterTargetArn }),
+                },
+              }),
         }),
         { abortSignal },
       ),
@@ -506,99 +508,6 @@ export async function unsubscribe(endpoint: string, subscriptionArn: string, sig
       snsClient(endpoint).send(new UnsubscribeCommand({ SubscriptionArn: subscriptionArn }), { abortSignal }),
     signal,
   );
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The choices of S4
-
-/** A queue S4 offers: its name, from its URL, and its URL. */
-export interface QueueChoice {
-  name: string;
-  url: string;
-}
-
-export interface QueueChoicePage {
-  choices: QueueChoice[];
-  nextToken?: string;
-}
-
-/** What one page of the queue choices is asked with. */
-export interface QueueChoiceRequest {
-  /** `QueueNamePrefix`; an empty text is not sent. */
-  prefix?: string;
-  /** `NextToken` of the page before. */
-  token?: string;
-}
-
-/** One page of `ListQueues`, `MaxResults` 50. */
-export async function listQueueChoices(
-  endpoint: string,
-  { prefix, token }: QueueChoiceRequest,
-  signal: AbortSignal,
-): Promise<QueueChoicePage> {
-  const output = await sendRequest(
-    OPERATIONS.listQueues,
-    (abortSignal) =>
-      sqsClient(endpoint).send(
-        new ListQueuesCommand({
-          MaxResults: CHOICES_PAGE_SIZE,
-          ...(prefix === undefined || prefix === '' ? {} : { QueueNamePrefix: prefix }),
-          ...(token === undefined ? {} : { NextToken: token }),
-        }),
-        { abortSignal },
-      ),
-    signal,
-  );
-  const page: QueueChoicePage = {
-    choices: (output.QueueUrls ?? [])
-      .filter((url) => url !== '')
-      .map((url) => ({ name: url.slice(url.lastIndexOf('/') + 1), url })),
-  };
-  const next = text(output.NextToken);
-  if (next !== undefined) {
-    page.nextToken = next;
-  }
-  return page;
-}
-
-/** A function S4 offers: its name and its ARN, as `ListFunctions` gave them. */
-export interface FunctionChoice {
-  name: string;
-  arn: string;
-}
-
-export interface FunctionChoicePage {
-  choices: FunctionChoice[];
-  nextMarker?: string;
-}
-
-/** One page of `ListFunctions`, `MaxItems` 50, from `marker`. */
-export async function listFunctionChoices(
-  endpoint: string,
-  marker: string | undefined,
-  signal: AbortSignal,
-): Promise<FunctionChoicePage> {
-  const output = await sendRequest(
-    OPERATIONS.listFunctions,
-    (abortSignal) =>
-      lambdaClient(endpoint).send(
-        new ListFunctionsCommand({ MaxItems: CHOICES_PAGE_SIZE, ...(marker === undefined ? {} : { Marker: marker }) }),
-        { abortSignal },
-      ),
-    signal,
-  );
-  const page: FunctionChoicePage = {
-    choices: (output.Functions ?? []).flatMap((fn) => {
-      const name = text(fn.FunctionName);
-      const arn = text(fn.FunctionArn);
-      return name === undefined || arn === undefined ? [] : [{ name, arn }];
-    }),
-  };
-  const next = text(output.NextMarker);
-  if (next !== undefined) {
-    page.nextMarker = next;
-  }
-  return page;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

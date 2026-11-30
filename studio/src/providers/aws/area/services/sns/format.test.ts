@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  deadLetterArnOf,
+  deadLetterDescription,
   endpointName,
+  queueFieldDescription,
+  redrivePolicyOf,
   publishTabHref,
   settingsTabHref,
   subscribeHref,
@@ -54,5 +58,31 @@ describe('format', () => {
     expect(endpointName('arn:aws:sqs:us-east-1:000000000000:jobs.fifo')).toBe('jobs.fifo');
     expect(endpointName('arn:aws:lambda:us-east-1:000000000000:function:printer')).toBe('printer');
     expect(endpointName('arn:aws:lambda:us-east-1:000000000000:function:printer:live')).toBe('printer');
+  });
+});
+
+describe('the dead-letter queue of a subscription (issue 681)', () => {
+  const dead = 'arn:aws:sqs:us-east-1:000000000000:dead';
+
+  it('the target is read from a RedrivePolicy; none, an empty or unreadable policy → none', () => {
+    expect(deadLetterArnOf(JSON.stringify({ deadLetterTargetArn: dead }))).toBe(dead);
+    expect(deadLetterArnOf(undefined)).toBeUndefined();
+    expect(deadLetterArnOf('{}')).toBeUndefined();
+    expect(deadLetterArnOf('{"deadLetterTargetArn":""}')).toBeUndefined();
+    expect(deadLetterArnOf('{"deadLetterTargetArn":3}')).toBeUndefined();
+    expect(deadLetterArnOf('not json')).toBeUndefined();
+  });
+
+  it('the policy saved names the target alone', () => {
+    expect(JSON.parse(redrivePolicyOf(dead))).toEqual({ deadLetterTargetArn: dead });
+  });
+
+  it('the sentences name the topic\'s kind', () => {
+    expect(deadLetterDescription(false)).toContain('Only standard queues');
+    expect(deadLetterDescription(true)).toContain('Only FIFO queues');
+    expect(queueFieldDescription(false)).toBe(
+      'Only standard queues: a standard topic does not deliver to a FIFO queue.',
+    );
+    expect(queueFieldDescription(true)).toBeUndefined();
   });
 });

@@ -73,3 +73,62 @@ export function endpointName(arn: string): string {
   }
   return arn.slice(arn.lastIndexOf(':') + 1);
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Subscriptions (issue 681, T3 and T4): the dead-letter queue and the sentences of the options
+
+/** The label of the dead-letter field of "Create subscription" and of a subscription's settings. */
+export const DEAD_LETTER_LABEL = 'Dead-letter queue';
+
+/** The fixed first choice of the dead-letter field, and what it says on each form. */
+export const NO_DEAD_LETTER = 'None';
+export const NO_DEAD_LETTER_ON_CREATE = 'Nothing is sent. The subscription records no dead-letter queue.';
+export const NO_DEAD_LETTER_ON_SETTINGS = "The subscription's dead-letter queue is removed.";
+
+/** The dead-letter field's description: the queue is of the topic's type. */
+export function deadLetterDescription(fifo: boolean): string {
+  return `The subscription records this queue for messages it cannot deliver. Its policy must let the topic send to it. Only ${fifo ? 'FIFO' : 'standard'} queues: a dead-letter queue is of the topic's type.`;
+}
+
+/** What the endpoint's queue field says of its kind; a FIFO topic delivers to both kinds, so it says nothing. */
+export function queueFieldDescription(fifo: boolean): string | undefined {
+  return fifo ? undefined : 'Only standard queues: a standard topic does not deliver to a FIFO queue.';
+}
+
+/** Why the Lambda protocol cannot be chosen on a FIFO topic. */
+export const LAMBDA_ON_FIFO_REASON = 'A FIFO topic does not deliver to a Lambda function.';
+
+/** The sentences of the options of a subscription's settings. */
+export const SCOPE_SENTENCES = {
+  MessageAttributes: "The filter policy is matched against the message's attributes.",
+  MessageBody: "The filter policy is matched against the message's body.",
+} as const;
+export const RAW_SENTENCES = {
+  true: 'The subscription reads raw message delivery true.',
+  false: 'The subscription reads raw message delivery false.',
+} as const;
+
+/** Why "Raw message delivery" cannot be changed for a Lambda subscription. */
+export const RAW_ON_LAMBDA_REASON = 'A Lambda subscription does not take raw message delivery.';
+
+/** The `deadLetterTargetArn` of a subscription's `RedrivePolicy`; `undefined` when it has none or cannot be read. */
+export function deadLetterArnOf(redrivePolicy: string | undefined): string | undefined {
+  if (redrivePolicy === undefined) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(redrivePolicy);
+    if (typeof parsed === 'object' && parsed !== null && 'deadLetterTargetArn' in parsed) {
+      const arn = (parsed as { deadLetterTargetArn: unknown }).deadLetterTargetArn;
+      return typeof arn === 'string' && arn !== '' ? arn : undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/** The `RedrivePolicy` a subscription is saved with for `arn`. */
+export function redrivePolicyOf(arn: string): string {
+  return JSON.stringify({ deadLetterTargetArn: arn });
+}

@@ -800,3 +800,251 @@ describe('subscription settings', () => {
     expectValue('raw-message-delivery', 'On');
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 681, T4: the options are described, raw delivery is unavailable for Lambda, and the dead-letter queue is a
+// setting of its own.
+// ---------------------------------------------------------------------------------------------------------------
+
+const queueArn = (name: string) => `arn:aws:sqs:us-east-1:000000000000:${name}`;
+const queueUrl = (name: string) => `https://127.0.0.1:9309/000000000000/${name}`;
+const redrive = (name: string) => JSON.stringify({ deadLetterTargetArn: queueArn(name) });
+const FUNCTION_ARN = 'arn:aws:lambda:us-east-1:000000000000:function:worker';
+
+let queueNames: string[];
+let listedKinds: string[];
+/** Holds the answers of `ListQueues` while set. */
+let listGate: Promise<void> | undefined;
+
+/** The emulator's SQS behind the page's `fetch`: the session route, `ListQueues` and `GetQueueAttributes`. */
+async function engine(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = input instanceof Request ? input : new Request(String(input), init);
+  if (new URL(request.url).pathname === '/__emuforge/session') {
+    return Response.json({ token: 'token-681-s4' });
+  }
+  const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
+  const body = JSON.parse((await request.text()) || '{}') as Record<string, unknown>;
+  if (operation === 'ListQueues') {
+    listedKinds.push('list');
+    await listGate;
+    return Response.json({ QueueUrls: queueNames.map(queueUrl) });
+  }
+  if (operation === 'GetQueueAttributes') {
+    const name = String(body['QueueUrl']).split('/').at(-1) ?? '';
+    return Response.json({ Attributes: { QueueArn: queueArn(name) } });
+  }
+  return Response.json({ __type: 'UnknownOperation', message: operation }, { status: 400 });
+}
+
+const deadLetter = () => fieldSelect('dead-letter-queue');
+const deadLetterTrigger = () => deadLetter().findTrigger().getElement();
+
+async function openDeadLetterList(expectedValue: string) {
+  deadLetter().openDropdown();
+  await waitFor(() => {
+    expect(deadLetter().findDropdown().findOptionByValue(expectedValue)).not.toBeNull();
+  });
+}
+
+const offered = () =>
+  (deadLetter().findDropdown().findOptions() ?? []).map((option) => option.getElement().dataset['value']);
+
+describe('subscription settings, the options and the dead-letter queue (issue 681, T4)', () => {
+  beforeEach(() => {
+    queueNames = ['orders', 'audit', 'ledger.fifo'];
+    listedKinds = [];
+    listGate = undefined;
+    vi.stubGlobal('fetch', engine);
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(SETTINGS);
+  });
+
+  it('"Filter policy scope" → each option shows its sentence; "Raw message delivery" → On and Off each show theirs', async () => {
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    const scope = fieldSelect('filter-policy-scope');
+    scope.openDropdown();
+    expect(
+      scope.findDropdown().findOptionByValue('MessageAttributes')?.findDescription()?.getElement(),
+    ).toHaveTextContent("The filter policy is matched against the message's attributes.");
+    expect(scope.findDropdown().findOptionByValue('MessageBody')?.findDescription()?.getElement()).toHaveTextContent(
+      "The filter policy is matched against the message's body.",
+    );
+    const raw = fieldSelect('raw-message-delivery');
+    raw.openDropdown();
+    expect(raw.findDropdown().findOptionByValue('true')?.findDescription()?.getElement()).toHaveTextContent(
+      'The subscription reads raw message delivery true.',
+    );
+    expect(raw.findDropdown().findOptionByValue('false')?.findDescription()?.getElement()).toHaveTextContent(
+      'The subscription reads raw message delivery false.',
+    );
+  });
+
+  it('a Lambda subscription → "Raw message delivery" cannot be changed and says why', async () => {
+    vi.mocked(api.listSubscriptions).mockResolvedValue({
+      subscriptions: [{ arn: ARN, endpoint: FUNCTION_ARN, protocol: 'lambda', pending: false }],
+    });
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    expect(field('raw-message-delivery')?.findDescription()?.getElement()).toHaveTextContent(
+      'A Lambda subscription does not take raw message delivery.',
+    );
+    expect(fieldSelect('raw-message-delivery').findTrigger().getElement()).toBeDisabled();
+    expect(writeButton('save-raw-delivery').isDisabled()).toBe(true);
+  });
+
+  it('an SQS subscription → "Raw message delivery" can be changed, with no such reason', async () => {
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    expect(field('raw-message-delivery')?.findDescription()).toBeNull();
+    expect(fieldSelect('raw-message-delivery').findTrigger().getElement()).not.toBeDisabled();
+  });
+
+  it('no RedrivePolicy → "Dead-letter queue" shows "None" with its sentence and its save is unavailable', async () => {
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    expect(deadLetterTrigger()).toHaveTextContent('None');
+    expect(deadLetterTrigger()).toHaveTextContent("The subscription's dead-letter queue is removed.");
+    expect(writeButton('save-dead-letter').isDisabled()).toBe(true);
+    expect(field('dead-letter-queue')?.findDescription()?.getElement()).toHaveTextContent(
+      "Only standard queues: a dead-letter queue is of the topic's type.",
+    );
+  });
+
+  it('a policy naming a listed queue → that queue; one naming a queue the list lacks → its ARN, "Not in the emulator\'s list"', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+    await openSettings();
+    await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent('audit'));
+    await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent(queueArn('audit')));
+    expect(deadLetterTrigger()).not.toHaveTextContent("Not in the emulator's list");
+    expect(writeButton('save-dead-letter').isDisabled()).toBe(true);
+  });
+
+  it('a policy naming a queue the list lacks → its ARN with "Not in the emulator\'s list", and the save unavailable', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue({ ...SETTINGS, RedrivePolicy: redrive('ghost') });
+    await openSettings();
+    await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent("Not in the emulator's list"));
+    expect(deadLetterTrigger()).toHaveTextContent(queueArn('ghost'));
+    expect(writeButton('save-dead-letter').isDisabled()).toBe(true);
+  });
+
+  it("the list is of the topic's kind and leaves out the subscription's own queue", async () => {
+    queueNames = ['orders', 'audit', 'jobs', 'ledger.fifo'];
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    await openDeadLetterList(queueArn('audit'));
+    expect(offered()).toEqual(['', queueArn('audit'), queueArn('jobs')]);
+  });
+
+  it('a FIFO topic → the list is of FIFO queues, described so', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue({
+      found: true,
+      topic: { arn: TOPIC, fifo: true, contentBasedDeduplication: false },
+    });
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    await openDeadLetterList(queueArn('ledger.fifo'));
+    expect(offered()).toEqual(['', queueArn('ledger.fifo')]);
+    expect(field('dead-letter-queue')?.findDescription()?.getElement()).toHaveTextContent('Only FIFO queues');
+  });
+
+  it('another queue chosen, save → RedrivePolicy with the JSON naming its ARN', async () => {
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    await openDeadLetterList(queueArn('audit'));
+    deadLetter().selectOptionByValue(queueArn('audit'));
+    expect(writeButton('save-dead-letter').isDisabled()).toBe(false);
+    writeButton('save-dead-letter').click();
+    await waitFor(() => {
+      expect(api.setSubscriptionSetting).toHaveBeenCalledExactlyOnceWith(
+        ENGINE,
+        ARN,
+        { name: 'RedrivePolicy', value: redrive('audit') },
+        expect.any(AbortSignal),
+      );
+    });
+    await expectWriteSuccess();
+  });
+
+  it('"None", save → the attribute is sent with no value', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+    await openSettings();
+    await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent(queueArn('audit')));
+    deadLetter().openDropdown();
+    deadLetter().selectOptionByValue('');
+    expect(deadLetterTrigger()).toHaveTextContent("The subscription's dead-letter queue is removed.");
+    writeButton('save-dead-letter').click();
+    await waitFor(() => {
+      expect(api.setSubscriptionSetting).toHaveBeenCalledExactlyOnceWith(
+        ENGINE,
+        ARN,
+        { name: 'RedrivePolicy', value: '' },
+        expect.any(AbortSignal),
+      );
+    });
+  });
+
+  it("(order) after a save, the subscription's attributes answer before the queue list → the field shows the saved queue", async () => {
+    const readback = hold<api.SubscriptionSettingsAttributes>();
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValueOnce(SETTINGS).mockReturnValueOnce(readback.promise);
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    await openDeadLetterList(queueArn('audit'));
+    deadLetter().selectOptionByValue(queueArn('audit'));
+    let release: () => void = () => undefined;
+    listGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    writeButton('save-dead-letter').click();
+    await expectWriteSuccess();
+    readback.resolve({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+    await waitFor(() => expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent(queueArn('audit')));
+    expect(deadLetterTrigger()).not.toHaveTextContent("Not in the emulator's list");
+    release();
+    await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent('audit'));
+    expect(deadLetterTrigger()).not.toHaveTextContent("Not in the emulator's list");
+    expect(writeButton('save-dead-letter').isDisabled()).toBe(true);
+  });
+
+  it("(order) after a save, the queue list answers before the subscription's attributes → the field shows the saved queue", async () => {
+    const readback = hold<api.SubscriptionSettingsAttributes>();
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValueOnce(SETTINGS).mockReturnValueOnce(readback.promise);
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    await openDeadLetterList(queueArn('audit'));
+    deadLetter().selectOptionByValue(queueArn('audit'));
+    writeButton('save-dead-letter').click();
+    await expectWriteSuccess();
+    await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent('audit'));
+    expect(deadLetterTrigger()).not.toHaveTextContent("Not in the emulator's list");
+    readback.resolve({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+    await waitFor(() => expect(readStatus()).toBeNull());
+    expect(deadLetterTrigger()).toHaveTextContent('audit');
+    expect(deadLetterTrigger()).not.toHaveTextContent("Not in the emulator's list");
+    expect(writeButton('save-dead-letter').isDisabled()).toBe(true);
+  });
+
+  it('the emulator refuses the save → the failure is shown at the setting and the choice is kept', async () => {
+    vi.mocked(api.setSubscriptionSetting).mockRejectedValue(
+      new RequestError({
+        kind: 'other',
+        operation: 'SetSubscriptionAttributes',
+        code: 'InvalidParameter',
+        message: 'Invalid parameter: RedrivePolicy',
+      }),
+    );
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    await openDeadLetterList(queueArn('audit'));
+    deadLetter().selectOptionByValue(queueArn('audit'));
+    writeButton('save-dead-letter').click();
+    await waitFor(() => {
+      expect(field('dead-letter-queue')?.getElement().parentElement).toHaveTextContent(
+        'The dead-letter queue was not saved.',
+      );
+    });
+    expect(flash('error')?.getElement()).toHaveTextContent('InvalidParameter');
+    expect(deadLetterTrigger()).toHaveTextContent('audit');
+    expect(writeButton('save-dead-letter').isDisabled()).toBe(false);
+  });
+});
