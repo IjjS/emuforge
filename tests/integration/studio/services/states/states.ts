@@ -621,29 +621,55 @@ export function tableTitled(page: Page, title: string): Locator {
 }
 
 /**
- * The data rows of the table `table` as shown, each a record of its column headings' texts to its cells' texts (the
- * selection column left out). A row whose only cell spans the table is not a data row.
+ * `text`, the emulator's reason, message or cause a scenario line names; a direct answer without one means the Given
+ * does not hold.
+ */
+export function required(text: string | null | undefined, what: string): string {
+  if (text === null || text === undefined || text.trim() === '') throw new EnvError(`the emulator gave no ${what}`);
+  return text;
+}
+
+/** The most rows and columns a table reader asks for (S1 shows 25 rows a page, the history at most 100). */
+const ROWS_BOUND = 100;
+
+/**
+ * The data rows of the table `table` as shown, each a record of its column headings' texts to its cells' texts (a
+ * column without a heading, as the selection column, left out). Rows, cells and headings are found with Cloudscape's
+ * table selectors (`findRows`, `findBodyCell`, `findColumnHeaders`); a row lacking a cell of a headed column is not
+ * a data row.
  */
 export async function rowsOf(table: Locator): Promise<Record<string, string>[]> {
-  return table.evaluate((root) => {
-    const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-    const element = root.querySelector('table');
-    if (element === null) return [];
-    const headers = [...element.querySelectorAll('thead tr:first-child > th')].map((th) => norm(th.textContent));
-    const rows: Record<string, string>[] = [];
-    for (const tr of element.querySelectorAll('tbody > tr')) {
-      const cells = [...tr.querySelectorAll(':scope > td, :scope > th')];
-      if (cells.length !== headers.length) continue;
-      const row: Record<string, string> = {};
-      cells.forEach((cell, i) => {
-        const header = headers[i] ?? '';
-        const selection = cell.querySelector('input[type="radio"], input[type="checkbox"]') !== null;
-        if (header !== '' && !(selection && norm(cell.textContent) === '')) row[header] = norm(cell.textContent);
-      });
-      rows.push(row);
-    }
-    return rows;
-  });
+  const headers = inside(wrapper.findTable().findColumnHeaders());
+  const rows = inside(wrapper.findTable().findRows());
+  const columns = await table.locator(headers).count();
+  const count = Math.min(await table.locator(rows).count(), ROWS_BOUND);
+  const cells: string[][] = [];
+  for (let r = 1; r <= count; r++) {
+    const row: string[] = [];
+    for (let c = 1; c <= columns; c++) row.push(inside(wrapper.findTable().findBodyCell(r, c)));
+    cells.push(row);
+  }
+  return table.evaluate(
+    (root, { headers, cells }) => {
+      const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+      const names = [...root.querySelectorAll(headers)].map((th) => norm(th.textContent));
+      const read: Record<string, string>[] = [];
+      for (const row of cells) {
+        const record: Record<string, string> = {};
+        let whole = true;
+        row.forEach((selector, i) => {
+          const name = names[i] ?? '';
+          if (name === '') return;
+          const cell = root.querySelector(selector);
+          if (cell === null) whole = false;
+          else record[name] = norm(cell.textContent);
+        });
+        if (whole) read.push(record);
+      }
+      return read;
+    },
+    { headers, cells },
+  );
 }
 
 /** The text a table says in place of rows (its empty slot), white space folded; '' when it shows rows. */
@@ -659,22 +685,26 @@ export async function settled(table: Locator, what: string): Promise<void> {
   await expect(loading, `${what}: read`).toHaveCount(0, { timeout: 20_000 });
 }
 
+const FIRST_PAIR = wrapper.findKeyValuePairs().findItems().get(1);
+/** The pairs of Cloudscape's key-value lists, and a pair's label and value as selectors below the pair. */
+const PAIR = rel(wrapper.findKeyValuePairs().findItems());
+const PAIR_LABEL = FIRST_PAIR.findLabel().toSelector().slice(FIRST_PAIR.toSelector().length).trim();
+const PAIR_VALUE = FIRST_PAIR.findValue().toSelector().slice(FIRST_PAIR.toSelector().length).trim();
+
 /** The text of the value of `label` in the key-value pairs inside `scope`; `null` when it has no such label. */
 export async function valueOf(scope: Locator, label: string): Promise<string | null> {
-  return scope.evaluate((root, wanted) => {
-    const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-    for (const item of root.querySelectorAll('[class*="awsui_item_"], dl > div')) {
-      const label = item.querySelector('dt, [class*="awsui_key-label_"]');
-      const value = item.querySelector('dd, [class*="awsui_value_"]');
-      if (label !== null && value !== null && norm(label.textContent) === wanted) return norm(value.textContent);
-    }
-    for (const dt of root.querySelectorAll('dt')) {
-      if (norm(dt.textContent) !== wanted) continue;
-      const dd = dt.nextElementSibling;
-      return dd === null ? null : norm(dd.textContent);
-    }
-    return null;
-  }, label);
+  return scope.evaluate(
+    (root, { wanted, pair, pairLabel, pairValue }) => {
+      const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+      for (const item of root.querySelectorAll(pair)) {
+        const label = item.querySelector(pairLabel);
+        const value = item.querySelector(pairValue);
+        if (label !== null && value !== null && norm(label.textContent) === wanted) return norm(value.textContent);
+      }
+      return null;
+    },
+    { wanted: label, pair: PAIR, pairLabel: PAIR_LABEL, pairValue: PAIR_VALUE },
+  );
 }
 
 /** Waits until the value of `label` on the page holds `want` (a copy control beside a value adds no text of its own). */
@@ -727,7 +757,8 @@ export function containerTitled(page: Page, title: string): Locator {
 
 /** The code text of the container titled `title` (S3's definition, S6's input and output), as drawn. */
 export async function codeOf(page: Page, title: string): Promise<string> {
-  const code = containerTitled(page, title).locator('[class*="awsui_code"], code, pre').first();
+  // The text is drawn by Cloudscape's `Box variant="code"`, a `code` element (its role `code`).
+  const code = containerTitled(page, title).getByRole('code').first();
   return ((await code.innerText({ timeout: 15_000 })) ?? '').replace(/ /g, ' ').trim();
 }
 
@@ -796,15 +827,6 @@ export async function answered(page: Page, action: string, act: () => Promise<vo
   const answer = page.waitForResponse((r) => isAction(r.request().headers(), action), { timeout: 30_000 });
   await act();
   await answer;
-}
-
-/** Counts, from now on, the requests of the Step Functions action `action` that leave the page. */
-export function countActions(page: Page, action: string): { count: () => number } {
-  let seen = 0;
-  page.on('request', (request) => {
-    if (isAction(request.headers(), action)) seen++;
-  });
-  return { count: () => seen };
 }
 
 // --- S1 ---

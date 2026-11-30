@@ -32,11 +32,11 @@ import {
   executionPath,
   executionScreen,
   executionsDirect,
-  EXPRESS_EXECUTIONS,
-  EXPRESS_RESULT_NOTE,
   expectFlash,
   expectStatus,
   expectValue,
+  EXPRESS_EXECUTIONS,
+  EXPRESS_RESULT_NOTE,
   FAIL_CAUSE,
   FAIL_ERROR,
   FAILED,
@@ -53,6 +53,7 @@ import {
   openMachine,
   PASS_DEFINITION,
   redriven,
+  required,
   RUNNING,
   saved,
   sfn,
@@ -273,7 +274,7 @@ test('studio.states-start-existing-execution-name-is-refused', async ({ ctx, pag
       await expect(alert, 'the refusal naming StartExecution').toHaveCount(1, { timeout: 15_000 });
       const refused = await sfn(ctx, port, 'StartExecution', { stateMachineArn: arn, input: '{"a":2}' });
       expect(refused.status, 'the emulator refuses the start').not.toBe(200);
-      if (refused.message !== null) await expect(alert, "the emulator's reason").toContainText(refused.message);
+      await expect(alert, "the emulator's reason").toContainText(required(refused.message, 'reason for StartExecution'));
       await expect(page).toHaveURL(addressOf(startPath(arn)));
       await expect(s.input, 'the input stays').toHaveValue('{"a":2}');
     },
@@ -345,7 +346,7 @@ test('studio.states-task-state-sends-to-queue', async ({ ctx, page }) => {
       expect(execution.error, 'the error, directly').toBe('States.TaskFailed');
       const alert = alertsIn(executionScreen(page).main).filter({ hasText: 'States.TaskFailed' });
       await expect(alert, 'the error').toHaveCount(1);
-      if (execution.cause !== undefined) await expect(alert, "the emulator's cause").toContainText(execution.cause.slice(0, 80));
+      await expect(alert, "the emulator's cause").toContainText(required(execution.cause, 'cause of the failed task'));
       await expect.poll(() => historyTypes(page), { message: 'the history', timeout: 15_000 }).toContain('TaskFailed');
       expect(await messages(), 'the queue, read outside').toEqual([{ from: 'studio' }]);
     },

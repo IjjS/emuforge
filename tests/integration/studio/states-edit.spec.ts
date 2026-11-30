@@ -18,8 +18,8 @@ import {
   chooseKey,
   chooseRole,
   CUSTOMER_KEY,
-  editPath,
   EDIT,
+  editPath,
   expectFlash,
   expectValue,
   formScreen,
@@ -28,6 +28,7 @@ import {
   open,
   openMachine,
   PASS_DEFINITION,
+  required,
   saved,
   selectShown,
   sfn,
@@ -97,7 +98,7 @@ test('studio.states-edit-definition-and-role', async ({ ctx, page }) => {
       await f.save.click(ACTION);
       const alert = alertsIn(f.main).filter({ hasText: 'UpdateStateMachine' });
       await expect(alert, 'the refusal naming UpdateStateMachine').toHaveCount(1, { timeout: 15_000 });
-      if (refused.message !== null) await expect(alert, "the emulator's reason").toContainText(refused.message);
+      await expect(alert, "the emulator's reason").toContainText(required(refused.message, 'reason for UpdateStateMachine'));
       await expect(page).toHaveURL(addressOf(editPath(arn)));
       await expect(f.definition, 'the definition stays').toHaveValue('{}');
       expect((await machineDirect(ctx, port, arn))?.definition, 'the definition, directly').toBe(changed);

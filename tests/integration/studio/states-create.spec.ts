@@ -38,9 +38,9 @@ import {
   machinesNamed,
   nameHeld,
   offeredOption,
-  TWO_PROBLEMS,
   open,
   PASS_DEFINITION,
+  required,
   sfn,
   shownTags,
   STANDARD,
@@ -49,6 +49,7 @@ import {
   StatesSeeded,
   tagsDirect,
   TRUSTS_STEP_FUNCTIONS,
+  TWO_PROBLEMS,
 } from './services/states/states';
 
 test.use({ timezoneId: SEOUL.timeZone });
@@ -235,7 +236,7 @@ test('studio.states-create-refused-definition', async ({ ctx, page }) => {
       expect(await formKeeps(page, name, definition), 'the form keeps what was entered').toEqual([]);
       const refused = await sfn(ctx, port, 'CreateStateMachine', { name: `${p}-bad-probe`, definition, roleArn: role.arn });
       expect(refused.status, 'the emulator refuses the definition').not.toBe(200);
-      if (refused.message !== null) await expect(alert, "the emulator's reason").toContainText(refused.message);
+      await expect(alert, "the emulator's reason").toContainText(required(refused.message, 'reason for CreateStateMachine'));
       expect(await machinesNamed(ctx, port, name), 'no machine `<p>-bad`').toEqual([]);
     },
   );

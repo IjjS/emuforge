@@ -9,26 +9,29 @@
 // pages check runs on its own emulator, so every row is its own. Words, direct calls and readers:
 // `services/states/states.ts`.
 
-import { expect, startStack, test } from './support';
+import { EnvError, expect, startStack, test } from './support';
 import { ACTION, addressOf, heading } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix, SEOUL } from './support/service-screens';
 import {
   dateText,
+  emptyText,
+  EXECUTION_NOT_FOUND,
   executionArnOf,
   executionPath,
-  EXECUTION_NOT_FOUND,
   executionRows,
   EXPRESS,
   findMachineRow,
   listScreen,
   listSettled,
   machinePath,
+  machineScreen,
   machinesDirect,
   NO_EXECUTIONS,
   open,
   openMachine,
   PASS_DEFINITION,
+  required,
   rowsOf,
   sfn,
   STANDARD,
@@ -36,8 +39,6 @@ import {
   STATE_MACHINES,
   STATE_MACHINES_PATH,
   StatesSeeded,
-  machineScreen,
-  emptyText,
 } from './services/states/states';
 
 test.use({ timezoneId: SEOUL.timeZone });
@@ -54,7 +55,7 @@ test('studio.states-machines-made-outside-are-listed', async ({ ctx, page }) => 
   const reported = await machinesDirect(ctx, port);
   const a = reported.find((row) => row.stateMachineArn === standard);
   const b = reported.find((row) => row.stateMachineArn === express);
-  if (a === undefined || b === undefined) throw new Error('the emulator does not list both machines');
+  if (a === undefined || b === undefined) throw new EnvError('the emulator does not list both machines');
 
   await lines.line(
     'Open State machines → each has a row with its name, its type ("Standard", "Express") and its creation time, as the emulator reports them, `<p>-ls-B` before `<p>-ls-a` (the emulator\'s order)',
@@ -146,7 +147,7 @@ test('studio.states-missing-machine-and-execution-are-not-found', async ({ ctx, 
       const refused = await machineMessage('not-an-arn');
       await page.goto(machinePath('not-an-arn'));
       await expect(main.getByText(STATE_MACHINE_NOT_FOUND, { exact: true }).first(), `"${STATE_MACHINE_NOT_FOUND}" for not-an-arn`).toBeVisible({ timeout: 15_000 });
-      if (refused !== '') await expect(main.getByText(refused, { exact: true }), "the emulator's message for not-an-arn").toBeVisible();
+      await expect(main.getByText(required(refused, 'message for not-an-arn'), { exact: true }), "the emulator's message for not-an-arn").toBeVisible();
     },
   );
 

@@ -15,6 +15,7 @@ import { expect, startStack, test } from './support';
 import { ACTION, addressOf } from './support/frame';
 import { Lines } from './support/lines';
 import { appeared, checkPrefix, SEOUL, watchText } from './support/service-screens';
+import { waitFor } from './support/wait';
 import {
   ACTIVE,
   AWS_OWNED_KEY,
@@ -80,12 +81,7 @@ async function confirmDelete(page: Page, name: string): Promise<void> {
 
 /** Waits up to 5 seconds until the emulator holds no machine `arn`; whether it is gone. */
 async function goneWithin5s(ctx: Parameters<typeof machineDirect>[0], port: number, arn: string): Promise<boolean> {
-  const until = Date.now() + 5_000;
-  for (;;) {
-    if ((await machineDirect(ctx, port, arn)) === null) return true;
-    if (Date.now() > until) return false;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
+  return (await waitFor(5_000, async () => ((await machineDirect(ctx, port, arn)) === null ? true : undefined))) === true;
 }
 
 test('studio.states-machine-page-shows-details-and-executions', async ({ ctx, page }) => {
