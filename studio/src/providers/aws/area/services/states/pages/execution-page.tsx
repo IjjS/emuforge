@@ -68,6 +68,8 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   const [stopOpen, setStopOpen] = useState(false);
   const [stopPending, setStopPending] = useState(false);
   const [stopUnavailable, setStopUnavailable] = useState(false);
+  // The stop answered 200 and the read that follows it has not: what is said waits for that read's status.
+  const [stopAnswered, setStopAnswered] = useState(false);
   const [redriving, setRedriving] = useState(false);
   const [redriveUnavailable, setRedriveUnavailable] = useState(false);
   const stopButton = useRef<{ focus: () => void }>(null);
@@ -139,6 +141,39 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
   useEffect(() => {
     stopWasOpen.current = stopOpen;
   }, [stopOpen]);
+
+  // A stop the emulator accepted is told from the read that follows it, not from its 200: the run may have ended on
+  // its own first, and then it stays what it ended as. Focus goes to "Refresh" since "Stop" is gone.
+  useEffect(() => {
+    if (!stopAnswered || read.fetching) return;
+    setStopAnswered(false);
+    if (foundStatus === undefined || foundStatus === 'ABORTED') {
+      flash.show([
+        {
+          type: 'success',
+          content: (
+            <>
+              Execution <NameText name={name} /> stopped.
+            </>
+          ),
+        },
+      ]);
+    } else {
+      const word = executionStatusWord(foundStatus);
+      announce(`Execution ${name} ended: ${word}. It can no longer be stopped.`);
+      flash.show([
+        {
+          type: 'info',
+          content: (
+            <>
+              Execution <NameText name={name} /> ended: {word}. It can no longer be stopped.
+            </>
+          ),
+        },
+      ]);
+    }
+    refreshButton.current?.focus();
+  }, [stopAnswered, read.fetching, foundStatus, announce, flash, name]);
 
   // Both reads start again, each under a key of its own: an answer of a read that was out before is never shown after.
   const readAgain = () => {
@@ -294,17 +329,7 @@ export function ExecutionPage({ connection, params }: ScreenPageProps) {
               stopButton.current?.focus();
             }}
             onStopped={() => {
-              setStopOpen(false);
-              flash.show([
-                {
-                  type: 'success',
-                  content: (
-                    <>
-                      Execution <NameText name={name} /> stopped.
-                    </>
-                  ),
-                },
-              ]);
+              setStopAnswered(true);
               readAgain();
             }}
           />
