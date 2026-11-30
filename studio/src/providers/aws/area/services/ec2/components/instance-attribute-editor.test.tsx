@@ -267,6 +267,28 @@ describe('instance attribute editor', () => {
     );
   });
 
+  it('turns termination protection on from Off in one change and reads On once the read after it answers', async () => {
+    renderEditor();
+    await waitFor(() => expect(pairValue('Termination protection')?.getElement()).toHaveTextContent(/^Off/));
+    const dialog = await enterDraft(PROTECTION);
+    vi.mocked(modifyInstanceAttribute).mockResolvedValueOnce(undefined);
+    vi.mocked(instanceApi.getTerminationProtection).mockResolvedValue(true);
+    fireEvent.click(saveButton(dialog));
+    await waitFor(() => {
+      const success = PAGE.findFlashbar()?.findItemsByType('success');
+      expect(success).toHaveLength(1);
+      expect(success?.[0]?.findContent()?.getElement()).toHaveTextContent('Termination protection updated.');
+    });
+    await waitFor(() => expect(pairValue('Termination protection')?.getElement()).toHaveTextContent(/^On/));
+    expect(PAGE.findModal()).toBeNull();
+    expect(modifyInstanceAttribute).toHaveBeenCalledExactlyOnceWith(
+      ENDPOINT,
+      CORE.id,
+      { kind: 'protection', enabled: true },
+      expect.any(AbortSignal),
+    );
+  });
+
   it('blocks an open type editor when a newer read says the instance is starting', async () => {
     const { client } = renderEditor();
     const dialog = await enterDraft(TYPE);

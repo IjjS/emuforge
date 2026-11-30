@@ -17,6 +17,7 @@ import type { Locator, Page } from '@playwright/test';
 import { directEc2, directEcs, directLogs, type DirectAnswer } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, heading } from '../../support/frame';
+import { loadStudio } from '../../support/studio-source';
 import { waitFor } from '../../support/wait';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -241,12 +242,29 @@ export async function taskIdsDirect(
 /** How long a check waits for a state the emulator moves by itself (a task played, a service settled). */
 export const STATE_BOUND_MS = 60_000;
 
-/** Waits, with a bound, until the emulator describes the task with the last status `status`; whether it did. */
-export async function taskReaches(ctx: Ctx, port: number, cluster: string, id: string, status: string): Promise<boolean> {
+/** Studio's word for a status of ECS. */
+export type StatusText = (status: string | undefined) => string;
+
+/**
+ * Studio's own `statusText` (`format.ts` of the checkout's `studio/src`): the word a screen shows for a status of a
+ * direct answer ("Running", "Stopped", "Active", "In progress"). A check compares a status the emulator reports
+ * through it, and holds no status of the emulator's as a text of its own (issue 740, R2).
+ */
+export async function studioStatusText(ctx: Pick<Ctx, 'studioDir'>): Promise<StatusText> {
+  const { statusText } = await loadStudio<{ statusText: StatusText }>(ctx, 'providers/aws/area/services/ecs/format.ts');
+  return statusText;
+}
+
+/**
+ * Waits, with a bound, until the emulator describes the task with a last status Studio's word for which is `word`
+ * ("Running", "Stopped"); whether it did.
+ */
+export async function taskReaches(ctx: Ctx, port: number, cluster: string, id: string, word: string): Promise<boolean> {
+  const statusText = await studioStatusText(ctx);
   const found = await waitFor(STATE_BOUND_MS, async () =>
-    (await taskDirect(ctx, port, cluster, id))?.lastStatus === status ? true : undefined,
+    statusText((await taskDirect(ctx, port, cluster, id))?.lastStatus) === word ? true : undefined,
   );
-  ctx.log(`the emulator ${found ? 'describes' : 'does not describe'} task ${id} as ${status}`);
+  ctx.log(`the emulator ${found ? 'describes' : 'does not describe'} task ${id} as "${word}"`);
   return found === true;
 }
 
@@ -363,11 +381,11 @@ export class EcsSeeded {
     return lastPart(arn);
   }
 
-  /** A task run outside and waited for until the emulator describes it as `RUNNING`; its id. */
+  /** A task run outside and waited for until the emulator describes it with Studio's word "Running"; its id. */
   async runningTask(cluster: string, definition: string, w: World): Promise<string> {
     const id = await this.task(cluster, definition, w);
-    if (!(await taskReaches(this.ctx, this.port, cluster, id, 'RUNNING'))) {
-      throw new EnvError(`task ${id} of ${definition} did not reach RUNNING`);
+    if (!(await taskReaches(this.ctx, this.port, cluster, id, 'Running'))) {
+      throw new EnvError(`task ${id} of ${definition} did not reach "Running"`);
     }
     return id;
   }
@@ -385,14 +403,18 @@ export class EcsSeeded {
     return name;
   }
 
-  /** Waits until the emulator describes the service as `ACTIVE` with `running` tasks running and no deployment in progress. */
+  /**
+   * Waits until the emulator describes the service with Studio's word "Active", `running` tasks running and no
+   * deployment Studio's word for which is "In progress".
+   */
   async settled(cluster: string, name: string, running: number): Promise<void> {
+    const statusText = await studioStatusText(this.ctx);
     const found = await waitFor(STATE_BOUND_MS, async () => {
       const service = await serviceDirect(this.ctx, this.port, cluster, name);
       return service !== null &&
-        service.status === 'ACTIVE' &&
+        statusText(service.status) === 'Active' &&
         service.running === running &&
-        service.rollouts.every((each) => each !== 'IN_PROGRESS')
+        service.rollouts.every((each) => statusText(each) !== 'In progress')
         ? true
         : undefined;
     });
@@ -471,7 +493,6 @@ export class EcsSeeded {
 
 export const CLUSTERS_PATH = '/aws/ecs/clusters';
 export const CREATE_CLUSTER_PATH = '/aws/ecs/clusters/create';
-export const DEFINITIONS_PATH = '/aws/ecs/task-definitions';
 export const REGISTER_PATH = '/aws/ecs/task-definitions/register';
 const segment = (value: string) => encodeURIComponent(value);
 export function clusterPath(cluster: string): string {
@@ -496,25 +517,15 @@ export function revisionPath(family: string, revision: number | string): string 
 export const CLUSTERS_H1 = 'Clusters';
 export const CREATE_CLUSTER = 'Create cluster';
 export const DELETE = 'Delete';
-export const DELETE_CLUSTER = 'Delete cluster';
 export const RUN_TASK = 'Run task';
 export const STOP_TASK = 'Stop task';
 export const UPDATE_SERVICE = 'Update service';
 export const UPDATE = 'Update';
-export const DELETE_SERVICE = 'Delete service';
-export const DEFINITIONS_H1 = 'Task definitions';
 export const REGISTER_H1 = 'Register task definition';
 export const REGISTER = 'Register';
-export const REGISTER_NEW_REVISION = 'Register new revision';
 export const REFRESH = 'Refresh';
 export const NO_CLUSTERS = 'No clusters';
-export const NOT_DELETED_CLUSTER = 'The emulator did not delete the cluster.';
-export const NOT_RUN = 'The emulator did not run the task.';
-export const NOT_REGISTERED = 'The emulator did not register the task definition.';
-export const NOT_UPDATED = 'The emulator did not update the service.';
-export const NO_LOG_YET = 'No log yet';
 export const JSON_FIELD = 'Task definition JSON';
-export const FAMILY_FILTER = 'Family name starts with';
 /** The line the starter of S10 echoes (requirement.md, S10). */
 export const STARTER_LINE = 'hello from EmuForge Studio';
 
@@ -780,24 +791,9 @@ export function alertWith(scope: Locator, text: string): Locator {
   return scope.locator(ALERT).or(scope.getByRole('alert')).filter({ hasText: text }).first();
 }
 
-/** The links of the not-found state whose heading is `heading`: the state's own, not the navigation's or the crumbs'. */
-export function notFoundLinks(main: Locator, heading: string): Locator {
-  return main
-    .locator(CONTAINER)
-    .filter({ has: main.page().getByText(heading, { exact: true }) })
-    .getByRole('link');
-}
-
 /** The part of a revision's page that shows its JSON: the container headed "JSON". */
 export function jsonOf(main: Locator): Locator {
   return main.locator(CONTAINER).filter({ has: main.page().getByRole('heading', { name: 'JSON', exact: true }) });
-}
-
-/** The log part of the container `container` on a task's page: the container headed "Log of {container}". */
-export function logPartOf(main: Locator, container: string): Locator {
-  return main
-    .locator(CONTAINER)
-    .filter({ has: main.page().getByRole('heading', { name: `Log of ${container}`, exact: true }) });
 }
 
 /** The log of the container `container` on a task's page. */

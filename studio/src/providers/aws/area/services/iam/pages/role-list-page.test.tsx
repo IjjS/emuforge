@@ -825,6 +825,18 @@ describe('the counter, the description, the notice and the layout', () => {
     },
   );
 
+  it('connected: the endpoint of the emulator line is on the page once, and the header holds neither "AWS account" nor "local emulator"', async () => {
+    await openLoaded();
+
+    expect(document.body.textContent.split(EMULATOR_ENDPOINT)).toHaveLength(2);
+    const header = PAGE.findAllHeaders().find((found) => found.getElement().querySelector('h1') !== null);
+    expect(header).toBeDefined();
+    const headerText = (header?.getElement().textContent ?? '').toLowerCase();
+    expect(headerText).toContain('roles');
+    expect(headerText).not.toContain('aws account');
+    expect(headerText).not.toContain('local emulator');
+  });
+
   it('the navigation is the one every IAM screen shares', () => {
     expect(IAM_NAVIGATION.header).toEqual({ text: 'Identity and Access Management (IAM)', href: '/aws/iam' });
   });
@@ -1131,6 +1143,37 @@ describe('preferences and wrapping', () => {
     });
     expect(engine.lists.length).toBe(before);
     expect(names()).toHaveLength(10);
+  });
+
+  it('12 roles, "10 roles": "(10+)" and a next page; "Next page" shows the other 2 as "(12)" with no next page; "Previous page" asks for page 1 again and shows what the emulator then holds', async () => {
+    await openLoaded(many(12, 'role'));
+    const modal = await preferencesModal();
+    const pageSize10 = modal
+      .findPageSizePreference()
+      ?.findOptions()
+      .find((option) => option.findNativeInput().getElement().value === '10');
+    expect(pageSize10).toBeDefined();
+    pageSize10?.findNativeInput().click();
+    confirmPreferences(modal);
+    await expectNames(many(10, 'role').map((role) => role.name));
+    expect(PAGE.findHeader()?.findHeadingText().getElement().textContent?.trim()).toBe('Roles');
+    expect(PAGE.findHeader()?.findCounter()?.getElement().textContent?.trim()).toBe('(10+)');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await expectNames(['role-11', 'role-12']);
+    expect(PAGE.findHeader()?.findCounter()?.getElement().textContent?.trim()).toBe('(12)');
+    expect(isDisabled(screen.getByRole('button', { name: 'Next page' }))).toBe(true);
+    expect(engine.lists.at(-1)?.params.has('Marker')).toBe(true);
+
+    // The emulator loses one role of page 1; going back reads page 1 again instead of showing what was held.
+    engine.roles = engine.roles.filter((role) => role.name !== 'role-03');
+    const before = engine.lists.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+    await expectNames(engine.roles.slice(0, 10).map((role) => role.name));
+    expect(names()).not.toContain('role-03');
+    expect(engine.lists.length).toBeGreaterThan(before);
+    expect(engine.lists.at(-1)?.params.has('Marker')).toBe(false);
+    expect(engine.lists.at(-1)?.params.get('MaxItems')).toBe('10');
   });
 
   it('"Preferences" opened, "50 roles" chosen with the arrow keys, then a new connection answer: the same dialog, "50 roles" has focus and is chosen (issue 462)', async () => {

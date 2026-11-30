@@ -1,9 +1,10 @@
 // The three IAM role screens together in the built app served by `bun run serve`, in front of a real engine started
-// for that Studio and the run's emulator (test-criteria.md, issue 82, Flow checks; requirement R6.1, R8, R11): where
-// each control leads, and that the screens talk only to the engine, hold no emulator key, store no role data and
+// for that Studio and the run's emulator (test-criteria.md, issue 82, Flow checks; requirement R8, R11): that
+// the screens talk only to the engine, hold no emulator key, store no role data and
 // show every value from the emulator as text.
 //
-// `studio.iam-role-screens-actions-lead-to-their-routes`, `studio.iam-role-screens-talk-only-to-the-engine`.
+// `studio.iam-role-screens-talk-only-to-the-engine`. Where each control leads is held by the unit tests of the pages
+// (issue 740).
 //
 // Other checks make roles on the run's emulator at the same time, so each check names its roles with its own prefix
 // `<p>` (lower-case letters and digits) and shows them under a filter that holds `<p>`. Roles are made and read
@@ -18,9 +19,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { BrowserContext, Page } from '@playwright/test';
 
 import { emulatorDir, EnvError, expect, readEmulatorFiles, startStack, test, type Ctx } from './support';
-import { crumbLink } from './support/aws-area';
-import { ACTION, addressOf, heading, SIDE_NAVIGATION, SIDE_NAVIGATION_ACTIVE } from './support/frame';
-import { markPage, stillSamePage } from './support/home';
+import { ACTION, heading, SIDE_NAVIGATION } from './support/frame';
 import { getRoleDirect, IamSeeded, roleIsGone, trustPolicy } from './services/iam/iam';
 import { Lines } from './support/lines';
 import { Traffic } from './support/traffic';
@@ -30,8 +29,6 @@ import { Traffic } from './support/traffic';
 // ---------------------------------------------------------------------------------------------------------------
 
 const ROLES_PATH = '/aws/iam/roles';
-const CREATE_PATH = '/aws/iam/roles/create';
-const SERVICE_LABEL = 'AWS Identity and Access Management';
 const LIST_H1 = 'Roles';
 const WIZARD_H1 = 'Select trusted entity';
 const FILTER = 'Search items';
@@ -50,21 +47,6 @@ const EDIT_DIALOG = 'Edit summary';
 const SAVE = 'Save changes';
 const CONFIRM_FIELD = 'To confirm, type delete';
 const SUMMARY = 'Summary';
-
-// Issue 535 (its test-criteria.md, "Rewritten lines of checks on `main`"; requirement, "Checks on `main` that
-// change") rebuilt the role page's tab bar: two tabs, each a screen of its own, "Trust relationships" addressed by
-// the query. "Tags", "Last Accessed" and "Revoke sessions" and their "no screen yet" routes are gone.
-const TAB_PERMISSIONS = 'Permissions';
-const TAB_TRUST = 'Trust relationships';
-const TRUST_QUERY = '?tab=trust';
-const TRUST_POLICY = 'Trust policy';
-const POLICIES_PATH = '/aws/iam/policies';
-const POLICIES_H1 = 'Policies';
-const NO_SCREEN = `Studio has no screen for ${SERVICE_LABEL} yet.`;
-
-function rolePath(name: string): string {
-  return `/aws/iam/roles/details/${encodeURIComponent(name)}`;
-}
 
 function createdText(name: string): string {
   return `Role “${name}” was created in the local emulator.`;
@@ -208,139 +190,6 @@ async function storedValues(page: Page, context: BrowserContext): Promise<Record
 
 // ---------------------------------------------------------------------------------------------------------------
 
-test('studio.iam-role-screens-actions-lead-to-their-routes', async ({ ctx, page }) => {
-  test.setTimeout(300_000);
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = rolePrefix(ctx, 'rsroutes');
-  const seeded = new IamSeeded(ctx, port);
-  const one = `${p}-one`;
-  await seeded.role(one);
-  const s = screen(page);
-
-  await lines.line(
-    "A role's name in the list → `/aws/iam/roles/details/<name>` and the role's page, without a document reload",
-    async () => {
-      await listUnder(page, p, [one]);
-      await markPage(page);
-      await s.listTable.getByRole('link', { name: one, exact: true }).click(ACTION);
-      await expect(page).toHaveURL(addressOf(rolePath(one)));
-      await expect(heading(page, one), `the role's page with the h1 "${one}"`).toBeVisible();
-      expect(await stillSamePage(page), 'no document was loaded').toBe(true);
-    },
-  );
-
-  await lines.line('"Create role" → `/aws/iam/roles/create`', async () => {
-    await listUnder(page, p, [one]);
-    await markPage(page);
-    await s.button(CREATE).click(ACTION);
-    await expect(page).toHaveURL(addressOf(CREATE_PATH));
-    await expect(heading(page, WIZARD_H1), `the wizard's h1 "${WIZARD_H1}"`).toBeVisible();
-    expect(await stillSamePage(page), 'no document was loaded').toBe(true);
-  });
-
-  await lines.line(
-    'On S2 the tab "Trust relationships" → the same path with `?tab=trust`, the tab\'s own content; "Permissions" → the path without a query; no tab leads to a "no screen yet" page',
-    async () => {
-      await page.goto(rolePath(one));
-      await expect(heading(page, one), `the role's page with the h1 "${one}"`).toBeVisible();
-      await expect(s.tab(TAB_TRUST), 'the tabs once the role is read').toBeVisible();
-      expect(
-        (await s.main.getByRole('tab').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()),
-        'the tabs of the page',
-      ).toEqual([TAB_PERMISSIONS, TAB_TRUST]);
-      await markPage(page);
-
-      await s.tab(TAB_TRUST).click(ACTION);
-      await expect(page).toHaveURL(addressOf(`${rolePath(one)}${TRUST_QUERY}`));
-      await expect(s.tab(TAB_TRUST), `"${TAB_TRUST}" is the selected tab`).toHaveAttribute('aria-selected', 'true');
-      await expect(
-        s.main.getByRole('heading', { level: 2, name: TRUST_POLICY, exact: true }),
-        `the tab's own content: "${TRUST_POLICY}"`,
-      ).toBeVisible();
-      await expect(
-        s.main.getByRole('table', { name: POLICIES, exact: true }),
-        `"${POLICIES}" is not on "${TAB_TRUST}"`,
-      ).toHaveCount(0);
-      await expect(heading(page, one), `"${TAB_TRUST}": still the role's page`).toBeVisible();
-      await expect(s.main, `"${TAB_TRUST}": no "no screen yet" page`).not.toContainText(NO_SCREEN);
-      expect(await stillSamePage(page), `"${TAB_TRUST}": no document was loaded`).toBe(true);
-
-      await s.tab(TAB_PERMISSIONS).click(ACTION);
-      await expect(page).toHaveURL(addressOf(rolePath(one)));
-      await expect(s.tab(TAB_PERMISSIONS), `"${TAB_PERMISSIONS}" is the selected tab`).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
-      await expect(
-        s.main.getByRole('table', { name: POLICIES, exact: true }),
-        `the tab's own content: "${POLICIES}"`,
-      ).toBeVisible();
-      await expect(
-        s.main.getByRole('heading', { level: 2, name: TRUST_POLICY, exact: true }),
-        `"${TRUST_POLICY}" is not on "${TAB_PERMISSIONS}"`,
-      ).toHaveCount(0);
-      await expect(s.main, `"${TAB_PERMISSIONS}": no "no screen yet" page`).not.toContainText(NO_SCREEN);
-      expect(await stillSamePage(page), `"${TAB_PERMISSIONS}": no document was loaded`).toBe(true);
-    },
-  );
-
-  await lines.line(
-    'The side navigation holds "Roles" and "Policies"; "Policies" → S4, where it is the current entry',
-    async () => {
-      await page.goto(rolePath(one));
-      await expect(heading(page, one), `the role's page with the h1 "${one}"`).toBeVisible();
-      const nav = page.locator(SIDE_NAVIGATION);
-      // The navigation's first link is its header, the service; the entries are the links after it.
-      await expect
-        .poll(async () => (await nav.getByRole('link').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()), {
-          message: 'the entries of the side navigation',
-        })
-        .toEqual(expect.arrayContaining([LIST_H1, POLICIES_H1]));
-      await markPage(page);
-      await nav.getByRole('link', { name: POLICIES_H1, exact: true }).click(ACTION);
-      await expect(page).toHaveURL(addressOf(POLICIES_PATH));
-      await expect(
-        s.main.getByRole('heading', { level: 1, name: new RegExp(`^${POLICIES_H1}(\\s|$)`) }),
-        `S4 with the h1 "${POLICIES_H1}…"`,
-      ).toBeVisible();
-      await expect(page.locator(SIDE_NAVIGATION_ACTIVE), 'the current entry').toHaveText(POLICIES_H1);
-      expect(await stillSamePage(page), 'no document was loaded').toBe(true);
-    },
-  );
-
-  await lines.line(
-    'The crumb "Roles" on a role\'s page and on the wizard → the list; the side navigation\'s "Roles" on both → the list',
-    async () => {
-      const failures: string[] = [];
-      const starts: [string, string, string][] = [
-        ["a role's page", rolePath(one), one],
-        ['the wizard', CREATE_PATH, WIZARD_H1],
-      ];
-      for (const [where, at, h1] of starts) {
-        for (const [control, locate] of [
-          ['the crumb "Roles"', () => crumbLink(page, LIST_H1)],
-          ['the side navigation\'s "Roles"', () => s.sideRoles],
-        ] as const) {
-          try {
-            await page.goto(at);
-            await expect(heading(page, h1), `${where}: the h1 "${h1}"`).toBeVisible();
-            await locate().click(ACTION);
-            await expect(page).toHaveURL(addressOf(ROLES_PATH));
-            await expect(s.listH1, `the role list's h1 "${LIST_H1}…"`).toBeVisible();
-          } catch (e) {
-            failures.push(`${control} on ${where}: ${(e as Error).message.split('\n')[0]}`);
-          }
-        }
-      }
-      expect(failures, 'the controls that did not lead to the list').toEqual([]);
-    },
-  );
-
-  lines.end();
-});
-
 // ---------------------------------------------------------------------------------------------------------------
 
 test('studio.iam-role-screens-talk-only-to-the-engine', async ({ ctx, page, context }) => {
@@ -407,7 +256,7 @@ test('studio.iam-role-screens-talk-only-to-the-engine', async ({ ctx, page, cont
       await dialog.getByLabel(CONFIRM_FIELD).fill('delete', ACTION);
       await dialog.getByRole('button', { name: DELETE, exact: true }).click(ACTION);
       await expectFlash(page, '1 role was deleted from the local emulator.');
-      expect(await roleIsGone(ctx, port, made), `a direct GetRole of ${made}`).toBe(true);
+      expect(await roleIsGone(ctx, port, made), `a direct ListRoles holds no ${made}`).toBe(true);
       seeded.forget(made);
       await traffic.settle();
 

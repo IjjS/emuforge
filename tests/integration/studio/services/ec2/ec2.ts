@@ -19,6 +19,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { directEc2, type DirectAnswer } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, heading } from '../../support/frame';
+import { loadStudio } from '../../support/studio-source';
 import { waitFor } from '../../support/wait';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -245,13 +246,75 @@ export async function instancesNamed(ctx: Ctx, port: number, name: string): Prom
 /** How long a check waits for a state the emulator moves by itself. */
 export const STATE_BOUND_MS = 30_000;
 
-/** Waits, with a bound, until the emulator reports the instance `id` in `state`; whether it did. */
-export async function reportsState(ctx: Ctx, port: number, id: string, state: string): Promise<boolean> {
-  const found = await waitFor(STATE_BOUND_MS, async () =>
-    (await instanceDirect(ctx, port, id))?.state === state ? true : undefined,
+/** What a check uses of Studio's `instance-state.ts`. */
+export interface StudioState {
+  stateKind(state: string): 'success' | 'stopped' | 'in-progress' | undefined;
+  availability(action: 'start' | 'stop' | 'reboot' | 'terminate', state: string): { available: boolean };
+}
+
+/**
+ * Studio's own `instance-state.ts` of the checkout's `studio/src`: the kind of a state and the actions a state
+ * offers. A check holds no state of the emulator's as a text of its own (issue 740, R2): it waits until `stateKind`
+ * gives a kind, and not the one of a thing in progress, for the state a direct answer reports ("at rest"), compares
+ * what a screen shows with that state, and tells that a stop, a start or a termination took hold by `availability`
+ * of the direct answer.
+ */
+export function studioState(ctx: Pick<Ctx, 'studioDir'>): Promise<StudioState> {
+  return loadStudio<StudioState>(ctx, 'providers/aws/area/services/ec2/instance-state.ts');
+}
+
+/**
+ * Waits, with a bound, until the emulator reports the instance `id` at rest, with another state than `otherThan` when
+ * that is given (the state before an action that moves it); the instance, or `null` when the bound passed.
+ */
+export async function restingInstance(
+  ctx: Ctx,
+  port: number,
+  id: string,
+  otherThan?: string,
+): Promise<DirectInstance | null> {
+  const { stateKind } = await studioState(ctx);
+  const found = await waitFor(STATE_BOUND_MS, async () => {
+    const instance = await instanceDirect(ctx, port, id);
+    if (instance === null || instance.state === otherThan) return undefined;
+    const kind = stateKind(instance.state);
+    return kind !== undefined && kind !== 'in-progress' ? instance : undefined;
+  });
+  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} at rest`);
+  return found ?? null;
+}
+
+/** Studio's own texts for a rule's protocol and port range (`ec2/group-format.ts`). */
+export function studioGroupFormat(ctx: Pick<Ctx, 'studioDir'>): Promise<{
+  protocolText(protocol: string): string;
+  portRangeText(rule: { protocol: string; fromPort?: number; toPort?: number }): string;
+}> {
+  return loadStudio(ctx, 'providers/aws/area/services/ec2/group-format.ts');
+}
+
+/** Which of starting, stopping, rebooting and terminating Studio's `availability` offers for the instance as read directly. */
+export async function offeredFor(ctx: Ctx, instance: DirectInstance): Promise<string[]> {
+  const { availability } = await studioState(ctx);
+  return (['start', 'stop', 'reboot', 'terminate'] as const).filter(
+    (action) => availability(action, instance.state).available,
   );
-  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} as ${state}`);
-  return found === true;
+}
+
+/**
+ * The code and the message the emulator gives `action` asked directly, which it must refuse: what a screen is then
+ * expected to show for the same request. An `EnvError` when the emulator takes the request.
+ */
+export async function refusalOf(
+  ctx: Ctx,
+  port: number,
+  action: string,
+  params: Record<string, string>,
+): Promise<{ code: string; message: string }> {
+  const answer = await ec2(ctx, port, action, params);
+  if (answer.status === 200 || answer.code === null || answer.message === null) {
+    throw new EnvError(`direct ${action} answered ${String(answer.status)} with no code or message: it was not refused`);
+  }
+  return { code: answer.code, message: answer.message };
 }
 
 // --- Security groups ---
@@ -285,18 +348,9 @@ export async function groupsDirect(
   );
 }
 
-/** The security groups named exactly `name`, in any VPC. */
-export async function groupsNamed(ctx: Ctx, port: number, name: string): Promise<DirectGroup[]> {
-  return groupsDirect(ctx, port, { 'group-name': name });
-}
-
-/** The security group `id`; `null` when the emulator holds none (`InvalidGroup.NotFound`). */
+/** The security group `id`, asked for by the filter `group-id`; `null` when the emulator holds none. */
 export async function groupDirect(ctx: Ctx, port: number, id: string): Promise<DirectGroup | null> {
-  const answer = await ec2(ctx, port, 'DescribeSecurityGroups', { 'GroupId.1': id });
-  if (answer.code === 'InvalidGroup.NotFound') return null;
-  if (answer.status !== 200) throw new Error(`direct DescribeSecurityGroups ${id} answered ${String(answer.status)}`);
-  const found = items(answer.root, 'securityGroupInfo')[0];
-  return found === undefined ? null : groupOf(found);
+  return (await groupsDirect(ctx, port, { 'group-id': id }))[0] ?? null;
 }
 
 /** A rule as `DescribeSecurityGroupRules` gives it. */
@@ -539,7 +593,7 @@ export class Ec2Seeded {
     return { vpcId, subnetId };
   }
 
-  /** `RunInstances` of one instance of the world's image and type, waited for until it is `running`; its id. */
+  /** `RunInstances` of one instance of the world's image and type, waited for until it is at rest; its id. */
   async instance(launch: Launch): Promise<string> {
     this.named(launch.name);
     const params: Record<string, string> = {
@@ -564,17 +618,18 @@ export class Ec2Seeded {
     const answer = await given(this.ctx, this.port, 'RunInstances', params);
     const id = textAt(items(answer.root, 'instancesSet')[0], 'instanceId');
     if (id === undefined || id === '') throw new EnvError(`the emulator gave the instance ${launch.name} no id`);
-    if (!(await reportsState(this.ctx, this.port, id, 'running'))) {
-      throw new EnvError(`the instance ${id} did not reach running`);
+    if ((await restingInstance(this.ctx, this.port, id)) === null) {
+      throw new EnvError(`the instance ${id} did not come to rest`);
     }
     return id;
   }
 
-  /** `StopInstances id`, waited for until it is `stopped`. */
+  /** `StopInstances id`, waited for until the emulator reports it at rest with another state than before. */
   async stop(id: string): Promise<void> {
+    const before = (await instanceDirect(this.ctx, this.port, id))?.state;
     await given(this.ctx, this.port, 'StopInstances', { 'InstanceId.1': id });
-    if (!(await reportsState(this.ctx, this.port, id, 'stopped'))) {
-      throw new EnvError(`the instance ${id} did not reach stopped`);
+    if ((await restingInstance(this.ctx, this.port, id, before)) === null) {
+      throw new EnvError(`the instance ${id} did not come to rest after the stop`);
     }
   }
 
@@ -589,14 +644,16 @@ export class Ec2Seeded {
       }
     };
     await step(`the instances ${this.prefix}*`, async () => {
+      // The instances Studio's own `availability` still lets be terminated: the others are ended already.
+      const { availability } = await studioState(ctx);
       const live = (await instancesDirect(ctx, port, { 'tag:Name': `${this.prefix}*` })).filter(
-        (each) => each.state !== 'terminated',
+        (each) => availability('terminate', each.state).available,
       );
       for (const each of live) {
         await ec2(ctx, port, 'ModifyInstanceAttribute', { InstanceId: each.id, 'DisableApiTermination.Value': 'false' });
         await ec2(ctx, port, 'TerminateInstances', { 'InstanceId.1': each.id });
       }
-      for (const each of live) await reportsState(ctx, port, each.id, 'terminated');
+      for (const each of live) await restingInstance(ctx, port, each.id, each.state);
     });
     await step(`the security groups ${this.prefix}*`, async () => {
       const groups = [
@@ -636,27 +693,18 @@ export class Ec2Seeded {
 export const INSTANCES_PATH = '/aws/ec2/instances';
 export const LAUNCH_PATH = '/aws/ec2/instances/launch';
 export const GROUPS_PATH = '/aws/ec2/security-groups';
-export const CREATE_GROUP_PATH = '/aws/ec2/security-groups/create';
 export const KEY_PAIRS_PATH = '/aws/ec2/key-pairs';
-export const CREATE_KEY_PAIR_PATH = '/aws/ec2/key-pairs/create';
 export function instancePath(id: string): string {
   return `${INSTANCES_PATH}/instance/${encodeURIComponent(id)}`;
 }
 export function groupPath(id: string): string {
   return `${GROUPS_PATH}/group/${encodeURIComponent(id)}`;
 }
-export function addRulePath(id: string): string {
-  return `${groupPath(id)}/add-rule`;
-}
 
 export const INSTANCES_H1 = 'Instances';
 export const LAUNCH = 'Launch instance';
 export const GROUPS_H1 = 'Security groups';
-export const CREATE_GROUP = 'Create security group';
-export const ADD_RULE = 'Add rule';
 export const KEY_PAIRS_H1 = 'Key pairs';
-export const CREATE_KEY_PAIR = 'Create key pair';
-export const IMPORT_KEY_PAIR = 'Import key pair';
 export const START = 'Start';
 export const STOP = 'Stop';
 export const REBOOT = 'Reboot';
@@ -672,7 +720,6 @@ export const VIEW_INSTANCES = 'View instances';
 export const GROUP_NOT_FOUND = 'Security group not found';
 export const VIEW_GROUPS = 'View security groups';
 export const NO_KEY_PAIRS = 'No key pairs';
-export const VIEW_KEY_PAIRS = 'View key pairs';
 export const NO_GROUPS_MATCH = 'No security groups match';
 export const CHOOSE_IMAGE = 'Choose an image.';
 export const ONLY_STOPPED_STARTS = 'Only a stopped instance can be started.';
@@ -681,9 +728,6 @@ export const ONLY_RUNNING_REBOOTS = 'Only a running instance can be rebooted.';
 export const ALREADY_TERMINATED = 'This instance is already terminated.';
 export const PROTECTION_IS_ON = 'Termination protection is on.';
 export const DEFAULT_GROUP_STAYS = 'The default security group cannot be deleted.';
-export const PORT_RULE = 'A port is a whole number from 0 to 65535.';
-export const NAME_NOT_SG = 'A name cannot start with sg-.';
-export const KEY_NAME_ASCII = 'A name can hold ASCII characters only.';
 export const DISCARD_HEADER = 'Discard what you entered?';
 export const KEEP_EDITING = 'Keep editing';
 export const DISCARD = 'Discard';
@@ -827,14 +871,6 @@ export async function valueOf(scope: Locator, label: string): Promise<string | n
     }
     return null;
   }, label);
-}
-
-/** The value of `label` in the key-value pairs inside `scope`, as an element: for a link or a control it holds. */
-export function valueElement(scope: Locator, label: string): Locator {
-  return scope
-    .locator('dt')
-    .filter({ hasText: new RegExp(`^\\s*${escaped(label)}\\s*$`) })
-    .locator('xpath=following-sibling::dd[1]');
 }
 
 /** The texts of the parts of the value of `label` inside `scope`, in order (each element that holds text alone). */
@@ -1066,12 +1102,6 @@ export function tableOf(main: Locator, name: string): Locator {
 }
 
 // --- An option's label (issue 664) ------------------------------------------------------------------------------
-
-/** The label of the option whose value is `value` in the open list of the select or multiselect of `formField`. */
-export function optionLabel(formField: Locator, value: string): Locator {
-  // Below the component's root, so the same selector serves a select and a multiselect.
-  return formField.locator(inside(wrapper.findSelect().findDropdown().findOptionByValue(value).findLabel()));
-}
 
 /** Opens the select of `formField` and waits for the option whose value is `value`; the list stays open. */
 export async function openSelect(formField: Locator, value: string): Promise<Locator> {

@@ -146,7 +146,7 @@ test('studio.iam-role-delete-removes-roles-from-the-emulator', async ({ ctx, pag
   const seeded = new IamSeeded(ctx, port);
   const s = screen(page);
 
-  /** After Studio's deletion: `role` is forgotten by the cleanup once a direct `GetRole` says it is gone. */
+  /** After Studio's deletion: `role` is forgotten by the cleanup once a direct `ListRoles` holds it no more. */
   async function gone(role: string): Promise<boolean> {
     const isGone = await roleIsGone(ctx, port, role);
     if (isGone) seeded.forget(role);
@@ -180,7 +180,7 @@ test('studio.iam-role-delete-removes-roles-from-the-emulator', async ({ ctx, pag
   );
 
   await lines.line(
-    '"Delete", type `delete`, "Delete" in the dialog → "2 roles were deleted from the local emulator."; the rows are gone; a direct `GetRole` of each answers that the role cannot be found',
+    '"Delete", type `delete`, "Delete" in the dialog → "2 roles were deleted from the local emulator."; the rows are gone; a direct `ListRoles` holds neither',
     async () => {
       for (const role of pair) if (!seeded.has(role)) await seeded.role(role);
       await listUnder(page, `${p}-pair`, pair);
@@ -191,12 +191,12 @@ test('studio.iam-role-delete-removes-roles-from-the-emulator', async ({ ctx, pag
           message: 'the deleted rows',
         })
         .toEqual([]);
-      for (const role of pair) expect(await gone(role), `a direct GetRole of ${role} answers NoSuchEntity`).toBe(true);
+      for (const role of pair) expect(await gone(role), `a direct ListRoles holds no ${role}`).toBe(true);
     },
   );
 
   await lines.line(
-    'Select a role made directly with the managed policy `ReadOnlyAccess` and a customer managed policy attached, an inline policy, and membership in an instance profile `<p>-profile`; delete it through the dialog → "1 role was deleted from the local emulator."; a direct `GetRole` answers that the role cannot be found; a direct `GetInstanceProfile` of `<p>-profile` returns the profile with no role; a direct `GetPolicy` returns the customer managed policy',
+    'Select a role made directly with the managed policy `ReadOnlyAccess` and a customer managed policy attached, an inline policy, and membership in an instance profile `<p>-profile`; delete it through the dialog → "1 role was deleted from the local emulator."; a direct `ListRoles` holds no role of that name; a direct `GetInstanceProfile` of `<p>-profile` returns the profile with no role; a direct `GetPolicy` returns the customer managed policy',
     async () => {
       const full = `${p}-full`;
       const profile = `${p}-profile`;
@@ -211,7 +211,7 @@ test('studio.iam-role-delete-removes-roles-from-the-emulator', async ({ ctx, pag
       await listUnder(page, full, [full]);
       await deleteThroughDialog(page, [full]);
       await expectFlash(page, [deletedText(1)], `the Flashbar holds "${deletedText(1)}"`);
-      expect(await gone(full), `a direct GetRole of ${full} answers NoSuchEntity`).toBe(true);
+      expect(await gone(full), `a direct ListRoles holds no ${full}`).toBe(true);
       expect((await getInstanceProfileDirect(ctx, port, profile)).roles, `the roles of ${profile} after`).toEqual([]);
       const kept = await getPolicyAnswer(ctx, port, policy);
       expect(kept.ok, `a direct GetPolicy of ${policy}`).toBe(true);
@@ -219,14 +219,14 @@ test('studio.iam-role-delete-removes-roles-from-the-emulator', async ({ ctx, pag
   );
 
   await lines.line(
-    'Select `<p>-linked` (made directly with the path `/aws-service-role/<p>/`) and delete it through the dialog → the success item; a direct `GetRole` answers that the role cannot be found',
+    'Select `<p>-linked` (made directly with the path `/aws-service-role/<p>/`) and delete it through the dialog → the success item; a direct `ListRoles` holds no role of that name',
     async () => {
       const linked = `${p}-linked`;
       await seeded.role(linked, { path: `${SERVICE_ROLE_PATH}${p}/` });
       await listUnder(page, linked, [linked]);
       await deleteThroughDialog(page, [linked]);
       await expectFlash(page, [deletedText(1)], `the Flashbar holds "${deletedText(1)}"`);
-      expect(await gone(linked), `a direct GetRole of ${linked} answers NoSuchEntity`).toBe(true);
+      expect(await gone(linked), `a direct ListRoles holds no ${linked}`).toBe(true);
     },
   );
 
@@ -256,7 +256,7 @@ test('studio.iam-role-delete-removes-roles-from-the-emulator', async ({ ctx, pag
         `an error item "Deleting ${first} failed" with ${refusal.code}: ${refusal.message}`,
       );
       await expectFlash(page, [deletedText(1)], `the Flashbar holds "${deletedText(1)}"`);
-      expect(await gone(other), `a direct GetRole of ${other} answers NoSuchEntity`).toBe(true);
+      expect(await gone(other), `a direct ListRoles holds no ${other}`).toBe(true);
       await expect
         .poll(async () => (await namesIn(s.table, [COL_NAME, COL_LAST])).filter((n) => n === first || n === other), {
           message: 'the rows of both roles',

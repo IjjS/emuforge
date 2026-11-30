@@ -21,6 +21,7 @@ import type { Locator, Page } from '@playwright/test';
 import { directEc2, type DirectAnswer } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, heading } from '../../support/frame';
+import { loadStudio } from '../../support/studio-source';
 import { waitFor } from '../../support/wait';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -350,11 +351,6 @@ export async function gatewayDirect(ctx: Ctx, port: number, id: string): Promise
   return (await gatewaysDirect(ctx, port, { 'internet-gateway-id': id }))[0] ?? null;
 }
 
-/** The internet gateways whose tag `Name` is exactly `name`. */
-export async function gatewaysNamed(ctx: Ctx, port: number, name: string): Promise<DirectGateway[]> {
-  return gatewaysDirect(ctx, port, { 'tag:Name': name });
-}
-
 /** An instance as far as a VPC check reads it. */
 export interface DirectInstance {
   id: string;
@@ -378,11 +374,29 @@ export async function instanceDirect(ctx: Ctx, port: number, id: string): Promis
   return (await instancesDirect(ctx, port, { 'instance-id': id }))[0] ?? null;
 }
 
-async function reportsInstanceState(ctx: Ctx, port: number, id: string, state: string): Promise<boolean> {
-  const found = await waitFor(STATE_BOUND_MS, async () =>
-    (await instanceDirect(ctx, port, id))?.state === state ? true : undefined,
-  );
-  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} as ${state}`);
+/** Studio's own reading of an instance's state (`ec2/instance-state.ts`), so no check holds a state's word. */
+type StudioInstanceState = {
+  stateKind(state: string): string | undefined;
+  availability(action: 'terminate', state: string): { available: boolean };
+};
+
+function studioInstanceState(ctx: Pick<Ctx, 'studioDir'>): Promise<StudioInstanceState> {
+  return loadStudio<StudioInstanceState>(ctx, 'providers/aws/area/services/ec2/instance-state.ts');
+}
+
+/**
+ * Waits, with a bound, until the emulator reports the instance `id` at rest by Studio's `stateKind`, in another
+ * state than `otherThan` when that is given (the state before an action that moves it); whether it did.
+ */
+async function instanceAtRest(ctx: Ctx, port: number, id: string, otherThan?: string): Promise<boolean> {
+  const { stateKind } = await studioInstanceState(ctx);
+  const found = await waitFor(STATE_BOUND_MS, async () => {
+    const state = (await instanceDirect(ctx, port, id))?.state;
+    if (state === undefined || state === otherThan) return undefined;
+    const kind = stateKind(state);
+    return kind !== undefined && kind !== 'in-progress' ? true : undefined;
+  });
+  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} at rest`);
   return found === true;
 }
 
@@ -391,14 +405,6 @@ async function natGatewayStates(ctx: Ctx, port: number, filters: Filters): Promi
     id: textAt(node, 'natGatewayId') ?? '',
     state: textAt(node, 'state') ?? '',
   }));
-}
-
-async function reportsNatGatewayState(ctx: Ctx, port: number, id: string, state: string): Promise<boolean> {
-  const found = await waitFor(STATE_BOUND_MS, async () =>
-    (await natGatewayStates(ctx, port, { 'nat-gateway-id': id }))[0]?.state === state ? true : undefined,
-  );
-  ctx.log(`the emulator ${found ? 'reports' : 'does not report'} ${id} as ${state}`);
-  return found === true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -452,6 +458,29 @@ export class VpcSeeded {
     const id = this.id(answer, `the VPC ${name}`, 'vpc', 'vpcId');
     this.vpcs.add(id);
     return id;
+  }
+
+  /** `CreateVpc cidr` with no tag at all; its id. Found again by its id alone, so it is removed with the rest. */
+  async bareVpc(cidr: string): Promise<string> {
+    const answer = await given(this.ctx, this.port, 'CreateVpc', { CidrBlock: cidr });
+    const id = this.id(answer, `the VPC ${cidr}`, 'vpc', 'vpcId');
+    this.vpcs.add(id);
+    return id;
+  }
+
+  /** Takes the VPC `vpcId`, made by Studio's own request, as the check's: it is removed with the rest. */
+  adopt(vpcId: string): void {
+    this.vpcs.add(vpcId);
+  }
+
+  /** Takes the internet gateway `id`, made by Studio's own request, as the check's. */
+  adoptGateway(id: string): void {
+    this.gateways.add(id);
+  }
+
+  /** `DetachInternetGateway`. */
+  async detach(gatewayId: string, vpcId: string): Promise<void> {
+    await given(this.ctx, this.port, 'DetachInternetGateway', { InternetGatewayId: gatewayId, VpcId: vpcId });
   }
 
   /** `CreateSubnet cidr` in `vpcId`, named `name` when given, in `zone` when given; its id. */
@@ -551,7 +580,7 @@ export class VpcSeeded {
     return image.id;
   }
 
-  /** `RunInstances` of one `t3.micro` of a Linux image into `subnetId`, waited for until it is `running`; its id. */
+  /** `RunInstances` of one `t3.micro` of a Linux image into `subnetId`, waited for until it is at rest; its id. */
   async instance(name: string, subnetId: string): Promise<string> {
     this.named(name);
     const answer = await given(this.ctx, this.port, 'RunInstances', {
@@ -564,8 +593,8 @@ export class VpcSeeded {
     });
     const id = textAt(items(answer.root, 'instancesSet')[0], 'instanceId');
     if (id === undefined || id === '') throw new EnvError(`the emulator gave the instance ${name} no id`);
-    if (!(await reportsInstanceState(this.ctx, this.port, id, 'running'))) {
-      throw new EnvError(`the instance ${id} did not reach running`);
+    if (!(await instanceAtRest(this.ctx, this.port, id))) {
+      throw new EnvError(`the instance ${id} did not come to rest`);
     }
     return id;
   }
@@ -590,14 +619,18 @@ export class VpcSeeded {
     const ids = [...vpcs];
     if (ids.length > 0) {
       await step('the instances', async () => {
-        const live = (await instancesDirect(ctx, port, { 'vpc-id': ids })).filter((each) => each.state !== 'terminated');
+        const { availability } = await studioInstanceState(ctx);
+        const live = (await instancesDirect(ctx, port, { 'vpc-id': ids })).filter(
+          (each) => availability('terminate', each.state).available,
+        );
         for (const each of live) await ec2(ctx, port, 'TerminateInstances', { 'InstanceId.1': each.id });
-        for (const each of live) await reportsInstanceState(ctx, port, each.id, 'terminated');
+        for (const each of live) await instanceAtRest(ctx, port, each.id, each.state);
       });
       await step('the NAT gateways', async () => {
-        const live = (await natGatewayStates(ctx, port, { 'vpc-id': ids })).filter((each) => each.state !== 'deleted');
-        for (const each of live) await ec2(ctx, port, 'DeleteNatGateway', { NatGatewayId: each.id });
-        for (const each of live) await reportsNatGatewayState(ctx, port, each.id, 'deleted');
+        // Asked of every one listed; that a deletion ended is waited for where it matters, at its subnet's deletion.
+        for (const each of await natGatewayStates(ctx, port, { 'vpc-id': ids })) {
+          await ec2(ctx, port, 'DeleteNatGateway', { NatGatewayId: each.id });
+        }
       });
       await step('the associations and the route tables', async () => {
         for (const table of await routeTablesDirect(ctx, port, { 'vpc-id': ids })) {
@@ -636,7 +669,11 @@ export class VpcSeeded {
     });
     await step('the subnets', async () => {
       for (const each of await subnetsDirect(ctx, port, { 'vpc-id': ids })) {
-        await ec2(ctx, port, 'DeleteSubnet', { SubnetId: each.id });
+        // Repeated, with a bound, until the emulator takes it: a NAT gateway still being deleted holds its subnet.
+        const taken = await waitFor(STATE_BOUND_MS, async () =>
+          (await ec2(ctx, port, 'DeleteSubnet', { SubnetId: each.id })).status === 200 ? true : undefined,
+        );
+        if (taken === undefined) ctx.log(`cleanup: the emulator did not take the deletion of ${each.id}`);
       }
     });
     await step('the VPCs', async () => {
@@ -655,9 +692,7 @@ export const CREATE_VPC_PATH = '/aws/vpc/vpcs/create';
 export const SUBNETS_PATH = '/aws/vpc/subnets';
 export const CREATE_SUBNET_PATH = '/aws/vpc/subnets/create';
 export const ROUTE_TABLES_PATH = '/aws/vpc/route-tables';
-export const CREATE_ROUTE_TABLE_PATH = '/aws/vpc/route-tables/create';
 export const GATEWAYS_PATH = '/aws/vpc/internet-gateways';
-export const CREATE_GATEWAY_PATH = '/aws/vpc/internet-gateways/create';
 export function vpcPath(id: string): string {
   return `${VPCS_PATH}/vpc/${encodeURIComponent(id)}`;
 }
@@ -670,15 +705,6 @@ export function createSubnetPath(vpcId: string): string {
 export function routeTablePath(id: string): string {
   return `${ROUTE_TABLES_PATH}/route-table/${encodeURIComponent(id)}`;
 }
-export function createRouteTablePath(vpcId: string): string {
-  return `${CREATE_ROUTE_TABLE_PATH}?vpc=${encodeURIComponent(vpcId)}`;
-}
-export function addRoutePath(id: string): string {
-  return `${routeTablePath(id)}/add-route`;
-}
-export function associateSubnetPath(id: string): string {
-  return `${routeTablePath(id)}/associate-subnet`;
-}
 export function attachGatewayPath(id: string): string {
   return `${GATEWAYS_PATH}/gateway/${encodeURIComponent(id)}/attach`;
 }
@@ -688,11 +714,7 @@ export const CREATE_VPC = 'Create VPC';
 export const SUBNETS_H1 = 'Subnets';
 export const CREATE_SUBNET = 'Create subnet';
 export const ROUTE_TABLES_H1 = 'Route tables';
-export const CREATE_ROUTE_TABLE = 'Create route table';
-export const ADD_ROUTE = 'Add route';
-export const ASSOCIATE_SUBNET = 'Associate subnet';
 export const GATEWAYS_H1 = 'Internet gateways';
-export const CREATE_GATEWAY = 'Create internet gateway';
 export const ATTACH_GATEWAY = 'Attach internet gateway';
 export const ATTACH = 'Attach';
 export const DETACH = 'Detach';
@@ -713,8 +735,6 @@ export const BLOCK = 'IPv4 CIDR block';
 export const VPC_FIELD = 'VPC';
 export const ZONE_FIELD = 'Availability Zone - optional';
 export const CHOSEN_BY_EMULATOR = 'Chosen by the emulator';
-export const DESTINATION = 'Destination';
-export const SUBNET_FIELD = 'Subnet';
 export const PUBLIC_ON_LAUNCH = 'Public IPv4 address on launch';
 export const NO_VPCS_MATCH = 'No VPCs match';
 export const NO_SUBNETS = 'No subnets';
@@ -730,21 +750,17 @@ export const GATEWAY_NOT_FOUND = 'Internet gateway not found';
 export const VIEW_GATEWAYS = 'View internet gateways';
 export const SIZE_RULE = "The block's size must be from /16 to /28.";
 export const VPC_BLOCK_RULE = 'Enter an IPv4 block in CIDR notation, such as 10.0.0.0/16.';
-export const DESTINATION_RULE = 'Enter an IPv4 block in CIDR notation, such as 0.0.0.0/0.';
 export const CHOOSE_A_VPC = 'Choose a VPC.';
-export const CHOOSE_A_SUBNET = 'Choose a subnet.';
 export const SELECT_ONE_SUBNET = 'Select one subnet.';
 export const SELECT_ONE_ASSOCIATION = 'Select one association.';
 export const MAIN_TABLE_STAYS = "A VPC's main route table cannot be deleted.";
 export const LOCAL_ROUTE_STAYS = 'The local route cannot be deleted.';
-export const NOT_ATTACHED = 'This gateway is not attached.';
 export const ALREADY_ATTACHED = 'This gateway is already attached.';
 export const DETACH_FIRST = 'Detach the gateway before deleting it.';
 export const SUBNET_IN_USE =
   'The emulator refuses while something is in the subnet, such as an instance or a NAT gateway.';
 export const VPC_IN_USE =
   'The emulator refuses while the VPC holds a subnet, an attached internet gateway or a security group other than default.';
-export const ROUTES_TURN_BLACKHOLE = 'Routes that lead to it stay in their route tables and turn to blackhole.';
 export const APPLIES_AS = 'Applies as';
 export const ASSOCIATED_WITH_SUBNET = 'Associated with this subnet';
 export const VPCS_MAIN_TABLE = "The VPC's main route table";
@@ -1104,19 +1120,6 @@ export function tableLabelled(main: Locator, label: string): Locator {
 /** The last segment of the page's address, decoded: the id a page of one resource is at. */
 export function idOfAddress(page: Page): string {
   return decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1) ?? '');
-}
-
-/**
- * In the select of `formField`: opens it, types `typed` in its find field when given, and waits for the option whose
- * value is `value`; that option, still to be chosen (for a line that asserts what the choice shows).
- */
-export async function openOption(formField: Locator, value: string, typed?: string): Promise<Locator> {
-  const select = formField.locator(SELECT).first();
-  await select.locator(SELECT_TRIGGER).click(ACTION);
-  if (typed !== undefined) await select.locator(SELECT_FILTER).fill(typed, ACTION);
-  const option = select.locator(optionByValue(value));
-  await expect(option, `the option ${value}`).toBeVisible({ timeout: 20_000 });
-  return option;
 }
 
 /**

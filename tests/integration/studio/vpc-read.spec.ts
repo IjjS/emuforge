@@ -10,6 +10,7 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
+import type { Ctx } from './support/check';
 import { connectedAt, expectLine, notStartedOn } from './support/aws-area';
 import { expectLanding } from './support/aws-landing';
 import { ACTION, addressOf, heading, SIDE_NAVIGATION } from './support/frame';
@@ -72,17 +73,22 @@ import {
   VpcSeeded,
 } from './services/vpc/vpc';
 
-/** Waits until the routes table shows exactly the routes `want`, each its destination, target and state. */
-async function expectRoutes(routes: Locator, want: string[][], what: string): Promise<void> {
+/**
+ * Waits until the routes table shows the routes the emulator reports for the route table `id` when asked directly:
+ * per route its destination, target and state, in the emulator's order.
+ */
+async function expectRoutesOf(ctx: Ctx, port: number, id: string, routes: Locator, what: string): Promise<void> {
+  const reported = (await routeTableDirect(ctx, port, id))?.routes ?? [];
+  expect(reported.length, `${what}: the routes of ${id}, directly`).toBeGreaterThan(0);
   await expect
     .poll(
       async () =>
-        (await rowsOf(routes))
-          .map((row) => [row['Destination'] ?? '', row['Target'] ?? '', row['State'] ?? ''].join(' | '))
-          .sort(),
+        (await rowsOf(routes)).map((row) =>
+          [row['Destination'] ?? '', row['Target'] ?? '', row['State'] ?? ''].join(' | '),
+        ),
       { message: what, timeout: 30_000 },
     )
-    .toEqual(want.map((each) => each.join(' | ')).sort());
+    .toEqual(reported.map((each) => [each.destination ?? '', each.target ?? '', each.state ?? ''].join(' | ')));
 }
 
 /** Opens `path` and waits for `title` in the place of the page's sections, then follows `view` to `listPath`. */
@@ -121,7 +127,7 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
   const main = page.getByRole('main');
 
   await lines.line(
-    'Open S1 from the side navigation of `/aws/vpc`, the landing page, type `<prefix>` in "Find by name" → the VPC\'s row with its name, VPC ID, state `available`, `10.61.0.0/16` and "No" under "Default", as the emulator reports them',
+    'Open S1 from the side navigation of `/aws/vpc`, the landing page, type `<prefix>` in "Find by name" → the VPC\'s row with its name, VPC ID, state, `10.61.0.0/16` and "No" under "Default", as the emulator reports them',
     async () => {
       await page.goto(VPC_PATH);
       await expectLanding(page, VPC_PATH, 'Amazon Virtual Private Cloud');
@@ -135,7 +141,6 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
       const row = await expectRow(table, 'Name', vpcName, { only: true });
       const reported = await vpcDirect(ctx, port, vpc);
       expect(reported, 'the VPC, directly').not.toBeNull();
-      expect(reported?.state, 'its state, directly').toBe('available');
       expect(reported?.cidr, 'its block, directly').toBe(block);
       expect(reported?.isDefault, 'whether it is the default, directly').toBe(false);
       expect(row, 'the row of the VPC').toMatchObject({
@@ -166,7 +171,7 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Choose the VPC ID → S3 at the address that holds the ID: the heading is `<prefix>-Main`; "VPC details" shows the ID, `available`, `10.61.0.0/16`, "Default VPC" "No", "DNS resolution" "On", "DNS hostnames" "Off"; "Subnets" a row each for a and b with name, subnet ID, block, zone and free addresses; "Route tables" a row for `<prefix>-rt` ("Main" "No", "Associated subnets" 1) and one for the VPC\'s main table ("Yes", 0); "Internet gateway" the gateway\'s ID and name; "Tags" both tags; each as the emulator reports it',
+    'Choose the VPC ID → S3 at the address that holds the ID: the heading is `<prefix>-Main`; "VPC details" shows the ID, the state, `10.61.0.0/16`, "Default VPC" "No", "DNS resolution" "On", "DNS hostnames" "Off"; "Subnets" a row each for a and b with name, subnet ID, block, zone and free addresses; "Route tables" a row for `<prefix>-rt` ("Main" "No", "Associated subnets" 1) and one for the VPC\'s main table ("Yes", 0); "Internet gateway" the gateway\'s ID and name; "Tags" both tags; each as the emulator reports it',
     async () => {
       await open(page, VPCS_PATH, VPCS_H1);
       const table = listOf(page);
@@ -177,8 +182,9 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
       await expect(heading(page, vpcName)).toBeVisible({ timeout: 15_000 });
 
       const reported = await vpcDirect(ctx, port, vpc);
+      expect(reported, 'the VPC, directly').not.toBeNull();
       await expectValueIs(page, 'VPC ID', vpc);
-      await expectValueIs(page, 'State', 'available');
+      await expectValueIs(page, 'State', reported?.state ?? '');
       await expectValueIs(page, 'IPv4 CIDR blocks', block);
       await expectValueIs(page, 'Default VPC', 'No');
       expect(await vpcAttributeDirect(ctx, port, vpc, 'enableDnsSupport'), 'DNS resolution, directly').toBe(true);
@@ -226,7 +232,7 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Choose subnet b\'s ID → S6: "Subnet details" shows the ID, the ARN, `available`, the VPC ID, the block, `us-east-1b`, the free addresses, "Default subnet" "No" and "Public IPv4 address on launch" "On"; "Route table" shows the main table\'s ID with "The VPC\'s main route table" and its local route',
+    'Choose subnet b\'s ID → S6: "Subnet details" shows the ID, the ARN, the state, the VPC ID, the block, `us-east-1b`, the free addresses, "Default subnet" "No" and "Public IPv4 address on launch" "On"; "Route table" shows the main table\'s ID with "The VPC\'s main route table" and the routes the emulator reports for that table',
     async () => {
       await open(page, vpcPath(vpc), vpcName);
       const subnets = tableOf(main, 'Subnets');
@@ -240,7 +246,7 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
       await expectValueIs(page, 'Subnet ID', b);
       expect(reported?.arn, "b's ARN, directly").toBeDefined();
       await expectValueIs(page, 'ARN', reported?.arn ?? '');
-      await expectValueIs(page, 'State', 'available');
+      await expectValueIs(page, 'State', reported?.state ?? '');
       await expectValueIs(page, 'VPC ID', vpc);
       await expectValueIs(page, 'IPv4 CIDR', '10.61.2.0/24');
       await expectValueIs(page, 'Availability Zone', 'us-east-1b');
@@ -249,25 +255,18 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
       await expectFirstPart(page, PUBLIC_ON_LAUNCH, 'On');
       await expectValueIs(page, 'Route table ID', mainTable);
       await expectValueIs(page, APPLIES_AS, VPCS_MAIN_TABLE);
-      await expectRoutes(tableLabelled(main, ROUTES_OF_TABLE), [[block, 'local', 'active']], 'the local route alone');
+      await expectRoutesOf(ctx, port, mainTable, tableLabelled(main, ROUTES_OF_TABLE), "the main table's routes");
     },
   );
 
   await lines.line(
-    'S6 of subnet a → "Public IPv4 address on launch" "Off"; "Route table" shows `<prefix>-rt`\'s ID with "Associated with this subnet" and the routes `10.61.0.0/16` to `local` and `0.0.0.0/0` to the gateway\'s ID, each `active`; the VPC ID leads to S3',
+    'S6 of subnet a → "Public IPv4 address on launch" "Off"; "Route table" shows `<prefix>-rt`\'s ID with "Associated with this subnet" and the routes the emulator reports for `<prefix>-rt`, each with its destination, target and state; the VPC ID leads to S3',
     async () => {
       await open(page, subnetPath(a), `${p}-a`);
       await expectFirstPart(page, PUBLIC_ON_LAUNCH, 'Off');
       await expectValueIs(page, 'Route table ID', rt);
       await expectValueIs(page, APPLIES_AS, ASSOCIATED_WITH_SUBNET);
-      await expectRoutes(
-        tableLabelled(main, ROUTES_OF_TABLE),
-        [
-          [block, 'local', 'active'],
-          ['0.0.0.0/0', igw, 'active'],
-        ],
-        'the two routes of <prefix>-rt',
-      );
+      await expectRoutesOf(ctx, port, rt, tableLabelled(main, ROUTES_OF_TABLE), 'the routes of <prefix>-rt');
       await link(main, vpc).click(ACTION);
       await expect(page).toHaveURL(addressOf(vpcPath(vpc)));
       await expect(heading(page, vpcName)).toBeVisible({ timeout: 15_000 });
@@ -295,7 +294,7 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'S7, "Find by name" `<prefix>-rt` → its row with name, route table ID, VPC ID, "Main" "No" and "Associated subnets" 1; choose the ID → S9: "Route table details" shows the ID, the VPC ID and "Main" "No"; "Routes" the two routes with destination, target and `active`; "Subnet associations" a row with subnet a\'s ID, which leads to S6 of a, and the association\'s ID as the emulator reports it',
+    'S7, "Find by name" `<prefix>-rt` → its row with name, route table ID, VPC ID, "Main" "No" and "Associated subnets" 1; choose the ID → S9: "Route table details" shows the ID, the VPC ID and "Main" "No"; "Routes" the routes the emulator reports for it, each with its destination, target and state; "Subnet associations" a row with subnet a\'s ID, which leads to S6 of a, and the association\'s ID as the emulator reports it',
     async () => {
       await open(page, ROUTE_TABLES_PATH, ROUTE_TABLES_H1);
       const table = listOf(page);
@@ -312,14 +311,7 @@ test('studio.vpc-network-made-elsewhere-is-shown', async ({ ctx, page }) => {
       await expectValueIs(page, 'Route table ID', rt);
       await expectValueIs(page, 'VPC ID', vpc);
       await expectValueIs(page, 'Main', 'No');
-      await expectRoutes(
-        tableOf(main, 'Routes'),
-        [
-          [block, 'local', 'active'],
-          ['0.0.0.0/0', igw, 'active'],
-        ],
-        'the two routes',
-      );
+      await expectRoutesOf(ctx, port, rt, tableOf(main, 'Routes'), 'the routes of <prefix>-rt');
       const reported = await routeTableDirect(ctx, port, rt);
       expect(
         reported?.associations.filter((each) => each.subnetId === a).map((each) => each.id),

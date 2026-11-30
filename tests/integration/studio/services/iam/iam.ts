@@ -584,23 +584,9 @@ export async function getRoleDirect(caller: Caller, port: number, name: string):
   return answer.role;
 }
 
-/** Whether a direct `GetRole` of `name` answers that the role cannot be found (404 `NoSuchEntity`). */
+/** Whether the emulator holds no role `name`: a direct `ListRoles`, read to its end, lists none of that name. */
 export async function roleIsGone(caller: Caller, port: number, name: string): Promise<boolean> {
-  const answer = await getRoleAnswer(caller, port, name);
-  return !answer.ok && answer.status === 404 && answer.code === 'NoSuchEntity';
-}
-
-/**
- * Whether a direct `GetRole` of `name`, a name longer than IAM's 64 characters, answers that there is no such role:
- * 404 `NoSuchEntity`, or the 400 `ValidationError` that refuses the name by its length (aws-emulator 1.0.481 gives
- * the latter; decisions.md of issue 467, 2026-11-18 04:10).
- */
-export async function tooLongRoleIsGone(caller: Caller, port: number, name: string): Promise<boolean> {
-  expect(name.length, `${name} is longer than 64 characters`).toBeGreaterThan(64);
-  const answer = await getRoleAnswer(caller, port, name);
-  if (answer.ok) return false;
-  if (answer.status === 404) return answer.code === 'NoSuchEntity';
-  return answer.status === 400 && answer.code === 'ValidationError' && /length/i.test(answer.message);
+  return !(await roleNamesDirect(caller, port)).includes(name);
 }
 
 /** A policy attached to a role. */
@@ -682,7 +668,7 @@ export interface CallerUser {
 export async function callerUserDirect(caller: Caller, port: number): Promise<CallerUser> {
   const result = await iamResult(caller, port, 'GetUser', {}, 'of the caller');
   const arn = textAt(result, 'User', 'Arn') ?? '';
-  const account = /^arn:aws:iam::(\d{12}):/.exec(arn)?.[1] ?? '';
+  const account = arn.split(':')[4] ?? '';
   expect(account, `direct GetUser: the ARN ${arn} holds no account`).not.toBe('');
   return { name: textAt(result, 'User', 'UserName') ?? '', arn, account };
 }
@@ -786,12 +772,6 @@ export async function policyDirect(caller: Caller, port: number, arn: string): P
     defaultVersionId: textAt(policy, 'DefaultVersionId') ?? '',
     attachmentCount: Number(textAt(policy, 'AttachmentCount') ?? '0'),
   };
-}
-
-/** Whether a direct `GetPolicy` of `arn` answers that there is no such policy (404 `NoSuchEntity`). */
-export async function policyIsGone(caller: Caller, port: number, arn: string): Promise<boolean> {
-  const answer = await getPolicyAnswer(caller, port, arn);
-  return !answer.ok && answer.status === 404 && answer.code === 'NoSuchEntity';
 }
 
 /** A version of a policy. */

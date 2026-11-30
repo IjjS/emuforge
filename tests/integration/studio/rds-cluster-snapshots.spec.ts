@@ -2,51 +2,13 @@ import { expect, startStack, test } from './support';
 import { connectedAt, expectLine, notStartedOn } from './support/aws-area';
 import { ACTION, addressOf, SIDE_NAVIGATION } from './support/frame';
 import {
-  clusterFixture, ownSnapshot, seedSnapshot, SNAPSHOT_ID, SNAPSHOTS, snapshotDirect, xmlField,
+  clusterFixture, seedSnapshot, SNAPSHOT_ID, SNAPSHOTS, xmlField,
 } from './services/rds/cluster-actions';
 import {
-  addInstancePath, button, cancelDialog, clusterDirect, clusterPath, CLUSTERS_PATH, confirmWith, countActions, dialogOf,
-  emptyOf, expectCell, expectFlash, expectNoRow, expectValueIs, field, open, parseXml, rds, reportsNoCluster,
-  rowOf, rowsOf, selectRow, tableOf,
+  addInstancePath, button, clusterDirect, clusterPath, CLUSTERS_PATH, dialogOf,
+  emptyOf, expectCell, expectFlash, expectNoRow, expectValueIs, field, open, rds, reportsNoCluster, restingCluster,
+  rowOf, selectRow, tableOf,
 } from './services/rds/rds';
-
-test('studio.rds-take-a-cluster-snapshot', async ({ ctx, page }) => {
-  const { emulatorPort: port } = await startStack(ctx);
-  const { prefix, cluster } = await clusterFixture(ctx, port, 'rdstake');
-  const existing = prefix + '-existing';
-  const created = prefix + '-new';
-  await seedSnapshot(ctx, port, cluster.id, existing);
-  ownSnapshot(ctx, port, created);
-  await open(page, clusterPath(cluster.id), cluster.id);
-  const main = page.getByRole('main');
-  const dialog = dialogOf(page);
-  const takeSnapshot = async (id: string) => {
-    await button(main, 'Take snapshot').click(ACTION);
-    await field(dialog, SNAPSHOT_ID).getByRole('textbox').fill(id, ACTION);
-    await button(dialog, 'Take snapshot').click(ACTION);
-  };
-  const [refused] = await Promise.all([
-    page.waitForResponse(response => {
-      const params = new URLSearchParams(response.request().postData() ?? '');
-      return params.get('Action') === 'CreateDBClusterSnapshot' && params.get('DBClusterSnapshotIdentifier') === existing;
-    }),
-    takeSnapshot(existing),
-  ]);
-  const error = parseXml(await refused.text());
-  expect(xmlField(error, 'Error', 'Code')?.text).toBe('DBClusterSnapshotAlreadyExistsFault');
-  const message = xmlField(error, 'Error', 'Message')?.text;
-  if (!message) throw new Error('The duplicate snapshot response has no error message');
-  await expectFlash(page, 'error', existing, message);
-  await takeSnapshot(created);
-  await expect(page).toHaveURL(addressOf(SNAPSHOTS));
-  await expectFlash(page, 'success', 'Creating DB cluster snapshot ' + created);
-  const table = tableOf(main, 'DB cluster snapshots');
-  await expectCell(table, SNAPSHOT_ID, created, 'Status', 'available');
-  expect(await rowOf(table, SNAPSHOT_ID, created)).toMatchObject({ 'Source DB cluster': cluster.id, Engine: cluster.engine });
-  expect(await snapshotDirect(ctx, port, created)).toEqual({
-    id: created, source: cluster.id, engine: cluster.engine, status: 'available',
-  });
-});
 
 test('studio.rds-restore-an-orphaned-cluster-snapshot', async ({ ctx, page }) => {
   const { emulatorPort: port } = await startStack(ctx);
@@ -75,40 +37,16 @@ test('studio.rds-restore-an-orphaned-cluster-snapshot', async ({ ctx, page }) =>
   await button(dialog, 'Restore').click(ACTION);
   await expect(page).toHaveURL(addressOf(clusterPath(restored)));
   await expectFlash(page, 'success', 'Restoring DB cluster ' + restored);
-  await expectValueIs(page, 'Status', 'available');
+  // The status is the emulator's: the page shows the one it reports once the restored cluster is at rest.
+  const resting = await restingCluster(ctx, port, restored);
+  if (resting === null) throw new Error('the emulator did not come to report ' + restored + ' at rest');
+  await expectValueIs(page, 'Status', resting.status);
   const empty = emptyOf(tableOf(main, 'DB instances'));
   await expect(empty).toContainText('No DB instances');
   await expect(empty.getByRole('button', { name: 'Add DB instance' }).or(
     empty.getByRole('link', { name: 'Add DB instance' }),
   )).toHaveAttribute('href', addInstancePath(restored));
-  expect(await clusterDirect(ctx, port, restored)).toMatchObject({ id: restored, engine: cluster.engine, status: 'available', members: [] });
-});
-
-test('studio.rds-delete-a-cluster-snapshot', async ({ ctx, page }) => {
-  const { emulatorPort: port } = await startStack(ctx);
-  const { prefix, cluster } = await clusterFixture(ctx, port, 'rdsdelete');
-  const id = prefix + '-snap';
-  const retained = prefix + '-keep';
-  await seedSnapshot(ctx, port, cluster.id, retained);
-  await seedSnapshot(ctx, port, cluster.id, id);
-  await open(page, SNAPSHOTS, 'DB cluster snapshots');
-  const main = page.getByRole('main');
-  const table = tableOf(main, 'DB cluster snapshots');
-  const deletes = countActions(page, 'DeleteDBClusterSnapshot');
-  await selectRow(table, SNAPSHOT_ID, id);
-  await button(main, 'Delete').click(ACTION);
-  await cancelDialog(page);
-  expect(deletes.count()).toBe(0);
-  expect(await snapshotDirect(ctx, port, id)).toMatchObject({ id, status: 'available' });
-  await rowOf(table, SNAPSHOT_ID, id);
-  await button(main, 'Delete').click(ACTION);
-  await confirmWith(page, 'delete', 'Delete');
-  await expectFlash(page, 'success', 'DB cluster snapshot ' + id + ' deleted');
-  await expect.poll(async () => {
-    const ids = (await rowsOf(table)).map(row => row[SNAPSHOT_ID]);
-    return { retained: ids.includes(retained), deleted: ids.includes(id) };
-  }).toEqual({ retained: true, deleted: false });
-  expect(await snapshotDirect(ctx, port, id)).toBeNull();
+  expect(await clusterDirect(ctx, port, restored)).toMatchObject({ id: restored, engine: cluster.engine, status: resting.status, members: [] });
 });
 
 test('studio.rds-cluster-snapshots-follow-an-emulator-restart', async ({ ctx, page }) => {

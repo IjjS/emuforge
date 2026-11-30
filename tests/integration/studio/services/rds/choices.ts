@@ -19,15 +19,6 @@ function find(node: Xml | undefined, name: string): Xml | undefined {
   return undefined;
 }
 
-/** Every element named `name` below `node`, in document order. */
-function all(node: Xml | undefined, name: string, into: Xml[] = []): Xml[] {
-  for (const each of node?.children ?? []) {
-    if (each.name === name) into.push(each);
-    all(each, name, into);
-  }
-  return into;
-}
-
 async function ec2(ctx: Ctx, port: number, action: string, params: Record<string, string>) {
   const answer = await directEc2(ctx, port, action, params);
   if ('error' in answer) throw new EnvError(`direct ${action}: ${answer.error}`);
@@ -137,85 +128,6 @@ export async function defaultVpcId(ctx: Ctx, port: number): Promise<string> {
   const id = find(answer.root, 'vpcId')?.text;
   if (id === undefined) throw new EnvError('the emulator reports no default VPC');
   return id;
-}
-
-/** The zone id (`use1-az…`) the emulator gives each zone name. */
-export async function zoneIds(ctx: Ctx, port: number): Promise<Record<string, string>> {
-  const answer = await ec2(ctx, port, 'DescribeAvailabilityZones', {});
-  const ids: Record<string, string> = {};
-  for (const item of all(answer.root, 'item')) {
-    const zone = item.children.find((each) => each.name === 'zoneName')?.text;
-    const id = item.children.find((each) => each.name === 'zoneId')?.text;
-    if (zone !== undefined && id !== undefined) ids[zone] = id;
-  }
-  return ids;
-}
-
-/**
- * The direct answer's row of the DB instance or DB cluster `id`, read member by member: `text('Iops')`,
- * `text('StorageType')`, `texts('AvailabilityZone')` for a list, `tags()`; `null` when the emulator holds none.
- */
-export async function rowDirect(ctx: Ctx, port: number, kind: 'instance' | 'cluster' | 'cluster-snapshot', id: string) {
-  const [action, param, member] =
-    kind === 'instance'
-      ? ['DescribeDBInstances', 'DBInstanceIdentifier', 'DBInstance']
-      : kind === 'cluster'
-        ? ['DescribeDBClusters', 'DBClusterIdentifier', 'DBCluster']
-        : ['DescribeDBClusterSnapshots', 'DBClusterSnapshotIdentifier', 'DBClusterSnapshot'];
-  const answer = await rds(ctx, port, action!, { [param!]: id });
-  if (answer.status !== 200) return null;
-  const row = find(answer.root, member!);
-  if (row === undefined) return null;
-  const top = (name: string) => row.children.find((each) => each.name === name);
-  return {
-    /** The text of the row's own member `name`. */
-    text: (name: string) => top(name)?.text,
-    /** The texts of every element `name` below the row's member `list`. */
-    texts: (list: string, name: string) => all(top(list), name).map((each) => each.text),
-    /** The row's `TagList`. */
-    tags: () =>
-      Object.fromEntries(
-        (top('TagList')?.children ?? []).map((tag) => [
-          tag.children.find((each) => each.name === 'Key')?.text ?? '',
-          tag.children.find((each) => each.name === 'Value')?.text ?? '',
-        ]),
-      ) as Record<string, string>,
-  };
-}
-
-/** An orderable row: a class with one storage type and that type's ranges. */
-export interface OrderableRow {
-  instanceClass: string;
-  storageType: string | undefined;
-  minStorage: string | undefined;
-  maxStorage: string | undefined;
-}
-
-/** `DescribeOrderableDBInstanceOptions` for `engine` and `version`, every page. */
-export async function orderableRows(ctx: Ctx, port: number, engine: string, version: string): Promise<OrderableRow[]> {
-  const rows: OrderableRow[] = [];
-  let marker: string | undefined;
-  for (let i = 0; i < 50; i++) {
-    const answer = await rds(ctx, port, 'DescribeOrderableDBInstanceOptions', {
-      Engine: engine,
-      EngineVersion: version,
-      MaxRecords: '100',
-      ...(marker === undefined ? {} : { Marker: marker }),
-    });
-    if (answer.status !== 200) throw new EnvError(`direct DescribeOrderableDBInstanceOptions answered ${String(answer.status)}`);
-    for (const row of all(answer.root, 'OrderableDBInstanceOption')) {
-      const text = (name: string) => row.children.find((each) => each.name === name)?.text;
-      rows.push({
-        instanceClass: text('DBInstanceClass') ?? '',
-        storageType: text('StorageType'),
-        minStorage: text('MinStorageSize'),
-        maxStorage: text('MaxStorageSize'),
-      });
-    }
-    marker = find(answer.root, 'Marker')?.text;
-    if (marker === undefined || marker === '') break;
-  }
-  return rows;
 }
 
 /** The version the emulator gives `engine` by itself (`DescribeDBEngineVersions` with `DefaultOnly`). */

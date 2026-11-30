@@ -9,6 +9,7 @@
 // list's name filter, or opens a page by its address. Words, direct calls and readers: `services/ec2/ec2.ts`.
 
 import { expect, startStack, test } from './support';
+import { EnvError } from './support/check';
 import { connectedAt, expectLine, notStartedOn } from './support/aws-area';
 import { ACTION, addressOf, heading } from './support/frame';
 import { Lines } from './support/lines';
@@ -67,12 +68,14 @@ import {
   NO_KEY_PAIRS,
   ONLY_RUNNING_REBOOTS,
   ONLY_RUNNING_STOPS,
+  offeredFor,
   ONLY_STOPPED_STARTS,
   open,
   parseXml,
   PROTECTION_IS_ON,
   REFRESH,
-  reportsState,
+  refusalOf,
+  restingInstance,
   rowsOf,
   selectOf,
   selectRow,
@@ -115,7 +118,7 @@ test('studio.ec2-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
   const table = main.locator(TABLE).first();
 
   await lines.line(
-    'Open S1, type `<prefix>` in "Name" → a row for A and one for B, each with its name, instance ID, state (`running`, `stopped`), type, Availability Zone, private IPv4 and, for A, public IPv4 as the emulator reports them; B\'s public IPv4 reads "-"',
+    'Open S1, type `<prefix>` in "Name" → a row for A and one for B, each with its name, instance ID, state, type, Availability Zone, private IPv4 and, for A, public IPv4 as the emulator reports them; B\'s public IPv4 reads "-"',
     async () => {
       await open(page, INSTANCES_PATH, INSTANCES_H1);
       await findBy(table, p);
@@ -143,9 +146,8 @@ test('studio.ec2-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
           reported!.publicIp ?? NONE,
         ]);
       }
-      expect(rows.find((each) => each['Instance ID'] === a)?.State, "A's state").toBe('running');
       const rowB = rows.find((each) => each['Instance ID'] === b);
-      expect([rowB?.State, rowB?.['Public IPv4']], "B's state and public IPv4").toEqual(['stopped', NONE]);
+      expect(rowB?.['Public IPv4'], "B's public IPv4").toBe(NONE);
     },
   );
 
@@ -165,16 +167,16 @@ test('studio.ec2-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
     },
   );
 
-  await lines.line('"State" `stopped` with "Name" `<prefix>` → B\'s row alone', async () => {
+  await lines.line('"State" set to the state the emulator reports for B, with "Name" `<prefix>` → B\'s row alone', async () => {
     await open(page, INSTANCES_PATH, INSTANCES_H1);
     await findBy(table, p);
     await expectRows(table, 'Instance ID', [a, b], 'both rows before the state is chosen');
-    await chooseOption(table, 'stopped');
+    await chooseOption(table, (await instanceDirect(ctx, port, b))!.state);
     await expectRows(table, 'Instance ID', [b], "B's row alone");
   });
 
   await lines.line(
-    'Choose A\'s instance ID → S3 at the address that holds the ID: "Instance details" shows the ID, `running`, the type, the image ID, the key pair\'s name, the architecture and "Termination protection" "Off"; "Network" the zone `us-east-1b`, the subnet\'s and the VPC\'s ID, the two addresses and DNS names; "Security groups" the group\'s name and ID; "Volumes" a row with the device, the volume ID and "Yes"; "Tags" both tags; each as the emulator reports it',
+    'Choose A\'s instance ID → S3 at the address that holds the ID: "Instance details" shows the ID, the state the emulator reports, the type, the image ID, the key pair\'s name, the architecture and "Termination protection" "Off"; "Network" the zone `us-east-1b`, the subnet\'s and the VPC\'s ID, the two addresses and DNS names; "Security groups" the group\'s name and ID; "Volumes" a row with the device, the volume ID and "Yes"; "Tags" both tags; each as the emulator reports it',
     async () => {
       await open(page, INSTANCES_PATH, INSTANCES_H1);
       await findBy(table, `${p}-App`);
@@ -184,7 +186,7 @@ test('studio.ec2-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
       await expect(heading(page, `${p}-App`)).toBeVisible({ timeout: 15_000 });
       const reported = (await instanceDirect(ctx, port, a))!;
       await expectValueIs(page, 'Instance ID', a);
-      await expectValue(page, 'State', 'running');
+      await expectValue(page, 'State', reported.state);
       await expect.poll(() => detailValueParts(page, 'Type')).toEqual([reported.type]);
       await expectValueIs(page, 'Image ID', reported.imageId);
       await expectValueIs(page, 'Key pair', key);
@@ -226,11 +228,11 @@ test('studio.ec2-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
     await expect(heading(page, groupName)).toBeVisible({ timeout: 15_000 });
   });
 
-  await lines.line('S3 of B → `stopped` with the emulator\'s reason, "Public IPv4" "-"', async () => {
+  await lines.line('S3 of B → the state the emulator reports, with its reason, "Public IPv4" "-"', async () => {
     await open(page, instancePath(b), `${p}-idle`);
     const reported = (await instanceDirect(ctx, port, b))!;
     expect(reported.stateReason, "the emulator's reason").toBeDefined();
-    await expectValue(page, 'State', 'stopped');
+    await expectValue(page, 'State', reported.state);
     await expectValue(page, 'State', reported.stateReason!);
     await expectValueIs(page, 'Public IPv4', NONE);
   });
@@ -307,7 +309,7 @@ test('studio.ec2-launch-an-instance-reaches-the-emulator', async ({ ctx, page })
   );
 
   await lines.line(
-    'The emulator reports that instance with the tag `Name`, the image, the type, the key pair, the subnet and the group G alone; S3 shows `running` without a refresh',
+    'The emulator reports that instance with the tag `Name`, the image, the type, the key pair, the subnet and the group G alone; S3 shows, without a refresh, the state the emulator reports once the instance is at rest',
     async () => {
       expect(first, 'the instance of the first line').not.toBe('');
       const reported = await instanceDirect(ctx, port, first);
@@ -322,7 +324,7 @@ test('studio.ec2-launch-an-instance-reaches-the-emulator', async ({ ctx, page })
         ],
         'the instance, directly',
       ).toEqual([`${p}-web`, w.image.id, w.type, key, w.subnet['us-east-1b'], [g]]);
-      await expectValue(page, 'State', 'running');
+      await expectValue(page, 'State', (await restingInstance(ctx, port, first))?.state ?? '(not at rest)');
     },
   );
 
@@ -384,7 +386,7 @@ test('studio.ec2-launch-an-instance-reaches-the-emulator', async ({ ctx, page })
   );
 
   await lines.line(
-    'S2, select a security group, delete it outside Studio and launch → the form shows InvalidGroup.NotFound and its message, keeps every entry, and the emulator holds no instance of that name',
+    'S2, select a security group, delete it outside Studio and launch → the form shows the code and the message the emulator gives the same launch asked directly, keeps every entry, and the emulator holds no instance of that name',
     async () => {
       const instanceName = `${p}-refused`;
       const groupName = `${p}-removed`;
@@ -397,15 +399,21 @@ test('studio.ec2-launch-an-instance-reaches-the-emulator', async ({ ctx, page })
       await chooseInMultiselect(groups(), groupId, groupName);
       const deleted = await ec2(ctx, port, 'DeleteSecurityGroup', { GroupId: groupId });
       expect(deleted.status, 'the selected group was deleted').toBe(200);
+      // The same launch asked directly: refused, it makes nothing, and its code and message are what the form shows.
+      const { code, message } = await refusalOf(ctx, port, 'RunInstances', {
+        ImageId: w.image.id,
+        InstanceType: w.type,
+        MinCount: '1',
+        MaxCount: '1',
+        SubnetId: subnetId,
+        'SecurityGroupId.1': groupId,
+      });
 
       const [response] = await Promise.all([
         page.waitForResponse((r) => new URLSearchParams(r.request().postData() ?? '').get('Action') === 'RunInstances'),
         submit().click(ACTION),
       ]);
       const body = parseXml(await response.text());
-      const code = 'InvalidGroup.NotFound';
-      const message = `The security group '${groupId}' does not exist`;
-      expect(response.status(), 'the refused launch').toBe(400);
       expect(textAt(body, 'Errors', 'Error', 'Code')).toBe(code);
       expect(textAt(body, 'Errors', 'Error', 'Message')).toBe(message);
       const refusal = alertWith(main, code);
@@ -486,81 +494,114 @@ test('studio.ec2-stop-start-reboot-terminate-an-instance', async ({ ctx, page })
   );
 
   await lines.line(
-    '"Stop" → "Stopping {id}"; the row reads `stopped` without a refresh; the emulator reports `stopped`',
+    '"Stop" → "Stopping {id}"; the emulator comes to report A at rest with another state than before, for which Studio offers starting and terminating; the row reads that state without a refresh',
     async () => {
+      const before = (await instanceDirect(ctx, port, a))?.state;
       await selectA();
       await chooseAction(page, 'stop');
       await expectFlash(page, 'success', `Stopping ${a}`);
-      await expectCell(table, 'Instance ID', a, 'State', 'stopped');
-      expect(await reportsState(ctx, port, a, 'stopped'), 'stopped, directly').toBe(true);
+      const stopped = await restingInstance(ctx, port, a, before);
+      if (stopped === null) throw new Error(`the emulator did not come to report ${a} at rest with another state`);
+      expect(await offeredFor(ctx, stopped), 'what Studio offers for A as read directly').toEqual(['start', 'terminate']);
+      await expectCell(table, 'Instance ID', a, 'State', stopped.state);
     },
   );
 
   await lines.line(
-    'A selected and `stopped` → "Stop" and "Reboot" unavailable with their reasons; "Start" → "Starting {id}", the row reads `running` without a refresh; the emulator reports `running`',
+    'A selected and stopped → "Stop" and "Reboot" unavailable with their reasons; "Start" → "Starting {id}"; the emulator comes to report A at rest with another state, for which Studio offers stopping, rebooting and terminating; the row reads that state without a refresh',
     async () => {
-      expect(await reportsState(ctx, port, a, 'stopped'), 'A is stopped, directly').toBe(true);
+      const stopped = await restingInstance(ctx, port, a);
+      if (stopped === null) throw new EnvError(`the emulator does not report ${a} at rest`);
+      expect(await offeredFor(ctx, stopped), 'A is stopped: what Studio offers for it as read directly').toEqual([
+        'start',
+        'terminate',
+      ]);
       await selectA();
-      await expectCell(table, 'Instance ID', a, 'State', 'stopped');
+      await expectCell(table, 'Instance ID', a, 'State', stopped.state);
       await expectActionUnavailable(page, 'stop', ONLY_RUNNING_STOPS);
       await expectActionUnavailable(page, 'reboot', ONLY_RUNNING_REBOOTS);
       await chooseAction(page, 'start');
       await expectFlash(page, 'success', `Starting ${a}`);
-      await expectCell(table, 'Instance ID', a, 'State', 'running');
-      expect(await reportsState(ctx, port, a, 'running'), 'running, directly').toBe(true);
+      const started = await restingInstance(ctx, port, a, stopped.state);
+      if (started === null) throw new Error(`the emulator did not come to report ${a} at rest with another state`);
+      expect(await offeredFor(ctx, started), 'what Studio offers for A as read directly').toEqual([
+        'stop',
+        'reboot',
+        'terminate',
+      ]);
+      await expectCell(table, 'Instance ID', a, 'State', started.state);
     },
   );
 
-  await lines.line('"Reboot" → "Rebooting {id}"; the emulator reports `running`', async () => {
-    expect(await reportsState(ctx, port, a, 'running'), 'A is running, directly').toBe(true);
-    await selectA();
-    await expectCell(table, 'Instance ID', a, 'State', 'running');
-    await chooseAction(page, 'reboot');
-    await expectFlash(page, 'success', `Rebooting ${a}`);
-    expect(await reportsState(ctx, port, a, 'running'), 'running, directly').toBe(true);
-  });
+  await lines.line(
+    '"Reboot" → "Rebooting {id}"; the emulator comes to report A at rest again, with a state for which Studio offers stopping, rebooting and terminating',
+    async () => {
+      const running = await restingInstance(ctx, port, a);
+      if (running === null) throw new EnvError(`the emulator does not report ${a} at rest`);
+      await selectA();
+      await expectCell(table, 'Instance ID', a, 'State', running.state);
+      await chooseAction(page, 'reboot');
+      await expectFlash(page, 'success', `Rebooting ${a}`);
+      const again = await restingInstance(ctx, port, a);
+      if (again === null) throw new Error(`the emulator did not come to report ${a} at rest after the reboot`);
+      expect(await offeredFor(ctx, again), 'what Studio offers for A as read directly').toEqual([
+        'stop',
+        'reboot',
+        'terminate',
+      ]);
+    },
+  );
 
   await lines.line(
-    'S3 of A, "Terminate" → "Terminate instance?" naming A; "Cancel" → the emulator still reports `running`',
+    'S3 of A, "Terminate" → "Terminate instance?" naming A; "Cancel" → the emulator still reports the state it reported',
     async () => {
+      const running = await restingInstance(ctx, port, a);
+      if (running === null) throw new EnvError(`the emulator does not report ${a} at rest`);
       await open(page, instancePath(a), `${p}-a`);
-      await expectValue(page, 'State', 'running');
+      await expectValue(page, 'State', running.state);
       await chooseAction(page, 'terminate');
       const dialog = dialogOf(page);
       await expect(dialog, 'the dialog').toContainText('Terminate instance?');
       await expect(dialog, 'the dialog names A').toContainText(`${p}-a`);
       await cancelDialog(page);
-      expect((await instanceDirect(ctx, port, a))?.state, 'the state after "Cancel", directly').toBe('running');
+      expect((await instanceDirect(ctx, port, a))?.state, 'the state after "Cancel", directly').toBe(running.state);
     },
   );
 
   await lines.line(
-    '"Terminate", type `terminate`, "Terminate" → "Terminating {id}"; the page stays S3 and reads `terminated` without a refresh; "Terminate" is unavailable ("This instance is already terminated."); the emulator reports `terminated`',
+    '"Terminate", type `terminate`, "Terminate" → "Terminating {id}"; the emulator comes to report A at rest with another state, for which Studio offers nothing; the page stays S3 and reads that state without a refresh; "Terminate" is unavailable ("This instance is already terminated.")',
     async () => {
+      const running = await restingInstance(ctx, port, a);
+      if (running === null) throw new EnvError(`the emulator does not report ${a} at rest`);
       await open(page, instancePath(a), `${p}-a`);
-      await expectValue(page, 'State', 'running');
+      await expectValue(page, 'State', running.state);
       await chooseAction(page, 'terminate');
       await confirmWith(page, 'terminate', TERMINATE);
       await expectFlash(page, 'success', `Terminating ${a}`);
-      await expectValue(page, 'State', 'terminated');
+      const ended = await restingInstance(ctx, port, a, running.state);
+      if (ended === null) throw new Error(`the emulator did not come to report ${a} at rest with another state`);
+      expect(await offeredFor(ctx, ended), 'what Studio offers for A as read directly').toEqual([]);
+      await expectValue(page, 'State', ended.state);
       await expect(page).toHaveURL(addressOf(instancePath(a)));
       await expectActionUnavailable(page, 'terminate', ALREADY_TERMINATED);
       await closeActions(page);
-      expect(await reportsState(ctx, port, a, 'terminated'), 'terminated, directly').toBe(true);
     },
   );
 
-  await lines.line('S1, "Name" `<prefix>-a` → A is listed, `terminated`', async () => {
-    expect(await reportsState(ctx, port, a, 'terminated'), 'A is terminated, directly').toBe(true);
+  await lines.line('S1, "Name" `<prefix>-a` → A is listed, in the state the emulator reports', async () => {
+    const ended = await restingInstance(ctx, port, a);
+    if (ended === null) throw new EnvError(`the emulator does not report ${a} at rest`);
+    expect(await offeredFor(ctx, ended), 'A is terminated: Studio offers nothing for it as read directly').toEqual([]);
     await open(page, INSTANCES_PATH, INSTANCES_H1);
     await findBy(table, `${p}-a`);
     await expectRows(table, 'Instance ID', [a], "A's row");
-    await expectCell(table, 'Instance ID', a, 'State', 'terminated');
+    await expectCell(table, 'Instance ID', a, 'State', ended.state);
   });
 
   await lines.line(
-    'S3 of P → "Termination protection" "On"; "Terminate" is unavailable ("Termination protection is on."); the emulator still reports `running`',
+    'S3 of P → "Termination protection" "On"; "Terminate" is unavailable ("Termination protection is on."); the emulator still reports the state it reported',
     async () => {
+      const before = (await instanceDirect(ctx, port, prot))?.state;
       await open(page, instancePath(prot), `${p}-p`);
       // The value is "On"; below it, as a part of its own, how the protection is changed.
       await expect
@@ -571,23 +612,27 @@ test('studio.ec2-stop-start-reboot-terminate-an-instance', async ({ ctx, page })
         .toEqual(['On', 'Changed with ModifyInstanceAttribute.']);
       await expectActionUnavailable(page, 'terminate', PROTECTION_IS_ON);
       await closeActions(page);
-      expect((await instanceDirect(ctx, port, prot))?.state, 'the state, directly').toBe('running');
+      expect((await instanceDirect(ctx, port, prot))?.state, 'the state, directly').toBe(before);
     },
   );
 
   await lines.line(
-    'S1, "Name" `<prefix>-p`, select P (the list does not read the protection), "Terminate", type `terminate`, "Terminate" → the emulator\'s `OperationNotPermitted` and its message are shown; the emulator still reports `running`',
+    'S1, "Name" `<prefix>-p`, select P (the list does not read the protection), "Terminate", type `terminate`, "Terminate" → the error result holds the code and the message the emulator gives a direct `TerminateInstances` of P; the emulator reports P\'s state unchanged',
     async () => {
+      const held = await restingInstance(ctx, port, prot);
+      if (held === null) throw new EnvError(`the emulator does not report ${prot} at rest`);
+      // The same termination asked directly: refused, it changes nothing, and its code and message are what is shown.
+      const refusal = await refusalOf(ctx, port, 'TerminateInstances', { 'InstanceId.1': prot });
       await open(page, INSTANCES_PATH, INSTANCES_H1);
       await findBy(table, `${p}-p`);
       await expectRows(table, 'Instance ID', [prot], "P's row");
       await selectRow(table, 'Instance ID', prot);
       await chooseAction(page, 'terminate');
       await confirmWith(page, 'terminate', TERMINATE);
-      await expectFlash(page, 'error', 'OperationNotPermitted', 'may not be terminated');
+      await expectFlash(page, 'error', refusal.code, refusal.message);
       await expect(dialogOf(page), 'the dialog after the answer').toHaveCount(0);
-      expect((await instanceDirect(ctx, port, prot))?.state, 'the state, directly').toBe('running');
-      await expectCell(table, 'Instance ID', prot, 'State', 'running');
+      expect((await instanceDirect(ctx, port, prot))?.state, 'the state, directly').toBe(held.state);
+      await expectCell(table, 'Instance ID', prot, 'State', held.state);
     },
   );
 

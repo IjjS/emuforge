@@ -302,6 +302,22 @@ describe('Add route', () => {
     expect(addButton()).toBeEnabled();
   });
 
+  it('"Internet gateway" chosen and no gateway in the VPC → "No internet gateways in {vpc id}"; "Add route" → "Choose a target." at the field and nothing sent', async () => {
+    readTargets.mockResolvedValue({ items: [] });
+    open();
+    await opened();
+    type('0.0.0.0/0');
+    chooseKind('GatewayId');
+    const target = selectOf('Target');
+    target.openDropdown();
+    await waitFor(() => {
+      expect(text(target.findDropdown().getElement())).toContain('No internet gateways in vpc-a');
+    });
+    submit();
+    expect(errorOf('Target')).toBe('Choose a target.');
+    expect(changes.createRoute).not.toHaveBeenCalled();
+  });
+
   it('clears a chosen target when the target type changes', async () => {
     open();
     await withGateway();

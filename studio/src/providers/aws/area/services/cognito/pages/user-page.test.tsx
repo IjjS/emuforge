@@ -847,6 +847,19 @@ describe('"Delete"', () => {
     },
   );
 
+  it('names the user by its user name, not its email, in the result of the pool\'s Users, which then shows "No users"', async () => {
+    const sub = '0a1b2c3d-sub';
+    get.mockResolvedValue(found({ username: sub }));
+    openArea(sub);
+    await screen.findByRole('button', { name: 'Set password', hidden: true });
+    await confirmDelete();
+    await waitFor(() => expect(page.findTable()?.findEmptySlot()?.getElement()).toHaveTextContent(/^No users/));
+    expect(removeUser).toHaveBeenCalledExactlyOnceWith(ENGINE, POOL, sub, expect.any(AbortSignal));
+    expect(page.findHeader()?.findHeadingText().getElement()).toHaveTextContent('Users');
+    expect(flash()).toBe(`User ${sub} deleted.`);
+    expect(flash()).not.toContain('carol@example.com');
+  });
+
   it('(501) AdminDeleteUser keeps the dialog with it named and its action disabled, and so when opened again, sending nothing more', async () => {
     get.mockResolvedValue(found());
     removeUser.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'AdminDeleteUser' }));

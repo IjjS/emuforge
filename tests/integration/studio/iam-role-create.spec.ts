@@ -1,14 +1,9 @@
 // "Create role" in the built app served by `bun run serve`, in front of a real engine started for that Studio and the
-// run's emulator (test-criteria.md, issue 82, Flow checks; requirement R6.2 to R6.8, R10.3): roles of each trusted
-// entity type with policies, a description and a tag, as the emulator then reports them and the AWS CLI lists them;
-// what the form refuses and what the emulator refuses; a double press, "Cancel", leaving and coming back, and a reload.
+// run's emulator (test-criteria.md, issue 82, Flow checks; requirement R6.2 to R6.8): roles of each trusted entity type
+// with policies, a description and a tag, as the emulator then reports them and the AWS CLI lists them.
 //
-// `studio.iam-role-create-appears-in-the-emulator`, `studio.iam-role-create-refusals-create-nothing`,
-// `studio.iam-role-create-repeated-and-abandoned`.
-//
-// Issue 467 rewrote one step of `studio.iam-role-create-repeated-and-abandoned` (its test-criteria.md, "Flow checks,
-// changed"; requirement R9, rule 5): what "Cancel" does once the wizard holds something. The dialog's words:
-// `support/screen-rules.ts`.
+// `studio.iam-role-create-appears-in-the-emulator`. What the form and the emulator refuse, a double press and an
+// abandoned wizard are held by `studio.iam-request-create-a-role` and the unit tests of the page (issue 740).
 //
 // Issue 492 (its test-criteria.md; requirement R3.2, R4): aws-emulator 1.0.514 and later refuse a `Service` principal
 // that is not a host name. `studio.iam-role-create-appears-in-the-emulator` makes its role of a principal that names no
@@ -25,28 +20,19 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 
 import { expect, startStack, test, type Ctx } from './support';
-import { crumbLink } from './support/aws-area';
 import { ACTION, addressOf, heading } from './support/frame';
 import {
   attachedPoliciesDirect,
   awsCli,
   callerUserDirect,
   containing,
-  createRoleParams,
   getRoleDirect,
-  iamAnswer,
   IamSeeded,
   instanceProfilesForRoleDirect,
   READ_ONLY_ACCESS,
-  roleIsGone,
-  roleNamesDirect,
-  serviceTrust,
   type DirectRole,
 } from './services/iam/iam';
-import { markPage, stillSamePage } from './support/home';
 import { Lines } from './support/lines';
-import { appeared, watchText } from './support/service-screens';
-import { DISCARD, DISCARD_HEADING, discardDialog, KEEP_EDITING } from './support/screen-rules';
 
 // ---------------------------------------------------------------------------------------------------------------
 // The screen's words (requirement R6, R9.4, R10.3; English).
@@ -63,8 +49,6 @@ const COL_TRUSTED = 'Trusted entities';
 const STEP_TITLES = ['Select trusted entity', 'Add permissions', 'Name, review, and create'] as const;
 
 const NEXT = 'Next';
-const PREVIOUS = 'Previous';
-const CANCEL = 'Cancel';
 const CREATE = 'Create role';
 
 /** Step 1 (R6.3). */
@@ -82,20 +66,14 @@ const F_CUSTOM = 'Custom trust policy';
 
 /** Step 2 (R6.4) and step 3 (R6.5). */
 const POLICIES = 'Permissions policies';
-const COL_POLICY = 'Policy name';
 const F_NAME = 'Role name';
 const F_DESCRIPTION = 'Description';
 const ADD_TAG = 'Add new tag';
-
-/** The rules' messages (R6.6). */
-const M_SERVICE = 'Enter a service principal.';
-const M_NAME_SIGNS = 'Use only letters, digits and +=,.@_-';
 
 /** The Flashbar's success item (R6.7) and the wizard's failure title (R10.3). */
 function createdText(name: string): string {
   return `Role “${name}” was created in the local emulator.`;
 }
-const CREATE_FAILED = 'Creating the role failed';
 
 /** The check's own prefix `<p>`: `efit<run id><tag>`, lower-case letters and digits only. */
 function rolePrefix(ctx: Ctx, tag: string): string {
@@ -471,316 +449,6 @@ test('studio.iam-role-create-appears-in-the-emulator', async ({ ctx, page }) => 
         (r) => r.RoleName,
       );
       expect(containing(listed, p).sort(), 'the roles of <p> the AWS CLI lists').toEqual(Object.values(names).sort());
-    },
-  );
-
-  lines.end();
-});
-
-// ---------------------------------------------------------------------------------------------------------------
-
-test('studio.iam-role-create-refusals-create-nothing', async ({ ctx, page }) => {
-  test.setTimeout(420_000);
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = rolePrefix(ctx, 'rcrefuse');
-  const seeded = new IamSeeded(ctx, port);
-  const s = screen(page);
-  const existing = `${p}-exists`;
-  await seeded.role(existing);
-  const empty = `${p}-empty`;
-  seeded.adopt(empty);
-  seeded.adopt(`${p}-skip`);
-  const oneWord = `${p}-oneword`;
-  seeded.adopt(oneWord);
-
-  await lines.line('"Next" on an empty step 1 → "Enter a service principal." and step 1 stays', async () => {
-    await openWizard(page);
-    await s.button(NEXT).click(ACTION);
-    await expect(s.main.getByText(M_SERVICE, { exact: true }), `"${M_SERVICE}"`).toBeVisible();
-    await expect(s.step(1), 'step 1 stays').toBeVisible();
-    await expect(s.step(2), 'not step 2').toHaveCount(0);
-  });
-
-  await lines.line(
-    'Open the wizard with `?step=3`, name `<p>-skip`, "Create role" → step 1 with its message; a direct `GetRole` of `<p>-skip` answers that the role cannot be found',
-    async () => {
-      await openWizard(page, 3);
-      await s.roleName.fill(`${p}-skip`, ACTION);
-      await s.button(CREATE).click(ACTION);
-      await expect(s.step(1), 'step 1').toBeVisible();
-      await expect(page).toHaveURL(new RegExp(`${addressOf(CREATE_PATH).source.slice(0, -1)}\\?step=1$`));
-      await expect(s.main.getByText(M_SERVICE, { exact: true }), `"${M_SERVICE}"`).toBeVisible();
-      expect(await roleIsGone(ctx, port, `${p}-skip`), `a direct GetRole of ${p}-skip`).toBe(true);
-    },
-  );
-
-  await lines.line(
-    'A complete wizard with the name `<p> x` → the message about the allowed characters; no role with `<p> x`',
-    async () => {
-      const spaced = `${p} x`;
-      await completeWizard(page, { type: 'service', principal: 'lambda.amazonaws.com' }, spaced);
-      await s.button(CREATE).click(ACTION);
-      await expect(s.main.getByText(M_NAME_SIGNS, { exact: true }), `"${M_NAME_SIGNS}"`).toBeVisible();
-      await expect(s.step(3), 'step 3 stays').toBeVisible();
-      const held = await roleNamesDirect(ctx, port);
-      expect(
-        held.filter((n) => n.startsWith(p) && n.includes(' ')),
-        `a direct ListRoles: a role named "${spaced}"`,
-      ).toEqual([]);
-    },
-  );
-
-  await lines.line(
-    'The name of a role that exists, in the other case → the wizard stays on step 3 with every value and shows "Creating the role failed" with the emulator\'s code and message; a direct `ListRoles` returns one role of that name',
-    async () => {
-      const other = existing.toUpperCase();
-      const description = `Again ${p}`;
-      await completeWizard(page, { type: 'service', principal: 'lambda.amazonaws.com' }, other, { description });
-      await s.button(CREATE).click(ACTION);
-      const refusal = await iamAnswer(ctx, port, 'CreateRole', createRoleParams(other), other);
-      if (refusal.ok) seeded.adopt(other);
-      expect(refusal.ok, `a direct CreateRole of ${other} is refused`).toBe(false);
-      if (refusal.ok) return;
-      await expect(s.main.getByText(CREATE_FAILED), `"${CREATE_FAILED}"`).toBeVisible();
-      await expect(s.main, "the emulator's code").toContainText(refusal.code);
-      await expect(s.main, "the emulator's message").toContainText(refusal.message);
-      await expect(s.step(3), 'step 3 stays').toBeVisible();
-      await expect(s.roleName, 'the name typed').toHaveValue(other);
-      await expect(s.description, 'the description typed').toHaveValue(description);
-      await expect(s.main, "step 1's principal in the review").toContainText('lambda.amazonaws.com');
-      const same = (await roleNamesDirect(ctx, port)).filter((n) => n.toLowerCase() === existing.toLowerCase());
-      expect(same, 'a direct ListRoles: the roles of that name').toEqual([existing]);
-    },
-  );
-
-  await lines.line(
-    '"Custom trust policy" `{}`, a valid name, "Create role" → the wizard stays and shows the emulator\'s refusal (a policy without statements); a direct `GetRole` of the name answers that the role cannot be found',
-    async () => {
-      await completeWizard(page, { type: 'custom', document: '{}' }, empty);
-      await s.button(CREATE).click(ACTION);
-      const refusal = await iamAnswer(ctx, port, 'CreateRole', createRoleParams(empty, { trust: '{}' }), empty);
-      expect(refusal.ok, `a direct CreateRole of ${empty} with {} is refused`).toBe(false);
-      if (refusal.ok) return;
-      await expect(s.main.getByText(CREATE_FAILED), `"${CREATE_FAILED}"`).toBeVisible();
-      await expect(s.main, "the emulator's code").toContainText(refusal.code);
-      await expect(s.main, "the emulator's message").toContainText(refusal.message);
-      await expect(s.step(3), 'the wizard stays on step 3').toBeVisible();
-      expect(await roleIsGone(ctx, port, empty), `a direct GetRole of ${empty}`).toBe(true);
-    },
-  );
-
-  await lines.line(
-    'Change the custom policy to one with a statement, "Create role" → the list, and the role exists in the emulator',
-    async () => {
-      if ((await s.step(3).count()) === 0 || (await s.roleName.inputValue(ACTION)) !== empty) {
-        await completeWizard(page, { type: 'custom', document: '{}' }, empty);
-      }
-      await s.button(PREVIOUS).click(ACTION);
-      await expect(s.step(2)).toBeVisible();
-      await s.button(PREVIOUS).click(ACTION);
-      await expect(s.step(1)).toBeVisible();
-      const document = {
-        Version: '2012-10-17',
-        Statement: [{ Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' }],
-      };
-      await s.custom.fill(JSON.stringify(document, null, 2), ACTION);
-      await next(page, 2);
-      await next(page, 3);
-      await expect(s.roleName, 'the name kept').toHaveValue(empty);
-      await createAndExpectList(page, empty);
-      expect((await getRoleDirect(ctx, port, empty)).trustPolicy, `a direct GetRole of ${empty}`).toEqual(document);
-    },
-  );
-
-  await lines.line(
-    '"Service or use case" `<p>-nonsense` (one word, not a host name), a valid name, "Create role" → the wizard stays on step 3 with the name typed, the review shows `<p>-nonsense`, and "Creating the role failed" shows the emulator\'s code and message, read from the same `CreateRole` sent directly, which names `<p>-nonsense`; a direct `GetRole` of the name answers that the role cannot be found (regression)',
-    async () => {
-      const principal = `${p}-nonsense`;
-      await completeWizard(page, { type: 'service', principal }, oneWord);
-      await s.button(CREATE).click(ACTION);
-      const refusal = await iamAnswer(
-        ctx,
-        port,
-        'CreateRole',
-        createRoleParams(oneWord, { trust: serviceTrust(principal) }),
-        oneWord,
-      );
-      expect(refusal.ok, `a direct CreateRole of ${oneWord} with the principal ${principal} is refused`).toBe(false);
-      if (refusal.ok) return;
-      expect(refusal.message, "the emulator's message names the principal").toContain(principal);
-      await expect(s.main.getByText(CREATE_FAILED), `"${CREATE_FAILED}"`).toBeVisible();
-      await expect(s.main, "the emulator's code").toContainText(refusal.code);
-      await expect(s.main, "the emulator's message").toContainText(refusal.message);
-      await expect(s.step(3), 'the wizard stays on step 3').toBeVisible();
-      await expect(s.roleName, 'the name typed').toHaveValue(oneWord);
-      await expect(s.main, "step 1's principal in the review").toContainText(principal);
-      expect(await roleIsGone(ctx, port, oneWord), `a direct GetRole of ${oneWord}`).toBe(true);
-    },
-  );
-
-  await lines.line(
-    "A direct `CreateRole` with a trust policy that is not JSON is refused by the emulator, and a direct `AttachRolePolicy` of an eleventh managed policy to a role is refused (the two refusals R9.4 names that the form's own rules keep Studio from sending)",
-    async () => {
-      const notJson = `${p}-notjson`;
-      const refusal = await iamAnswer(
-        ctx,
-        port,
-        'CreateRole',
-        createRoleParams(notJson, { trust: '{not json' }),
-        notJson,
-      );
-      if (refusal.ok) seeded.adopt(notJson);
-      expect(refusal.ok ? 'created' : refusal.code, `a direct CreateRole of ${notJson}`).toBe(
-        'MalformedPolicyDocument',
-      );
-      const ten = `${p}-ten`;
-      await seeded.role(ten);
-      for (let i = 1; i <= 10; i++) await seeded.attach(ten, await seeded.policy(`${p}-pol${String(i)}`));
-      const eleventh = await seeded.policy(`${p}-pol11`);
-      const attach = await iamAnswer(ctx, port, 'AttachRolePolicy', { RoleName: ten, PolicyArn: eleventh }, ten);
-      expect(attach.ok ? 'attached' : attach.code, 'a direct AttachRolePolicy of an eleventh policy').toBe(
-        'LimitExceeded',
-      );
-    },
-  );
-
-  lines.end();
-});
-
-// ---------------------------------------------------------------------------------------------------------------
-
-test('studio.iam-role-create-repeated-and-abandoned', async ({ ctx, page }) => {
-  test.setTimeout(300_000);
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = rolePrefix(ctx, 'rcrepeat');
-  const seeded = new IamSeeded(ctx, port);
-  const s = screen(page);
-  const twice = `${p}-twice`;
-  const dropped = `${p}-dropped`;
-  seeded.adopt(twice);
-  seeded.adopt(dropped);
-  const lambda: Trusted = { type: 'service', principal: 'lambda.amazonaws.com' };
-
-  /** Step 1 as a new wizard shows it: "AWS service" chosen and "Service or use case" empty. */
-  async function expectEmptyStep1(): Promise<void> {
-    await expect(s.step(1), 'step 1').toBeVisible();
-    await expect(s.radio(T_SERVICE), `"${T_SERVICE}" chosen`).toBeChecked();
-    await expect(s.service, `"${F_SERVICE}" empty`).toHaveValue('');
-  }
-
-  await lines.line(
-    'Complete the wizard and press "Create role" twice quickly → one role; a direct `ListRoles` returns the name once and no failure is shown',
-    async () => {
-      await completeWizard(page, lambda, twice);
-      await s.button(CREATE).dblclick(ACTION);
-      await expect(page, 'the list opens').toHaveURL(addressOf(ROLES_PATH), { timeout: 20_000 });
-      await expectFlash(page, [createdText(twice)], `the Flashbar says "${createdText(twice)}"`);
-      expect(
-        (await roleNamesDirect(ctx, port)).filter((n) => n === twice),
-        'a direct ListRoles',
-      ).toEqual([twice]);
-      const texts = await flashTexts(page);
-      expect(
-        texts.filter((t) => t.includes('failed')),
-        'Flashbar items that report a failure',
-      ).toEqual([]);
-    },
-  );
-
-  // Issue 467 (requirement R9, rule 5) replaced the line 'Complete the wizard up to step 3, "Cancel" → the list; a
-  // direct `GetRole` of the name answers that the role cannot be found; open the wizard again → step 1, every field
-  // empty, "AWS service" chosen' with the three lines below: "Cancel" asks once the wizard holds something.
-  const d = discardDialog(page);
-  const principal = 'lambda.amazonaws.com';
-
-  await lines.line('Open the wizard, "Cancel" → the list at once, no dialog', async () => {
-    await openWizard(page);
-    await watchText(page, DISCARD_HEADING);
-    await s.button(CANCEL).click(ACTION);
-    await expect(page).toHaveURL(addressOf(ROLES_PATH));
-    await expect(s.listH1, `the role list's h1 "${LIST_H1}…"`).toBeVisible();
-    expect(await appeared(page, DISCARD_HEADING), `"${DISCARD_HEADING}" was shown`).toBe(false);
-  });
-
-  await lines.line(
-    'Complete the wizard up to step 3 with a name typed, "Cancel" → the dialog; "Keep editing" → step 3 with the name, and "Previous" twice shows the principal still on step 1',
-    async () => {
-      await completeWizard(page, lambda, dropped, { description: `Dropped ${p}` });
-      await s.button(CANCEL).click(ACTION);
-      await expect(d.dialog, `the dialog "${DISCARD_HEADING}"`).toBeVisible();
-      await expect(page, 'the wizard stays while the dialog is open').toHaveURL(/\?step=3$/);
-      await d.keepEditing.click(ACTION);
-      await expect(d.dialog, `"${KEEP_EDITING}" closes the dialog`).toHaveCount(0);
-      await expect(s.step(3), `step 3 after "${KEEP_EDITING}"`).toBeVisible();
-      await expect(s.roleName, `"${F_NAME}" after "${KEEP_EDITING}"`).toHaveValue(dropped);
-      await s.button(PREVIOUS).click(ACTION);
-      await expect(s.step(2), `step 2 after "${PREVIOUS}"`).toBeVisible();
-      await s.button(PREVIOUS).click(ACTION);
-      await expect(s.step(1), `step 1 after "${PREVIOUS}" twice`).toBeVisible();
-      await expect(s.service, `"${F_SERVICE}" still holds the principal`).toHaveValue(principal);
-    },
-  );
-
-  await lines.line(
-    '"Cancel", "Discard" → the list; a direct `GetRole` of the name answers that the role cannot be found; open the wizard again → step 1, every field empty, "AWS service" chosen',
-    async () => {
-      // The Given: the wizard holds the principal and the name, whether or not the line before held.
-      const holds = (await s.step(1).count()) > 0 && (await s.service.inputValue(ACTION).catch(() => '')) === principal;
-      if (!holds) await completeWizard(page, lambda, dropped, { description: `Dropped ${p}` });
-      await s.button(CANCEL).click(ACTION);
-      await expect(d.dialog, `the dialog "${DISCARD_HEADING}"`).toBeVisible();
-      await d.discard.click(ACTION);
-      await expect(d.dialog, `"${DISCARD}" closes the dialog`).toHaveCount(0);
-      await expect(page).toHaveURL(addressOf(ROLES_PATH));
-      await expect(s.listH1, `the role list's h1 "${LIST_H1}…"`).toBeVisible();
-      expect(await roleIsGone(ctx, port, dropped), `a direct GetRole of ${dropped}`).toBe(true);
-      await s.button(CREATE).first().click(ACTION);
-      await expect(page).toHaveURL(new RegExp(`${addressOf(CREATE_PATH).source.slice(0, -1)}(\\?step=1)?$`));
-      await expectEmptyStep1();
-    },
-  );
-
-  await lines.line(
-    'Fill step 1, "Next", follow the crumb "Roles", come back with the browser\'s back → the wizard at the step of the address with nothing typed',
-    async () => {
-      await openWizard(page);
-      await fillStep1(page, lambda);
-      await next(page, 2);
-      await expect(page).toHaveURL(/\?step=2$/);
-      await crumbLink(page, LIST_H1).click(ACTION);
-      await expect(s.listH1, `the role list's h1 "${LIST_H1}…"`).toBeVisible();
-      await page.goBack();
-      await expect(page).toHaveURL(/\?step=2$/);
-      await expect(s.step(2), 'step 2, the step of the address').toBeVisible();
-      await expect(s.policies.getByRole('checkbox', { checked: true }), 'no policy selected').toHaveCount(0);
-      await s.button(PREVIOUS).click(ACTION);
-      await expectEmptyStep1();
-    },
-  );
-
-  await lines.line(
-    'Reload the document on step 2 → step 2 (`?step=2`), no policy selected; "Previous" → an empty step 1',
-    async () => {
-      await openWizard(page);
-      await fillStep1(page, lambda);
-      await next(page, 2);
-      await selectPolicies(page, ['ReadOnlyAccess']);
-      await expect(s.policies.getByRole('checkbox', { checked: true }), 'one policy selected').toHaveCount(1);
-      await markPage(page);
-      await page.reload();
-      expect(await stillSamePage(page), 'the document was loaded again').toBe(false);
-      await expect(page).toHaveURL(/\?step=2$/);
-      await expect(s.step(2), 'step 2 after the reload').toBeVisible();
-      await expect
-        .poll(async () => (await s.policies.getByRole('row').count()) > 1, { message: 'the policy table holds rows' })
-        .toBe(true);
-      await expect(s.policies.getByRole('checkbox', { checked: true }), 'no policy selected').toHaveCount(0);
-      await s.button(PREVIOUS).click(ACTION);
-      await expectEmptyStep1();
     },
   );
 

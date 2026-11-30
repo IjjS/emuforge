@@ -11,17 +11,10 @@ import { expect, type Ctx } from '../../support/check';
 import { ACTION } from '../../support/frame';
 
 export const ROLES_PATH = '/aws/iam/roles';
-export const POLICIES_PATH = '/aws/iam/policies';
-export const CREATE_POLICY_PATH = '/aws/iam/policies/create';
 
 /** S2: a role's page, its name as one path segment. */
 export function rolePath(name: string): string {
   return `${ROLES_PATH}/details/${encodeURIComponent(name)}`;
-}
-
-/** S5: a policy's page, its ARN in the query. */
-export function policyPath(arn: string): string {
-  return `${POLICIES_PATH}/details?arn=${encodeURIComponent(arn)}`;
 }
 
 /** The path and query of the page's address. */
@@ -35,11 +28,8 @@ export function iamPrefix(ctx: Ctx, tag: string): string {
   return `efit${ctx.runId.toLowerCase().replace(/[^a-z0-9]/g, '')}${tag}`;
 }
 
-export const TYPE_CUSTOMER = 'Customer managed';
-export const TYPE_AWS = 'AWS managed';
 export const TYPE_INLINE = 'Customer inline';
 export const DOCUMENT_FIELD = 'Policy document';
-export const AWS_MANAGED_REASON = 'An AWS managed policy cannot be changed.';
 
 const wrapper = createWrapper();
 const FLASH_ITEMS = wrapper.findFlashbar().findItems().toSelector();
@@ -194,43 +184,17 @@ export function tablePart(page: Page, title: string): Locator {
     .last();
 }
 
-/** The button `name` among the actions beside the page's `h1`. */
-export function headerButton(page: Page, name: string): Locator {
-  return button(page.getByRole('main').locator('h1').locator('xpath=ancestor::*[.//button][1]'), name);
-}
-
-/** Opens S5 of `arn` and waits for the `h1` `name` and "Policy details". */
-export async function openPolicy(page: Page, arn: string, name: string): Promise<void> {
-  await page.goto(policyPath(arn));
-  await expect(h1(page, name), `the policy's page with the h1 "${name}"`).toBeVisible();
-  await expect(section(page, 'Policy details'), '"Policy details" once the policy is read').toBeVisible();
-}
-
-/** Waits until the part `root` shows the text `document` character for character. */
-export async function expectDocument(root: Locator, document: string, message: string): Promise<void> {
-  await expect.poll(async () => (await root.innerText()).includes(document), { message }).toBe(true);
-}
-
 /** The field of a confirmation dialog in which `delete` is typed: the dialog's one text field. */
 export function confirmField(opened: Locator): Locator {
   return opened.getByRole('textbox');
 }
 
-export const TAB_PERMISSIONS = 'Permissions';
 export const TAB_TRUST = 'Trust relationships';
 export const PERMISSIONS_POLICIES = 'Permissions policies';
-export const SERVICE_LINKED_REASON =
-  "The emulator does not let a service-linked role's policies or trust policy be changed.";
 
 /** The tab `name` of a role's page. */
 export function tab(page: Page, name: string): Locator {
   return page.getByRole('main').getByRole('tab', { name, exact: true });
-}
-
-/** The name of the selected tab of a role's page; `null` when none is. */
-export async function selectedTab(page: Page): Promise<string | null> {
-  const selected = page.getByRole('main').getByRole('tab', { selected: true });
-  return (await selected.count()) === 1 ? (await selected.innerText()).replace(/\s+/g, ' ').trim() : null;
 }
 
 /** Opens S2 of `role` (on its tab "Trust relationships" with `trust`) and waits until the role is read. */
@@ -238,11 +202,6 @@ export async function openRole(page: Page, role: string, trust = false): Promise
   await page.goto(`${rolePath(role)}${trust ? '?tab=trust' : ''}`);
   await expect(h1(page, role), `the role's page with the h1 "${role}"`).toBeVisible();
   await expect(tab(page, TAB_TRUST), 'the tabs once the role is read').toBeVisible();
-}
-
-/** The document a part of the page shows: the text of its one code element, as the page renders it. */
-export async function shownDocument(root: Locator): Promise<string> {
-  return root.locator('code').first().innerText();
 }
 
 /** Chooses the row `name` of the table `tableLocator` (its radio or check box). */

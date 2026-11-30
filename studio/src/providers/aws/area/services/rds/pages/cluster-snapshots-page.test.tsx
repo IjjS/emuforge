@@ -527,6 +527,34 @@ describe('DB cluster snapshots', () => {
     expect(snapshots.deleteClusterSnapshot).not.toHaveBeenCalled();
   });
 
+  it('sends one request to delete the selected snapshot, names it in the result and reads the list again without its row', async () => {
+    let deleted = false;
+    vi.mocked(snapshots.listClusterSnapshots).mockImplementation(async () => ({
+      items: deleted ? [OTHER] : [OTHER, ORPHAN],
+    }));
+    vi.mocked(snapshots.deleteClusterSnapshot).mockImplementationOnce(async () => {
+      deleted = true;
+    });
+    open();
+    await waitFor(() => expect(rowIndex(ORPHAN.id)).toBe(1));
+    expect(rowIndex(OTHER.id)).toBe(0);
+    const reads = vi.mocked(snapshots.listClusterSnapshots).mock.calls.length;
+
+    await submitDelete();
+
+    await waitFor(() => {
+      expect(rowIndex(ORPHAN.id)).toBe(-1);
+      expect(flashOf('success')?.findContent()?.getElement()).toHaveTextContent(
+        'DB cluster snapshot orphan-snap deleted',
+      );
+    });
+    expect(snapshots.deleteClusterSnapshot).toHaveBeenCalledOnce();
+    expect(snapshots.deleteClusterSnapshot).toHaveBeenCalledWith(ENGINE, ORPHAN.id, expect.any(AbortSignal));
+    expect(vi.mocked(snapshots.listClusterSnapshots).mock.calls.length).toBeGreaterThan(reads);
+    expect(rowIndex(OTHER.id)).toBe(0);
+    expect(PAGE.findModal()).toBeNull();
+  });
+
   it.each(['lost', 'on another control'])(
     'keeps the deletion result when the row disappears before the response and focus is %s',
     async (focus) => {

@@ -1,9 +1,6 @@
-import createWrapper from '@cloudscape-design/components/test-utils/selectors';
-import type { Page } from '@playwright/test';
 
 import { expect, type Ctx } from '../../support/check';
-import { ACTION } from '../../support/frame';
-import { button, rds, rdsPrefix, RdsSeeded, runPassword, type Xml } from './rds';
+import { clusterSnapshotsDirect, rds, rdsPrefix, RdsSeeded, runPassword, studioStatus, type Xml } from './rds';
 
 export const SNAPSHOTS = '/aws/rds/cluster-snapshots';
 export const SNAPSHOT_ID = 'DB cluster snapshot identifier';
@@ -17,11 +14,6 @@ export async function clusterFixture(ctx: Ctx, port: number, tag: string, protec
   return { prefix, cluster, seeded };
 }
 
-export async function clusterAction(page: Page, id: 'stop' | 'start' | 'modify' | 'failover') {
-  await button(page.getByRole('main'), 'Actions').click(ACTION);
-  await page.locator(createWrapper().findButtonDropdown().findItemById(id).toSelector()).click(ACTION);
-}
-
 export function xmlField(root: Xml, ...names: string[]) {
   let node: Xml | undefined = root;
   for (const name of names) node = node?.children.find((child) => child.name === name);
@@ -29,10 +21,10 @@ export function xmlField(root: Xml, ...names: string[]) {
 }
 
 export async function snapshotDirect(ctx: Ctx, port: number, id: string) {
-  const answer = await rds(ctx, port, 'DescribeDBClusterSnapshots', { DBClusterSnapshotIdentifier: id });
-  if (answer.code === 'DBClusterSnapshotNotFoundFault') return null;
-  expect(answer.status).toBe(200);
-  const row = xmlField(answer.root, 'DescribeDBClusterSnapshotsResult', 'DBClusterSnapshots', 'DBClusterSnapshot');
+  // Found among all the snapshots the emulator lists: no code of a refusal decides that it holds none.
+  const row = (await clusterSnapshotsDirect(ctx, port)).find(
+    (each) => xmlField(each, 'DBClusterSnapshotIdentifier')?.text === id,
+  );
   if (!row) return null;
   return {
     id: xmlField(row, 'DBClusterSnapshotIdentifier')?.text, source: xmlField(row, 'DBClusterIdentifier')?.text,
@@ -42,10 +34,9 @@ export async function snapshotDirect(ctx: Ctx, port: number, id: string) {
 
 export function ownSnapshot(ctx: Ctx, port: number, id: string) {
   ctx.own({ async dispose() {
+    if ((await snapshotDirect(ctx, port, id)) === null) return;
     const answer = await rds(ctx, port, 'DeleteDBClusterSnapshot', { DBClusterSnapshotIdentifier: id });
-    if (answer.status !== 200 && answer.code !== 'DBClusterSnapshotNotFoundFault') {
-      throw new Error('Snapshot cleanup failed for ' + id + ': ' + answer.code);
-    }
+    if (answer.status !== 200) throw new Error('Snapshot cleanup failed for ' + id + ': ' + answer.code);
   } });
 }
 
@@ -55,5 +46,10 @@ export async function seedSnapshot(ctx: Ctx, port: number, cluster: string, id: 
     DBClusterIdentifier: cluster, DBClusterSnapshotIdentifier: id,
   });
   expect(answer.status).toBe(200);
-  await expect.poll(() => snapshotDirect(ctx, port, id), { timeout: 60_000 }).toMatchObject({ status: 'available' });
+  // The snapshot is waited for until Studio's own `isInProgress` is false for the status the emulator reports.
+  const { isInProgress } = await studioStatus(ctx);
+  await expect.poll(async () => {
+    const status = (await snapshotDirect(ctx, port, id))?.status;
+    return status !== undefined && !isInProgress(status);
+  }, { timeout: 60_000 }).toBe(true);
 }

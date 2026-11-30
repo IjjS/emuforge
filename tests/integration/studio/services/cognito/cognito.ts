@@ -24,7 +24,7 @@ import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, SIDE_NAVIGATION } from '../../support/frame';
 import type { Lines } from '../../support/lines';
 import { register } from '../../support/secrets';
-import { creationDateText, drawnText } from '../../support/service-screens';
+import { loadStudio } from '../../support/studio-source';
 import { waitFor } from '../../support/wait';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -151,11 +151,6 @@ export async function poolsDirect(ctx: Ctx, port: number): Promise<DirectPoolRow
     token = answer.json.NextToken as string | undefined;
   } while (token !== undefined);
   return rows;
-}
-
-/** The pools named exactly `name`, directly. */
-export async function poolsNamed(ctx: Ctx, port: number, name: string): Promise<DirectPoolRow[]> {
-  return (await poolsDirect(ctx, port)).filter((pool) => pool.Name === name);
 }
 
 /** The pool `id`, directly; `null` when the emulator answers that it holds none (`ResourceNotFoundException`). */
@@ -601,13 +596,9 @@ export async function finish(lines: Lines, seeded: CognitoSeeded): Promise<void>
 
 export const COGNITO_PATH = '/aws/cognito';
 export const USER_POOLS_PATH = `${COGNITO_PATH}/user-pools`;
-export const CREATE_USER_POOL_PATH = `${USER_POOLS_PATH}/create`;
 
 export function userPoolPath(poolId: string): string {
   return `${USER_POOLS_PATH}/${encodeURIComponent(poolId)}`;
-}
-export function editUserPoolPath(poolId: string): string {
-  return `${userPoolPath(poolId)}/edit`;
 }
 export function usersPath(poolId: string): string {
   return `${userPoolPath(poolId)}/users`;
@@ -619,33 +610,11 @@ export function createUserPath(poolId: string): string {
 export function userPath(poolId: string, username: string): string {
   return `${usersPath(poolId)}/user?${new URLSearchParams({ username }).toString()}`;
 }
-/** The address of a user's page with no username. */
-export function userPathWithoutName(poolId: string): string {
-  return `${usersPath(poolId)}/user`;
-}
-export function clientsPath(poolId: string): string {
-  return `${userPoolPath(poolId)}/clients`;
-}
-export function createClientPath(poolId: string): string {
-  return `${clientsPath(poolId)}/create`;
-}
-export function clientPath(poolId: string, clientId: string): string {
-  return `${clientsPath(poolId)}/${encodeURIComponent(clientId)}`;
-}
-export function editClientPath(poolId: string, clientId: string): string {
-  return `${clientPath(poolId, clientId)}/edit`;
-}
 
 export const NAVIGATION_HEADER = 'Cognito';
 export const SERVICE_LABEL = 'Amazon Cognito Identity Provider';
-export const USER_POOLS = 'User pools';
-export const CREATE_USER_POOL = 'Create user pool';
-export const EDIT_USER_POOL = 'Edit user pool';
 export const USERS = 'Users';
 export const CREATE_USER = 'Create user';
-export const CLIENTS = 'User pool clients';
-export const CREATE_CLIENT = 'Create user pool client';
-export const EDIT_CLIENT = 'Edit user pool client';
 export const EDIT = 'Edit';
 export const DELETE = 'Delete';
 export const SAVE = 'Save';
@@ -654,45 +623,14 @@ export const SET_PASSWORD = 'Set password';
 export const CONFIRM = 'Confirm';
 export const DISABLE = 'Disable';
 export const ENABLE = 'Enable';
-export const EDIT_ATTRIBUTES = 'Edit attributes';
-export const SHOW = 'Show';
-export const HIDE = 'Hide';
-export const NO_USER_POOLS = 'No user pools';
-export const NO_USERS = 'No users';
 export const NO_USERS_MATCH = 'No users match';
-export const NO_CLIENTS = 'No user pool clients';
-export const POOL_NOT_FOUND = 'User pool not found';
-export const USER_NOT_FOUND = 'User not found';
-export const CLIENT_NOT_FOUND = 'User pool client not found';
 export const CANNOT_EDIT = 'Studio cannot edit this user pool yet';
-export const CANNOT_EDIT_REASON =
-  'Studio cannot edit this user pool yet. Multi-factor authentication is on for this user pool.';
 export const CHANGED_WHILE_EDITING = 'This user pool changed while you were editing it';
-export const PROTECTION_WARNING =
-  'Deletion protection is on. The emulator will refuse to delete this user pool until it is turned off.';
-export const POOL_DELETE_SENTENCE =
-  'The user pool, its users and its user pool clients are removed from your local emulator. This cannot be undone.';
-export const POOL_NAME_CHARACTERS = 'Use letters, digits, spaces and _ + = , . @ - only.';
 export const ONLY_UNCONFIRMED =
   'Only a user that signed up and is not confirmed yet can be confirmed.';
-export const USERNAME_EXISTS = 'A user with this username already exists in this user pool.';
-export const ACCESS_VALIDITY_RANGE = 'Enter a whole number that is from 5 minutes to 1 day.';
-export const ROTATION_MESSAGE =
-  'Refresh token rotation is on for this user pool client, and the emulator refuses ALLOW_REFRESH_TOKEN_AUTH with it. Remove that flow to save.';
-export const HAS_A_SECRET = 'This client has a secret.';
-export const SECRET_HIDDEN = 'Hidden';
 export const NONE = 'None';
 export const CONFIRM_FIELD = 'To confirm, type delete.';
 
-export function poolCreated(name: string): string {
-  return `User pool ${name} created.`;
-}
-export function poolSaved(name: string): string {
-  return `User pool ${name} saved.`;
-}
-export function poolDeleted(name: string): string {
-  return `User pool ${name} deleted.`;
-}
 export function userCreated(username: string): string {
   return `User ${username} created.`;
 }
@@ -711,26 +649,8 @@ export function userDisabled(username: string): string {
 export function userEnabled(username: string): string {
   return `User ${username} enabled.`;
 }
-export function attributesSaved(username: string): string {
-  return `Attributes of ${username} saved.`;
-}
-export function clientCreated(name: string): string {
-  return `User pool client ${name} created.`;
-}
-export function clientSaved(name: string): string {
-  return `User pool client ${name} saved.`;
-}
-export function clientDeleted(name: string): string {
-  return `User pool client ${name} deleted.`;
-}
-export function deletePoolHeading(name: string): string {
-  return `Delete user pool ${name}?`;
-}
 export function deleteUserHeading(username: string): string {
   return `Delete user ${username}?`;
-}
-export function deleteClientHeading(name: string): string {
-  return `Delete user pool client ${name}?`;
 }
 /** What a refused write shows above its code and reason. */
 export function failed(operation: string): string {
@@ -744,7 +664,6 @@ export function codeAndMessage(refusal: Refusal): string {
 export function policySentence(minimum: number, required: string[]): string {
   return `Minimum length ${String(minimum)}.${required.length > 0 ? ` Requires ${required.join(', ')}.` : ' No character types are required.'}`;
 }
-export const ALL_CHARACTER_KINDS = ['upper case letters', 'lower case letters', 'numbers', 'symbols'];
 
 /** The sentence a password field shows for the policy the emulator reports for `pool` (`policySentence`). */
 export function policyOf(pool: DirectPool): string {
@@ -759,16 +678,20 @@ export function policyOf(pool: DirectPool): string {
   return policySentence(policy.MinimumLength, kinds);
 }
 
-/** The status a screen shows for the `UserStatus` of a direct answer. */
-export function statusText(status: string | undefined): string {
-  return (
-    {
-      FORCE_CHANGE_PASSWORD: 'Force change password',
-      CONFIRMED: 'Confirmed',
-      UNCONFIRMED: 'Unconfirmed',
-      RESET_REQUIRED: 'Reset required',
-    }[status ?? ''] ?? (status === undefined || status === '' ? '-' : status)
+/** Studio's word for a `UserStatus`. */
+export type StatusText = (status: string | undefined) => string;
+
+/**
+ * Studio's own `statusText` (`user-format.ts` of the checkout's `studio/src`): the word a screen shows for the
+ * `UserStatus` of a direct answer. A check compares a status the emulator reports through it, and holds no status of
+ * the emulator's as a text of its own (issue 740, R2).
+ */
+export async function studioStatusText(ctx: Pick<Ctx, 'studioDir'>): Promise<StatusText> {
+  const { statusText } = await loadStudio<{ statusText: StatusText }>(
+    ctx,
+    'providers/aws/area/services/cognito/user-format.ts',
   );
+  return statusText;
 }
 /** "Enabled" or "Disabled" for the `Enabled` of a direct answer. */
 export function enabledText(enabled: boolean | undefined): string {
@@ -782,22 +705,6 @@ export const FLOW_WORDS: Record<string, string> = {
   ALLOW_CUSTOM_AUTH: 'Custom authentication',
   ALLOW_REFRESH_TOKEN_AUTH: 'Refresh token',
 };
-/** The emulator's flows of a client made with none given. */
-export const DEFAULT_FLOWS = ['ALLOW_REFRESH_TOKEN_AUTH', 'ALLOW_USER_SRP_AUTH', 'ALLOW_CUSTOM_AUTH'];
-
-/**
- * The date cell a screen shows for the epoch seconds `seconds` of a direct answer: to the second, in the zone of the
- * machine the check and its browser run on ("October 30, 2026, 23:18:34 (UTC+09:00)").
- */
-export function dateCell(seconds: number | undefined): string {
-  if (seconds === undefined) throw new EnvError('a direct answer has no date where a check reads one');
-  const ms = Math.round(seconds * 1000);
-  const offsetMinutes = -new Date(ms).getTimezoneOffset();
-  const two = (n: number) => String(Math.trunc(n)).padStart(2, '0');
-  const size = Math.abs(offsetMinutes);
-  const label = `UTC${offsetMinutes < 0 ? '-' : '+'}${two(size / 60)}:${two(size % 60)}`;
-  return creationDateText(new Date(ms).toISOString(), { offsetMinutes, label });
-}
 
 /** A group of the service's entries as the requirement's table has it (section 3, "The service's entries"). */
 export interface EntryGroup {
@@ -886,14 +793,6 @@ function tokenTags(token: number): string {
 /** The label of the option the token `token` (1 the first) of a multiselect shows. */
 function tokenLabel(token: number): string {
   return inside(wrapper.findMultiselect().findToken(token).findOption().findLabel());
-}
-/** The control that takes the token `token` (1 the first) of a multiselect away, below the multiselect's root. */
-function tokenDismiss(token: number): string {
-  return inside(wrapper.findMultiselect().findToken(token).findDismiss());
-}
-/** The remove button of row `row` (1 the first) of an attribute editor. */
-function editorRemove(row: number): string {
-  return rel(wrapper.findAttributeEditor().findRow(row).findRemoveButton());
 }
 /** The control of field `column` (1 the first) of row `row` (1 the first) of an attribute editor. */
 function editorControl(row: number, column: number): string {
@@ -1167,56 +1066,6 @@ export async function chosenIn(scope: Locator): Promise<{ label: string; tag: st
   return chosen;
 }
 
-/**
- * In the one multiselect inside `scope`: takes away the token whose option's tag is `tag` (a flow's API value), by
- * the token's own dismiss control, and waits until no token shows that tag.
- */
-export async function removeChosen(scope: Locator, tag: string): Promise<void> {
-  const at = (await chosenIn(scope)).findIndex((chosen) => chosen.tag === tag);
-  if (at < 0) throw new Error(`the multiselect shows no token of ${tag}`);
-  await scope.locator(MULTISELECT).first().locator(tokenDismiss(at + 1)).click(ACTION);
-  await expect
-    .poll(async () => (await chosenIn(scope)).some((chosen) => chosen.tag === tag), {
-      message: `no token of ${tag} after it is taken away`,
-      timeout: 10_000,
-    })
-    .toBe(false);
-}
-
-/**
- * In the attribute editor inside `scope`: presses the remove button of the row whose first field draws exactly
- * `name` (an attribute the user has: its name as text), found with Cloudscape's selector.
- */
-export async function removeEditorRow(scope: Locator, name: string): Promise<void> {
-  const count = await scope.locator(EDITOR_ROWS).count();
-  for (let row = 1; row <= count; row++) {
-    const [shown] = await shownTexts(scope.locator(editorControl(row, 1)));
-    if (norm(shown ?? '') === name) {
-      await scope.locator(editorRemove(row)).click(ACTION);
-      return;
-    }
-  }
-  throw new Error(`the attribute editor has no row named ${name}`);
-}
-
-/**
- * Whether the value of the pair labelled `label` in `scope` draws a text that is exactly `secret`. Compared inside
- * the page: says only yes or no, so that no message holds the secret.
- */
-export async function pairDraws(scope: Locator, label: string, secret: string): Promise<boolean> {
-  const value = pairValue(scope, label);
-  if ((await value.count()) !== 1) return false;
-  return value.evaluate((root, want) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const holder = node.parentElement;
-      if (holder === null || !holder.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-      if ((node.textContent ?? '').trim() === want) return true;
-    }
-    return false;
-  }, secret);
-}
-
 /** The alerts of `scope`. */
 export function alerts(scope: Locator): Locator {
   return scope.locator(ALERT);
@@ -1340,101 +1189,6 @@ export function listOf(page: Page) {
   };
 }
 
-/** A row of S1 as shown. */
-export interface PoolRowShown {
-  name: string;
-  id: string;
-  created: string;
-}
-
-/** The rows S1 shows now: name, id and creation time, in order. */
-export async function poolRows(page: Page): Promise<PoolRowShown[]> {
-  return (await rowsOf(listOf(page).table)).map((r) => ({
-    name: r.Name ?? '',
-    id: r['User pool ID'] ?? '',
-    created: r.Created ?? '',
-  }));
-}
-
-/**
- * Goes through the pages of S1 from the page it shows, at most `bound` pages, until a row of the id `id` is shown;
- * returns that row as shown and its place on its page (0 the first), or `null` when the list ended without it. S1
- * has no filter and lists every pool of the run's emulator, so a check finds its row so. What lets the next page be
- * asked is the page shown: its rows, or its empty state.
- */
-export async function findPoolRow(page: Page, id: string, bound = 40): Promise<{ row: PoolRowShown; at: number } | null> {
-  const s = listOf(page);
-  let before: string | undefined;
-  for (let turned = 0; turned < bound; turned++) {
-    // The page asked for is shown: rows other than the page before, or the empty state of a list that ended.
-    let rows: PoolRowShown[] = [];
-    await expect
-      .poll(
-        async () => {
-          rows = await poolRows(page);
-          if (rows.length > 0 && rows.every((row) => row.id !== '') && rows[0]?.id !== before) return 'rows';
-          return (await s.table.locator(TABLE_EMPTY).isVisible()) ? 'empty' : 'reading';
-        },
-        { message: `page ${String(turned + 1)} of User pools is shown`, timeout: 20_000 },
-      )
-      .not.toBe('reading');
-    const at = rows.findIndex((row) => row.id === id);
-    if (at >= 0) return { row: rows[at] as PoolRowShown, at };
-    if (rows.length === 0 || !(await s.next.isEnabled())) return null;
-    before = rows[0]?.id;
-    await s.next.click(ACTION);
-  }
-  throw new Error(`the pool ${id} was not found within ${String(bound)} pages of User pools`);
-}
-
-/**
- * The rows S1 shows once the page it shows has settled: its rows, each with its id, or none beside the table's
- * empty state. While the table reads (loading: no data row and no empty state) this waits.
- */
-export async function settledPoolRows(page: Page): Promise<PoolRowShown[]> {
-  const s = listOf(page);
-  let rows: PoolRowShown[] = [];
-  await expect
-    .poll(
-      async () => {
-        rows = await poolRows(page);
-        if (rows.length > 0 && rows.every((row) => row.id !== '')) return 'rows';
-        return (await s.table.locator(TABLE_EMPTY).isVisible()) ? 'empty' : 'reading';
-      },
-      { message: 'the page of User pools has settled', timeout: 20_000 },
-    )
-    .not.toBe('reading');
-  return rows;
-}
-
-/**
- * Waits until the page S1 shows has settled (`settledPoolRows`: rows with their ids, or the empty state; a table
- * that reads is waited for) without a row of the pool `id`. Rows still shown from before a read began hold the id
- * and are waited through; a list read again that still showed the pool would fail this at its bound.
- */
-export async function expectNoPoolRow(page: Page, id: string, what: string): Promise<void> {
-  const s = listOf(page);
-  await expect
-    .poll(
-      async () => {
-        const rows = await poolRows(page);
-        const settled =
-          (rows.length > 0 && rows.every((row) => row.id !== '')) || (await s.table.locator(TABLE_EMPTY).isVisible());
-        return settled ? rows.some((row) => row.id === id) : 'reading';
-      },
-      { message: what, timeout: 20_000 },
-    )
-    .toBe(false);
-}
-
-/** Opens User pools and goes to the page that shows the pool `id`; fails the check when no page shows it. */
-export async function openPoolRow(page: Page, id: string): Promise<{ row: PoolRowShown; at: number }> {
-  await open(page, USER_POOLS_PATH, USER_POOLS);
-  const found = await findPoolRow(page, id);
-  if (found === null) throw new Error(`User pools shows no row of the pool ${id}`);
-  return found;
-}
-
 /** A row of S5 as shown. */
 export interface UserRowShown {
   username: string;
@@ -1459,7 +1213,7 @@ export async function expectUsernames(page: Page, want: string[], what: string):
 }
 
 /** The row S5 shows for the user `user` of a direct answer. */
-export function userRowOf(user: DirectUser): UserRowShown {
+export function userRowOf(user: DirectUser, statusText: StatusText): UserRowShown {
   return {
     username: user.username,
     email: user.attributes.email ?? '-',
@@ -1517,44 +1271,15 @@ export function screen(page: Page) {
   };
 }
 
-/** Opens the page of the pool `pool` and waits for its `h1`, the pool's name. */
-export async function openPool(page: Page, pool: MadePool): Promise<void> {
-  await open(page, userPoolPath(pool.id), pool.name);
-}
-
 /** Opens the page of the user `username` of the pool `poolId` and waits for its `h1`, the username. */
 export async function openUser(page: Page, poolId: string, username: string): Promise<void> {
   await open(page, userPath(poolId, username), username);
-}
-
-/** Opens the page of the client `client` of the pool `poolId` and waits for its `h1`, the client's name. */
-export async function openClient(page: Page, poolId: string, client: { id: string; name: string }): Promise<void> {
-  await open(page, clientPath(poolId, client.id), client.name);
 }
 
 /** The attributes a user's page shows in its "Attributes" table, as one record. */
 export async function shownAttributes(page: Page): Promise<Record<string, string>> {
   const rows = await rowsOf(tableTitled(page.getByRole('main'), 'Attributes'));
   return Object.fromEntries(rows.map((row) => [row.Name ?? '', row.Value ?? '']));
-}
-
-/**
- * What a client's page draws under "Authentication flows", whole, white space folded: each flow its word then its
- * API value, in the page's order.
- */
-export async function shownFlows(page: Page): Promise<string> {
-  const main = page.getByRole('main');
-  const container = main
-    .locator(rel(wrapper.findContainer()))
-    .filter({ has: page.locator(HEADING_TEXT).and(page.getByText('Authentication flows', { exact: true })) });
-  // The text as the browser lays it out: a flow's word and its value are two elements with no white space written
-  // between them, which the layout sets apart.
-  return norm(await drawnText(container.locator(inside(wrapper.findContainer().findContent()))));
-}
-
-/** What a client's page draws for the flows `flows`, in that order (`shownFlows`). */
-export function flowsText(flows: string[]): string {
-  return flows.map((flow) => `${FLOW_WORDS[flow] ?? flow} ${flow}`).join(' ');
 }
 
 /** Whether any text the page draws anywhere holds `secret`. Says only yes or no. */

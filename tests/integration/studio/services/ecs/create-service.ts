@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test';
 import { directEc2 } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION, addressOf, heading } from '../../support/frame';
-import { action, clusterPath, ecs, emptyOf, expectRow, field, lastPart, open, tableOf, world } from './ecs';
+import { action, clusterPath, ecs, emptyOf, expectRow, field, lastPart, open, studioStatusText, tableOf, world } from './ecs';
 
 export const CREATE = 'Create service';
 
@@ -52,50 +52,12 @@ export function tokens(main: Locator, label: string) {
 
 const wrapper = createWrapper();
 
-/** The cluster precedes the service in EmuForge > AWS > ECS > Clusters > cluster > service. */
-export function clusterBreadcrumb(page: Page) {
-  return page.locator(wrapper.findBreadcrumbGroup().findBreadcrumbLink(5).toSelector());
-}
-
-const serviceDetails = wrapper.findKeyValuePairs('[aria-label="Service details"]').findItems();
-
-// Cloudscape exposes label and value selectors on its item wrapper. Strip the item's
-// prefix so Playwright evaluates each part relative to the matching item.
-const itemWrapper = serviceDetails.get(1);
-const itemPrefix = itemWrapper.toSelector();
-const labelPart = itemWrapper.findLabel().toSelector().slice(itemPrefix.length).trim();
-const valuePart = itemWrapper.findValue().toSelector().slice(itemPrefix.length).trim();
-
-export async function expectServiceDetail(page: Page, label: string, value: string) {
-  const exactLabel = page.locator(labelPart).and(page.getByText(label, { exact: true }));
-  const pair = page.locator(serviceDetails.toSelector()).filter({ has: exactLabel });
-  const key = pair.locator(labelPart);
-  const detail = pair.locator(valuePart);
-  await expect(key).toBeVisible();
-  await expect(key).toHaveText(label, { useInnerText: true });
-  await expect(detail).toBeVisible();
-  await expect(detail).toHaveText(value, { useInnerText: true });
-}
-
-export async function expectVisibleResult(page: Page, type: 'success' | 'error', ...messages: string[]) {
-  let items = page.locator(wrapper.findFlashbar().findItemsByType(type).toSelector()).filter({ visible: true });
-  for (const message of messages) items = items.filter({ hasText: message });
-  await expect(items).toBeVisible({ timeout: 30_000 });
-}
-
 export function publicIpInput(main: Locator) {
   return main.locator(wrapper.findCheckbox().findNativeInput().toSelector().replace(/^body /, ''));
 }
 
 export function groupPicker(main: Locator) {
   return field(main, 'Security groups').locator(wrapper.findMultiselect().toSelector().replace(/^body /, ''));
-}
-
-/** This isolated cluster has one service. Its Name cell is the first cell of that data row. */
-export function createdServiceLink(main: Locator) {
-  const section = main.getByRole('region', { name: 'Services', exact: true });
-  const nameCell = wrapper.findTable().findBodyCell(1, 1);
-  return section.locator(nameCell.findLink().toSelector().replace(/^body /, ''));
 }
 
 /** Verify the entire submitted configuration through a fresh request outside Studio. */
@@ -107,8 +69,10 @@ export async function expectService(ctx: Ctx, port: number, cluster: string, nam
   expect(response.json.services).toHaveLength(1);
   const service = response.json.services[0];
   expect(service).toMatchObject({
-    serviceName: name, status: 'ACTIVE', desiredCount: count, launchType: 'FARGATE',
+    serviceName: name, desiredCount: count, launchType: 'FARGATE',
     networkConfiguration: { awsvpcConfiguration: { subnets: [subnet], securityGroups: [group], assignPublicIp: 'ENABLED' } },
   });
   expect(lastPart(service.taskDefinition)).toBe(revision);
+  // The emulator's status of the service, through Studio's own word for it.
+  expect((await studioStatusText(ctx))(service.status)).toBe('Active');
 }

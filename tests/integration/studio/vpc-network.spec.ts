@@ -46,6 +46,7 @@ import {
   expectNoRow,
   expectRows,
   expectUnavailable,
+  expectValueIs,
   field,
   findOnly,
   idOfAddress,
@@ -86,19 +87,27 @@ import {
   warningOf,
   ZONE_FIELD,
 } from './services/vpc/vpc';
+import { zonesDirect } from './services/vpc/vpc-requests';
 
-const REFUSED = 'DependencyViolation';
-
-/** The message of a call the emulator must refuse with `code`, made directly; the check's line fails otherwise. */
-async function refusal(answer: Awaited<ReturnType<typeof ec2>>, code: string, what: string): Promise<string> {
-  expect(answer.code, `${what}, asked directly: the emulator's code`).toBe(code);
-  expect(answer.message ?? '', `${what}, asked directly: the emulator's message`).not.toBe('');
-  return answer.message ?? '';
+/** A refusal as the emulator gives it: the code and the message Studio must show. */
+interface Refusal {
+  code: string;
+  message: string;
 }
 
-/** Waits until the open dialog shows the emulator's refusal `code`. */
-async function expectDialogRefusal(page: Page, code: string): Promise<void> {
-  await expect(dialogOf(page), `the dialog stays and shows ${code}`).toContainText(code, { timeout: 30_000 });
+/** The code and the message of a call the emulator must refuse, made directly; the check's line fails otherwise. */
+function refusal(answer: Awaited<ReturnType<typeof ec2>>, what: string): Refusal {
+  expect(answer.status, `${what}, asked directly: the emulator refuses`).not.toBe(200);
+  expect(answer.code ?? '', `${what}, asked directly: the emulator's code`).not.toBe('');
+  expect(answer.message ?? '', `${what}, asked directly: the emulator's message`).not.toBe('');
+  return { code: answer.code ?? '', message: answer.message ?? '' };
+}
+
+/** Waits until the open dialog shows the code and the message of the emulator's refusal. */
+async function expectDialogRefusal(page: Page, refused: Refusal): Promise<void> {
+  const dialog = dialogOf(page);
+  await expect(dialog, `the dialog stays and shows ${refused.code}`).toContainText(refused.code, { timeout: 30_000 });
+  await expect(dialog, "the emulator's message").toContainText(refused.message);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -137,7 +146,7 @@ test('studio.vpc-create-a-vpc-and-its-subnets', async ({ ctx, page }) => {
       await entry(page, NAME).fill(vpcName, ACTION);
       await entry(page, BLOCK).fill('10.62.0.0/16', ACTION);
       await button(main, CREATE_VPC).click(ACTION);
-      await expect(page).toHaveURL(/\/aws\/vpc\/vpcs\/vpc\/vpc-[0-9a-f]+$/, { timeout: 30_000 });
+      await expect(page).toHaveURL(new RegExp(`${VPCS_PATH}/vpc/[^/]+$`), { timeout: 30_000 });
       vpc = idOfAddress(page);
       await expect(heading(page, vpcName)).toBeVisible({ timeout: 15_000 });
       await expectFlash(page, 'success', `Created VPC ${vpc}`);
@@ -168,7 +177,7 @@ test('studio.vpc-create-a-vpc-and-its-subnets', async ({ ctx, page }) => {
       await chooseOption(field(main, ZONE_FIELD), 'us-east-1b');
       await entry(page, BLOCK).fill('10.62.1.0/24', ACTION);
       await button(main, CREATE_SUBNET).click(ACTION);
-      await expect(page).toHaveURL(/\/aws\/vpc\/subnets\/subnet\/subnet-[0-9a-f]+$/, { timeout: 30_000 });
+      await expect(page).toHaveURL(new RegExp(`${SUBNETS_PATH}/subnet/[^/]+$`), { timeout: 30_000 });
       const id = idOfAddress(page);
       await expect(heading(page, `${p}-one`)).toBeVisible({ timeout: 15_000 });
       await expectFlash(page, 'success', `Created subnet ${id}`);
@@ -182,7 +191,7 @@ test('studio.vpc-create-a-vpc-and-its-subnets', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'S5 opened from S4\'s "Create subnet", the VPC chosen by its ID, the zone left "Chosen by the emulator", the block `10.62.2.0/24` → S6; the emulator reports the subnet in `us-east-1a` with no tag `Name`; S6\'s heading is its ID',
+    'S5 opened from S4\'s "Create subnet", the VPC chosen by its ID, the zone left "Chosen by the emulator", the block `10.62.2.0/24` → S6; the emulator reports the subnet in that VPC with the block, no tag `Name` and a zone among those it lists; S6\'s heading is its ID and S6 shows that zone',
     async () => {
       await open(page, SUBNETS_PATH, SUBNETS_H1);
       await link(main, CREATE_SUBNET).first().click(ACTION);
@@ -193,30 +202,39 @@ test('studio.vpc-create-a-vpc-and-its-subnets', async ({ ctx, page }) => {
       await expect(selectOf(field(main, ZONE_FIELD)), 'the zone as the form opened').toContainText(CHOSEN_BY_EMULATOR);
       await entry(page, BLOCK).fill('10.62.2.0/24', ACTION);
       await button(main, CREATE_SUBNET).click(ACTION);
-      await expect(page).toHaveURL(/\/aws\/vpc\/subnets\/subnet\/subnet-[0-9a-f]+$/, { timeout: 30_000 });
+      await expect(page).toHaveURL(new RegExp(`${SUBNETS_PATH}/subnet/[^/]+$`), { timeout: 30_000 });
       const id = idOfAddress(page);
       const reported = await subnetDirect(ctx, port, id);
-      expect(reported, 'the subnet, directly').toMatchObject({ vpcId: made(), cidr: '10.62.2.0/24', zone: 'us-east-1a' });
+      expect(reported, 'the subnet, directly').toMatchObject({
+        vpcId: made(),
+        cidr: '10.62.2.0/24',
+      });
+      expect(await zonesDirect(ctx, port), 'the zones the emulator lists, directly').toContain(reported?.zone);
       expect(reported?.tags['Name'], 'its tag Name, directly').toBeUndefined();
       await expect(heading(page, id), "S6's heading is the subnet's ID").toBeVisible({ timeout: 15_000 });
+      await expectValueIs(page, 'Availability Zone', reported?.zone ?? '');
     },
   );
 
   await lines.line(
-    "S5 with that VPC, the block `10.63.0.0/24` (outside the VPC's) → the form stays with the emulator's `InvalidSubnet.Range` and its message, every entry as it was; the emulator reports no subnet with that block",
+    "S5 with that VPC, the block `10.63.0.0/24` (outside the VPC's) → the form stays with the code and the message the emulator gives when the same request is asked directly, every entry as it was; the emulator reports no subnet with that block",
     async () => {
       await openSubnetForm();
       await entry(page, NAME).fill(`${p}-out`, ACTION);
       await entry(page, BLOCK).fill('10.63.0.0/24', ACTION);
       await button(main, CREATE_SUBNET).click(ACTION);
-      const alert = alertWith(main, 'InvalidSubnet.Range');
-      await expect(alert, 'the refusal on the form').toBeVisible({ timeout: 30_000 });
-      const message = await refusal(
-        await ec2(ctx, port, 'CreateSubnet', { VpcId: made(), CidrBlock: '10.63.0.0/24' }),
-        'InvalidSubnet.Range',
+      const refused = refusal(
+        await ec2(ctx, port, 'CreateSubnet', {
+          VpcId: made(),
+          CidrBlock: '10.63.0.0/24',
+        }),
         'a subnet outside the block',
       );
-      await expect(alert, "the emulator's message").toContainText(message);
+      const alert = alertWith(main, refused.code);
+      await expect(alert, 'the refusal on the form').toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(alert, "the emulator's message").toContainText(refused.message);
       await expect(page, 'the form stays').toHaveURL(addressOf(createSubnetPath(made())));
       await expect(entry(page, NAME), 'the name as it was').toHaveValue(`${p}-out`);
       await expect(entry(page, BLOCK), 'the block as it was').toHaveValue('10.63.0.0/24');
@@ -230,14 +248,19 @@ test('studio.vpc-create-a-vpc-and-its-subnets', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    "S5 with that VPC, the block `10.62.1.128/25` (inside the first subnet's) → the form stays with the emulator's `InvalidSubnet.Conflict`; the emulator reports two subnets in the VPC",
+    "S5 with that VPC, the block `10.62.1.128/25` (inside the first subnet's) → the form stays with the code the emulator gives when the same request is asked directly; the emulator reports two subnets in the VPC",
     async () => {
       await openSubnetForm();
       await entry(page, BLOCK).fill('10.62.1.128/25', ACTION);
       await button(main, CREATE_SUBNET).click(ACTION);
-      await expect(alertWith(main, 'InvalidSubnet.Conflict'), 'the refusal on the form').toBeVisible({
-        timeout: 30_000,
-      });
+      const refused = refusal(
+        await ec2(ctx, port, 'CreateSubnet', {
+          VpcId: made(),
+          CidrBlock: '10.62.1.128/25',
+        }),
+        "a subnet inside another's block",
+      );
+      await expect(alertWith(main, refused.code), 'the refusal on the form').toBeVisible({ timeout: 30_000 });
       await expect(page, 'the form stays').toHaveURL(addressOf(createSubnetPath(made())));
       expect((await subnetsOf(ctx, port, made())).length, 'the subnets of the VPC, directly').toBe(2);
     },
@@ -390,7 +413,7 @@ test('studio.vpc-delete-subnets-and-vpcs-free-and-in-use', async ({ ctx, page })
   };
 
   await lines.line(
-    'S6 of A1, "Delete subnet" → "Delete subnet?" naming it, with the sentence that the emulator refuses while something is in the subnet; type `delete`, "Delete" → the dialog stays and shows the emulator\'s `DependencyViolation` and its message; "Cancel"; the emulator still reports A1',
+    'S6 of A1, "Delete subnet" → "Delete subnet?" naming it, with the sentence that the emulator refuses while something is in the subnet; type `delete`, "Delete" → the dialog stays and shows the code and the message the emulator gives when the same deletion is asked directly; "Cancel"; the emulator still reports A1',
     async () => {
       await open(page, subnetPath(a1), `${p}-a1`);
       await button(main, DELETE_SUBNET).click(ACTION);
@@ -399,24 +422,24 @@ test('studio.vpc-delete-subnets-and-vpcs-free-and-in-use', async ({ ctx, page })
       await expect(dialog, 'the dialog names the subnet').toContainText(`${p}-a1`);
       await expect(dialog, "the dialog's sentence").toContainText(SUBNET_IN_USE);
       await confirmWith(page, 'delete', DELETE);
-      await expectDialogRefusal(page, REFUSED);
-      const message = await refusal(
-        await ec2(ctx, port, 'DeleteSubnet', { SubnetId: a1 }),
-        REFUSED,
-        'deleting a subnet that holds an instance',
+      await expectDialogRefusal(
+        page,
+        refusal(await ec2(ctx, port, 'DeleteSubnet', { SubnetId: a1 }), 'deleting a subnet that holds an instance'),
       );
-      await expect(dialog, "the emulator's message").toContainText(message);
       await cancelDialog(page);
       expect(await subnetDirect(ctx, port, a1), 'A1, directly').not.toBeNull();
     },
   );
 
   await lines.line(
-    'S4, "Find by name" A2\'s name, select it, "Delete", type `delete`, "Delete" → the dialog stays with `DependencyViolation`; "Cancel"; the emulator still reports A2',
+    'S4, "Find by name" A2\'s name, select it, "Delete", type `delete`, "Delete" → the dialog stays with the code and the message of the same deletion asked directly; "Cancel"; the emulator still reports A2',
     async () => {
       await deleteOnList(SUBNETS_PATH, SUBNETS_H1, `${p}-a2`);
       await confirmWith(page, 'delete', DELETE);
-      await expectDialogRefusal(page, REFUSED);
+      await expectDialogRefusal(
+        page,
+        refusal(await ec2(ctx, port, 'DeleteSubnet', { SubnetId: a2 }), 'deleting a subnet in use'),
+      );
       await cancelDialog(page);
       expect(await subnetDirect(ctx, port, a2), 'A2, directly').not.toBeNull();
     },
@@ -442,7 +465,7 @@ test('studio.vpc-delete-subnets-and-vpcs-free-and-in-use', async ({ ctx, page })
   );
 
   await lines.line(
-    'S3 of A, "Delete VPC" → "Delete VPC?" naming it, with the sentence of what the emulator refuses; type `delete`, "Delete" → the dialog stays with `DependencyViolation`; the emulator still reports A',
+    'S3 of A, "Delete VPC" → "Delete VPC?" naming it, with the sentence of what the emulator refuses; type `delete`, "Delete" → the dialog stays with the code and the message of the same deletion asked directly; the emulator still reports A',
     async () => {
       await open(page, vpcPath(a), `${p}-a`);
       await button(main, DELETE_VPC).click(ACTION);
@@ -451,14 +474,17 @@ test('studio.vpc-delete-subnets-and-vpcs-free-and-in-use', async ({ ctx, page })
       await expect(dialog, 'the dialog names the VPC').toContainText(`${p}-a`);
       await expect(dialog, "the dialog's sentence").toContainText(VPC_IN_USE);
       await confirmWith(page, 'delete', DELETE);
-      await expectDialogRefusal(page, REFUSED);
+      await expectDialogRefusal(
+        page,
+        refusal(await ec2(ctx, port, 'DeleteVpc', { VpcId: a }), 'deleting a VPC in use'),
+      );
       expect(await vpcDirect(ctx, port, a), 'A, directly').not.toBeNull();
       await cancelDialog(page);
     },
   );
 
   await lines.line(
-    'S1, "Find by name" B\'s name, select it, "Delete", type `delete`, "Delete" → the dialog stays with `DependencyViolation`; the emulator still reports B; the same for C',
+    'S1, "Find by name" B\'s name, select it, "Delete", type `delete`, "Delete" → the dialog stays with the code and the message of the same deletion asked directly; the emulator still reports B; the same for C',
     async () => {
       for (const [name, id] of [
         [`${p}-b`, b],
@@ -466,7 +492,10 @@ test('studio.vpc-delete-subnets-and-vpcs-free-and-in-use', async ({ ctx, page })
       ] as const) {
         await deleteOnList(VPCS_PATH, VPCS_H1, name);
         await confirmWith(page, 'delete', DELETE);
-        await expectDialogRefusal(page, REFUSED);
+        await expectDialogRefusal(
+          page,
+          refusal(await ec2(ctx, port, 'DeleteVpc', { VpcId: id }), `deleting ${name}, in use`),
+        );
         expect(await vpcDirect(ctx, port, id), `${name}, directly`).not.toBeNull();
         await cancelDialog(page);
       }

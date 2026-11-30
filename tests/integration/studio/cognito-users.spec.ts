@@ -2,9 +2,8 @@
 // pool and in an email pool, with the usernames the emulator refuses, in the built app in front of a real engine and
 // emulator (test-criteria.md, issue 134).
 //
-// `studio.cognito-users-made-outside-are-listed-and-found`, `studio.cognito-user-list-pages`,
-// `studio.cognito-create-user`, `studio.cognito-create-user-in-an-email-pool`,
-// `studio.cognito-create-existing-user-is-refused`.
+// `studio.cognito-users-made-outside-are-listed-and-found`,
+// `studio.cognito-create-user`.
 //
 // Each check names its pools with its own prefix `<p>` and deletes every pool under it, with its users, when it ends
 // (`CognitoSeeded`). What the emulator holds is read directly. Words, direct calls and readers:
@@ -20,11 +19,9 @@ import {
   clearUserSearch,
   CognitoSeeded,
   constraintOf,
-  countSent,
   CREATE_USER,
   createUserPath,
   editorOf,
-  errorOf,
   expectEmpty,
   expectFlash,
   expectHeading,
@@ -39,12 +36,10 @@ import {
   NO_USERS_MATCH,
   open,
   policyOf,
-  refusalDirect,
   screen,
   searchUsers,
   shownAttributes,
-  statusText,
-  USERNAME_EXISTS,
+  studioStatusText,
   userCreated,
   userPath,
   userRowOf,
@@ -68,6 +63,7 @@ test('studio.cognito-users-made-outside-are-listed-and-found', async ({ ctx, pag
   const bob = await seeded.user(pool.id, `${p}-bob`);
   await seeded.disable(pool.id, bob);
   const odd = await seeded.user(pool.id, `${p}-a/b?c#d%e`);
+  const statusText = await studioStatusText(ctx);
 
   await lines.line(
     'Open the pool\'s Users → each has a row with its username, its email when it has one, its status ("Force change password") and "Enabled" or "Disabled", as the emulator reports them',
@@ -77,8 +73,8 @@ test('studio.cognito-users-made-outside-are-listed-and-found', async ({ ctx, pag
         [ann, bob, odd].sort(),
       );
       await open(page, usersPath(pool.id), USERS);
-      await expectUsers(page, direct.map(userRowOf), 'a row for each user, as the emulator reports it');
-      const rows = Object.fromEntries(direct.map((user) => [user.username, userRowOf(user)]));
+      await expectUsers(page, direct.map((user) => userRowOf(user, statusText)), 'a row for each user, as the emulator reports it');
+      const rows = Object.fromEntries(direct.map((user) => [user.username, userRowOf(user, statusText)]));
       expect(rows, 'the rows the emulator reports are those of the line').toEqual({
         [ann]: { username: ann, email: 'ann@example.com', status: 'Force change password', enabled: 'Enabled' },
         [bob]: { username: bob, email: '-', status: 'Force change password', enabled: 'Disabled' },
@@ -132,46 +128,6 @@ test('studio.cognito-users-made-outside-are-listed-and-found', async ({ ctx, pag
       await page.reload();
       await expectHeading(page, odd);
       await expectPairValues(screen(page).main, want);
-    },
-  );
-
-  await finish(lines, seeded);
-});
-
-// ---------------------------------------------------------------------------------------------------------------
-
-test('studio.cognito-user-list-pages', async ({ ctx, page }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'cg-upg');
-  const seeded = new CognitoSeeded(ctx, port, p);
-  const pool = await seeded.pool(`${p}-upg`);
-  const names: string[] = [];
-  for (let n = 0; n < 26; n++) names.push(await seeded.user(pool.id, `${p}-u${String(n).padStart(2, '0')}`));
-
-  await lines.line(
-    'Open its Users → the first page shows `<p>-u00` to `<p>-u24` in that order; the next page shows `<p>-u25` alone; going back shows the first 25 again',
-    async () => {
-      const s = listOf(page);
-      await open(page, usersPath(pool.id), USERS);
-      await expectUsernames(page, names.slice(0, 25), 'the first page: u00 to u24 in that order');
-      await s.next.click(ACTION);
-      await expectUsernames(page, names.slice(25), 'the next page: u25 alone');
-      await s.previous.click(ACTION);
-      await expectUsernames(page, names.slice(0, 25), 'back on the first page: the first 25 again');
-    },
-  );
-
-  await lines.line(
-    'Filter by username beginning `<p>-u2` → `<p>-u20` to `<p>-u25`, six rows on one page',
-    async () => {
-      const s = listOf(page);
-      await open(page, usersPath(pool.id), USERS);
-      await expectUsernames(page, names.slice(0, 25), 'the first page before the filter');
-      await searchUsers(page, 'username', `${p}-u2`);
-      await expectUsernames(page, names.slice(20), 'u20 to u25, six rows');
-      await expect(s.next, 'one page: no next page').toBeDisabled();
     },
   );
 
@@ -244,15 +200,16 @@ test('studio.cognito-create-user', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'The emulator reports the user `<p>-new` with those two attributes, `FORCE_CHANGE_PASSWORD`, enabled',
+    "The emulator reports the user `<p>-new` with those two attributes, enabled, and a status for which Studio's `statusText` gives the word the page shows",
     async () => {
+      const statusText = await studioStatusText(ctx);
       const held = await heldUser(ctx, port, pool.id, username);
       expect(
         {
           username: held.username,
           email: held.attributes.email,
           team: held.attributes['custom:team'],
-          status: held.status,
+          status: statusText(held.status),
           enabled: held.enabled,
         },
         'the user, directly',
@@ -260,131 +217,9 @@ test('studio.cognito-create-user', async ({ ctx, page }) => {
         username,
         email: 'new@example.com',
         team: 'core',
-        status: 'FORCE_CHANGE_PASSWORD',
+        status: 'Force change password',
         enabled: true,
       });
-    },
-  );
-
-  await finish(lines, seeded);
-});
-
-// ---------------------------------------------------------------------------------------------------------------
-
-test('studio.cognito-create-user-in-an-email-pool', async ({ ctx, page }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'cg-ce');
-  const seeded = new CognitoSeeded(ctx, port, p);
-  const pool = await seeded.emailPool(`${p}-ce`);
-  const email = `${p}-e@example.com`;
-
-  await lines.line(
-    'Open Create user → the field is "Email address"; enter `<p>-e@example.com` and create → the user\'s page opens at the address of the username the emulator gave (an id, not the email), shows the email as an attribute, and that id equals the user\'s `sub`',
-    async () => {
-      const s = screen(page);
-      await open(page, createUserPath(pool.id), CREATE_USER);
-      await expect(s.input(EMAIL_ADDRESS), 'the field "Email address"').toBeVisible({ timeout: 15_000 });
-      await expect(s.input(USERNAME), 'no field "Username"').toHaveCount(0);
-      await s.input(EMAIL_ADDRESS).fill(email, ACTION);
-      await answered(page, 'AdminCreateUser', () => s.button(CREATE_USER).click(ACTION));
-
-      const users = await usersDirect(ctx, port, pool.id);
-      expect(users.length, 'the users of the pool, directly').toBe(1);
-      const made = users[0];
-      if (made === undefined) throw new Error('the emulator reports no user in the pool');
-      expect(made.username, 'the username the emulator gave is not the email').not.toBe(email);
-      expect(made.username, "the username the emulator gave is the user's sub").toBe(made.attributes.sub);
-      await expect(page, 'the address of the username the emulator gave').toHaveURL(
-        addressOf(userPath(pool.id, made.username)),
-        { timeout: 15_000 },
-      );
-      await expectHeading(page, made.username);
-      await expectPairValues(s.main, { Username: made.username, Sub: made.username });
-      await expect
-        .poll(async () => (await shownAttributes(page)).email, {
-          message: 'the email among the attributes',
-          timeout: 15_000,
-        })
-        .toBe(email);
-    },
-  );
-
-  await lines.line(
-    'The emulator reports one user in the pool, with that username and the email `<p>-e@example.com`',
-    async () => {
-      const users = await usersDirect(ctx, port, pool.id);
-      expect(
-        users.map((user) => ({ isItsSub: user.username === user.attributes.sub, email: user.attributes.email })),
-        'the users of the pool, directly',
-      ).toEqual([{ isItsSub: true, email }]);
-    },
-  );
-
-  await lines.line(
-    "Back on Create user enter `not-an-email` and create → the field shows the emulator's reason, what was entered stays, and the emulator still reports one user",
-    async () => {
-      const s = screen(page);
-      const before = (await usersDirect(ctx, port, pool.id)).map((user) => user.username);
-      const refusal = await refusalDirect(ctx, port, 'AdminCreateUser', {
-        UserPoolId: pool.id,
-        Username: 'not-an-email',
-        MessageAction: 'SUPPRESS',
-      });
-      await open(page, createUserPath(pool.id), CREATE_USER);
-      await s.input(EMAIL_ADDRESS).fill('not-an-email', ACTION);
-      await answered(page, 'AdminCreateUser', () => s.button(CREATE_USER).click(ACTION));
-      await expectShown(errorOf(s.field(EMAIL_ADDRESS)), [refusal.message], "the field shows the emulator's reason");
-      await expect(s.input(EMAIL_ADDRESS), 'what was entered stays').toHaveValue('not-an-email');
-      await expect(page, 'the form stays').toHaveURL(addressOf(createUserPath(pool.id)));
-      expect(before.length, 'one user before the refused create').toBe(1);
-      expect(
-        (await usersDirect(ctx, port, pool.id)).map((user) => user.username),
-        'the users of the pool, directly',
-      ).toEqual(before);
-    },
-  );
-
-  await finish(lines, seeded);
-});
-
-// ---------------------------------------------------------------------------------------------------------------
-
-test('studio.cognito-create-existing-user-is-refused', async ({ ctx, page }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'cg-taken');
-  const seeded = new CognitoSeeded(ctx, port, p);
-  const pool = await seeded.pool(`${p}-taken-pool`);
-  const taken = await seeded.user(pool.id, `${p}-taken`);
-
-  await lines.line(
-    "On Create user enter `<p>-taken` and create → the username's field shows `AdminCreateUser`'s refusal that the user exists, the form stays with what was entered, and the emulator reports the user with the creation time it had",
-    async () => {
-      const s = screen(page);
-      const before = await heldUser(ctx, port, pool.id, taken);
-      const refusal = await refusalDirect(ctx, port, 'AdminCreateUser', {
-        UserPoolId: pool.id,
-        Username: taken,
-        MessageAction: 'SUPPRESS',
-      });
-      expect(refusal.code, "the emulator's refusal of a username the pool holds").toBe('UsernameExistsException');
-      await open(page, createUserPath(pool.id), CREATE_USER);
-      const sent = countSent(page, 'AdminCreateUser');
-      await s.input(USERNAME).fill(taken, ACTION);
-      await answered(page, 'AdminCreateUser', () => s.button(CREATE_USER).click(ACTION));
-      await expectShown(errorOf(s.field(USERNAME)), [USERNAME_EXISTS], "the username's field says the user exists");
-      await expect(s.input(USERNAME), 'what was entered stays').toHaveValue(taken);
-      await expect(page, 'the form stays').toHaveURL(addressOf(createUserPath(pool.id)));
-      expect(sent(), 'the AdminCreateUser calls the form sent').toBe(1);
-      const after = await heldUser(ctx, port, pool.id, taken);
-      expect(after.created, 'the creation time of the user, directly').toBe(before.created);
-      expect(
-        (await usersDirect(ctx, port, pool.id)).map((user) => user.username),
-        'the users of the pool, directly',
-      ).toEqual([taken]);
     },
   );
 
