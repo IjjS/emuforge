@@ -553,7 +553,7 @@ it('holds "Add tag" back at the 50th tag and says why', () => {
   const add = required(editor.findAddButton(), 'Add tag');
   for (let at = 0; at < 50; at += 1) act(() => add.click());
   expect(editor.findRows()).toHaveLength(50);
-  expect(add.getElement()).toBeDisabled();
+  expect(add.getElement()).toHaveAttribute('aria-disabled', 'true');
   expect(editor.getElement()).toHaveTextContent('A log group can have up to 50 tags.');
 });
 

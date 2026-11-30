@@ -211,7 +211,7 @@ it('holds "Add tag" back at 50 tags and says why', async () => {
   await waitFor(() => expect(action).toBeEnabled());
   fireEvent.click(action);
   const dialog = await openModal('Manage tags');
-  expect(modalButton(dialog, 'Add tag')).toBeDisabled();
+  expect(modalButton(dialog, 'Add tag')).toHaveAttribute('aria-disabled', 'true');
   expect(dialog.getElement()).toHaveTextContent('A log group can have up to 50 tags.');
 });
 
