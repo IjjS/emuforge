@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
@@ -313,7 +314,9 @@ describe('"Create policy"', () => {
     submit();
 
     await waitFor(() => {
-      expect(screen.getByRole('main').textContent).toContain('MalformedPolicyDocument: Syntax errors in policy.');
+      expect(createWrapper(document.body).findForm()?.findContent()?.findAlert()?.findContent().getElement().textContent).toContain(
+        'MalformedPolicyDocument: Syntax errors in policy.',
+      );
     });
     expect(router.state.location.pathname).toBe('/aws/iam/policies/create');
     expect(screen.getByRole('heading', { level: 1, name: 'Create policy' })).toBeInTheDocument();
