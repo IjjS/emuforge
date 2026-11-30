@@ -575,13 +575,7 @@ function KeyEditor({
             <Button formAction="none" disabled={pending} onClick={onCancel}>
               Cancel
             </Button>
-            <Button
-              variant="primary"
-              formAction="submit"
-              ariaLabel={`Save ${KEY_LABEL.toLowerCase()}`}
-              loading={pending}
-              disabled={unavailable || !choice.changed}
-            >
+            <Button variant="primary" formAction="submit" loading={pending} disabled={unavailable || !choice.changed}>
               Save changes
             </Button>
           </SpaceBetween>
