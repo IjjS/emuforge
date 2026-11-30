@@ -12,14 +12,26 @@ import Table from '@cloudscape-design/components/table';
 import Textarea from '@cloudscape-design/components/textarea';
 import { Component, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
+import { ChoiceSelect } from '../../../components/choice-select';
 import { ConfirmDialog } from '../../../components/confirm-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ReadFailure, readFailureState } from '../../../components/failure-states';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
 import type { FlashItem } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import { OPERATIONS, type Topic, type TopicSetting, type TopicTag } from '../api';
 import { NONE } from '../format';
 import type { SnsRead } from '../queries';
+import {
+  KEY_DESCRIPTION,
+  KEY_LABEL,
+  keyMatches,
+  NO_KEY,
+  NO_KEY_ON_SETTINGS,
+  startedKey,
+  tagDraftMessages,
+} from '../topic-form';
+import { useStartedChoice } from './started-choice';
 
 export type TopicSettingsOperation =
   typeof OPERATIONS.setTopicAttributes | typeof OPERATIONS.tagResource | typeof OPERATIONS.untagResource;
@@ -341,13 +353,16 @@ function TopicTags({
     }
   };
 
+  // The rows' checks, as the area's tags field makes them: shown as the key and the value are typed.
+  const draftMessages = draft === undefined ? {} : tagDraftMessages(tags.value ?? [], draft);
+
   const tagEditor =
     draft !== undefined && editable && !saveUnavailable ? (
       <EditForm
         formRef={tagForm}
         error={saveError}
         pending={saving}
-        disabled={draft.key === ''}
+        disabled={draft.key === '' || draftMessages.key !== undefined || draftMessages.value !== undefined}
         onSave={() => {
           void handleSave();
         }}
@@ -355,6 +370,7 @@ function TopicTags({
       >
         <FormField
           label="Key"
+          errorText={draftMessages.key}
           constraintText={
             editingKey
               ? 'Saving an existing key replaces its value. Use Edit in the existing row to update it directly.'
@@ -370,7 +386,7 @@ function TopicTags({
             }}
           />
         </FormField>
-        <FormField label="Value">
+        <FormField label="Value" errorText={draftMessages.value}>
           <Input
             value={draft.value}
             autoFocus={!editingKey}
@@ -506,6 +522,104 @@ function TopicTags({
   );
 }
 
+function KeyEditor({
+  start,
+  connection,
+  unavailable,
+  pending,
+  onSave,
+  onSaved,
+}: {
+  start: string | undefined;
+  connection: AreaConnection;
+  unavailable: boolean;
+  pending: boolean;
+  onSave: TopicSettingsProps['onSaveSetting'];
+  onSaved: (value: string | undefined) => void;
+}) {
+  const [error, setError] = useState<FlashItem>();
+  const choice = useStartedChoice<KmsKeyChoice>(
+    kmsKeyChoices(connection.engineOrigin, { spec: 'SYMMETRIC_DEFAULT' }),
+    start === undefined ? undefined : startedKey(start),
+    (listed, started) => keyMatches(listed, started.arn),
+  );
+  const handleSave = async () => {
+    setError(undefined);
+    const value = choice.made?.arn;
+    const result = await onSave({ name: 'KmsMasterKeyId', value: value ?? '' });
+    if (result.saved) {
+      onSaved(value);
+    } else {
+      setError(result.error);
+    }
+  };
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (choice.changed && !pending && !unavailable) {
+          void handleSave();
+        }
+      }}
+    >
+      <Form
+        actions={
+          <Button
+            variant="primary"
+            formAction="submit"
+            ariaLabel={`Save ${KEY_LABEL.toLowerCase()}`}
+            loading={pending}
+            disabled={unavailable || !choice.changed}
+          >
+            Save changes
+          </Button>
+        }
+      >
+        <SpaceBetween size="m">
+          <WriteError error={error} />
+          <FormField label={KEY_LABEL} description={KEY_DESCRIPTION}>
+            <ChoiceSelect<KmsKeyChoice>
+              source={choice.source}
+              connection={connection}
+              things="KMS keys"
+              ariaLabel={KEY_LABEL}
+              fixed={NO_KEY}
+              fixedDescription={NO_KEY_ON_SETTINGS}
+              triggerVariant="option"
+              value={choice.value}
+              onChange={choice.choose}
+            />
+          </FormField>
+        </SpaceBetween>
+      </Form>
+    </form>
+  );
+}
+
+/**
+ * "Encryption key": a setting of its own, started on the topic's `KmsMasterKeyId`. After a saved change it starts on the
+ * saved value until the topic's own answer differs from the one it was saved over, so a second press sends nothing.
+ */
+function KeySetting(
+  props: Omit<Parameters<typeof KeyEditor>[0], 'start' | 'onSaved'> & { reported: string | undefined },
+) {
+  const [saved, setSaved] = useState<{ over: string | undefined; value: string | undefined }>();
+  const { reported, ...rest } = props;
+  const start = saved !== undefined && saved.over === reported ? saved.value : reported;
+  return (
+    <Container header={<Header variant="h2">{KEY_LABEL}</Header>}>
+      <KeyEditor
+        key={start ?? ''}
+        {...rest}
+        start={start}
+        onSaved={(value) => {
+          setSaved({ over: reported, value });
+        }}
+      />
+    </Container>
+  );
+}
+
 export function TopicSettings({ topic, onSaveSetting, ...props }: TopicSettingsProps) {
   const unavailable = props.unavailable.has(OPERATIONS.setTopicAttributes);
   const pending = props.pending.has(OPERATIONS.setTopicAttributes);
@@ -524,6 +638,13 @@ export function TopicSettings({ topic, onSaveSetting, ...props }: TopicSettingsP
         name="Policy"
         label="Access policy"
         value={topic.policy}
+        unavailable={unavailable}
+        pending={pending}
+        onSave={onSaveSetting}
+      />
+      <KeySetting
+        reported={topic.kmsKeyId}
+        connection={props.connection}
         unavailable={unavailable}
         pending={pending}
         onSave={onSaveSetting}

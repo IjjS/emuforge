@@ -233,6 +233,7 @@ describe('topics', () => {
       ContentBasedDeduplication: 'true',
       SubscriptionsConfirmed: '2',
       SubscriptionsPending: '1',
+      KmsMasterKeyId: 'alias/orders',
     };
     engine.on('GetTopicAttributes', () =>
       snsOk(
@@ -250,6 +251,7 @@ describe('topics', () => {
         policy: entries.Policy,
         fifo: true,
         contentBasedDeduplication: true,
+        kmsKeyId: 'alias/orders',
         confirmed: 2,
         pending: 1,
       },
@@ -336,6 +338,36 @@ describe('topics', () => {
     expect(attributesOf(3).attributes).toEqual({ FifoTopic: 'true', ContentBasedDeduplication: 'false' });
   });
 
+  it('create a topic with a key and tags: the key is Attributes.KmsMasterKeyId, the tags are Tags, an empty value kept', async () => {
+    engine.on('CreateTopic', () => snsOk('CreateTopic', `<TopicArn>${TOPIC}</TopicArn>`));
+    const key = 'arn:aws:kms:us-east-1:000000000000:key/alpha';
+    await createTopic(
+      endpoint,
+      {
+        name: 'orders',
+        fifo: false,
+        contentBasedDeduplication: false,
+        kmsKeyId: key,
+        tags: [
+          { key: 'a', value: '1' },
+          { key: 'b', value: '' },
+        ],
+      },
+      signal(),
+    );
+    const params = engine.of('CreateTopic')[0]?.params ?? new URLSearchParams();
+    expect(params.get('Attributes.entry.1.key')).toBe('KmsMasterKeyId');
+    expect(params.get('Attributes.entry.1.value')).toBe(key);
+    expect(params.get('Tags.member.1.Key')).toBe('a');
+    expect(params.get('Tags.member.1.Value')).toBe('1');
+    expect(params.get('Tags.member.2.Key')).toBe('b');
+    expect(params.get('Tags.member.2.Value')).toBe('');
+
+    await createTopic(endpoint, { name: 'plain', fifo: false, contentBasedDeduplication: false, tags: [] }, signal());
+    const plain = engine.of('CreateTopic')[1]?.params ?? new URLSearchParams();
+    expect([...plain.keys()].filter((name) => name.startsWith('Tags') || name.startsWith('Attributes'))).toEqual([]);
+  });
+
   it("unsubscribe sends the subscription's ARN; delete a topic sends the topic's ARN", async () => {
     await unsubscribe(endpoint, `${TOPIC}:1`, signal());
     expect(engine.of('Unsubscribe')[0]?.params.get('SubscriptionArn')).toBe(`${TOPIC}:1`);
@@ -349,6 +381,8 @@ describe('topic settings', () => {
     { name: 'DisplayName', value: 'Local orders' },
     { name: 'DisplayName', value: '' },
     { name: 'Policy', value: ' {\n  "Statement": []\n} ' },
+    { name: 'KmsMasterKeyId', value: 'arn:aws:kms:us-east-1:000000000000:key/alpha' },
+    { name: 'KmsMasterKeyId', value: '' },
   ];
 
   it.each(settings)('sends only $name with the exact value "$value" for the given ARN', async (setting) => {

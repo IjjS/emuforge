@@ -184,6 +184,8 @@ export interface Topic {
   policy?: string;
   fifo: boolean;
   contentBasedDeduplication: boolean;
+  /** `KmsMasterKeyId` as the topic reports it, whatever form it was given in; absent when empty. */
+  kmsKeyId?: string;
   /** `SubscriptionsConfirmed`. */
   confirmed?: number;
   /** `SubscriptionsPending`. */
@@ -220,6 +222,10 @@ export async function getTopic(endpoint: string, arn: string, signal: AbortSigna
   if (policy !== undefined) {
     topic.policy = policy;
   }
+  const kmsKeyId = text(attributes['KmsMasterKeyId']);
+  if (kmsKeyId !== undefined) {
+    topic.kmsKeyId = kmsKeyId;
+  }
   const confirmed = wholeNumber(attributes['SubscriptionsConfirmed']);
   if (confirmed !== undefined) {
     topic.confirmed = confirmed;
@@ -231,8 +237,9 @@ export async function getTopic(endpoint: string, arn: string, signal: AbortSigna
   return { found: true, topic };
 }
 
+/** A setting saved by its own `SetTopicAttributes`; `KmsMasterKeyId` holds a key's ARN, or `''` to remove the key. */
 export interface TopicSetting {
-  name: 'DisplayName' | 'Policy';
+  name: 'DisplayName' | 'Policy' | 'KmsMasterKeyId';
   value: string;
 }
 
@@ -300,6 +307,10 @@ export interface NewTopic {
   fifo: boolean;
   /** Sent for a FIFO topic only. */
   contentBasedDeduplication: boolean;
+  /** The ARN of the key the topic is encrypted with; sent only when given. */
+  kmsKeyId?: string;
+  /** Sent only when there are some, an empty value kept. */
+  tags?: readonly TopicTag[];
 }
 
 /** `CreateTopic`: the topic's ARN as the emulator answered it. */
@@ -312,6 +323,9 @@ export async function createTopic(endpoint: string, topic: NewTopic, signal: Abo
     attributes['FifoTopic'] = 'true';
     attributes['ContentBasedDeduplication'] = topic.contentBasedDeduplication ? 'true' : 'false';
   }
+  if (topic.kmsKeyId !== undefined && topic.kmsKeyId !== '') {
+    attributes['KmsMasterKeyId'] = topic.kmsKeyId;
+  }
   const output = await sendRequest(
     OPERATIONS.createTopic,
     (abortSignal) =>
@@ -319,6 +333,9 @@ export async function createTopic(endpoint: string, topic: NewTopic, signal: Abo
         new CreateTopicCommand({
           Name: topic.name,
           ...(Object.keys(attributes).length === 0 ? {} : { Attributes: attributes }),
+          ...(topic.tags === undefined || topic.tags.length === 0
+            ? {}
+            : { Tags: topic.tags.map(({ key, value }) => ({ Key: key, Value: value })) }),
         }),
         { abortSignal },
       ),
