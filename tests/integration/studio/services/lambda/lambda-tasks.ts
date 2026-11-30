@@ -58,30 +58,8 @@ export function echoZip(version: 'v1' | 'v2'): Buffer {
   );
 }
 
-/** "node echo" (Node.js 22.x, `index.handler`): returns `{"got": <the event>}`. */
-export const NODE_ECHO = {
-  runtime: 'nodejs22.x',
-  handler: 'index.handler',
-  zip: () => storedZip('index.mjs', 'export const handler = async (event) => ({ got: event });\n'),
-};
-
-/** "raises": raises an error with `message`. */
-export function raisesZip(message: string): Buffer {
-  return pythonZip(`def lambda_handler(event, context):\n    raise Exception(${JSON.stringify(message)})\n`);
-}
-
-/** "slow": sleeps 3 seconds; made with a timeout of 1 second. */
-export function slowZip(): Buffer {
-  return pythonZip('import time\n\n\ndef lambda_handler(event, context):\n    time.sleep(3)\n    return "slept"\n');
-}
-
 /** The text "markup" prints and returns. */
 export const MARKUP = '<img src=x onerror=alert(1)>';
-export function markupZip(): Buffer {
-  return pythonZip(
-    `def lambda_handler(event, context):\n    print(${JSON.stringify(MARKUP)})\n    return ${JSON.stringify(MARKUP)}\n`,
-  );
-}
 
 /** "env": returns the value of the environment variable `GREETING`. */
 export function envZip(): Buffer {
@@ -97,16 +75,6 @@ export interface ChosenFile {
 
 export function zipFile(name: string, buffer: Buffer): ChosenFile {
   return { name, mimeType: 'application/zip', buffer };
-}
-
-/** `notes.zip`: plain text under a .zip name, which is no archive. */
-export function notAnArchiveFile(): ChosenFile {
-  return zipFile('notes.zip', Buffer.from('These are notes, not an archive.\n', 'utf8'));
-}
-
-/** `big.zip`: a real archive of one stored file of 13 MB, past what the emulator takes in one request. */
-export function bigZipFile(): ChosenFile {
-  return zipFile('big.zip', storedZip('big.txt', 'a'.repeat(13 * 1024 * 1024)));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -167,11 +135,9 @@ export const toConfiguration = (page: Page, name: string) => chooseTab(page, nam
 export const EVENT = 'Event';
 export const EVENT_JSON = 'Event JSON';
 export const INVOKE = 'Invoke';
-export const RESULT = 'Result';
 export const NOT_INVOKED = 'Not invoked yet';
 export const NOT_JSON = 'Enter the event as one JSON value.';
 export const SUCCEEDED = 'Succeeded';
-export const FUNCTION_ERROR = 'The function returned an error';
 export const REFUSED = 'The invocation was refused';
 export const RESPONSE = 'Response';
 export const LOG_TAIL = 'Log tail';
@@ -205,21 +171,6 @@ export async function outputText(page: Page, title: string): Promise<string | nu
   }, title);
 }
 
-/** The words of "Result" as shown: the whole text of the section, white space collapsed. */
-export async function resultText(page: Page): Promise<string> {
-  return page.evaluate((title) => {
-    const main = document.querySelector('main, [role="main"]');
-    const heading = main ? [...main.querySelectorAll('h2')].find((h) => h.innerText.trim() === title) : undefined;
-    if (!heading) return '';
-    // The section is the nearest element around its title that holds more than the title.
-    for (let at = heading.parentElement; at && at !== main; at = at.parentElement) {
-      const text = at.innerText.replace(/\s+/g, ' ').trim();
-      if (text !== title) return text;
-    }
-    return '';
-  }, RESULT);
-}
-
 /**
  * Types `event` (when given) into "Event JSON", chooses "Invoke" and waits for the emulator's answer to reach the
  * page: the engine's response to the invoke, then "Invoke" available again.
@@ -241,28 +192,15 @@ export async function invokeWith(page: Page, name: string, event?: string): Prom
 // ---------------------------------------------------------------------------------------------------------------
 
 export const PACKAGE = 'Package';
-export const CODE_SIZE = 'Code size';
-export const SHA_256 = 'SHA-256';
 export const UPLOAD = 'Upload';
-export const FILE = 'File';
-export const CHOOSE_ZIP = 'Choose a .zip file.';
 export const EDIT_RUNTIME = 'Edit runtime settings';
 export const SAVE = 'Save';
 
-export function notAnArchiveText(file: string): string {
-  return `${file} is not a .zip archive.`;
-}
-export function tooLargeText(file: string): string {
-  return `The emulator refused ${file} as too large.`;
-}
 export function uploadedText(name: string): string {
   return `Code uploaded to ${name}.`;
 }
 export function runtimeSavedText(name: string): string {
   return `Runtime settings of ${name} saved.`;
-}
-export function codeSizeText(bytes: number): string {
-  return `${String(bytes)} bytes`;
 }
 
 /** The file field of the page's main (the one a user's file chooser fills) and "Upload". */
@@ -272,12 +210,6 @@ export function upload(page: Page) {
     input: main.locator('input[type="file"]'),
     upload: main.getByRole('button', { name: UPLOAD, exact: true }),
   };
-}
-
-/** Chooses `file` in the file field, as the file chooser would. */
-export async function chooseFile(page: Page, file: ChosenFile): Promise<void> {
-  await upload(page).input.setInputFiles(file);
-  await expect(page.getByRole('main').getByText(file.name).first(), `the chosen file ${file.name}`).toBeVisible();
 }
 
 /** A dialog of the page by its title, with its "Save" and "Cancel". */
@@ -375,19 +307,9 @@ export async function shownVariables(page: Page): Promise<[string, string][]> {
   return read;
 }
 
-/** The keys of the editor's rows, in the rows' order, as its "Key" boxes hold them. */
-export async function editorKeys(boxes: Locator): Promise<string[]> {
-  return boxes.evaluateAll((found) => found.map((box) => (box as HTMLInputElement).value));
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // "Create Event Function": the code choice.
 // ---------------------------------------------------------------------------------------------------------------
-
-export const STARTER_CODE = 'Starter code';
-export const UPLOAD_ZIP = 'Upload a .zip file';
-export const HANDLER_FIELD = 'Handler';
-export const ENTER_HANDLER = 'Enter a handler.';
 
 /** Opens the page of `name` on "Test" and waits for the event field. */
 export async function openOnTest(page: Page, name: string): Promise<void> {

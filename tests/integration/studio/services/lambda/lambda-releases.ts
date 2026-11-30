@@ -2,14 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Page } from '@playwright/test';
 import { expect, type Ctx } from '../../support';
 import { checkPrefix } from '../../support/service-screens';
-import {
-  functionConfigurationDirect,
-  lambdaDirect,
-  qualifiedInvocation,
-  LambdaSeeded,
-  shownDirect,
-  storedZip,
-} from './lambda';
+import { settledFunction, lambdaDirect, qualifiedInvocation, LambdaSeeded, shownDirect, storedZip } from './lambda';
 import { functionPath } from './lambda-list';
 import { invokeWith, LOG_TAIL, outputText, RESPONSE } from './lambda-tasks';
 
@@ -54,9 +47,7 @@ export async function releaseFunction(ctx: Ctx, port: number, tag: string) {
   async function publishTwo() {
     const first = await publish();
     await request('PUT', ['code'], { ZipFile: handler('second-release').toString('base64') });
-    await expect
-      .poll(async () => (await functionConfigurationDirect(ctx, port, name))?.LastUpdateStatus)
-      .toBe('Successful');
+    await settledFunction(ctx, port, name, 'given');
     const second = await publish();
     expect(second).not.toBe(first);
     return { first, second };
@@ -86,30 +77,6 @@ export async function submitDialog(page: Page, label: string) {
 const select = panel.findSelect();
 export const targetTrigger = (page: Page) => page.locator(select.findTrigger().toSelector());
 const modalSelect = dialog.findSelect();
-
-export async function refreshTargets(page: Page, name: string, version: string) {
-  const base = '/2015-03-31/functions/' + encodeURIComponent(name);
-  const reread = (collection: string) =>
-    page
-      .waitForRequest(
-        (request) => request.method() === 'GET' && new URL(request.url()).pathname === base + '/' + collection,
-      )
-      .then((request) => request.response());
-  const [versions, aliases] = await Promise.all([
-    reread('versions'),
-    reread('aliases'),
-    page.getByRole('button', { name: 'Refresh', exact: true }).click(),
-  ]);
-  for (const response of [versions, aliases]) {
-    if (!response?.ok()) throw Error('Refresh did not return the release collection');
-    expect(await response.finished()).toBeNull();
-  }
-  await expect(targetTrigger(page)).toBeEnabled();
-  await targetTrigger(page).click();
-  const option = page.locator(select.findDropdown().findOptionByValue('live').toSelector());
-  await expect(option).toContainText('Version ' + version);
-  await option.click();
-}
 
 export const result = (page: Page) =>
   page.locator(panel.findContainer().toSelector()).filter({

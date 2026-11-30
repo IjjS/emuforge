@@ -92,8 +92,3 @@ export async function compareEvents(page: Page, events: { timestamp: number; mes
     expect(await message.textContent()).toBe(event.message);
   }
 }
-
-export const missingLog = (page: Page) =>
-  page
-    .locator(wrapper.findContainer().toSelector())
-    .filter({ has: page.getByRole('heading', { name: 'Log events' }) });

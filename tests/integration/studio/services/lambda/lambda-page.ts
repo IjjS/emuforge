@@ -30,13 +30,11 @@ export const PAGE_TABS = ['Test', 'Code', 'Monitor', 'Configuration', 'Versions 
 /** The sections and their fields, in order (R5.3, R5.5). */
 export const OVERVIEW = 'Function overview';
 export const DESCRIPTION = 'Description';
-export const LAST_MODIFIED = 'Last modified';
 export const FUNCTION_ARN = 'Function ARN';
 export const FUNCTION_URL = 'Function URL';
 export const RUNTIME_SETTINGS = 'Runtime settings';
 export const RUNTIME = 'Runtime';
 export const HANDLER = 'Handler';
-export const ARCHITECTURE = 'Architecture';
 
 /** The status while a function is not ready (R5.2). */
 export const BEING_CREATED = 'Being created';
@@ -49,8 +47,6 @@ export function notFoundSentence(name: string): string {
 /** The link of the "Function not found" content, and the list's crumb. */
 export const EVENT_FUNCTIONS = 'Event Functions';
 
-/** The failure states of a read (R10.1). */
-export const LOADING_FUNCTION = 'Loading function';
 export const FUNCTION_NOT_READ = 'The function could not be read.';
 export const LIST_NOT_READ = 'The function list could not be read.';
 export const RETRY = 'Retry';
@@ -161,22 +157,6 @@ export async function pairFirstLine(page: Page, section: string, label: string):
   );
 }
 
-/** The texts of the page's tabs, in order. */
-export async function tabNames(page: Page): Promise<string[]> {
-  return (await page.getByRole('main').getByRole('tab').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
-}
-
-/** Whether a link with exactly `text` as its name, or `href`, is in the page's main. */
-export async function isLinkInMain(page: Page, text: string): Promise<boolean> {
-  return page.evaluate((wanted) => {
-    const main = document.querySelector('main, [role="main"]');
-    if (!main) return false;
-    return [...main.querySelectorAll('a')].some(
-      (a) => (a.textContent ?? '').trim() === wanted || a.getAttribute('href') === wanted,
-    );
-  }, text);
-}
-
 /**
  * The link named `name` of the page's content: in the main, neither in the side navigation nor in the crumbs. `null`
  * when there is none.
@@ -224,14 +204,9 @@ export function runtimeOf(label: string): { label: string; id: string; handler: 
   return r;
 }
 
-/** The field messages (R6.4). */
-export const ENTER_NAME = 'Enter a function name.';
 export const NAME_TOO_LONG = 'The name can have up to 64 characters.';
 export const NAME_ALPHABET = 'Use only letters, digits, hyphens (-) and underscores (_).';
-export const CHOOSE_ROLE = 'Choose a role.';
 
-/** The roles select's states (R6.2, R9.4). */
-export const LOADING_ROLES = 'Loading roles';
 export const NO_ROLES = 'No roles';
 
 /** The Flashbar item once `CreateFunction` answered 201 (R6.5); `role` is the role "Create default role" made. */
@@ -244,9 +219,6 @@ export function createdFlash(name: string, role: string | null): string {
 /** The failure of `CreateFunction` above the buttons (R10.3), and the sentence about a role left behind (R6.5). */
 export const CREATE_FAILED = 'Creating the function failed';
 export const ROLE_STILL_THERE = 'was created in the local emulator and is still there.';
-export function roleStillThere(role: string): string {
-  return `The role “${role}” was created in the local emulator and is still there.`;
-}
 
 /** The form's parts a check acts on or reads. */
 export function createForm(page: Page) {
@@ -342,33 +314,6 @@ export async function formKeeps(page: Page, values: FormValues): Promise<string[
   return problems;
 }
 
-/**
- * Whether `message` is shown under the field labelled `label`: an element whose text is exactly `message`, and the
- * first element around it that holds a `label` holds the one with the text `label`.
- */
-export async function messageUnder(page: Page, label: string, message: string): Promise<boolean> {
-  return page.evaluate(
-    ([field, wanted]) => {
-      const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
-      const main = document.querySelector('main, [role="main"]');
-      if (!main) return false;
-      const holders = [...main.querySelectorAll('*')].filter(
-        (el) =>
-          norm((el as HTMLElement).innerText ?? '') === wanted &&
-          ![...el.children].some((c) => norm((c as HTMLElement).innerText ?? '') === wanted),
-      );
-      return holders.some((el) => {
-        for (let at = el.parentElement; at && at !== main; at = at.parentElement) {
-          const labels = [...at.querySelectorAll('label')];
-          if (labels.length > 0) return labels.some((l) => norm(l.innerText) === field);
-        }
-        return false;
-      });
-    },
-    [label, message],
-  );
-}
-
 /** Whether every one of `parts` is in one text block of the main that lies above the button "Create Event Function". */
 export async function shownAboveButtons(page: Page, parts: string[]): Promise<boolean> {
   return page.evaluate(
@@ -388,27 +333,6 @@ export async function shownAboveButtons(page: Page, parts: string[]): Promise<bo
     },
     [parts, CREATE] as [string[], string],
   );
-}
-
-/** The texts of the options the open select lists now, in order, each white space collapsed. */
-export async function optionTexts(page: Page): Promise<string[]> {
-  return (await page.getByRole('option').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
-}
-
-/**
- * The labels of the options the open select lists now, in order: `optionTexts` without what the select adds to the
- * chosen option for a screen reader ("<label> Selected <label>").
- */
-export async function optionLabels(page: Page): Promise<string[]> {
-  return (await optionTexts(page)).map((t) => {
-    const at = t.indexOf(' Selected ');
-    return at > 0 && t.slice(at + ' Selected '.length) === t.slice(0, at) ? t.slice(0, at) : t;
-  });
-}
-
-/** The first word of each option the open select lists: a role's name (R6.2: its name, then its path). */
-export async function optionNames(page: Page): Promise<string[]> {
-  return (await optionTexts(page)).map((t) => t.split(' ')[0]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
