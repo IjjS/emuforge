@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../lib/aws/client-factory';
-import { standardQueueChoices, standardTopicChoices } from './queue-topic-choices';
+import {
+  noQueuesText,
+  queueChoices,
+  type QueueItem,
+  type QueueNarrowing,
+  standardQueueChoices,
+  standardTopicChoices,
+} from './queue-topic-choices';
 
 // The test plays the engine behind the page's `fetch`: SQS answers in its JSON protocol (`x-amz-target`), SNS in the
 // query protocol's XML, as the emulator and the engine answer them.
@@ -172,4 +179,144 @@ it.each([
   handlers.ListTopics = () => listTopicsXml([topicArn('alerts')]);
   handlers[operation] = () => new Response(null, { status: 501 });
   await expect(read()).rejects.toMatchObject({ failure: { kind: 'not-implemented', operation } });
+});
+
+// Issue 681: the queues of any kind (design 2.1).
+
+const anyQueues = (narrowing: QueueNarrowing, text = '', token?: string) =>
+  queueChoices(endpoint, narrowing).read(endpoint, text, token, new AbortController().signal);
+const describe681 = (narrowing: QueueNarrowing, items: QueueItem[]) =>
+  items.map(queueChoices(endpoint, narrowing).optionOf);
+const attributeReads = () =>
+  sent.filter(({ operation }) => operation === 'GetQueueAttributes').map(({ body }) => body.QueueUrl);
+
+it('offers only the standard queues for kind standard, by ARN, name and kind, and reads no FIFO queue', async () => {
+  handlers.ListQueues = () => ({ QueueUrls: [url('orders'), url('events.fifo')] });
+
+  const page = await anyQueues({ kind: 'standard' });
+  expect(describe681({ kind: 'standard' }, page.items)).toStrictEqual([
+    { value: sqsArn('orders'), label: 'orders', description: `Standard · ${sqsArn('orders')}` },
+  ]);
+  expect(attributeReads()).toEqual([url('orders')]);
+});
+
+it('offers only the FIFO queues for kind fifo, and both for kind any, each described by its kind', async () => {
+  handlers.ListQueues = () => ({ QueueUrls: [url('orders'), url('events.fifo')] });
+
+  const fifo = await anyQueues({ kind: 'fifo' });
+  expect(describe681({ kind: 'fifo' }, fifo.items)).toStrictEqual([
+    { value: sqsArn('events.fifo'), label: 'events.fifo', description: `FIFO · ${sqsArn('events.fifo')}` },
+  ]);
+  const both = await anyQueues({ kind: 'any' });
+  expect(describe681({ kind: 'any' }, both.items).map(({ description }) => description)).toEqual([
+    `Standard · ${sqsArn('orders')}`,
+    `FIFO · ${sqsArn('events.fifo')}`,
+  ]);
+});
+
+it('sends the typed text as QueueNamePrefix, and none without a text', async () => {
+  await anyQueues({ kind: 'any' }, 'ord');
+  await anyQueues({ kind: 'any' });
+  expect(sent.filter(({ operation }) => operation === 'ListQueues').map(({ body }) => body.QueueNamePrefix)).toEqual([
+    'ord',
+    undefined,
+  ]);
+  expect(queueChoices(endpoint, { kind: 'any' }).filtering).toBe('sent');
+});
+
+it('reads on past a page with no queue of the kind, and offers more by the token of a page with a choice', async () => {
+  handlers.ListQueues = ({ body }) => {
+    if (body.NextToken === undefined) return { QueueUrls: [url('ordered.fifo')], NextToken: 'page-2' };
+    if (body.NextToken === 'page-2') return { QueueUrls: [url('standard')], NextToken: 'page-3' };
+    return { QueueUrls: [url('later')] };
+  };
+
+  const first = await anyQueues({ kind: 'standard' });
+  expect(first.items.map(({ name }) => name)).toEqual(['standard']);
+  expect(first.next).toBe('page-3');
+  const second = await anyQueues({ kind: 'standard' }, '', first.next);
+  expect(second.items.map(({ name }) => name)).toEqual(['later']);
+  expect(second.next).toBeUndefined();
+});
+
+it('leaves out the queues it is told to', async () => {
+  handlers.ListQueues = () => ({ QueueUrls: [url('self'), url('other')] });
+  const page = await anyQueues({ kind: 'any', without: [sqsArn('self')] });
+  expect(page.items.map(({ name }) => name)).toEqual(['other']);
+});
+
+it('reads the redrive allow policy for a dead-letter choice: denyAll left out, byQueue marked', async () => {
+  const policies: Record<string, string | undefined> = {
+    denied: JSON.stringify({ redrivePermission: 'denyAll' }),
+    named: JSON.stringify({ redrivePermission: 'byQueue', sourceQueueArns: [sqsArn('src')] }),
+    open: JSON.stringify({ redrivePermission: 'allowAll' }),
+    none: undefined,
+  };
+  handlers.ListQueues = () => ({ QueueUrls: Object.keys(policies).map(url) });
+  handlers.GetQueueAttributes = ({ body }) => {
+    const name = String(body.QueueUrl).split('/').at(-1) ?? '';
+    const policy = policies[name];
+    return { Attributes: { QueueArn: sqsArn(name), ...(policy === undefined ? {} : { RedriveAllowPolicy: policy }) } };
+  };
+
+  const narrowing: QueueNarrowing = { kind: 'standard', redriveAllow: true };
+  const page = await anyQueues(narrowing);
+  expect(describe681(narrowing, page.items).map(({ label, description }) => [label, description])).toEqual([
+    ['named', `Standard · ${sqsArn('named')} · Allows only the source queues it names`],
+    ['open', `Standard · ${sqsArn('open')}`],
+    ['none', `Standard · ${sqsArn('none')}`],
+  ]);
+  expect(
+    sent.filter(({ operation }) => operation === 'GetQueueAttributes').map(({ body }) => body.AttributeNames),
+  ).toEqual(Array(4).fill(['QueueArn', 'RedriveAllowPolicy']));
+
+  sent = [];
+  const plain = await anyQueues({ kind: 'standard' });
+  expect(plain.items.map(({ name, byQueue }) => [name, byQueue])).toEqual([
+    ['denied', false],
+    ['named', false],
+    ['open', false],
+    ['none', false],
+  ]);
+  expect(
+    sent.filter(({ operation }) => operation === 'GetQueueAttributes').map(({ body }) => body.AttributeNames),
+  ).toEqual(Array(4).fill(['QueueArn']));
+});
+
+it('holds the queue URL as ListQueues gave it', async () => {
+  handlers.ListQueues = () => ({ QueueUrls: [url('orders'), url('events.fifo')] });
+  const page = await anyQueues({ kind: 'any' });
+  expect(page.items).toStrictEqual([
+    { arn: sqsArn('orders'), name: 'orders', url: url('orders'), fifo: false, byQueue: false },
+    { arn: sqsArn('events.fifo'), name: 'events.fifo', url: url('events.fifo'), fifo: true, byQueue: false },
+  ]);
+});
+
+it('keys each narrowing apart, and the same narrowing alike', () => {
+  const key = (narrowing: QueueNarrowing) => queueChoices(endpoint, narrowing).key;
+  expect(key({ kind: 'standard' })).toEqual(key({ kind: 'standard', redriveAllow: false, without: [] }));
+  const keys = [
+    key({ kind: 'standard' }),
+    key({ kind: 'fifo' }),
+    key({ kind: 'any' }),
+    key({ kind: 'standard', redriveAllow: true }),
+    key({ kind: 'standard', without: [sqsArn('a')] }),
+    key({ kind: 'standard', without: [sqsArn('b')] }),
+  ].map((k) => JSON.stringify(k));
+  expect(new Set(keys).size).toBe(keys.length);
+  expect(key({ kind: 'any' }).slice(0, 3)).toEqual(['aws', 'area', 'queue-choices']);
+  expect(queueChoices(endpoint, { kind: 'any' }).readAgainOnOpen).toBe(true);
+});
+
+it('says there are no queues of the kind', () => {
+  expect(noQueuesText('standard')).toBe('No standard queues in the emulator');
+  expect(noQueuesText('fifo')).toBe('No FIFO queues in the emulator');
+  expect(noQueuesText('any')).toBe('No queues in the emulator');
+});
+
+it.each(['ListQueues', 'GetQueueAttributes'])('names %s when the queue read answers 501', async (operation) => {
+  handlers.ListQueues = () => ({ QueueUrls: [url('orders')] });
+  handlers[operation] = () => new Response(null, { status: 501 });
+  await expect(anyQueues({ kind: 'any' })).rejects.toMatchObject({ failure: { kind: 'not-implemented', operation } });
+  expect(queueChoices(endpoint, { kind: 'any' }).operation).toBe('ListQueues');
 });
