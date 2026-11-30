@@ -999,6 +999,25 @@ describe('issue 467', () => {
     expect(kindsIn(valueElement('Last modified'))).toEqual(['fixed']);
   });
 
+  it('"Copy Function ARN" pressed: "Function ARN copied" and the ARN of the read on the clipboard; "Copy Function URL": "Function URL copied" and the URL of the read (issue 730)', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    await openLoaded();
+
+    fireEvent.click(within(valueElement('Function ARN')).getByRole('button', { name: 'Copy Function ARN' }));
+    await waitFor(() => {
+      expect(within(valueElement('Function ARN')).getByText('Function ARN copied')).toBeInTheDocument();
+    });
+    expect(writeText).toHaveBeenLastCalledWith(`${ACCOUNT_ARN}:orders`);
+
+    fireEvent.click(within(valueElement('Function URL')).getByRole('button', { name: 'Copy Function URL' }));
+    await waitFor(() => {
+      expect(within(valueElement('Function URL')).getByText('Function URL copied')).toBeInTheDocument();
+    });
+    expect(writeText).toHaveBeenLastCalledWith(ORDERS.url);
+    expect(writeText).toHaveBeenCalledTimes(2);
+  });
+
   it('without a URL, a URL the emulator answers 501 for and a URL that was not read: no "Copy Function URL"; the field shows what it did', async () => {
     const cases: [() => void, FakeFunction, string][] = [
       [() => undefined, withoutUrl(ORDERS), '-'],
