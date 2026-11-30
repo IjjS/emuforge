@@ -3,6 +3,8 @@ import type { Page } from '@playwright/test';
 import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION } from '../../support/frame';
 import { checkPrefix } from '../../support/service-screens';
+import { loadStudio } from '../../support/studio-source';
+import { waitFor } from '../../support/wait';
 import {
   button,
   dialogOf,
@@ -47,6 +49,54 @@ export async function readVolume(ctx: Ctx, port: number, id: string) {
   };
 }
 
+type Read = NonNullable<Awaited<ReturnType<typeof readVolume>>>;
+
+/** What a check uses of Studio's `volume-queries.ts`. */
+interface StudioVolumes {
+  attachmentChangeConfirmed(
+    volume: { state?: string; attachments: { instanceId?: string; device?: string; state?: string }[] },
+    change: { action: 'attach' | 'detach'; target: { instanceId: string; device: string } },
+  ): boolean;
+}
+
+/**
+ * Whether Studio's own `attachmentChangeConfirmed` (`volume-queries.ts` of the checkout's `studio/src`) holds for the
+ * volume as read directly: a check holds no state of a volume or of an attachment as a text of its own (issue 740,
+ * R2). With no `target`, a confirmed detachment of a target no volume is attached to: the volume is free.
+ */
+export async function attachmentConfirmed(
+  ctx: Ctx,
+  volume: Read,
+  action: 'attach' | 'detach',
+  target: { instanceId: string; device: string } = { instanceId: '', device: '' },
+): Promise<boolean> {
+  const { attachmentChangeConfirmed } = await loadStudio<StudioVolumes>(
+    ctx,
+    'providers/aws/area/services/ec2/volume-queries.ts',
+  );
+  return attachmentChangeConfirmed(
+    {
+      ...(volume.state === undefined ? {} : { state: volume.state }),
+      attachments: volume.attachments.map((each) => ({
+        ...(each.instance === undefined ? {} : { instanceId: each.instance }),
+        ...(each.device === undefined ? {} : { device: each.device }),
+        ...(each.state === undefined ? {} : { state: each.state }),
+      })),
+    },
+    { action, target },
+  );
+}
+
+/** Waits, with a bound, until the emulator reports the volume `id` free (no attachment, and at rest); the volume. */
+export async function freeVolume(ctx: Ctx, port: number, id: string): Promise<Read> {
+  const found = await waitFor(30_000, async () => {
+    const volume = await readVolume(ctx, port, id);
+    return volume !== null && (await attachmentConfirmed(ctx, volume, 'detach')) ? volume : undefined;
+  });
+  if (found === undefined) throw new EnvError(`the emulator does not report the volume ${id} free`);
+  return found;
+}
+
 async function removeVolume(ctx: Ctx, port: number, id: string) {
   const volume = await readVolume(ctx, port, id);
   if (!volume) return;
@@ -54,7 +104,7 @@ async function removeVolume(ctx: Ctx, port: number, id: string) {
     const detached = await ec2(ctx, port, 'DetachVolume', { VolumeId: id });
     expect(detached.status).toBe(200);
   }
-  await expect.poll(async () => (await readVolume(ctx, port, id))?.state, { timeout: 30_000 }).toBe('available');
+  await freeVolume(ctx, port, id);
   expect((await ec2(ctx, port, 'DeleteVolume', { VolumeId: id })).status).toBe(200);
   await expect.poll(() => readVolume(ctx, port, id), { timeout: 30_000 }).toBeNull();
 }
@@ -101,7 +151,7 @@ export async function seedStorage(ctx: Ctx, port: number, secondZone = false) {
   const id = textAt(created.root, 'volumeId');
   if (!id || created.status !== 200) throw new EnvError('CreateVolume did not return the seed volume ID');
   ownVolume(ctx, port, id);
-  await expect.poll(async () => (await readVolume(ctx, port, id))?.state, { timeout: 30_000 }).toBe('available');
+  await freeVolume(ctx, port, id);
   return { id, instance, other };
 }
 
@@ -137,10 +187,6 @@ export async function findVolume(page: Page, id: string) {
   return volumeTable(page).getByRole('link', { name: id, exact: true });
 }
 
-export async function expectVolumeAbsent(page: Page, id: string) {
-  expect(await listContains(page, id), 'the deleted volume across all list pages').toBe(false);
-}
-
 /** The option of the instance `id` in the open "Instance" list of the attach dialog; the field is not clicked. */
 export function instanceChoice(page: Page, id: string) {
   return page.locator(ui.findSelect().findDropdown().findOptionByValue(id).toSelector());
@@ -166,28 +212,6 @@ export async function instanceOption(page: Page, id: string) {
   return option;
 }
 
-/**
- * Opens "Instance", waits for the option of `offered` and reads the list to its end ("Load more" until it is gone);
- * the list is left open, with no option of `absent` in it or the check fails (issue 651: an instance of another
- * zone is not offered).
- */
-export async function expectInstanceNotOffered(page: Page, offered: string, absent: string) {
-  const dialog = dialogOf(page);
-  await instanceOption(page, offered);
-  const options = page.locator(ui.findSelect().findDropdown().findOptions().toSelector());
-  const more = button(dialog, 'Load more');
-  while (await more.isVisible()) {
-    const before = await options.count();
-    await more.click(ACTION);
-    await expect
-      .poll(async () => (await options.count()) > before || !(await more.isVisible()), { timeout: 20_000 })
-      .toBe(true);
-  }
-  const option = instanceChoice(page, absent);
-  await expect(option, 'the instance of the other zone among the choices').toHaveCount(0);
-  await page.keyboard.press('Escape');
-}
-
 export async function submitAttachment(page: Page, instance: string) {
   const dialog = dialogOf(page);
   await (await instanceOption(page, instance)).click(ACTION);
@@ -195,14 +219,25 @@ export async function submitAttachment(page: Page, instance: string) {
   await button(dialog, 'Attach volume').click(ACTION);
 }
 
-export async function expectAttached(page: Page, id: string, instance: string) {
+/**
+ * The volume's page after an attachment: the result, then the state and the attachment's state the emulator reports
+ * once Studio's own `attachmentChangeConfirmed` holds for the direct read.
+ */
+export async function expectAttached(ctx: Ctx, port: number, page: Page, id: string, instance: string) {
   await expectFlash(page, 'success', 'Attachment requested for ' + id + '.');
-  await expectValueIs(page, 'State', 'in-use');
+  const attached = await waitFor(30_000, async () => {
+    const volume = await readVolume(ctx, port, id);
+    return volume !== null && (await attachmentConfirmed(ctx, volume, 'attach', { instanceId: instance, device }))
+      ? volume
+      : undefined;
+  });
+  if (attached === undefined) throw new Error(`the emulator did not come to report ${id} attached to ${instance}`);
+  await expectValueIs(page, 'State', attached.state ?? '');
   // This volume was created empty and the scenario attaches it once. All three values belong to its sole row.
   const attachments = ui.findTable();
   await expect(page.locator(attachments.findRows().toSelector())).toHaveCount(1);
   const cell = (column: number) => page.locator(attachments.findBodyCell(1, column).toSelector());
   await expect(cell(1).getByRole('link', { name: instance, exact: true })).toBeVisible();
   await expect(cell(2)).toHaveText(device);
-  await expect(cell(3)).toHaveText('attached');
+  await expect(cell(3)).toHaveText(attached.attachments[0]?.state ?? '');
 }

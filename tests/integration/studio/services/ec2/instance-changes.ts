@@ -1,10 +1,10 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { EnvError, expect, startStack, type Ctx } from '../../support';
 import { ACTION } from '../../support/frame';
 import { checkPrefix } from '../../support/service-screens';
 import {
-  button, dialogOf, ec2, Ec2Seeded, field, instanceDirect, instancePath, open, tableOf, textAt, world,
+  button, dialogOf, ec2, Ec2Seeded, instanceDirect, instancePath, open, tableOf, textAt, world,
 } from './ec2';
 
 export const ui = createWrapper();
@@ -41,17 +41,6 @@ export async function submit(page: Page, name = 'Save changes') {
 export async function save(page: Page, name?: string) {
   await submit(page, name);
   await expect(dialogOf(page)).toHaveCount(0);
-}
-
-export function nativeInput(scope: Locator) {
-  return scope.locator(ui.findInput().findNativeInput().toSelector().replace(/^body /, ''));
-}
-
-export async function userDataField(page: Page) {
-  const dialog = await edit(page, 'Edit user data');
-  const input = field(dialog, 'User data').locator(ui.findTextarea().findNativeTextarea().toSelector().replace(/^body /, ''));
-  await expect(input).toBeEditable();
-  return input;
 }
 
 /** Read the value and its explanation separately from the adjacent editing action and its instructions. */

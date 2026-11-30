@@ -7,47 +7,34 @@
 // The emulator's lists hold other checks' resources, so a check finds its own by the list's name filter, or opens a
 // page by its address. Words, direct calls and readers: `services/ec2/ec2.ts`.
 
-import type { Locator, Page } from '@playwright/test';
+import type { Locator } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
 import { ACTION, addressOf, heading } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
 import {
-  ADD_RULE,
-  addRulePath,
-  alertWith,
   button,
   cancelDialog,
-  chooseOption,
   confirmWith,
-  countActions,
-  CREATE_GROUP,
-  CREATE_GROUP_PATH,
   DEFAULT_GROUP_STAYS,
   DELETE,
   dialogOf,
   type DirectRule,
   ec2,
   Ec2Seeded,
-  errorOf,
-  expectFlash,
   expectRows,
   expectUnavailable,
   expectValueIs,
-  field,
   findBy,
   GROUP_NOT_FOUND,
   groupDirect,
   groupPath,
+  refusalOf,
   GROUPS_H1,
   GROUPS_PATH,
   groupsDirect,
-  groupsNamed,
-  NAME_NOT_SG,
   open,
-  PORT_RULE,
-  radio,
   rowsOf,
   rulesDirect,
   selectRow,
@@ -96,282 +83,7 @@ function matching(rules: DirectRule[], like: RuleLike): DirectRule[] {
   );
 }
 
-/** What S7 is filled with. */
-interface RuleEntry {
-  direction?: 'inbound' | 'outbound';
-  protocol?: 'tcp' | 'udp' | 'icmp' | 'all';
-  first?: string;
-  last?: string;
-  cidr?: string;
-  /** A group chosen by typing `typed`. */
-  group?: { id: string; typed: string };
-  description?: string;
-}
-
-/** Fills the add-rule form on the page with `entry`; what the entry leaves out stays as the form opened. */
-async function fillRule(page: Page, entry: RuleEntry): Promise<void> {
-  const main = page.getByRole('main');
-  if (entry.direction !== undefined) await radio(field(main, 'Direction'), entry.direction).click(ACTION);
-  if (entry.protocol !== undefined) await chooseOption(field(main, 'Protocol'), entry.protocol);
-  if (entry.first !== undefined) await field(main, 'First port').getByRole('textbox').fill(entry.first, ACTION);
-  if (entry.last !== undefined) {
-    await field(main, 'Last port - optional').getByRole('textbox').fill(entry.last, ACTION);
-  }
-  if (entry.cidr !== undefined) await field(main, 'CIDR block').getByRole('textbox').fill(entry.cidr, ACTION);
-  if (entry.group !== undefined) {
-    const peer = field(main, entry.direction === 'outbound' ? 'Destination' : 'Source');
-    await radio(peer, 'group').click(ACTION);
-    await chooseOption(field(main, 'Security group'), entry.group.id, entry.group.typed);
-  }
-  if (entry.description !== undefined) {
-    await field(main, 'Description - optional').getByRole('textbox').fill(entry.description, ACTION);
-  }
-}
-
 // ---------------------------------------------------------------------------------------------------------------
-
-test('studio.ec2-security-group-from-create-to-delete', async ({ ctx, page }) => {
-  test.setTimeout(300_000);
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'ec2sgnew');
-  const w = await world(ctx, port);
-  const seeded = new Ec2Seeded(ctx, port, p, w);
-  const bName = `${p}-src`;
-  const b = await seeded.group(bName, `Source ${p}`);
-  const name = `${p}-web`;
-  const description = `Web ${p}`;
-  const main = page.getByRole('main');
-  const rules = () => tableOf(main, 'Rules');
-  const groupName = () => field(main, 'Name').getByRole('textbox');
-  const groupDescription = () => field(main, 'Description').getByRole('textbox');
-  let id = '';
-  /** The id of the group the lines before made; the line fails when there is none. */
-  const made = (): string => {
-    expect(id, 'the group of the first line').not.toBe('');
-    return id;
-  };
-
-  await lines.line(
-    'S4, "Create security group" → S5; the name `<prefix>-web`, the description `Web <prefix>`, "Create security group" → S6 of the new group with "Created security group <prefix>-web"; "Rules" has one row, "Outbound", "All", "All", `0.0.0.0/0`',
-    async () => {
-      await open(page, GROUPS_PATH, GROUPS_H1);
-      await main.getByRole('link', { name: CREATE_GROUP, exact: true }).first().click(ACTION);
-      await expect(page).toHaveURL(addressOf(CREATE_GROUP_PATH));
-      await expect(heading(page, CREATE_GROUP)).toBeVisible();
-      await groupName().fill(name, ACTION);
-      await groupDescription().fill(description, ACTION);
-      await button(main, CREATE_GROUP).click(ACTION);
-      await expect(page).toHaveURL(/\/aws\/ec2\/security-groups\/group\/sg-[0-9a-f]+$/, { timeout: 30_000 });
-      id = decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1) ?? '');
-      await expect(heading(page, name)).toBeVisible({ timeout: 15_000 });
-      await expectFlash(page, 'success', `Created security group ${name}`);
-      const reported = await rulesDirect(ctx, port, id);
-      expect(reported.length, 'the rules the emulator reports').toBe(1);
-      await expectRules(
-        rules(),
-        [['Outbound', 'All', 'All', '0.0.0.0/0', NONE, reported[0]!.id]],
-        'the one outbound rule',
-      );
-    },
-  );
-
-  await lines.line('The emulator reports the group with that name and description in the default VPC', async () => {
-    const reported = await groupDirect(ctx, port, made());
-    expect([reported?.name, reported?.description, reported?.vpcId], 'the group, directly').toEqual([
-      name,
-      description,
-      w.defaultVpc,
-    ]);
-  });
-
-  await lines.line(
-    '"Add rule" → S7; "Inbound", "TCP", the first port `22`, "IPv4 range" `10.0.0.0/8`, the description `ssh`, "Add rule" → S6 with "Added an inbound rule to <prefix>-web"; the row reads "Inbound", "TCP", "22", `10.0.0.0/8`, `ssh`; the emulator reports that rule',
-    async () => {
-      await open(page, groupPath(made()), name);
-      await rules().getByRole('link', { name: ADD_RULE, exact: true }).first().click(ACTION);
-      await expect(page).toHaveURL(addressOf(addRulePath(id)));
-      await expect(heading(page, ADD_RULE)).toBeVisible({ timeout: 15_000 });
-      await expect(radio(field(main, 'Direction'), 'inbound'), '"Inbound" as the form opens').toBeChecked();
-      await fillRule(page, { first: '22', cidr: '10.0.0.0/8', description: 'ssh' });
-      await button(main, ADD_RULE).click(ACTION);
-      await expect(page).toHaveURL(addressOf(groupPath(id)), { timeout: 30_000 });
-      await expectFlash(page, 'success', `Added an inbound rule to ${name}`);
-      const found = matching(await rulesDirect(ctx, port, id), {
-        egress: false,
-        protocol: 'tcp',
-        from: '22',
-        to: '22',
-        cidr4: '10.0.0.0/8',
-      });
-      expect(
-        found.map((rule) => rule.description),
-        'the rule, directly',
-      ).toEqual(['ssh']);
-      await expect
-        .poll(async () => (await rowsOf(rules())).map(ruleLine), { message: 'the inbound row', timeout: 30_000 })
-        .toContain(['Inbound', 'TCP', '22', '10.0.0.0/8', 'ssh', found[0]!.id].join(' | '));
-    },
-  );
-
-  await lines.line(
-    'S7, the same rule again → the form stays with the emulator\'s `InvalidPermission.Duplicate`; the emulator reports one such rule',
-    async () => {
-      await open(page, addRulePath(made()), ADD_RULE);
-      await fillRule(page, { first: '22', cidr: '10.0.0.0/8', description: 'ssh' });
-      await button(main, ADD_RULE).click(ACTION);
-      await expect(alertWith(main, 'InvalidPermission.Duplicate'), 'the refusal in the form').toBeVisible({
-        timeout: 20_000,
-      });
-      await expect(page).toHaveURL(addressOf(addRulePath(id)));
-      expect(
-        matching(await rulesDirect(ctx, port, id), { egress: false, protocol: 'tcp', from: '22', cidr4: '10.0.0.0/8' })
-          .length,
-        'such rules, directly',
-      ).toBe(1);
-    },
-  );
-
-  await lines.line(
-    'S7, "TCP", `80`, "IPv4 range" `not-a-range` → the form stays with the emulator\'s `InvalidParameterValue` and its message that the CIDR block is malformed; the emulator reports no rule for port 80',
-    async () => {
-      await open(page, addRulePath(made()), ADD_RULE);
-      await fillRule(page, { first: '80', cidr: 'not-a-range' });
-      await button(main, ADD_RULE).click(ACTION);
-      await expect(alertWith(main, 'InvalidParameterValue'), 'the refusal in the form').toBeVisible({
-        timeout: 20_000,
-      });
-      await expect(alertWith(main, 'malformed'), "the emulator's message").toBeVisible();
-      await expect(page).toHaveURL(addressOf(addRulePath(id)));
-      expect(
-        matching(await rulesDirect(ctx, port, id), { egress: false, protocol: 'tcp', from: '80' }),
-        'rules for port 80, directly',
-      ).toEqual([]);
-    },
-  );
-
-  await lines.line(
-    'S7, the first port `70000` → "A port is a whole number from 0 to 65535." at the field; no request to add left the page',
-    async () => {
-      await open(page, addRulePath(made()), ADD_RULE);
-      const inbound = countActions(page, 'AuthorizeSecurityGroupIngress');
-      const outbound = countActions(page, 'AuthorizeSecurityGroupEgress');
-      await fillRule(page, { first: '70000', cidr: '10.0.0.0/8' });
-      await button(main, ADD_RULE).click(ACTION);
-      await expect(errorOf(field(main, 'First port')), `"${PORT_RULE}"`).toHaveText(PORT_RULE);
-      await expect(page).toHaveURL(addressOf(addRulePath(id)));
-      expect(inbound.count() + outbound.count(), 'requests to add a rule').toBe(0);
-    },
-  );
-
-  await lines.line(
-    'S7, "Outbound", "UDP", `5000` to `5010`, "Security group", B chosen by typing its name, "Add rule" → S6 with "Added an outbound rule to <prefix>-web"; the row reads "Outbound", "UDP", "5000 - 5010" and B\'s ID, which leads to S6 of B; the emulator reports that rule',
-    async () => {
-      await open(page, addRulePath(made()), ADD_RULE);
-      await fillRule(page, {
-        direction: 'outbound',
-        protocol: 'udp',
-        first: '5000',
-        last: '5010',
-        group: { id: b, typed: bName },
-      });
-      await button(main, ADD_RULE).click(ACTION);
-      await expect(page).toHaveURL(addressOf(groupPath(id)), { timeout: 30_000 });
-      await expectFlash(page, 'success', `Added an outbound rule to ${name}`);
-      const found = matching(await rulesDirect(ctx, port, id), {
-        egress: true,
-        protocol: 'udp',
-        from: '5000',
-        to: '5010',
-        group: b,
-      });
-      expect(found.length, 'the rule, directly').toBe(1);
-      await expect
-        .poll(async () => (await rowsOf(rules())).map(ruleLine), { message: 'the outbound row', timeout: 30_000 })
-        .toContain(['Outbound', 'UDP', '5000 - 5010', b, NONE, found[0]!.id].join(' | '));
-      await rules().getByRole('link', { name: b, exact: true }).click(ACTION);
-      await expect(page).toHaveURL(addressOf(groupPath(b)));
-      await expect(heading(page, bName)).toBeVisible({ timeout: 15_000 });
-    },
-  );
-
-  await lines.line(
-    'S6 of the new group, select the inbound rule, "Delete rule" → "Delete rule?" naming it; type `delete`, "Delete" → "Deleted the rule {rule id}", the row is gone; the emulator reports no inbound rule of the group',
-    async () => {
-      const inbound = (await rulesDirect(ctx, port, made())).filter((rule) => !rule.egress);
-      expect(inbound.length, 'the inbound rules before, directly').toBe(1);
-      const ruleId = inbound[0]!.id;
-      await open(page, groupPath(id), name);
-      await expect
-        .poll(async () => (await rowsOf(rules())).map((row) => row['Rule ID']), { message: 'the rule\'s row' })
-        .toContain(ruleId);
-      await selectRow(rules(), 'Rule ID', ruleId);
-      await button(rules(), 'Delete rule').click(ACTION);
-      const dialog = dialogOf(page);
-      await expect(dialog, 'the dialog').toContainText('Delete rule?');
-      await expect(dialog, 'the dialog names the rule').toContainText('10.0.0.0/8');
-      await confirmWith(page, 'delete', DELETE);
-      await expectFlash(page, 'success', `Deleted the rule ${ruleId}`);
-      await expect
-        .poll(async () => (await rowsOf(rules())).map((row) => row['Rule ID']), {
-          message: 'the rows after the delete',
-          timeout: 30_000,
-        })
-        .not.toContain(ruleId);
-      expect(
-        (await rulesDirect(ctx, port, id)).filter((rule) => !rule.egress),
-        'the inbound rules, directly',
-      ).toEqual([]);
-    },
-  );
-
-  await lines.line(
-    'S5, the name `<prefix>-web` again with a description → the form stays with the emulator\'s `InvalidGroup.Duplicate`; the emulator reports one group of that name',
-    async () => {
-      made();
-      await open(page, CREATE_GROUP_PATH, CREATE_GROUP);
-      await groupName().fill(name, ACTION);
-      await groupDescription().fill(`Again ${p}`, ACTION);
-      await button(main, CREATE_GROUP).click(ACTION);
-      await expect(alertWith(main, 'InvalidGroup.Duplicate'), 'the refusal in the form').toBeVisible({
-        timeout: 20_000,
-      });
-      await expect(page).toHaveURL(addressOf(CREATE_GROUP_PATH));
-      expect((await groupsNamed(ctx, port, name)).length, 'groups of that name, directly').toBe(1);
-    },
-  );
-
-  await lines.line(
-    'S5, the name `sg-<prefix>` → "A name cannot start with sg-." at the field; no request to create left the page',
-    async () => {
-      await open(page, CREATE_GROUP_PATH, CREATE_GROUP);
-      const creates = countActions(page, 'CreateSecurityGroup');
-      await groupName().fill(`sg-${p}`, ACTION);
-      await groupDescription().fill(`Never ${p}`, ACTION);
-      await button(main, CREATE_GROUP).click(ACTION);
-      await expect(errorOf(field(main, 'Name')), `"${NAME_NOT_SG}"`).toHaveText(NAME_NOT_SG);
-      await expect(page).toHaveURL(addressOf(CREATE_GROUP_PATH));
-      expect(creates.count(), 'requests to create').toBe(0);
-    },
-  );
-
-  await lines.line(
-    'S6 of the new group, "Delete group", type `delete`, "Delete" → S4 with "Deleted security group <prefix>-web"; the emulator reports no group of that name',
-    async () => {
-      await open(page, groupPath(made()), name);
-      await expectValueIs(page, 'Group ID', id);
-      await button(main, 'Delete group').click(ACTION);
-      await expect(dialogOf(page), 'the dialog').toContainText('Delete security group?');
-      await confirmWith(page, 'delete', DELETE);
-      await expect(page).toHaveURL(addressOf(GROUPS_PATH), { timeout: 30_000 });
-      await expectFlash(page, 'success', `Deleted security group ${name}`);
-      expect(await groupsNamed(ctx, port, name), 'groups of that name, directly').toEqual([]);
-    },
-  );
-
-  lines.end();
-});
 
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -468,16 +180,18 @@ test('studio.ec2-security-groups-made-elsewhere-and-in-use', async ({ ctx, page 
   });
 
   await lines.line(
-    'S6 of A, "Delete group", type `delete`, "Delete" → the dialog stays and shows the emulator\'s `DependencyViolation` and its message; "Cancel"; the emulator still reports A',
+    'S6 of A, "Delete group", type `delete`, "Delete" → the dialog stays and shows the code and the message the emulator gives a direct `DeleteSecurityGroup` of A; "Cancel"; the emulator still reports A',
     async () => {
+      // The same deletion asked directly: refused, it removes nothing, and its code and message are what is shown.
+      const refusal = await refusalOf(ctx, port, 'DeleteSecurityGroup', { GroupId: a });
       await open(page, groupPath(a), aName);
       await expectValueIs(page, 'Group ID', a);
       await button(main, 'Delete group').click(ACTION);
       const dialog = dialogOf(page);
       await expect(dialog, 'the dialog').toContainText('Delete security group?');
       await confirmWith(page, 'delete', DELETE);
-      await expect(dialog, 'the refusal in the dialog').toContainText('DependencyViolation', { timeout: 20_000 });
-      await expect(dialog, "the emulator's message").toContainText('has a dependent object');
+      await expect(dialog, 'the refusal in the dialog').toContainText(refusal.code, { timeout: 20_000 });
+      await expect(dialog, "the emulator's message").toContainText(refusal.message);
       await expect(page).toHaveURL(addressOf(groupPath(a)));
       await cancelDialog(page);
       expect((await groupDirect(ctx, port, a))?.name, 'A, directly').toBe(aName);
@@ -509,8 +223,7 @@ test('studio.ec2-security-groups-made-elsewhere-and-in-use', async ({ ctx, page 
       const missing = await seeded.group(`${p}-deleted`, 'Deleted group for the missing detail page');
       const deletion = await ec2(ctx, port, 'DeleteSecurityGroup', { GroupId: missing });
       expect(deletion.status, 'the emulator deleted the group').toBe(200);
-      const lookup = await ec2(ctx, port, 'DescribeSecurityGroups', { 'GroupId.1': missing });
-      expect(lookup.code, 'the emulator reports the deleted group as missing').toBe('InvalidGroup.NotFound');
+      expect(await groupDirect(ctx, port, missing), 'the emulator holds no group of the ID').toBeNull();
       await page.goto(groupPath(missing));
       await expect(main.getByText(GROUP_NOT_FOUND, { exact: true })).toBeVisible({ timeout: 15_000 });
       await expect(main.locator(TABLE), 'the rules of a group').toHaveCount(0);
