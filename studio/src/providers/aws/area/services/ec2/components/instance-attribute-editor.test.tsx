@@ -274,7 +274,11 @@ describe('instance attribute editor', () => {
     vi.mocked(modifyInstanceAttribute).mockResolvedValueOnce(undefined);
     vi.mocked(instanceApi.getTerminationProtection).mockResolvedValue(true);
     fireEvent.click(saveButton(dialog));
-    expect(await screen.findByText('Termination protection updated.')).toBeVisible();
+    await waitFor(() => {
+      const success = PAGE.findFlashbar()?.findItemsByType('success');
+      expect(success).toHaveLength(1);
+      expect(success?.[0]?.findContent()?.getElement()).toHaveTextContent('Termination protection updated.');
+    });
     await waitFor(() => expect(pairValue('Termination protection')?.getElement()).toHaveTextContent(/^On/));
     expect(PAGE.findModal()).toBeNull();
     expect(modifyInstanceAttribute).toHaveBeenCalledExactlyOnceWith(
