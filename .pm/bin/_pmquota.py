@@ -4,7 +4,7 @@ import json
 import pathlib
 import time
 
-from _pmlib import RUN, PMINFO, PANES, load, save, herdr, log
+from _pmlib import RUN, hc, load, log, save, state_note, terminals
 
 CONFIG = RUN / "codex-quota.json"
 SESSIONS = pathlib.Path.home() / ".codex" / "sessions"
@@ -26,31 +26,25 @@ def five_hour(limits):
 
 
 def observation(agents_now=None):
-    info = load(PMINFO, {})
-    registry = load(PANES, [])
-    sessions = {info.get("pm_session")}
-    sessions.update(r.get("session") for r in registry if r.get("kind") == "codex")
-    sessions.update((a.get("agent_session") or {}).get("value") for a in (agents_now or [])
-                    if a.get("agent") == "codex" and a.get("pane_id") in
-                    {info.get("pm_pane"), *(r.get("pane_id") for r in registry)})
-    paths = {path for session in sessions - {None} for path in SESSIONS.glob(f"*/*/*/*{session}.jsonl")}
-    # Herdr can report a live Codex pane before exposing its session id. Match
-    # only recent rollouts whose session metadata names one of our pane cwds.
-    unknown = [r for r in registry if r.get("kind") == "codex" and not r.get("gone") and not r.get("session")]
-    if unknown:
-        cwds = {str(pathlib.Path(r["cwd"]).resolve()) for r in unknown}
-        for day in (dt.datetime.now(dt.timezone.utc), dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)):
-            directory = SESSIONS / day.strftime("%Y/%m/%d")
-            for path in directory.glob("*.jsonl"):
-                try:
-                    if path.stat().st_mtime < time.time() - 600:
-                        continue
-                    with path.open() as stream:
-                        meta = json.loads(stream.readline())
-                    if meta.get("type") == "session_meta" and str(pathlib.Path(meta.get("payload", {}).get("cwd", "/")).resolve()) in cwds:
-                        paths.add(path)
-                except (OSError, ValueError, TypeError):
+    registry = (terminals(check=False) or []) if agents_now is None else agents_now
+    cwds = {str(pathlib.Path(r["cwd"]).resolve()) for r in registry
+            if r.get("kind") == "codex" and r.get("cwd")}
+    if not cwds:
+        return None
+    # Recent rollout metadata ties a quota observation to a current project terminal's cwd.
+    paths = set()
+    for day in (dt.datetime.now(dt.timezone.utc), dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)):
+        directory = SESSIONS / day.strftime("%Y/%m/%d")
+        for path in directory.glob("*.jsonl"):
+            try:
+                if path.stat().st_mtime < time.time() - 600:
                     continue
+                with path.open() as stream:
+                    meta = json.loads(stream.readline())
+                if meta.get("type") == "session_meta" and str(pathlib.Path(meta.get("payload", {}).get("cwd", "/")).resolve()) in cwds:
+                    paths.add(path)
+            except (OSError, ValueError, TypeError):
+                continue
     latest = None
     for path in paths:
             try:
@@ -101,16 +95,13 @@ def tick(agents_now):
     sample = observation(agents_now)
     events = []
     changed = False
-    registry = load(PANES, [])
     for issue, policy in config["issues"].items():
-        targets = [r for r in registry if r.get("issue") == issue and not r.get("gone")]
+        targets = [r for r in agents_now if r.get("issue") == issue and r.get("role") != "check"]
         if not policy.get("paused"):
             reason = None
             if fresh(sample) and sample["used_percent"] >= policy.get("stop_used_percent", 90):
                 reason = f"five-hour remaining={sample['remaining_percent']}%"
-            elif not fresh(sample) and any(a.get("agent_status") == "working" and a.get("pane_id") in
-                                           {r["pane_id"] for r in targets if r.get("kind") == "codex"}
-                                           for a in agents_now):
+            elif not fresh(sample) and any(r["status"] == "working" and r.get("kind") == "codex" for r in targets):
                 reason = "fresh five-hour quota observation unavailable"
             if reason:
                 policy.update(paused=True, reason=reason, paused_at=time.time(), checkpoint_sent=[])
@@ -123,17 +114,18 @@ def tick(agents_now):
             for row in targets:
                 if row["name"] in sent:
                     continue
-                agent = next((a for a in agents_now if a.get("pane_id") == row["pane_id"]), None)
-                if not agent or agent.get("agent_status") == "blocked":
+                if row["status"] == "blocked":
                     continue
-                if agent.get("agent_status") == "working":
-                    herdr("agent", "send-keys", row["pane_id"], "esc", check=False)
-                state = "output/state.md" if row["role"] == "build" else f".pm/issue-{issue}/state-{row['role']}.md"
-                result = herdr("agent", "prompt", row["pane_id"],
-                               f"QUOTA PAUSE: {policy.get('reason')}. Stop implementation, tests and review now. "
-                               f"Only save a short resume note to {state} with completed work, next step and paths. "
-                               f"Do not commit, push, open PRs or contact other panes. Print BLOCKED {row['name']} quota and stop. "
-                               "Resume only after an explicit PM prompt following the user's signal.", check=False)
+                address = row["address"]
+                if row["status"] == "working":
+                    hc("interrupt", address, check=False)
+                unit = f" {row['unit']}" if row.get("unit") else ""
+                result = hc("send", address,
+                            f"QUOTA PAUSE: {policy.get('reason')}. Stop implementation, tests and review now. "
+                            f"Save completed work, next step and paths with pm-state write {issue} {row['role']}{unit} "
+                            f"to {state_note(row)}. Do not commit, push, open PRs or contact other panes. "
+                            f"Report BLOCKED {row['name']} quota and stop. "
+                            "Resume only after an explicit PM prompt following the user's signal.", check=False)
                 if result is not None:
                     sent.append(row["name"])
                     log(f"quota checkpoint requested {row['name']}")

@@ -31,7 +31,7 @@ import signal
 import subprocess
 import time
 
-from _pmlib import PANES, ROOT, WORKTREES
+from _pmlib import ROOT, WORKTREES, terminals
 
 PS = "/bin/ps"
 LSOF = "/usr/sbin/lsof"
@@ -234,17 +234,11 @@ def registered_issues():
 
 
 def live_crits():
-    """{issue: name} of the live (not gone) registered panes of role crit, the first of each issue."""
-    try:
-        reg = json.loads(PANES.read_text())
-    except (OSError, ValueError):
-        return {}
-    out = {}
-    for r in reg if isinstance(reg, list) else []:
-        if isinstance(r, dict) and r.get("role") == "crit" and not r.get("gone") and isinstance(r.get("name"), str) \
-                and isinstance(r.get("issue"), (str, int)) and not isinstance(r.get("issue"), bool):
-            out.setdefault(str(r["issue"]), r["name"])
-    return out
+    """One live crit terminal per issue. Preserve critique servers when hc cannot answer."""
+    rows = terminals(check=False)
+    if rows is None:
+        raise CannotTell("cannot check for live crit terminals")
+    return {r["issue"]: r["name"] for r in rows if r.get("role") == "crit" and r.get("issue")}
 
 
 def left_out(root, tab, tops, dirs, crit=None):

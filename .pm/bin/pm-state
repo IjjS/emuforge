@@ -1,0 +1,96 @@
+#!/usr/bin/env -S python3 -I
+"""Append or read a numbered role state entry.
+
+  pm-state write <issue> <role> [<unit>] [--stage STAGE] < entry
+  pm-state last <issue> <role> [<unit>]
+  pm-state show <issue> <role> [<unit>] <number>
+
+Write reads Now: and Next: and any supporting lines from stdin. For the
+heading's stage, use --stage, a leading Stage: line, or the role's name.
+"""
+import argparse
+import os
+import pathlib
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pmlib import PANE_ROLES, WORKTREES, load, locked, now, state_note
+from _pmstate import HEADER, entries
+
+
+def path_for(issue, role, unit):
+    entry = dict(issue=issue, role=role)
+    if role in ("worker", "harness-engineer"):
+        candidates = [w for w in load(WORKTREES, []) if w.get("issue") == issue
+                      and w.get("unit") and w["unit"] != "issue"]
+        if unit:
+            candidates = [w for w in candidates if w["unit"] == unit]
+        elif role == "worker":
+            candidates = [w for w in candidates if re.fullmatch(r"[es][0-9]+", w["unit"])]
+        if len(candidates) > 1 and not unit:
+            candidates = [w for w in candidates if pathlib.Path.cwd().is_relative_to(w["path"])]
+        if len(candidates) != 1:
+            sys.exit(f"expected one registered worktree for #{issue} {role}; give its unit")
+        entry["cwd"] = candidates[0]["path"]
+    elif unit:
+        sys.exit(f"{role} has no unit")
+    return state_note(entry)
+
+
+def append(path, body, role, stage):
+    if body.startswith("Stage:"):
+        first, _, body = body.partition("\n")
+        stage = stage or first.removeprefix("Stage:").strip()
+        body = body.lstrip("\n")
+    stage = stage or role
+    if "\n" in stage or "\r" in stage or not stage.strip():
+        sys.exit("the stage must be one line")
+    fields = re.findall(r"^(Now|Next):", body, re.M)
+    if fields[:2] != ["Now", "Next"] or HEADER.search(body):
+        sys.exit("state needs Now: and Next: in order, followed by optional supporting lines")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with locked(path):
+        number = max((n for n, _ in entries(path)), default=0) + 1
+        with path.open("a") as f:
+            if f.tell():
+                f.write("\n\n")
+            f.write(f"## {number} · {now()} · {stage.strip()}\n{body.rstrip()}\n")
+    print(f"{path} entry {number}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("write", "last", "show"):
+        p = sub.add_parser(name)
+        p.add_argument("issue")
+        p.add_argument("role", choices=("pm", *PANE_ROLES))
+        p.add_argument("unit", nargs="?")
+        if name == "write":
+            p.add_argument("--stage")
+        if name == "show":
+            p.add_argument("number", type=int)
+    a = parser.parse_args()
+    if not re.fullmatch(r"[0-9]+", a.issue):
+        parser.error("expected a numeric issue")
+    path = path_for(a.issue, a.role, a.unit)
+    if a.command == "write":
+        append(path, sys.stdin.read().strip(), a.role, a.stage)
+        return
+    if not path.is_file():
+        sys.exit(f"no matching state entry in {path}")
+    with locked(path):
+        rows = entries(path)
+    if a.command == "last" and rows:
+        print(rows[-1][1])
+        return
+    if a.command == "show":
+        for number, text in rows:
+            if number == a.number:
+                print(text)
+                return
+    sys.exit(f"no matching state entry in {path}")
+
+
+main()

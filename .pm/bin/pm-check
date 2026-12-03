@@ -5,6 +5,13 @@
   pm-check <worktree|.> --checks ID [ID ...]
   pm-check <worktree|.> --stop
 
+From an hc harness pane, invoke pm-check as usual. It prints the address of
+the child check terminal and returns. hc delivers the child's exit to that
+pane. Read the check output with hc read <address> --lines 100, and the
+checkout's output/checks/last.json (checks.json for --checks). Exit 75 and a
+WAIT line mean the existing admission rule applies. --list and --stop run
+in the calling shell.
+
 Runs the steps of the modules the checkout's changes call for, as pm-scope decides them (the same code,
 _pmscope.py): the paths that differ between the checkout's commit and its merge base with its target (main, or
 the issue branch feat/<id> for a unit of an issue that has one), plus every uncommitted change, each decided by
@@ -186,8 +193,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pmbuildcache import cache_activity, prune_if_idle
 from _pmitrun import SWEEP_BOUND, sweep_earlier, sweep_log
-from _pmlib import (CHECKS, ROOT, caller, check_room, cpu_pct, end_check, machine_room, note_check, now, record_duration, save,
-                    wait_for_check_room)
+from _pmlib import (CHECKS, HCError, ROOT, WORKTREES, caller_terminal, check_room, cpu_pct, end_check, hc,
+                    label_args, load, machine_room, note_check, now, record_duration, save, side_of,
+                    terminal_at, terminal_labels, terminal_name, wait_for_check_room)
 from _pmscope import called, deferred, kinds, lines, manifest_parts, scope_and_paths, services_file
 from _pmstudio import related_command, unit_selection
 from _pmtest import STEP_SUITE, end_group, try_slot
@@ -272,8 +280,11 @@ def ask(co, steps):
     wf.write_text(json.dumps(w))
     expected = dt.datetime.fromtimestamp(at + wait).astimezone()
     runs = ", ".join(f"{pathlib.Path(c or '?').name} {st or '?'} (about {fmt_s(n)} left)" for c, st, n in left)
-    me = caller()
-    if me:
+    me = caller_terminal()
+    if me and me.get("role") == "check":
+        parent = me.get("parent")
+        me = terminal_at(parent) if parent else None
+    if me and not me["gone"]:
         wait_for_check_room(me["name"], str(co), me.get("issue"), why, expected.isoformat(timespec="seconds"))
         tail = f"end your turn: EVENT room {me['name']} check {co} comes when there is room"
     else:
@@ -654,6 +665,26 @@ def refuse_checks(co, asked):
     return ids
 
 
+def launch_check(co, pane, a):
+    """Launch a labelled hc child whose exit is delivered to the requesting pane."""
+    wt = next((w for w in load(WORKTREES, []) if pathlib.Path(w["path"]).resolve() == co), {})
+    issue = wt.get("issue") or pane.get("issue")
+    unit = wt.get("unit") or (pane.get("unit") if not wt else None) or "issue"
+    name = terminal_name(f"i{issue}-check-{unit}" if issue else "pm-check")
+    entry = dict(role="check", issue=issue, unit=unit, lead=terminal_name(pane["name"]), side=side_of(unit))
+    args = ["--full"] if a.full else []
+    if a.on_request:
+        args.append("--on-request")
+    for module in a.only or []:
+        args.extend(("--only", module))
+    if a.checks:
+        args.extend(("--checks", *a.checks))
+    result = hc("run", "--bg", "--name", name, "--cwd", str(co), "--parent", pane["address"],
+                *label_args(terminal_labels(entry)), "--", os.path.abspath(__file__), str(co), *args)
+    print(f"check {name} started at {result['address']}; hc read {result['address']} --lines 100")
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("checkout"); p.add_argument("--only", action="append", choices=list(STEPS)); p.add_argument("--list", action="store_true")
@@ -679,6 +710,12 @@ def main():
         print(list_line(co))
         return
     ids = refuse_checks(co, a.checks) if a.checks else None
+    pane = caller_terminal()
+    if pane and pane.get("role") != "check":
+        try:
+            return launch_check(co, pane, a)
+        except HCError as e:
+            sys.exit(str(e))
     with cache_activity() as cache_fd:
         verdict = run_check(a, co, ids, cache_fd)
     line, _ = prune_if_idle()

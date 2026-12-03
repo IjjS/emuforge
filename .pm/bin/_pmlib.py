@@ -5,30 +5,37 @@ import fcntl
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
 import time
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]  # the main checkout; worktrees are its siblings
+CHECKOUT = pathlib.Path(__file__).resolve().parents[2]
+ROOT = CHECKOUT  # worktrees share the main checkout's local harness state
+if (CHECKOUT / ".git").is_file():
+    git_dir = subprocess.check_output(
+        ["git", "-C", str(CHECKOUT), "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True,
+    ).strip()
+    ROOT = pathlib.Path(git_dir).parent
+PROJECT = "emuforge"
+PROJECT_CODE = "ef"
+PROJECT_LABEL = f"pm.project={PROJECT}"
 PM = ROOT / ".pm"
 RUN = PM / "run"
 REPORTS = RUN / "reports.jsonl"  # pm-report's file channel (pm-report, pm-watchd)
 BIN = PM / "bin"
 RUN.mkdir(parents=True, exist_ok=True)
 
-PANES = RUN / "panes.json"            # live registry: list of pane dicts
 PANE_ADMISSION = RUN / "pane-admission"  # lock shared by pane starts and closes
 PANES_HISTORY = RUN / "panes-history.jsonl"  # every pane ever started (for pm-cost)
 WORKTREES = RUN / "worktrees.json"    # list of worktree dicts
 PORTS = RUN / "ports.json"            # {port: worktree path}
-PMINFO = RUN / "pm.json"              # {"pm_pane":..., "pm_name":..., "workspace":...}
+PMINFO = RUN / "pm.json"              # old cost mappings and the current PM address
 EVENTS = RUN / "events.log"
 
 MODEL_IDS = {"opus": "claude-opus-5-5", "fable": "claude-fable-5-2", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
 # Worker panes share one limit across all sides. All roles count toward the total.
 LIMITS = {"worker": 16, "total": 24, "mem_gb": 22.5}
-SIDES = {"s": "studio", "e": "engine", "t": "tests", "h": "harness"}  # first letter of a unit name: s1, e2, t1, h1
+SIDES = {"s": "studio", "e": "engine"}
 
 
 def now():
@@ -77,7 +84,7 @@ def update(path, default):
     """One read-change-write of a shared file under its lock (issue 504): yields the loaded value (`default` when the
     file is missing or broken) to change in place, and saves it when the block ends without an exception. Whatever
     changed the file before the lock was taken is in the value, so writers at the same moment lose nothing. The block
-    is short: no herdr call, no sleep, no subprocess."""
+    is short: no terminal call, no sleep, no subprocess."""
     with locked(path):
         obj = load(path, default)
         yield obj
@@ -89,76 +96,97 @@ def log(line):
         f.write(f"{now()} {line}\n")
 
 
-def herdr(*args, check=True):
-    """Run a herdr command, return its .result (dict) or None on failure when check=False."""
-    p = subprocess.run(["herdr", *args], capture_output=True, text=True)
-    out = p.stdout.strip()
-    if p.returncode != 0:
+class HCError(RuntimeError):
+    def __init__(self, args, kind, message):
+        self.kind = kind
+        super().__init__(f"hc {args[0]}: {message}")
+
+
+def hc(*args, check=True, json_output=True, timeout=75):
+    """Run a local terminal command with a bounded wait. Return None on an optional failure."""
+    argv = ["hc", args[0], *(["--json"] if json_output else []), *args[1:]]
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
         if check:
-            sys.exit(f"herdr {' '.join(args)} failed: {p.stderr.strip() or out}")
+            raise HCError(args, "unavailable", str(e)) from e
         return None
+    if p.returncode:
+        if not check:
+            return None
+        message = (p.stderr or p.stdout).strip()
+        try:
+            error = json.loads(message)["error"]
+        except (ValueError, KeyError, TypeError):
+            error = {"message": message or f"exit {p.returncode}"}
+        raise HCError(args, error.get("kind"), error.get("message", message))
+    if not json_output:
+        return p.stdout
     try:
-        d = json.loads(out)
-        return d.get("result", d)
-    except json.JSONDecodeError:
-        return {"raw": out}
-
-
-def herdr_text(*args):
-    """Run a herdr command whose output is text (`pane read`); its stdout as is, or None on failure."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
+        return json.loads(p.stdout)
+    except ValueError as e:
+        if check:
+            raise HCError(args, "invalid_response", "expected JSON") from e
         return None
-    return p.stdout if p.returncode == 0 else None
 
 
-def find_key(obj, key):
-    """Depth-first search for a key in nested dict/list JSON."""
-    if isinstance(obj, dict):
-        if key in obj:
-            return obj[key]
-        for v in obj.values():
-            r = find_key(v, key)
-            if r is not None:
-                return r
-    elif isinstance(obj, list):
-        for v in obj:
-            r = find_key(v, key)
-            if r is not None:
-                return r
-    return None
+def terminal_name(name):
+    return f"{PROJECT_CODE}-{name}"
 
 
-def agents():
-    """Agent list, or None when herdr did not answer (callers must not treat None as 'no agents')."""
-    r = herdr("agent", "list", check=False)
-    return None if r is None else r.get("agents", [])
+def terminal_labels(entry):
+    keys = ("issue", "role", "unit", "lead", "kind", "model", "effort", "side", "resets")
+    return {"pm.project": PROJECT, "pm.root": str(ROOT),
+            **{f"pm.{k}": str(entry[k]) for k in keys if entry.get(k) not in (None, "")}}
 
 
-def agent_by_name(name):
-    for a in agents() or []:
-        if a.get("name") == name:
-            return a
-    return None
+def label_args(labels):
+    return [arg for k, v in labels.items() for arg in ("--label", f"{k}={v}")]
 
 
-def agent_by_pane(pane_id):
-    for a in agents() or []:
-        if a.get("pane_id") == pane_id:
-            return a
-    return None
+def terminal_entry(record, *, same_root=True):
+    """A managed local terminal, addressed by hc's stable ID and the harness's short name."""
+    labels = record.get("labels") or {}
+    address, name = record.get("address"), record.get("name")
+    prefix = terminal_name("")
+    if (labels.get("pm.project") != PROJECT or (same_root and labels.get("pm.root") != str(ROOT))
+            or not address or "/" in address or not name or not name.startswith(prefix)):
+        return None
+    entry = {k[3:]: v for k, v in labels.items() if k.startswith("pm.")}
+    status = record.get("status") or {}
+    if isinstance(status, str):
+        status = {"state": status}
+    entry.update(name=name[len(prefix):], address=address, cwd=record.get("cwd"), pid=record.get("pid"),
+                 status=status.get("state"), blocked_kind=status.get("kind"), blocked_message=status.get("msg"),
+                 status_ms=record.get("status_ms"), turn=record.get("turn", 0), parent=record.get("parent"),
+                 gone=record.get("state") != "live")
+    return entry
 
 
-def tabs():
-    r = herdr("tab", "list", check=False) or {}
-    return r.get("tabs", [])
+def terminals(*, finished=False, same_root=True, check=True):
+    """Local project terminals. None distinguishes an optional failed listing from an empty registry."""
+    opts = ["--all"] if finished else []
+    result = hc("ls", "--label", PROJECT_LABEL, *opts, check=check)
+    if result is None:
+        return None
+    return [entry for record in result["terminals"] if (entry := terminal_entry(record, same_root=same_root))]
 
 
-def panes():
-    """Pane list, or None when herdr did not answer."""
-    r = herdr("pane", "list", check=False)
-    return None if r is None else r.get("panes", [])
+def terminal_at(address):
+    result = hc("get", address, check=False)
+    return terminal_entry(result) if result is not None else None
+
+
+def brief_path(entry):
+    role, unit = entry["role"], entry.get("unit")
+    folder = PM / f"issue-{entry['issue']}"
+    if role == "worker":
+        return folder / f"brief-{unit}.md"
+    if role == "harness-engineer" and unit:
+        part = folder / f"brief-{role}-{unit}.md"
+        if part.is_file():
+            return part
+    return folder / f"brief-{role}.md"
 
 
 def mem_gb():
@@ -229,16 +257,6 @@ def wake_watchd():
         pass
 
 
-# --- a pane that pm-pane opens or closes now (issue 504) ----------------------------------------------------------
-# While `pm-pane new` starts an agent and until its entry is in the registry, and while `pm-pane close` takes an entry
-# out and closes the pane, herdr and the registry differ on purpose. pm-pane marks the pane's name for that time with
-# a file .pm/run/pane-ops/<name> holding its pid; pm-watchd tells no `EVENT unregistered` of a marked name. A close
-# keeps its mark until herdr lists no agent in the closed pane (at most 5 s), and pm-watchd reads the marks before
-# herdr's agent list and again after the registry, so a pane mid-open or mid-close is marked at one of them (issue 510).
-PANE_OPS = RUN / "pane-ops"
-_OP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-
-
 def _runs(pid, word):
     """True when pid is a live process whose command line holds `word`."""
     try:
@@ -249,99 +267,16 @@ def _runs(pid, word):
     return word in cmd
 
 
-@contextlib.contextmanager
-def pane_op(name):
-    """Mark the pane `name` as being opened or closed by this process for the block; on the way out the mark goes and
-    pm-watchd is woken, so a pane this process left unregistered is judged at once."""
-    f = PANE_OPS / name if _OP_NAME.fullmatch(name or "") else None
-    if f is not None:
-        PANE_OPS.mkdir(parents=True, exist_ok=True)
-        f.write_text(str(os.getpid()))
-    try:
-        yield
-    finally:
-        if f is not None:
-            with contextlib.suppress(OSError):
-                if f.read_text().strip() == str(os.getpid()):
-                    f.unlink()
-        wake_watchd()
+def notify(title, text):
+    """Show a local system notification when the PM cannot be reached."""
+    if sys.platform == "darwin":
+        script = 'on run argv\n display notification (item 2 of argv) with title (item 1 of argv)\nend run'
+        subprocess.run(["osascript", "-e", script, title, text[:200]], capture_output=True)
 
 
-def pane_ops():
-    """The names a live pm-pane is opening or closing now. A mark whose pid is dead or no longer a pm-pane is removed."""
-    out = set()
-    try:
-        files = list(PANE_OPS.iterdir())
-    except OSError:
-        return out
-    for f in files:
-        try:
-            pid = int(f.read_text().strip())
-        except (OSError, ValueError):
-            pid = None
-        if pid is not None and _runs(pid, "pm-pane"):
-            out.add(f.name)
-        else:
-            with contextlib.suppress(OSError):
-                f.unlink()
-    return out
-
-
-def pm_target():
-    info = load(PMINFO, {})
-    return info.get("pm_name") or info.get("pm_pane") or os.environ.get("HERDR_PANE_ID")
-
-
-def notify(title, text, sound="request"):
-    """In-terminal herdr notification; falls back to a macOS notification when herdr is not reachable."""
-    p = subprocess.run(["herdr", "notification", "show", title, "--body", text[:200], "--sound", sound], capture_output=True, text=True)
-    if p.returncode != 0:
-        subprocess.run(["osascript", "-e", f'display notification "{text[:200]}" with title "{title}"'], capture_output=True)
-
-
-PROJECTS = pathlib.Path.home() / ".claude" / "projects"
-
-
-def transcript_path(session):
-    """The Claude Code transcript of a session id, or None (Codex panes have none here)."""
-    if not session:
-        return None
-    hits = list(PROJECTS.glob(f"*{ROOT.name}*/{session}.jsonl"))
-    return hits[0] if hits else None
-
-
-def transcript_ctx(session, tail_bytes=400_000):
-    """(context tokens of the last assistant call, mtime) from the transcript tail; (None, None) when unknown."""
-    path = transcript_path(session)
-    if not path:
-        return None, None
-    try:
-        size = path.stat().st_size
-        with path.open("rb") as fh:
-            fh.seek(max(0, size - tail_bytes))
-            tail = fh.read().decode(errors="replace")
-    except OSError:
-        return None, None
-    ctx = None
-    for line in tail.splitlines():
-        if '"usage"' not in line:
-            continue
-        try:
-            o = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if o.get("type") == "assistant":
-            u = (o.get("message") or {}).get("usage") or {}
-            ctx = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
-    return ctx, path.stat().st_mtime
-
-
-def pane_rss_gb(pane_id):
-    """Resident memory of everything running inside a pane (the shell's whole process subtree), in GB."""
-    r = herdr("pane", "process-info", "--pane", pane_id, check=False) or {}
-    info = find_key(r, "process_info") or r
-    shell = info.get("shell_pid") if isinstance(info, dict) else None
-    if not shell:
+def pane_rss_gb(pid):
+    """Resident memory of a terminal's process and its descendants, in GB."""
+    if not pid:
         return 0.0
     ps = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
     children, rss = {}, {}
@@ -352,7 +287,7 @@ def pane_rss_gb(pane_id):
         pid, ppid, kb = int(parts[0]), int(parts[1]), int(parts[2])
         children.setdefault(ppid, []).append(pid)
         rss[pid] = kb
-    total, stack, seen = 0, [shell], set()
+    total, stack, seen = 0, [pid], set()
     while stack:
         pid = stack.pop()
         if pid in seen:
@@ -370,61 +305,30 @@ def issue_dir(n):
 
 
 def side_of(unit):
-    """studio | engine | tests | harness from a unit name (s1, e2, t1, h1); 'other' for a pane without a unit."""
+    """The unit's Studio, engine or other side."""
     return SIDES.get((unit or "")[:1], "other")
 
 
-# --- who calls, and what a pane may run (issue 478) ------------------------------------------------------------
-# A plan leads one issue: it may open, reset and close that issue's worker, rev and crit panes, make its worktrees,
-# write its worker and crit briefs and merge its units into feat/<issue>. Everything else these scripts do is the pm's.
-# panes told to wait for room: a QUEUE answer of pm-pane [{asker, role, side, issue, reason, at}], a WAIT answer of
-# pm-check [{asker, check, issue, reason, at, expected}]
+# A plan acts on its own issue. The owner can run the scripts from outside hc.
 WAITING = RUN / "waiting.json"
 PANE_ROLES = ("plan", "worker", "rev", "crit", "harness-engineer")
-PLAN_OPENS = ("worker", "rev", "crit")  # the roles a plan opens for its own issue
+PLAN_OPENS = ("worker", "rev", "crit")
 
 
-def _ancestors():
-    pids, pid = set(), os.getpid()
-    for _ in range(40):
-        try:
-            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        except OSError:
-            break
-        if not out.isdigit() or int(out) <= 1:
-            break
-        pid = int(out)
-        pids.add(pid)
-    return pids
-
-
-def _shell_pid(pane_id):
-    try:
-        info = herdr("pane", "process-info", "--pane", pane_id, check=False) or {}
-    except OSError:  # no herdr on this machine
+def caller_terminal():
+    address = os.environ.get("HC_TERMINAL_ID")
+    if not address:
         return None
-    pi = find_key(info, "process_info")
-    return pi.get("shell_pid") if isinstance(pi, dict) else None
+    entry = terminal_at(address)
+    if not entry or entry["gone"]:
+        sys.exit(f"refused: {address} is not a live {PROJECT} harness terminal")
+    return entry
 
 
 def caller():
-    """The live registered pane this command runs in, or None for the pm.
-
-    None also stands for a caller no script can tie to a registered pane (the owner's own terminal, a test
-    fixture): it has the pm's rights (decisions.md, issue 478, review decision 3a). HERDR_PANE_ID is tried first,
-    with no herdr call; when it names neither the pm's pane nor a registered pane (Codex freezes it, see pm-watchd),
-    the pane whose shell is an ancestor of this process decides."""
-    reg = [r for r in load(PANES, []) if not r.get("gone")]
-    if not reg:
-        return None
-    env = os.environ.get("HERDR_PANE_ID")
-    if env and env == load(PMINFO, {}).get("pm_pane"):
-        return None
-    hit = next((r for r in reg if r.get("pane_id") == env), None)
-    if hit:
-        return hit
-    anc = _ancestors()
-    return next((r for r in reg if _shell_pid(r["pane_id"]) in anc), None)
+    """This terminal's harness role, or None for the PM or the owner's shell outside hc."""
+    entry = caller_terminal()
+    return entry if entry and entry["role"] != "pm" else None
 
 
 def guard(what, issue=None, plan_may=False):
@@ -442,82 +346,13 @@ def guard(what, issue=None, plan_may=False):
              + f"; {who} may not")
 
 
-# --- pm-pane reset (issues 495, 497, 509) ---------------------------------------------------------------------------
-# A pane lays its reply out at its own width, so in a narrow pane the reset marker reaches the terminal over two rows
-# (`⏺ RESET READY` / `  i486-worker-s2 102730`); unwrapping soft wraps does not join them. The prompt echo (`❯ …`,
-# Codex `› …`) holds the marker too and wraps the same way. A pane often writes a sentence or two before the marker.
-# herdr's `pane wait-output --regex` matches a snapshot row by row and never across a line break (herdr 0.9.5, issue
-# 509), so pm-pane reads the snapshot (`pane read`) and matches the pattern in Python on the whole of it.
-REPLY_BULLET = "⏺•"           # a reply row of Claude Code, Codex
-NOT_REPLY = "❯›⎿└"            # a prompt echo, a tool's result (Claude Code, Codex)
-RESETTING_FOR = 900           # seconds a reset in progress is believed (a reset ends in under 10 minutes)
-
-
-def reset_marker_pattern(marker):
-    """The Python regex `pm-pane reset` waits for on the pane's snapshot: the marker's words with any whitespace, line breaks
-    included, between them, at the start of a row (after non-letters), and inside a reply: after a reply bullet with no
-    prompt echo or tool result between the bullet and the marker. So the echo of the reset prompt, however it wraps,
-    and a tool's row or result that holds the marker never match."""
-    words = r"\s+".join(re.escape(w) for w in marker.split())
-    return (rf"[{REPLY_BULLET}](?:[^{NOT_REPLY}]*\n)?[^A-Za-z{NOT_REPLY}\n]*{words}[ \t]*(?:\n|$)")
-
-
-def reset_marker_seen(screen, marker):
-    """True when the snapshot text of a pane holds the marker in a reply (reset_marker_pattern)."""
-    return re.search(reset_marker_pattern(marker), screen or "") is not None
-
-
-def reports_size():
-    """The byte length of reports.jsonl now: where pm-report's next record starts."""
-    try:
-        return REPORTS.stat().st_size
-    except OSError:
-        return 0
-
-
-def reported_after(pos, pane, line):
-    """True when pm-report recorded `line` (its words) for `pane` past byte offset `pos` of reports.jsonl."""
-    try:
-        with REPORTS.open("rb") as f:
-            f.seek(pos)
-            chunk = f.read()
-    except OSError:
-        return False
-    for row in chunk.decode(errors="replace").splitlines():
-        try:
-            o = json.loads(row)
-        except ValueError:
-            continue
-        if isinstance(o, dict) and o.get("pane") == pane and str(o.get("line", "")).split() == line.split():
-            return True
-    return False
-
-
 def state_note(entry):
-    """Where a pane writes its resume note: a worker's and a harness-engineer's `output/state.md` in its worktree,
-    every other role's `.pm/issue-<id>/state-<role>.md` (pane-mode.md, Context budget)."""
-    if entry.get("role") in ("worker", "harness-engineer"):
-        return "output/state.md"
-    return f"{ROOT}/.pm/issue-{entry.get('issue')}/state-{entry.get('role')}.md"
-
-
-def mark_resetting(name, on, at=None):
-    """Set (on) or clear the registry entry's `resetting` (epoch s): a reset of the pane is in progress, so pm-watchd
-    takes a turn end of it for the reset's own, not a silent turn."""
-    with update(PANES, []) as reg:
-        for r in reg:
-            if r.get("name") == name and not r.get("gone"):
-                if on:
-                    r["resetting"] = time.time() if at is None else at
-                else:
-                    r.pop("resetting", None)
-
-
-def resetting(entry, at=None):
-    """True while the entry says a reset of the pane began under RESETTING_FOR seconds ago."""
-    t = entry.get("resetting") if isinstance(entry, dict) else None
-    at = time.time() if at is None else at
-    return isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= at - t < RESETTING_FOR
+    """The role's state file, in its worktree or in the issue's folder."""
+    role, issue = entry["role"], entry["issue"]
+    if role in ("worker", "harness-engineer"):
+        return pathlib.Path(entry["cwd"]) / "output" / "state.md"
+    filename = "state.md" if role == "pm" else f"state-{role}.md"
+    return PM / f"issue-{issue}" / filename
 
 
 def memory_room(mem, limit=LIMITS["mem_gb"]):
