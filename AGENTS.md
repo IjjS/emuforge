@@ -22,9 +22,9 @@ emuforge/
 Module guides: `engine/AGENTS.md`, `studio/AGENTS.md`, `tests/integration/AGENTS.md`, each with a `references/`
 folder that holds its stages and rules.
 
-A session in the main checkout starts by invoking the `pm` skill (`.agents/skills/pm`) and follows it. A pane
-follows `.agents/skills/pm/references/pane-mode.md` and its brief instead; a `plan` also
-`.agents/skills/pm/references/lead.md`. The scripts every PM and pane uses are in `.pm/bin/`; working files are in
+A PM session starts in the main checkout with the `pm` skill (`.agents/skills/pm`). Each pane reads the
+shared rules in `.agents/skills/pm/references/shared.md`, its own role skill (`pm-plan`, `pm-worker`,
+`pm-rev`, `pm-crit` or `pm-harness-engineer`) and its brief. The harness scripts are in `.pm/bin/`; working files are in
 `.pm/issue-<id>/`, summaries in `.pm/archive/`. Of `.pm/`, only `bin/` is tracked.
 
 During development the product's Compose form is started with the machine's own `.pm/local/compose-up`, never with
@@ -35,7 +35,7 @@ During development the product's Compose form is started with the machine's own 
 This repository is written for any coding agent, not one vendor's. `AGENTS.md` and `.agents/` are the source;
 `CLAUDE.md` and `.claude/skills` are symlinks to them. Never write a rule into a `CLAUDE.md` or under `.claude/`.
 
-Every agent but the `pm` runs as a herdr pane, opened with `.pm/bin/pm-pane`: a `plan` or a `harness-engineer` by the
+Every agent but the `pm` runs in an `hc` terminal, opened with `.pm/bin/pm-pane`: a `plan` or a `harness-engineer` by the
 `pm`, an issue's workers, `rev` and `crit` by that issue's `plan`. Nothing in the harness starts an agent any other
 way.
 

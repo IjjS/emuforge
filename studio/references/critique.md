@@ -15,7 +15,7 @@ shape, and the impeccable critique alone judges them, once, on the built app (ow
   critiques it once more (owner, 2026-11-20: "크리틱 P2도 반영하자"). A fix the whole check calls for that changes a
   screen has that screen alone critiqued once more, and a P0, P1 or P2 it finds is fixed the same way.
 - A P2 is left unfixed only when fixing it would change the requirement or a confirmed check, or go against a rule of
-  the area or a decision already made: the plan sends it to the `pm` as a decision (`lead.md`, Critique), and only the
+  the area or a decision already made: the plan sends it to the `pm` as a decision ([Plan critique](../../.agents/skills/pm-plan/references/critique.md)), and only the
   `pm` lets it stand. A P0 or P1 is never left.
 - A P3 is the plan's to adopt or not: fixed in the issue, filed as an issue of its own, or recorded in `decisions.md`
   under `## Review decisions` with one reason.

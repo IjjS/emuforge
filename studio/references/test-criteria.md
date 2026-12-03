@@ -30,6 +30,11 @@ removes the browser checks outside it, each with its reason.
 
 ## Form
 
+Use `test-criteria.md` as the index for shared material and links to the criteria files. Put unit scenarios
+in `test-criteria/<unit>.md` and integration scenarios in `test-criteria/<service>.md`, or
+`test-criteria/integration.md` for scenarios of no service. Rev reads the index and each file it lists.
+A worker's brief names only its unit's scenario file.
+
 ```
 ### Integration — <check id>            one browser check; the id is studio.<slug>
 - Given <what the emulator holds, and where it came from>
@@ -115,9 +120,9 @@ reading is held:
 
 The plan may leave a browser or request scenario out when the issue is too slight or the test would cost more than
 it shows. It says so here, with the reason, when it can tell before the build, and in its `report.md` at the end.
-When it cannot tell, it asks the `pm` (`lead.md`).
-When the issue will make no integration changes, use the omission line specified by the PM skill's
-`references/lead.md` in the plan set.
+When it cannot tell, it asks the `pm` ([Integration tests](../../.agents/skills/pm-plan/references/integration-tests.md)).
+When the issue will make no integration changes, use the [omission line](../../.agents/skills/pm-plan/references/integration-tests.md#omit-the-stage)
+in the `test-criteria.md` index before the plan-set review.
 
 ## Scope
 
