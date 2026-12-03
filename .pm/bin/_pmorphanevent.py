@@ -22,28 +22,20 @@ stand-ins its tests start under <worktree>/output/tests/, and impeccable's live-
 worktree's issue is registered) is not an orphan here either, so it is never told.
 """
 import collections
-import json
 import os
 import time
 
 import _pmorphans
-from _pmlib import PANES
+from _pmlib import terminals
 
 HOLD = 60      # seconds a PID must have been seen before it is told
 AGAIN = 300    # seconds after a told line with pane= before `again`
 
 
 def pane_of(path):
-    """The name of the first live registered pane whose real cwd is `path`, or None."""
-    try:
-        reg = json.loads(PANES.read_text())
-    except (OSError, ValueError):
-        return None
-    for r in reg if isinstance(reg, list) else []:
-        if isinstance(r, dict) and not r.get("gone") and isinstance(r.get("cwd"), str) \
-                and isinstance(r.get("name"), str) and os.path.realpath(r["cwd"]) == path:
-            return r["name"]
-    return None
+    """The name of the first live agent terminal with this worktree's exact cwd."""
+    return next((r["name"] for r in terminals(check=False) or []
+                 if r.get("role") != "check" and os.path.realpath(r["cwd"]) == path), None)
 
 
 def number(v):

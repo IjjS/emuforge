@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from _pmlib import PANES, PANES_HISTORY, PMINFO, ROOT, RUN, load, save
+from _pmlib import PANES_HISTORY, PMINFO, ROOT, RUN, WORKTREES, load, save
 
 PROJ = os.path.expanduser("~/.claude/projects")
 CONFIG = RUN / "tokens.json"   # {"target": {"unit": "tok"|"usd", "per_hour": float, "day": "YYYY-MM-DD"}}
@@ -16,8 +16,7 @@ PRICE = {"claude-opus-5-5": (4, 20, 0.20, 5.0), "claude-fable-5-2": (10, 50, 0.2
 
 
 def names():
-    """session id -> pane name, for the panes and the PM of this project: the registry's, and of the panes it no longer
-    holds (a closed rev of an earlier review round, issue 557) the name panes-history.jsonl gives the session."""
+    """Historical pane names recorded with Claude transcripts before the terminal migration."""
     out = {}
     try:
         with open(PANES_HISTORY) as f:
@@ -30,7 +29,6 @@ def names():
                     out[r["session"]] = r["name"]
     except OSError:
         pass
-    out.update({r.get("session"): r.get("name") for r in load(PANES, []) if r.get("session")})
     info = load(PMINFO, {})
     for s in info.get("pm_sessions") or [info.get("pm_session")]:
         if s:
@@ -44,7 +42,12 @@ def usage(hours):
     cutoff = dt.datetime.fromtimestamp(cutoff_ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     known = names()
     rows = []
+    roots = {str(ROOT), *(r["path"] for r in load(WORKTREES, []) if r.get("path"))}
     for f in glob.glob(os.path.join(PROJ, f"*{ROOT.name}*", "*.jsonl")):
+        # Current and historical registered transcripts both count toward the project's rate.
+        if not any(os.path.basename(os.path.dirname(f)) == re.sub(r"[^a-zA-Z0-9-]", "-", root)
+                   for root in roots) and os.path.basename(f)[:-6] not in known:
+            continue
         if os.path.getmtime(f) < cutoff_ts:
             continue
         session = os.path.basename(f)[:-6]

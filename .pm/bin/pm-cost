@@ -1,8 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """Sum tokens and estimated cost for an issue from the Claude transcripts of its panes.
 
-  pm-cost <issue> [--write] [--session UUID]...     sessions come from .pm/run/panes-history.jsonl (pm-pane records
-                                                    each pane's Claude session id); add the PM's own session with --session.
+  pm-cost <issue> [--write] [--session UUID]...     use archived Claude mappings in .pm/run/panes-history.jsonl
+                                                    or an explicitly named PM transcript with --session.
                                                     A pane name with several sessions (a rev pane per review round, a
                                                     reset) is shown once per session, numbered: i551-rev#1, i551-rev#2
   pm-cost --all-since YYYY-MM-DD                     every transcript of this project since that day (weekly trend)
@@ -91,7 +91,7 @@ def main():
                 sessions[uuid] = f"{name}#{seen[name]}"
         for u in a.session:
             sessions[u] = "pm"
-        # a PM session that ran several issues is shared equally between them (pm.json session_issues, kept by pm-pane new)
+        # Historical PM sessions are shared equally across the issues recorded for them.
         session_issues = load(PMINFO, {}).get("session_issues", {})
         for uuid, name in sessions.items():
             for f in session_files(uuid):

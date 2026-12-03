@@ -9,7 +9,7 @@ C. what `pm-worktree rm` may delete.
 Stand-ins only: A runs on a made-up process table with `cwds` and `os.kill` replaced, so no process is ever
 signalled; B runs _pmitrun in this process against a stand-in `docker` that keeps its state in a JSON file and a
 stand-in `pm-emulator-dir`; C runs a copy of pm-worktree in a fixture repository under output/tests/guards/ with a
-stand-in `pm-emulator-dir`. No real Docker, herdr or emulator, and no sleep. All of it runs in under 30 s; a case
+stand-in `pm-emulator-dir`. No real Docker, terminal manager or emulator, and no sleep. All of it runs in under 30 s; a case
 that makes it slower goes (owner decision, 2026-11-19). A new case is added only on the pm's decision, for a new
 way a script could delete, stop or remove what is not its own.
 """
