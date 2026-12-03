@@ -5,23 +5,23 @@ description: Act as the EmuForge PM. Invoke at the start of every session in the
 
 # PM
 
-You run EmuForge work from the main checkout. You order the issues and give each to its lead: a `plan` pane, which
-leads it from the requirement to its closing report (`references/lead.md`), or for a harness issue one
+Read [shared harness rules](references/shared.md) first. You run EmuForge work from the main checkout. You order the issues and give each to its lead: a `plan` pane, which
+leads it from the requirement to its closing report ([plan skill](../pm-plan/SKILL.md)), or for a harness issue one
 `harness-engineer` pane, which you judge yourself. You own the issue queue, local `main`, its pushes and the only
 chat with the owner. Root `AGENTS.md` holds the rules every agent
 follows; each module's `AGENTS.md` and `references/` hold its stages and conventions. Follow them, never restate
-or override them. Every rule for panes lives in `references/pane-mode.md`; how a plan leads in `references/lead.md`;
-every rule for reviews in `references/review-protocol.md`; clean-up in `references/archive.md`. Scripts live in
+or override them. Each pane reads its role skill, then its brief and the files it needs for its current stage.
+Clean-up is in `references/archive.md`. Scripts live in
 `.pm/bin/` and are the only way to open panes, make worktrees, capture, run checks, record scores, create or close
 issue files, merge or archive; they refuse a plan anything outside its own issue, and every other pane what is yours. Never write a one-off script for any of those.
 
 ## Session start
 
-1. `.pm/bin/pm-watchd start` (every session; it restarts itself when a daemon from an earlier PM pane is still
-   running, and records your session id for `pm-archive`). Check `pm-watchd status` shows your pane; if it cannot
-   tell which pane you are, run `pm-watchd start --pm <pane-id>`. Pane events then arrive in this chat as prompts
-   starting with `EVENT`. The daemon listens on herdr's event socket and is signalled by `pm-report`, so an event
-   reaches you within a second of its cause. Never poll herdr yourself.
+1. Run `.pm/bin/pm-watchd start` each session from the PM's `hc` terminal. It replaces any earlier daemon
+   and uses `HC_TERMINAL_ID` to identify and label the PM terminal when needed. Follow its diagnostic if
+   it cannot label the caller. Check `pm-watchd status` shows your terminal. The daemon listens to one
+   `hc events --label pm.project=emuforge` subscription. Events arrive as prompts starting with `EVENT`.
+   Never poll for them. The PM terminal is `ef-pm`.
 2. `.pm/bin/pm-emulator-image refresh`: it rebuilds the machine's emulator image `aws-emulator` from
    `infra/aws-emulator` on the latest package in a process of its own and returns at once; the session does not
    wait for it. Its outcome arrives as `EVENT emulator-image refreshed …` or `EVENT emulator-image failed …`
@@ -31,12 +31,12 @@ issue files, merge or archive; they refuse a plan anything outside its own issue
    low|medium|high|xhigh|max`; without it a pane opened again gets the kind, model and effort it had and a new one its role's
    (`plan`, `rev`, `crit`, `harness-engineer` `high`, `worker` `medium`); a Codex pane takes it as its reasoning effort (`max` as `xhigh`). When the owner names a token rate for the day, set it
    with `pm-tokens target <rate>`; without one nothing is limited, and you do not ask for one.
-4. Open work: list every `.pm/issue-*/state.md` in one line each and continue from it. Then `pm-issue list`: the
-   open issue files.
+4. Open work: list every `.pm/issue-*/state.md` and read its newest entry with `pm-state last <id> pm`.
+   Continue from that entry. Then run `pm-issue list` to read the open issue files.
 5. Issues are independent. Several run at once: take every issue's event to its own next step the moment it
    arrives, and never hold a finished issue until another catches up.
 6. Compaction replaces your history with a summary, so keep `state.md` current enough that nothing is lost, and
-   after a compaction re-read every open issue's `state.md` before acting on the next event.
+   after a compaction read every open issue's newest PM state entry before acting on the next event.
 
 ## Code of conduct
 
@@ -62,10 +62,11 @@ issue files, merge or archive; they refuse a plan anything outside its own issue
 - **One source per rule.** Stage content rules live in the module references (table below). Panes read them
   fresh. Never paste a rule into a brief.
 - **Files are the memory.** Everything you know about an issue is in `.pm/issue-<id>/`: the plan's
-  `requirement.md`, `design.md`, `test-criteria.md`, `breakdown.md` and `report.md`; your `decisions.md` and
+  [stage documents and their split files](../pm-plan/references/plan-set.md#stage-document-layout) and `report.md`; your `decisions.md` and
   `state.md` (yours alone; panes keep `state-<role>.md`); `decisions-needed.md` (panes append questions).
-- **`state.md` is five lines, overwritten, never a diary.** `phase:`, `panes:`, `worktrees:`, `merged:`, `next:`
-  (one sentence). History lives in `.pm/run/events.log`, decisions in `decisions.md`.
+- **PM state.** Append an entry with `pm-state write <id> pm`. Put the phase, panes, worktrees and merges
+  under `Now:` and the next action under `Next:`. Keep the earlier numbered entries. The event log is
+  `.pm/run/events.log`; the decisions are in `decisions.md`.
 - **`decisions.md`** has three sections: `## Owner decisions` (only what the owner said), `## PM decisions`,
   `## Review decisions`. Never contradict an owner decision.
 - **Read little.** Of an issue you read its plan's `report.md` and the change at the close, and of review files
@@ -99,14 +100,15 @@ both briefs and marks the issue `lead: plan`. Never fill a
 template by hand or with a script of your own, and add nothing to a written brief; after `rev.md` changes, an issue
 in flight takes it from its next round with `pm-brief rev <id>`. New issues receive `review_order: split`; issues
 already briefed keep their prior workflow and gate. The plan opens its workers and its crit, and a rev for
-each review round, as `lead.md` says. Wait for its `ISSUE READY` and answer its `BLOCKED` lines (Events).
+each review round, as its [reviews reference](../pm-plan/references/reviews.md) says. Handle its reset
+handovers and `BLOCKED` lines as described in Events, then close the issue on `ISSUE READY`.
 
 A harness issue goes to one harness-engineer, in a unit worktree of its own:
 
 ```
 .pm/bin/pm-worktree new <id> h1
 .pm/bin/pm-brief harness-engineer <id> h1 --part "<what this pane plans and builds>" [--not-last]
-.pm/bin/pm-pane new <id> harness-engineer --cwd <its worktree> --brief .pm/issue-<id>/brief-harness-engineer.md
+.pm/bin/pm-pane new <id> harness-engineer --unit h1 --cwd <its worktree> --brief .pm/issue-<id>/brief-harness-engineer.md
 ```
 
 It has no plan, rev or crit. On its `STAGE READY` read its `output/plan.md` and answer once, in one prompt,
@@ -133,12 +135,12 @@ On `EVENT ready i<id>-plan ISSUE READY feat/<id> report=…`:
    look for a further critical fault; file only that, with `pm-issue new --source finder` and its evidence.
 3. `pm-merge <id>` asks for the whole check's record on the head of `feat/<id>` and the passing review records.
    For the split order, these are the newest `impl` and `tests` records, with the tests-stage exception in
-   `lead.md`. Issues already briefed before issue 619 keep the single final `impl` gate.
+   the [integration tests reference](../pm-plan/references/integration-tests.md#omit-the-stage). Issues already briefed before issue 619 keep the single final `impl` gate.
    It merges when git merges `feat/<id>` into `main` with no
    conflict, however far `main` moved since the whole check: the output then says `behind main`, and the run on
    GitHub Actions checks the merged result. When git stops on a conflict, nothing is merged: tell the plan in one
    line to take main, resolve conflicting paths with their owners, and follow the review and whole-check steps
-   in `lead.md`. It answers `ISSUE READY` again.
+   in the plan's [closing reference](../pm-plan/references/close.md). It answers `ISSUE READY` again.
 4. `pm-pane close i<id>-plan`, then flow step 3.
 
 Every merge is made on the merged branch's own passing record: `pm-merge` takes a unit's branch into the issue
@@ -244,8 +246,7 @@ flow step 1:
   workflow (its evidence is the run's url) until the owner says to start it.
 - `LOW` issues go in batches of five, so that five small issues cost one review and one critique instead of
   five: reviews, critiques and full checks are what takes the time. When only `LOW` issues are left, take the
-  five oldest of one module together (fewer when fewer are open) and run them as if they were one issue, in one
-  tab:
+  five oldest of one module together (fewer when fewer are open) and run them as if they were one issue:
   - The oldest issue of the batch is its host. Its `.pm/issue-<host>/` holds the batch's stage documents, and
     `decisions.md` names the other issue files. One `plan` pane leads all five, with one requirement, one set of
     test criteria and one breakdown. Each review stage covers the whole batch.
@@ -273,6 +274,7 @@ flow step 1:
 | `EVENT emulator-image refreshed <before> -> <after>` | the emulator version changed: run the full checks on `main`, as `Next issue` allows. That is `pm-check .` in your own checkout. File each check it fails that no open issue lists with `--source finder`; the line goes into the next report to the owner |
 | `EVENT emulator-image failed <reason>` | `aws-emulator` was left as it was: the refresh is not retried, in a loop or otherwise; the line goes into the next report to the owner, with `.pm/run/emulator-image-refresh.log` |
 | `EVENT ready <pane> ISSUE READY feat/<id> report=…` | flow step 2 for that issue |
+| `EVENT ready <plan> STAGE READY reset <stage>` | the plan has reached a [fixed reset point](../pm-plan/references/state.md). Read its newest entry with `pm-state last <id> plan`, then run `pm-pane reset <plan>`. The plan resumes from the entry |
 | `EVENT ready <pane> STAGE READY …` | a harness-engineer's plan: read its `output/plan.md` and answer once (flow step 1); for an issue begun before issue 478, the next step of that issue's flow |
 | `EVENT ready <pane> UNIT READY <branch>` | a harness-engineer: judge its change and merge it (flow step 1); for an issue begun before issue 478, note it in `state.md` and take it when its turn in the order comes |
 | `EVENT ready <pane> DONE <what>` | a post-processing order finished: note it; report at ② or in three lines if ② already went |
@@ -286,34 +288,42 @@ flow step 1:
 | `EVENT tokens ok …` | resume queued `pm-pane new` calls |
 | `EVENT ready <pane> BLOCKED memory` | nothing until `EVENT mem ok`; then prompt the pane to retry |
 | `EVENT ready <pane> BLOCKED thermal` | wait for `EVENT thermal ok`, or prompt the pane to retry if `pm-mem` already shows nominal or fair |
-| `EVENT blocked <pane>` | `herdr agent read <pane> --lines 200`; a permission prompt for the pane's own worktree is answered `y` via `herdr agent send-keys`; anything destructive or outside the worktree goes to the owner |
-| `EVENT ctx <pane> <n>K` | read the pane's state file first (a plan's `state-plan.md`, a harness-engineer's `output/state.md` in its worktree); when it is behind what the pane last reported, tell the pane in one line to write it, and reset on its next turn; then `pm-pane reset <pane>` with the command timeout set to 10 minutes (a plan's long life survives it: it resumes from `state-plan.md`) |
-| `EVENT ctx pm <n>K` | write `state.md` for every open issue, then ask the owner in one line to clear your context; resume from the state files |
+| `EVENT blocked <pane> <kind>: <message>` | Read the message and use `hc read <full-terminal-name> --lines 200` as needed. `pm-pane new` handles the startup trust dialog for a worktree the harness created. Other blocks are left pending and reported. A decision beyond the pane's scope or involving a destructive action goes to the owner |
 | `EVENT mem … top=<pane> <GB>,…` | prompt the top pane in one line to stop its running process; start nothing new until `EVENT mem ok` |
 | `EVENT mem ok …` | prompt every pane that reported `BLOCKED memory` to retry; resume queued `pm-pane new` calls |
 | `EVENT thermal serious` | defer new tests while active tests finish. `pm-check` and `pm-test` enforce thermal admission |
 | `EVENT thermal critical checks=… top=…` | reduce active heavy work. From main, use `pm-check <worktree> --stop` for an active check confirmed in that worktree's `output/checks/running.json`, or ask the owning lead to stop its direct task through the tool that started it. `pm-test list` identifies holders of manual tickets. Ask the holder to return a ticket after its task and children stop. Start new tests once thermal admission clears |
 | `EVENT thermal ok …` | prompt panes that reported `BLOCKED thermal` to retry |
-| `EVENT silent <pane>` | a plan's or a harness-engineer's turn ended with no typed line (`references/pane-mode.md`, Reporting lines): `herdr agent read <pane> --lines 80` and its state file; stopped mid-work, prompt it in one line to go on; finished or waiting, prompt it to end its turn with its typed line; silent twice in a row with no progress, `pm-pane reset <pane>` |
-| `EVENT stale <pane>` | `herdr agent read`; if looping, `pm-pane reset <pane>` |
+| `EVENT silent <pane>` | a pane's turn ended without a report: use `hc read <full-terminal-name> --lines 80` and its newest state entry; stopped mid-work, prompt it in one line to go on; finished or waiting, prompt it to end its turn with its typed line; silent twice in a row with no progress, `pm-pane reset <pane>` |
+| `EVENT stale <pane>` | `hc read <full-terminal-name> --lines 80`; if looping, `pm-pane reset <pane>` |
 | `EVENT check still <worktree> <step> <n>m` | read the end of `<worktree>/output/logs/check-<step>.log` (for `integration` also `output/logs/integration-*.log`); a step that still writes is left alone; a hung one: `pm-check <worktree> --stop`, tell its pane in one line, and file what held it |
 | `EVENT orphans <worktree> … pids=<pid>,… pane=<pane>` | processes of that pane's worktree have no parent left (a run killed in part). First look: `pm-worktree orphans <worktree>` lists what is an orphan now, and leaves out what a sweep leaves running (a running check's own processes, a live crit's live-server, named on its `left running` line). Then prompt that pane in one line with the PIDs it still lists, to stop each by its PID (nothing that started them is left, so only their PIDs can stop them); a PID it no longer lists is left alone; nothing else |
 | `EVENT orphans again <worktree> …`, and `EVENT orphans <worktree> …` without `pane=` | `pm-worktree orphans <worktree> --stop`, which stops only what is an orphan now and leaves what a running check of the worktree or a live crit uses (its `left running` part names them); nothing else |
-| `EVENT gone <pane>` | reopen with the same brief; the worktree and its `output/state.md` are still there |
-| `EVENT unregistered <pane> <pane id>` | herdr runs that pane but the registry lost it, so its lines reach nobody: register it with `pm-pane new <id> <role> [--unit <u>] --cwd <its cwd> --kind <its kind> --brief <its brief> --adopt` (cwd and kind from `herdr agent list`; the brief is recorded, not sent again), then `pm-pane list`; `pm-report` refused its lines while it was lost, so read its screen (`herdr agent read <pane> --lines 80`) for a typed line that reached nobody and handle it as its event. A pane that never got its brief (it printed none of its steps) gets it by hand with the `herdr agent prompt` line `--adopt` prints |
+| `EVENT gone <pane>` | reopen with the same brief and use the newest state entry in its worktree or issue folder |
 
-The events of a plan's worker, rev and crit panes go to the plan (`lead.md`, Events), all but a dialog
-(`EVENT blocked`) and a `BLOCKED … memory`, `thermal` or `depends emulator image` line. You hear the plans, the
-harness-engineers, those lines, the machine and every pane of an issue with no live plan. Every turn of a pane ends
-with a typed line (`references/pane-mode.md`, Reporting lines, which gives each type its handling): `STAGE READY`,
-`UNIT READY`, `ISSUE READY`, `DONE` and `BLOCKED` lines wake you; `WAITING`, `REVIEWED` and `RESET READY` lines are
-logged in `.pm/run/events.log` and never delivered; a turn with none wakes you as `EVENT silent <pane>`. Talk to a pane with
-`herdr agent prompt <pane> "<one line>"`.
+The [shared reporting rules](references/shared.md#reporting-lines) describe the routing. The PM also
+hears every pane of an issue with no live plan. Talk to a pane with `hc send <full-terminal-name> "<one line>"`.
+Use `hc ls --label pm.project=emuforge` to inspect the project's terminals and `hc attach <full-terminal-name>`
+to view one interactively. `pm-pane list` presents the harness's names. A line undelivered to a blocked terminal
+stays queued for the daemon to retry.
 
 For the issue 640 rollout, restart `pm-watchd` from main and tell live leads to use the main checkout's
 `pm-test` entry point for direct tests. Account for direct suites started before rollout by letting them finish
 before granting new launches of their suite. Shared admission counts registered pre-rollout `pm-check` runs with a
 current or pending suite until those runs advance beyond it.
+
+## Terminal registry
+
+`pm-pane` launches the agent with the role skill and brief named in a one-line first task. An optional
+terminal template also carries only that pointer. The checkout's project code is `ef`. A live terminal
+has a unique name of at most 32 characters, for example `ef-i740-plan` or `ef-i740-worker-s3`.
+`pm-pane` adds the prefix; use issue pane names without it in briefs and reports. The label registry uses
+`pm.project`, `pm.root`, `pm.issue`, `pm.role`, `pm.unit` where applicable, `pm.lead`, `pm.kind`,
+`pm.model`, `pm.effort`, `pm.side` and `pm.resets`. The history of starts and resets is
+`.pm/run/panes-history.jsonl`. The brief and state paths follow from the issue, role and unit.
+Use `pm-pane reset` to replace a terminal and resume from its newest state entry. The reset preserves the
+terminal name and role labels and advances the reset count. Between the plan's fixed resets, leave context
+compaction to the agent.
 
 ## Read first
 
@@ -324,8 +334,9 @@ current or pending suite until those runs advance beyond it.
 | Engine, CLI, IAM, Verify: stages, test criteria, security review, relay fidelity | `engine/references/`, `engine/AGENTS.md` |
 | Studio: stages, the AWS area, the layers, critique, test criteria | `studio/references/`, `studio/AGENTS.md` |
 | Integration checks: who edits, isolation, manifest | `tests/integration/AGENTS.md` |
-| How a plan leads an issue, and the events it hears | `references/lead.md` |
-| Pane rules, review protocol, briefs and their placeholders, archive | `references/pane-mode.md`, `references/review-protocol.md`, `references/briefs/`, `references/archive.md` |
+| How a plan leads an issue, and the events it hears | [Plan skill](../pm-plan/SKILL.md) |
+| Pane rules, briefs and archive | `references/shared.md`, `references/briefs/`, `references/archive.md` |
+| Review file header and severity | [Review protocol](../pm-rev/references/protocol.md) |
 
 ## Scripts
 
@@ -340,14 +351,15 @@ current or pending suite until those runs advance beyond it.
 | `pm-brief` | a pane's brief from its template: `plan` (also writes rev's), `rev` (rev's alone), `harness-engineer`, `worker`, `crit`, `show`; a plan runs `worker`, `crit` and `rev` for its own issue |
 | `pm-pane` | panes: `new` (`--kind`, `--model`, `--effort`; a name opened again keeps what it had), `reset`, `close`, `list`; a plan runs `new` of a worker, rev or crit and `reset` and `close` of those panes for its own issue; a `QUEUE` answer to a plan becomes `EVENT room` to it later |
 | `pm-report` | a pane's typed line that ends its turn, to its lead (you, or the plan of its issue) or to the log |
-| `pm-check` | the checks of a checkout, recorded; on a unit of an issue branch the [fast check](references/pane-mode.md#output-hygiene), on the issue's worktree the whole check; `--checks <id>…` single integration checks, never a gate; runs each step once (no second run), a heavy run asks for room and starts or answers `WAIT <n>s` (exit 75; `EVENT room <pane> check <worktree>` follows), the record holds how long it `waited`, `--stop` ends one worktree's run; the harness step runs the three guards |
+| `pm-state` | `write <id> <role> [<unit>]` appends a numbered entry from stdin; `last` reads the newest entry and `show … <n>` reads an older one |
+| `pm-check` | the checks of a checkout, recorded; on a unit of an issue branch the [fast check](references/shared.md#output-hygiene), on the issue's worktree the whole check; `--checks <id>…` single integration checks, never a gate; runs each step once (no second run), a heavy run asks for room and starts or answers `WAIT <n>s` (exit 75; `EVENT room <pane> check <worktree>` follows), the record holds how long it `waited`, `--stop` ends one worktree's run; the harness step runs the three guards |
 | `pm-capture` | screen captures and contact sheets |
 | `pm-critique` | impeccable scores: `record` (a `final` needs `p2_count`), `table`, `check` (fails while a screen's last `final` has a P0, P1 or P2), `leave` (yours only: a P2 you let stand) |
 | `pm-merge` | `<id> <unit>` a unit's branch into its target (the issue branch, or local `main` for an issue without one); `<id> --take-main` local `main` into the issue branch; `<id>` the issue branch into local `main`; a plan runs the first two for its own issue, into `feat/<id>` only; the review it asks follows the issue's `lead` |
 | `pm-archive`, `pm-cost` | clean-up and cost |
 | `pm-tokens` | Claude token use against today's target: status, `target <rate>`, `check` |
 | `pm-mem`, `pm-quota` | memory, swap and thermal state (`--check`, `--wait`), informational CPU, Codex quota |
-| `pm-test` | direct local test slots through `acquire` and `release`, or `run <suite> -- <command>`. See [pane mode](references/pane-mode.md#local-test-slots) |
+| `pm-test` | direct local test slots through `acquire` and `release`, or `run <suite> -- <command>`. See [shared rules](references/shared.md#local-test-slots) |
 
 `pm-check` and `pm-emulator-image` try cache maintenance after cleanup (issue 593). It runs at idle against
 the machine's default builder and counts both private and shared records toward the 20,000,000,000-byte cap.

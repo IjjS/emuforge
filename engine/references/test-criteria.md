@@ -17,6 +17,11 @@ integration check.
 
 ## Form
 
+Use `test-criteria.md` as the index for shared material and links to the criteria files. Put unit scenarios
+in `test-criteria/<unit>.md` and integration scenarios in `test-criteria/<service>.md`, or
+`test-criteria/integration.md` for scenarios of no service. Rev reads the index and each file it lists.
+A worker's brief names only its unit's scenario file.
+
 Group cases under one heading per target.
 
 - `### Unit <unit> — <crate>::<module>` maps to one test module of that unit.
@@ -98,9 +103,9 @@ The test criteria always end with this fixed block. Check an axis once its cases
 
 The plan may leave an integration scenario out when the issue is too slight or the test would cost more than it
 shows. It says so here, with the reason, when it can tell before the build, and in its `report.md` at the end. When
-it cannot tell, it asks the `pm` (`lead.md`).
-When the issue will make no integration changes, use the omission line specified by the PM skill's
-`references/lead.md` in the plan set.
+it cannot tell, it asks the `pm` ([Integration tests](../../.agents/skills/pm-plan/references/integration-tests.md)).
+When the issue will make no integration changes, use the [omission line](../../.agents/skills/pm-plan/references/integration-tests.md#omit-the-stage)
+in the `test-criteria.md` index before the plan-set review.
 
 ## Scope
 
