@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pmlib import (PANE_ROLES, REPORTS, RUN, caller_terminal, hc, load, locked, log, now, save,
-                    terminal_name, wake_watchd)
+                    terminal_at, terminal_name, wake_watchd)
 from _pmroute import LOGGED_LINES, MACHINE, PLAN_RESET, READY_LINES
 
 
@@ -40,21 +40,23 @@ def main():
         target = sender.get("lead") or terminal_name("pm")
         if MACHINE.match(line) or PLAN_RESET.fullmatch(line):
             target = terminal_name("pm")
-    delivered = False
     with locked(RUN / "reports.seq"):
         seq = int(load(RUN / "reports.seq", 0) or 0) + 1
         save(RUN / "reports.seq", seq)
         report = dict(ts=now(), seq=seq, pane=pane, line=line, address=sender["address"], turn=sender["turn"],
-                      target=target)
+                      target=target, pid=os.getpid())
         with REPORTS.open("a") as f:
             f.write(json.dumps(report, ensure_ascii=False) + "\n")
-            f.flush()
-            if target:
-                event = f"EVENT ready {pane} {line}"
-                delivered = hc("send", target, event, check=False) is not None
-                if delivered:
-                    f.write(json.dumps({"delivered": seq}) + "\n")
-                    log(f"deliver to {target} {event}")
+    delivered = False
+    if target:
+        event = f"EVENT ready {pane} {line}"
+        recipient = terminal_at(target)
+        if recipient and not recipient["gone"]:
+            delivered = hc("send", recipient["address"], event, check=False) is not None
+        with locked(RUN / "reports.seq"), REPORTS.open("a") as f:
+            f.write(json.dumps({"delivery": seq, "sent": delivered}) + "\n")
+        if delivered:
+            log(f"deliver to {target} {event}")
     wake_watchd()
     print(f"reported #{seq}: {line[:100]}" + (" (queued for delivery)" if target and not delivered else ""))
 

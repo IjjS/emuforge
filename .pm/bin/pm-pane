@@ -87,10 +87,10 @@ def worktree_of(cwd):
     return next((w for w in worktree_paths() if w[1] == real), None)
 
 
-def sweep_worktrees(targets):
+def sweep_worktrees(targets, settle_min=0):
     wts = sorted({w for r in targets if (w := worktree_of(r["cwd"]))})
     if wts:
-        result = sweep(wts, settle_min=2)
+        result = sweep(wts, settle_min=settle_min)
         for name, _ in wts:
             text = line(name, result[name])
             print(text)
@@ -141,10 +141,12 @@ def start_result(entry, address, task, wait):
             hc("wait", address, "--timeout", str(wait), check=False, timeout=wait + 5)
             result = hc("get", address)
             status = (result.get("status") or {}).get("state")
+            if result.get("state") != "live":
+                sys.exit(f"{entry['name']} exited at startup. Inspect with hc read {address}")
             if message.get("sent") is False and status in ("idle", "done"):
                 hc("send", address, task)
                 return
-    if status == "blocked" or message.get("sent") is False:
+    if status in (None, "blocked", "error") or message.get("sent") is False:
         why = (result.get("status") or {}).get("msg") or message.get("reason") or "blocked at startup"
         sys.exit(f"{entry['name']}: {why}. Inspect with hc read {address}")
 
@@ -164,7 +166,7 @@ def task_for(entry, brief=None, text=None, resumed=False):
 
 
 def cmd_new(a):
-    if not a.issue.isdecimal() or (a.unit and not re.fullmatch(r"[a-z][a-z0-9_-]*", a.unit)):
+    if not re.fullmatch(r"[0-9]+", a.issue) or (a.unit and not re.fullmatch(r"[a-z][a-z0-9_-]*", a.unit)):
         sys.exit("expected a numeric issue and, if given, a unit name")
     name = f"i{a.issue}-{a.role}" + (f"-{a.unit}" if a.unit else "")
     if not re.fullmatch(r"[a-z][a-z0-9_.-]{0,31}", terminal_name(name)):
@@ -223,9 +225,14 @@ def cmd_reset(a):
         if not entry:
             sys.exit(f"no live agent terminal {a.name}")
         state = state_note(entry)
-        if not entries(state):
+        if not state.is_file():
             sys.exit(f"write a state entry before resetting {a.name}: {state}")
+        with locked(state):
+            if not entries(state):
+                sys.exit(f"write a state entry before resetting {a.name}: {state}")
         task = task_for(entry, resumed=True)
+        if entry["status"] == "working":
+            hc("wait", entry["address"], "--timeout", str(a.wait), timeout=a.wait + 5, check=False)
         entry["resets"] = int(entry.get("resets", 0)) + 1
         remove(entry)
         sweep_worktrees([entry])
@@ -251,7 +258,7 @@ def cmd_close(a):
             log(f"pane close {r['name']} {r['address']}")
             print(f"closed {r['name']} {r['address']}", flush=True)
         wake_watchd()
-    sweep_worktrees(targets)
+    sweep_worktrees(targets, settle_min=2)
 
 
 def cmd_list(_a):

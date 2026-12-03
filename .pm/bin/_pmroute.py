@@ -15,7 +15,8 @@ import re
 
 PM = None  # the target that stands for the pm
 TO_PLAN = ("ready", "silent", "gone", "stale")  # kinds whose third word is the pane the line is about
-LED = ("worker", "rev", "crit")  # the roles of the panes a plan opens and hears
+LED = ("worker", "rev", "crit")
+LED_NAME = re.compile(r"i([0-9]+)-(worker|rev|crit)(?:-.+)?")  # the roles of the panes a plan opens and hears
 READY_LINES = ("STAGE READY", "UNIT READY", "ISSUE READY", "BLOCKED", "DONE")
 LOGGED_LINES = ("REVIEWED", "RESET READY", "WAITING")
 PLAN_RESET = re.compile(r"^STAGE READY i[0-9]+-plan reset (plan-set|impl|tests)$")
@@ -47,6 +48,8 @@ def route(line, reg, wts):
         entry = next((r for r in reg if r.get("name") == subject), None)
         if entry and entry.get("role") in LED:
             return plan_of(entry.get("issue"), reg) or PM
+        if not entry and (match := LED_NAME.fullmatch(subject)):
+            return plan_of(match[1], reg) or PM
         return PM
     if kind == "check" and subject == "still" and len(words) > 3:
         name = words[3]  # the worktree's registered name (_pmstill), or its path

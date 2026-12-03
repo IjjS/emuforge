@@ -5,7 +5,6 @@ import fcntl
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
 import time
@@ -68,13 +67,12 @@ def save(path, obj):
 
 
 @contextlib.contextmanager
-def locked(path, *, blocking=True):
+def locked(path):
     """Hold the lock of a shared file: flock on `<file>.lock` beside it (the file itself cannot carry the lock, since
     save moves a new file over it). Blocks until the holder lets go."""
     path = pathlib.Path(path)
     with open(path.with_name(path.name + ".lock"), "a") as f:
-        flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
-        fcntl.flock(f, flags)
+        fcntl.flock(f, fcntl.LOCK_EX)
         try:
             yield
         finally:
@@ -156,6 +154,8 @@ def terminal_entry(record, *, same_root=True):
         return None
     entry = {k[3:]: v for k, v in labels.items() if k.startswith("pm.")}
     status = record.get("status") or {}
+    if isinstance(status, str):
+        status = {"state": status}
     entry.update(name=name[len(prefix):], address=address, cwd=record.get("cwd"), pid=record.get("pid"),
                  status=status.get("state"), blocked_kind=status.get("kind"), blocked_message=status.get("msg"),
                  status_ms=record.get("status_ms"), turn=record.get("turn", 0), parent=record.get("parent"),

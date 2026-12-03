@@ -22,9 +22,12 @@ from _pmstate import HEADER, entries
 def path_for(issue, role, unit):
     entry = dict(issue=issue, role=role)
     if role in ("worker", "harness-engineer"):
-        prefix = ("e", "s") if role == "worker" else ("h",)
-        candidates = [w for w in load(WORKTREES, []) if w.get("issue") == issue and
-                      (w.get("unit") or "").startswith(prefix) and (not unit or w["unit"] == unit)]
+        candidates = [w for w in load(WORKTREES, []) if w.get("issue") == issue
+                      and w.get("unit") and w["unit"] != "issue"]
+        if unit:
+            candidates = [w for w in candidates if w["unit"] == unit]
+        elif role == "worker":
+            candidates = [w for w in candidates if re.fullmatch(r"[es][0-9]+", w["unit"])]
         if len(candidates) > 1 and not unit:
             candidates = [w for w in candidates if pathlib.Path.cwd().is_relative_to(w["path"])]
         if len(candidates) != 1:
@@ -75,7 +78,10 @@ def main():
     if a.command == "write":
         append(path, sys.stdin.read().strip(), a.role, a.stage)
         return
-    rows = entries(path)
+    if not path.is_file():
+        sys.exit(f"no matching state entry in {path}")
+    with locked(path):
+        rows = entries(path)
     if a.command == "last" and rows:
         print(rows[-1][1])
         return

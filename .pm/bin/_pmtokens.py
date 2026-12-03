@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from _pmlib import PANES_HISTORY, PMINFO, ROOT, RUN, WORKTREES, load, save
+from _pmlib import PANES_HISTORY, PMINFO, ROOT, RUN, load, save
 
 PROJ = os.path.expanduser("~/.claude/projects")
 CONFIG = RUN / "tokens.json"   # {"target": {"unit": "tok"|"usd", "per_hour": float, "day": "YYYY-MM-DD"}}
@@ -42,11 +42,10 @@ def usage(hours):
     cutoff = dt.datetime.fromtimestamp(cutoff_ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     known = names()
     rows = []
-    roots = {str(ROOT), *(r["path"] for r in load(WORKTREES, []) if r.get("path"))}
-    for f in glob.glob(os.path.join(PROJ, f"*{ROOT.name}*", "*.jsonl")):
-        # Current and historical registered transcripts both count toward the project's rate.
-        if not any(os.path.basename(os.path.dirname(f)) == re.sub(r"[^a-zA-Z0-9-]", "-", root)
-                   for root in roots) and os.path.basename(f)[:-6] not in known:
+    root_slug = re.sub(r"[^a-zA-Z0-9-]", "-", str(ROOT))
+    checkout = re.compile(rf"{re.escape(root_slug)}(?:-[0-9]+(?:-[a-zA-Z0-9-]+)?)?")
+    for f in glob.glob(os.path.join(PROJ, f"{root_slug}*", "*.jsonl")):
+        if not checkout.fullmatch(os.path.basename(os.path.dirname(f))):
             continue
         if os.path.getmtime(f) < cutoff_ts:
             continue

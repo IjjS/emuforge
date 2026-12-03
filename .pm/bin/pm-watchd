@@ -13,6 +13,7 @@ events.log and daemon stderr in watchd.log, all under .pm/run/.
 """
 import argparse
 import contextlib
+import datetime as dt
 import json
 import os
 import select
@@ -172,6 +173,7 @@ class EventStream:
     def __init__(self):
         self.process = None
         self.buffer = b""
+        self.retry_at = 0
         self.read_fd, self.write_fd = os.pipe()
         os.set_blocking(self.read_fd, False)
         os.set_blocking(self.write_fd, False)
@@ -179,13 +181,14 @@ class EventStream:
         signal.set_wakeup_fd(self.write_fd, warn_on_full_buffer=False)
 
     def start(self):
+        if time.monotonic() < self.retry_at:
+            return
         try:
             self.process = subprocess.Popen(["hc", "events", "--json", "--label", PROJECT_LABEL],
                                             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
         except OSError as e:
             log(f"hc event subscription unavailable: {e}")
-            return False
-        return True
+            self.retry_at = time.monotonic() + 5
 
     def disconnect(self):
         if self.process:
@@ -194,9 +197,12 @@ class EventStream:
             self.process.wait()
             self.process.stdout.close()
         self.process, self.buffer = None, b""
+        self.retry_at = time.monotonic() + 5
 
     def wait(self, timeout):
         pipe = self.process.stdout if self.process else None
+        if not pipe and self.retry_at:
+            timeout = min(timeout, max(0, self.retry_at - time.monotonic()))
         watched = [self.read_fd] + ([pipe] if pipe else [])
         ready, _, _ = select.select(watched, [], [], timeout)
         if self.read_fd in ready:
@@ -211,11 +217,18 @@ class EventStream:
             self.disconnect()
             return []
         *lines, self.buffer = (self.buffer + chunk).split(b"\n")
-        return [json.loads(line) for line in lines if line]
+        events = []
+        for line in lines:
+            if line:
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    log("hc returned an unreadable event")
+        return events
 
 
-def file_reports(st):
-    """Read completed report writes and attach successful delivery acknowledgements."""
+def file_reports(st, reported):
+    """Read report records and claim deliveries once the writer's own send has ended."""
     with locked(RUN / "reports.seq"):
         if not REPORTS.exists():
             return []
@@ -226,19 +239,36 @@ def file_reports(st):
             f.seek(pos)
             chunk = f.read()
         st["reports_pos"] = pos + len(chunk)
-    reports, delivered = [], set()
+    pending = st.setdefault("report_outbox", {})
     for line in chunk.splitlines():
         try:
             row = json.loads(line)
         except ValueError:
             continue
-        if "delivered" in row:
-            delivered.add(row["delivered"])
+        if "delivery" in row:
+            key = str(row["delivery"])
+            if row["sent"]:
+                pending.pop(key, None)
+            elif key in pending:
+                pending[key]["send_failed"] = True
         elif "address" in row:
-            reports.append(row)
-    for row in reports:
-        row["delivered"] = row["seq"] in delivered
-    return reports
+            reported.setdefault(row["address"], []).append(row["turn"])
+            log(f"report {row['pane']} {row['line']}")
+            if row.get("target"):
+                pending[str(row["seq"])] = row
+    events = []
+    for key, row in list(pending.items()):
+        age = time.time() - dt.datetime.fromisoformat(row["ts"]).timestamp()
+        if not row.get("send_failed") and age < 80:
+            try:
+                os.kill(row["pid"], 0)
+            except ProcessLookupError:
+                pass
+            else:
+                continue
+        events.append(dict(line=f"EVENT ready {row['pane']} {row['line']}", target=row["target"]))
+        del pending[key]
+    return events
 
 
 def blocked_line(entry):
@@ -264,28 +294,36 @@ def apply_event(registry, wire):
         registry[address] = data
     elif before and kind == "status":
         status = data.get("status") if isinstance(data, dict) and "status" in data else data
-        registry[address] = {**before, "status": status}
+        registry[address] = {**before, "status": status, "status_ms": int(time.time() * 1000)}
         if isinstance(data, dict):
             registry[address].update({k: data[k] for k in ("turn", "status_ms") if k in data})
     elif before and kind == "turn":
-        turn = data.get("turn") if isinstance(data, dict) else data
-        if isinstance(turn, int):
-            registry[address] = {**before, "turn": turn}
+        fields = data if isinstance(data, dict) else {"turn": data}
+        registry[address] = {**before, **{k: fields[k] for k in ("turn", "status", "status_ms") if k in fields}}
     elif before and kind == "labels" and isinstance(data, dict):
         registry[address] = {**before, "labels": data.get("labels", data)}
+    elif before and kind == "foreground":
+        registry[address] = {**before, "foreground": data}
     return before, registry.get(address), None
 
 
 def pane_events(st, registry, messages, reported):
     """Turn, blocking and finish notices from the subscription, in event order."""
     out, gone = [], []
+    done = st.setdefault("ended_turns", {})
     for wire in messages:
         old, new, reason = apply_event(registry, wire)
+        if "terminals" in wire:
+            for address, record in registry.items():
+                done[address] = record.get("turn", 0)
+            continue
         before = terminal_entry(old) if old else None
         after = terminal_entry(new) if new else None
         if not before or before.get("role") not in PANE_ROLES:
-            if after and after.get("role") in PANE_ROLES and after["status"] == "blocked":
-                out.append(blocked_line(after))
+            if after and after.get("role") in PANE_ROLES:
+                done.setdefault(after["address"], after["turn"])
+                if after["status"] == "blocked":
+                    out.append(blocked_line(after))
             continue
         name, address = before["name"], before["address"]
         if not after or after["gone"]:
@@ -297,11 +335,13 @@ def pane_events(st, registry, messages, reported):
         if status == "blocked" and (before["status"], before["blocked_kind"], before["blocked_message"]) != (
                 status, after["blocked_kind"], after["blocked_message"]):
             out.append(blocked_line(after))
-        done = st.setdefault("ended_turns", {})
-        if status in ("done", "idle") and after["turn"] > done.get(address, before["turn"]):
+        done.setdefault(address, before["turn"])
+        if status in ("done", "idle") and after["turn"] > done[address]:
             turn = after["turn"]
             done[address] = turn
-            if reported.get(address, -1) != turn - 1:
+            reports = reported.get(address, [])
+            reported[address] = [n for n in reports if n >= turn]
+            if turn - 1 not in reports:
                 out.append(f"EVENT silent {name}")
             else:
                 log(f"turn-end {name} (reported via file)")
@@ -349,16 +389,14 @@ def sample_machine(a, st, reg, at, freed):
     return events, given
 
 
-def deliver(st, events, reg, gone):
+def deliver(st, reg, gone):
     """Route and send events. Keep a failed send in the queue for the next wake."""
     by_name = {r["name"]: r for r in reg}
     wts = load(WORKTREES, [])
     pending = []
     targets = {}
-    for item in [*st.get("queue", []), *events]:
+    for item in st["queue"]:
         line, lead = (item, None) if isinstance(item, str) else (item["line"], item.get("target"))
-        if item in events:
-            log(line)
         target = route(line, reg + gone, wts)
         if lead:
             target = next((r["name"] for r in reg if terminal_name(r["name"]) == lead), target)
@@ -388,23 +426,22 @@ def run(a):
     PID.write_text(str(os.getpid()))
     WAKE.write_text(str(os.getpid()))
     messages = []
+    ready = False
     try:
         while True:
-            connected = stream.process is not None or stream.start()
+            if stream.process is None:
+                ready = False
+                stream.start()
             try:
-                events = inbox_lines(st)
-                for row in file_reports(st):
-                    reported[row["address"]] = row["turn"]
-                    log(f"report {row['pane']} {row['line']}")
-                    if row.get("target") and not row["delivered"]:
-                        events.append(dict(line=f"EVENT ready {row['pane']} {row['line']}", target=row["target"]))
+                events = inbox_lines(st) + file_reports(st, reported)
+                ready = ready or any("terminals" in msg for msg in messages)
                 turn_events, gone = pane_events(st, registry, messages, reported)
                 events.extend(turn_events)
                 project_panes = [r for record in registry.values()
                                  if (r := terminal_entry(record, same_root=False)) and not r["gone"]]
                 reg = [r for r in project_panes if r.get("root") == str(ROOT)]
                 by_address = {r["address"]: r for r in reg}
-                if connected:
+                if ready:
                     freed, left = what_freed(st, {r["name"]: r["cwd"] for r in reg}, check_files())
                     due_for(st, left, time.time())
                 else:
@@ -425,14 +462,19 @@ def run(a):
                         working[r["address"]] = since
                 events.extend(still_tick(st))
                 events.extend(orphan_tick(st))
-                if connected and (project_panes or messages):
+                if ready:
                     events.extend(quota_tick(reg))
                     events.extend(room_tick(st, reg, project_panes, freed=", ".join(freed), given=given))
-                deliver(st, events, reg, gone)
+                for event in events:
+                    log(event if isinstance(event, str) else event["line"])
+                st.setdefault("queue", []).extend(events)
                 for retired in gone:
                     reported.pop(retired["address"], None)
                     st.get("ended_turns", {}).pop(retired["address"], None)
                 save(STATE, st)
+                if ready and st["queue"]:
+                    deliver(st, reg, gone)
+                    save(STATE, st)
             except Exception as e:
                 log(f"watchd error {e!r}")
             timeout = max(1, min(a.interval, st.get("thermal_checked", 0) + 30 - time.time()))
@@ -487,7 +529,8 @@ def main():
     a = p.parse_args()
     if a.cmd == "status":
         pid = alive()
-        print(f"running pid {pid}" if pid else "not running", load(PMINFO, {}).get("address") or "")
+        address = load(PMINFO, {}).get("address")
+        print(f"running pid {pid} pm={terminal_name('pm')} ({address})" if pid else "not running")
     elif a.cmd == "tail":
         lines = EVENTS.read_text().splitlines()[-int(a.n):] if EVENTS.exists() else []
         print("\n".join(lines))
