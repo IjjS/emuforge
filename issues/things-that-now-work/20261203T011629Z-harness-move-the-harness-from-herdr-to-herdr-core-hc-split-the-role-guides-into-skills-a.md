@@ -4,7 +4,7 @@ Issue-Module: harness
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: harness|terminal-backend|herdr-to-herdr-core
-Issue-Check-Ids:
+Issue-Check-Ids: none (harness issue, no kept guard shows it)
 Issue-Commit: 97b35c5a53b110ee9728a721ae63f1ecb823ba5b
 
 # Move the harness from herdr to herdr core (hc), split the role guides into skills, and split the stage documents and the state file
