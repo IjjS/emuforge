@@ -14,8 +14,11 @@ import os
 import re
 
 PM = None  # the target that stands for the pm
-TO_PLAN = ("ready", "silent", "gone", "stale", "ctx")  # kinds whose third word is the pane the line is about
+TO_PLAN = ("ready", "silent", "gone", "stale")  # kinds whose third word is the pane the line is about
 LED = ("worker", "rev", "crit")  # the roles of the panes a plan opens and hears
+READY_LINES = ("STAGE READY", "UNIT READY", "ISSUE READY", "BLOCKED", "DONE")
+LOGGED_LINES = ("REVIEWED", "RESET READY", "WAITING")
+PLAN_RESET = re.compile(r"^STAGE READY i[0-9]+-plan reset (plan-set|impl|tests)$")
 MACHINE = re.compile(r"^BLOCKED \S+ (memory|thermal|depends emulator image)\b")  # a pane's line about the machine
 
 
@@ -36,8 +39,10 @@ def route(line, reg, wts):
     kind, subject = words[1], words[2]
     if kind == "room":
         return subject if any(r.get("name") == subject and not r.get("gone") for r in reg) else ""
-    if kind == "ready" and MACHINE.match(" ".join(words[3:])):
-        return PM
+    if kind == "ready":
+        report = " ".join(words[3:])
+        if MACHINE.match(report) or PLAN_RESET.fullmatch(report):
+            return PM
     if kind in TO_PLAN:
         entry = next((r for r in reg if r.get("name") == subject), None)
         if entry and entry.get("role") in LED:
