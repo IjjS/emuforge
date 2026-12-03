@@ -5,7 +5,7 @@ the manifest's two files and fields, are in `references/services-and-manifest.md
 
 These checks are the project's ground truth. They run against a real aws-emulator and decide whether an issue
 is closed. The issue's `plan` writes them after the implementation review, from the scenarios of
-`test-criteria.md` confirmed before the build. The worker whose code they test never writes or changes them.
+the files listed by the `test-criteria.md` index confirmed before the build. The worker whose code they test never writes or changes them.
 
 ```
 tests/integration/
@@ -22,8 +22,8 @@ tests/integration/
 
 - The `plan` writes an issue's checks, their helper code and their manifest rows, in the issue's worktree on its
   issue branch. After the plan runs the affected checks, `rev` reviews the integration changes against the
-  scenarios. A scenario left out says why, in `test-criteria.md` or the plan's `report.md`. See the PM skill's
-  `references/lead.md` for the stage order and omissions.
+  scenarios. An omitted scenario has a reason in the criteria or in the plan's `report.md`.
+  See [the plan’s integration tests reference](../../.agents/skills/pm-plan/references/integration-tests.md) for the stage order and omissions.
 - A check that does not do what its scenario says is fixed by the plan, with the reason under `## Plan decisions`.
   A scenario that is wrong, and any check once its issue is merged, is changed only on the `pm`'s decision, with the
   reason in the issue's `decisions.md`. A check is never fixed by loosening an assertion until it passes.
@@ -104,7 +104,7 @@ Studio's unit tests.
   never imports a module of `studio/src` statically.
 - It calls a request function with an input of a shape the service's screens give it, asserts the result as the
   screens read it, or the failure, and asks the emulator directly what it holds after a change. One check is one
-  request scenario of `test-criteria.md`; every shape of input a screen gives a request function is covered by a
+  request scenario in the criteria files; every shape of input a screen gives a request function is covered by a
   check, and a shape no screen gives by none.
 - Every rule of A check and of Isolation holds for it: a prefix of its own, cleanup of all it made, no value of the
   emulator's written in it, no wait but for an outcome.

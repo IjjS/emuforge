@@ -1,9 +1,9 @@
 # Engine workflow
 
 Stages of an issue whose `Issue-Module` is `engine`, `cli`, `iam` or `verify`, led by its `plan`
-(`.agents/skills/pm/references/lead.md`). The issue file under `issues/` states the problem and its acceptance; the
+(`.agents/skills/pm-plan/SKILL.md`). The issue file under `issues/` states the problem and its acceptance; the
 stage documents below are working files in the issue's folder, reviewed by `rev` twice before the build: the
-requirement alone, then design, test criteria and breakdown as one set, the plan set (`lead.md`).
+requirement alone, then design, test criteria and breakdown as one set, the plan set. Follow [the stage document layout](../../.agents/skills/pm-plan/references/plan-set.md#stage-document-layout).
 
 ## Principles
 
@@ -44,7 +44,7 @@ Written from the issue file and the repository. Covers:
 - Error mapping: which failure becomes which error, in which protocol shape.
 - Failure modes and what the caller sees for each.
 - `references/security-review.md`, row by row, for every row the change touches: how the rule is kept.
-- How the work splits into units (`breakdown.md`): `e<n>` units, each with the files it owns.
+- How the work splits into units (`breakdown.md`): `e<n>` units, each with the files it owns in `breakdown/<unit>.md`.
 
 ## 3. Test Criteria
 
@@ -65,5 +65,4 @@ writes no integration test.
   fidelity score is not lower than on `main` (`references/relay-fidelity.md`).
 - After implementation review passes, the plan writes and runs the integration tests from stage 3
   (`tests/integration/AGENTS.md`). `rev` reviews the integration changes against those scenarios.
-- The issue branch passes its whole check after its reviews. The `pm` merges on that record. See the PM skill's
-  `references/lead.md` for the stage order and omissions.
+- The issue branch passes its whole check after its reviews. The `pm` merges on that record. See [the plan’s integration tests reference](../../.agents/skills/pm-plan/references/integration-tests.md) for the stage order and omissions.

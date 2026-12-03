@@ -1,9 +1,9 @@
 # Studio workflow
 
-Stages of an issue whose `Issue-Module` is `studio`, led by its `plan` (`.agents/skills/pm/references/lead.md`).
+Stages of an issue whose `Issue-Module` is `studio`, led by its `plan` (`.agents/skills/pm-plan/SKILL.md`).
 The issue file states the problem; the stage documents are working files in the issue's folder, reviewed by `rev`
 twice before the build: the requirement alone, then design, test criteria and breakdown as one set, the plan set
-(`lead.md`). The owner is not asked to pick or approve a design at any stage.
+([stage document layout](../../.agents/skills/pm-plan/references/plan-set.md#stage-document-layout)). The owner is not asked to pick or approve a design at any stage.
 
 ## What a service is
 
@@ -51,7 +51,7 @@ that order. Its screens serve those tasks and need not match the AWS console (`a
   and where the screen differs from the console on purpose.
 - What the screens share with another service: a part a second service needs is lifted into the area's
   `components/` in this issue; a part one service needs stays in its folder.
-- How the work splits into units (`breakdown.md`): `s<n>` units, each with its owned files.
+- How the work splits into units (`breakdown.md`): `s<n>` units, each with its owned files in `breakdown/<unit>.md`.
 
 There is no reference spec, no candidate and no required mock. The plan may ask `crit` for a mock of a screen when
 the screen is new and large and it judges the build would otherwise be a guess; the mock is never required and
@@ -76,5 +76,4 @@ The units pass their fast checks. `crit` critiques each changed screen on the bu
 (`critique.md`). Clear the critique before `rev` reviews the implementation and unit tests. The plan then
 writes and runs the integration tests from stage 3, a browser check for each browser scenario and a request check
 for each request scenario (`tests/integration/AGENTS.md`), and `rev` reviews those changes against the scenarios.
-The issue branch passes its whole check after its reviews, and the `pm` merges on that record. See the PM skill's
-`references/lead.md` for the stage order and omissions.
+The issue branch passes its whole check after its reviews, and the `pm` merges on that record. See [the plan’s integration tests reference](../../.agents/skills/pm-plan/references/integration-tests.md) for the stage order and omissions.
