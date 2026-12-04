@@ -17,7 +17,8 @@ export const HANDLER_MAX = 128;
 /** The constraint texts, shown beside their fields from the start. */
 export const HANDLER_RULE = '1 to 128 characters, no spaces.';
 export const DESCRIPTION_RULE = 'Up to 256 characters.';
-export const MEMORY_RULE = 'A whole number from 128 to 10240.';
+export const MEMORY_RULE = 'In MB, 128 to 10240.';
+export const STORAGE_RULE = 'In MB, 512 to 10240.';
 export const TIMEOUT_RULE = 'A whole number from 1 to 900.';
 
 export const HANDLER_EMPTY = 'Enter a handler.';
@@ -44,6 +45,10 @@ function wholeNumber(text: string, min: number, max: number, message: string): C
 /** "Memory (MB)": a whole number from 128 to 10240. */
 export function checkMemory(text: string): Checked<number> {
   return wholeNumber(text, MEMORY_MIN, MEMORY_MAX, MEMORY_OUT_OF_RANGE);
+}
+
+export function checkEphemeralStorage(text: string): Checked<number> {
+  return wholeNumber(text, 512, 10240, 'Enter a whole number from 512 to 10240.');
 }
 
 /** "Timeout (seconds)": a whole number from 1 to 900. */
@@ -86,6 +91,9 @@ export function checkVariableRows(rows: readonly VariableRow[]): (string | undef
     if (key === '') {
       return KEY_EMPTY;
     }
+    if (key.length < 2) {
+      return 'A name has at least two characters.';
+    }
     if (seen.has(key)) {
       return KEY_USED;
     }
@@ -97,4 +105,8 @@ export function checkVariableRows(rows: readonly VariableRow[]): (string | undef
 /** The variables sent for `rows`: the whole map, in the rows' order; none when there are no rows. */
 export function variablesOf(rows: readonly VariableRow[]): EnvironmentVariable[] {
   return rows.map(({ key, value }) => ({ key, value }));
+}
+
+export function sameNetworkChoices(left: readonly { id: string }[], right: readonly { id: string }[]): boolean {
+  return left.length === right.length && left.every(({ id }) => right.some((choice) => choice.id === id));
 }

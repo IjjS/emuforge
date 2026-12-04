@@ -122,6 +122,26 @@ function type(field: HTMLElement, value: string) {
   fireEvent.change(field, { target: { value } });
 }
 
+function pathField() {
+  return screen.getByRole('textbox', { name: 'Path' });
+}
+
+function tagEditor() {
+  const editor = createWrapper(document.body).findAttributeEditor();
+  if (editor === null) throw new Error('Missing tags field');
+  return editor;
+}
+
+function addTag(key: string, value: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+  const editor = tagEditor();
+  const row = editor.findRow(editor.findRows().length);
+  const inputs = row?.getElement().querySelectorAll('input');
+  if (inputs?.[0] === undefined || inputs[1] === undefined) throw new Error('Missing tag inputs');
+  type(inputs[0], key);
+  type(inputs[1], value);
+}
+
 function submit() {
   fireEvent.click(screen.getByRole('button', { name: 'Create policy' }));
 }
@@ -140,6 +160,9 @@ describe('"Create policy"', () => {
     expect(documentField().value).toBe(POLICY_SKELETON);
     expect(nameField().value).toBe('');
     expect(descriptionField().value).toBe('');
+    expect(pathField()).toHaveValue('');
+    expect(screen.getByText("Begins and ends with /. Empty: the emulator's own, /.")).toBeInTheDocument();
+    expect(tagEditor().findRows()).toHaveLength(0);
   });
 
   it.each([
@@ -214,6 +237,70 @@ describe('"Create policy"', () => {
     });
     const sent = createPolicy.mock.calls[0]?.[1] as NewPolicy;
     expect(sent).toEqual({ name: 'p-new', document: DOC_A });
+  });
+
+  it('sends a path and two tags in order, including an empty value', async () => {
+    open();
+    await opened();
+    type(nameField(), 'p-new');
+    type(pathField(), '/team/');
+    addTag('team', 'studio');
+    addTag('owner', '');
+    submit();
+
+    await waitFor(() => expect(createPolicy).toHaveBeenCalledTimes(1));
+    expect(createPolicy.mock.calls[0]?.[1]).toEqual({
+      name: 'p-new',
+      document: POLICY_SKELETON,
+      path: '/team/',
+      tags: [
+        { key: 'team', value: 'studio' },
+        { key: 'owner', value: '' },
+      ],
+    });
+  });
+
+  it.each(['team/', '/team'])('rejects the path %s without sending a request', async (path) => {
+    open();
+    await opened();
+    type(nameField(), 'p-new');
+    type(pathField(), path);
+    submit();
+
+    expect(screen.getByText('Begin and end the path with /.')).toBeInTheDocument();
+    expect(pathField()).toHaveFocus();
+    expect(createPolicy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['team', '', 1, 'This key is already used.'],
+    ['aws:team', '', 1, 'A key cannot begin with “aws:”.'],
+    ['x'.repeat(129), '', 1, 'A key can have up to 128 characters.'],
+    ['owner', 'x'.repeat(257), 2, 'A value can have up to 256 characters.'],
+  ])('rejects an invalid tag without sending a request (%s, %s)', async (key, value, column, message) => {
+    open();
+    await opened();
+    type(nameField(), 'p-new');
+    addTag('team', 'studio');
+    addTag(key, value);
+    submit();
+
+    const field = tagEditor().findRow(2)?.findField(column);
+    expect(field?.findError()?.getElement()).toHaveTextContent(message);
+    expect(field?.getElement().querySelector('input')).toHaveFocus();
+    expect(createPolicy).not.toHaveBeenCalled();
+  });
+
+  it('disables Add tag and explains the policy limit at 50 rows', async () => {
+    open();
+    await opened();
+    for (let index = 1; index <= 50; index += 1) {
+      addTag(`key-${String(index)}`, '');
+    }
+
+    expect(tagEditor().findRows()).toHaveLength(50);
+    expect(screen.getByRole('button', { name: 'Add tag' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('A policy can have up to 50 tags.')).toBeInTheDocument();
   });
 
   it('sends the description when it is not empty', async () => {

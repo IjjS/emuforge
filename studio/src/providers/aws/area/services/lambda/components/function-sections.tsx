@@ -1,3 +1,4 @@
+import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
@@ -5,8 +6,11 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import type { ReactNode } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
+import type { AreaConnection } from '../../../components/emulator-line';
+import { Code, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
 import type { FunctionUrl, LambdaFunction } from '../api';
+import type { useFunctionTags } from '../queries';
 import type { FunctionStatus } from './function-status';
 import { architecturesText, lastModifiedText, NONE, runtimeText } from '../format';
 
@@ -89,6 +93,46 @@ export function RuntimeSettings({ fn }: { fn: LambdaFunction }) {
           { label: 'Architecture', value: <ValueText kind="fixed" value={architecturesText(fn.architectures)} /> },
         ]}
       />
+    </Container>
+  );
+}
+
+/** The function's tags have their own reading and failure state. */
+export function FunctionTags({
+  reading,
+  connection,
+}: {
+  reading: ReturnType<typeof useFunctionTags>;
+  connection: AreaConnection;
+}) {
+  const { tags, loading, failure, refresh } = reading;
+  const state = failure === undefined ? undefined : readFailureState(failure, connection, 'tags');
+  const detail =
+    failure === undefined || failure.kind === 'not-implemented' || failure.kind === 'access-denied' ? (
+      state?.detail
+    ) : (
+      <>
+        <Code>{failure.operation}</Code>
+        {state?.detail === undefined ? null : <>. {state.detail}</>}
+      </>
+    );
+  return (
+    <Container header={<Header variant="h2">Tags</Header>}>
+      {state !== undefined ? (
+        <ReadFailure state={{ ...state, detail }} onRetry={refresh} />
+      ) : loading ? (
+        <StatusIndicator type="loading">Loading tags</StatusIndicator>
+      ) : tags.length === 0 ? (
+        <Box>{NONE}</Box>
+      ) : (
+        <KeyValuePairs
+          columns={2}
+          items={tags.map(({ key, value }) => ({
+            label: <ValueText kind="name" value={key} />,
+            value: <ValueText kind="text" value={value} />,
+          }))}
+        />
+      )}
     </Container>
   );
 }

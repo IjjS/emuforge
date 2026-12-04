@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { PageFlashContext, type FlashResult, type PageFlash } from '../../../components/page-flash';
-import type { ChangeCallbacks, FunctionChange } from '../queries';
+import type { ChangeCallbacks, CodeChange, FunctionChange } from '../queries';
 import { storedZip } from '../zip';
 import { UploadCode } from './upload-code';
 
@@ -14,14 +14,14 @@ import { UploadCode } from './upload-code';
 // for is `api.test.ts`'s.
 
 interface HeldChange {
-  input: Uint8Array;
+  input: CodeChange;
   callbacks: ChangeCallbacks | undefined;
   answer: (failure?: RequestFailure) => void;
 }
 
 const held = vi.hoisted(() => ({ changes: [] as unknown[] }));
 
-function useStandInChange(): FunctionChange<Uint8Array> {
+function useStandInChange(): FunctionChange<CodeChange> {
   const [isPending, setPending] = useState(false);
   return {
     isPending,
@@ -57,7 +57,7 @@ const changes = () => held.changes as HeldChange[];
 
 let shown: FlashResult[];
 
-function renderUpload({ ready = true }: { ready?: boolean } = {}) {
+function renderUpload({ ready = true, architecture }: { ready?: boolean; architecture?: string } = {}) {
   const flash: PageFlash = {
     show: (result) => {
       shown.push(result);
@@ -66,7 +66,7 @@ function renderUpload({ ready = true }: { ready?: boolean } = {}) {
   };
   return render(
     <PageFlashContext.Provider value={flash}>
-      <UploadCode name="orders" engineOrigin="http://127.0.0.1:8999" ready={ready} />
+      <UploadCode name="orders" engineOrigin="http://127.0.0.1:8999" ready={ready} architecture={architecture} />
     </PageFlashContext.Provider>,
   );
 }
@@ -167,7 +167,7 @@ describe('an archive', () => {
     await pressUpload();
 
     expect(changes()).toHaveLength(1);
-    expect([...(changes()[0]?.input ?? [])]).toEqual([...ARCHIVE]);
+    expect([...(changes()[0]?.input.zipFile ?? [])]).toEqual([...ARCHIVE]);
     expect(uploadButton().textContent).toBe('Uploading');
     const input = createWrapper(document.body).findFileUpload()?.findNativeInput().getElement();
     expect(input?.matches(':disabled')).toBe(true);
@@ -258,5 +258,25 @@ describe('not ready', () => {
     expect(document.body.textContent).toContain('Wait until the function is ready.');
     await pressUpload();
     expect(changes()).toEqual([]);
+  });
+});
+
+describe('upload architecture', () => {
+  it.each([false, true])('starts from arm64 and sends an architecture only if changed (%s)', async (changed) => {
+    renderUpload({ architecture: 'arm64' });
+    const architecture = createWrapper(document.body).findRadioGroup();
+    expect(architecture?.findInputByValue('arm64')?.getElement()).toBeChecked();
+    for (const value of ['arm64', 'x86_64']) {
+      const item = architecture?.findButtons().find((button) => button.findNativeInput().getElement().value === value);
+      expect(item?.findDescription()?.getElement()).toHaveTextContent(`The function reports architecture ${value}.`);
+    }
+    if (changed) architecture?.findInputByValue('x86_64')?.click();
+    choose(zipFile());
+
+    await pressUpload();
+
+    expect(changes().map(({ input }) => input)).toEqual([
+      { zipFile: ARCHIVE, ...(changed ? { architecture: 'x86_64' } : {}) },
+    ]);
   });
 });

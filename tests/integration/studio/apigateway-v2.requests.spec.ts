@@ -235,3 +235,25 @@ test('studio.apigateway-request-change-a-v2-api', async ({ ctx, studio }) => {
   await stagesApi.deleteV2Stage(studio.endpoint, id, 'manual', studio.signal);
   expect(await stageNames(), 'deleteV2Stage of the other: none').toEqual([]);
 });
+
+// Issue 680 (test-criteria/apigateway.md): the stage dialog's description and tags.
+test('studio.apigateway-request-create-a-v2-stage-described-and-tagged', async ({ ctx, studio }) => {
+  const d = directClients(ctx, ctx.emulatorPort);
+  const { createV2Stage } = await v2StageApi(studio);
+  const { readV2Stages } = await v2Api(studio);
+  const made = await d.v2.createApi({ Name: `${d.prefix}-staged`, ProtocolType: 'HTTP' });
+  const id = made.ApiId!;
+  const described = { description: 'made by the dialog', tags: { team: 'checks', stage: 'local' } };
+
+  await createV2Stage(studio.endpoint, id, { stageName: 'dev', autoDeploy: false, ...described }, studio.signal);
+  const held = await d.v2.getStage({ ApiId: id, StageName: 'dev' });
+  expect(
+    { description: held.Description, tags: held.Tags },
+    'createV2Stage with a description and two tags: the emulator reports the stage with them',
+  ).toEqual(described);
+  const stages = (await everyPage((token) => readV2Stages(studio.endpoint, id, token, studio.signal))).flat();
+  expect(
+    stages.filter((stage) => stage.StageName === 'dev').map((stage) => ({ description: stage.Description, tags: stage.Tags })),
+    'readV2Stages holds the description and the tags the page shows',
+  ).toEqual([described]);
+});

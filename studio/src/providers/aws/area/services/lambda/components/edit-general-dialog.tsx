@@ -1,48 +1,84 @@
-import Alert from '@cloudscape-design/components/alert';
+import Alert, { type AlertProps } from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { actionFailureItem } from '../../../components/failure-states';
+import type { RoleChoice } from '../../../components/role-choices';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import {
   checkDescription,
+  checkEphemeralStorage,
   checkMemory,
   checkTimeout,
   DESCRIPTION_RULE,
   MEMORY_RULE,
   NOT_READY,
+  sameNetworkChoices,
+  STORAGE_RULE,
   TIMEOUT_RULE,
 } from '../configuration-form';
 import { useUpdateFunctionConfiguration } from '../queries';
 import type { EditDialogProps } from './edit-runtime-dialog';
-
-// "Edit" of "General configuration" on the tab "Configuration" (issue 516, design "Task 5"): "Description", "Memory
-// (MB)" and "Timeout (seconds)", sent as one `UpdateFunctionConfiguration` with those three fields.
+import { NetworkFields, type LambdaNetwork, type NetworkFieldsRef } from './network-fields';
+import { LambdaRoleChoice } from './role-choice';
 
 function numberText(value: number | undefined): string {
   return value === undefined ? '' : String(value);
 }
 
 /** The dialog "Edit general configuration". */
-export function EditGeneralDialog({ fn, name, engineOrigin, ready, onClose }: EditDialogProps) {
+export function EditGeneralDialog({
+  fn,
+  name,
+  engineOrigin,
+  ready,
+  onClose,
+  connection = { engineOrigin, result: undefined },
+}: EditDialogProps) {
+  const [startingStorage] = useState(fn.ephemeralStorage);
+  const [startingRole] = useState(fn.role);
+  const [startingNetwork] = useState<LambdaNetwork>(() => ({
+    subnets: (fn.subnetIds ?? []).map((id) => ({ id, ...(fn.vpcId === undefined ? {} : { vpcId: fn.vpcId }) })),
+    securityGroups: (fn.securityGroupIds ?? []).map((id) => ({ id })),
+  }));
+  const [storage, setStorage] = useState(numberText(startingStorage));
+  const [role, setRole] = useState<RoleChoice | undefined>(() =>
+    startingRole === undefined ? undefined : { name: startingRole, arn: startingRole },
+  );
+  const [network, setNetwork] = useState(startingNetwork);
+  const [groupError, setGroupError] = useState<string>();
+  const storageRef = useRef<InputProps.Ref>(null);
+  const networkRef = useRef<NetworkFieldsRef>(null);
+  const networkChanged =
+    !sameNetworkChoices(network.subnets, startingNetwork.subnets) ||
+    !sameNetworkChoices(network.securityGroups, startingNetwork.securityGroups);
   const [description, setDescription] = useState(fn.description ?? '');
   const [memory, setMemory] = useState(numberText(fn.memorySize));
   const [timeout, setTimeoutText] = useState(numberText(fn.timeout));
-  const [errors, setErrors] = useState<{ description?: string; memory?: string; timeout?: string }>({});
+  const [errors, setErrors] = useState<{ description?: string; memory?: string; timeout?: string; storage?: string }>(
+    {},
+  );
   const [failure, setFailure] = useState<FlashItem>();
+  const failureRef = useRef<AlertProps.Ref>(null);
   const descriptionRef = useRef<TextareaProps.Ref>(null);
   const memoryRef = useRef<InputProps.Ref>(null);
   const timeoutRef = useRef<InputProps.Ref>(null);
   const flash = usePageFlash();
   const update = useUpdateFunctionConfiguration(engineOrigin, name);
   const pending = update.isPending;
+
+  useEffect(() => {
+    if (failure !== undefined) {
+      failureRef.current?.focus();
+    }
+  }, [failure]);
 
   const handleDismiss = () => {
     if (!pending) {
@@ -57,10 +93,14 @@ export function EditGeneralDialog({ fn, name, engineOrigin, ready, onClose }: Ed
     const checkedDescription = checkDescription(description);
     const checkedMemory = checkMemory(memory);
     const checkedTimeout = checkTimeout(timeout);
+    const checkedStorage = storage === numberText(startingStorage) ? undefined : checkEphemeralStorage(storage);
+    const missingGroups = networkChanged && network.subnets.length > 0 && network.securityGroups.length === 0;
+    setGroupError(missingGroups ? 'Choose at least one security group for the subnets.' : undefined);
     setErrors({
       ...(checkedDescription.error !== undefined && { description: checkedDescription.error }),
       ...(checkedMemory.error !== undefined && { memory: checkedMemory.error }),
       ...(checkedTimeout.error !== undefined && { timeout: checkedTimeout.error }),
+      ...(checkedStorage?.error !== undefined && { storage: checkedStorage.error }),
     });
     if (checkedDescription.error !== undefined) {
       descriptionRef.current?.focus();
@@ -74,16 +114,37 @@ export function EditGeneralDialog({ fn, name, engineOrigin, ready, onClose }: Ed
       timeoutRef.current?.focus();
       return;
     }
+    if (checkedStorage?.error !== undefined) {
+      storageRef.current?.focus();
+      return;
+    }
+    if (missingGroups || (networkChanged && networkRef.current?.groupsReady() === false)) {
+      networkRef.current?.focusGroups();
+      return;
+    }
     setFailure(undefined);
     update.mutate(
-      { description: checkedDescription.value, memorySize: checkedMemory.value, timeout: checkedTimeout.value },
+      {
+        description: checkedDescription.value,
+        memorySize: checkedMemory.value,
+        timeout: checkedTimeout.value,
+        ...(checkedStorage?.value !== undefined &&
+          checkedStorage.value !== startingStorage && { ephemeralStorage: checkedStorage.value }),
+        ...(role?.arn !== undefined && role.arn !== startingRole && { role: role.arn }),
+        ...(networkChanged && {
+          vpcConfig: {
+            subnetIds: network.subnets.map(({ id }) => id),
+            securityGroupIds: network.securityGroups.map(({ id }) => id),
+          },
+        }),
+      },
       {
         onSuccess: () => {
           flash.show([{ type: 'success', content: `General configuration of ${name} saved.` }]);
           onClose();
         },
         onError: (failed) => {
-          setFailure(actionFailureItem(failed, `Saving the general configuration of ${name}`, engineOrigin));
+          setFailure(actionFailureItem(failed, failed.operation, engineOrigin));
         },
       },
     );
@@ -92,6 +153,7 @@ export function EditGeneralDialog({ fn, name, engineOrigin, ready, onClose }: Ed
   return (
     <AreaModal
       visible
+      size="large"
       header="Edit general configuration"
       closeAriaLabel="Close"
       onDismiss={handleDismiss}
@@ -116,6 +178,13 @@ export function EditGeneralDialog({ fn, name, engineOrigin, ready, onClose }: Ed
       }
     >
       <SpaceBetween size="m">
+        {failure !== undefined && (
+          <div role="alert">
+            <Alert ref={failureRef} type={failure.type} header={failure.header}>
+              {failure.content}
+            </Alert>
+          </div>
+        )}
         <FormField label="Description" constraintText={DESCRIPTION_RULE} errorText={errors.description}>
           <Textarea
             ref={descriptionRef}
@@ -145,11 +214,32 @@ export function EditGeneralDialog({ fn, name, engineOrigin, ready, onClose }: Ed
             }}
           />
         </FormField>
-        {failure !== undefined && (
-          <Alert type={failure.type} header={failure.header}>
-            {failure.content}
-          </Alert>
-        )}
+        <FormField label="Ephemeral storage" constraintText={STORAGE_RULE} errorText={errors.storage}>
+          <Input
+            ref={storageRef}
+            value={storage}
+            inputMode="numeric"
+            onChange={({ detail }) => setStorage(detail.value)}
+          />
+        </FormField>
+        <LambdaRoleChoice
+          connection={connection}
+          label="Execution role"
+          heldArn={startingRole}
+          value={role}
+          onChange={setRole}
+        />
+        <NetworkFields
+          connection={connection}
+          value={network}
+          startingNetwork={startingNetwork}
+          onChange={(next) => {
+            setNetwork(next);
+            setGroupError(undefined);
+          }}
+          groupErrorText={groupError}
+          ref={networkRef}
+        />
       </SpaceBetween>
     </AreaModal>
   );

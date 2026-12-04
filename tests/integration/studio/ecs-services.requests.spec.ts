@@ -5,7 +5,17 @@
 
 import { EnvError } from './support/check';
 import { expect, test } from './support/request-check';
-import { ecsApi, isInstant, seeded, serviceAnswer, type StudioService } from './services/ecs/ecs-requests';
+import {
+  direct,
+  ecsApi,
+  isInstant,
+  networkOf,
+  seeded,
+  serviceAnswer,
+  tagsOf,
+  tagsRead,
+  type StudioService,
+} from './services/ecs/ecs-requests';
 import { network } from './services/ecs/create-service';
 import { lastPart, serviceNamesDirect, STATE_BOUND_MS, taskIdsDirect, world, type Json } from './services/ecs/ecs';
 import { waitFor } from './support/wait';
@@ -168,4 +178,104 @@ test('studio.ecs-request-create-update-and-delete-a-service', async ({ ctx, stud
     (await serviceNamesDirect(ctx, port, cluster)).includes(name) ? undefined : true,
   );
   expect(gone, 'deleteService: a direct ListServices of the cluster holds no service of that name').toBe(true);
+});
+
+// Issue 680 (test-criteria/ecs.md): the create form's network and tags, and the update dialog's network.
+
+/**
+ * The service `name` as a direct `DescribeServices` with its tags gives it. It follows a request of Studio's, so a
+ * service the emulator does not hold is the check's failure.
+ */
+async function heldWithTags(ctx: Parameters<typeof direct>[0], port: number, cluster: string, name: string): Promise<Json> {
+  const found = (
+    (await direct(ctx, port, 'DescribeServices', { cluster, services: [name], include: ['TAGS'] })).services as
+      | Json[]
+      | undefined
+  )?.[0];
+  expect(found, `a direct DescribeServices holds the service ${name}`).toBeDefined();
+  return found as Json;
+}
+
+test('studio.ecs-request-create-a-service-with-tags', async ({ ctx, studio }) => {
+  test.setTimeout(300_000);
+  const { port, prefix, seed } = seeded(ctx, 'rq-stags');
+  const api = await ecsApi(studio);
+  const cluster = await seed.cluster(`${prefix}-cluster`);
+  const definition = await seed.definition(`${prefix}-family`);
+  const { subnet, group } = await network(ctx, port);
+  const name = `${prefix}-tagged`;
+  const tags = { team: 'checks', stage: 'local' };
+
+  const made = await api.createService(
+    studio.endpoint,
+    {
+      cluster,
+      serviceName: name,
+      taskDefinition: definition,
+      desiredCount: 0,
+      launchType: 'FARGATE',
+      tags: Object.entries(tags).map(([key, value]) => ({ key, value })),
+      networkConfiguration: {
+        awsvpcConfiguration: { subnets: [subnet], securityGroups: [group], assignPublicIp: 'ENABLED' },
+      },
+    },
+    studio.signal,
+  );
+  expect(made, 'createService with the network and two tags gives the name').toBe(name);
+  const held = await heldWithTags(ctx, port, cluster, name);
+  expect(networkOf(held), 'the emulator reports the network').toEqual({
+    subnets: [subnet],
+    securityGroups: [group],
+    assignPublicIp: 'ENABLED',
+  });
+  expect(tagsOf(held), 'and the tags').toEqual(tags);
+  const read = await api.getService(studio.endpoint, cluster, name, studio.signal);
+  if (!read.found) throw new Error(`getService of ${name}: not found`);
+  expect(tagsRead(read.service.tags), 'getService holds the tags the page shows').toEqual(tags);
+});
+
+test('studio.ecs-request-update-a-service-network', async ({ ctx, studio }) => {
+  test.setTimeout(300_000);
+  const { port, prefix, seed } = seeded(ctx, 'rq-snet');
+  const api = await ecsApi(studio);
+  const cluster = await seed.cluster(`${prefix}-cluster`);
+  const definition = await seed.definition(`${prefix}-family`);
+  const { subnet, other, group } = await network(ctx, port);
+  const name = `${prefix}-service`;
+  await direct(ctx, port, 'CreateService', {
+    cluster,
+    serviceName: name,
+    taskDefinition: definition,
+    desiredCount: 0,
+    launchType: 'FARGATE',
+    networkConfiguration: {
+      awsvpcConfiguration: { subnets: [subnet], securityGroups: [group], assignPublicIp: 'ENABLED' },
+    },
+  });
+
+  // What the dialog gives when a subnet was added: the whole network, the group and the public address as held.
+  await api.updateService(
+    studio.endpoint,
+    cluster,
+    name,
+    {
+      desiredCount: 0,
+      networkConfiguration: {
+        awsvpcConfiguration: { subnets: [subnet, other], securityGroups: [group], assignPublicIp: 'ENABLED' },
+      },
+    },
+    studio.signal,
+  );
+  const widened = networkOf(await heldWithTags(ctx, port, cluster, name));
+  expect(widened, 'updateService with a subnet added: both subnets, the group and the public address as sent').toEqual({
+    subnets: sorted([subnet, other]),
+    securityGroups: [group],
+    assignPublicIp: 'ENABLED',
+  });
+
+  // What the dialog gives when only the count changed: no network.
+  await api.updateService(studio.endpoint, cluster, name, { desiredCount: 1 }, studio.signal);
+  const counted = await heldWithTags(ctx, port, cluster, name);
+  expect(counted.desiredCount, 'updateService with a count alone: the emulator reports the count').toBe(1);
+  expect(networkOf(counted), 'and the network as it was').toEqual(widened);
 });

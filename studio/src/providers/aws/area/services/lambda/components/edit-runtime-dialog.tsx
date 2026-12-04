@@ -8,6 +8,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
@@ -26,6 +27,7 @@ export interface EditDialogProps {
   name: string;
   /** The engine's origin. */
   engineOrigin: string | undefined;
+  connection?: AreaConnection;
   /** False while the function is being created or updated: "Save" is unavailable. */
   ready: boolean;
   /** Called when the dialog closes: "Cancel", Esc, the close control, or a saved change. */
@@ -34,7 +36,7 @@ export interface EditDialogProps {
 
 /** The dialog "Edit runtime settings". */
 export function EditRuntimeDialog({ fn, name, engineOrigin, ready, onClose }: EditDialogProps) {
-  const options = runtimeOptions(fn.runtime);
+  const [options] = useState(() => runtimeOptions(fn.runtime));
   const [runtime, setRuntime] = useState(fn.runtime ?? options[0]?.value ?? '');
   const [handler, setHandler] = useState(fn.handler ?? '');
   const [handlerError, setHandlerError] = useState<string>();
@@ -69,7 +71,7 @@ export function EditRuntimeDialog({ fn, name, engineOrigin, ready, onClose }: Ed
           onClose();
         },
         onError: (failed) => {
-          setFailure(actionFailureItem(failed, `Saving the runtime settings of ${name}`, engineOrigin));
+          setFailure(actionFailureItem(failed, failed.operation, engineOrigin));
         },
       },
     );
@@ -106,6 +108,14 @@ export function EditRuntimeDialog({ fn, name, engineOrigin, ready, onClose }: Ed
           <Select
             selectedOption={options.find((option) => option.value === runtime) ?? null}
             options={options}
+            filteringType="auto"
+            filteringAriaLabel="Find runtimes"
+            noMatch="No runtimes match"
+            triggerVariant={
+              options.find((option) => option.value === runtime)?.description === "Not in the emulator's list"
+                ? 'option'
+                : 'label'
+            }
             onChange={({ detail }) => {
               setRuntime(detail.selectedOption.value ?? runtime);
             }}

@@ -1,8 +1,10 @@
+import type { Architecture } from '@aws-sdk/client-lambda';
 import Alert from '@cloudscape-design/components/alert';
 import Button from '@cloudscape-design/components/button';
 import FileUpload from '@cloudscape-design/components/file-upload';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
+import RadioGroup from '@cloudscape-design/components/radio-group';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState, type ReactNode } from 'react';
 
@@ -30,6 +32,7 @@ export interface UploadCodeProps {
   engineOrigin: string | undefined;
   /** False while the function is being created or updated. */
   ready: boolean;
+  architecture: string | undefined;
 }
 
 /** "{file} is not a .zip archive." */
@@ -41,7 +44,11 @@ function notAnArchive(file: File): string {
  * The file field and "Upload". A refusal as too large is said at the field with the status as it came; any other
  * failure under the field as the area words it. The file stays chosen after a failure and is emptied after a success.
  */
-export function UploadCode({ name, engineOrigin, ready }: UploadCodeProps) {
+const ARCHITECTURES: readonly Architecture[] = ['x86_64', 'arm64'];
+
+export function UploadCode({ name, engineOrigin, ready, architecture }: UploadCodeProps) {
+  const [chosenArchitecture, setChosenArchitecture] = useState<Architecture>();
+  const currentArchitecture = architecture ?? 'x86_64';
   const [files, setFiles] = useState<File[]>([]);
   const [fieldError, setFieldError] = useState<ReactNode>();
   const [failure, setFailure] = useState<FlashItem>();
@@ -93,15 +100,20 @@ export function UploadCode({ name, engineOrigin, ready }: UploadCodeProps) {
       return;
     }
     setFieldError(undefined);
-    upload.mutate(bytes, {
-      onSuccess: () => {
-        setFiles([]);
-        flash.show([{ type: 'success', content: `Code uploaded to ${name}.` }]);
+    const changedArchitecture = chosenArchitecture !== currentArchitecture ? chosenArchitecture : undefined;
+    upload.mutate(
+      { zipFile: bytes, ...(changedArchitecture === undefined ? {} : { architecture: changedArchitecture }) },
+      {
+        onSuccess: () => {
+          setFiles([]);
+          setChosenArchitecture(undefined);
+          flash.show([{ type: 'success', content: `Code uploaded to ${name}.` }]);
+        },
+        onError: (failed) => {
+          handleFailure(file, failed);
+        },
       },
-      onError: (failed) => {
-        handleFailure(file, failed);
-      },
-    });
+    );
   };
 
   return (
@@ -129,6 +141,20 @@ export function UploadCode({ name, engineOrigin, ready }: UploadCodeProps) {
             }}
           />
         </fieldset>
+      </FormField>
+      <FormField label="Architecture">
+        <RadioGroup
+          value={chosenArchitecture ?? currentArchitecture}
+          items={ARCHITECTURES.map((value) => ({
+            value,
+            label: value,
+            description: `The function reports architecture ${value}.`,
+            disabled: busy,
+          }))}
+          onChange={({ detail }) => {
+            setChosenArchitecture(ARCHITECTURES.find((value) => value === detail.value));
+          }}
+        />
       </FormField>
       {failure !== undefined && (
         <Alert type={failure.type} header={failure.header}>

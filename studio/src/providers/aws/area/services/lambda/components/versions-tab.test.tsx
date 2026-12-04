@@ -1,7 +1,7 @@
 import Flashbar from '@cloudscape-design/components/flashbar';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,7 @@ import { PageFlashContext, type FlashResult } from '../../../components/page-fla
 import { functionTabHref } from '../format';
 import { FunctionPage } from '../pages/function-page';
 import { LIST_ALIASES, LIST_VERSIONS, type ReleaseChange } from '../version-api';
+import { aliasVersionChoices } from '../version-queries';
 import { VersionsTab, type VersionsTabProps } from './versions-tab';
 
 type MutationOperation = ReleaseChange['operation'];
@@ -171,7 +172,11 @@ function renderConfirmation(submit: VersionsTabProps['mutation']['submit'] = vi.
         <VersionsTab
           connection={{ engineOrigin: undefined, result: undefined }}
           ready
-          versions={{ ...settled, items: [{ version: '1' }, { version: '2' }] }}
+          versions={{
+            ...settled,
+            items: [{ version: '1' }, { version: '2' }],
+            choices: aliasVersionChoices({ endpoint: undefined, name: 'orders', session: 0 }),
+          }}
           aliases={{ ...settled, items: [{ name: 'live', version: '1' }] }}
           mutation={{ submit, pending: undefined, unsupported: new Set() }}
           onAliasConfirmationChange={onAliasConfirmationChange}
@@ -287,7 +292,7 @@ function aliasNameInput(dialog = manageDialog()) {
 }
 
 function targetSelect(dialog = manageDialog()) {
-  const field = dialog.findContent().findAllFormFields()[1];
+  const field = dialog.findContent().findAllFormFields()[2];
   const select = field?.findControl()?.findSelect();
   if (select == null) throw new Error('Expected a target version selector');
   expect(field?.findLabel()?.getElement()).toHaveTextContent('Target version');
@@ -313,6 +318,7 @@ async function prepareAction(operation: MutationOperation, aliasName = 'next') {
   if (operation === 'CreateAlias' || operation === 'UpdateAlias') {
     const select = targetSelect(dialog);
     select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue('2')).not.toBeNull());
     select.selectOptionByValue('2');
   }
   return dialogButton(
@@ -403,6 +409,10 @@ describe('Release listings', () => {
     const select = targetSelect(await waitFor(manageDialog));
     select.openDropdown();
     const options = select.findDropdown();
+    await waitFor(() => expect(options.findOptionByValue('1')?.getElement()).toHaveTextContent('Source 1'));
+    expect(options.findOptionByValue('2')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(options.findOptionByValue('2')?.getElement()).toHaveTextContent('Source 2'));
     expect(options.findOptions()).toHaveLength(2);
     expect(options.findOptionByValue('1')?.findLabel().getElement()).toHaveTextContent('1');
     expect(options.findOptionByValue('2')?.findLabel().getElement()).toHaveTextContent('2');
@@ -685,8 +695,10 @@ describe('Release actions', () => {
 
     const table = releaseTable('Aliases');
     expect(table?.findBodyCell(1, 2)?.getElement()).toHaveTextContent(`${name}Target version ${target}`);
-    expect(table?.findColumnHeaders()).toHaveLength(2);
-    expect(table?.findBodyCell(1, 3)).toBeNull();
+    const headers = table?.findColumnHeaders();
+    expect(headers).toHaveLength(3);
+    expect(headers?.[2]?.getElement()).toHaveTextContent('Description');
+    expect(table?.findBodyCell(1, 3)?.getElement()).toHaveTextContent('-');
     expect(aliasMenu(1).findNativeButton().getElement()).toBe(trigger);
     expect(trigger).toHaveFocus();
     expect(menuAction(1, 'UpdateAlias')).toHaveAccessibleName(`Edit alias ${name}`);
@@ -795,4 +807,76 @@ describe('Release actions', () => {
     expect(releaseRows('Versions', 3)).toContainEqual(['2', 'Published', 'Source 2']);
     expectPageFlash('success', message);
   });
+});
+
+it('rereads alias targets on each opening and keeps Description after the name', async () => {
+  renderTab();
+  await waitForBothLists();
+  fireEvent.click(releaseAction('CreateAlias'));
+  const dialog = await waitFor(manageDialog);
+  const fields = dialog.findContent().findAllFormFields();
+  expect(fields[0]?.findLabel()?.getElement()).toHaveTextContent('Alias name');
+  expect(fields[1]?.findLabel()?.getElement()).toHaveTextContent('Description');
+  expect(fields[1]?.findControl()?.findInput()?.findNativeInput().getElement()).toHaveValue('');
+
+  const target = targetSelect(dialog);
+  target.openDropdown();
+  await waitFor(() => expect(target.findDropdown().findOptionByValue('2')?.getElement()).toHaveTextContent('Source 2'));
+  expect(target.findDropdown().findOptionByValue('$LATEST')).toBeNull();
+  target.selectOptionByValue('2');
+  engine.versions.push('3');
+  target.openDropdown();
+  await waitFor(() => expect(target.findDropdown().findOptionByValue('3')?.getElement()).toHaveTextContent('Source 3'));
+  expect(engine.count(LIST_VERSIONS)).toBe(3);
+});
+
+it('holds the alias target without marking it missing while the versions are unread', async () => {
+  engine.handlers[LIST_VERSIONS] = () => json({ message: 'Versions unavailable' }, 501, 'NotImplementedException');
+  renderTab();
+  await waitFor(() => expectAlias('live', '1'));
+  await screen.findByText('Not implemented by the emulator');
+
+  fireEvent.click(releaseAction('UpdateAlias'));
+  const dialog = await waitFor(manageDialog);
+  expect(targetSelect(dialog).findTrigger().getElement()).toHaveTextContent(/^1$/);
+});
+
+it('opens an alias for editing with its description and a missing current target selected', async () => {
+  engine.versions = ['$LATEST'];
+  engine.handlers[LIST_ALIASES] = () =>
+    json({
+      Aliases: [
+        { Name: 'live', FunctionVersion: '1', Description: 'Production' },
+        { Name: 'candidate', FunctionVersion: '1' },
+      ],
+    });
+  engine.handlers.UpdateAlias = () => json({ Name: 'live', FunctionVersion: '1', Description: 'Updated' });
+  renderTab();
+  await waitFor(() => expectAlias('live', '1'));
+  const aliases = releaseTable('Aliases');
+  expect(aliases?.findColumnHeaders()[3]?.getElement()).toHaveTextContent('Description');
+  expect(aliases?.findBodyCell(aliasIndex('live'), 4)?.getElement()).toHaveTextContent('Production');
+  expect(aliases?.findBodyCell(aliasIndex('candidate'), 4)?.getElement()).toHaveTextContent('-');
+  fireEvent.click(releaseAction('UpdateAlias'));
+  const dialog = await waitFor(manageDialog);
+  const target = targetSelect(dialog).findTrigger().getElement();
+  expect(target).toHaveTextContent(/^1/);
+  expect(target).toHaveTextContent("Not in the emulator's list");
+  const description = dialog
+    .findContent()
+    .findAllFormFields()[1]
+    ?.findControl()
+    ?.findInput()
+    ?.findNativeInput()
+    .getElement();
+  expect(description).toHaveValue('Production');
+  expect(dialogButton('submit', 'Save changes')).toBeDisabled();
+  if (description === undefined) throw new Error('Expected the description input');
+  fireEvent.change(description, { target: { value: 'Updated' } });
+  fireEvent.click(dialogButton('submit', 'Save changes'));
+  await waitFor(() =>
+    expect(engine.calls.find(({ operation }) => operation === 'UpdateAlias')?.body).toEqual({
+      Description: 'Updated',
+    }),
+  );
 });

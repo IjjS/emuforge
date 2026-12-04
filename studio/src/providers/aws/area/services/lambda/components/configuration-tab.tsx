@@ -13,9 +13,11 @@ import { ValueText } from '../../../components/value-text';
 import type { EnvironmentVariable, LambdaFunction } from '../api';
 import { NOT_READY } from '../configuration-form';
 import { memoryText, NONE, timeoutText } from '../format';
+import type { useFunctionTags } from '../queries';
 import { EditGeneralDialog } from './edit-general-dialog';
 import type { EditDialogProps } from './edit-runtime-dialog';
 import { EditVariablesDialog } from './edit-variables-dialog';
+import { FunctionTags } from './function-sections';
 import { FunctionLayers, type FunctionLayerChanges } from './function-layers';
 import { FunctionUrlActions, type FunctionUrlChanges } from './function-url-actions';
 
@@ -32,6 +34,7 @@ export interface ConfigurationTabProps {
   /** False while the function is being created or updated: an action that changes it is unavailable. */
   ready: boolean;
   urlChanges: FunctionUrlChanges;
+  tags: ReturnType<typeof useFunctionTags>;
   layerChanges?: FunctionLayerChanges | undefined;
 }
 
@@ -74,6 +77,7 @@ function useEdit(
         fn={fn}
         name={name}
         engineOrigin={connection.engineOrigin}
+        connection={connection}
         ready={ready}
         onClose={() => {
           setEditing(false);
@@ -105,6 +109,13 @@ function GeneralConfiguration(props: SectionProps) {
           {
             label: EXECUTION_ROLE,
             value: <CopyValue label={EXECUTION_ROLE} value={fn.role} kind="address" none={NONE} />,
+          },
+          { label: 'Ephemeral storage', value: <ValueText kind="fixed" value={memoryText(fn.ephemeralStorage)} /> },
+          { label: 'Encryption key', value: <ValueText kind="address" value={fn.kmsKeyArn} none={NONE} /> },
+          { label: 'Subnets', value: <ValueText kind="name" value={fn.subnetIds?.join(', ')} none={NONE} /> },
+          {
+            label: 'Security groups',
+            value: <ValueText kind="name" value={fn.securityGroupIds?.join(', ')} none={NONE} />,
           },
         ]}
       />
@@ -173,6 +184,7 @@ export function ConfigurationTab(props: ConfigurationTabProps) {
         ready={props.ready}
         changes={props.layerChanges}
       />
+      <FunctionTags reading={props.tags} connection={props.connection} />
     </SpaceBetween>
   );
 }

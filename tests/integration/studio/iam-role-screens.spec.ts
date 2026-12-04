@@ -22,6 +22,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { BrowserContext, Page } from '@playwright/test';
 
 import { emulatorDir, EnvError, expect, readEmulatorFiles, startStack, test, type Ctx } from './support';
+import { addTag } from './support/form-choices';
 import { ACTION, heading, SIDE_NAVIGATION } from './support/frame';
 import { getRoleDirect, IamSeeded, READ_ONLY_ACCESS, roleIsGone, trustPolicy } from './services/iam/iam';
 import { selectPolicy } from './services/iam/iam-screens';
@@ -44,7 +45,6 @@ const NEXT = 'Next';
 const F_SERVICE = 'Service or use case';
 const F_NAME = 'Role name';
 const F_DESCRIPTION = 'Description';
-const ADD_TAG = 'Add new tag';
 const EDIT = 'Edit';
 const EDIT_DIALOG = 'Edit summary';
 const SAVE = 'Save changes';
@@ -72,9 +72,6 @@ const wrapper = createWrapper();
 const LIST_TABLE = wrapper.findTable().toSelector();
 const FLASH_ITEMS = wrapper.findFlashbar().findItems().toSelector();
 const CONTAINER = wrapper.findContainer().toSelector();
-const TAG_EDITOR = wrapper.findTagEditor();
-const TAG_KEY = `${TAG_EDITOR.findRow(1).findField(1).findControl().toSelector()} input`;
-const TAG_VALUE = `${TAG_EDITOR.findRow(1).findField(2).findControl().toSelector()} input`;
 
 function screen(page: Page) {
   const main = page.getByRole('main');
@@ -229,9 +226,8 @@ test('studio.iam-role-screens-talk-only-to-the-engine', async ({ ctx, page, cont
       await s.button(NEXT).click(ACTION);
       await s.main.getByLabel(F_NAME, { exact: true }).fill(made, ACTION);
       await s.main.getByLabel(F_DESCRIPTION, { exact: true }).fill(firstDescription, ACTION);
-      await s.button(ADD_TAG).click(ACTION);
-      await page.locator(TAG_KEY).fill(tag.key, ACTION);
-      await page.locator(TAG_VALUE).fill(tag.value, ACTION);
+      // The area's tags field (issue 680, I1): a row added with "Add tag", its key and value entered.
+      await addTag(s.main, tag.key, tag.value);
       await s.button(CREATE).click(ACTION);
       await expectFlash(page, createdText(made));
       expect((await getRoleDirect(ctx, port, made)).tags, `a direct GetRole of ${made}: its tag`).toEqual([tag]);

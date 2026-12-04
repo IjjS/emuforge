@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   RUN_FORM_START,
+  checkTaskTags,
   runFormMessages,
   runRequestOf,
   withFamily,
@@ -20,9 +21,41 @@ const VALID: RunFormState = {
   ],
   groups: [],
   publicIp: true,
+  tags: [],
 };
 
 describe('the Run task form', () => {
+  it('adds tags in row order without changing the other members, and omits them for no rows', () => {
+    const tags = [
+      { key: 'team', value: 'local' },
+      { key: 'note', value: '' },
+    ];
+    const untagged = runRequestOf('dev', VALID);
+    expect(untagged).toBeDefined();
+    expect(untagged).not.toHaveProperty('tags');
+    expect(runRequestOf('dev', { ...VALID, tags })).toEqual({ ...untagged, tags });
+  });
+
+  it.each([
+    { key: 'team', value: '', error: 'This key is already used.', field: 'key' },
+    { key: 'aws:team', value: '', error: 'A key cannot begin with “aws:”.', field: 'key' },
+    { key: 'a'.repeat(129), value: '', error: 'A key can have up to 128 characters.', field: 'key' },
+    { key: 'note', value: 'a'.repeat(257), error: 'A value can have up to 256 characters.', field: 'value' },
+  ])('refuses an invalid tag with $error', ({ key, value, error, field }) => {
+    const tags = [
+      { key: 'team', value: 'local' },
+      { key, value },
+    ];
+    const check = checkTaskTags(tags);
+    expect(check.firstInvalid).toBe(1);
+    expect((field === 'key' ? check.errors : check.valueErrors)[1]).toBe(error);
+    expect(runRequestOf('dev', { ...VALID, tags })).toBeUndefined();
+  });
+
+  it('refuses a 51st row', () => {
+    const tags = Array.from({ length: 51 }, (_, index) => ({ key: String(index), value: '' }));
+    expect(runRequestOf('dev', { ...VALID, tags })).toBeUndefined();
+  });
   it('at start → count 1, public IP on, nothing else chosen', () => {
     expect(RUN_FORM_START).toEqual({
       family: undefined,
@@ -31,6 +64,7 @@ describe('the Run task form', () => {
       subnets: [],
       groups: [],
       publicIp: true,
+      tags: [],
     });
   });
 

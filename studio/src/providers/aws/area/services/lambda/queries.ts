@@ -1,4 +1,5 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Architecture } from '@aws-sdk/client-lambda';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
@@ -8,6 +9,7 @@ import {
   requestFailure,
   type RequestFailure,
 } from '../../../../../lib/aws/request';
+import type { ChoiceSource } from '../../components/use-paged-choices';
 import {
   createFunction,
   createFunctionUrl,
@@ -22,7 +24,8 @@ import {
   isFunctionNotFound,
   LambdaRequestError,
   listFunctions,
-  listRoles,
+  listFunctionTags,
+  LIST_TAGS,
   readFunction,
   readFunctionLayers,
   UPDATE_FUNCTION_CODE,
@@ -38,7 +41,6 @@ import {
   type FunctionSummary,
   type InvokeAnswer,
   type LambdaFailure,
-  type Role,
 } from './api';
 
 // The TanStack Query hooks of the Lambda screens (issue 84, requirement R4.1, R4.4, R4.5, R4.9, R4.10, R5.1, R5.2,
@@ -58,6 +60,10 @@ function generationKey(endpoint: string | undefined): unknown[] {
 /** The prefix of every key of the readings of the function `name`: invalidating it reads the function again. */
 export function functionKey(endpoint: string | undefined, name: string): unknown[] {
   return [...lambdaKey(endpoint), 'function', name];
+}
+
+function functionTagsKey(endpoint: string | undefined, name: string): unknown[] {
+  return [...lambdaKey(endpoint), 'function-tags', name];
 }
 
 /** What one page of the function list is read with. */
@@ -449,6 +455,60 @@ export function useFunctionReading({
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+/** Read only until all held values are found or the choice source is exhausted. */
+export function useHeldChoices<T>(source: ChoiceSource<T>, values: readonly string[]) {
+  const query = useQuery({
+    queryKey: [...source.key, 'held', source.endpoint, values],
+    enabled: source.endpoint !== undefined && values.length > 0,
+    queryFn: async ({ signal }) => {
+      const endpoint = source.endpoint;
+      if (endpoint === undefined) throw new Error('The engine endpoint is unknown.');
+      const found = new Map<string, T>();
+      const remaining = new Set(values);
+      let page = await source.read(endpoint, '', undefined, signal);
+      for (;;) {
+        for (const item of page.items) {
+          const { value } = source.optionOf(item);
+          if (remaining.delete(value)) found.set(value, item);
+        }
+        if (remaining.size === 0 || page.next === undefined) return found;
+        page = page.readNext ? await page.readNext(signal) : await source.read(endpoint, '', page.next, signal);
+      }
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  return {
+    items: query.data,
+    loading: query.isFetching,
+    failure: query.isError ? requestFailure(source.operation, query.error) : undefined,
+    refresh: () => void query.refetch(),
+  };
+}
+
+// Tags read independently so waiting on ListTags never delays a save or replaces the function's page.
+export function useFunctionTags(endpoint: string | undefined, name: string, arn: string | undefined, scope: string) {
+  const query = useQuery({
+    queryKey: [...functionTagsKey(endpoint, name), arn, scope],
+    enabled: endpoint !== undefined && arn !== undefined,
+    queryFn: ({ signal }) => {
+      if (endpoint === undefined || arn === undefined)
+        throw new Error('The engine endpoint or function ARN is unknown.');
+      return listFunctionTags(endpoint, arn, signal);
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  return {
+    tags: query.data ?? [],
+    loading: query.isLoading,
+    failure: query.isError ? requestFailure(LIST_TAGS, query.error) : undefined,
+    refresh: () => void query.refetch(),
+  };
+}
+
 // Delete
 
 /**
@@ -481,6 +541,9 @@ export function useDeleteFunctions(endpoint: string | undefined) {
     },
     onSettled: (result, _error, submission) => {
       if (!submission.controller.signal.aborted || result?.interrupted) {
+        for (const name of result?.deleted ?? []) {
+          void client.cancelQueries({ queryKey: functionTagsKey(submission.endpoint, name) });
+        }
         return client.invalidateQueries({ queryKey: generationKey(submission.endpoint) });
       }
     },
@@ -568,86 +631,6 @@ export function useCreateFunction(endpoint: string | undefined) {
               failure: failureOf(error, 'CreateFunction'),
               createdRole: undefined,
             } satisfies CreateFailure),
-  };
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The roles of "Existing role"
-
-export interface RoleList {
-  /** The roles of the pages read, in the answers' order. */
-  roles: Role[];
-  /** The select's status, as Cloudscape's `statusType` takes it. */
-  status: 'pending' | 'loading' | 'finished' | 'error';
-  failure: LambdaFailure | undefined;
-  /** Cloudscape's `onLoadItems`: the first page when the select is first opened, then the next one. */
-  load: (firstPage: boolean) => void;
-  /** "Retry" after a failure: reads the page that failed again. */
-  retry: () => void;
-}
-
-/**
- * The IAM roles of the emulator behind the engine at `endpoint`, page by page, as the select asks for them (R6.2):
- * nothing until it is first opened, then the next page with the last answer's marker when the user reaches the end
- * of the options, until an answer is not truncated. Never every page at once.
- */
-export function useRoleList(endpoint: string | undefined): RoleList {
-  const [mount] = useState(() => (mounts += 1));
-  const [opened, setOpened] = useState(false);
-  const query = useInfiniteQuery({
-    queryKey: [...lambdaKey(endpoint), 'list-roles', mount],
-    queryFn: ({ pageParam, signal }) => {
-      if (endpoint === undefined) {
-        throw new Error('The engine endpoint is not known yet.');
-      }
-      return listRoles(endpoint, pageParam, signal);
-    },
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.nextMarker,
-    enabled: endpoint !== undefined && opened,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-  });
-  const { fetchNextPage, hasNextPage, isFetching, isError, refetch, data } = query;
-
-  const load = useCallback(
-    (firstPage: boolean) => {
-      if (!opened) {
-        setOpened(true);
-        return;
-      }
-      if (!firstPage && hasNextPage && !isFetching) {
-        void fetchNextPage();
-      }
-    },
-    [opened, hasNextPage, isFetching, fetchNextPage],
-  );
-
-  const retry = useCallback(() => {
-    if (query.isFetchNextPageError) {
-      void fetchNextPage();
-    } else {
-      void refetch();
-    }
-  }, [query.isFetchNextPageError, fetchNextPage, refetch]);
-
-  const roles = data?.pages.flatMap((page) => page.roles) ?? [];
-  const status = !opened
-    ? 'pending'
-    : isFetching
-      ? 'loading'
-      : isError
-        ? 'error'
-        : hasNextPage
-          ? 'pending'
-          : 'finished';
-  return {
-    roles,
-    status,
-    failure: isError ? failureOf(query.error, 'ListRoles') : undefined,
-    load,
-    retry,
   };
 }
 
@@ -826,6 +809,10 @@ function useFunctionChange<Input>(
       return send(endpoint, input, signal);
     },
     onSuccess: async () => {
+      if (operation === UPDATE_FUNCTION_CONFIGURATION || operation === UPDATE_FUNCTION_CODE) {
+        const filter = { queryKey: functionTagsKey(endpoint, name) };
+        void client.cancelQueries(filter).then(() => client.invalidateQueries(filter));
+      }
       if (changesUrl) {
         await Promise.all([
           readAgain(),
@@ -883,10 +870,15 @@ function useFunctionChange<Input>(
   };
 }
 
+export interface CodeChange {
+  zipFile: Uint8Array;
+  architecture?: Architecture;
+}
+
 /** Uploads a .zip file's bytes as the code of the function `name` (task 3); a success reads the function again. */
-export function useUpdateFunctionCode(endpoint: string | undefined, name: string): FunctionChange<Uint8Array> {
-  return useFunctionChange(endpoint, name, UPDATE_FUNCTION_CODE, (at, zipFile: Uint8Array, signal) =>
-    updateFunctionCode(at, name, zipFile, signal),
+export function useUpdateFunctionCode(endpoint: string | undefined, name: string): FunctionChange<CodeChange> {
+  return useFunctionChange(endpoint, name, UPDATE_FUNCTION_CODE, (at, change: CodeChange, signal) =>
+    updateFunctionCode(at, name, change.zipFile, signal, change.architecture),
   );
 }
 

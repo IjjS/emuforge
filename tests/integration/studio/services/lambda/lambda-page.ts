@@ -14,9 +14,11 @@
 // Every value a check compares with comes from the run: names from the check's own prefix, the rest from a direct
 // answer or from the engine's own answer to the page.
 
+import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { BrowserContext, Locator, Page } from '@playwright/test';
 
 import { expect, type Ctx } from '../../support/check';
+import { addTag, formField, openMultiselect, openSelect, triggerOf } from '../../support/form-choices';
 import { ACTION, BREADCRUMB_GROUP, SIDE_NAVIGATION, heading } from '../../support/frame';
 import { CREATE, CREATE_PATH, functionPath } from './lambda-list';
 
@@ -254,13 +256,25 @@ export async function chooseRuntime(page: Page, label: string): Promise<void> {
   await expect(f.runtime, `"${RUNTIME}" shows ${label}`).toContainText(label);
 }
 
-/** Chooses "Use another role", then the role `role` of the select "Existing role". */
-export async function chooseExistingRole(page: Page, role: string): Promise<void> {
+/** A role a form's "Existing role" chooses: its name, which the field shows, and its ARN, the option's value. */
+export interface RoleChosen {
+  name: string;
+  arn: string;
+}
+
+/** The form field "Existing role", the area's role choice (issue 680, F1). */
+export function existingRoleField(page: Page): Locator {
+  return formField(page.getByRole('main'), EXISTING_ROLE);
+}
+
+/** Chooses "Use another role", then the role `role` of the select "Existing role", found by its value, the ARN. */
+export async function chooseExistingRole(page: Page, role: RoleChosen): Promise<void> {
   const f = createForm(page);
   await f.radio(USE_ANOTHER_ROLE).check(ACTION);
-  await f.existingRole.click(ACTION);
-  await f.option(role).first().click(ACTION);
-  await expect(f.existingRole, `"${EXISTING_ROLE}" shows ${role}`).toContainText(role);
+  const list = await openSelect(existingRoleField(page));
+  await list.loadUntil(role.arn);
+  await list.choose(role.arn);
+  await expect(f.existingRole, `"${EXISTING_ROLE}" shows ${role.name}`).toContainText(role.name);
 }
 
 /** What a complete form is filled with. */
@@ -269,7 +283,7 @@ export interface FormValues {
   runtime?: string;
   architecture?: 'x86_64' | 'arm64';
   /** The role of "Use another role"; without it "Create default role" stays chosen. */
-  role?: string;
+  role?: RoleChosen;
 }
 
 /** Fills the form as `values` says, leaving each choice not named as the form opens. */
@@ -309,9 +323,66 @@ export async function formKeeps(page: Page, values: FormValues): Promise<string[
     problems.push(`"${choice}" is not chosen`);
   if (values.role !== undefined) {
     const shownRole = await f.existingRole.innerText(ACTION).catch(() => '');
-    if (!shownRole.includes(values.role)) problems.push(`"${EXISTING_ROLE}" shows "${shownRole}", not ${values.role}`);
+    if (!shownRole.includes(values.role.name)) {
+      problems.push(`"${EXISTING_ROLE}" shows "${shownRole}", not ${values.role.name}`);
+    }
   }
   return problems;
+}
+
+// The fields issue 680 adds to the form (requirement, F1): found by their labels, their options by value.
+
+export const MEMORY = 'Memory';
+export const ENVIRONMENT_VARIABLES = 'Environment variables';
+export const VARIABLES_KEY = 'Encryption key for the variables';
+export const SUBNETS = 'Subnets';
+export const SECURITY_GROUPS = 'Security groups';
+
+const CONTAINER = createWrapper().findContainer().toSelector().replace(/^body /, '');
+
+/** What the form's optional fields are filled with; each one left out stays as the form opens. */
+export interface OptionalValues {
+  description?: string;
+  memory?: string;
+  variable?: [string, string];
+  /** The key's ARN, the option's value. */
+  key?: string;
+  /** A subnet's id and a security group's id of its VPC, the options' values. */
+  network?: { subnet: string; group: string };
+  tag?: [string, string];
+}
+
+/** Fills the optional fields of the form as `values` says. */
+export async function fillOptional(page: Page, values: OptionalValues): Promise<void> {
+  const main = page.getByRole('main');
+  if (values.description !== undefined) {
+    await main.getByLabel(DESCRIPTION, { exact: true }).fill(values.description, ACTION);
+  }
+  if (values.memory !== undefined) await main.getByLabel(MEMORY, { exact: true }).fill(values.memory, ACTION);
+  if (values.variable !== undefined) {
+    const section = main
+      .locator(CONTAINER)
+      .filter({ has: page.getByRole('heading', { name: ENVIRONMENT_VARIABLES, exact: true }) });
+    await addTag(section, values.variable[0], values.variable[1]);
+  }
+  if (values.key !== undefined) {
+    const field = formField(main, VARIABLES_KEY);
+    const list = await openSelect(field);
+    await list.loadUntil(values.key);
+    await list.choose(values.key);
+    await expect(triggerOf(field), `"${VARIABLES_KEY}" shows a key`).not.toContainText('Default key');
+  }
+  if (values.network !== undefined) {
+    const subnets = await openMultiselect(formField(main, SUBNETS));
+    await subnets.loadUntil(values.network.subnet);
+    await subnets.choose(values.network.subnet);
+    await subnets.close();
+    const groups = await openMultiselect(formField(main, SECURITY_GROUPS));
+    await groups.loadUntil(values.network.group);
+    await groups.choose(values.network.group);
+    await groups.close();
+  }
+  if (values.tag !== undefined) await addTag(main, values.tag[0], values.tag[1]);
 }
 
 /** Whether every one of `parts` is in one text block of the main that lies above the button "Create Event Function". */

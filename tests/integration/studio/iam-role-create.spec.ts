@@ -23,6 +23,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 
 import { expect, startStack, test, type Ctx } from './support';
+import { addTag } from './support/form-choices';
 import { ACTION, addressOf, heading } from './support/frame';
 import {
   attachedPoliciesDirect,
@@ -72,7 +73,6 @@ const F_CUSTOM = 'Custom trust policy';
 const POLICIES = 'Permissions policies';
 const F_NAME = 'Role name';
 const F_DESCRIPTION = 'Description';
-const ADD_TAG = 'Add new tag';
 
 /** The Flashbar's success item (R6.7) and the wizard's failure title (R10.3). */
 function createdText(name: string): string {
@@ -91,9 +91,6 @@ function rolePrefix(ctx: Ctx, tag: string): string {
 const wrapper = createWrapper();
 const FLASH_ITEMS = wrapper.findFlashbar().findItems().toSelector();
 const LIST_TABLE = wrapper.findTable().toSelector();
-const TAG_EDITOR = wrapper.findTagEditor();
-const TAG_KEY = `${TAG_EDITOR.findRow(1).findField(1).findControl().toSelector()} input`;
-const TAG_VALUE = `${TAG_EDITOR.findRow(1).findField(2).findControl().toSelector()} input`;
 
 function screen(page: Page) {
   const main = page.getByRole('main');
@@ -110,8 +107,6 @@ function screen(page: Page) {
     filter: main.getByRole('searchbox', { name: FILTER, exact: true }),
     roleName: main.getByLabel(F_NAME, { exact: true }),
     description: main.getByLabel(F_DESCRIPTION, { exact: true }),
-    tagKey: page.locator(TAG_KEY),
-    tagValue: page.locator(TAG_VALUE),
     flashItems: page.locator(FLASH_ITEMS),
     listH1: main.getByRole('heading', { level: 1, name: new RegExp(`^${LIST_H1}(\\s|$)`) }),
     listTable: page.locator(LIST_TABLE).first(),
@@ -173,12 +168,8 @@ async function fillStep3(page: Page, name: string, description?: string, tag?: {
   const s = screen(page);
   await s.roleName.fill(name, ACTION);
   if (description !== undefined) await s.description.fill(description, ACTION);
-  if (tag !== undefined) {
-    await s.button(ADD_TAG).click(ACTION);
-    await s.tagKey.fill(tag.key, ACTION);
-    await s.tagValue.fill(tag.value, ACTION);
-    await s.tagValue.press('Tab', ACTION);
-  }
+  // The area's tags field (issue 680, I1): a row added with "Add tag", its key and value entered.
+  if (tag !== undefined) await addTag(s.main, tag.key, tag.value);
 }
 
 /** The whole wizard from step 1 up to step 3 filled, "Create role" not pressed. */

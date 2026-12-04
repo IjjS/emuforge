@@ -25,12 +25,26 @@ export interface StudioCluster {
   activeServices?: number;
   runningTasks?: number;
   pendingTasks?: number;
+  tags?: StudioTag[];
+}
+
+/** A tag as Studio's forms give it and its reads hold it. */
+export interface StudioTag {
+  key: string;
+  value: string;
 }
 
 export interface StudioRevisionRow {
   value: string;
   family: string;
   revision: number;
+  /** What a revision source's read adds for the option: the CPU, the memory and the network mode. */
+  description?: string;
+}
+
+/** A source of choices of a field, as far as a check calls it: its read of one page. */
+export interface StudioChoices<T> {
+  read(e: string, text: string | undefined, token: string | undefined, s: AbortSignal): Promise<{ items: T[]; next?: string }>;
 }
 
 export interface StudioRevisionContainer {
@@ -72,6 +86,7 @@ export interface StudioTask {
   subnet?: string;
   privateIp?: string;
   containers: StudioTaskContainer[];
+  tags?: StudioTag[];
 }
 
 export interface StudioService {
@@ -83,6 +98,7 @@ export interface StudioService {
   createdAt?: Date;
   network?: { subnets: string[]; securityGroups: string[]; assignPublicIp?: string };
   deployments: { id: string; rolloutState?: string }[];
+  tags?: StudioTag[];
 }
 
 export interface StudioNetwork {
@@ -109,7 +125,7 @@ export interface Api {
     s: AbortSignal,
   ): Promise<{ clusters: StudioCluster[]; nextToken?: string }>;
   getCluster(e: string, name: string, s: AbortSignal): Promise<Read<'cluster', StudioCluster>>;
-  createCluster(e: string, name: string, s: AbortSignal): Promise<void>;
+  createCluster(e: string, name: string, s: AbortSignal, tags?: StudioTag[]): Promise<void>;
   deleteCluster(e: string, name: string, s: AbortSignal): Promise<void>;
   listFamilies(
     e: string,
@@ -145,6 +161,8 @@ export interface Api {
     token: string | undefined,
     s: AbortSignal,
   ): Promise<{ items: StudioRevisionRow[]; next?: string }>;
+  revisionChoices(e: string | undefined, family: string | undefined): StudioChoices<StudioRevisionRow>;
+  fargateRevisionChoices(e: string | undefined, family: string | undefined): StudioChoices<StudioRevisionRow>;
   essentialContainers(
     task: { containers: StudioTaskContainer[] },
     revision: readonly { name: string; essential?: boolean }[] | undefined,
@@ -157,6 +175,7 @@ export interface Api {
       taskDefinition: string;
       count: number;
       launchType: 'FARGATE';
+      tags?: StudioTag[];
       networkConfiguration: StudioNetwork;
     },
     s: AbortSignal,
@@ -204,6 +223,7 @@ export interface Api {
       taskDefinition: string;
       desiredCount: number;
       launchType: 'FARGATE';
+      tags?: StudioTag[];
       networkConfiguration: StudioNetwork;
     },
     s: AbortSignal,
@@ -212,7 +232,14 @@ export interface Api {
     e: string,
     cluster: string,
     service: string,
-    request: { desiredCount: number; taskDefinition?: string; forceNewDeployment?: true },
+    request: {
+      desiredCount: number;
+      taskDefinition?: string;
+      forceNewDeployment?: true;
+      networkConfiguration?: {
+        awsvpcConfiguration: { subnets: string[]; securityGroups: string[]; assignPublicIp: 'ENABLED' | 'DISABLED' };
+      };
+    },
     s: AbortSignal,
   ): Promise<void>;
   deleteService(e: string, cluster: string, service: string, s: AbortSignal): Promise<void>;
@@ -371,6 +398,28 @@ export async function serviceAnswer(ctx: Ctx, port: number, cluster: string, nam
   return (
     (await direct(ctx, port, 'DescribeServices', { cluster, services: [name] })).services as Json[] | undefined
   )?.[0];
+}
+
+/** The tags of a direct answer's `tags` member, by key (`[{ key, value }]` as ECS gives them). */
+export function tagsOf(answer: Json | undefined): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const tag of (answer?.tags as Json[] | undefined) ?? []) tags[tag.key as string] = tag.value as string;
+  return tags;
+}
+
+/** The tags of one of Studio's reads, by key. */
+export function tagsRead(tags: readonly StudioTag[] | undefined): Record<string, string> {
+  return Object.fromEntries((tags ?? []).map(({ key, value }) => [key, value]));
+}
+
+/** The awsvpc network of a direct `DescribeServices` answer, its lists sorted. */
+export function networkOf(service: Json): { subnets: string[]; securityGroups: string[]; assignPublicIp: unknown } {
+  const held = (service.networkConfiguration?.awsvpcConfiguration ?? {}) as Json;
+  return {
+    subnets: [...((held.subnets as string[] | undefined) ?? [])].sort(),
+    securityGroups: [...((held.securityGroups as string[] | undefined) ?? [])].sort(),
+    assignPublicIp: held.assignPublicIp,
+  };
 }
 
 /** The revisions of `family` under `status` as a direct `ListTaskDefinitions` gives them, newest first. */

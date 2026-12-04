@@ -64,6 +64,11 @@ export interface StudioFunction extends StudioSummary {
   logGroup?: string;
   architectures?: string[];
   memorySize?: number;
+  ephemeralStorage?: number;
+  kmsKeyArn?: string;
+  subnetIds?: string[];
+  securityGroupIds?: string[];
+  vpcId?: string;
   timeout?: number;
   role?: string;
   codeSize?: number;
@@ -92,8 +97,29 @@ export interface StudioConfigurationChange {
   description?: string;
   memorySize?: number;
   timeout?: number;
+  ephemeralStorage?: number;
+  role?: string;
+  /** The key's ARN; `''` for "Default key". */
+  kmsKeyArn?: string;
+  vpcConfig?: { subnetIds: readonly string[]; securityGroupIds: readonly string[] };
   variables?: { key: string; value: string }[];
   layers?: string[];
+}
+
+/** What the create form gives `createFunction`; the optional members are the fields issue 680 added (F1). */
+export interface StudioCreateRequest {
+  name: string;
+  runtime: string;
+  architecture: string;
+  role: StudioRole;
+  code: StudioFunctionCode;
+  description?: string;
+  memory?: number;
+  ephemeralStorage?: number;
+  variables?: { key: string; value: string }[];
+  kmsKeyArn?: string;
+  vpcConfig?: { subnetIds: string[]; securityGroupIds: string[] };
+  tags?: Record<string, string>;
 }
 
 export interface Api {
@@ -105,14 +131,9 @@ export interface Api {
     signal: AbortSignal,
   ): Promise<{ functions: StudioSummary[]; nextMarker?: string }>;
   readFunction(endpoint: string, name: string, signal: AbortSignal): Promise<StudioRead>;
-  listRoles(
-    endpoint: string,
-    marker: string | undefined,
-    signal: AbortSignal,
-  ): Promise<{ roles: { name: string; arn: string; path?: string }[]; nextMarker?: string }>;
   createFunction(
     endpoint: string,
-    request: { name: string; runtime: string; architecture: string; role: StudioRole; code: StudioFunctionCode },
+    request: StudioCreateRequest,
     signal: AbortSignal,
   ): Promise<{ name: string; roleName?: string }>;
   deleteFunctions(
@@ -127,7 +148,14 @@ export interface Api {
     signal: AbortSignal,
     qualifier?: string,
   ): Promise<{ payload: string; log: string; functionError?: string }>;
-  updateFunctionCode(endpoint: string, name: string, zipFile: Uint8Array, signal: AbortSignal): Promise<void>;
+  updateFunctionCode(
+    endpoint: string,
+    name: string,
+    zipFile: Uint8Array,
+    signal: AbortSignal,
+    architecture?: 'x86_64' | 'arm64',
+  ): Promise<void>;
+  listFunctionTags(endpoint: string, arn: string, signal: AbortSignal): Promise<{ key: string; value: string }[]>;
   readFunctionLayers(endpoint: string, name: string, signal: AbortSignal): Promise<string[]>;
   updateFunctionConfiguration(
     endpoint: string,
@@ -143,15 +171,21 @@ export interface Api {
 export interface StudioAlias {
   name: string;
   version: string;
+  /** Present only when the emulator gives a non-empty one. */
+  description?: string;
 }
 
 export type ReleaseChange =
   | { operation: 'PublishVersion' }
-  | { operation: 'CreateAlias' | 'UpdateAlias'; alias: StudioAlias }
+  | { operation: 'CreateAlias' | 'UpdateAlias'; alias: StudioAlias; previous?: StudioAlias }
   | { operation: 'DeleteAlias'; name: string };
 
 export interface VersionApi {
-  listVersions(endpoint: string, name: string, signal: AbortSignal): Promise<{ version: string }[]>;
+  listVersions(
+    endpoint: string,
+    name: string,
+    signal: AbortSignal,
+  ): Promise<{ version: string; description?: string }[]>;
   listAliases(endpoint: string, name: string, signal: AbortSignal): Promise<StudioAlias[]>;
   changeRelease(
     endpoint: string,
@@ -173,11 +207,31 @@ export interface LayerApi {
     marker: string | undefined,
     signal: AbortSignal,
   ): Promise<{ items: { version: number; arn: string }[]; nextMarker: string | undefined }>;
+  /** The layers as "Add a layer" reads them (issue 680, F6): each with its ARN and its latest version's description. */
+  listLayerDetails(
+    endpoint: string,
+    marker: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{
+    items: { name: string; latestVersion: number | undefined; arn: string | undefined; description?: string }[];
+    nextMarker: string | undefined;
+  }>;
+  /** A layer's versions as the versions list reads them (issue 680, F9). */
+  listLayerVersionDetails(
+    endpoint: string,
+    name: string,
+    marker: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{
+    items: { version: number; arn: string; description?: string; runtimes?: string[]; architectures?: string[] }[];
+    nextMarker: string | undefined;
+  }>;
   publishLayerVersion(
     endpoint: string,
     name: string,
     zip: Uint8Array,
     signal: AbortSignal,
+    compatibility?: { description: string; runtimes: string[]; architectures: string[] },
   ): Promise<{ name: string; version: number }>;
 }
 
@@ -189,7 +243,7 @@ export interface StudioMapping {
 }
 
 export type EventSourceChange =
-  | { operation: 'CreateEventSourceMapping'; sourceArn: string; startingPosition?: 'LATEST' }
+  | { operation: 'CreateEventSourceMapping'; sourceArn: string; startingPosition?: 'LATEST' | 'TRIM_HORIZON' }
   | { operation: 'UpdateEventSourceMapping'; mapping: StudioMapping; enabled: boolean }
   | { operation: 'DeleteEventSourceMapping'; mapping: StudioMapping };
 
@@ -225,8 +279,8 @@ export interface MonitorApi {
 export interface Readings {
   isChanging(read: StudioRead | undefined): boolean;
   functionStatus(fn: StudioFunction): { type: string; text: string; reason?: string } | undefined;
-  RUNTIMES: readonly { label: string; value: string; language: string }[];
-  offeredRuntime(runtime: string | undefined): { label: string; value: string; language: string } | undefined;
+  RUNTIMES: readonly { label: string; value: string; language?: string; hasStarterCode?: boolean }[];
+  offeredRuntime(runtime: string | undefined): { label: string; value: string; language?: string } | undefined;
   runtimeOptions(current?: string): { label: string; value: string }[];
   runtimeText(runtime: string | undefined): string;
 }
@@ -236,6 +290,53 @@ export const versionApi = (studio: StudioCode) => studio.load<VersionApi>(`${LAM
 export const layerApi = (studio: StudioCode) => studio.load<LayerApi>(`${LAMBDA}/layer-api.ts`);
 export const eventSourceApi = (studio: StudioCode) => studio.load<EventSourceApi>(`${LAMBDA}/event-source-api.ts`);
 export const monitorApi = (studio: StudioCode) => studio.load<MonitorApi>(`${LAMBDA}/monitor-api.ts`);
+
+/** A field's choices as the area reads them: one page from `token`, and the option a choice becomes. */
+export interface StudioChoices<T> {
+  read(
+    endpoint: string,
+    text: string | undefined,
+    token: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{ items: T[]; next?: string }>;
+  optionOf(choice: T): { value: string; label: string; description?: string };
+}
+
+/** Every option of `source`, read page after page to its end, as a field opened and read to its end holds them. */
+export async function optionsToEnd<T>(
+  studio: StudioCode,
+  source: StudioChoices<T>,
+): Promise<{ value: string; label: string; description?: string }[]> {
+  const options: { value: string; label: string; description?: string }[] = [];
+  let token: string | undefined;
+  for (let pages = 0; pages < 1000; pages++) {
+    const page = await source.read(studio.endpoint, undefined, token, studio.signal);
+    options.push(...page.items.map((item) => source.optionOf(item)));
+    if (page.next === undefined) return options;
+    token = page.next;
+  }
+  throw new Error('a choice source gave more than 1000 pages');
+}
+
+/**
+ * The role source of the create form's "Existing role" (`components/role-choice.tsx`): the area's role choices
+ * narrowed to the roles that trust `principal`.
+ */
+export async function roleSource(studio: StudioCode, principal: string): Promise<StudioChoices<unknown>> {
+  const choices = await studio.load<{
+    roleChoices(endpoint: string | undefined, describe: undefined, principal: string): StudioChoices<unknown>;
+  }>('providers/aws/area/components/role-choices.ts');
+  return choices.roleChoices(studio.endpoint, undefined, principal);
+}
+
+/** The sources of the "Add event source" dialog's "Table" and "Stream" fields (`event-source-choices.ts`). */
+export async function eventSourceChoices(studio: StudioCode) {
+  const choices = await studio.load<{
+    tableStreamChoices(endpoint: string | undefined): StudioChoices<unknown>;
+    kinesisStreamChoices(endpoint: string | undefined): StudioChoices<unknown>;
+  }>(`${LAMBDA}/event-source-choices.ts`);
+  return { tables: choices.tableStreamChoices(studio.endpoint), streams: choices.kinesisStreamChoices(studio.endpoint) };
+}
 
 /** The readings of an answer that Studio makes outside its request functions (requirement, table 2). */
 export async function readings(studio: StudioCode): Promise<Readings> {
@@ -253,12 +354,6 @@ export async function readings(studio: StudioCode): Promise<Readings> {
     runtimeOptions: runtimes.runtimeOptions,
     runtimeText: format.runtimeText,
   };
-}
-
-/** The page size Studio's role choice asks `ListRoles` with (`components/role-choices.ts`). */
-export async function rolePageSize(studio: StudioCode): Promise<number> {
-  const choices = await studio.load<{ ROLE_PAGE_SIZE: number }>('providers/aws/area/components/role-choices.ts');
-  return choices.ROLE_PAGE_SIZE;
 }
 
 /** What a request function rejected with: the error and its `failure`. Fails the check when it resolved. */
@@ -572,6 +667,16 @@ export function eventSources(ctx: Ctx, port: number, seed: LambdaSeeded) {
       });
       ctx.own({ dispose: async () => void (await directDynamoDb(ctx, port, 'DeleteTable', { TableName: name })) });
       return (await dynamoDb('DescribeTable', { TableName: name })).Table.LatestStreamArn as string;
+    },
+    /** A table named `name` with no stream. */
+    async tableWithoutStream(name: string): Promise<void> {
+      await dynamoDb('CreateTable', {
+        TableName: name,
+        KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
+        AttributeDefinitions: [{ AttributeName: 'id', AttributeType: 'S' }],
+        BillingMode: 'PAY_PER_REQUEST',
+      });
+      ctx.own({ dispose: async () => void (await directDynamoDb(ctx, port, 'DeleteTable', { TableName: name })) });
     },
     /** A Kinesis stream named `name`; returns its ARN. */
     async kinesisStream(name: string): Promise<string> {

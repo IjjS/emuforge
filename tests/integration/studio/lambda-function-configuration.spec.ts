@@ -235,7 +235,7 @@ test('studio.lambda-configuration-edits-reach-the-emulator', async ({ ctx, page 
         timeout: 20_000,
       });
       const d = await openEdit(page, EDIT_VARIABLES);
-      const remove = d.dialog.getByRole('button', { name: REMOVE });
+      const remove = d.dialog.getByRole('button', { name: new RegExp(`^${REMOVE}( |$)`) });
       for (let left = await remove.count(); left > 0; left = await remove.count()) {
         await remove.first().click(ACTION);
         await expect(remove, `"${REMOVE}" buttons after one row is removed`).toHaveCount(left - 1);

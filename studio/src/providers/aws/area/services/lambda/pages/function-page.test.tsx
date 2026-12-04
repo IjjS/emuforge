@@ -114,6 +114,8 @@ interface FakeFunction {
   /** Its function URL; none when absent. */
   url?: string;
   environment?: Record<string, string>;
+  memorySize?: number;
+  timeout?: number;
 }
 
 interface Answer {
@@ -134,6 +136,8 @@ interface MonitoringRequest {
   body: { MetricName?: string; StartTime?: number; EndTime?: number; nextToken?: string };
 }
 
+const TAGS_PATH = '/2017-03-31/tags/';
+const CONFIGURATION_PATH = '/2015-03-31/functions/orders/configuration';
 const FUNCTION_PATH = /^\/2015-03-31\/functions\/([^/]+)$/;
 const URL_PATH = /^\/2021-10-31\/functions\/([^/]+)\/url$/;
 const RELEASE_PATH = /^\/2015-03-31\/functions\/([^/]+)\/(versions|aliases)$/;
@@ -164,6 +168,7 @@ class FakeEngine {
   readonly monitoring: MonitoringRequest[] = [];
   readonly invocationBodies: string[] = [];
   readonly urlCreateBodies: unknown[] = [];
+  readonly configurationUpdates: unknown[] = [];
   readonly urlMutationRedirects: RequestRedirect[] = [];
   sessionRequests = 0;
   answerSession: () => Answer | Promise<Answer> = () => json(200, { token: 'emuforge-test-token-84' });
@@ -171,6 +176,7 @@ class FakeEngine {
     json(200, operation === 'FilterLogEvents' ? { events: [] } : { Datapoints: [] });
   /** The answer to `GetFunction`; by default the emulator's. */
   answerFunction: (request: SentRequest) => EngineAnswer = (request) => this.emulator(request);
+  answerTags: () => Answer | Promise<Answer> = () => json(200, {});
   answerInvoke: (request: SentRequest) => EngineAnswer = (request) => this.emulator(request);
   answerDelete: (request: SentRequest) => Answer | Promise<Answer> = (request) => this.emulator(request);
   answerRelease: (request: SentRequest) => Answer | Promise<Answer> = ({ method, url }) => {
@@ -205,6 +211,8 @@ class FakeEngine {
           FunctionName: fn.name,
           FunctionArn: `${ACCOUNT_ARN}:${fn.name}`,
           Description: fn.description ?? '',
+          MemorySize: fn.memorySize,
+          Timeout: fn.timeout,
           PackageType: 'Zip',
           ...(fn.runtime === undefined ? {} : { Runtime: fn.runtime }),
           ...(fn.handler === undefined ? {} : { Handler: fn.handler }),
@@ -282,8 +290,21 @@ class FakeEngine {
       const answer = await this.answerMonitoring(sent);
       return new Response(answer.body, { status: answer.status, headers: answer.headers ?? {} });
     }
+    if (operation === 'ListStreams') {
+      return Response.json({
+        StreamSummaries: [{ StreamName: 'orders', StreamARN: 'arn:aws:kinesis:us-east-1:000000000000:stream/orders' }],
+      });
+    }
     const sent = { method: request.method, url };
     this.aws.push(sent);
+    if (url.pathname.startsWith(TAGS_PATH)) {
+      const answer = await this.answerTags();
+      return new Response(answer.body, { status: answer.status, headers: answer.headers ?? {} });
+    }
+    if (url.pathname === CONFIGURATION_PATH && request.method === 'PUT') {
+      this.configurationUpdates.push(await request.json());
+      return Response.json({});
+    }
     if (url.pathname === EVENT_SOURCE_PATH || url.pathname.startsWith(`${EVENT_SOURCE_PATH}/`)) {
       // An old read can answer even after the browser has canceled it.
       const answer = await this.answerEventSources(sent);
@@ -1608,7 +1629,7 @@ describe('Event sources', () => {
     }
   });
 
-  it('keeps the refused ARN across tabs and clears it when the function or target changes', async () => {
+  it('keeps the refused event source draft across tabs and clears it when the function or target changes', async () => {
     engine.functions = [ORDERS, { ...ORDERS, name: 'other' }];
     engine.answerEventSources = ({ method }) =>
       method === 'POST' ? errorAnswer(400, 'InvalidParameterValueException', 'Mapping was refused.') : empty;
@@ -1618,20 +1639,26 @@ describe('Event sources', () => {
       const add = await waitFor(() => mappingAction('Add event source'));
       fireEvent.click(add);
       const dialog = await mappingDialog('Add event source');
-      const field = required(dialog.findContent().findFormField());
-      expect(field.findLabel()?.getElement()).toHaveTextContent('Event source ARN');
-      const input = required(field.findControl()?.findInput()).findNativeInput().getElement();
+      const select = (index: number) =>
+        required(dialog.findContent().findAllFormFields()[index]?.findControl()?.findSelect());
       const buttons = required(dialog.findFooter()).findAllButtons();
       const cancel = required(buttons[0]).getElement();
       const submit = required(buttons[1]).getElement();
       expect(cancel).toHaveAccessibleName('Cancel');
       expect(submit).toHaveAccessibleName('Add event source');
-      return { input, cancel, submit };
+      return { select, cancel, submit };
     }
 
     async function refuseCreate() {
-      const { input, submit } = await openAddDialog();
-      fireEvent.change(input, { target: { value: source } });
+      const { select, submit } = await openAddDialog();
+      select(0).openDropdown();
+      select(0).selectOptionByValue('kinesis');
+      select(1).openDropdown();
+      const stream = 'arn:aws:kinesis:us-east-1:000000000000:stream/orders';
+      await waitFor(() => required(select(1).findDropdown().findOptionByValue(stream)));
+      select(1).selectOptionByValue(stream);
+      select(2).openDropdown();
+      select(2).selectOptionByValue('TRIM_HORIZON');
       fireEvent.click(submit);
       await waitFor(() => expect(PAGE.findModal()).toBeNull());
       expect(flashTexts()).toContainEqual(expect.stringContaining('Mapping was refused.'));
@@ -1642,20 +1669,22 @@ describe('Event sources', () => {
     await waitFor(() => expect(activeTab()).toBe('Code'));
     fireEvent.click(tabLink('event-sources'));
     const retry = await openAddDialog();
-    expect(retry.input).toHaveValue(source);
+    expect(retry.select(0).findTrigger().getElement()).toHaveTextContent('Kinesis stream');
+    expect(retry.select(1).findTrigger().getElement()).toHaveTextContent('orders');
+    expect(retry.select(2).findTrigger().getElement()).toHaveTextContent('Trim horizon');
     fireEvent.click(retry.submit);
     await waitFor(() => expect(PAGE.findModal()).toBeNull());
 
     await act(() => router.navigate(`${pagePath('other')}?tab=event-sources`));
     const other = await openAddDialog();
-    expect(other.input).toHaveValue('');
+    expect(other.select(1).findTrigger().getElement()).toBeDisabled();
     fireEvent.click(other.cancel);
     await refuseCreate();
 
     connection.targetGeneration += 1;
     connection.set(connectedResult());
     const newTarget = await openAddDialog();
-    expect(newTarget.input).toHaveValue('');
+    expect(newTarget.select(1).findTrigger().getElement()).toBeDisabled();
   });
 
   it('P2: keeps the refreshed empty list and page flash after an older read answers', async () => {
@@ -1750,6 +1779,38 @@ describe('Versions and aliases', () => {
         ]) ?? []
     );
   }
+
+  it('edits a loaded alias while published versions are loading and waits to allow creation', async () => {
+    const versions = deferredAnswer();
+    engine.functions = [ORDERS];
+    engine.answerRelease = ({ url }) =>
+      url.pathname.endsWith('/versions') ? versions.promise : aliasAnswer('live', '2');
+    open(pagePath('orders') + versionsPath);
+
+    const menu = await waitFor(() => {
+      expect(aliasesShown()).toEqual([['live', '2']]);
+      const dropdown = releaseTable('Aliases')?.findBodyCell(1, 1)?.findButtonDropdown();
+      if (!dropdown) throw new Error('Expected the alias row menu');
+      return dropdown;
+    });
+    const create = screen.getByRole('button', { name: 'Create alias' });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    act(() => menu.openDropdown());
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit alias live' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit alias' });
+    const target = within(dialog).getByRole('button', { name: /Target version/ });
+    expect(target).toHaveTextContent('2');
+    expect(target).not.toHaveTextContent('Not in the emulator');
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Loading published versions');
+
+    await act(async () => versions.resolve(versionAnswer('2')));
+    await waitFor(() => {
+      expect(within(dialog).queryByText('Loading published versions')).not.toBeInTheDocument();
+      expect(target).toHaveTextContent('Release 2');
+      expect(create).not.toHaveAttribute('aria-disabled', 'true');
+      expect(create).not.toBeDisabled();
+    });
+  });
 
   it('explains a forced alias confirmation dismissal once and leaves ordinary Escape focus restoration intact', async () => {
     const explanation =
@@ -3704,5 +3765,128 @@ describe('ready', () => {
     await screen.findByTestId('stand-in-configuration');
 
     expect(handed.configuration?.ready).toBe(false);
+  });
+});
+
+describe('the function’s tags alongside changes', () => {
+  async function openConfiguration() {
+    handed.renderConfiguration = true;
+    engine.functions = [{ ...ORDERS, memorySize: 128, timeout: 3 }];
+    const opened = open(`${pagePath('orders')}?tab=configuration`);
+    await screen.findByRole('heading', { name: 'Tags' });
+    return opened;
+  }
+
+  function configurationSection(title: string) {
+    const container = PAGE.findAllContainers().find(
+      (entry) => norm(entry.findHeader()?.findHeader()?.findHeadingText().getElement().textContent) === title,
+    );
+    if (container === undefined) throw new Error(`Expected the ${title} container`);
+    return container;
+  }
+
+  function configurationPairs(title: string): [string, string][] {
+    return (configurationSection(title).findContent().findKeyValuePairs()?.findItems() ?? []).map((item) => [
+      norm(item.findLabel()?.getElement().textContent),
+      norm(item.findValue()?.getElement().textContent),
+    ]);
+  }
+
+  function tagReads() {
+    return engine.aws.filter(({ url }) => url.pathname.startsWith(TAGS_PATH));
+  }
+
+  it.each(['tags first', 'function first'])(
+    'retains the saved values and flash when the save rereads %s',
+    async (order) => {
+      engine.answerTags = () => json(200, { Tags: { stage: 'Initial tag' } });
+      await openConfiguration();
+      await waitFor(() => expect(configurationPairs('Tags')).toContainEqual(['stage', 'Initial tag']));
+
+      const detail = deferredAnswer();
+      const tags = deferredAnswer();
+      engine.answerFunction = (request) =>
+        FUNCTION_PATH.test(request.url.pathname) ? detail.promise : engine.emulator(request);
+      engine.answerTags = () => tags.promise;
+      fireEvent.click(screen.getByRole('button', { name: 'Edit general configuration' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Edit general configuration' });
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Memory (MB)' }), { target: { value: '256' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(engine.configurationUpdates).toEqual([{ Description: ORDERS.description, MemorySize: 256, Timeout: 3 }]);
+        expect(engine.gets).toHaveLength(2);
+        expect(tagReads()).toHaveLength(2);
+      });
+
+      engine.functions = [{ ...ORDERS, memorySize: 256, timeout: 3 }];
+      const respondDetail = () =>
+        detail.resolve(engine.emulator({ method: 'GET', url: new URL('/2015-03-31/functions/orders', engineOrigin) }));
+      const respondTags = () => tags.resolve(json(200, { Tags: { stage: 'Reread tag' } }));
+      if (order === 'tags first') {
+        await act(respondTags);
+        await act(respondDetail);
+      } else {
+        await act(respondDetail);
+        await act(respondTags);
+      }
+      await waitFor(() => {
+        expect(flashTexts()).toContain('General configuration of orders saved.');
+        expect(configurationPairs('Tags')).toContainEqual(['stage', 'Reread tag']);
+        expect(configurationPairs('General configuration')).toContainEqual(['Memory', '256 MB']);
+      });
+    },
+  );
+
+  it.each(['tags first', 'function first'])('hands over the delete when %s answers not found', async (order) => {
+    engine.answerTags = () => json(200, { Tags: { stage: 'Initial tag' } });
+    const { router } = await openConfiguration();
+    await waitFor(() => expect(configurationPairs('Tags')).toContainEqual(['stage', 'Initial tag']));
+
+    const tags = deferredAnswer();
+    const detail = deferredAnswer();
+    const deletion = deferredAnswer();
+    // Hold the delete's response so an already dispatched tags read can answer before hand-over.
+    engine.answerTags = () => tags.promise;
+    act(() => handed.configuration?.tags.refresh());
+    await waitFor(() => expect(tagReads()).toHaveLength(2));
+    engine.answerDelete = (request) => {
+      const answer = engine.emulator(request);
+      return deletion.promise.then(() => answer);
+    };
+    engine.answerFunction = (request) =>
+      FUNCTION_PATH.test(request.url.pathname) ? detail.promise : engine.emulator(request);
+    fireEvent.click(within(header()).getByRole('button', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete functions' });
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'confirm' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(engine.functions).toEqual([]));
+    const respondDelete = () => deletion.resolve({ status: 204, body: '' });
+    const respondTags = () => tags.resolve(errorAnswer(404, 'ResourceNotFoundException', 'Tags not found'));
+    const respondDetail = () => detail.resolve(errorAnswer(404, 'ResourceNotFoundException', 'Function not found'));
+    if (order === 'tags first') {
+      await act(respondTags);
+      await act(respondDelete);
+      await act(respondDetail);
+    } else {
+      await act(respondDelete);
+      await act(respondDetail);
+      await act(respondTags);
+    }
+    await waitFor(() => expect(router.state.location.pathname).toBe('/aws/lambda/functions'));
+    await waitFor(() => expect(flashTexts()).toEqual(['1 function was deleted from the local emulator.']));
+    expect(tagReads()).toHaveLength(2);
+  });
+
+  it('shows a rejected ListTags in Tags while the rest of the function stays visible', async () => {
+    engine.answerTags = () => errorAnswer(501, 'NotImplemented', 'Tags unavailable');
+    await openConfiguration();
+    const tags = configurationSection('Tags');
+    await waitFor(() => {
+      const status = tags.findContent().findStatusIndicator();
+      expect(status?.getElement()).toHaveTextContent('Not implemented by the emulator');
+      expect(within(tags.getElement()).getByText(/ListTags/)).toBeVisible();
+    });
+    expect(configurationPairs('General configuration')).toContainEqual(['Memory', '128 MB']);
   });
 });

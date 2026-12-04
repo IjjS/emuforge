@@ -13,6 +13,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ManagedDocumentRead, PolicyDetail, PolicyEntity, PolicyPart, PolicyVersion } from '../api';
+import { IamTagsSection } from './role-sections';
 import { descriptionText, NO_VALUE, rolePath, utcDateText } from '../format';
 import type { DocumentQuery } from '../queries';
 import { readFailureState } from './failures';
@@ -46,23 +47,27 @@ const DETAILS_COLUMN_MIN_WIDTH = 240;
 /** "Policy details". */
 export function DetailsSection({ policy }: { policy: PolicyDetail }) {
   return (
-    <Container header={<Header variant="h2">Policy details</Header>}>
-      <KeyValuePairs
-        columns={3}
-        minColumnWidth={DETAILS_COLUMN_MIN_WIDTH}
-        items={[
-          { label: 'ARN', value: <CopyValue label="ARN" value={policy.arn} none={NO_VALUE} /> },
-          { label: 'Type', value: <ValueText kind="fixed" value={policy.type} /> },
-          { label: 'Description', value: <ValueText kind="text" value={descriptionText(policy.description)} /> },
-          { label: 'Created', value: <ValueText kind="fixed" value={utcDateText(policy.createDate)} /> },
-          { label: 'Last changed', value: <ValueText kind="fixed" value={utcDateText(policy.updateDate)} /> },
-          {
-            label: 'Default version',
-            value: <ValueText kind="fixed" value={policy.defaultVersionId} none={NO_VALUE} />,
-          },
-        ]}
-      />
-    </Container>
+    <SpaceBetween size="l">
+      <Container header={<Header variant="h2">Policy details</Header>}>
+        <KeyValuePairs
+          columns={3}
+          minColumnWidth={DETAILS_COLUMN_MIN_WIDTH}
+          items={[
+            { label: 'ARN', value: <CopyValue label="ARN" value={policy.arn} none={NO_VALUE} /> },
+            { label: 'Path', value: <ValueText kind="address" value={policy.path} none={NO_VALUE} /> },
+            { label: 'Type', value: <ValueText kind="fixed" value={policy.type} /> },
+            { label: 'Description', value: <ValueText kind="text" value={descriptionText(policy.description)} /> },
+            { label: 'Created', value: <ValueText kind="fixed" value={utcDateText(policy.createDate)} /> },
+            { label: 'Last changed', value: <ValueText kind="fixed" value={utcDateText(policy.updateDate)} /> },
+            {
+              label: 'Default version',
+              value: <ValueText kind="fixed" value={policy.defaultVersionId} none={NO_VALUE} />,
+            },
+          ]}
+        />
+      </Container>
+      <IamTagsSection tags={policy.tags} />
+    </SpaceBetween>
   );
 }
 

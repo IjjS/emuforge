@@ -10,6 +10,7 @@ import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
+import { RUNTIMES } from '../runtimes';
 import { starterCode } from '../starter-code';
 import { storedZip } from '../zip';
 
@@ -42,6 +43,7 @@ const ACCOUNT = '000000000000';
 const FUNCTION_ARN = `arn:aws:lambda:us-east-1:${ACCOUNT}:function`;
 const FUNCTIONS = '/2015-03-31/functions';
 const FUNCTION_PATH = /^\/2015-03-31\/functions\/([^/]+)$/;
+const KMS_ARN = `arn:aws:kms:us-east-1:${ACCOUNT}:key`;
 const URL_PATH = /^\/2021-10-31\/functions\/([^/]+)\/url$/;
 
 function json(status: number, body: unknown): Answer {
@@ -71,6 +73,8 @@ function iamError(status: number, code: string, message: string): Answer {
 interface FakeRole {
   name: string;
   path: string;
+  principal?: string;
+  description?: string;
 }
 
 function roleArn({ name, path }: FakeRole): string {
@@ -78,7 +82,17 @@ function roleArn({ name, path }: FakeRole): string {
 }
 
 function roleXml(role: FakeRole): string {
-  return `<member><Path>${role.path}</Path><RoleName>${role.name}</RoleName><RoleId>AROA${role.name}</RoleId><Arn>${roleArn(role)}</Arn><CreateDate>2026-11-17T02:22:16Z</CreateDate></member>`;
+  const policy = encodeURIComponent(
+    JSON.stringify({
+      Statement: {
+        Effect: 'Allow',
+        Action: 'sts:AssumeRole',
+        Principal: { Service: role.principal ?? 'lambda.amazonaws.com' },
+      },
+    }),
+  );
+  const description = role.description === undefined ? '' : `<Description>${role.description}</Description>`;
+  return `<member><Path>${role.path}</Path><RoleName>${role.name}</RoleName><RoleId>AROA${role.name}</RoleId><Arn>${roleArn(role)}</Arn><CreateDate>2026-11-17T02:22:16Z</CreateDate><AssumeRolePolicyDocument>${policy}</AssumeRolePolicyDocument>${description}</member>`;
 }
 
 /** A `ListRoles` answer with `roles`; truncated with `marker` when one is given. */
@@ -181,6 +195,29 @@ class FakeEngine {
         return this.answerAttachRolePolicy(request);
       case 'ListRoles':
         return this.answerListRoles(request);
+      case 'DescribeSubnets':
+        return xml(
+          '<DescribeSubnetsResponse><requestId>r</requestId><subnetSet><item><subnetId>subnet-a</subnetId><vpcId>vpc-a</vpcId></item></subnetSet></DescribeSubnetsResponse>',
+        );
+      case 'DescribeSecurityGroups':
+        return xml(
+          '<DescribeSecurityGroupsResponse><requestId>r</requestId><securityGroupInfo><item><groupId>sg-a</groupId><groupName>app</groupName><vpcId>vpc-a</vpcId></item></securityGroupInfo></DescribeSecurityGroupsResponse>',
+        );
+      case 'ListKeys':
+        return json(200, { Keys: ['enabled', 'disabled', 'signing'].map((KeyId) => ({ KeyId })) });
+      case 'ListAliases':
+        return json(200, { Aliases: [{ AliasName: 'alias/app', TargetKeyId: 'enabled' }] });
+      case 'DescribeKey': {
+        const id = String(request.params['KeyId']);
+        return json(200, {
+          KeyMetadata: {
+            KeyId: id,
+            Arn: `${KMS_ARN}/${id}`,
+            KeyState: id === 'disabled' ? 'Disabled' : 'Enabled',
+            KeySpec: id === 'signing' ? 'RSA_2048' : 'SYMMETRIC_DEFAULT',
+          },
+        });
+      }
       default:
         return iamError(400, 'UnexpectedRequest', request.operation);
     }
@@ -194,7 +231,15 @@ class FakeEngine {
     }
     const body = request.method === 'GET' || request.method === 'HEAD' ? '' : await request.clone().text();
     let sent: SentRequest;
-    if (url.pathname === '/' && request.method === 'POST') {
+    const target = request.headers.get('x-amz-target');
+    if (target?.startsWith('TrentService.') === true) {
+      sent = {
+        operation: target.split('.')[1] ?? '',
+        method: request.method,
+        url,
+        params: JSON.parse(body) as Record<string, unknown>,
+      };
+    } else if (url.pathname === '/' && request.method === 'POST') {
       const params = Object.fromEntries(new URLSearchParams(body));
       sent = { operation: params['Action'] ?? '', method: request.method, url, params };
     } else {
@@ -430,23 +475,24 @@ function dropdownStatus(label: string): string {
   return textOf(selectOf(label).findDropdown().findFooterRegion()?.getElement());
 }
 
-function chooseRuntime(label: string): void {
+function chooseRuntime(value: string): void {
   const select = selectOf('Runtime');
   select.openDropdown();
-  const index = optionTexts('Runtime').indexOf(label);
-  expect(index, `the option ${label}`).toBeGreaterThanOrEqual(0);
-  select.selectOption(index + 1);
+  select.selectOptionByValue(value);
+}
+
+async function chooseFrom(label: string, value: string): Promise<void> {
+  const select = selectOf(label);
+  select.openDropdown();
+  await waitFor(() => expect(select.findDropdown().findOptionByValue(value)).not.toBeNull());
+  select.selectOptionByValue(value);
 }
 
 async function chooseRole(name: string): Promise<void> {
   fireEvent.click(radio('Use another role'));
-  const select = selectOf('Existing role');
-  select.openDropdown();
-  await waitFor(() => {
-    expect(optionTexts('Existing role').some((text) => text.startsWith(name))).toBe(true);
-  });
-  const index = optionTexts('Existing role').findIndex((text) => text.split(' ')[0] === name);
-  select.selectOption(index + 1);
+  const role = engine.roles.find((role) => role.name === name);
+  if (role === undefined) throw new Error(`Test role ${name} is absent`);
+  await chooseFrom('Existing role', roleArn(role));
 }
 
 /** The alert above the buttons that reports the form's failure, or `null`. */
@@ -484,6 +530,53 @@ const ROLE_NAME = /^orders-role-[a-z0-9]{8}$/;
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('the form as it opens', () => {
+  it.each([
+    { top: 16, scrolls: true },
+    { top: 120, scrolls: false },
+  ])('keeps the Runtime filter focused when it opens at y=$top', async ({ top, scrolls }) => {
+    await openForm();
+    const fields = nameField().closest(`.${SpaceBetweenWrapper.rootSelector}`);
+    if (!fields) throw new Error('Missing Basic information fields');
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(fields, 'scrollIntoView', { value: scrollIntoView });
+    vi.spyOn(HTMLInputElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, top, 300, 30));
+
+    const rootStyle = document.documentElement.style;
+    const previousInset = rootStyle.scrollPaddingBlockStart;
+    rootStyle.scrollPaddingBlockStart = '72px';
+    try {
+      selectOf('Runtime').openDropdown();
+      expect(screen.getByRole('combobox', { name: 'Find runtimes' })).toHaveFocus();
+      if (scrolls) {
+        expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+          block: 'start',
+          inline: 'nearest',
+          behavior: 'instant',
+        });
+      } else {
+        expect(scrollIntoView).not.toHaveBeenCalled();
+      }
+    } finally {
+      rootStyle.scrollPaddingBlockStart = previousInset;
+    }
+  });
+
+  it('filters runtimes by display name and identifier', async () => {
+    await openForm();
+    const runtime = selectOf('Runtime');
+    runtime.openDropdown();
+    const filter = runtime.findFilteringInput();
+    expect(filter?.findNativeInput().getElement()).toHaveAccessibleName('Find runtimes');
+
+    filter?.setInputValue('Node.js 22.x');
+    expect(optionTexts('Runtime')).toEqual([expect.stringContaining('nodejs22.x')]);
+    filter?.setInputValue('python3.13');
+    expect(optionTexts('Runtime')).toEqual([expect.stringContaining('Python 3.13')]);
+    filter?.setInputValue('unknown runtime');
+    expect(optionTexts('Runtime')).toEqual([]);
+    expect(dropdownStatus('Runtime')).toContain('No runtimes match');
+  });
+
   it('the h1, "Basic information" with its three fields as they start, "Permissions" with "Create default role" chosen, no "Existing role", the two buttons, nothing asked of IAM', async () => {
     await openForm();
 
@@ -493,18 +586,7 @@ describe('the form as it opens', () => {
     expect(nameField().value).toBe('');
     expect(norm(selectOf('Runtime').findTrigger().getElement().textContent)).toBe('Node.js 24.x');
     selectOf('Runtime').openDropdown();
-    expect(optionTexts('Runtime')).toEqual([
-      'Node.js 24.x',
-      'Node.js 22.x',
-      'Node.js 20.x',
-      'Node.js 18.x',
-      'Python 3.14',
-      'Python 3.13',
-      'Python 3.12',
-      'Python 3.11',
-      'Python 3.10',
-      'Python 3.9',
-    ]);
+    expect(optionTexts('Runtime')).toEqual(RUNTIMES.map(({ label, description }) => `${label} ${description}`));
     selectOf('Runtime').closeDropdown();
     expect(radio('x86_64').checked).toBe(true);
     expect(radio('arm64').checked).toBe(false);
@@ -553,7 +635,7 @@ describe('the form as it opens', () => {
 });
 
 describe('"Existing role"', () => {
-  it('appears with "Use another role"; opening it reads the first page ("Loading roles" meanwhile) and offers each role by its name, with its path when that is not /', async () => {
+  it('appears with "Use another role"; opening it reads the first page ("Loading roles" meanwhile) and offers only roles that trust Lambda with their ARN and available description', async () => {
     const page = held();
     engine.answerListRoles = () => page.answer;
     await openForm();
@@ -561,6 +643,9 @@ describe('"Existing role"', () => {
     fireEvent.click(radio('Use another role'));
     expect(formField('Existing role')).toBeDefined();
     expect(engine.sentOf('ListRoles')).toHaveLength(0);
+    expect(textOf(formField('Existing role')?.findDescription()?.getElement())).toBe(
+      'Only roles whose trust policy names lambda.amazonaws.com: the emulator refuses any other.',
+    );
     selectOf('Existing role').openDropdown();
     await waitFor(() => {
       expect(engine.sentOf('ListRoles')).toHaveLength(1);
@@ -572,21 +657,22 @@ describe('"Existing role"', () => {
     await act(async () => {
       page.release(
         rolePage([
-          { name: 'app-role', path: '/' },
+          { name: 'app-role', path: '/', description: 'Runs the app' },
+          { name: 'ecs-role', path: '/', principal: 'ecs-tasks.amazonaws.com' },
           { name: 'orders-role-abcd1234', path: '/service-role/' },
         ]),
       );
       await Promise.resolve();
     });
     await waitFor(() => {
-      expect(optionTexts('Existing role')).toEqual(['app-role', 'orders-role-abcd1234 /service-role/']);
+      expect(optionTexts('Existing role')).toEqual([
+        `app-role arn:aws:iam::${ACCOUNT}:role/app-role · Runs the app`,
+        `orders-role-abcd1234 arn:aws:iam::${ACCOUNT}:role/service-role/orders-role-abcd1234`,
+      ]);
     });
   });
 
-  it('a first page with a marker: reaching the end of the options reads the next page with it; a page without one: nothing further', async () => {
-    // A list taller than its box, so that the end is reached only by scrolling, as in a browser.
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000);
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(100);
+  it('loads the next page on request, and re-reads roles on reopening', async () => {
     engine.answerListRoles = ({ params }) =>
       params['Marker'] === undefined
         ? rolePage([{ name: 'first', path: '/' }], 'marker-2')
@@ -596,34 +682,36 @@ describe('"Existing role"', () => {
     fireEvent.click(radio('Use another role'));
     selectOf('Existing role').openDropdown();
     await waitFor(() => {
-      expect(optionTexts('Existing role')).toEqual(['first']);
+      expect(optionTexts('Existing role')).toEqual([`first arn:aws:iam::${ACCOUNT}:role/first`]);
     });
     expect(engine.sentOf('ListRoles')).toHaveLength(1);
 
-    const list = selectOf('Existing role').findDropdown().findOptionsContainer()?.getElement() as HTMLElement;
-    Object.defineProperty(list, 'scrollTop', { configurable: true, value: 900 });
-    fireEvent.scroll(list);
+    const dropdown = selectOf('Existing role').findDropdown();
+    fireEvent.click(within(dropdown.getElement()).getByText('Load more'));
     await waitFor(() => {
-      expect(optionTexts('Existing role')).toEqual(['first', 'second']);
+      expect(optionTexts('Existing role')).toEqual([
+        `first arn:aws:iam::${ACCOUNT}:role/first`,
+        `second arn:aws:iam::${ACCOUNT}:role/second`,
+      ]);
     });
     expect(engine.sentOf('ListRoles').map(({ params }) => params['Marker'])).toEqual([undefined, 'marker-2']);
+    expect(within(dropdown.getElement()).queryByText('Load more')).toBeNull();
 
-    fireEvent.scroll(list);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    expect(engine.sentOf('ListRoles')).toHaveLength(2);
+    selectOf('Existing role').closeDropdown();
+    engine.answerListRoles = () => rolePage([{ name: 'new-role', path: '/' }]);
+    selectOf('Existing role').openDropdown();
+    await waitFor(() =>
+      expect(optionTexts('Existing role')).toEqual([`new-role arn:aws:iam::${ACCOUNT}:role/new-role`]),
+    );
   });
 
-  it('no role in the emulator: "No roles" and the sentence of R9.4', async () => {
+  it('an empty narrowed list says no roles trust Lambda', async () => {
     await openForm();
 
     fireEvent.click(radio('Use another role'));
     selectOf('Existing role').openDropdown();
     await waitFor(() => {
-      expect(dropdownStatus('Existing role')).toBe(
-        'No roles This emulator holds no roles. Choose “Create default role”, or create one with any tool pointed at the emulator.',
-      );
+      expect(dropdownStatus('Existing role')).toBe('No roles in the emulator trust Lambda');
     });
     expect(optionTexts('Existing role')).toEqual([]);
   });
@@ -636,7 +724,7 @@ describe('"Existing role"', () => {
     fireEvent.click(radio('Use another role'));
     selectOf('Existing role').openDropdown();
     await waitFor(() => {
-      expect(dropdownStatus('Existing role')).toContain('Reading the roles failed. InvalidInput: IAM is broken');
+      expect(dropdownStatus('Existing role')).toContain('The roles could not be loaded: InvalidInput: IAM is broken');
     });
     expect(dropdownStatus('Existing role')).toContain('Retry');
 
@@ -653,7 +741,7 @@ describe('"Existing role"', () => {
     answer = rolePage([{ name: 'app-role', path: '/' }]);
     fireEvent.click(within(selectOf('Existing role').findDropdown().getElement()).getByText('Retry'));
     await waitFor(() => {
-      expect(optionTexts('Existing role')).toEqual(['app-role']);
+      expect(optionTexts('Existing role')).toEqual([`app-role arn:aws:iam::${ACCOUNT}:role/app-role`]);
     });
     expect(engine.sentOf('ListRoles')).toHaveLength(3);
   });
@@ -723,7 +811,7 @@ describe('"Create Event Function" sent', () => {
     await openForm();
 
     fireEvent.change(nameField(), { target: { value: 'orders' } });
-    chooseRuntime('Python 3.13');
+    chooseRuntime('python3.13');
     fireEvent.click(radio('arm64'));
     createButton().focus();
     press();
@@ -801,7 +889,7 @@ describe('"Create Event Function" sent', () => {
     await openForm();
 
     fireEvent.change(nameField(), { target: { value: 'orders' } });
-    chooseRuntime('Node.js 22.x');
+    chooseRuntime('nodejs22.x');
     fireEvent.click(radio('arm64'));
     press();
     await waitFor(() => {
@@ -809,7 +897,7 @@ describe('"Create Event Function" sent', () => {
     });
     const role = String(engine.sentOf('CreateRole')[0]?.params['RoleName']);
     expect(failureText()).toBe(
-      `Creating the function failed ResourceConflictException: Function already exist: orders The role “${role}” was created in the local emulator and is still there.`,
+      `Creating the function failed CreateFunction · ResourceConflictException: Function already exist: orders The role “${role}” was created in the local emulator and is still there.`,
     );
     expect(alertType(failureAlert()?.getElement())).toBe('error');
     expect(nameField().value).toBe('orders');
@@ -1136,7 +1224,7 @@ async function pressWithFile(): Promise<void> {
 }
 
 describe('issue 516: the code of a new function', () => {
-  it('as opened: "Code" on "Starter code" with its description; no "File" and no "Handler"; the runtime’s description; ten runtimes', async () => {
+  it('as opened: "Code" on "Starter code" with its description; no "File" and no "Handler"; the runtime options describe the available code', async () => {
     await openForm();
 
     expect(screen.getByRole('heading', { level: 2, name: 'Code' })).toBeInTheDocument();
@@ -1148,11 +1236,13 @@ describe('issue 516: the code of a new function', () => {
     ]);
     expect(formField('File')).toBeUndefined();
     expect(formField('Handler')).toBeUndefined();
-    expect(norm(formField('Runtime')?.findDescription()?.getElement().textContent)).toBe(
-      'The emulator runs Node.js and Python code only.',
-    );
     selectOf('Runtime').openDropdown();
-    expect(optionTexts('Runtime')).toHaveLength(10);
+    expect(
+      textOf(selectOf('Runtime').findDropdown().findOptionByValue('nodejs24.x')?.findDescription()?.getElement()),
+    ).toBe('nodejs24.x · Starter code or your own .zip file.');
+    expect(
+      textOf(selectOf('Runtime').findDropdown().findOptionByValue('java21')?.findDescription()?.getElement()),
+    ).toBe('Your own .zip file. Studio has no starter code for this runtime.');
   });
 
   it('"Upload a .zip file": "File" with "One .zip file." and "Handler", empty, with its constraint text', async () => {
@@ -1177,7 +1267,7 @@ describe('issue 516: the code of a new function', () => {
     const itemOf = (element: Element | null) =>
       [...(common?.children ?? [])].find((child) => element !== null && child.contains(element));
     expect(itemOf(fileElement)).not.toBe(itemOf(handlerElement));
-    chooseRuntime('Python 3.12');
+    chooseRuntime('python3.12');
     expect(norm(formField('Handler')?.findDescription()?.getElement().textContent)).toBe(
       'The function the emulator calls, as file.function: for example lambda_function.lambda_handler.',
     );
@@ -1247,7 +1337,7 @@ describe('issue 516: the code of a new function', () => {
   it('back on "Starter code" after choosing a file and a handler: created with the starter code and its handler; the file is not sent', async () => {
     await openForm();
     fireEvent.change(nameField(), { target: { value: 'orders' } });
-    chooseRuntime('Python 3.12');
+    chooseRuntime('python3.12');
     fireEvent.click(radio('Upload a .zip file'));
     chooseFile(zipFile());
     fireEvent.change(handlerField(), { target: { value: 'app.handler' } });
@@ -1302,5 +1392,262 @@ describe('issue 516: the code of a new function', () => {
     fireEvent.click(radio('Starter code'));
     await cancelAsks();
     expect(engine.aws).toEqual([]);
+  });
+});
+
+const KEY_FIELD = 'Encryption key for the variables';
+
+function setting(label: string) {
+  return screen.getByRole('textbox', { name: label });
+}
+
+function enter(label: string, value: string) {
+  fireEvent.change(setting(label), { target: { value } });
+}
+
+function rowControl(kind: 'tag' | 'variable', label: string, index: number): HTMLInputElement {
+  const heading = kind === 'tag' ? 'Tags - optional' : 'Environment variables';
+  const section = PAGE.findAllContainers().find(
+    (container) => textOf(container.findHeader()?.getElement()) === heading,
+  );
+  const field = section
+    ?.findContent()
+    .findAttributeEditor()
+    ?.findRow(index + 1)
+    ?.findFields()
+    .find((field) => textOf(field.findLabel()?.getElement()) === label);
+  const input = field?.findControl()?.findInput()?.findNativeInput().getElement();
+  if (input === undefined) throw new Error(`Missing ${kind} field ${label}`);
+  return input;
+}
+
+function addRow(kind: 'tag' | 'variable', index: number, key: string, value: string) {
+  fireEvent.click(screen.getByRole('button', { name: `Add ${kind}` }));
+  fireEvent.change(rowControl(kind, 'Key', index), { target: { value: key } });
+  fireEvent.change(rowControl(kind, kind === 'tag' ? 'Value - optional' : 'Value', index), { target: { value } });
+}
+
+function multiOf(label: string) {
+  const field = formField(label)?.findControl()?.findMultiselect();
+  if (field == null) throw new Error(`Missing ${label}`);
+  return field;
+}
+
+async function chooseMany(label: string, value: string) {
+  const field = multiOf(label);
+  field.openDropdown();
+  await waitFor(() => expect(field.findDropdown().findOptionByValue(value)).not.toBeNull());
+  field.selectOptionByValue(value);
+  field.closeDropdown();
+}
+
+async function createInput() {
+  await waitFor(() => expect(engine.sentOf('CreateFunction')).toHaveLength(1));
+  return engine.sentOf('CreateFunction')[0]?.params;
+}
+
+describe('the optional settings and runtime compatibility (issue 680, F1)', () => {
+  it('opens with empty settings and Default key, and describes the architecture choices', async () => {
+    await openForm();
+
+    for (const label of ['Description', 'Memory', 'Ephemeral storage']) expect(setting(label)).toHaveValue('');
+    expect(screen.getByText('No environment variables')).toBeInTheDocument();
+    expect(selectOf(KEY_FIELD).findTrigger().getElement()).toHaveTextContent('Default key');
+    expect(screen.getByText('No key is sent. The function reports no key.')).toBeInTheDocument();
+    expect(multiOf('Subnets').findTokens()).toHaveLength(0);
+    expect(multiOf('Security groups').findTokens()).toHaveLength(0);
+    expect(screen.queryByRole('textbox', { name: 'Key' })).toBeNull();
+    expect(screen.getByText('The function reports architecture x86_64.')).toBeInTheDocument();
+    expect(screen.getByText('The function reports architecture arm64.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['python3.8', 'The function the emulator calls, as file.function: for example lambda_function.lambda_handler.'],
+    ['nodejs16.x', 'The function the emulator calls, as file.function: for example index.handler.'],
+    ['java21', 'The entry point the emulator calls. Use the handler format for the selected runtime.'],
+  ])('describes the ZIP handler for %s', async (runtime, description) => {
+    await openForm();
+    chooseRuntime(runtime);
+    expect(norm(formField('Handler')?.findDescription()?.getElement().textContent)).toBe(description);
+  });
+
+  it('switches to ZIP for a runtime without starter code and makes the starter available again on returning', async () => {
+    await openForm();
+
+    fireEvent.click(radio('Upload a .zip file'));
+    fireEvent.change(handlerField(), { target: { value: 'app.handler' } });
+    fireEvent.click(radio('Starter code'));
+    chooseRuntime('java21');
+    expect(radio('Upload a .zip file')).toBeChecked();
+    expect(radio('Starter code')).toBeDisabled();
+    expect(screen.getByText('Studio has no starter code for java21.')).toBeInTheDocument();
+    expect(handlerField()).toHaveValue('');
+    chooseRuntime('python3.12');
+    expect(radio('Starter code')).toBeEnabled();
+  });
+
+  it('omits all seven optional request members on a name-only create', async () => {
+    await openForm();
+    fireEvent.change(nameField(), { target: { value: 'minimal' } });
+    press();
+
+    const input = await createInput();
+    expect(input).toMatchObject({ Runtime: 'nodejs24.x', Architectures: ['x86_64'], Handler: 'index.handler' });
+    for (const member of [
+      'Description',
+      'MemorySize',
+      'EphemeralStorage',
+      'Environment',
+      'KMSKeyArn',
+      'VpcConfig',
+      'Tags',
+    ]) {
+      expect(input).not.toHaveProperty(member);
+    }
+  });
+
+  it.each(['enabled', ''])('sends the optional settings and handles encryption key value %j', async (key) => {
+    await openForm();
+    fireEvent.change(nameField(), { target: { value: 'configured' } });
+    enter('Description', 'Handles orders');
+    enter('Memory', '512');
+    enter('Ephemeral storage', '1024');
+    addRow('variable', 0, 'AA', '1');
+    addRow('variable', 1, 'B_2', 'two');
+    const select = selectOf(KEY_FIELD);
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue(`${KMS_ARN}/enabled`)).not.toBeNull());
+    expect(textOf(formField(KEY_FIELD)?.findDescription()?.getElement())).toBe('Only enabled symmetric keys.');
+    expect(select.findDropdown().findOptionByValue(`${KMS_ARN}/disabled`)).toBeNull();
+    expect(select.findDropdown().findOptionByValue(`${KMS_ARN}/signing`)).toBeNull();
+    select.selectOptionByValue(`${KMS_ARN}/enabled`);
+    if (key === '') await chooseFrom(KEY_FIELD, '');
+    await chooseMany('Subnets', 'subnet-a');
+    await chooseMany('Security groups', 'sg-a');
+    addRow('tag', 0, 'team', 'orders');
+    addRow('tag', 1, 'local', '');
+
+    press();
+
+    const input = await createInput();
+    expect(input).toMatchObject({
+      Description: 'Handles orders',
+      MemorySize: 512,
+      EphemeralStorage: { Size: 1024 },
+      Environment: { Variables: { AA: '1', B_2: 'two' } },
+      VpcConfig: { SubnetIds: ['subnet-a'], SecurityGroupIds: ['sg-a'] },
+      Tags: { team: 'orders', local: '' },
+    });
+    expect(Object.entries(input?.['Tags'] as Record<string, string>)).toEqual([
+      ['team', 'orders'],
+      ['local', ''],
+    ]);
+    if (key === '') expect(input).not.toHaveProperty('KMSKeyArn');
+    else expect(input?.['KMSKeyArn']).toBe(`${KMS_ARN}/enabled`);
+  });
+
+  it.each([
+    ['Memory', '127', '128'],
+    ['Memory', '10241', '128'],
+    ['Memory', 'many', '128'],
+    ['Ephemeral storage', '511', '512'],
+    ['Ephemeral storage', '10241', '512'],
+  ])('rejects %s = %s and retains its constraint text', async (label, value, minimum) => {
+    await openForm();
+    fireEvent.change(nameField(), { target: { value: 'checked' } });
+    enter(label, value);
+    press();
+
+    await waitFor(() => expect(setting(label)).toHaveFocus());
+    expect(messageOf(label)).toBe(`Enter a whole number from ${minimum} to 10240.`);
+    expect(formField(label)?.findConstraint()?.getElement()).toHaveTextContent(`In MB, ${minimum} to 10240.`);
+    expect(engine.creating).toEqual([]);
+  });
+
+  it.each([
+    ['A', 'A name has at least two characters.'],
+    ['AA', 'This key is already used.'],
+  ])('rejects an invalid variable row with key %s', async (key, error) => {
+    await openForm();
+    fireEvent.change(nameField(), { target: { value: 'checked' } });
+    addRow('variable', 0, 'AA', 'one');
+    addRow('variable', 1, key, 'two');
+    press();
+
+    await waitFor(() => expect(rowControl('variable', 'Key', 1)).toHaveFocus());
+    expect(screen.getByText(error)).toBeInTheDocument();
+    expect(engine.creating).toEqual([]);
+  });
+
+  it('requires a group when there are subnets and focuses it before the invalid tag', async () => {
+    await openForm();
+    fireEvent.change(nameField(), { target: { value: 'checked' } });
+    await chooseMany('Subnets', 'subnet-a');
+    addRow('tag', 0, 'aws:system', 'value');
+    enter('Memory', 'invalid');
+    press();
+
+    await waitFor(() => expect(setting('Memory')).toHaveFocus());
+    enter('Memory', '');
+    press();
+
+    await waitFor(() => expect(multiOf('Security groups').findTrigger().getElement()).toHaveFocus());
+    expect(messageOf('Security groups')).toBe('Choose at least one security group for the subnets.');
+    expect(engine.creating).toEqual([]);
+  });
+
+  it.each([
+    ['team', 'second', 'This key is already used.'],
+    ['aws:system', '', 'A key cannot begin with “aws:”.'],
+    ['x'.repeat(129), 'value', 'A key can have up to 128 characters.'],
+    ['local', 'x'.repeat(257), 'A value can have up to 256 characters.'],
+  ])('rejects an invalid tag row with key %s', async (key, value, error) => {
+    await openForm();
+    fireEvent.change(nameField(), { target: { value: 'checked' } });
+    addRow('tag', 0, 'team', 'orders');
+    addRow('tag', 1, key, value);
+    press();
+
+    const label = value.length > 256 ? 'Value - optional' : 'Key';
+    await waitFor(() => expect(rowControl('tag', label, 1)).toHaveFocus());
+    expect(screen.getByText(error)).toBeInTheDocument();
+    expect(engine.creating).toEqual([]);
+  });
+
+  it('makes Add tag unavailable after 50 rows', async () => {
+    await openForm();
+    const add = screen.getByRole('button', { name: 'Add tag' });
+    for (let index = 0; index < 50; index += 1) fireEvent.click(add);
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('A function can have up to 50 tags.')).toBeInTheDocument();
+  });
+
+  it('keeps every optional setting when CreateFunction refuses the request', async () => {
+    engine.answerCreateFunction = () => lambdaError(400, 'InvalidParameterValueException', 'The variable is reserved');
+    await openForm();
+    fireEvent.change(nameField(), { target: { value: 'checked' } });
+    enter('Description', 'Retry this');
+    enter('Memory', '512');
+    enter('Ephemeral storage', '1024');
+    addRow('variable', 0, 'AA', 'one');
+    await chooseFrom(KEY_FIELD, `${KMS_ARN}/enabled`);
+    await chooseMany('Subnets', 'subnet-a');
+    await chooseMany('Security groups', 'sg-a');
+    addRow('tag', 0, 'team', 'orders');
+    press();
+
+    await waitFor(() => expect(failureText()).toContain('CreateFunction'));
+    expect(failureText()).toContain('InvalidParameterValueException');
+    expect(failureText()).toContain('The variable is reserved');
+    expect(setting('Description')).toHaveValue('Retry this');
+    expect(setting('Memory')).toHaveValue('512');
+    expect(setting('Ephemeral storage')).toHaveValue('1024');
+    expect(rowControl('variable', 'Key', 0)).toHaveValue('AA');
+    expect(rowControl('variable', 'Value', 0)).toHaveValue('one');
+    expect(selectOf(KEY_FIELD).findTrigger().getElement()).toHaveTextContent('alias/app');
+    expect(screen.getByRole('button', { name: 'Remove subnet-a' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove app' })).toBeInTheDocument();
+    expect(rowControl('tag', 'Key', 0)).toHaveValue('team');
+    expect(rowControl('tag', 'Value - optional', 0)).toHaveValue('orders');
   });
 });

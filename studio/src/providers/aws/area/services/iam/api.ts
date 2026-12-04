@@ -133,6 +133,7 @@ export interface NewRole {
   name: string;
   /** The trust policy's text (`trust-policy.ts`). */
   trustPolicy: string;
+  path?: string;
   /** Sent when not empty. */
   description?: string;
   /** Sent when any, in the editor's order. */
@@ -638,6 +639,7 @@ export async function createRole(endpoint: string, role: NewRole, signal: AbortS
         new CreateRoleCommand({
           RoleName: role.name,
           AssumeRolePolicyDocument: role.trustPolicy,
+          ...(role.path !== undefined && role.path !== '' && { Path: role.path }),
           ...(role.description === undefined || role.description === '' ? {} : { Description: role.description }),
           ...(tags.length === 0 ? {} : { Tags: tags.map(({ key, value }) => ({ Key: key, Value: value })) }),
         }),
@@ -1020,6 +1022,7 @@ export interface PolicyDetail {
   updateDate?: Date;
   defaultVersionId?: string;
   attachmentCount?: number;
+  tags?: Tag[];
 }
 
 /** One version of a managed policy, in the emulator's order (newest first). */
@@ -1127,6 +1130,9 @@ export function getPolicy(endpoint: string, arn: string, signal: AbortSignal): P
       const defaultVersion = text(entry.DefaultVersionId);
       if (defaultVersion !== undefined) policy.defaultVersionId = defaultVersion;
       if (typeof entry.AttachmentCount === 'number') policy.attachmentCount = entry.AttachmentCount;
+      if (entry.Tags?.length) {
+        policy.tags = entry.Tags.map(({ Key, Value }) => ({ key: Key ?? '', value: Value ?? '' }));
+      }
       const versions = await part(readVersions(endpoint, arn, signal));
       const entities = await part(readEntities(endpoint, arn, signal));
       return { kind: 'found', policy, versions, entities };
@@ -1137,6 +1143,8 @@ export function getPolicy(endpoint: string, arn: string, signal: AbortSignal): P
 /** What "Create policy" sends. */
 export interface NewPolicy {
   name: string;
+  path?: string;
+  tags?: Tag[];
   /** Sent when not empty. */
   description?: string;
   /** The document's text, sent as given. */
@@ -1145,6 +1153,7 @@ export interface NewPolicy {
 
 /** "Create policy": `CreatePolicy`; resolves with the new policy's ARN. */
 export async function createPolicy(endpoint: string, policy: NewPolicy, signal: AbortSignal): Promise<string> {
+  const tags = policy.tags ?? [];
   const output = await send(
     endpoint,
     'CreatePolicy',
@@ -1153,6 +1162,8 @@ export async function createPolicy(endpoint: string, policy: NewPolicy, signal: 
         new CreatePolicyCommand({
           PolicyName: policy.name,
           PolicyDocument: policy.document,
+          ...(policy.path !== undefined && policy.path !== '' && { Path: policy.path }),
+          ...(tags.length > 0 && { Tags: tags.map(({ key, value }) => ({ Key: key, Value: value })) }),
           ...(policy.description === undefined || policy.description === '' ? {} : { Description: policy.description }),
         }),
         { abortSignal },

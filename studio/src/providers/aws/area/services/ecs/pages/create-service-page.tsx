@@ -1,36 +1,44 @@
 import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
-import Checkbox from '@cloudscape-design/components/checkbox';
 import Container from '@cloudscape-design/components/container';
 import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Link from '@cloudscape-design/components/link';
+import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
+import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
+import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
+import {
+  actionFailureItem,
+  Code,
+  CodeAndMessage,
+  ReadFailure,
+  readFailureState,
+} from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
+import { usePagedChoices } from '../../../components/use-paged-choices';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import type { ScreenPageProps } from '../../../screens';
-import {
-  CreateServiceChoice,
-  useCreateServiceChoices,
-  type CreateServiceChoiceRef,
-} from '../components/create-service-choices';
 import { NotFound } from '../components/not-found';
+import { ServiceNetworkFields } from '../components/service-network-fields';
 import { CREATE_SERVICE_OPERATION } from '../create-service-api';
 import { fargateRevisionChoices } from '../create-service-choices';
 import {
   CREATE_SERVICE_START,
+  SERVICE_TAG_LIMIT,
+  checkServiceTags,
   createServiceDiffers,
   createServiceMessages,
   createServiceRequestOf,
@@ -48,8 +56,6 @@ import {
   serviceHref,
 } from '../format';
 import { useCluster } from '../queries';
-import { vpcOf } from '../run-form';
-import { runGroupChoices, runSubnetChoices } from '../run-queries';
 import { COUNT_RULE } from '../update-form';
 
 const CREATING = 'Creating service';
@@ -148,10 +154,8 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
 
   const [held, setForm] = useState(CREATE_SERVICE_START);
   const [tried, setTried] = useState(false);
-  const [validationReveal, setValidationReveal] = useState<{ field: 'family' | 'revision' }>();
   const [unsupportedReason, setUnsupportedReason] = useState<ReactNode>();
   const [duplicateName, setDuplicateName] = useState<string>();
-  const familyReasonId = useId();
   const unsupportedReasonId = useId();
   const refusalId = useId();
   const refusalCount = useRef(0);
@@ -161,10 +165,11 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
 
   const busy = useRef(false);
   const nameRef = useRef<InputProps.Ref>(null);
-  const familyRef = useRef<CreateServiceChoiceRef>(null);
-  const revisionRef = useRef<CreateServiceChoiceRef>(null);
+  const familyRef = useRef<SelectProps.Ref>(null);
+  const revisionRef = useRef<SelectProps.Ref>(null);
   const countRef = useRef<InputProps.Ref>(null);
-  const subnetsRef = useRef<CreateServiceChoiceRef>(null);
+  const subnetsRef = useRef<MultiselectProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
   const cancelRef = useRef<ButtonProps.Ref>(null);
   const fields: Record<CreateServiceField, typeof nameRef | typeof familyRef | typeof subnetsRef> = {
     name: nameRef,
@@ -176,25 +181,12 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
 
   const families = familyChoices(endpoint);
   const revisions = fargateRevisionChoices(endpoint, held.family);
-  const vpc = vpcOf(held);
-  const subnets = runSubnetChoices(endpoint, vpc);
-  const groups = runGroupChoices(endpoint, vpc);
-
-  const familyList = useCreateServiceChoices(families);
-  const revisionList = useCreateServiceChoices(revisions);
-  const subnetList = useCreateServiceChoices(subnets);
-  const groupList = useCreateServiceChoices(groups);
+  const revisionList = usePagedChoices(revisions, held.family !== undefined, '');
   const form = { ...held, revision: held.revision ?? revisionList.choices?.[0] };
   const errors = tried ? createServiceMessages(form) : {};
-  const noFamilies = familyList.choices?.length === 0 && !familyList.more && !familyList.loading && !familyList.failure;
-  const familyUnavailable =
-    familyList.failure?.kind === 'not-implemented' && familyList.failure.operation === families.operation;
-  const revisionsExhausted =
-    revisionList.choices?.length === 0 && !revisionList.more && !revisionList.loading && !revisionList.failure;
-  const familySelectionBlocked =
-    familyUnavailable && (!form.family || (form.revision === undefined && revisionsExhausted));
+  const tagCheck = tried ? checkServiceTags(form.tags) : undefined;
   const unsupported = unsupportedReason !== undefined;
-  const submitReasonId = unsupported ? unsupportedReasonId : noFamilies ? familyReasonId : undefined;
+  const submitReasonId = unsupported ? unsupportedReasonId : undefined;
   const nameError = errors.name ?? (duplicateName === form.name.trim() ? RENAME_SERVICE : undefined);
 
   useEffect(() => {
@@ -203,32 +195,26 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
     }
   }, [kept]);
 
-  useLayoutEffect(() => {
-    if (validationReveal !== undefined) {
-      const ref = validationReveal.field === 'family' ? familyRef : revisionRef;
-      ref.current?.focus(true);
-    }
-  }, [validationReveal]);
-
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy.current || unsupported || noFamilies) {
+    if (busy.current || unsupported) {
       return;
     }
     setTried(true);
-    if (familySelectionBlocked) {
-      setValidationReveal({ field: 'family' });
-      return;
-    }
     setDuplicateName(undefined);
     const request = createServiceRequestOf(cluster, form);
     if (request === undefined) {
       const messages = createServiceMessages(form);
       const first = (Object.keys(fields) as CreateServiceField[]).find((field) => messages[field] !== undefined);
-      if (first === 'revision' && revisionList.failure && revisionList.failure.kind !== 'not-implemented') {
-        setValidationReveal({ field: 'revision' });
-      } else if (first !== undefined) {
+      if (first !== undefined) {
         fields[first].current?.focus();
+      } else {
+        const tags = checkServiceTags(form.tags);
+        const index = tags.firstInvalid;
+        if (index !== undefined) {
+          if (tags.errors[index] === undefined) tagsRef.current?.focusValue(index);
+          else tagsRef.current?.focusKey(index);
+        }
       }
       return;
     }
@@ -249,7 +235,13 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
             ? {
                 type: 'error' as const,
                 header: 'The emulator did not create the service.',
-                content: <CodeAndMessage code={failure.code} message={failure.message} />,
+                content: (
+                  <>
+                    <Code>{failure.operation}</Code>
+                    {' · '}
+                    <CodeAndMessage code={failure.code} message={failure.message} />
+                  </>
+                ),
               }
             : actionFailureItem(failure, CREATING, endpoint);
         if (
@@ -321,7 +313,7 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
               </Button>
               <Button
                 variant="primary"
-                disabled={unsupported || noFamilies}
+                disabled={unsupported}
                 {...(submitReasonId === undefined ? {} : { ariaDescribedby: submitReasonId })}
                 loading={pending}
                 loadingText={CREATING}
@@ -343,55 +335,42 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
                     onChange={({ detail }) => setForm((current) => ({ ...current, name: detail.value }))}
                   />
                 </FormField>
-                <CreateServiceChoice
+                <FormField
                   label="Task definition family"
-                  source={families}
-                  listing={familyList}
-                  connection={connection}
-                  focusRef={familyRef}
-                  value={form.family}
-                  placeholder={familyUnavailable ? 'Family selection unavailable' : 'Choose a family'}
-                  unavailable={noFamilies}
-                  error={noFamilies || familySelectionBlocked ? undefined : errors.family}
-                  empty={
-                    <span id={familyReasonId}>
-                      No task definitions.{' '}
-                      <Link href={registerHref()} onFollow={follow}>
-                        Register one first.
-                      </Link>
-                    </span>
+                  errorText={errors.family}
+                  constraintText={
+                    <Link href={registerHref()} onFollow={follow}>
+                      Register task definition
+                    </Link>
                   }
-                  onChange={(family) =>
-                    setForm((current) =>
-                      current.family === family ? current : { ...current, family, revision: undefined },
-                    )
-                  }
-                />
-                <CreateServiceChoice
-                  label="Revision"
-                  source={revisions}
-                  listing={revisionList}
-                  connection={connection}
-                  focusRef={revisionRef}
-                  value={form.revision}
-                  placeholder={
-                    familySelectionBlocked
-                      ? 'No revision selected'
-                      : form.family === undefined
-                        ? 'Choose a family first'
-                        : 'Choose a revision'
-                  }
-                  error={familySelectionBlocked ? undefined : errors.revision}
-                  empty={
-                    <>
-                      This family has no active Fargate revisions.{' '}
-                      <Link href={registerHref()} onFollow={follow}>
-                        Register task definition
-                      </Link>
-                    </>
-                  }
-                  onChange={(revision) => setForm((current) => ({ ...current, revision }))}
-                />
+                >
+                  <ChoiceSelect
+                    source={families}
+                    connection={connection}
+                    selectRef={familyRef}
+                    things="task definition families"
+                    value={form.family}
+                    placeholder="Choose a family"
+                    none="No task definitions"
+                    onChange={(family) => {
+                      if (form.family === family) return;
+                      setForm((current) => ({ ...current, family, revision: undefined }));
+                    }}
+                  />
+                </FormField>
+                <FormField label="Revision" errorText={errors.revision}>
+                  <ChoiceSelect
+                    source={revisions}
+                    connection={connection}
+                    selectRef={revisionRef}
+                    things="revisions"
+                    lockedBy={form.family === undefined ? 'Task definition family' : undefined}
+                    value={form.revision}
+                    placeholder="Choose a revision"
+                    none="This family has no active Fargate revisions."
+                    onChange={(revision) => setForm((current) => ({ ...current, revision }))}
+                  />
+                </FormField>
                 <FormField label="Desired tasks" constraintText={COUNT_RULE} errorText={errors.count}>
                   <Input
                     ref={countRef}
@@ -405,46 +384,25 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
             </Container>
             <Container header={<Header variant="h2">Network</Header>}>
               <SpaceBetween size="l">
-                <CreateServiceChoice
-                  multiple
-                  label="Subnets"
-                  source={subnets}
-                  listing={subnetList}
+                <ServiceNetworkFields
                   connection={connection}
-                  value={form.subnets}
-                  placeholder="Choose subnets"
-                  focusRef={subnetsRef}
-                  error={errors.subnets}
-                  description="Choose one or more subnets in the same VPC."
-                  empty="No subnets in the local emulator."
-                  onChange={(chosen) =>
-                    setForm((current) => ({
-                      ...current,
-                      subnets: chosen,
-                      groups: chosen[0]?.vpcId === vpcOf(current) && chosen.length > 0 ? current.groups : [],
-                    }))
-                  }
+                  value={form}
+                  subnetsRef={subnetsRef}
+                  subnetError={errors.subnets}
+                  onChange={(network) => setForm((current) => ({ ...current, ...network }))}
                 />
-                <CreateServiceChoice
-                  multiple
-                  label="Security groups"
-                  source={groups}
-                  listing={groupList}
-                  connection={connection}
-                  value={form.groups}
-                  description="Optional"
-                  placeholder={vpc === undefined ? 'Choose a subnet first.' : 'Choose security groups'}
-                  empty="No security groups in this VPC."
-                  onChange={(chosen) => setForm((current) => ({ ...current, groups: chosen }))}
-                />
-                <Checkbox
-                  checked={form.publicIp}
-                  onChange={({ detail }) => setForm((current) => ({ ...current, publicIp: detail.checked }))}
-                >
-                  Assign public IP
-                </Checkbox>
               </SpaceBetween>
             </Container>
+            <TagsField
+              ref={tagsRef}
+              rows={form.tags}
+              onChange={(tags) => setForm((current) => ({ ...current, tags }))}
+              errors={tagCheck?.errors}
+              valueErrors={tagCheck?.valueErrors}
+              maxRows={SERVICE_TAG_LIMIT}
+              maxRowsReason="A service can have up to 50 tags."
+              disabled={pending}
+            />
             {unsupported && (
               <Box variant="p" color="text-status-inactive">
                 <span id={unsupportedReasonId}>{unsupportedReason}</span>

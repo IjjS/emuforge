@@ -1,7 +1,7 @@
 import Flashbar from '@cloudscape-design/components/flashbar';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -12,11 +12,14 @@ import { AreaRootContext } from '../../../area-root';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { PageFlashContext, type FlashResult } from '../../../components/page-flash';
 import { useEventSources } from '../event-source-queries';
-import { EventSourcesTab } from './event-sources-tab';
+import { EventSourcesTab, type EventSourceDraft } from './event-sources-tab';
 
 const SOURCE_ARN = 'arn:aws:sqs:us-east-1:000000000000:orders';
 const OTHER_SOURCE_ARN = 'arn:aws:kinesis:us-east-1:000000000000:stream/other';
 const ROLE_HINT = 'Check the function execution role’s permissions for this source.';
+const TABLE_ARN = 'arn:aws:dynamodb:us-east-1:000000000000:table/probe/stream/2026-11-22T16:43:19.257';
+const STREAM_ARN = 'arn:aws:kinesis:us-east-1:000000000000:stream/probe';
+const FIFO_ARN = 'arn:aws:sqs:us-east-1:000000000000:another.fifo';
 const MAPPING = { UUID: 'mapping-id', EventSourceArn: SOURCE_ARN, State: 'Enabled' };
 const PATH = '/2015-03-31/event-source-mappings';
 const calls: { method: string; path: string; body: unknown }[] = [];
@@ -24,6 +27,28 @@ let endpoint: string;
 let nextPort = 9600;
 let list: () => Response;
 let write: (method: string) => Response | Promise<Response>;
+let choices: (operation: string, body: unknown) => Response | Promise<Response>;
+
+function choiceAnswer(operation: string, body: unknown) {
+  switch (operation) {
+    case 'ListQueues':
+      return Response.json({
+        QueueUrls: ['https://127.0.0.1:9335/000000000000/orders', 'https://127.0.0.1:9335/000000000000/another.fifo'],
+      });
+    case 'GetQueueAttributes': {
+      const name = (body as { QueueUrl: string }).QueueUrl.split('/').at(-1);
+      return Response.json({ Attributes: { QueueArn: name === 'orders' ? SOURCE_ARN : FIFO_ARN } });
+    }
+    case 'ListTables':
+      return Response.json({ TableNames: ['probe'] });
+    case 'DescribeTable':
+      return Response.json({ Table: { StreamSpecification: { StreamEnabled: true }, LatestStreamArn: TABLE_ARN } });
+    case 'ListStreams':
+      return Response.json({ StreamSummaries: [{ StreamName: 'probe', StreamARN: STREAM_ARN }] });
+    default:
+      throw new Error(`Unexpected operation ${operation}`);
+  }
+}
 
 function holdWrite() {
   let respond!: (answer: Response) => void;
@@ -46,6 +71,7 @@ beforeEach(() => {
   calls.length = 0;
   endpoint = engineEndpoint(++nextPort);
   list = () => mappings(MAPPING);
+  choices = choiceAnswer;
   write = () => refusal('The mapping request was refused.');
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(String(input), init);
@@ -54,6 +80,8 @@ beforeEach(() => {
       return Response.json({ token: 'event-source-test-session' });
     }
     const body = request.body === null ? undefined : await request.json();
+    const operation = request.headers.get('x-amz-target')?.split('.').at(-1);
+    if (operation !== undefined) return choices(operation, body);
     calls.push({ method: request.method, path: url.pathname, body });
     return request.method === 'GET' ? list() : write(request.method);
   });
@@ -61,10 +89,14 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function Page() {
+function Page({
+  onCreateDraftChange,
+}: {
+  onCreateDraftChange: ((draft: EventSourceDraft | undefined) => void) | undefined;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const [messages, show] = useState<FlashResult>();
-  const [createArn, setCreateArn] = useState('');
+  const [createDraft, setCreateDraft] = useState<EventSourceDraft>();
   const connection: AreaConnection = { engineOrigin: endpoint, result: undefined };
   const sources = useEventSources({ endpoint, name: 'orders', scope: 'test-scope', active: true });
   return (
@@ -80,8 +112,11 @@ function Page() {
             sources={sources}
             connection={connection}
             ready
-            createArn={createArn}
-            onCreateArnChange={setCreateArn}
+            createDraft={createDraft}
+            onCreateDraftChange={(draft) => {
+              setCreateDraft(draft);
+              onCreateDraftChange?.(draft);
+            }}
           />
         </div>
       </PageFlashContext.Provider>
@@ -89,12 +124,12 @@ function Page() {
   );
 }
 
-function open() {
+function open(onCreateDraftChange?: (draft: EventSourceDraft | undefined) => void) {
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <Page />
+        <Page onCreateDraftChange={onCreateDraftChange} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -155,17 +190,39 @@ async function openDialog(name: 'Add event source' | 'Delete', title: string = n
   return dialog;
 }
 
+function fieldOf(dialog: Awaited<ReturnType<typeof openDialog>>, label: string) {
+  return required(
+    dialog
+      .findContent()
+      .findAllFormFields()
+      .find((field) => field.findLabel()?.getElement().textContent === label),
+  );
+}
+
+function selectOf(dialog: Awaited<ReturnType<typeof openDialog>>, label: string) {
+  return required(fieldOf(dialog, label).findControl()?.findSelect());
+}
+
+function chooseType(dialog: Awaited<ReturnType<typeof openDialog>>, type: string) {
+  const select = selectOf(dialog, 'Source type');
+  select.openDropdown();
+  select.selectOptionByValue(type);
+}
+
 async function add(arn?: string) {
+  if (arn === SOURCE_ARN) list = () => mappings();
   const dialog = await openDialog('Add event source');
-  const field = required(dialog.findContent().findFormField());
-  expect(field.findLabel()?.getElement()).toHaveTextContent('Event source ARN');
-  const input = required(field.findControl()?.findInput()).findNativeInput().getElement();
   if (arn !== undefined) {
-    fireEvent.change(input, { target: { value: arn } });
+    const [, , service] = arn.split(':');
+    chooseType(dialog, service ?? '');
+    const select = selectOf(dialog, service === 'sqs' ? 'Queue' : service === 'dynamodb' ? 'Table' : 'Stream');
+    select.openDropdown();
+    await waitFor(() => required(select.findDropdown().findOptionByValue(arn)));
+    select.selectOptionByValue(arn);
   }
-  const submit = required(dialog.findFooter()?.findAllButtons()[1]).getElement();
-  expect(submit).toHaveAccessibleName('Add event source');
-  return { dialog, field, input, submit: () => fireEvent.click(submit) };
+  const submitButton = required(dialog.findFooter()?.findAllButtons()[1]).getElement();
+  expect(submitButton).toHaveAccessibleName('Add event source');
+  return { dialog, submitButton, submit: () => fireEvent.click(submitButton) };
 }
 
 async function confirmDelete() {
@@ -249,14 +306,44 @@ it('U3: leaves list Refresh visible and disabled when the list is unsupported', 
   expect(calls).toHaveLength(1);
 });
 
-it('U4: keeps an unsupported ARN editable and does not submit it', async () => {
+it('describes the source types and requires a source choice', async () => {
   open();
-  const { field, input, submit } = await add('arn:aws:sns:us-east-1:000000000000:orders');
+  const { dialog, submitButton, submit } = await add();
+  expect(selectOf(dialog, 'Source').findTrigger().getElement()).toBeDisabled();
+  expect(selectOf(dialog, 'Source').findPlaceholder()?.getElement()).toHaveTextContent('Choose Source type first');
+  expect(fieldOf(dialog, 'Source').getElement()).toHaveTextContent(
+    "The function's role must allow reading the source, or the emulator refuses the mapping.",
+  );
+  expect(within(dialog.getElement()).queryByText('Starting position')).toBeNull();
+  const type = selectOf(dialog, 'Source type');
+  const typeTrigger = type.findTrigger().getElement();
+  expect(type.findPlaceholder()?.getElement()).toHaveTextContent('Choose a source type');
+  submitButton.focus();
   submit();
-  expect(field.findError()?.getElement()).toHaveTextContent('Use a supported event source ARN.');
-  expect(input).toBeEnabled();
-  fireEvent.change(input, { target: { value: SOURCE_ARN } });
-  expect(input).toHaveValue(SOURCE_ARN);
+  expect(typeTrigger).toHaveFocus();
+  expect(typeTrigger).toHaveAttribute('aria-invalid', 'true');
+  expect(typeTrigger).toHaveAccessibleDescription('Choose a source type.');
+  expect(selectOf(dialog, 'Source').findTrigger().getElement()).not.toHaveAttribute('aria-invalid');
+  expect(calls.filter(({ method }) => method === 'POST')).toEqual([]);
+
+  type.openDropdown();
+  for (const [value, description] of [
+    ['sqs', 'Lambda reads messages from the queue.'],
+    ['dynamodb', 'Lambda reads the changes of a table whose stream is on.'],
+    ['kinesis', 'Lambda reads the records of a stream.'],
+  ] as const) {
+    expect(type.findDropdown().findOptionByValue(value)?.getElement()).toHaveTextContent(description);
+  }
+  type.selectOptionByValue('sqs');
+  const queueTrigger = selectOf(dialog, 'Queue').findTrigger().getElement();
+  expect(typeTrigger).not.toHaveAttribute('aria-invalid');
+  submitButton.focus();
+  submit();
+  expect(queueTrigger).toHaveFocus();
+  expect(queueTrigger).toHaveAttribute('aria-invalid', 'true');
+  expect(queueTrigger).toHaveAccessibleDescription(expect.stringContaining('Choose a queue.'));
+  expect(fieldOf(dialog, 'Queue').findError()?.getElement()).toHaveTextContent('Choose a queue.');
+  expect(within(dialog.getElement()).queryByText('Starting position')).toBeNull();
   expect(calls.filter(({ method }) => method === 'POST')).toEqual([]);
 });
 
@@ -274,20 +361,13 @@ it('U5: reports a creation refusal unrelated to the execution role', async () =>
   });
 });
 
-it('keeps the ARN read-only and focused during Enter submission, then restores the Add button', async () => {
+it('submits once from the keyboard and restores the Add button after success', async () => {
   const respond = holdWrite();
   const user = userEvent.setup();
   open();
-  const { input } = await add(SOURCE_ARN);
-  input.focus();
-  await user.keyboard('{Enter}');
-
-  await waitFor(() => expect(input).toHaveAttribute('readonly'));
-  expect(input).toBeEnabled();
-  expect(input).toHaveFocus();
-  await user.keyboard('{Enter}{Enter}x');
-  expect(input).toHaveFocus();
-  expect(input).toHaveValue(SOURCE_ARN);
+  const { submitButton } = await add(SOURCE_ARN);
+  submitButton.focus();
+  await user.keyboard('{Enter}{Enter}');
   await waitFor(() => expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1));
 
   respond(Response.json(MAPPING, { status: 202 }));
@@ -297,21 +377,37 @@ it('keeps the ARN read-only and focused during Enter submission, then restores t
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
-it('prefills the refused ARN for retry and clears it after a successful create', async () => {
+it('prefills the refused stream and its starting position, then clears the draft after success', async () => {
   open();
-  (await add(SOURCE_ARN)).submit();
+  const first = await add(TABLE_ARN);
+  const position = selectOf(first.dialog, 'Starting position');
+  position.openDropdown();
+  expect(position.findDropdown().findOptionByValue('LATEST')?.getElement()).toHaveTextContent(
+    'Reads records that arrive after the mapping is made.',
+  );
+  expect(position.findDropdown().findOptionByValue('TRIM_HORIZON')?.getElement()).toHaveTextContent(
+    'Reads from the oldest record the stream holds.',
+  );
+  position.selectOptionByValue('TRIM_HORIZON');
+  first.submit();
   await waitFor(() => expect(flashContent()).toHaveTextContent('The mapping request was refused.'));
 
   const retry = await add();
-  expect(retry.input).toHaveValue(SOURCE_ARN);
+  expect(selectOf(retry.dialog, 'Source type').findTrigger().getElement()).toHaveTextContent('DynamoDB stream');
+  expect(selectOf(retry.dialog, 'Table').findTrigger().getElement()).toHaveTextContent('probe');
+  expect(selectOf(retry.dialog, 'Starting position').findTrigger().getElement()).toHaveTextContent('Trim horizon');
   write = () => Response.json(MAPPING, { status: 202 });
   retry.submit();
-  await waitFor(() => expect(flashContent()).toHaveTextContent(`Added the event source mapping for ${SOURCE_ARN}.`));
+  await waitFor(() => expect(flashContent()).toHaveTextContent(`Added the event source mapping for ${TABLE_ARN}.`));
   expect(calls.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual([
-    { FunctionName: 'orders', EventSourceArn: SOURCE_ARN },
-    { FunctionName: 'orders', EventSourceArn: SOURCE_ARN },
+    { FunctionName: 'orders', EventSourceArn: TABLE_ARN, StartingPosition: 'TRIM_HORIZON' },
+    { FunctionName: 'orders', EventSourceArn: TABLE_ARN, StartingPosition: 'TRIM_HORIZON' },
   ]);
-  expect((await add()).input).toHaveValue('');
+  expect(
+    selectOf((await add()).dialog, 'Source')
+      .findTrigger()
+      .getElement(),
+  ).toBeDisabled();
 });
 
 it('U6: shows a state change refusal and keeps the last state read from the list', async () => {
@@ -344,12 +440,14 @@ it('U8: shows a delete refusal and keeps the row', async () => {
 
 it('U9: leaves Add event source visible and disabled when creation is unsupported', async () => {
   write = () => refusal('Not supported', 501);
-  open();
+  const onCreateDraftChange = vi.fn();
+  open(onCreateDraftChange);
   await waitFor(() => row());
-  const { submit } = await add(SOURCE_ARN);
+  const { submit } = await add(FIFO_ARN);
   submit();
   await waitFor(() => expect(flash().findHeader()?.getElement()).toHaveTextContent('Not implemented by the emulator'));
   expect(flashContent()).toHaveTextContent('CreateEventSourceMapping');
+  expect(onCreateDraftChange).toHaveBeenLastCalledWith(undefined);
   expect(button('Add event source')).toBeDisabled();
   await waitFor(() => expect(refresh()).toHaveFocus());
 });
@@ -461,9 +559,9 @@ it.each([
   write = () => refusal(message);
   open();
   const { dialog, submit } = await add(arn);
-  const startingPosition = required(dialog.findContent().findAllFormFields()[1]);
+  const startingPosition = fieldOf(dialog, 'Starting position');
   expect(startingPosition.findLabel()?.getElement()).toHaveTextContent('Starting position');
-  expect(startingPosition.findControl()?.getElement()).toHaveTextContent('LATEST');
+  expect(startingPosition.findControl()?.getElement()).toHaveTextContent('Latest');
   submit();
   await waitFor(() => expect(flashContent()).toHaveTextContent(ROLE_HINT));
   expect(flashContent()).toHaveTextContent('InvalidParameterValueException');
@@ -473,4 +571,65 @@ it.each([
     path: PATH,
     body: { FunctionName: 'orders', EventSourceArn: arn, StartingPosition: 'LATEST' },
   });
+});
+
+it('offers unmapped queues and clears the source if its type changes', async () => {
+  open();
+  await waitFor(() => row());
+  const { dialog, submit } = await add();
+  chooseType(dialog, 'sqs');
+  const queue = selectOf(dialog, 'Queue');
+  queue.openDropdown();
+  await waitFor(() => required(queue.findDropdown().findOptionByValue(FIFO_ARN)));
+  expect(queue.findDropdown().findOptionByValue(SOURCE_ARN)).toBeNull();
+  queue.selectOptionByValue(FIFO_ARN);
+  chooseType(dialog, 'kinesis');
+  expect(selectOf(dialog, 'Stream').findPlaceholder()?.getElement()).toHaveTextContent('Choose a stream');
+  submit();
+  expect(fieldOf(dialog, 'Stream').findError()?.getElement()).toHaveTextContent('Choose a stream.');
+  expect(calls.filter(({ method }) => method === 'POST')).toEqual([]);
+});
+
+it.each([
+  ['sqs', 'Queue', 'ListQueues', 'No queues in the emulator that this function does not read'],
+  ['dynamodb', 'Table', 'ListTables', 'No tables with a stream in the emulator'],
+  ['kinesis', 'Stream', 'ListStreams', 'No Kinesis streams in the emulator'],
+])('shows the empty %s list inside its field', async (type, label, operation, message) => {
+  choices = (requested, body) => (requested === operation ? Response.json({}) : choiceAnswer(requested, body));
+  open();
+  const { dialog } = await add();
+  chooseType(dialog, type);
+  selectOf(dialog, label).openDropdown();
+  await within(dialog.getElement()).findByText(message);
+});
+
+it('keeps Kinesis choices when the earlier queue read arrives late', async () => {
+  let resolveAttributes!: (response: Response) => void;
+  const attributes = new Promise<Response>((resolve) => {
+    resolveAttributes = resolve;
+  });
+  const fifoAttributes = vi.fn(() => attributes);
+  choices = (operation, body) =>
+    operation === 'GetQueueAttributes' && (body as { QueueUrl: string }).QueueUrl.endsWith('.fifo')
+      ? fifoAttributes()
+      : choiceAnswer(operation, body);
+  open();
+  const { dialog } = await add();
+  chooseType(dialog, 'sqs');
+  selectOf(dialog, 'Queue').openDropdown();
+  await waitFor(() => expect(fifoAttributes).toHaveBeenCalledOnce());
+  chooseType(dialog, 'kinesis');
+  const streams = selectOf(dialog, 'Stream');
+  streams.openDropdown();
+  await waitFor(() => required(streams.findDropdown().findOptionByValue(STREAM_ARN)));
+  await act(async () => {
+    resolveAttributes(Response.json({ Attributes: { QueueArn: FIFO_ARN } }));
+    await fifoAttributes.mock.results[0]?.value;
+  });
+  expect(
+    streams
+      .findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().getAttribute('data-value')),
+  ).toEqual([STREAM_ARN]);
 });

@@ -1,8 +1,12 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type FlashResult, type PageFlash } from '../../../components/page-flash';
@@ -49,7 +53,8 @@ function useStandInChange(): FunctionChange<ConfigurationChange> {
   };
 }
 
-vi.mock('../queries', () => ({
+vi.mock('../queries', async (original) => ({
+  ...(await original<typeof import('../queries')>()),
   useUpdateFunctionConfiguration: () => useStandInChange(),
 }));
 
@@ -66,6 +71,7 @@ const ORDERS: LambdaFunction = {
 };
 
 let shown: FlashResult[];
+let endpoint: string;
 
 function Opener({ fn, ready }: { fn: LambdaFunction; ready: boolean }) {
   const [open, setOpen] = useState(false);
@@ -84,7 +90,7 @@ function Opener({ fn, ready }: { fn: LambdaFunction; ready: boolean }) {
         <EditGeneralDialog
           fn={fn}
           name={fn.name}
-          engineOrigin="http://127.0.0.1:8999"
+          engineOrigin={endpoint}
           ready={ready}
           onClose={() => {
             setOpen(false);
@@ -104,25 +110,112 @@ function renderDialog({ fn = ORDERS, ready = true }: { fn?: LambdaFunction; read
     handOver: () => undefined,
   };
   const root = { current: null as HTMLDivElement | null };
+  const client = new QueryClient();
   render(
-    <AreaRootContext.Provider value={root}>
-      <PageFlashContext.Provider value={flash}>
-        <div
-          ref={(element) => {
-            root.current = element;
-          }}
-        >
-          <Opener fn={fn} ready={ready} />
-        </div>
-      </PageFlashContext.Provider>
-    </AreaRootContext.Provider>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <AreaRootContext.Provider value={root}>
+          <PageFlashContext.Provider value={flash}>
+            <div
+              ref={(element) => {
+                root.current = element;
+              }}
+            >
+              <Opener fn={fn} ready={ready} />
+            </div>
+          </PageFlashContext.Provider>
+        </AreaRootContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
   held.changes = [];
   shown = [];
+  endpoint = engineEndpoint(++port);
+  unavailableOperation = undefined;
+  beforeRead = undefined;
+  answerGroups = (vpc) => groupPage(vpc === 'vpc-b' ? ['sg-b'] : ['sg-a']);
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (new URL(request.url).pathname === '/__emuforge/session')
+      return Response.json({ token: 'test-lambda-general-session' });
+    const params = new URLSearchParams(await request.text());
+    const vpc = filterValue(params, 'vpc-id');
+    const operation = params.get('Action');
+    if (operation === unavailableOperation) return new Response(null, { status: 501 });
+    const response = beforeRead?.(operation);
+    if (response !== undefined) await response;
+    switch (operation) {
+      case 'ListRoles':
+        return rolePage();
+      case 'DescribeSubnets':
+        return subnetPage(
+          vpc === 'vpc-a'
+            ? ['subnet-a', 'subnet-b']
+            : vpc === 'vpc-b'
+              ? ['subnet-c']
+              : ['subnet-a', 'subnet-b', 'subnet-c'],
+        );
+      case 'DescribeSecurityGroups':
+        return answerGroups(vpc);
+      default:
+        throw new Error(`Unexpected operation ${params.get('Action')}`);
+    }
+  });
 });
+
+let port = 9860;
+let unavailableOperation: string | undefined;
+let beforeRead: ((operation: string | null) => Promise<void> | undefined) | undefined;
+let answerGroups: (vpc: string | undefined) => Response | Promise<Response>;
+const roleArn = (name: string) => `arn:aws:iam::000000000000:role/${name}`;
+
+function xml(body: string) {
+  return new Response(body, { headers: { 'content-type': 'text/xml' } });
+}
+
+function filterValue(params: URLSearchParams, name: string) {
+  const found = [...params].find(([key, value]) => key.endsWith('.Name') && value === name)?.[0];
+  return found === undefined ? undefined : (params.get(`${found.slice(0, -4)}Value.1`) ?? undefined);
+}
+
+function rolePage() {
+  const roles = [
+    ['starting', 'lambda.amazonaws.com'],
+    ['next', 'lambda.amazonaws.com'],
+    ['other', 'ecs-tasks.amazonaws.com'],
+  ];
+  return xml(
+    `<ListRolesResponse><ListRolesResult><Roles>${roles
+      .map(([name, service]) => {
+        const policy = JSON.stringify({
+          Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { Service: service } }],
+        });
+        return `<member><RoleName>${name}</RoleName><Arn>${roleArn(name ?? '')}</Arn><AssumeRolePolicyDocument>${policy}</AssumeRolePolicyDocument></member>`;
+      })
+      .join('')}</Roles><IsTruncated>false</IsTruncated></ListRolesResult></ListRolesResponse>`,
+  );
+}
+
+function subnetPage(ids: string[]) {
+  return xml(
+    `<DescribeSubnetsResponse><subnetSet>${ids
+      .map((id) => `<item><subnetId>${id}</subnetId><vpcId>${id === 'subnet-c' ? 'vpc-b' : 'vpc-a'}</vpcId></item>`)
+      .join('')}</subnetSet></DescribeSubnetsResponse>`,
+  );
+}
+
+function groupPage(ids: string[]) {
+  return xml(
+    `<DescribeSecurityGroupsResponse><securityGroupInfo>${ids
+      .map((id) => `<item><groupId>${id}</groupId><vpcId>${id === 'sg-a' ? 'vpc-a' : 'vpc-b'}</vpcId></item>`)
+      .join('')}</securityGroupInfo></DescribeSecurityGroupsResponse>`,
+  );
+}
+
+afterEach(() => vi.unstubAllGlobals());
 
 async function openDialog(): Promise<HTMLElement> {
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -171,7 +264,7 @@ describe('the dialog "Edit general configuration"', () => {
       ['Description', 'Memory (MB)', 'Timeout (seconds)'].map((label) =>
         norm(field(dialog, label).findConstraint()?.getElement().textContent),
       ),
-    ).toEqual(['Up to 256 characters.', 'A whole number from 128 to 10240.', 'A whole number from 1 to 900.']);
+    ).toEqual(['Up to 256 characters.', 'In MB, 128 to 10240.', 'A whole number from 1 to 900.']);
   });
 
   it('values the form refuses: each message at its field, focus on the first, nothing sent', async () => {
@@ -215,7 +308,7 @@ describe('the dialog "Edit general configuration"', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit' }));
   });
 
-  it('a refusal of the emulator: the dialog stays with the code and message, the fields as typed', async () => {
+  it('keeps the dialog and typed fields on refusal and shows the operation, code and reason', async () => {
     renderDialog();
     const dialog = await openDialog();
     type(dialog, 'Description', 'typed');
@@ -231,11 +324,39 @@ describe('the dialog "Edit general configuration"', () => {
     });
 
     expect(screen.getByRole('dialog', { name: 'Edit general configuration' })).toBe(dialog);
-    expect(norm(createWrapper(dialog).findAlert()?.findContent().getElement().textContent)).toBe(
+    const alert = createWrapper(dialog).findAlert();
+    expect(alert?.findHeader()?.getElement()).toHaveTextContent('UpdateFunctionConfiguration failed');
+    expect(norm(alert?.findContent().getElement().textContent)).toBe(
       'ResourceConflictException: An update is in progress for resource: orders',
     );
     expect(control(dialog, 'Description').value).toBe('typed');
     expect(shown).toEqual([]);
+  });
+
+  it('moves focus from Save to the announced refusal again when a retry is refused', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const save = button(dialog, 'Save');
+    const refusal: RequestFailure = {
+      kind: 'other',
+      operation: 'UpdateFunctionConfiguration',
+      code: 'ResourceConflictException',
+      message: 'An update is in progress for resource: orders',
+    };
+
+    for (const attempt of [0, 1]) {
+      save.focus();
+      fireEvent.click(save);
+      expect(within(dialog).queryByRole('alert')).toBeNull();
+
+      act(() => {
+        changes()[attempt]?.answer(refusal);
+      });
+
+      const alert = within(dialog).getByRole('alert');
+      expect(alert).toHaveTextContent('UpdateFunctionConfiguration failed');
+      expect(alert).toContainElement(document.activeElement as HTMLElement);
+    }
   });
 
   it.each(['Cancel', 'Escape', 'the close control'])('%s: nothing sent, focus on "Edit"', async (how) => {
@@ -268,5 +389,230 @@ describe('the dialog "Edit general configuration"', () => {
     expect(save.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(save);
     expect(changes()).toHaveLength(1);
+  });
+});
+
+const CONFIGURED: LambdaFunction = {
+  ...ORDERS,
+  ephemeralStorage: 1024,
+  role: roleArn('starting'),
+  vpcId: 'vpc-a',
+  subnetIds: ['subnet-a'],
+  securityGroupIds: ['sg-a'],
+};
+
+function networkPicker(dialog: HTMLElement, label: 'Subnets' | 'Security groups') {
+  const picker = field(dialog, label).findControl()?.findMultiselect();
+  if (picker == null) throw new Error(`No picker for ${label}`);
+  return picker;
+}
+
+function executionRole(dialog: HTMLElement) {
+  const picker = field(dialog, 'Execution role').findControl()?.findSelect();
+  if (picker == null) throw new Error('No role picker');
+  return picker;
+}
+
+async function selectSubnet(dialog: HTMLElement, id: string) {
+  const picker = networkPicker(dialog, 'Subnets');
+  picker.openDropdown();
+  await waitFor(() => expect(picker.findDropdown().findOptionByValue(id)).not.toBeNull());
+  picker.selectOptionByValue(id);
+  picker.closeDropdown();
+}
+
+function remove(dialog: HTMLElement, id: string) {
+  fireEvent.click(button(dialog, `Remove ${id}`));
+}
+
+describe('storage, role and network', () => {
+  it('starts from the function and omits each unchanged new field', async () => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    expect(control(dialog, 'Ephemeral storage').value).toBe('1024');
+    await waitFor(() => expect(executionRole(dialog).findTrigger().getElement()).toHaveTextContent('starting'));
+    expect(button(dialog, 'Remove subnet-a')).toBeVisible();
+    expect(button(dialog, 'Remove sg-a')).toBeVisible();
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input).toEqual({ description: 'first', memorySize: 128, timeout: 3 });
+  });
+
+  it.each(['511', '10241'])('refuses storage %s in the field', async (size) => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    type(dialog, 'Ephemeral storage', size);
+    fireEvent.click(button(dialog, 'Save'));
+    expect(errorOf(dialog, 'Ephemeral storage')).toBe('Enter a whole number from 512 to 10240.');
+    expect(changes()).toEqual([]);
+  });
+
+  it('saves only the changed new storage field', async () => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    type(dialog, 'Ephemeral storage', '2048');
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input).toEqual({ description: 'first', memorySize: 128, timeout: 3, ephemeralStorage: 2048 });
+  });
+
+  it('chooses a role from roles trusting Lambda and sends its ARN', async () => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    const picker = executionRole(dialog);
+    picker.openDropdown();
+    await waitFor(() => expect(picker.findDropdown().findOptionByValue(roleArn('next'))).not.toBeNull());
+    expect(picker.findDropdown().findOptionByValue(roleArn('other'))).toBeNull();
+    picker.selectOptionByValue(roleArn('next'));
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input.role).toBe(roleArn('next'));
+  });
+
+  it('holds a role that the list lacks and leaves it out of the save', async () => {
+    renderDialog({ fn: { ...CONFIGURED, role: roleArn('missing') } });
+    const dialog = await openDialog();
+    const trigger = executionRole(dialog).findTrigger().getElement();
+    await waitFor(() => expect(trigger).toHaveTextContent("Not in the emulator's list"));
+    expect(trigger).toHaveTextContent(roleArn('missing'));
+    type(dialog, 'Memory (MB)', '256');
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input.memorySize).toBe(256);
+    expect(changes()[0]?.input).not.toHaveProperty('role');
+  });
+
+  it.each([
+    ['ListRoles', 'Execution role'],
+    ['DescribeSubnets', 'Subnets'],
+    ['DescribeSecurityGroups', 'Security groups'],
+  ])('shows a failed held %s read in %s', async (operation, label) => {
+    unavailableOperation = operation;
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    const control = field(dialog, label).findControl()?.getElement();
+    if (control === undefined) throw new Error(`Expected the ${label} control`);
+    expect(await within(control).findByText('Not implemented by the emulator')).toBeVisible();
+    expect(
+      within(control).getByText(`The emulator answered 501 Not Implemented for ${operation},`, { exact: false }),
+    ).toBeVisible();
+    expect(within(control).getByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(within(control).queryByText("Not in the emulator's list")).toBeNull();
+  });
+
+  it.each(
+    (
+      [
+        ['ListRoles', 'Execution role'],
+        ['DescribeSubnets', 'Subnets'],
+        ['DescribeSecurityGroups', 'Security groups'],
+      ] as const
+    ).flatMap(([operation, label]) => [true, false].map((keepFocus) => ({ operation, label, keepFocus }))),
+  )('recovers $label after Retry (Retry keeps focus: $keepFocus)', async ({ operation, label, keepFocus }) => {
+    unavailableOperation = operation;
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    const retry = await within(field(dialog, label).getElement()).findByRole('button', { name: 'Retry' });
+    const picker = label === 'Execution role' ? executionRole(dialog) : networkPicker(dialog, label);
+    const trigger = picker.findTrigger().getElement();
+    let release: () => void = () => undefined;
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.fn(() => response);
+    beforeRead = (action) => (action === operation ? read() : undefined);
+    unavailableOperation = undefined;
+
+    const user = userEvent.setup();
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    expect(retry).toHaveFocus();
+    if (!keepFocus) await user.tab();
+    const expectedFocus = keepFocus ? trigger : document.activeElement;
+    if (!keepFocus) {
+      expect(retry).not.toHaveFocus();
+      expect(expectedFocus).not.toBe(document.body);
+    }
+
+    release();
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(expectedFocus).toHaveFocus();
+  });
+
+  it('sends both lists when a subnet is added', async () => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    await selectSubnet(dialog, 'subnet-b');
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input.vpcConfig).toEqual({ subnetIds: ['subnet-a', 'subnet-b'], securityGroupIds: ['sg-a'] });
+  });
+
+  it('sends two empty lists when the network is removed', async () => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    remove(dialog, 'sg-a');
+    remove(dialog, 'subnet-a');
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input.vpcConfig).toEqual({ subnetIds: [], securityGroupIds: [] });
+  });
+
+  it.each([false, true])('requires a group for subnets only when the network changes (%s)', async (changed) => {
+    renderDialog({ fn: { ...CONFIGURED, securityGroupIds: [] } });
+    const dialog = await openDialog();
+    type(dialog, 'Memory (MB)', '256');
+    if (changed) await selectSubnet(dialog, 'subnet-b');
+    fireEvent.click(button(dialog, 'Save'));
+    if (changed) {
+      expect(errorOf(dialog, 'Security groups')).toBe('Choose at least one security group for the subnets.');
+      expect(changes()).toEqual([]);
+    } else {
+      expect(errorOf(dialog, 'Security groups')).toBe('');
+      expect(changes()[0]?.input).toEqual({ description: 'first', memorySize: 256, timeout: 3 });
+    }
+  });
+
+  it('clears groups of the old VPC and restores the starting groups when the starting subnets return', async () => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    remove(dialog, 'subnet-a');
+    await selectSubnet(dialog, 'subnet-c');
+    expect(await within(dialog).findByText('Choose security groups for vpc-b')).toBeVisible();
+    expect(within(dialog).queryByRole('button', { name: 'Remove sg-a' })).toBeNull();
+
+    remove(dialog, 'subnet-c');
+    await selectSubnet(dialog, 'subnet-a');
+    expect(button(dialog, 'Remove sg-a')).toBeVisible();
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input).not.toHaveProperty('vpcConfig');
+  });
+
+  it('keeps missing subnets and groups selected, with their descriptions', async () => {
+    renderDialog({ fn: { ...CONFIGURED, subnetIds: ['subnet-gone'], securityGroupIds: ['sg-gone'] } });
+    const dialog = await openDialog();
+    for (const [label, id] of [
+      ['Subnets', 'subnet-gone'],
+      ['Security groups', 'sg-gone'],
+    ] as const) {
+      const token = networkPicker(dialog, label).findTokens()[0]?.getElement();
+      expect(token).toHaveTextContent(id);
+      await waitFor(() => expect(token).toHaveTextContent("Not in the emulator's list"));
+    }
+  });
+
+  it('keeps the new VPC’s group list when the starting VPC answers last', async () => {
+    let finishStarting: (response: Response) => void = () => undefined;
+    const starting = new Promise<Response>((resolve) => {
+      finishStarting = resolve;
+    });
+    answerGroups = (vpc) => (vpc === 'vpc-a' ? starting : groupPage(['sg-b']));
+    renderDialog({ fn: { ...CONFIGURED, securityGroupIds: [] } });
+    const dialog = await openDialog();
+    const groups = networkPicker(dialog, 'Security groups');
+    groups.openDropdown();
+    await waitFor(() => expect(groups.findDropdown().findFooterRegion()?.getElement()).toHaveTextContent('Loading'));
+    remove(dialog, 'subnet-a');
+    await selectSubnet(dialog, 'subnet-c');
+    groups.openDropdown();
+    await waitFor(() => expect(groups.findDropdown().findOptionByValue('sg-b')).not.toBeNull());
+    await act(async () => finishStarting(groupPage(['sg-a'])));
+    expect(groups.findDropdown().findOptionByValue('sg-a')).toBeNull();
+    expect(groups.findDropdown().findOptionByValue('sg-b')).not.toBeNull();
   });
 });

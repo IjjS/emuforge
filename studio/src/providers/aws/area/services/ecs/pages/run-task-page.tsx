@@ -19,7 +19,14 @@ import { ChoiceMultiselect } from '../../../components/choice-multiselect';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
+import {
+  actionFailureItem,
+  Code,
+  CodeAndMessage,
+  ReadFailure,
+  readFailureState,
+} from '../../../components/failure-states';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import type { SecurityGroupChoice } from '../../../components/security-group-choices';
 import type { SubnetChoice } from '../../../lib/ec2-network-choices';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
@@ -42,6 +49,8 @@ import { useCluster } from '../queries';
 import { RUN_OPERATION, type RunOutcome } from '../run-api';
 import {
   COUNT_RULE,
+  TASK_TAG_LIMIT,
+  checkTaskTags,
   RUN_FORM_START,
   runFormDiffers,
   runFormMessages,
@@ -138,6 +147,7 @@ function RunTaskForm({ connection, cluster }: RunTaskFormProps) {
   const revisionRef = useRef<SelectProps.Ref>(null);
   const countRef = useRef<InputProps.Ref>(null);
   const subnetsRef = useRef<MultiselectProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
   const failureRef = useRef<AlertProps.Ref>(null);
 
   // A press while an earlier one is in flight sends nothing; the request stops when the page is left.
@@ -158,6 +168,7 @@ function RunTaskForm({ connection, cluster }: RunTaskFormProps) {
   }, [failure]);
 
   const messages = tried ? runFormMessages(form) : {};
+  const tags = checkTaskTags(form.tags);
 
   const settle = (outcome: RunOutcome, asked: number) => {
     const started = outcome.taskIds;
@@ -205,11 +216,19 @@ function RunTaskForm({ connection, cluster }: RunTaskFormProps) {
       countRef.current?.focus();
       return;
     }
-    const request = runRequestOf(cluster, form);
-    if (found.subnets !== undefined || request === undefined) {
+    if (found.subnets !== undefined) {
       subnetsRef.current?.focus();
       return;
     }
+    const invalidTag = tags.firstInvalid;
+    if (invalidTag !== undefined) {
+      if (tags.errors[invalidTag] === undefined) tagsRef.current?.focusValue(invalidTag);
+      else tagsRef.current?.focusKey(invalidTag);
+      return;
+    }
+    const request = runRequestOf(cluster, form);
+    if (request === undefined) return;
+
     if (engineOrigin === undefined) {
       setFailure(actionFailureItem({ kind: 'engine-did-not-answer', operation: RUN_OPERATION }, RUNNING, undefined));
       return;
@@ -241,7 +260,13 @@ function RunTaskForm({ connection, cluster }: RunTaskFormProps) {
           ? {
               type: 'error',
               header: NOT_RUN,
-              content: <CodeAndMessage code={refused.code} message={refused.message} />,
+              content: (
+                <>
+                  <Code>{refused.operation}</Code>
+                  {' · '}
+                  <CodeAndMessage code={refused.code} message={refused.message} />
+                </>
+              ),
             }
           : actionFailureItem(refused, RUNNING, engineOrigin),
       );
@@ -407,6 +432,16 @@ function RunTaskForm({ connection, cluster }: RunTaskFormProps) {
                 </FormField>
               </SpaceBetween>
             </Container>
+            <TagsField
+              ref={tagsRef}
+              rows={form.tags}
+              onChange={(rows) => setForm((current) => ({ ...current, tags: rows }))}
+              errors={tried ? tags.errors : undefined}
+              valueErrors={tried ? tags.valueErrors : undefined}
+              maxRows={TASK_TAG_LIMIT}
+              maxRowsReason="A task can have up to 50 tags."
+              disabled={pending}
+            />
           </SpaceBetween>
         </Form>
       </form>

@@ -11,12 +11,15 @@ import {
   isInstant,
   register,
   seeded,
+  direct,
   STATUS_WORDS,
+  tagsOf,
+  tagsRead,
   taskAnswer,
   taskUntil,
 } from './services/ecs/ecs-requests';
 import { network } from './services/ecs/create-service';
-import { taskDirect, taskIdsDirect, world } from './services/ecs/ecs';
+import { taskDirect, taskIdsDirect, world, type Json } from './services/ecs/ecs';
 import { waitFor } from './support/wait';
 
 /** How long a check waits for a line a container writes to reach its log. */
@@ -240,4 +243,40 @@ test('studio.ecs-request-task-logs', async ({ ctx, studio }) => {
     await api.getLogLines(studio.endpoint, { group: `${prefix}-none`, stream: log.stream }, undefined, studio.signal),
     'getLogLines of a log in a group the emulator does not hold: "no log yet"',
   ).toEqual({ lines: [] });
+});
+
+// Issue 680 (test-criteria/ecs.md): the run form's tags.
+test('studio.ecs-request-run-a-task-with-tags', async ({ ctx, studio }) => {
+  test.setTimeout(300_000);
+  const { port, prefix, seed } = seeded(ctx, 'rq-ttags');
+  const api = await ecsApi(studio);
+  const cluster = await seed.cluster(`${prefix}-cluster`);
+  const definition = await seed.definition(`${prefix}-family`);
+  const { subnet } = await world(ctx, port);
+  const tags = { team: 'checks', stage: 'local' };
+
+  const run = await api.runTask(
+    studio.endpoint,
+    {
+      cluster,
+      taskDefinition: definition,
+      count: 1,
+      launchType: 'FARGATE',
+      tags: Object.entries(tags).map(([key, value]) => ({ key, value })),
+      networkConfiguration: { awsvpcConfiguration: { subnets: [subnet], assignPublicIp: 'ENABLED' } },
+    },
+    studio.signal,
+  );
+  expect(
+    { ids: run.taskIds.length, failures: run.failures },
+    'runTask with two tags: the outcome as the page reads it, one ID and no failure',
+  ).toEqual({ ids: 1, failures: [] });
+  const id = run.taskIds[0] as string;
+  const held = (
+    (await direct(ctx, port, 'DescribeTasks', { cluster, tasks: [id], include: ['TAGS'] })).tasks as Json[] | undefined
+  )?.[0];
+  expect(tagsOf(held), 'the emulator reports the task with the tags').toEqual(tags);
+  const read = await api.getTask(studio.endpoint, cluster, id, studio.signal);
+  if (!read.found) throw new Error(`getTask of ${id}: not found`);
+  expect(tagsRead(read.task.tags), 'getTask holds the tags the page shows').toEqual(tags);
 });

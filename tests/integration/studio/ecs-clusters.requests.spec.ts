@@ -4,7 +4,15 @@
 
 import { EnvError } from './support/check';
 import { expect, test } from './support/request-check';
-import { direct, ecsApi, readBetween, register, revisionsNewestFirst, seeded } from './services/ecs/ecs-requests';
+import {
+  direct,
+  ecsApi,
+  readBetween,
+  register,
+  revisionsNewestFirst,
+  seeded,
+  tagsRead,
+} from './services/ecs/ecs-requests';
 import { clusterDirect, clusterNamesDirect, definitionDirect, type Json } from './services/ecs/ecs';
 
 const padded = (index: number) => String(index).padStart(2, '0');
@@ -338,4 +346,67 @@ test('studio.ecs-request-definition-choices', async ({ ctx, studio }) => {
     ),
     'listFargateRevisions of the third family: the first revision alone',
   ).toEqual([runs]);
+});
+
+// Issue 680 (test-criteria/ecs.md): the cluster form's tags, and the revision sources' descriptions.
+
+test('studio.ecs-request-create-a-cluster-with-tags', async ({ ctx, studio }) => {
+  const { port, prefix } = seeded(ctx, 'rq-ctags');
+  const api = await ecsApi(studio);
+  const name = `${prefix}-tagged`;
+  const tags = { team: 'checks', stage: 'local' };
+
+  await api.createCluster(
+    studio.endpoint,
+    name,
+    studio.signal,
+    Object.entries(tags).map(([key, value]) => ({ key, value })),
+  );
+  expect((await clusterDirect(ctx, port, name))?.tags, 'createCluster with two tags: the emulator holds the cluster with them').toEqual(tags);
+  const read = await api.getCluster(studio.endpoint, name, studio.signal);
+  if (!read.found) throw new Error(`getCluster of ${name}: not found`);
+  expect(tagsRead(read.cluster.tags), 'getCluster holds the tags the page shows').toEqual(tags);
+});
+
+test('studio.ecs-request-revision-choices-described', async ({ ctx, studio }) => {
+  const { port, prefix } = seeded(ctx, 'rq-described');
+  const api = await ecsApi(studio);
+  const family = `${prefix}-family`;
+  const registered: string[] = [];
+  for (const [cpu, memory] of [
+    ['256', '512'],
+    ['512', '1024'],
+  ]) {
+    const json = await direct(ctx, port, 'RegisterTaskDefinition', {
+      family,
+      networkMode: 'awsvpc',
+      requiresCompatibilities: ['FARGATE'],
+      cpu,
+      memory,
+      containerDefinitions: [{ name: 'app', image: 'busybox', essential: true, command: ['sh', '-c', 'sleep infinity'] }],
+    });
+    registered.push(`${family}:${String(json.taskDefinition.revision)}`);
+  }
+  /** What the emulator reports of a revision, in the words Studio's option describes it with. */
+  const reported = async (revision: string) => {
+    const held = await definitionDirect(ctx, port, revision);
+    if (held === null) throw new EnvError(`a direct DescribeTaskDefinition gives no ${revision}`);
+    return { value: revision, description: `${String(held.cpu)} CPU units · ${String(held.memory)} MB · ${String(held.networkMode)}` };
+  };
+  const expected = [await reported(registered[0] as string), await reported(registered[1] as string)];
+  expect(expected[0]?.description, 'Given: the emulator reports the two revisions with different CPU and memory').not.toBe(
+    expected[1]?.description,
+  );
+  const byValue = (rows: readonly { value: string }[]) => [...rows].sort((a, b) => (a.value < b.value ? -1 : 1));
+
+  for (const [what, source] of [
+    ['the revision source', api.revisionChoices(studio.endpoint, family)],
+    ["the Fargate revision source (a service's and a task's forms)", api.fargateRevisionChoices(studio.endpoint, family)],
+  ] as const) {
+    const page = await source.read(studio.endpoint, undefined, undefined, studio.signal);
+    expect(
+      byValue(page.items.map(({ value, description }) => ({ value, description }))),
+      `${what}'s read: each revision with the CPU, memory and network mode the emulator reports for it`,
+    ).toEqual(byValue(expected));
+  }
 });

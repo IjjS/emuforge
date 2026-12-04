@@ -110,3 +110,79 @@ test('studio.lambda-request-aliases', async ({ ctx, studio }) => {
   expect(await directAliases(), 'the emulator reports no alias').toEqual([]);
   expect(await listed(), 'listAliases gives none').toEqual([]);
 });
+
+// Issue 680 (test-criteria/lambda.md): the descriptions the alias dialog reads and sends.
+test('studio.lambda-request-alias-description', async ({ ctx, studio }) => {
+  const { port, prefix, seed } = seeded(ctx, 'rq-aliasd');
+  const releases = await versionApi(studio);
+  const name = `${prefix}-fn`;
+  const base = ['2015-03-31', 'functions', name];
+  await seed.function(name, { runtime: NODE_RUNTIME, code: { zip: markerNode('first'), handler: NODE_HANDLER } });
+  const publish = async (input: object) =>
+    (
+      JSON.parse(
+        body(await lambdaDirect(ctx, port, 'POST', [...base, 'versions'], {}, input), 'direct PublishVersion'),
+      ) as { Version: string }
+    ).Version;
+  const first = await publish({});
+  body(
+    await lambdaDirect(ctx, port, 'PUT', [...base, 'code'], {}, { ZipFile: markerNode('second').toString('base64') }),
+    'direct UpdateFunctionCode',
+  );
+  await settledFunction(ctx, port, name, 'given');
+  const second = await publish({ Description: 'The second version' });
+  expect(second, 'two versions are published').not.toBe(first);
+
+  // The versions' read: each with the description the emulator reports, absent where it reports none.
+  const directVersions = (
+    JSON.parse(
+      body(await lambdaDirect(ctx, port, 'GET', [...base, 'versions']), 'direct ListVersionsByFunction'),
+    ) as { Versions: { Version: string; Description?: string }[] }
+  ).Versions;
+  expect(
+    directVersions.find((entry) => entry.Version === second)?.Description,
+    'the emulator reports the description of the second version',
+  ).toBe('The second version');
+  expect(
+    (await releases.listVersions(studio.endpoint, name, studio.signal)).map((entry) => ({
+      version: entry.version,
+      description: entry.description ?? '',
+    })),
+    'listVersions gives each version with the description the emulator reports',
+  ).toEqual(directVersions.map((entry) => ({ version: entry.Version, description: entry.Description ?? '' })));
+
+  const directAlias = async () =>
+    JSON.parse(body(await lambdaDirect(ctx, port, 'GET', [...base, 'aliases', 'live']), 'direct GetAlias')) as {
+      Name: string;
+      FunctionVersion: string;
+      Description?: string;
+    };
+
+  // What the dialog gives for a new alias with a description.
+  const created = { name: 'live', version: second, description: 'Serves the second version' };
+  const result = await releases.changeRelease(
+    studio.endpoint,
+    name,
+    { operation: 'CreateAlias', alias: created },
+    studio.signal,
+  );
+  expect(result.alias, "the result's alias").toEqual(created);
+  expect((await directAlias()).Description, 'the emulator reports the description').toBe(created.description);
+  expect(await releases.listAliases(studio.endpoint, name, studio.signal), 'the alias as the tab reads it').toEqual([
+    created,
+  ]);
+
+  // What the dialog gives when the description is emptied: the alias as it was read, and the same without one.
+  await releases.changeRelease(
+    studio.endpoint,
+    name,
+    { operation: 'UpdateAlias', alias: { name: 'live', version: second, description: '' }, previous: created },
+    studio.signal,
+  );
+  const after = await directAlias();
+  expect(after.Description ?? '', 'the emulator reports no description').toBe('');
+  expect(after.FunctionVersion, 'and the same version').toBe(second);
+  expect(await releases.listAliases(studio.endpoint, name, studio.signal), 'the alias as the tab reads it').toEqual([
+    { name: 'live', version: second },
+  ]);
+});

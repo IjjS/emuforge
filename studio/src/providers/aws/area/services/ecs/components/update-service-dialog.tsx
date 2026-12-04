@@ -3,25 +3,28 @@ import Button from '@cloudscape-design/components/button';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
 import Input from '@cloudscape-design/components/input';
+import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
+import { actionFailureItem, Code, CodeAndMessage } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { revisionChoices, type RevisionChoice } from '../definition-choices';
 import { definitionText, type Definition } from '../task-format';
 import type { Service } from '../service-api';
+import { ServiceNetworkFields } from './service-network-fields';
 import { SERVICE_CHANGE_OPERATIONS } from '../service-change-api';
 import { useUpdateService } from '../service-change-queries';
 import {
   COUNT_RULE,
   keepLabel,
+  serviceNetworkStart,
   updateFormMessages,
   updateFormStart,
   updateRequestOf,
@@ -75,7 +78,7 @@ function revisionSource(endpoint: string | undefined, current: Definition | unde
     optionOf: (choice) => {
       const option = listed.optionOf(choice);
       return current !== undefined && choice.family === current.family && choice.revision === current.revision
-        ? { ...option, description: currentRevisionSends(current) }
+        ? { ...option, description: [option.description, currentRevisionSends(current)].filter(Boolean).join(' · ') }
         : option;
     },
   };
@@ -88,7 +91,13 @@ function Failure({ failure, name, engineOrigin }: { failure: RequestFailure; nam
       ? {
           type: 'error' as const,
           header: 'The emulator did not update the service.',
-          content: <CodeAndMessage code={failure.code} message={failure.message} />,
+          content: (
+            <>
+              <Code>{failure.operation}</Code>
+              {' · '}
+              <CodeAndMessage code={failure.code} message={failure.message} />
+            </>
+          ),
         }
       : actionFailureItem(failure, `Updating service ${name}`, engineOrigin);
   return (
@@ -108,20 +117,25 @@ function Dialog({
 }: Omit<UpdateServiceDialogProps, 'service'> & { service: Service }) {
   const update = useUpdateService(connection.engineOrigin, cluster);
   const pageSignal = usePageSignal();
+  const [initial] = useState(() => serviceNetworkStart(service.network));
   const [form, setForm] = useState<UpdateFormState>(() => updateFormStart(service));
   const [messages, setMessages] = useState<UpdateFormMessages>({});
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
   const [updated, setUpdated] = useState(false);
+  const groupsRef = useRef<MultiselectProps.Ref>(null);
 
   const handleSubmit = () => {
     if (pending || updated) {
       return;
     }
-    const found = updateFormMessages(form);
+    const found = updateFormMessages(form, initial);
     setMessages(found);
-    const request = updateRequestOf(form);
+    const request = updateRequestOf(form, initial);
     if (request === undefined) {
+      if (form.network?.groupError !== undefined) {
+        groupsRef.current?.focus();
+      }
       return;
     }
     const signal = pageSignal();
@@ -198,6 +212,14 @@ function Dialog({
               }}
             />
           </FormField>
+          <ServiceNetworkFields
+            connection={connection}
+            starting={initial}
+            value={form.network ?? initial}
+            subnetError={messages.subnets}
+            groupsRef={groupsRef}
+            onChange={(network) => setForm((current) => ({ ...current, network }))}
+          />
           <Checkbox
             checked={form.force}
             description={FORCE_SENDS}

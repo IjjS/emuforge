@@ -6,8 +6,12 @@ import { starterCode } from './starter-code';
 // The starter code of each runtime offered, one file per language (issue 516, test criteria "Unit s1 —
 // starter-code.test.ts"; issue 84, requirement R6.5).
 
-const NODE = RUNTIMES.filter(({ value }) => value.startsWith('nodejs')).map(({ value }) => value);
-const PYTHON = RUNTIMES.filter(({ value }) => value.startsWith('python')).map(({ value }) => value);
+const NODE = RUNTIMES.filter(({ hasStarterCode, language }) => hasStarterCode && language === 'nodejs').map(
+  ({ value }) => value,
+);
+const PYTHON = RUNTIMES.filter(({ hasStarterCode, language }) => hasStarterCode && language === 'python').map(
+  ({ value }) => value,
+);
 
 describe('the starter code', () => {
   it('covers the four Node.js runtimes and the six Python ones', () => {
@@ -33,7 +37,7 @@ describe('the starter code', () => {
     },
   );
 
-  it.each(RUNTIMES.map(({ value }) => value))(
+  it.each([...NODE, ...PYTHON])(
     'of %s holds "Hello from EmuForge Studio!" and no other sentence a user reads',
     (runtime) => {
       const text = starterCode(runtime)?.text ?? '';

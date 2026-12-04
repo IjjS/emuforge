@@ -1,4 +1,9 @@
-import { ListTaskDefinitionFamiliesCommand, ListTaskDefinitionsCommand } from '@aws-sdk/client-ecs';
+import {
+  DescribeTaskDefinitionCommand,
+  ListTaskDefinitionFamiliesCommand,
+  ListTaskDefinitionsCommand,
+  type TaskDefinition,
+} from '@aws-sdk/client-ecs';
 
 import type { ChoiceSource } from '../../components/use-paged-choices';
 import type { TokenPage } from '../../components/use-token-listing';
@@ -31,6 +36,7 @@ export interface RevisionChoice {
   value: string;
   family: string;
   revision: number;
+  description?: string;
 }
 
 /** The `family:revision` of a task definition's ARN (`…:task-definition/{family}:{revision}`). */
@@ -109,12 +115,49 @@ export async function listRevisionChoices(
   return next === undefined ? { items } : { items, next };
 }
 
+export async function describeRevision(endpoint: string, choice: RevisionChoice, signal: AbortSignal) {
+  const { taskDefinition } = await sendEcs(
+    endpoint,
+    'DescribeTaskDefinition',
+    (client, abortSignal) =>
+      client.send(new DescribeTaskDefinitionCommand({ taskDefinition: choice.value }), { abortSignal }),
+    signal,
+  );
+  return taskDefinition;
+}
+
+export function withRevisionDescription(
+  choice: RevisionChoice,
+  definition: TaskDefinition | undefined,
+): RevisionChoice {
+  const cpu = text(definition?.cpu);
+  const memory = text(definition?.memory);
+  const description = [
+    cpu === undefined ? undefined : `${cpu} CPU units`,
+    memory === undefined ? undefined : `${memory} MB`,
+    text(definition?.networkMode),
+  ]
+    .filter((part) => part !== undefined)
+    .join(' · ');
+  return description === '' ? choice : { ...choice, description };
+}
+
+async function describeIfAvailable(endpoint: string, choice: RevisionChoice, signal: AbortSignal) {
+  try {
+    return withRevisionDescription(choice, await describeRevision(endpoint, choice, signal));
+  } catch {
+    signal.throwIfAborted();
+    return choice;
+  }
+}
+
 /** The active families: each its name. */
 export function familyChoices(endpoint: string | undefined): ChoiceSource<string> {
   return {
     key: DEFINITION_CHOICE_KEYS.families,
     endpoint,
     operation: CHOICE_OPERATIONS.listTaskDefinitionFamilies,
+    readAgainOnOpen: true,
     read: (at, _text, token, signal) => listFamilyChoices(at, token, signal),
     optionOf: (family) => ({ value: family, label: family }),
   };
@@ -131,7 +174,16 @@ export function revisionChoices(
     endpoint,
     operation: CHOICE_OPERATIONS.listTaskDefinitions,
     ready: given,
-    read: (at, _text, token, signal) => listRevisionChoices(at, family ?? '', token, signal),
-    optionOf: (choice) => ({ value: choice.value, label: choice.value }),
+    readAgainOnOpen: true,
+    read: async (at, _text, token, signal) => {
+      const page = await listRevisionChoices(at, family ?? '', token, signal);
+      const items = await Promise.all(page.items.map((choice) => describeIfAvailable(at, choice, signal)));
+      return { ...page, items };
+    },
+    optionOf: ({ value, description }) => ({
+      value,
+      label: value,
+      ...(description === undefined ? {} : { description }),
+    }),
   };
 }

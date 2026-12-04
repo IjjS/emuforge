@@ -337,6 +337,14 @@ function previous(): void {
 }
 
 function radio(name: string): HTMLInputElement {
+  const tileValue = { 'AWS service': 'aws-service', 'AWS account': 'aws-account', 'Custom trust policy': 'custom' }[
+    name as 'AWS service' | 'AWS account' | 'Custom trust policy'
+  ];
+  if (tileValue !== undefined) {
+    const input = PAGE.findTiles()?.findInputByValue(tileValue)?.getElement();
+    if (input === undefined) throw new Error(`Missing tile ${tileValue}`);
+    return input;
+  }
   return within(main()).getByRole('radio', { name }) as HTMLInputElement;
 }
 
@@ -426,8 +434,8 @@ function leaveField(): void {
 
 function addTag(key: string, value: string): void {
   leaveField();
-  press('Add new tag');
-  const editor = PAGE.findTagEditor();
+  press('Add tag');
+  const editor = PAGE.findAttributeEditor();
   expect(editor).not.toBeNull();
   const rows = (editor as NonNullable<typeof editor>).findRows();
   const row = rows[rows.length - 1];
@@ -479,7 +487,7 @@ function expectServiceDescription(): void {
   expect(label, 'the label').toBeDefined();
   expect(description, 'the description').toBeDefined();
   expect((description?.textContent ?? '').trim()).toBe(
-    'Enter the principal of the service that may assume the role, written as a host name. The emulator accepts one that names no service.',
+    "Any service principal is accepted. The emulator lists none, so the suggestions are Studio's own.",
   );
   const input = field('Service or use case');
   expect(label?.compareDocumentPosition(description as Node) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -937,7 +945,7 @@ function policyName(n: number): string {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('step 3, "Name, review, and create"', () => {
-  it('after `lambda.amazonaws.com` and two policies: "Role details", the trust policy with "Edit", the two policies with "Edit", "Add tags"', async () => {
+  it('after `lambda.amazonaws.com` and two policies: "Role details", the trust policy with "Edit", the two policies with "Edit", "Tags - optional"', async () => {
     await openWizard();
     await toStep3(['AdministratorAccess', 'team-policy']);
 
@@ -949,7 +957,7 @@ describe('step 3, "Name, review, and create"', () => {
         'Role details',
         'Step 1: Select trusted entities',
         'Step 2: Add permissions',
-        'Add tags',
+        'Tags - optional',
       ]),
     );
     expect(field('Role name')).toBeInTheDocument();
@@ -967,7 +975,7 @@ describe('step 3, "Name, review, and create"', () => {
     expect(names).toEqual(['AdministratorAccess', 'team-policy']);
     expect(kindOf(chosen, 'Customer managed')).toBe('fixed');
     expect(kindOf(chosen, 'team-policy')).toBe('name');
-    expect(button('Add new tag')).toBeInTheDocument();
+    expect(button('Add tag')).toBeInTheDocument();
   });
 
   it('no policy chosen: "No policies selected"; opened at `?step=3`: "Step 1 is not complete."', async () => {
@@ -1073,6 +1081,18 @@ describe('step 3, "Name, review, and create"', () => {
     expect(main()).not.toHaveTextContent('Enter a role name.');
   });
 
+  it('blocks CreateRole when the path is invalid and focuses Path', async () => {
+    await openWizard();
+    await toStep3();
+    type('Role name', 'bad-path');
+    type('Path', '/team');
+    press('Create role');
+
+    expect(fieldTexts('Path').error).toBe('Begin and end the path with /.');
+    expect(field('Path')).toHaveFocus();
+    expect(engine.changes()).toEqual([]);
+  });
+
   it('a tag with an empty key, and two tags with the same key: the editor’s message at the tag, no request', async () => {
     await openWizard();
     await toStep3();
@@ -1080,7 +1100,7 @@ describe('step 3, "Name, review, and create"', () => {
 
     addTag('team', 'one');
     const editor = () => {
-      const found = PAGE.findTagEditor();
+      const found = PAGE.findAttributeEditor();
       expect(found).not.toBeNull();
       return found as NonNullable<typeof found>;
     };
@@ -1089,7 +1109,7 @@ describe('step 3, "Name, review, and create"', () => {
     fireEvent.blur(firstKey);
     press('Create role');
     await waitFor(() => {
-      expect(main()).toHaveTextContent('You must specify a tag key');
+      expect(main()).toHaveTextContent('Enter a key.');
     });
     expect(engine.changes()).toEqual([]);
 
@@ -1097,7 +1117,7 @@ describe('step 3, "Name, review, and create"', () => {
     addTag('team', 'two');
     press('Create role');
     await waitFor(() => {
-      expect(main()).toHaveTextContent('You must specify a unique tag key.');
+      expect(main()).toHaveTextContent('This key is already used.');
     });
     expect(engine.changes()).toEqual([]);
   });
@@ -1106,10 +1126,28 @@ describe('step 3, "Name, review, and create"', () => {
     await openWizard();
     await toStep3();
     type('Role name', 'tagged');
-    press('Add new tag');
+    press('Add tag');
     press('Create role');
     await waitFor(() => {
-      expect(main()).toHaveTextContent('You must specify a tag key');
+      expect(main()).toHaveTextContent('Enter a key.');
+    });
+    expect(engine.changes()).toEqual([]);
+  });
+
+  it.each([
+    ['an aws: key', 'aws:team', 'studio', 1, 'A key cannot begin with “aws:”.'],
+    ['a key of 129 characters', 'k'.repeat(129), 'studio', 1, 'A key can have up to 128 characters.'],
+    ['a value of 257 characters', 'team', 'v'.repeat(257), 2, 'A value can have up to 256 characters.'],
+  ])('shows the row error for %s and sends no create request', async (_case, key, value, column, message) => {
+    await openWizard();
+    await toStep3();
+    type('Role name', 'tagged');
+    addTag(key, value);
+    press('Create role');
+
+    await waitFor(() => {
+      const error = PAGE.findAttributeEditor()?.findRow(1)?.findField(column)?.findError();
+      expect(error?.getElement()).toHaveTextContent(message);
     });
     expect(engine.changes()).toEqual([]);
   });
@@ -1159,6 +1197,7 @@ describe('"Create role"', () => {
     expect(sent.get('MaxSessionDuration')).toBeNull();
     expect(sent.get('PermissionsBoundary')).toBeNull();
     expect([...sent.keys()].some((key) => key.startsWith('Tags'))).toBe(false);
+    expect(sent.has('Path')).toBe(false);
     await waitFor(() => {
       expect(wizard().findPrimaryButton().getElement()).toHaveAttribute('aria-disabled', 'true');
     });
@@ -1177,12 +1216,14 @@ describe('"Create role"', () => {
     expect(engine.of('AttachRolePolicy')).toHaveLength(0);
   });
 
-  it('a description, a tag and two policies: CreateRole with them, then one AttachRolePolicy per policy in the table’s order', async () => {
+  it('a description, a path, two tags and two policies: CreateRole with them, then one AttachRolePolicy per policy in the table’s order', async () => {
     await openWizard();
     await toStep3(['team-policy', 'AdministratorAccess']);
     type('Role name', 'full');
     type('Description', 'A full role.');
+    type('Path', '/team/');
     addTag('team', 'studio');
+    addTag('owner', '');
     press('Create role');
 
     await waitFor(() => {
@@ -1190,8 +1231,11 @@ describe('"Create role"', () => {
     });
     const sent = (engine.of('CreateRole')[0] as Sent).params;
     expect(sent.get('Description')).toBe('A full role.');
+    expect(sent.get('Path')).toBe('/team/');
     expect(sent.get('Tags.member.1.Key')).toBe('team');
     expect(sent.get('Tags.member.1.Value')).toBe('studio');
+    expect(sent.get('Tags.member.2.Key')).toBe('owner');
+    expect(sent.get('Tags.member.2.Value')).toBe('');
     expect(engine.changes().map((change) => change.action)).toEqual([
       'CreateRole',
       'AttachRolePolicy',
@@ -1254,17 +1298,23 @@ describe('"Create role"', () => {
     await toStep3(['ReadOnlyAccess']);
     type('Role name', 'taken');
     type('Description', 'Kept.');
+    type('Path', '/team/');
+    addTag('team', 'studio');
     press('Create role');
 
     await waitFor(() => {
       expect(main()).toHaveTextContent('Creating the role failed');
     });
-    expect(main()).toHaveTextContent('EntityAlreadyExists: Role with name taken already exists.');
+    expect(main()).toHaveTextContent('CreateRole: EntityAlreadyExists: Role with name taken already exists.');
     expect(within(main()).getByText('EntityAlreadyExists', { selector: 'code, code *' })).toBeInTheDocument();
     expect(location(router)).toBe(`${CREATE_PATH}?step=3`);
     expect(h1()).toHaveTextContent('Name, review, and create');
     expect(field('Role name')).toHaveValue('taken');
     expect(field('Description')).toHaveValue('Kept.');
+    expect(field('Path')).toHaveValue('/team/');
+    const inputs = PAGE.findAttributeEditor()?.findRow(1)?.getElement().querySelectorAll('input');
+    expect(inputs?.[0]).toHaveValue('team');
+    expect(inputs?.[1]).toHaveValue('studio');
     expect(within(main()).getByRole('table', { name: 'Chosen policies' })).toHaveTextContent('ReadOnlyAccess');
     const alert = within(main()).getByText('Creating the role failed');
     const submit = wizard().findPrimaryButton().getElement();
@@ -1439,7 +1489,7 @@ describe('the steps’ headers and the fields’ rules (issue 467, R3, R4)', () 
     });
     expect(fieldTexts('Description')).toEqual({ constraint: 'Up to 1000 characters.', error: null });
     addTag('k', 'v');
-    const editor = PAGE.findTagEditor()?.getElement() as HTMLElement;
+    const editor = PAGE.findAttributeEditor()?.getElement() as HTMLElement;
     const tagFields = createWrapper(editor).findAllFormFields();
     expect(tagFields.length).toBeGreaterThan(0);
     expect(tagFields.map((tagField) => tagField.findConstraint())).toEqual(tagFields.map(() => null));
@@ -1583,7 +1633,7 @@ describe('"Cancel" (issue 467, R7)', () => {
 
     await openWizard(`${CREATE_PATH}?step=3`, 3);
     leaveField();
-    press('Add new tag');
+    press('Add tag');
     cancel();
     await expectDiscardDialog();
   });

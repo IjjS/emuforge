@@ -6,7 +6,8 @@ import {
   type ServiceEvent as SdkEvent,
 } from '@aws-sdk/client-ecs';
 
-import { count, sendEcs, text } from './api';
+import type { TagRow } from '../../lib/tag-rows';
+import { count, sendEcs, tagRowsOf, text } from './api';
 import { definitionOf, type Definition } from './task-format';
 
 // The reads of a cluster's services (issue 575, design task 1): a page of S3's services table and one service for S4,
@@ -64,6 +65,7 @@ export interface Service {
     securityGroups: string[];
     assignPublicIp?: string;
   };
+  tags?: TagRow[];
   deployments: ServiceDeployment[];
   /** Newest first. */
   events: ServiceEvent[];
@@ -170,6 +172,8 @@ export function serviceOf(raw: SdkService): Service | undefined {
     if (publicIp !== undefined) network.assignPublicIp = publicIp;
     service.network = network;
   }
+  const tags = tagRowsOf(raw.tags);
+  if (tags !== undefined) service.tags = tags;
   service.deployments = (raw.deployments ?? []).flatMap((deployment) => {
     const read = deploymentOf(deployment);
     return read === undefined ? [] : [read];
@@ -250,7 +254,8 @@ export async function getService(
   const output = await sendEcs(
     endpoint,
     SERVICE_OPERATIONS.describeServices,
-    (client, abortSignal) => client.send(new DescribeServicesCommand({ cluster, services: [name] }), { abortSignal }),
+    (client, abortSignal) =>
+      client.send(new DescribeServicesCommand({ cluster, services: [name], include: ['TAGS'] }), { abortSignal }),
     signal,
   );
   const service = (output.services ?? [])

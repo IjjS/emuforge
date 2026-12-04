@@ -123,7 +123,13 @@ describe('a page of services', () => {
 
 describe('a described service', () => {
   it('its values, network configuration, deployments and events newest first', async () => {
-    engine.handle = () => ({ services: [rawService('api')] });
+    const tags = [
+      { key: 'environment', value: 'dev' },
+      { key: 'owner', value: '' },
+    ];
+    engine.handle = () => ({
+      services: [rawService('api', { tags: [tags[0], { key: '', value: 'ignored' }, { key: 'owner' }] })],
+    });
     expect(await getService(endpoint, 'dev', 'api', signal())).toEqual({
       found: true,
       service: {
@@ -137,6 +143,7 @@ describe('a described service', () => {
         definition: { family: 'web', revision: 3 },
         launchType: 'FARGATE',
         createdAt: new Date(1_790_000_000_000),
+        tags,
         network: { subnets: ['subnet-1', 'subnet-2'], securityGroups: ['sg-1'], assignPublicIp: 'ENABLED' },
         deployments: [
           {
@@ -159,7 +166,9 @@ describe('a described service', () => {
         ],
       },
     });
-    expect(engine.of('DescribeServices').map((sent) => sent.body)).toEqual([{ cluster: 'dev', services: ['api'] }]);
+    expect(engine.of('DescribeServices').map((sent) => sent.body)).toEqual([
+      { cluster: 'dev', services: ['api'], include: ['TAGS'] },
+    ]);
   });
 
   it('no network configuration → no network values', async () => {
@@ -167,6 +176,16 @@ describe('a described service', () => {
     const read = await getService(endpoint, 'dev', 'api', signal());
     expect(read.found && read.service.network).toBeUndefined();
   });
+
+  it.each([{ tags: [] }, { tags: [{ key: '', value: 'ignored' }, { value: 'no key' }] }])(
+    'omits tags when the described service has no usable tag rows (%j)',
+    async ({ tags }) => {
+      engine.handle = () => ({ services: [rawService('api', { tags })] });
+      const read = await getService(endpoint, 'dev', 'api', signal());
+      expect(read.found).toBe(true);
+      expect(read.found && read.service).not.toHaveProperty('tags');
+    },
+  );
 });
 
 describe('one service', () => {

@@ -58,7 +58,7 @@ describe('variable rows', () => {
   it('a row without a key: "Enter a key." on that row', () => {
     expect(
       checkVariableRows([
-        { key: 'A', value: '1' },
+        { key: 'AA', value: '1' },
         { key: '', value: '2' },
       ]),
     ).toEqual([undefined, 'Enter a key.']);
@@ -67,9 +67,9 @@ describe('variable rows', () => {
   it('the same key twice: "This key is already used." on the later row', () => {
     expect(
       checkVariableRows([
-        { key: 'A', value: '1' },
-        { key: 'B', value: '2' },
-        { key: 'A', value: '3' },
+        { key: 'AA', value: '1' },
+        { key: 'BB', value: '2' },
+        { key: 'AA', value: '3' },
       ]),
     ).toEqual([undefined, undefined, 'This key is already used.']);
   });
@@ -87,12 +87,12 @@ describe('variable rows', () => {
   it('rows give the map sent, in the rows’ order', () => {
     expect(
       variablesOf([
-        { key: 'Z', value: 'last-letter' },
-        { key: 'A', value: '' },
+        { key: 'ZZ', value: 'last-letter' },
+        { key: 'AA', value: '' },
       ]),
     ).toEqual([
-      { key: 'Z', value: 'last-letter' },
-      { key: 'A', value: '' },
+      { key: 'ZZ', value: 'last-letter' },
+      { key: 'AA', value: '' },
     ]);
     expect(variablesOf([])).toEqual([]);
   });

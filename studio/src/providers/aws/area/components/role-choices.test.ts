@@ -182,3 +182,53 @@ it('names no service but IAM’s: its one SDK client is IAM’s, and it reads fr
   expect(imports.filter((from) => from?.startsWith('@aws-sdk/'))).toEqual(['@aws-sdk/client-iam']);
   expect(imports.some((from) => from?.includes('services/'))).toBe(false);
 });
+
+describe('a source narrowed to a principal', () => {
+  const lambda = 'lambda.amazonaws.com';
+  const ecs = 'ecs-tasks.amazonaws.com';
+  const policy = (service: string) =>
+    encodeURIComponent(
+      JSON.stringify({ Statement: { Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { Service: service } } }),
+    );
+  const read = (principal = lambda) =>
+    roleChoices(endpoint, undefined, principal).read(endpoint, '', undefined, signal());
+
+  it('offers only roles that trust the selected principal and keys each narrowing separately', async () => {
+    answer = () =>
+      rolesXml(
+        roleXml('lambda', '/', policy(lambda)) + roleXml('ecs', '/', policy(ecs)) + roleXml('bad', '/', '%garbage'),
+        false,
+      );
+
+    expect((await read()).items.map(({ name }) => name)).toEqual(['lambda']);
+    expect((await read(ecs)).items.map(({ name }) => name)).toEqual(['ecs']);
+    expect(roleChoices(endpoint, undefined, lambda).key).not.toEqual(roleChoices(endpoint, undefined, ecs).key);
+    expect(roleChoices(endpoint, undefined, lambda).key).not.toEqual(roleChoices(endpoint).key);
+    expect((await roleChoices(endpoint).read(endpoint, '', undefined, signal())).items.map(({ name }) => name)).toEqual(
+      ['lambda', 'ecs', 'bad'],
+    );
+  });
+
+  it('passes over an empty narrowed page when it has a marker and ends when there is no marker', async () => {
+    answer = (params) =>
+      params.get('Marker') === 'next'
+        ? rolesXml(roleXml('lambda', '/', policy(lambda)), false)
+        : rolesXml(roleXml('ecs', '/', policy(ecs)), true, 'next');
+
+    expect((await read()).items.map(({ name }) => name)).toEqual(['lambda']);
+    expect(sent.map(({ params }) => params.get('Marker'))).toEqual([null, 'next']);
+
+    answer = () => rolesXml(roleXml('ecs', '/', policy(ecs)), false);
+    expect(await read()).toEqual({ items: [] });
+  });
+
+  it('reports ListRoles when the emulator answers 501', async () => {
+    answer = () =>
+      new Response('<ErrorResponse><Error><Code>NotImplemented</Code></Error></ErrorResponse>', {
+        status: 501,
+        headers: XML,
+      });
+
+    await expect(read()).rejects.toMatchObject({ failure: { kind: 'not-implemented', operation: 'ListRoles' } });
+  });
+});

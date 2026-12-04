@@ -142,6 +142,8 @@ async function signed(
   query: Record<string, string>,
   body: string,
   extra: Record<string, string>,
+  /** The path as it is signed, when it is not the path sent (`lambdaTagsDirect`). */
+  canonicalPath: string = pathname,
 ): Promise<Direct> {
   const dir = emulatorDir(caller.home, port);
   const key = readEmulatorFiles(dir);
@@ -166,7 +168,7 @@ async function signed(
     .join('&');
   const canonical = [
     method,
-    pathname,
+    canonicalPath,
     canonicalQuery,
     ...names.map((n) => `${n}:${headers[n]}`),
     '',
@@ -239,6 +241,31 @@ export function lambdaDirect(
     query,
     input === null ? '' : JSON.stringify(input),
     input === null ? {} : { 'content-type': 'application/json' },
+  );
+}
+
+/**
+ * A request to the tags of the resource `arn` (`/2017-03-31/tags/<arn>`). The ARN's colons are sent encoded, and
+ * SigV4 signs a path with each segment encoded once more, so the signed path is not the path sent.
+ */
+export function lambdaTagsDirect(
+  caller: Caller,
+  port: number,
+  method: string,
+  arn: string,
+  input: object | null = null,
+): Promise<Direct> {
+  const segments = ['2017-03-31', 'tags', arn];
+  return signed(
+    caller,
+    port,
+    'lambda',
+    method,
+    encodedPath(segments),
+    {},
+    input === null ? '' : JSON.stringify(input),
+    input === null ? {} : { 'content-type': 'application/json' },
+    encodedPath(segments.map(uriEncode)),
   );
 }
 

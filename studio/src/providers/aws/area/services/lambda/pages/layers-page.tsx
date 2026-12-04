@@ -1,14 +1,17 @@
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import FileUpload from '@cloudscape-design/components/file-upload';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import Multiselect from '@cloudscape-design/components/multiselect';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import {
   bindAwsMutationAuthorization,
@@ -25,12 +28,31 @@ import { readFailureState } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { ValueText } from '../../../components/value-text';
-import { LIST_LAYERS, PUBLISH_LAYER_VERSION, type LayerSummary, type LayerVersion } from '../layer-api';
+import {
+  LIST_LAYERS,
+  PUBLISH_LAYER_VERSION,
+  type LayerSummary,
+  type LayerCompatibility,
+  type LayerVersionDetail,
+} from '../layer-api';
 import { useLayerListing, useLayerVersions, usePublishLayerVersion, type LayerReading } from '../layer-queries';
+
+import { runtimeOptions } from '../runtimes';
 
 export const LAYERS_TITLE = 'Layers';
 const PUBLISH = 'Publish layer version';
 const UNAVAILABLE = 'Not implemented by the emulator';
+const NARROW_VIEWPORT = '(width < 688px)';
+
+function subscribeToNarrowViewport(onChange: () => void) {
+  const media = window.matchMedia?.(NARROW_VIEWPORT);
+  media?.addEventListener('change', onChange);
+  return () => media?.removeEventListener('change', onChange);
+}
+
+function isNarrowViewport() {
+  return window.matchMedia?.(NARROW_VIEWPORT).matches ?? false;
+}
 
 const LAYER_COLUMNS: TableProps.ColumnDefinition<LayerSummary>[] = [
   {
@@ -51,9 +73,59 @@ const LAYER_COLUMNS: TableProps.ColumnDefinition<LayerSummary>[] = [
   },
 ];
 
-const VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersion>[] = [
+const RUNTIMES = runtimeOptions();
+const ARCHITECTURES = (['x86_64', 'arm64'] as const).map((value) => ({
+  value,
+  label: value,
+  description: `The function reports architecture ${value}.`,
+}));
+
+const COMPATIBILITY_COLUMNS = [
+  {
+    id: 'description',
+    header: 'Description',
+    cell: ({ description }) => <ValueText kind="text" value={description} none="-" />,
+  },
+  {
+    id: 'runtimes',
+    header: 'Compatible runtimes',
+    cell: ({ runtimes }) => <ValueText kind="text" value={runtimes?.join(', ')} none="-" />,
+  },
+  {
+    id: 'architectures',
+    header: 'Compatible architectures',
+    cell: ({ architectures }) => <ValueText kind="text" value={architectures?.join(', ')} none="-" />,
+  },
+] satisfies TableProps.ColumnDefinition<LayerVersionDetail>[];
+
+const VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersionDetail>[] = [
   { id: 'version', header: 'Version', isRowHeader: true, cell: ({ version }) => String(version) },
   { id: 'arn', header: 'Version ARN', cell: ({ arn }) => <ValueText kind="address" value={arn} /> },
+  ...COMPATIBILITY_COLUMNS,
+];
+
+const NARROW_VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersionDetail>[] = [
+  {
+    id: 'version',
+    header: 'Version',
+    isRowHeader: true,
+    cell: (item) => (
+      <SpaceBetween size="xs">
+        <Box variant="strong">{item.version}</Box>
+        <KeyValuePairs
+          columns={1}
+          items={COMPATIBILITY_COLUMNS.map(({ header, cell }) => ({ label: header, value: cell(item) }))}
+        />
+        <CopyToClipboard
+          copyButtonText="Copy version ARN"
+          copySuccessText="Version ARN copied"
+          copyErrorText="Version ARN could not be copied"
+          textToCopy={item.arn}
+          popoverRenderWithPortal={false}
+        />
+      </SpaceBetween>
+    ),
+  },
 ];
 
 function failureItem(failure: RequestFailure, header: string, connection: AreaConnection, resource: string): FlashItem {
@@ -149,6 +221,7 @@ export function LayersPage({ connection }: { connection: AreaConnection }) {
 }
 
 function LayerWorkspace({ connection, scope }: { connection: AreaConnection; scope: string }) {
+  const narrow = useSyncExternalStore(subscribeToNarrowViewport, isNarrowViewport);
   const connected = connection.result?.kind === 'connected';
   const endpoint = connection.engineOrigin;
   const options = { endpoint, scope };
@@ -225,7 +298,7 @@ function LayerWorkspace({ connection, scope }: { connection: AreaConnection; sco
         <Table
           items={versions.items ?? []}
           trackBy="arn"
-          columnDefinitions={VERSION_COLUMNS}
+          columnDefinitions={narrow ? NARROW_VERSION_COLUMNS : VERSION_COLUMNS}
           wrapLines
           ariaLabels={{ tableLabel: 'Versions' }}
           loading={versions.loading}
@@ -288,6 +361,9 @@ function PublishDialog({
   onFailure: (failure: RequestFailure) => FlashItem;
 }) {
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [runtimes, setRuntimes] = useState<typeof RUNTIMES>([]);
+  const [architectures, setArchitectures] = useState<typeof ARCHITECTURES>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string>();
   const [failure, setFailure] = useState<FlashItem>();
@@ -301,7 +377,8 @@ function PublishDialog({
 
   function handleDismiss() {
     if (busy) return;
-    if (name !== '' || file !== undefined) setAsking(true);
+    if (name !== '' || file !== undefined || description !== '' || runtimes.length > 0 || architectures.length > 0)
+      setAsking(true);
     else onClose();
   }
 
@@ -323,7 +400,12 @@ function PublishDialog({
         return;
       }
       if (controller.signal.aborted) return;
-      const result = await publish.mutateAsync({ name, zip, signal: controller.signal });
+      const compatibility: LayerCompatibility = {
+        description,
+        runtimes: runtimes.map(({ value }) => value) as LayerCompatibility['runtimes'],
+        architectures: architectures.map(({ value }) => value),
+      };
+      const result = await publish.mutateAsync({ name, zip, compatibility, signal: controller.signal });
       if (!controller.signal.aborted) onSuccess(result);
     } catch (error) {
       if (!controller.signal.aborted) setFailure(onFailure(requestFailure(PUBLISH_LAYER_VERSION, error)));
@@ -373,6 +455,42 @@ function PublishDialog({
         <SpaceBetween size="m">
           <FormField label="Layer name" description="Reuse an existing layer name to publish a new version.">
             <Input value={name} onChange={({ detail }) => setName(detail.value)} disabled={busy} />
+          </FormField>
+          <FormField label="Description">
+            <Input value={description} disabled={busy} onChange={({ detail }) => setDescription(detail.value)} />
+          </FormField>
+          <FormField label="Compatible runtimes">
+            <Multiselect
+              options={RUNTIMES}
+              selectedOptions={runtimes}
+              disabled={busy}
+              placeholder="Choose runtimes"
+              filteringType="auto"
+              filteringAriaLabel="Find runtimes"
+              noMatch="No runtimes match"
+              deselectAriaLabel={({ label }) => `Remove ${label ?? ''}`}
+              onChange={({ detail }) =>
+                setRuntimes(
+                  detail.selectedOptions.flatMap(({ value }) => RUNTIMES.filter((runtime) => runtime.value === value)),
+                )
+              }
+            />
+          </FormField>
+          <FormField label="Compatible architectures">
+            <Multiselect
+              options={ARCHITECTURES}
+              selectedOptions={architectures}
+              disabled={busy}
+              placeholder="Choose architectures"
+              deselectAriaLabel={({ label }) => `Remove ${label ?? ''}`}
+              onChange={({ detail }) =>
+                setArchitectures(
+                  detail.selectedOptions.flatMap(({ value }) =>
+                    ARCHITECTURES.filter((architecture) => architecture.value === value),
+                  ),
+                )
+              }
+            />
           </FormField>
           <FormField label="ZIP file" errorText={fileError}>
             <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>

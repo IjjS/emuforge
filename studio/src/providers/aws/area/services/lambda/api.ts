@@ -1,5 +1,6 @@
 import { AttachRolePolicyCommand, CreateRoleCommand, IAMClient } from '@aws-sdk/client-iam';
 import {
+  type Architecture,
   CreateFunctionCommand,
   CreateFunctionUrlConfigCommand,
   DeleteFunctionCommand,
@@ -13,6 +14,7 @@ import {
   LambdaClient,
   ListFunctionsCommand,
   type ListFunctionsCommandOutput,
+  ListTagsCommand,
   UpdateFunctionCodeCommand,
   UpdateFunctionConfigurationCommand,
   type UpdateFunctionConfigurationCommandInput,
@@ -22,16 +24,15 @@ import { createAwsClient, EngineSessionError } from '../../../../../lib/aws/clie
 import {
   assertAwsRequestAuthorized,
   AwsMutationInterrupted,
-  RequestError,
   sendRequest,
   type RequestFailure,
 } from '../../../../../lib/aws/request';
-import { readRolePage } from '../../components/role-choices';
+import type { TagRow } from '../../lib/tag-rows';
 import { canMatch, readRun } from './marker';
 import { starterCode } from './starter-code';
 import { storedZip } from './zip';
 
-// The Lambda calls of the AWS area (issue 84, requirement R2, R4, R5, R6, R7, R10), and the three IAM calls of the
+// The Lambda calls of the AWS area (issue 84, requirement R2, R4, R5, R6, R7, R10), and the IAM calls of the
 // create form (question 10: made here, through an IAM client of the factory, until the IAM screens' issue moves what
 // is shared). Every call goes through the engine; each answer is mapped to plain typed results, every value as the
 // emulator returned it and each one untrusted text.
@@ -101,6 +102,11 @@ export interface LambdaFunction extends FunctionSummary {
   architectures?: string[];
   /** `MemorySize`, in MB. */
   memorySize?: number;
+  ephemeralStorage?: number;
+  kmsKeyArn?: string;
+  subnetIds?: string[];
+  securityGroupIds?: string[];
+  vpcId?: string;
   /** `Timeout`, in seconds. */
   timeout?: number;
   /** `Role`, the execution role's ARN. */
@@ -122,19 +128,6 @@ export interface LambdaFunction extends FunctionSummary {
 
 /** A function's page read: the function, or "not found" (`ResourceNotFoundException` of `GetFunction`, R5.6). */
 export type FunctionRead = { found: true; function: LambdaFunction } | { found: false };
-
-/** One role of an IAM `ListRoles` answer. */
-export interface Role {
-  name: string;
-  arn: string;
-  path?: string;
-}
-
-export interface RolePage {
-  roles: Role[];
-  /** The answer's `Marker`, only when it said `IsTruncated`. */
-  nextMarker?: string;
-}
 
 /** Why a request failed, one kind per state of R10.1 and R10.3 that the answer alone decides. */
 export type LambdaFailure =
@@ -165,12 +158,12 @@ export class LambdaRequestError extends Error {
 
 export const LIST_FUNCTIONS = 'ListFunctions';
 export const GET_FUNCTION = 'GetFunction';
+export const LIST_TAGS = 'ListTags';
 export const GET_FUNCTION_URL_CONFIG = 'GetFunctionUrlConfig';
 export const CREATE_FUNCTION_URL_CONFIG = 'CreateFunctionUrlConfig';
 export const DELETE_FUNCTION_URL_CONFIG = 'DeleteFunctionUrlConfig';
 export const CREATE_FUNCTION = 'CreateFunction';
 export const DELETE_FUNCTION = 'DeleteFunction';
-export const LIST_ROLES = 'ListRoles';
 export const CREATE_ROLE = 'CreateRole';
 export const ATTACH_ROLE_POLICY = 'AttachRolePolicy';
 export const INVOKE = 'Invoke';
@@ -429,6 +422,8 @@ function toFunction(output: GetFunctionCommandOutput, url: FunctionUrl): LambdaF
   const optional: [keyof LambdaFunction, unknown][] = [
     ['arn', configuration.FunctionArn],
     ['handler', configuration.Handler],
+    ['kmsKeyArn', configuration.KMSKeyArn],
+    ['vpcId', configuration.VpcConfig?.VpcId],
     ['logGroup', configuration.LoggingConfig?.LogGroup],
     ['state', configuration.State],
     ['stateReason', configuration.StateReason],
@@ -448,7 +443,12 @@ function toFunction(output: GetFunctionCommandOutput, url: FunctionUrl): LambdaF
   if (architectures.length > 0) {
     fn.architectures = architectures;
   }
+  const subnetIds = configuration.VpcConfig?.SubnetIds?.filter(Boolean);
+  const securityGroupIds = configuration.VpcConfig?.SecurityGroupIds?.filter(Boolean);
+  if (subnetIds?.length) fn.subnetIds = subnetIds;
+  if (securityGroupIds?.length) fn.securityGroupIds = securityGroupIds;
   const numbers: [keyof LambdaFunction, unknown][] = [
+    ['ephemeralStorage', configuration.EphemeralStorage?.Size],
     ['memorySize', configuration.MemorySize],
     ['timeout', configuration.Timeout],
     ['codeSize', configuration.CodeSize],
@@ -544,52 +544,6 @@ export async function deleteFunctionUrl(endpoint: string, name: string, signal: 
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The roles of "Existing role" (R6.2)
-
-/**
- * One page of the emulator's IAM roles, through the engine at `endpoint` with `ListRoles`, from `marker` when given,
- * read through the area's role source (`components/role-choices.ts`) and given in Lambda's own shapes.
- * Rejects with `LambdaRequestError` for a failed read, and with `signal`'s reason once it aborts.
- */
-export async function listRoles(endpoint: string, marker: string | undefined, signal: AbortSignal): Promise<RolePage> {
-  signal.throwIfAborted();
-  let read;
-  try {
-    read = await readRolePage(endpoint, marker, signal);
-  } catch (error) {
-    if (signal.aborted) {
-      throw signal.reason;
-    }
-    // The factory's refusal of the endpoint, thrown before anything is sent, is passed on as it came.
-    if (error instanceof RequestError) {
-      throw new LambdaRequestError(lambdaFailure(error.failure));
-    }
-    throw error;
-  }
-  const roles = read.roles.map(({ name, arn, path }) => {
-    const role: Role = { name, arn };
-    if (path !== undefined) {
-      role.path = path;
-    }
-    return role;
-  });
-  const page: RolePage = { roles };
-  if (read.nextMarker !== undefined) {
-    page.nextMarker = read.nextMarker;
-  }
-  return page;
-}
-
-/** The area's failure of a request as Lambda's own, which carries nothing more. */
-function lambdaFailure(failure: RequestFailure): LambdaFailure {
-  if (failure.kind !== 'other') {
-    return failure;
-  }
-  const { operation, code, message } = failure;
-  return message === undefined ? { kind: 'other', operation, code } : { kind: 'other', operation, code, message };
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // "Create Event Function" (R6.5)
 
 /** The managed policy the user guide names for the default role (`lambda-intro-execution-role`). */
@@ -659,6 +613,13 @@ export interface CreateFunctionRequest {
   architecture: string;
   role: ExecutionRole;
   code: FunctionCode;
+  description?: string;
+  memory?: number;
+  ephemeralStorage?: number;
+  variables?: EnvironmentVariable[];
+  kmsKeyArn?: string;
+  vpcConfig?: { subnetIds: string[]; securityGroupIds: string[] };
+  tags?: Record<string, string>;
 }
 
 export interface CreatedFunction {
@@ -713,7 +674,20 @@ async function step<T>(
  */
 export async function createFunction(
   endpoint: string,
-  { name, runtime, architecture, role, code }: CreateFunctionRequest,
+  {
+    name,
+    runtime,
+    architecture,
+    role,
+    code,
+    description,
+    memory,
+    ephemeralStorage,
+    variables,
+    kmsKeyArn,
+    vpcConfig,
+    tags,
+  }: CreateFunctionRequest,
   signal: AbortSignal,
 ): Promise<CreatedFunction> {
   signal.throwIfAborted();
@@ -795,6 +769,17 @@ export async function createFunction(
     Role: roleArn,
     Handler: handler,
     Code: { ZipFile: zipFile },
+    ...(description === undefined ? {} : { Description: description }),
+    ...(memory === undefined ? {} : { MemorySize: memory }),
+    ...(ephemeralStorage === undefined ? {} : { EphemeralStorage: { Size: ephemeralStorage } }),
+    ...(variables === undefined
+      ? {}
+      : { Environment: { Variables: Object.fromEntries(variables.map(({ key, value }) => [key, value])) } }),
+    ...(kmsKeyArn === undefined ? {} : { KMSKeyArn: kmsKeyArn }),
+    ...(vpcConfig === undefined
+      ? {}
+      : { VpcConfig: { SubnetIds: vpcConfig.subnetIds, SecurityGroupIds: vpcConfig.securityGroupIds } }),
+    ...(tags === undefined ? {} : { Tags: tags }),
   });
   await step(
     'Creating the function',
@@ -932,10 +917,23 @@ export async function updateFunctionCode(
   name: string,
   zipFile: Uint8Array,
   signal: AbortSignal,
+  architecture?: Architecture,
 ): Promise<void> {
   const client = lambdaClient(endpoint);
-  const command = new UpdateFunctionCodeCommand({ FunctionName: name, ZipFile: zipFile });
+  const command = new UpdateFunctionCodeCommand({
+    FunctionName: name,
+    ZipFile: zipFile,
+    ...(architecture === undefined ? {} : { Architectures: [architecture] }),
+  });
   await sendRequest(UPDATE_FUNCTION_CODE, (abortSignal) => client.send(command, { abortSignal }), signal);
+}
+
+/** Reads the tags of the function ARN, in the order returned by the emulator. */
+export async function listFunctionTags(endpoint: string, arn: string, signal: AbortSignal): Promise<TagRow[]> {
+  const client = lambdaClient(endpoint);
+  const command = new ListTagsCommand({ Resource: arn });
+  const answer = await sendRequest(LIST_TAGS, (abortSignal) => client.send(command, { abortSignal }), signal);
+  return Object.entries(answer.Tags ?? {}).map(([key, value]) => ({ key, value }));
 }
 
 /** Reads the version ARNs in the order the function uses them. */
@@ -957,6 +955,10 @@ export interface ConfigurationChange {
   description?: string;
   memorySize?: number;
   timeout?: number;
+  ephemeralStorage?: number;
+  role?: string;
+  kmsKeyArn?: string;
+  vpcConfig?: { subnetIds: readonly string[]; securityGroupIds: readonly string[] };
   /** The whole map of variables, in this order; an empty list removes them all. */
   variables?: readonly EnvironmentVariable[];
   /** The whole ordered list of version ARNs; an empty list detaches them all. */
@@ -988,6 +990,21 @@ export async function updateFunctionConfiguration(
   }
   if (change.timeout !== undefined) {
     input.Timeout = change.timeout;
+  }
+  if (change.ephemeralStorage !== undefined) {
+    input.EphemeralStorage = { Size: change.ephemeralStorage };
+  }
+  if (change.role !== undefined) {
+    input.Role = change.role;
+  }
+  if (change.kmsKeyArn !== undefined) {
+    input.KMSKeyArn = change.kmsKeyArn;
+  }
+  if (change.vpcConfig !== undefined) {
+    input.VpcConfig = {
+      SubnetIds: [...change.vpcConfig.subnetIds],
+      SecurityGroupIds: [...change.vpcConfig.securityGroupIds],
+    };
   }
   if (change.variables !== undefined) {
     input.Environment = { Variables: Object.fromEntries(change.variables.map(({ key, value }) => [key, value])) };

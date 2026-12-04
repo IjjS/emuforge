@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { addPermission, readFunctions, readPolicy } from './lambda-api';
+import { addPermission, readPolicy } from './lambda-api';
 
 const endpoint = 'http://127.0.0.1:9682';
 const arn = 'arn:aws:lambda:us-west-2:123456789012:function:orders';
@@ -19,21 +19,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => vi.unstubAllGlobals());
-
-it('reads names and ARNs with the requested marker and a 50-function page', async () => {
-  sent.mockReturnValue(
-    Response.json({ Functions: [{ FunctionName: 'orders', FunctionArn: arn }], NextMarker: 'next' }),
-  );
-  await expect(readFunctions(endpoint, 'previous', signal)).resolves.toEqual({
-    items: [{ name: 'orders', arn }],
-    next: 'next',
-  });
-  const request = sent.mock.calls[0]?.[0];
-  if (!request) throw new Error('Missing ListFunctions request');
-  const url = new URL(request.url);
-  expect(url.pathname).toBe('/2015-03-31/functions');
-  expect(Object.fromEntries(url.searchParams)).toEqual({ MaxItems: '50', Marker: 'previous' });
-});
 
 it('sends the permission inputs and reads the policy statements or the absence of a policy', async () => {
   const input = {

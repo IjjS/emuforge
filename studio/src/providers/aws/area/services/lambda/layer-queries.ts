@@ -5,10 +5,11 @@ import { requestFailure, type RequestFailure } from '../../../../../lib/aws/requ
 import {
   LIST_LAYER_VERSIONS,
   LIST_LAYERS,
-  listLayerVersions,
+  listLayerVersionDetails,
   listLayers,
   PUBLISH_LAYER_VERSION,
   publishLayerVersion,
+  type LayerCompatibility,
   type LayerPage,
 } from './layer-api';
 import { lambdaKey } from './queries';
@@ -116,7 +117,7 @@ export function useLayerListing(options: LayerReadOptions) {
 export function useLayerVersions(options: LayerReadOptions, name: string | undefined) {
   const layer = name ?? '';
   return useLayerReading(options, { operation: LIST_LAYER_VERSIONS, name: layer }, (endpoint, marker, signal) =>
-    listLayerVersions(endpoint, layer, marker, signal),
+    listLayerVersionDetails(endpoint, layer, marker, signal),
   );
 }
 
@@ -124,9 +125,19 @@ export function usePublishLayerVersion({ endpoint, scope }: LayerReadOptions) {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     networkMode: 'always',
-    mutationFn: ({ name, zip, signal }: { name: string; zip: Uint8Array; signal: AbortSignal }) => {
+    mutationFn: ({
+      name,
+      zip,
+      signal,
+      compatibility,
+    }: {
+      name: string;
+      zip: Uint8Array;
+      signal: AbortSignal;
+      compatibility: LayerCompatibility;
+    }) => {
       if (endpoint === undefined) throw new Error('The engine endpoint is not known yet.');
-      return publishLayerVersion(endpoint, name, zip, signal);
+      return publishLayerVersion(endpoint, name, zip, signal, compatibility);
     },
     onSuccess: async ({ name }, { signal }) => {
       if (signal.aborted) return;

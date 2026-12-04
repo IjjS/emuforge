@@ -63,47 +63,63 @@ export function V2Details({
     });
   }
 
+  const tags = Object.entries(api.Tags ?? {});
   return (
-    <Container
-      header={
-        <Header
-          variant="h2"
-          actions={
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button onClick={onRefresh} iconName="refresh">
-                Refresh
-              </Button>
-              <Button onClick={() => setEditing(true)}>Edit</Button>
-            </SpaceBetween>
-          }
-        >
-          Details
-        </Header>
-      }
-    >
-      <KeyValuePairs
-        columns={3}
-        items={[
-          { label: 'Name', value: <ValueText kind="name" value={api.Name ?? id} /> },
-          { label: 'ID', value: <CopyValue kind="name" label="API ID" value={api.ApiId ?? id} /> },
-          {
-            label: 'Protocol',
-            value: <ValueText kind="fixed" value={api.ProtocolType && apiKindText(api.ProtocolType)} none="-" />,
-          },
-          { label: 'Description', value: <ValueText kind="text" value={api.Description} none="-" /> },
-          { label: 'API endpoint', value: <CopyValue label="API endpoint" value={api.ApiEndpoint} none="-" /> },
-          { label: 'Creation time', value: <ValueText kind="fixed" value={creationDateText(api.CreatedDate)} /> },
-        ]}
-      />
-      {editing && (
-        <EditV2ApiDialog
-          apiId={id}
-          endpoint={endpoint}
-          current={{ name: api.Name ?? '', description: api.Description ?? '' }}
-          onSaved={handleSaved}
-          onDismiss={() => setEditing(false)}
+    <SpaceBetween size="l">
+      <Container
+        header={
+          <Header
+            variant="h2"
+            actions={
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button onClick={onRefresh} iconName="refresh">
+                  Refresh
+                </Button>
+                <Button onClick={() => setEditing(true)}>Edit</Button>
+              </SpaceBetween>
+            }
+          >
+            Details
+          </Header>
+        }
+      >
+        <KeyValuePairs
+          columns={3}
+          items={[
+            { label: 'Name', value: <ValueText kind="name" value={api.Name ?? id} /> },
+            { label: 'ID', value: <CopyValue kind="name" label="API ID" value={api.ApiId ?? id} /> },
+            {
+              label: 'Protocol',
+              value: <ValueText kind="fixed" value={api.ProtocolType && apiKindText(api.ProtocolType)} none="-" />,
+            },
+            { label: 'Description', value: <ValueText kind="text" value={api.Description} none="-" /> },
+            { label: 'API endpoint', value: <CopyValue label="API endpoint" value={api.ApiEndpoint} none="-" /> },
+            { label: 'Creation time', value: <ValueText kind="fixed" value={creationDateText(api.CreatedDate)} /> },
+          ]}
         />
-      )}
-    </Container>
+        {editing && (
+          <EditV2ApiDialog
+            apiId={id}
+            endpoint={endpoint}
+            current={{ name: api.Name ?? '', description: api.Description ?? '' }}
+            onSaved={handleSaved}
+            onDismiss={() => setEditing(false)}
+          />
+        )}
+      </Container>
+      <Container header={<Header variant="h2">Tags</Header>}>
+        {tags.length === 0 ? (
+          '-'
+        ) : (
+          <KeyValuePairs
+            columns={3}
+            items={tags.map(([key, value]) => ({
+              label: <ValueText kind="name" value={key} />,
+              value: <ValueText kind="text" value={value} />,
+            }))}
+          />
+        )}
+      </Container>
+    </SpaceBetween>
   );
 }

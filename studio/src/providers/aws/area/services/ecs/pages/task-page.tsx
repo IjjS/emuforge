@@ -173,6 +173,20 @@ function Summary({ cluster, task }: { cluster: string; task: Task }) {
             label: 'Network interface',
             value: <CopyValue label="Network interface" value={task.networkInterface} kind="name" none={NONE} />,
           },
+          {
+            label: 'Tags',
+            value: task.tags?.length ? (
+              <SpaceBetween size="xxs">
+                {task.tags.map(({ key, value }, index) => (
+                  <Box key={index}>
+                    <ValueText kind="name" value={key} />: <ValueText kind="text" value={value} />
+                  </Box>
+                ))}
+              </SpaceBetween>
+            ) : (
+              fixed(NONE)
+            ),
+          },
         ]}
       />
     </Container>

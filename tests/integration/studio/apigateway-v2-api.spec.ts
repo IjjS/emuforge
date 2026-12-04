@@ -145,8 +145,9 @@ test('studio.apigateway-v2-api-page-shows-routes-integrations-stages', async ({ 
   expect(reported(http).IntegrationType).toBe('HTTP_PROXY');
 
   await expect(rowsOf(parts.stages)).toHaveCount(2);
-  await expectRow(parts.stages, '$default', ['$default', 'On', ANY, ANY, endpoint]);
-  await expectRow(parts.stages, 'dev', ['dev', 'Off', ANY, ANY, `${endpoint}/dev`]);
+  // The sixth cell is the stage's description (issue 680, A5): neither stage has one.
+  await expectRow(parts.stages, '$default', ['$default', 'On', ANY, ANY, endpoint, '-']);
+  await expectRow(parts.stages, 'dev', ['dev', 'Off', ANY, ANY, `${endpoint}/dev`, '-']);
   await expect(link(parts.routes, 'Create route')).toBeVisible();
   await expect(button(parts.stages, 'Create stage')).toBeVisible();
 

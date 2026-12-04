@@ -3,7 +3,15 @@
 // the emulator in the run and hold none (probe 5).
 
 import { expect, test } from './support/request-check';
-import { eventSourceApi, eventSources, PY_RUNTIME, seeded } from './services/lambda/lambda-requests';
+import { directDynamoDb } from './support/aws-clients-general';
+import {
+  eventSourceApi,
+  eventSourceChoices,
+  eventSources,
+  optionsToEnd,
+  PY_RUNTIME,
+  seeded,
+} from './services/lambda/lambda-requests';
 
 test('studio.lambda-request-event-source-of-a-queue', async ({ ctx, studio }) => {
   const { port, prefix, seed } = seeded(ctx, 'rq-queue');
@@ -140,4 +148,61 @@ test('studio.lambda-request-event-source-update-and-delete', async ({ ctx, studi
     kept.map((mapping) => ({ uuid: mapping.UUID, state: mapping.State })),
     'the second mapping is as it was',
   ).toEqual([{ uuid: reference.uuid, state: disabled }]);
+});
+
+// Issue 680 (test-criteria/lambda.md): the sources the "Add event source" dialog chooses from, and the mapping it
+// makes of a table's stream from its oldest record.
+test('studio.lambda-request-event-source-choices', async ({ ctx, studio }) => {
+  const { port, prefix, seed } = seeded(ctx, 'rq-choices');
+  const api = await eventSourceApi(studio);
+  const choices = await eventSourceChoices(studio);
+  const sources = eventSources(ctx, port, seed);
+  const name = `${prefix}-fn`;
+  const withStream = `${prefix}-with-stream`;
+  const withoutStream = `${prefix}-without-stream`;
+  await sources.tableStream(withStream);
+  await sources.tableWithoutStream(withoutStream);
+  const kinesisName = `${prefix}-stream`;
+  const kinesisArn = await sources.kinesisStream(kinesisName);
+  // The stream's ARN as the emulator reports it now.
+  const described = await directDynamoDb(ctx, port, 'DescribeTable', { TableName: withStream });
+  expect('error' in described ? described.error : described.status, 'a direct DescribeTable').toBe(200);
+  const streamArn =
+    'error' in described ? '' : (JSON.parse(described.body) as { Table: { LatestStreamArn: string } }).Table.LatestStreamArn;
+  expect(streamArn, 'the emulator reports the stream of the table').toBeTruthy();
+
+  const tables = await optionsToEnd(studio, choices.tables);
+  expect(
+    tables.filter((option) => option.label === withStream).map((option) => option.value),
+    "the tables source holds the table whose stream is on, with its stream's ARN",
+  ).toEqual([streamArn]);
+  expect(
+    tables.map((option) => option.label),
+    'and does not hold the table without a stream',
+  ).not.toContain(withoutStream);
+
+  const streams = await optionsToEnd(studio, choices.streams);
+  expect(
+    streams.filter((option) => option.label === kinesisName).map((option) => option.value),
+    'the Kinesis source holds the stream, with the ARN the emulator reports',
+  ).toEqual([kinesisArn]);
+
+  await seed.function(name, { runtime: PY_RUNTIME, role: await sources.readerRole(`${prefix}-role`) });
+  sources.ownMappingsOf(name);
+  await api.changeEventSource(
+    studio.endpoint,
+    name,
+    { operation: 'CreateEventSourceMapping', sourceArn: streamArn, startingPosition: 'TRIM_HORIZON' },
+    studio.signal,
+  );
+  const direct = await sources.mappings(name);
+  expect(
+    direct.map((mapping) => ({ source: mapping.EventSourceArn, position: mapping.StartingPosition })),
+    'the emulator reports the mapping with its source and starting position',
+  ).toEqual([{ source: streamArn, position: 'TRIM_HORIZON' }]);
+  const listed = await api.listEventSources(studio.endpoint, name, studio.signal);
+  expect(
+    listed.map((mapping) => ({ uuid: mapping.uuid, sourceArn: mapping.sourceArn })),
+    'listEventSources gives the mapping as the tab reads it',
+  ).toEqual([{ uuid: direct[0]?.UUID, sourceArn: streamArn }]);
 });

@@ -16,7 +16,7 @@ import {
   lambdaClient,
   LambdaRequestError,
   listFunctions,
-  listRoles,
+  listFunctionTags,
   readFunction,
   readFunctionLayers,
   updateFunctionCode,
@@ -64,6 +64,7 @@ function lambdaOperation(method: string, path: string): string {
   if (/^\/2015-03-31\/functions\/[^/]+\/configuration$/.test(path)) {
     return method === 'GET' ? 'GetFunctionConfiguration' : 'UpdateFunctionConfiguration';
   }
+  if (path.startsWith('/2017-03-31/tags/')) return 'ListTags';
   return `${method} ${path}`;
 }
 
@@ -203,10 +204,6 @@ function emulatorList(names: readonly string[], cap = Number.POSITIVE_INFINITY) 
   return { answer, issued };
 }
 
-function roleXml(name: string, path = '/service-role/'): string {
-  return `<member><Path>${path}</Path><RoleName>${name}</RoleName><RoleId>AROA${name.length}</RoleId><Arn>arn:aws:iam::000000000000:role${path}${name}</Arn><CreateDate>2026-11-17T02:22:16Z</CreateDate></member>`;
-}
-
 function createRoleAnswer(request: SentRequest): Response {
   const params = new URLSearchParams(request.body);
   const name = params.get('RoleName') ?? '';
@@ -317,7 +314,6 @@ describe('the clients', () => {
       expect(() => lambdaClient(refused)).toThrow(EndpointRefusedError);
       expect(() => iamClient(refused)).toThrow(EndpointRefusedError);
       await expect(listFunctions(refused, { pageSize: 25 }, signal())).rejects.toBeInstanceOf(EndpointRefusedError);
-      await expect(listRoles(refused, undefined, signal())).rejects.toBeInstanceOf(EndpointRefusedError);
       expect(engine.sent).toHaveLength(0);
       expect(engine.sessionRequests).toBe(0);
     },
@@ -373,11 +369,6 @@ describe('the clients', () => {
     expect(await failure(listFunctions(endpoint, { pageSize: 25 }, signal()))).toEqual({
       kind: 'emulator-did-not-answer',
       operation: 'ListFunctions',
-      message,
-    });
-    expect(await failure(listRoles(endpoint, undefined, signal()))).toEqual({
-      kind: 'emulator-did-not-answer',
-      operation: 'ListRoles',
       message,
     });
   });
@@ -609,6 +600,9 @@ describe('a function’s page', () => {
         return json(200, {
           Configuration: functionItem('orders', {
             Architectures: ['arm64'],
+            EphemeralStorage: { Size: 1024 },
+            KMSKeyArn: 'arn:aws:kms:us-east-1:000000000000:key/example',
+            VpcConfig: { VpcId: 'vpc-1', SubnetIds: ['subnet-1', 'subnet-2'], SecurityGroupIds: ['sg-1'] },
             Handler: 'lambda_function.lambda_handler',
             State: 'Failed',
             StateReason: 'It broke',
@@ -637,6 +631,11 @@ describe('a function’s page', () => {
         arn: 'arn:aws:lambda:us-east-1:000000000000:function:orders',
         handler: 'lambda_function.lambda_handler',
         architectures: ['arm64'],
+        ephemeralStorage: 1024,
+        kmsKeyArn: 'arn:aws:kms:us-east-1:000000000000:key/example',
+        vpcId: 'vpc-1',
+        subnetIds: ['subnet-1', 'subnet-2'],
+        securityGroupIds: ['sg-1'],
         state: 'Failed',
         stateReason: 'It broke',
         lastUpdateStatus: 'Failed',
@@ -787,40 +786,6 @@ describe('a function’s page', () => {
 
     expect(read.found && read.function.environment).toEqual([]);
     expect(JSON.stringify(read)).not.toContain('code-location-84');
-  });
-});
-
-describe('the roles', () => {
-  it('reads a page with one ListRoles, MaxItems 50 and the marker given, and keeps the Marker only when IsTruncated', async () => {
-    engine.answer = () =>
-      new Response(
-        `<ListRolesResponse><ListRolesResult><IsTruncated>true</IsTruncated><Marker>m-2</Marker><Roles>${roleXml('a-role')}${roleXml('top', '/')}</Roles></ListRolesResult></ListRolesResponse>`,
-        { status: 200, headers: XML_HEADERS },
-      );
-
-    const page = await listRoles(endpoint, 'm-1', signal());
-
-    expect(engine.operations()).toEqual(['ListRoles']);
-    const params = new URLSearchParams(engine.sent[0]?.body);
-    expect(params.get('MaxItems')).toBe('50');
-    expect(params.get('Marker')).toBe('m-1');
-    expect(page).toEqual({
-      roles: [
-        { name: 'a-role', arn: 'arn:aws:iam::000000000000:role/service-role/a-role', path: '/service-role/' },
-        { name: 'top', arn: 'arn:aws:iam::000000000000:role/top', path: '/' },
-      ],
-      nextMarker: 'm-2',
-    });
-
-    engine.answer = () =>
-      new Response(
-        `<ListRolesResponse><ListRolesResult><IsTruncated>false</IsTruncated><Marker>m-3</Marker><Roles>${roleXml('b')}</Roles></ListRolesResult></ListRolesResponse>`,
-        { status: 200, headers: XML_HEADERS },
-      );
-    const last = await listRoles(endpoint, undefined, signal());
-
-    expect(new URLSearchParams(engine.sent[1]?.body).has('Marker')).toBe(false);
-    expect(last).not.toHaveProperty('nextMarker');
   });
 });
 
@@ -1132,19 +1097,19 @@ describe('a failure', () => {
     expect(engine.sent).toHaveLength(0);
   });
 
-  it.each([
-    ['GetFunction', () => readFunction(endpoint, 'f', signal())],
-    ['ListRoles', () => listRoles(endpoint, undefined, signal())],
-  ])('of %s names that operation', async (operation, call) => {
-    engine.answer = (request) =>
-      request.url.pathname === '/'
-        ? iamError(403, 'AccessDenied', 'refused')
-        : request.operation === 'GetFunction'
-          ? lambdaError(403, 'AccessDeniedException', 'refused')
-          : defaultAnswer(request);
+  it.each([['GetFunction', () => readFunction(endpoint, 'f', signal())]])(
+    'of %s names that operation',
+    async (operation, call) => {
+      engine.answer = (request) =>
+        request.url.pathname === '/'
+          ? iamError(403, 'AccessDenied', 'refused')
+          : request.operation === 'GetFunction'
+            ? lambdaError(403, 'AccessDeniedException', 'refused')
+            : defaultAnswer(request);
 
-    expect(await failure(call())).toEqual({ kind: 'access-denied', operation, message: 'refused' });
-  });
+      expect(await failure(call())).toEqual({ kind: 'access-denied', operation, message: 'refused' });
+    },
+  );
 
   it.each([
     ['501', () => iamError(501, 'NotImplemented', 'no'), { kind: 'not-implemented', operation: 'CreateRole' }],
@@ -1177,7 +1142,6 @@ describe('an aborted request', () => {
     const calls: ((s: AbortSignal) => Promise<unknown>)[] = [
       (s) => listFunctions(endpoint, { pageSize: 25 }, s),
       (s) => readFunction(endpoint, 'f', s),
-      (s) => listRoles(endpoint, undefined, s),
       (s) =>
         createFunction(
           endpoint,
@@ -1294,7 +1258,65 @@ describe('invoking a function', () => {
   });
 });
 
+describe('the function detail’s optional configuration and tags', () => {
+  it.each([{}, { KMSKeyArn: '', VpcConfig: { VpcId: '', SubnetIds: [], SecurityGroupIds: [] } }])(
+    'omits configuration members with no value (%j)',
+    async (extra) => {
+      engine.answer = (request) =>
+        request.operation === 'GetFunction'
+          ? json(200, { Configuration: functionItem('orders', extra) })
+          : defaultAnswer(request);
+
+      const read = await readFunction(endpoint, 'orders', signal());
+
+      expect(read.found).toBe(true);
+      if (!read.found) throw new Error('No function');
+      for (const key of ['ephemeralStorage', 'kmsKeyArn', 'vpcId', 'subnetIds', 'securityGroupIds']) {
+        expect(read.function).not.toHaveProperty(key);
+      }
+    },
+  );
+
+  const arn = 'arn:aws:lambda:us-east-1:000000000000:function:orders';
+
+  it.each([
+    {
+      response: { Tags: { Zeta: '<script>', Alpha: '' } },
+      rows: [
+        { key: 'Zeta', value: '<script>' },
+        { key: 'Alpha', value: '' },
+      ],
+    },
+    { response: {}, rows: [] },
+  ])('reads ListTags by ARN and returns tags in response order ($response)', async ({ response, rows }) => {
+    engine.answer = () => json(200, response);
+    await expect(listFunctionTags(endpoint, arn, signal())).resolves.toEqual(rows);
+    expect(engine.operations()).toEqual(['ListTags']);
+    expect(decodeURIComponent(engine.sent[0]?.url.pathname ?? '')).toBe(`/2017-03-31/tags/${arn}`);
+  });
+
+  it('keeps ListTags 501 as the not-implemented failure', async () => {
+    engine.answer = () => lambdaError(501, 'NotImplemented', 'ListTags unavailable');
+    await expect(listFunctionTags(endpoint, arn, signal())).rejects.toMatchObject({
+      failure: { operation: 'ListTags', kind: 'not-implemented' },
+    });
+  });
+});
+
 describe('changing a function’s code', () => {
+  it('includes the requested architecture alongside the ZIP', async () => {
+    engine.answer = () => json(200, functionItem('orders'));
+    const bytes = storedZip('index.py', 'pass');
+
+    await updateFunctionCode(endpoint, 'orders', bytes, signal(), 'arm64');
+
+    expect(engine.operations()).toEqual(['UpdateFunctionCode']);
+    expect(JSON.parse(engine.sent[0]?.body ?? '{}')).toEqual({
+      ZipFile: btoa(String.fromCharCode(...bytes)),
+      Architectures: ['arm64'],
+    });
+  });
+
   it('sends one UpdateFunctionCode with the name and the bytes as ZipFile', async () => {
     engine.answer = () => json(200, functionItem('orders', { LastUpdateStatus: 'InProgress' }));
     const bytes = storedZip('lambda_function.py', 'def lambda_handler(event, context):\n    return 2\n');
@@ -1368,6 +1390,28 @@ describe('changing a function’s configuration', () => {
       },
     ],
     ['the last layer removal', { layers: [] }, { Layers: [] }],
+    [
+      'a different role',
+      { role: 'arn:aws:iam::000000000000:role/new' },
+      { Role: 'arn:aws:iam::000000000000:role/new' },
+    ],
+    ['ephemeral storage', { ephemeralStorage: 2048 }, { EphemeralStorage: { Size: 2048 } }],
+    [
+      'the subnet and group selection',
+      { vpcConfig: { subnetIds: ['subnet-a', 'subnet-b'], securityGroupIds: ['sg-a'] } },
+      { VpcConfig: { SubnetIds: ['subnet-a', 'subnet-b'], SecurityGroupIds: ['sg-a'] } },
+    ],
+    [
+      'leaving the VPC',
+      { vpcConfig: { subnetIds: [], securityGroupIds: [] } },
+      { VpcConfig: { SubnetIds: [], SecurityGroupIds: [] } },
+    ],
+    [
+      'a key ARN',
+      { kmsKeyArn: 'arn:aws:kms:us-east-1:000000000000:key/new' },
+      { KMSKeyArn: 'arn:aws:kms:us-east-1:000000000000:key/new' },
+    ],
+    ['the default key', { kmsKeyArn: '' }, { KMSKeyArn: '' }],
   ])('sends one request holding exactly the fields of %s', async (_, change, body) => {
     engine.answer = () => json(200, functionItem('orders', { LastUpdateStatus: 'InProgress' }));
 

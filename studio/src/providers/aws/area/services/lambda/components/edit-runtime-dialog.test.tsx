@@ -8,6 +8,7 @@ import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type FlashResult, type PageFlash } from '../../../components/page-flash';
 import type { ConfigurationChange, LambdaFunction } from '../api';
 import type { ChangeCallbacks, FunctionChange } from '../queries';
+import { RUNTIMES } from '../runtimes';
 import { EditRuntimeDialog } from './edit-runtime-dialog';
 
 // "Edit" of "Runtime settings" (issue 516, test criteria "Unit s3 — components/edit-runtime-dialog.test.tsx"). The
@@ -223,7 +224,9 @@ describe('the dialog "Edit runtime settings"', () => {
     });
 
     expect(screen.getByRole('dialog', { name: 'Edit runtime settings' })).toBe(dialog);
-    expect(norm(createWrapper(dialog).findAlert()?.findContent().getElement().textContent)).toBe(
+    const alert = createWrapper(dialog).findAlert();
+    expect(norm(alert?.findHeader()?.getElement().textContent)).toBe('UpdateFunctionConfiguration failed');
+    expect(norm(alert?.findContent().getElement().textContent)).toBe(
       'ResourceConflictException: An update is in progress for resource: orders',
     );
     expect(handlerInput(dialog).value).toBe('typed.handler');
@@ -262,24 +265,65 @@ describe('the dialog "Edit runtime settings"', () => {
     expect(changes()).toHaveLength(1);
   });
 
-  it('a function of java21: "Runtime" holds the ten and java21, selected', async () => {
+  it('describes the first ten runtimes by identifier and leaves the others without a description', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const select = field(dialog, 'Runtime').findControl()?.findSelect();
+    if (select == null) throw new Error('Expected a runtime select');
+    select.openDropdown();
+    for (const [index, { value }] of RUNTIMES.entries()) {
+      const option = select.findDropdown().findOptionByValue(value);
+      expect(option).not.toBeNull();
+      if (index < 10) expect(option?.findDescription()?.getElement().textContent).toBe(value);
+      else expect(option?.findDescription()).toBeNull();
+    }
+  });
+
+  it('filters runtimes by display name and identifier', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const runtime = field(dialog, 'Runtime').findControl()?.findSelect();
+    runtime?.openDropdown();
+    const filter = runtime?.findFilteringInput();
+    expect(filter?.findNativeInput().getElement()).toHaveAccessibleName('Find runtimes');
+
+    filter?.setInputValue('Node.js 22.x');
+    expect(runtime?.findDropdown().findOptions()).toHaveLength(1);
+    expect(runtime?.findDropdown().findOptionByValue('nodejs22.x')).not.toBeNull();
+    filter?.setInputValue('python3.13');
+    expect(runtime?.findDropdown().findOptions()).toHaveLength(1);
+    expect(runtime?.findDropdown().findOptionByValue('python3.13')).not.toBeNull();
+    filter?.setInputValue('unknown runtime');
+    expect(runtime?.findDropdown().findOptions()).toHaveLength(0);
+    expect(runtime?.findDropdown().findFooterRegion()?.getElement()).toHaveTextContent('No runtimes match');
+  });
+
+  it('keeps a runtime absent from the list selected and described', async () => {
+    renderDialog({ fn: { ...ORDERS, runtime: 'custom-runtime' } });
+    const dialog = await openDialog();
+    expect(selectedRuntime(dialog)).toContain('custom-runtime');
+    expect(selectedRuntime(dialog)).toContain("Not in the emulator's list");
+  });
+
+  it('saves java21 and keeps the handler unchanged', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const select = field(dialog, 'Runtime').findControl()?.findSelect();
+    select?.openDropdown();
+    select?.selectOptionByValue('java21');
+    expect(handlerInput(dialog).value).toBe(ORDERS.handler);
+
+    fireEvent.click(button(dialog, 'Save'));
+
+    expect(changes().map(({ input }) => input)).toEqual([{ runtime: 'java21', handler: ORDERS.handler }]);
+  });
+
+  it('a function of java21: "Runtime" holds the offered runtimes alone, with java21 selected', async () => {
     renderDialog({ fn: { ...ORDERS, runtime: 'java21' } });
     const dialog = await openDialog();
 
     expect(selectedRuntime(dialog)).toBe('java21');
-    expect(runtimeLabels(dialog)).toEqual([
-      'Node.js 24.x',
-      'Node.js 22.x',
-      'Node.js 20.x',
-      'Node.js 18.x',
-      'Python 3.14',
-      'Python 3.13',
-      'Python 3.12',
-      'Python 3.11',
-      'Python 3.10',
-      'Python 3.9',
-      'java21',
-    ]);
+    expect(runtimeLabels(dialog)).toEqual(RUNTIMES.map(({ label }) => label));
   });
 
   it('not ready: "Save" is unavailable with "Wait until the function is ready."; nothing sent', async () => {

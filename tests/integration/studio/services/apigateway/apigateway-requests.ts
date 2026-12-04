@@ -64,9 +64,10 @@ export interface ApiRow {
   endpointTypes: readonly string[];
 }
 
-export type NewApi =
-  | { kind: 'REST'; name: string; description: string; endpointType: 'EDGE' | 'REGIONAL' | 'PRIVATE' }
-  | { kind: 'HTTP'; name: string; description: string; defaultStage: 'create' | 'skip' };
+export type NewApi = { name: string; description: string; tags?: Record<string, string> } & (
+  | { kind: 'REST'; endpointType: 'EDGE' | 'REGIONAL' | 'PRIVATE'; cloneFrom?: string }
+  | { kind: 'HTTP'; defaultStage: 'create' | 'skip' }
+);
 
 export interface LambdaFunction {
   name: string;
@@ -156,7 +157,6 @@ export interface TestApi {
 }
 
 export interface LambdaApi {
-  readFunctions(endpoint: string, marker: string | undefined, signal: AbortSignal): Promise<TokenPage<LambdaFunction>>;
   readPolicy(endpoint: string, functionArn: string, signal: AbortSignal): Promise<unknown[] | null>;
 }
 
@@ -201,7 +201,12 @@ export interface V2RouteChangeApi {
 }
 
 export interface V2StageApi {
-  createV2Stage(endpoint: string, apiId: string, input: { stageName: string; autoDeploy: boolean }, signal: AbortSignal): Promise<void>;
+  createV2Stage(
+    endpoint: string,
+    apiId: string,
+    input: { stageName: string; autoDeploy: boolean; description?: string; tags?: Record<string, string> },
+    signal: AbortSignal,
+  ): Promise<void>;
   deployV2Stage(endpoint: string, apiId: string, stageName: string, signal: AbortSignal): Promise<void>;
   deleteV2Stage(endpoint: string, apiId: string, stageName: string, signal: AbortSignal): Promise<void>;
 }
@@ -235,6 +240,20 @@ export const restStageApi = (studio: StudioCode) => studio.load<RestStageApi>(`$
 export const methodCreateApi = (studio: StudioCode) => studio.load<MethodCreateApi>(`${SOURCE}/method-create-api.ts`);
 export const testApi = (studio: StudioCode) => studio.load<TestApi>(`${SOURCE}/test-api.ts`);
 export const lambdaApi = (studio: StudioCode) => studio.load<LambdaApi>(`${SOURCE}/lambda-api.ts`);
+
+/** The area's source of the functions a method's and a route's form choose from (issue 680: it replaced `readFunctions`). */
+export interface FunctionChoices {
+  lambdaFunctionChoices(endpoint: string | undefined): {
+    read(
+      endpoint: string,
+      text: string | undefined,
+      marker: string | undefined,
+      signal: AbortSignal,
+    ): Promise<TokenPage<LambdaFunction>>;
+  };
+}
+export const functionChoices = (studio: StudioCode) =>
+  studio.load<FunctionChoices>('providers/aws/area/components/lambda-function-choices.ts');
 export const permissionOf = (studio: StudioCode) => studio.load<Permission>(`${SOURCE}/permission.ts`);
 export const v2Api = (studio: StudioCode) => studio.load<V2Api>(`${SOURCE}/v2-api.ts`);
 export const routeCreateApi = (studio: StudioCode) => studio.load<RouteCreateApi>(`${SOURCE}/route-create-api.ts`);

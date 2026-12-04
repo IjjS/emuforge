@@ -1,18 +1,23 @@
-import Alert from '@cloudscape-design/components/alert';
+import Alert, { type AlertProps } from '@cloudscape-design/components/alert';
 import AttributeEditor from '@cloudscape-design/components/attribute-editor';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
+import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
-import { actionFailureItem } from '../../../components/failure-states';
+import { ChoiceSelect } from '../../../components/choice-select';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
+import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import { checkVariableRows, NOT_READY, variablesOf, type VariableRow } from '../configuration-form';
-import { useUpdateFunctionConfiguration } from '../queries';
+import { useHeldChoices, useUpdateFunctionConfiguration } from '../queries';
 import type { EditDialogProps } from './edit-runtime-dialog';
+import { HeldChoiceFailure } from './held-choice-failure';
 
 // "Edit" of "Environment variables" on the tab "Configuration" (issue 516, design "Task 5"): rows of "Key" and
 // "Value", added, changed and removed, sent as the whole map in one `UpdateFunctionConfiguration`; `{}` when no row is
@@ -20,14 +25,45 @@ import type { EditDialogProps } from './edit-runtime-dialog';
 // the emulator and shown as it answers.
 
 /** The dialog "Edit environment variables". */
-export function EditVariablesDialog({ fn, name, engineOrigin, ready, onClose }: EditDialogProps) {
+export function EditVariablesDialog({
+  fn,
+  name,
+  engineOrigin,
+  ready,
+  onClose,
+  connection = { engineOrigin, result: undefined },
+}: EditDialogProps) {
+  const [startingArn] = useState(fn.kmsKeyArn);
+  const [key, setKey] = useState<KmsKeyChoice | undefined>(() =>
+    startingArn === undefined ? undefined : { arn: startingArn, id: startingArn, aliases: [] },
+  );
+  const source = kmsKeyChoices(engineOrigin, { spec: 'SYMMETRIC_DEFAULT' });
+  const heldKeys = useHeldChoices(source, startingArn === undefined ? [] : [startingArn]);
+  const isHeld = startingArn !== undefined && key?.arn === startingArn;
+  const selected = isHeld ? (heldKeys.items?.get(startingArn) ?? key) : key;
+  const missing = isHeld && heldKeys.items !== undefined && !heldKeys.items.has(startingArn);
+  const described = {
+    ...source,
+    optionOf: (choice: KmsKeyChoice) =>
+      missing && choice === selected
+        ? { value: choice.arn, label: choice.arn, description: "Not in the emulator's list" }
+        : source.optionOf(choice),
+  };
   const [rows, setRows] = useState<VariableRow[]>(() => fn.environment.map(({ key, value }) => ({ key, value })));
   const [keyErrors, setKeyErrors] = useState<(string | undefined)[]>([]);
   const [failure, setFailure] = useState<FlashItem>();
+  const failureRef = useRef<AlertProps.Ref>(null);
+  const pickerRef = useRef<SelectProps.Ref>(null);
   const keyRefs = useRef<(InputProps.Ref | null)[]>([]);
   const flash = usePageFlash();
   const update = useUpdateFunctionConfiguration(engineOrigin, name);
   const pending = update.isPending;
+
+  useEffect(() => {
+    if (failure !== undefined) {
+      failureRef.current?.focus();
+    }
+  }, [failure]);
 
   const handleDismiss = () => {
     if (!pending) {
@@ -52,14 +88,17 @@ export function EditVariablesDialog({ fn, name, engineOrigin, ready, onClose }: 
     }
     setFailure(undefined);
     update.mutate(
-      { variables: variablesOf(rows) },
+      {
+        variables: variablesOf(rows),
+        ...(key?.arn === startingArn ? {} : { kmsKeyArn: key?.arn ?? '' }),
+      },
       {
         onSuccess: () => {
           flash.show([{ type: 'success', content: `Environment variables of ${name} saved.` }]);
           onClose();
         },
         onError: (failed) => {
-          setFailure(actionFailureItem(failed, `Saving the environment variables of ${name}`, engineOrigin));
+          setFailure(actionFailureItem(failed, failed.operation, engineOrigin));
         },
       },
     );
@@ -93,6 +132,13 @@ export function EditVariablesDialog({ fn, name, engineOrigin, ready, onClose }: 
       }
     >
       <SpaceBetween size="m">
+        {failure !== undefined && (
+          <div role="alert">
+            <Alert ref={failureRef} type={failure.type} header={failure.header}>
+              {failure.content}
+            </Alert>
+          </div>
+        )}
         <AttributeEditor<VariableRow>
           items={rows}
           addButtonText="Add variable"
@@ -136,11 +182,32 @@ export function EditVariablesDialog({ fn, name, engineOrigin, ready, onClose }: 
             },
           ]}
         />
-        {failure !== undefined && (
-          <Alert type={failure.type} header={failure.header}>
-            {failure.content}
-          </Alert>
-        )}
+        <FormField label="Encryption key" description="Only enabled symmetric keys.">
+          <ChoiceSelect
+            source={described}
+            connection={connection}
+            things="keys"
+            fixed="Default key"
+            fixedDescription="The function's key is removed."
+            triggerVariant={missing ? 'option' : undefined}
+            value={selected}
+            onChange={setKey}
+            selectRef={pickerRef}
+          />
+          {isHeld && (
+            <HeldChoiceFailure
+              state={
+                heldKeys.failure === undefined
+                  ? undefined
+                  : readFailureState(heldKeys.failure, connection, 'encryption key')
+              }
+              loading={heldKeys.loading}
+              recovered={heldKeys.items !== undefined}
+              onRetry={heldKeys.refresh}
+              pickerRef={pickerRef}
+            />
+          )}
+        </FormField>
       </SpaceBetween>
     </AreaModal>
   );

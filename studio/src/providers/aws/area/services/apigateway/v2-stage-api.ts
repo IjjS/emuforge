@@ -9,21 +9,30 @@ export const DELETE_STAGE = 'DeleteStage';
 export interface V2StageInput {
   stageName: string;
   autoDeploy: boolean;
+  description?: string;
+  tags?: Record<string, string>;
 }
 
 export async function createV2Stage(
   endpoint: string,
   apiId: string,
-  { stageName, autoDeploy }: V2StageInput,
+  { stageName, autoDeploy, description, tags }: V2StageInput,
   signal: AbortSignal,
 ): Promise<void> {
   await sendV2(
     endpoint,
     CREATE_STAGE,
     (client, abortSignal) =>
-      client.send(new CreateStageCommand({ ApiId: apiId, StageName: stageName, AutoDeploy: autoDeploy }), {
-        abortSignal,
-      }),
+      client.send(
+        new CreateStageCommand({
+          ApiId: apiId,
+          StageName: stageName,
+          AutoDeploy: autoDeploy,
+          ...(description && { Description: description }),
+          ...(tags !== undefined && { Tags: tags }),
+        }),
+        { abortSignal },
+      ),
     signal,
   );
 }
