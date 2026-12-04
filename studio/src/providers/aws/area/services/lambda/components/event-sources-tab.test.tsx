@@ -89,7 +89,11 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function Page() {
+function Page({
+  onCreateDraftChange,
+}: {
+  onCreateDraftChange: ((draft: EventSourceDraft | undefined) => void) | undefined;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const [messages, show] = useState<FlashResult>();
   const [createDraft, setCreateDraft] = useState<EventSourceDraft>();
@@ -109,7 +113,10 @@ function Page() {
             connection={connection}
             ready
             createDraft={createDraft}
-            onCreateDraftChange={setCreateDraft}
+            onCreateDraftChange={(draft) => {
+              setCreateDraft(draft);
+              onCreateDraftChange?.(draft);
+            }}
           />
         </div>
       </PageFlashContext.Provider>
@@ -117,12 +124,12 @@ function Page() {
   );
 }
 
-function open() {
+function open(onCreateDraftChange?: (draft: EventSourceDraft | undefined) => void) {
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <Page />
+        <Page onCreateDraftChange={onCreateDraftChange} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -433,12 +440,14 @@ it('U8: shows a delete refusal and keeps the row', async () => {
 
 it('U9: leaves Add event source visible and disabled when creation is unsupported', async () => {
   write = () => refusal('Not supported', 501);
-  open();
+  const onCreateDraftChange = vi.fn();
+  open(onCreateDraftChange);
   await waitFor(() => row());
   const { submit } = await add(FIFO_ARN);
   submit();
   await waitFor(() => expect(flash().findHeader()?.getElement()).toHaveTextContent('Not implemented by the emulator'));
   expect(flashContent()).toHaveTextContent('CreateEventSourceMapping');
+  expect(onCreateDraftChange).toHaveBeenLastCalledWith(undefined);
   expect(button('Add event source')).toBeDisabled();
   await waitFor(() => expect(refresh()).toHaveFocus());
 });

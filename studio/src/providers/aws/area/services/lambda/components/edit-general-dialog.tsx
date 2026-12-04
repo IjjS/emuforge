@@ -137,7 +137,7 @@ export function EditGeneralDialog({
           onClose();
         },
         onError: (failed) => {
-          setFailure(actionFailureItem(failed, `Saving the general configuration of ${name}`, engineOrigin));
+          setFailure(actionFailureItem(failed, failed.operation, engineOrigin));
         },
       },
     );

@@ -296,7 +296,7 @@ describe('the dialog "Edit general configuration"', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit' }));
   });
 
-  it('a refusal of the emulator: the dialog stays with the code and message, the fields as typed', async () => {
+  it('keeps the dialog and typed fields on refusal and shows the operation, code and reason', async () => {
     renderDialog();
     const dialog = await openDialog();
     type(dialog, 'Description', 'typed');
@@ -312,7 +312,9 @@ describe('the dialog "Edit general configuration"', () => {
     });
 
     expect(screen.getByRole('dialog', { name: 'Edit general configuration' })).toBe(dialog);
-    expect(norm(createWrapper(dialog).findAlert()?.findContent().getElement().textContent)).toBe(
+    const alert = createWrapper(dialog).findAlert();
+    expect(alert?.findHeader()?.getElement()).toHaveTextContent('UpdateFunctionConfiguration failed');
+    expect(norm(alert?.findContent().getElement().textContent)).toBe(
       'ResourceConflictException: An update is in progress for resource: orders',
     );
     expect(control(dialog, 'Description').value).toBe('typed');
