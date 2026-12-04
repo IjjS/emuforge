@@ -138,7 +138,7 @@ test('studio.apigateway-request-create-routes', async ({ ctx, studio }) => {
     "its integration with the function's ARN and that payload version",
   ).toEqual({ type: 'AWS_PROXY', uri: fn.arn, payload: '1.0' });
   const given = await policyStatements(d.lambda, fn.name);
-  expect(given.filter((statement) => allowsApi(statement, id)).length, "a statement in the function's policy for this API (AG3, AG4)").toBe(1);
+  expect(given.filter((statement) => allowsApi(statement, id, fn.arn)).length, "a statement in the function's policy for this API (AG3, AG4)").toBe(1);
 
   expect(
     await createRoute(studio.endpoint, id, { key: 'POST /fn', authorization: 'NONE', integration: { kind: 'lambda', function: chosen, payload: '2.0', allow: false } }, studio.signal),

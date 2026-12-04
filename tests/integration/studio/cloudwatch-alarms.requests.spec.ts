@@ -27,13 +27,12 @@ import {
   deleteApi,
   everyPage,
   firstState,
-  HISTORY_WORDS,
   historyDirect,
   historyGivesToken,
   metricAlarmDirect,
   namesOf,
   oneAlarmDirect,
-  STATE_CHANGE_WORD,
+  sameItems,
   STUDIO_STATES,
   tagsApi,
   tagsDirect,
@@ -250,14 +249,22 @@ test('studio.cloudwatch-request-alarm-history', async ({ ctx, studio }) => {
   expect(pages.length, 'and a token').toBeGreaterThan(1);
   const items = pages.flat();
   expect(items.length, 'the pages hold as many items as the emulator reports').toBe(direct.length);
+  // Studio's word of each raw type the history holds: the check holds neither the types nor the words.
+  const wordOf = new Map<string, string>();
   for (const item of items) {
-    const same = direct.filter(
-      (given) => given.Timestamp !== undefined && Math.round(given.Timestamp * 1000) === item.time?.getTime() && given.HistorySummary === item.summary,
-    );
+    const same = sameItems(item, direct);
     expect(same.length, `an item of the direct answer at ${String(item.time?.toISOString())} with the summary ${String(item.summary)}`).toBeGreaterThan(0);
-    expect(HISTORY_WORDS as readonly (string | undefined)[], `the type ${String(item.type)} is one of Studio's three words (CW6)`).toContain(item.type);
-    expect(same.map((given) => given.HistoryItemType), `the type ${String(item.type)} is not the raw value (CW6)`).not.toContain(item.type);
+    const raws = [...new Set(same.map((given) => given.HistoryItemType ?? ''))];
+    expect((item.type ?? '').trim(), 'the type of an item is a word (CW6)').not.toBe('');
+    expect(raws, `the type ${String(item.type)} is not the raw value (CW6)`).not.toContain(item.type);
+    if (raws.length !== 1) continue;
+    const raw = raws[0]!;
+    expect(wordOf.get(raw) ?? item.type, `every item of the raw type ${raw} has one word`).toBe(item.type);
+    wordOf.set(raw, item.type ?? '');
   }
+  expect(wordOf.size, 'Given: the history holds items of more than one type').toBeGreaterThan(1);
+  expect(new Set(wordOf.values()).size, 'items of different raw types have different words (CW6)').toBe(wordOf.size);
+  expect(new Set(items.map((item) => item.type)).size, "at most Studio's three words over the history (CW6)").toBeLessThanOrEqual(3);
 });
 
 test('studio.cloudwatch-request-try-an-alarm', async ({ ctx, studio }) => {
@@ -270,19 +277,30 @@ test('studio.cloudwatch-request-try-an-alarm', async ({ ctx, studio }) => {
   // The rule names the log alarm, whose state nothing in this check sets.
   const composite = await seeded.compositeAlarm(`${prefix}-composite`, `ALARM("${log}")`);
   const first = await firstState(ctx, seeded.port, name);
-  const stateChanges = async () =>
-    (await everyPage((token) => pageApi.readAlarmHistory(studio.endpoint, name, token, studio.signal))).flat().filter((item) => item.type === STATE_CHANGE_WORD).length;
+  const history = async () => (await everyPage((token) => pageApi.readAlarmHistory(studio.endpoint, name, token, studio.signal))).flat();
 
   // Studio's three, each after another state: the one the alarm is in goes last.
   const order = [...STUDIO_STATES.filter((state) => state !== first), ...STUDIO_STATES.filter((state) => state === first)];
   expect([...order].sort(), "Given: each of Studio's three states").toEqual([...STUDIO_STATES].sort());
   for (const state of order) {
-    const before = await stateChanges();
+    const before = await history();
+    const directBefore = await historyDirect(ctx, seeded.port, name);
     const reason = `tried ${state}`;
     await api.setAlarmState(studio.endpoint, name, state, reason, studio.signal);
     const alarm = await metricAlarmDirect(ctx, seeded.port, name);
     expect({ state: alarm.StateValue, reason: alarm.StateReason }, `setAlarmState ${state}: the emulator reports the state and the reason`).toEqual({ state, reason });
-    expect(await stateChanges(), `setAlarmState ${state}: readAlarmHistory gives one more change of state`).toBe(before + 1);
+    // The change of state is the item the direct history gained; Studio's word for it is that of the item of
+    // Studio's read that matches it, and the check holds neither the type nor the word.
+    const directAfter = await historyDirect(ctx, seeded.port, name);
+    const gained = directAfter.slice(0, directAfter.length - directBefore.length);
+    expect(gained.length, `Given: the direct history gained one item by setting ${state}`).toBe(1);
+    const after = await history();
+    const word = after.find((item) => sameItems(item, gained).length > 0)?.type;
+    expect((word ?? '').trim(), `setAlarmState ${state}: readAlarmHistory gives the item of the change, with a word for its type`).not.toBe('');
+    expect(
+      after.filter((item) => item.type === word).length,
+      `setAlarmState ${state}: readAlarmHistory gives one more item of the type Studio words as a state change`,
+    ).toBe(before.filter((item) => item.type === word).length + 1);
   }
 
   const sentState = another(await stateDirect(ctx, seeded.port, composite));

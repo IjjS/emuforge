@@ -36,6 +36,7 @@ import {
   restStageApi,
   rootId,
   sourceArn,
+  sourceOf,
   testApi,
   testAvailability,
   UNCALLED_ADDRESS,
@@ -402,7 +403,7 @@ test('studio.apigateway-request-create-methods', async ({ ctx, studio }) => {
   const proxy = await d.rest.getIntegration(at('POST'));
   expect({ type: proxy.type, uri: proxy.uri }, 'a Lambda proxy integration whose URI names the function').toEqual({ type: 'AWS_PROXY', uri: lambdaUri(fn.arn) });
   const given = await policyStatements(d.lambda, fn.name);
-  expect(given.filter((statement) => allowsApi(statement, id)).length, 'a statement that lets API Gateway invoke it for this API (AG3, AG4)').toBe(1);
+  expect(given.filter((statement) => allowsApi(statement, id, fn.arn)).length, 'a statement that lets API Gateway invoke it for this API (AG3, AG4)').toBe(1);
 
   expect(
     await createMethod(studio.endpoint, id, input('PUT', { kind: 'lambda', function: chosen, allow: false }), studio.signal),
@@ -445,12 +446,12 @@ test('studio.apigateway-request-lambda-permission', async ({ ctx, studio }) => {
   const same = await d.makeFunction('same');
   const taken = await d.makeFunction('taken');
   await d.lambda.addPermission(permissionInput(id, same.arn));
-  await d.lambda.addPermission({ ...permissionInput(id, taken.arn), SourceArn: sourceArn('another000') });
+  await d.lambda.addPermission({ ...permissionInput(id, taken.arn), SourceArn: sourceArn('another000', taken.arn) });
   const sameBefore = await policyStatements(d.lambda, same.name);
   const takenBefore = await policyStatements(d.lambda, taken.name);
   expect(await policyStatements(d.lambda, none.name), 'Given: the first has no policy').toEqual([]);
-  expect(sameBefore.map((statement) => allowsApi(statement, id)), "Given: the second holds a statement for the API's source").toEqual([true]);
-  expect(takenBefore.map((statement) => allowsApi(statement, id)), 'Given: the third holds one for another source').toEqual([false]);
+  expect(sameBefore.map((statement) => allowsApi(statement, id, same.arn)), "Given: the second holds a statement for the API's source").toEqual([true]);
+  expect(takenBefore.map((statement) => allowsApi(statement, id, taken.arn)), 'Given: the third holds one for another source').toEqual([false]);
 
   expect(await readPolicy(studio.endpoint, none.arn, studio.signal), 'readPolicy of the first: no statement (AG2)').toBeNull();
   expect(await readPolicy(studio.endpoint, same.arn, studio.signal), 'readPolicy of the second: its statement').toEqual(sameBefore);
@@ -463,10 +464,10 @@ test('studio.apigateway-request-lambda-permission', async ({ ctx, studio }) => {
       effect: statement.Effect,
       action: statement.Action,
       principal: statement.Principal?.Service,
-      source: statement.Condition?.ArnLike?.['AWS:SourceArn'],
+      source: sourceOf(statement),
     })),
-    'the emulator reports the statement permissionInput builds (AG3, AG4)',
-  ).toEqual([{ sid: built.StatementId, effect: 'Allow', action: built.Action, principal: built.Principal, source: built.SourceArn }]);
+    'the emulator reports the statement permissionInput builds, with the effect of the one added directly (AG3, AG4)',
+  ).toEqual([{ sid: built.StatementId, effect: sameBefore[0]?.Effect, action: built.Action, principal: built.Principal, source: built.SourceArn }]);
 
   expect(await allowApiInvocation(studio.endpoint, id, same.arn, studio.signal), 'of the second: given (AG3)').toEqual({ kind: 'given' });
   expect(await policyStatements(d.lambda, same.name), 'and the policy is as it was').toEqual(sameBefore);

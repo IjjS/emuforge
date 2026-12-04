@@ -172,11 +172,12 @@ export const cloudwatchFormat = (studio: StudioCode) => studio.load<Format>(`${S
  */
 export const STUDIO_STATES = ['OK', 'ALARM', 'INSUFFICIENT_DATA'] as const;
 
-/** Studio's three words for the type of a history item (`alarm-page-api.ts`). */
-export const HISTORY_WORDS = ['Configuration', 'State', 'Action'] as const;
-
-/** Studio's word for a history item that is a change of state. */
-export const STATE_CHANGE_WORD = 'State';
+/** The items of `direct` a history item of Studio's read matches: the same time and the same summary. */
+export function sameItems(item: StudioHistoryItem, direct: readonly DirectHistoryItem[]): DirectHistoryItem[] {
+  return direct.filter(
+    (given) => given.Timestamp !== undefined && Math.round(given.Timestamp * 1000) === item.time?.getTime() && given.HistorySummary === item.summary,
+  );
+}
 
 /** The most pages a list is followed before the check gives up. */
 const MOST_PAGES = 1000;

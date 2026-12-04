@@ -302,7 +302,6 @@ export const NO_SUCH_API = 'nope000000';
 // ---------------------------------------------------------------------------------------------------------------
 
 export const REGION = 'us-east-1';
-export const ACCOUNT = '000000000000';
 
 /** How long a check waits for the emulator to make a Lambda function ready. */
 const FUNCTION_READY_SECONDS = 120;
@@ -380,6 +379,8 @@ export function directClients(ctx: Ctx, port: number) {
       }),
     });
     roles.push(name);
+    const roleArn = role.Role?.Arn;
+    if (!roleArn) throw new Error(`CreateRole gave no ARN for ${name}`);
     const answer = answerOf(name);
     const code = `def handler(event, context):\n    return {"statusCode": 200, "body": ${JSON.stringify(answer)}}\n`;
     functions.push(name);
@@ -387,7 +388,7 @@ export function directClients(ctx: Ctx, port: number) {
       FunctionName: name,
       Runtime: 'python3.12',
       Handler: 'index.handler',
-      Role: role.Role?.Arn ?? `arn:aws:iam::${ACCOUNT}:role/${name}`,
+      Role: roleArn,
       Code: { ZipFile: storedZip('index.py', code) },
     });
     await waitUntilFunctionActiveV2({ client: lambda, maxWaitTime: FUNCTION_READY_SECONDS }, { FunctionName: name });
@@ -404,9 +405,14 @@ export function answerOf(functionName: string): string {
   return `answer of ${functionName}`;
 }
 
-/** The source ARN Studio's permission names for an API: every stage, method and path of it. */
-export function sourceArn(apiId: string): string {
-  return `arn:aws:execute-api:${REGION}:${ACCOUNT}:${apiId}/*/*/*`;
+/**
+ * The source ARN Studio's permission names for an API and a function: every stage, method and path of the API, in
+ * the region and the account of the ARN the emulator gave for the function.
+ */
+export function sourceArn(apiId: string, functionArn: string): string {
+  const [, , , region, account] = functionArn.split(':');
+  if (!region || !account) throw new Error(`the function's ARN ${functionArn} names no region and account`);
+  return `arn:aws:execute-api:${region}:${account}:${apiId}/*/*/*`;
 }
 
 /** The integration URI of a REST Lambda proxy integration to the function `arn`. */
@@ -466,16 +472,24 @@ export interface PolicyStatement {
   Principal?: { Service?: string };
   Action?: string;
   Resource?: string;
-  Condition?: { ArnLike?: Record<string, string> };
+  Condition?: Record<string, Record<string, string>>;
 }
 
-/** Whether `statement` allows API Gateway to invoke the function for the API's source ARN. */
-export function allowsApi(statement: PolicyStatement, apiId: string): boolean {
+/** The source ARN of a statement's condition, when the condition is one operator on `AWS:SourceArn`, as Studio reads it. */
+export function sourceOf(statement: PolicyStatement): string | undefined {
+  const operators = Object.values(statement.Condition ?? {});
+  return operators.length === 1 ? operators[0]?.['AWS:SourceArn'] : undefined;
+}
+
+/**
+ * Whether `statement` lets API Gateway invoke the function for the source ARN of `apiId`: the principal and the
+ * action are those `AddPermission` is sent, the source that of the API in the function's region and account.
+ */
+export function allowsApi(statement: PolicyStatement, apiId: string, functionArn: string): boolean {
   return (
-    statement.Effect === 'Allow' &&
     statement.Principal?.Service === 'apigateway.amazonaws.com' &&
     statement.Action === 'lambda:InvokeFunction' &&
-    statement.Condition?.ArnLike?.['AWS:SourceArn'] === sourceArn(apiId)
+    sourceOf(statement) === sourceArn(apiId, functionArn)
   );
 }
 
