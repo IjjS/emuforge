@@ -6,12 +6,13 @@ import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
-import Select from '@cloudscape-design/components/select';
+import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -59,7 +60,7 @@ const COLUMNS: TableProps.ColumnDefinition<ShardRecord>[] = [
     cell: ({ arrival }) => <ValueText kind="fixed" value={creationDateText(arrival)} />,
   },
   { id: 'size', header: 'Size (bytes)', cell: ({ data }) => data.byteLength },
-  { id: 'data', header: 'Data', width: '35%', cell: ({ data }) => <RecordDataView bytes={data} /> },
+  { id: 'data', header: 'Data', width: '35%', minWidth: '32ch', cell: ({ data }) => <RecordDataView bytes={data} /> },
 ];
 
 function readingStart(kind: RecordStart['kind'], date: string, time: string): RecordStart | 'date' | 'time' {
@@ -154,6 +155,7 @@ export function RecordsSection({
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [fieldError, setFieldError] = useState<'shard' | 'date' | 'time'>();
+  const shardSelectRef = useRef<SelectProps.Ref>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [putUnavailable, setPutUnavailable] = useState(false);
   const firstPage = useQuery({
@@ -177,7 +179,8 @@ export function RecordsSection({
 
   function handleRead() {
     if (shard === undefined) {
-      setFieldError('shard');
+      flushSync(() => setFieldError('shard'));
+      shardSelectRef.current?.focus();
       return;
     }
     const from = readingStart(start.value, date, time);
@@ -223,6 +226,7 @@ export function RecordsSection({
                 <ChoiceSelect
                   ariaLabel="Shard"
                   invalid={fieldError === 'shard' && !shard}
+                  selectRef={shardSelectRef}
                   source={{
                     key: [...KINESIS_KEY, 'record-shard-choices', name],
                     endpoint,
