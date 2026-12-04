@@ -154,7 +154,6 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
 
   const [held, setForm] = useState(CREATE_SERVICE_START);
   const [tried, setTried] = useState(false);
-  const [presetRevision, setPresetRevision] = useState(true);
   const [unsupportedReason, setUnsupportedReason] = useState<ReactNode>();
   const [duplicateName, setDuplicateName] = useState<string>();
   const unsupportedReasonId = useId();
@@ -182,8 +181,8 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
 
   const families = familyChoices(endpoint);
   const revisions = fargateRevisionChoices(endpoint, held.family);
-  const revisionList = usePagedChoices(revisions, presetRevision && held.family !== undefined, '');
-  const form = { ...held, revision: held.revision ?? (presetRevision ? revisionList.choices?.[0] : undefined) };
+  const revisionList = usePagedChoices(revisions, held.family !== undefined, '');
+  const form = { ...held, revision: held.revision ?? revisionList.choices?.[0] };
   const errors = tried ? createServiceMessages(form) : {};
   const tagCheck = tried ? checkServiceTags(form.tags) : undefined;
   const unsupported = unsupportedReason !== undefined;
@@ -355,7 +354,6 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
                     none="No task definitions"
                     onChange={(family) => {
                       if (form.family === family) return;
-                      if (form.family !== undefined) setPresetRevision(false);
                       setForm((current) => ({ ...current, family, revision: undefined }));
                     }}
                   />

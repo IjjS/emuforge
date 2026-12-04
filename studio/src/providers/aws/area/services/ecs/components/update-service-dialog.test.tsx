@@ -427,6 +427,19 @@ it('starts the network fields from the service and restores starting groups on r
   );
 });
 
+it('focuses security groups when the VPC change blocks the update', async () => {
+  open(service({ network: existingNetwork }));
+  const dialog = await screen.findByRole('dialog');
+  await replaceSubnet('subnet-b');
+  expect(within(dialog).getByText('Choose security groups for vpc-b')).toBeVisible();
+
+  within(dialog).getByRole('button', { name: 'Update' }).focus();
+  update(dialog);
+
+  expect(networkPicker('Security groups').findTrigger().getElement()).toHaveFocus();
+  expect(api.updateService).not.toHaveBeenCalled();
+});
+
 it('keeps unavailable starting subnet and group IDs selected and sends them with the public IP change', async () => {
   vi.mocked(groupChoices.readSecurityGroupsById).mockResolvedValue([]);
   open(service({ network: { ...existingNetwork, subnets: ['subnet-missing'], securityGroups: ['sg-missing'] } }));

@@ -3,9 +3,10 @@ import Button from '@cloudscape-design/components/button';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
 import Input from '@cloudscape-design/components/input';
+import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
@@ -122,6 +123,7 @@ function Dialog({
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
   const [updated, setUpdated] = useState(false);
+  const groupsRef = useRef<MultiselectProps.Ref>(null);
 
   const handleSubmit = () => {
     if (pending || updated) {
@@ -131,6 +133,9 @@ function Dialog({
     setMessages(found);
     const request = updateRequestOf(form, initial);
     if (request === undefined) {
+      if (form.network?.groupError !== undefined) {
+        groupsRef.current?.focus();
+      }
       return;
     }
     const signal = pageSignal();
@@ -212,6 +217,7 @@ function Dialog({
             starting={initial}
             value={form.network ?? initial}
             subnetError={messages.subnets}
+            groupsRef={groupsRef}
             onChange={(network) => setForm((current) => ({ ...current, network }))}
           />
           <Checkbox

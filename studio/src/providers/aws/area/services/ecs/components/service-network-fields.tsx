@@ -9,11 +9,16 @@ import { useState, type Ref } from 'react';
 import { ChoiceMultiselect } from '../../../components/choice-multiselect';
 import { NOT_IN_LIST } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { readSecurityGroupsById, type SecurityGroupChoice } from '../../../components/security-group-choices';
+import { ReadFailure, readFailureState } from '../../../components/failure-states';
+import {
+  readSecurityGroupsById,
+  securityGroupChoices,
+  type SecurityGroupChoice,
+} from '../../../components/security-group-choices';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
-import { noEndpoint } from '../../../components/use-token-listing';
+import { failureOf, noEndpoint } from '../../../components/use-token-listing';
 import type { SubnetChoice } from '../../../lib/ec2-network-choices';
-import { runGroupChoices, runSubnetChoices } from '../run-queries';
+import { runSubnetChoices } from '../run-queries';
 import type { ServiceNetworkDraft } from '../update-form';
 
 const PUBLIC_IP_DESCRIPTION =
@@ -67,6 +72,10 @@ function MissingChoices({ ids }: { ids: ReadonlySet<string> }) {
   ));
 }
 
+function subnetVpc(subnets: readonly SubnetChoice[]) {
+  return subnets.find(({ vpcId }) => vpcId !== undefined)?.vpcId;
+}
+
 interface ServiceNetworkFieldsProps {
   connection: AreaConnection;
   value: ServiceNetworkDraft;
@@ -74,6 +83,7 @@ interface ServiceNetworkFieldsProps {
   starting?: ServiceNetworkDraft;
   subnetError?: string | undefined;
   subnetsRef?: Ref<MultiselectProps.Ref>;
+  groupsRef?: Ref<MultiselectProps.Ref>;
 }
 
 export function ServiceNetworkFields({
@@ -83,12 +93,13 @@ export function ServiceNetworkFields({
   starting,
   subnetError,
   subnetsRef,
+  groupsRef,
 }: ServiceNetworkFieldsProps) {
   const endpoint = connection.engineOrigin;
   const subnetIds = starting?.subnets.map(({ id }) => id) ?? [];
   const groupIds = starting?.groups.map(({ id }) => id) ?? [];
   const allSubnets = runSubnetChoices(endpoint, undefined);
-  const allGroups = runGroupChoices(endpoint, undefined);
+  const allGroups = securityGroupChoices(endpoint);
   const initialSubnets = useQuery({
     queryKey: [...allSubnets.key, 'selected', endpoint, subnetIds],
     queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : findSubnets(endpoint, subnetIds, signal)),
@@ -109,8 +120,10 @@ export function ServiceNetworkFields({
 
   const subnets = selectedChoices(value.subnets, starting?.subnets, initialSubnets.data);
   const groups = selectedChoices(value.groups, starting?.groups, initialGroups.data);
-  const vpc = subnets.selected[0]?.vpcId;
-  const startingVpc = initialSubnets.data?.find(({ id }) => id === subnetIds[0])?.vpcId;
+  const vpc = subnetVpc(subnets.selected);
+  const startingVpc = subnetIds
+    .map((id) => initialSubnets.data?.find((subnet) => subnet.id === id)?.vpcId)
+    .find((id) => id !== undefined);
   const checkingSubnet = initialSubnets.isFetching && value.subnets[0]?.id === subnetIds[0];
   const checkingGroups = initialGroups.isFetching && value.groups.some(({ id }) => groupIds.includes(id));
 
@@ -120,15 +133,16 @@ export function ServiceNetworkFields({
       onChange({ subnets: [], groups: [], publicIp: value.publicIp });
       return;
     }
-    const nextVpc = chosen[0]?.vpcId;
-    if (nextVpc === vpc && value.subnets.length > 0) {
+    const nextVpc = subnetVpc(chosen);
+    if (nextVpc !== undefined && nextVpc === vpc) {
       onChange({ ...value, subnets: chosen });
       return;
     }
-    const returning = startingVpc === undefined ? chosen[0]?.id === subnetIds[0] : nextVpc === startingVpc;
+    const returning =
+      startingVpc === undefined ? nextVpc === undefined && chosen[0]?.id === subnetIds[0] : nextVpc === startingVpc;
     const candidates = [...groups.selected, ...pendingGroups];
     setPendingGroups([]);
-    const kept = candidates.filter((group) => nextVpc !== undefined && group.vpcId === nextVpc);
+    const kept = nextVpc === undefined ? candidates : candidates.filter((group) => group.vpcId === nextVpc);
     const cleared = candidates.filter((group) => !kept.includes(group));
     if (returning) {
       const available = new Map(
@@ -184,6 +198,12 @@ export function ServiceNetworkFields({
           onChange={handleSubnets}
         />
         <MissingChoices ids={subnets.missing} />
+        {initialSubnets.isError && (
+          <ReadFailure
+            state={readFailureState(failureOf(initialSubnets.error, allSubnets.operation), connection, 'subnets')}
+            onRetry={() => void initialSubnets.refetch()}
+          />
+        )}
       </FormField>
       <FormField
         label="Security groups"
@@ -191,12 +211,13 @@ export function ServiceNetworkFields({
         errorText={value.groupError}
       >
         <ChoiceMultiselect
-          source={markMissing(runGroupChoices(endpoint, vpc), groups.missing)}
+          multiselectRef={groupsRef}
+          source={markMissing({ ...securityGroupChoices(endpoint, vpc), ready: !checkingSubnet }, groups.missing)}
           connection={connection}
           things="security groups"
           placeholder="Choose security groups"
-          none="No security groups in this VPC."
-          lockedBy={vpc === undefined ? 'Subnets' : undefined}
+          none={vpc === undefined ? 'No security groups in the local emulator.' : 'No security groups in this VPC.'}
+          lockedBy={subnets.selected.length === 0 ? 'Subnets' : undefined}
           value={groups.selected}
           onChange={(chosen) =>
             onChange({
@@ -211,6 +232,12 @@ export function ServiceNetworkFields({
           }
         />
         <MissingChoices ids={groups.missing} />
+        {initialGroups.isError && (
+          <ReadFailure
+            state={readFailureState(failureOf(initialGroups.error, allGroups.operation), connection, 'security groups')}
+            onRetry={() => void initialGroups.refetch()}
+          />
+        )}
       </FormField>
       <Checkbox
         checked={value.publicIp}
