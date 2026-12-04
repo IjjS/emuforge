@@ -5,8 +5,8 @@
 //
 // `asBrowser` replaces the process's `fetch`, for one check, by one that adds what a browser adds by itself and
 // nothing else: `Origin` of the Studio origin the check's engine admits, and the `Sec-Fetch-*` headers of a request
-// a page of that origin makes to the engine. It records each request (never a header's value but the `user-agent`:
-// the session token is a header) and keeps the destination rule of the browser checks' proxy for a process that
+// a page of that origin makes to the engine. It records each request (never a header's value but the `user-agent`
+// and a 401's challenge scheme: the session token is a header) and keeps the destination rule of the browser checks' proxy for a process that
 // has none: an address that is not the check's engine is refused before anything is sent, recorded with no status,
 // and the call rejects, so the check fails on it: such a request is a fault of Studio's code, not of the
 // environment. It changes nothing else of a request and nothing of an answer.
@@ -30,6 +30,18 @@ export interface SentRequest {
   userAgent: string | null;
   /** The status of the answer; `null` when no answer came. */
   status: number | null;
+  /**
+   * For an answer 401 with a `WWW-Authenticate` header, the scheme of its first challenge (the header's first token);
+   * `null` otherwise. Only the scheme: no parameter, no other header value.
+   */
+  challenge: string | null;
+}
+
+/** The scheme of the first challenge of a 401's `WWW-Authenticate`, or `null`. */
+export function challengeOf(response: Response): string | null {
+  if (response.status !== 401) return null;
+  const scheme = /^\s*([^\s,]+)/.exec(response.headers.get('www-authenticate') ?? '')?.[1];
+  return scheme ?? null;
 }
 
 /** The module at `studio/src/<relative>` of the checkout. */
@@ -62,6 +74,7 @@ export function asBrowser(ctx: Ctx, engine: string, studioOrigin: string, sent: 
         origin: request.headers.get('origin'),
         userAgent: request.headers.get('user-agent'),
         status: null,
+        challenge: null,
       });
       throw new Error(`Studio's code sent a request to ${url.origin}, not to the check's engine ${allowed}`);
     }
@@ -77,11 +90,15 @@ export function asBrowser(ctx: Ctx, engine: string, studioOrigin: string, sent: 
       origin: request.headers.get('origin'),
       userAgent: request.headers.get('user-agent'),
       status: null,
+      challenge: null,
     };
     sent.push(record);
     const response = await runtimeFetch(request);
     record.status = response.status;
-    ctx.log(`studio request: ${record.method} ${url.pathname} -> ${String(response.status)}`);
+    record.challenge = challengeOf(response);
+    // A challenged answer names its scheme, so the line tells the engine's session gate from any other 401.
+    const challenge = record.challenge === null ? '' : ` ${record.challenge}`;
+    ctx.log(`studio request: ${record.method} ${url.pathname} -> ${String(response.status)}${challenge}`);
     return response;
   }) as typeof fetch;
   return () => {

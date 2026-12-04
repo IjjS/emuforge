@@ -100,8 +100,8 @@ Studio's unit tests.
   `run` refuses a manifest in which the label and the file's name disagree.
 - It takes `test` from `studio/support/request-check.ts`, whose `studio` fixture gives the check's engine
   (`endpoint`), `load(<path under studio/src>)`, a `signal` and the `requests` Studio's code sent. Each check has an
-  engine on a port of its own: Studio keeps its session and clients per endpoint for the life of the process. It
-  never imports a module of `studio/src` statically.
+  engine on a port of its own, that no earlier engine of the process had: Studio keeps its session and clients per
+  endpoint for the life of the process. It never imports a module of `studio/src` statically.
 - It calls a request function with an input of a shape the service's screens give it, asserts the result as the
   screens read it, or the failure, and asks the emulator directly what it holds after a change. One check is one
   request scenario in the criteria files; every shape of input a screen gives a request function is covered by a
