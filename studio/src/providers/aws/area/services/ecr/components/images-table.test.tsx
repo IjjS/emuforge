@@ -109,6 +109,41 @@ it('renders rows in answer order with exact tags and digests, formatted values a
   expect(cells(3)).toEqual(['Untagged', '-', '-', '-', '-', '-']);
 });
 
+it.each([
+  { width: 390, items: [image], hint: true },
+  { width: 1280, items: [image], hint: false },
+  { width: 390, items: [], hint: false },
+])('shows the scroll hint only when rows overflow at width $width (hint: $hint)', async ({ width, items, hint }) => {
+  // jsdom does not measure the table's scroll pane.
+  const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? 850 : 0;
+  });
+  const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? width : 0;
+  });
+  try {
+    read.mockResolvedValue({ items });
+    const wrapper = renderImages();
+    if (items.length > 0) {
+      await screen.findByRole('radio', { name: digest });
+    } else {
+      await screen.findByText('No images');
+    }
+    const description = wrapper.findTable()?.findHeaderSlot()?.findHeader()?.findDescription();
+    const name = hint ? 'Images. Scroll sideways for more columns.' : 'Images';
+    expect(screen.getByRole('table')).toHaveAccessibleName(name);
+    if (hint) {
+      expect(description?.getElement()).toBeVisible();
+      expect(description?.getElement()).toHaveTextContent('Scroll sideways for more columns.');
+    } else {
+      expect(description).toBeNull();
+    }
+  } finally {
+    scrollWidth.mockRestore();
+    clientWidth.mockRestore();
+  }
+});
+
 it('uses the next token, then changes to the first untagged page and clears selection', async () => {
   read
     .mockResolvedValueOnce({ items: [image], next: 'next' })

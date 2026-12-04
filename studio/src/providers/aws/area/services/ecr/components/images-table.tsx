@@ -5,7 +5,7 @@ import Pagination from '@cloudscape-design/components/pagination';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
@@ -16,6 +16,9 @@ import { ValueText } from '../../../components/value-text';
 import { imageSizeText, imageStatusText, imageTagsText } from '../image-format';
 import type { ImageChoice, RepositoryImage } from '../images-api';
 import { DeleteImageDialog } from './delete-image-dialog';
+
+const TITLE = 'Images';
+const OVERFLOW_HINT = 'Scroll sideways for more columns.';
 
 const CHOICES = {
   all: { value: 'all', label: 'All images' },
@@ -77,6 +80,10 @@ export function ImagesTable({ connection, name, listing, choice, onChoiceChange 
   const endpoint = connection.engineOrigin;
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
+  const tableSection = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const hasRows = listing.items !== undefined && listing.items.length > 0;
+  const showOverflow = hasRows && overflows;
   const [announcement, announce] = useAnnouncer();
   const [selection, setSelection] = useState<RepositoryImage>();
   const [deleteTarget, setDeleteTarget] = useState<{ digest: string; tags: string[] }>();
@@ -89,6 +96,23 @@ export function ImagesTable({ connection, name, listing, choice, onChoiceChange 
   useEffect(() => {
     announce(failureText ?? '');
   }, [announce, failureText]);
+
+  useEffect(() => {
+    const table = tableSection.current?.querySelector('table');
+    const scrollPane = table?.parentElement;
+    if (!hasRows || !table || !scrollPane) {
+      return;
+    }
+    const measure = () => setOverflows(scrollPane.scrollWidth > scrollPane.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(table);
+    observer.observe(scrollPane);
+    return () => observer.disconnect();
+  }, [hasRows]);
 
   async function handleCopyDigest() {
     if (digest === undefined) return;
@@ -118,17 +142,18 @@ export function ImagesTable({ connection, name, listing, choice, onChoiceChange 
   }
 
   return (
-    <>
+    <div ref={tableSection}>
       <Table
         items={listing.items ?? []}
         columnDefinitions={columns}
+        stickyColumns={{ first: 1 }}
         wrapLines
         selectionType="single"
         selectedItems={selected === undefined ? [] : [selected]}
         onSelectionChange={({ detail }) => setSelection(detail.selectedItems[0])}
         isItemDisabled={({ imageDigest }) => imageDigest === undefined}
         ariaLabels={{
-          tableLabel: 'Images',
+          tableLabel: showOverflow ? `${TITLE}. ${OVERFLOW_HINT}` : TITLE,
           selectionGroupLabel: 'Image selection',
           itemSelectionLabel: (_, image) => image.imageDigest ?? 'Image without a digest',
         }}
@@ -137,6 +162,7 @@ export function ImagesTable({ connection, name, listing, choice, onChoiceChange 
         header={
           <Header
             variant="h2"
+            description={showOverflow ? OVERFLOW_HINT : undefined}
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
@@ -161,7 +187,7 @@ export function ImagesTable({ connection, name, listing, choice, onChoiceChange 
               </SpaceBetween>
             }
           >
-            Images
+            {TITLE}
           </Header>
         }
         filter={
@@ -217,6 +243,6 @@ export function ImagesTable({ connection, name, listing, choice, onChoiceChange 
         />
       )}
       {announcement}
-    </>
+    </div>
   );
 }
