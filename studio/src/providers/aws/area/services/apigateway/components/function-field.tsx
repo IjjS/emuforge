@@ -2,18 +2,17 @@ import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
 import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useState, type Ref } from 'react';
+import { type Ref } from 'react';
 
+import { ChoiceSelect } from '../../../components/choice-select';
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
-import type { ChoiceSource } from '../../../components/use-paged-choices';
-import { LIST_FUNCTIONS, readFunctions, type LambdaFunction } from '../lambda-api';
-import { PagedChoice } from './paged-choice';
+import { lambdaFunctionChoices, type LambdaFunctionChoice } from '../../../components/lambda-function-choices';
 
 interface FunctionFieldProps {
   connection: AreaConnection;
-  value: LambdaFunction | undefined;
-  onChange: (value: LambdaFunction | undefined) => void;
+  value: LambdaFunctionChoice | undefined;
+  onChange: (value: LambdaFunctionChoice | undefined) => void;
   allow?: boolean;
   onAllowChange: (allow: boolean) => void;
   errorText?: string | undefined;
@@ -29,37 +28,14 @@ export function FunctionField({
   errorText,
   selectRef,
 }: FunctionFieldProps) {
-  const endpoint = connection.engineOrigin;
-  const [emptyAt, setEmptyAt] = useState<string>();
-  const source: ChoiceSource<LambdaFunction> = {
-    key: ['apigateway', 'lambda-functions'],
-    endpoint,
-    operation: LIST_FUNCTIONS,
-    readAgainOnOpen: true,
-    read: async (origin, _text, marker, signal) => {
-      if (marker === undefined) setEmptyAt(undefined);
-      const page = await readFunctions(origin, marker, signal);
-      if (marker === undefined && !signal.aborted) {
-        setEmptyAt(page.items.length === 0 ? origin : undefined);
-      }
-      return page;
-    },
-    optionOf: ({ name, arn }) => ({ value: arn, label: name, description: arn }),
-  };
-
   return (
     <SpaceBetween size="m">
-      <FormField
-        label="Lambda function"
-        errorText={errorText}
-        constraintText={
-          emptyAt !== undefined && emptyAt === endpoint ? 'The emulator holds no Lambda function.' : undefined
-        }
-      >
-        <PagedChoice
-          source={source}
+      <FormField label="Lambda function" description="A function the emulator holds." errorText={errorText}>
+        <ChoiceSelect
+          source={lambdaFunctionChoices(connection.engineOrigin)}
           connection={connection}
-          things="Lambda functions"
+          things="functions"
+          none="No functions in the emulator"
           placeholder="Choose a Lambda function"
           value={value}
           onChange={onChange}

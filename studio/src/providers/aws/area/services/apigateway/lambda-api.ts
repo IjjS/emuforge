@@ -1,17 +1,10 @@
-import { AddPermissionCommand, GetPolicyCommand, LambdaClient, ListFunctionsCommand } from '@aws-sdk/client-lambda';
+import { AddPermissionCommand, GetPolicyCommand, LambdaClient } from '@aws-sdk/client-lambda';
 
 import { createAwsClient } from '../../../../../lib/aws/client-factory';
 import { RequestError, sendRequest } from '../../../../../lib/aws/request';
-import type { TokenPage } from '../../components/use-token-listing';
 
-export const LIST_FUNCTIONS = 'ListFunctions';
 export const ADD_PERMISSION = 'AddPermission';
 export const GET_POLICY = 'GetPolicy';
-
-export interface LambdaFunction {
-  name: string;
-  arn: string;
-}
 
 function sendLambda<T>(
   endpoint: string,
@@ -20,25 +13,6 @@ function sendLambda<T>(
   signal: AbortSignal,
 ): Promise<T> {
   return sendRequest(operation, (abort) => send(createAwsClient(LambdaClient, { endpoint }), abort), signal);
-}
-
-export async function readFunctions(
-  endpoint: string,
-  marker: string | undefined,
-  signal: AbortSignal,
-): Promise<TokenPage<LambdaFunction>> {
-  const response = await sendLambda(
-    endpoint,
-    LIST_FUNCTIONS,
-    (client, abortSignal) => client.send(new ListFunctionsCommand({ MaxItems: 50, Marker: marker }), { abortSignal }),
-    signal,
-  );
-  return {
-    items: (response.Functions ?? []).flatMap(({ FunctionName, FunctionArn }) =>
-      FunctionName && FunctionArn ? [{ name: FunctionName, arn: FunctionArn }] : [],
-    ),
-    ...(response.NextMarker && { next: response.NextMarker }),
-  };
 }
 
 export async function addPermission(

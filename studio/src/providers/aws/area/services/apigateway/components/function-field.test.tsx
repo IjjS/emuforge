@@ -1,16 +1,16 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { readFunctions } from '../lambda-api';
+import { lambdaFunctionChoices } from '../../../components/lambda-function-choices';
 import { FunctionField } from './function-field';
 
-vi.mock('../lambda-api', { spy: true });
+vi.mock('../../../components/lambda-function-choices', { spy: true });
 
 const engineOrigin = 'http://127.0.0.1:9682';
 const endpoint = 'https://127.0.0.1:9683';
@@ -28,129 +28,111 @@ const stopped: AreaConnection = {
     emulator: { endpoint, port: 9683 },
   },
 };
-const item = { name: 'orders', arn: 'arn:aws:lambda:us-west-2:123456789012:function:orders' };
-const read = vi.mocked(readFunctions);
+const item = {
+  name: 'orders',
+  arn: 'arn:aws:lambda:us-west-2:123456789012:function:orders',
+  runtime: 'nodejs22.x',
+  description: 'Handles orders',
+};
+const { lambdaFunctionChoices: originalChoices } = await vi.importActual<
+  typeof import('../../../components/lambda-function-choices')
+>('../../../components/lambda-function-choices');
+const read = vi.fn<ReturnType<typeof lambdaFunctionChoices>['read']>();
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(lambdaFunctionChoices).mockImplementation((origin) => ({ ...originalChoices(origin), read }));
+});
 
 function renderField(connection = connected) {
   const user = userEvent.setup();
   const onChange = vi.fn();
+  const onAllowChange = vi.fn();
   const { container } = render(
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient()}>
-        <FunctionField connection={connection} value={undefined} onChange={onChange} onAllowChange={vi.fn()} />
+        <FunctionField connection={connection} value={undefined} onChange={onChange} onAllowChange={onAllowChange} />
       </QueryClientProvider>
     </MemoryRouter>,
   );
   const wrapper = createWrapper(container);
   const field = wrapper.findFormField();
   const select = field && createWrapper(field.getElement()).findSelect();
-  if (!select) throw new Error('Missing function choice');
-  return { field, select, onChange, user, wrapper };
+  if (!field || !select) throw new Error('Missing function choice');
+  return { field, select, onChange, onAllowChange, user, wrapper };
 }
 
-it('reads on opening the choice and shows the name and ARN at the option with that ARN', async () => {
+it('reads on opening the choice and offers the function by its ARN with its name, runtime and description', async () => {
   read.mockResolvedValueOnce({ items: [item] });
-  const { select, onChange, user } = renderField();
+  const { field, select, onChange, user } = renderField();
+  expect(select.findTrigger().getElement()).toHaveAccessibleName('Lambda function Choose a Lambda function');
+  expect(field.findDescription()?.getElement()).toHaveTextContent('A function the emulator holds.');
   expect(read).not.toHaveBeenCalled();
   await user.click(select.findTrigger().getElement());
   await waitFor(() =>
     expect(select.findDropdown().findOptionByValue(item.arn)?.getElement()).toHaveTextContent(
-      `${item.name}${item.arn}`,
+      `${item.name}${item.runtime} · ${item.description}`,
     ),
   );
   select.selectOptionByValue(item.arn);
   expect(onChange).toHaveBeenCalledWith(item);
+  read.mockResolvedValueOnce({ items: [] });
+  await user.click(select.findTrigger().getElement());
+  await waitFor(() => expect(screen.getByText('No functions in the emulator')).toBeVisible());
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it('describes the empty function choice and checks permission by default', async () => {
   read.mockResolvedValueOnce({ items: [] });
-  const { field, select, user, wrapper } = renderField();
+  const { select, onAllowChange, user, wrapper } = renderField();
   const checkbox = wrapper.findCheckbox()?.findNativeInput().getElement();
   expect(checkbox).toHaveAccessibleName('Allow API Gateway to invoke this function');
   expect(checkbox).toBeChecked();
   expect(checkbox).toHaveAccessibleDescription(
     "Adds a permission to the function's resource policy for this API. Without it the emulator answers 500.",
   );
+  await user.click(screen.getByRole('checkbox', { name: 'Allow API Gateway to invoke this function' }));
+  expect(onAllowChange).toHaveBeenCalledWith(false);
   await user.click(select.findTrigger().getElement());
-  await waitFor(() => expect(select.findDropdown().getElement()).toHaveTextContent('No Lambda functions'));
-  expect(field.findConstraint()?.getElement()).toHaveTextContent('The emulator holds no Lambda function.');
+  await waitFor(() => expect(select.findDropdown().getElement()).toHaveTextContent('No functions in the emulator'));
 });
 
 const operation = 'ListFunctions';
 const emulatorFailure = { kind: 'emulator-did-not-answer', operation, message: 'Request timed out.' } as const;
 
-it.each<{
-  failure: RequestFailure;
-  heading: string;
-  reason: string;
-  dropdown: string;
-  connection?: AreaConnection;
-  recovery?: boolean;
-}>([
+it.each<{ failure: RequestFailure; status: string; connection?: AreaConnection }>([
   {
     failure: { kind: 'not-implemented', operation },
-    heading: 'Not implemented by the emulator',
-    reason: '501 Not Implemented for ListFunctions',
-    dropdown: '501 Not Implemented for ListFunctions',
+    status: 'Not implemented by the emulator. The emulator answered 501 Not Implemented for ListFunctions.',
   },
   {
     failure: { kind: 'access-denied', operation, message: 'No functions for this caller' },
-    heading: 'Access denied',
-    reason: 'ListFunctions was refused: No functions for this caller',
-    dropdown: 'ListFunctions was refused: No functions for this caller',
+    status: 'Access denied. ListFunctions was refused: No functions for this caller',
   },
   {
     failure: { kind: 'other', operation, code: 'Denied', message: 'Function list refused' },
     connection: stopped,
-    heading: 'The Lambda functions could not be read',
-    reason: 'ListFunctions: Denied: Function list refused',
-    dropdown: 'Denied: Function list refused',
+    status: 'Denied: Function list refused',
   },
-  {
-    failure: emulatorFailure,
-    connection: stopped,
-    heading: 'Not started on port 9683',
-    reason: 'ListFunctions got no answer from the emulator. Request timed out.',
-    dropdown: 'Not started on port 9683',
-    recovery: true,
-  },
-  {
-    failure: emulatorFailure,
-    heading: `Not answering at ${endpoint}`,
-    reason: 'ListFunctions got no answer from the emulator. Request timed out.',
-    dropdown: 'The emulator did not answer',
-    recovery: true,
-  },
+  { failure: emulatorFailure, connection: stopped, status: 'Not started on port 9683' },
+  { failure: emulatorFailure, status: 'The emulator did not answer' },
   {
     failure: { kind: 'engine-did-not-answer', operation },
-    heading: `The EmuForge engine at ${engineOrigin} is not answering`,
-    reason: 'ListFunctions got no answer.',
-    dropdown: `The EmuForge engine at ${engineOrigin} did not answer`,
-    recovery: true,
+    status: `The EmuForge engine at ${engineOrigin} did not answer`,
   },
-])('shows $heading for ListFunctions and restores the options on Retry', async (scenario) => {
-  read.mockRejectedValueOnce(new RequestError(scenario.failure)).mockResolvedValueOnce({ items: [item] });
-  const { field, select, user } = renderField(scenario.connection);
+])('shows $status for ListFunctions and restores the options on Retry', async ({ failure, status, connection }) => {
+  read.mockRejectedValueOnce(new RequestError(failure)).mockResolvedValueOnce({ items: [item] });
+  const { select, user } = renderField(connection);
   await user.click(select.findTrigger().getElement());
-  await waitFor(() => expect(select.findStatusIndicator()?.getElement()).toHaveTextContent(scenario.dropdown));
-  const retry = select.findErrorRecoveryButton()?.getElement();
-  expect(retry).toHaveTextContent('Retry');
-  const fieldElement = field.getElement();
-  const dropdown = select.findDropdown().getElement();
-  const fieldWrapper = createWrapper(fieldElement);
-  const status = fieldWrapper.findAllStatusIndicators().find((entry) => !dropdown.contains(entry.getElement()));
-  expect(status?.getElement()).toHaveTextContent(scenario.heading);
-  expect(fieldElement).toHaveTextContent(scenario.reason);
-  const connectionLink = fieldWrapper.findLink('[href="/"]')?.getElement();
-  if (scenario.recovery) expect(connectionLink).toHaveTextContent('Connection status');
-  else expect(connectionLink).toBeUndefined();
+  await waitFor(() =>
+    expect(select.findStatusIndicator()?.getElement()).toHaveTextContent(
+      `The functions could not be loaded: ${status}`,
+    ),
+  );
   expect(select.findDropdown().findOptionByValue(item.arn)).toBeNull();
-  const retryBelow = fieldWrapper.findButton()?.getElement();
-  if (!retryBelow) throw new Error('Missing Retry below the choice');
-  expect(retryBelow).toHaveTextContent('Retry');
+  const retry = select.findErrorRecoveryButton()?.getElement();
   if (!retry) throw new Error('Missing Retry in the choice');
+  expect(retry).toHaveTextContent('Retry');
   await user.click(retry);
   await waitFor(() =>
     expect(select.findDropdown().findOptionByValue(item.arn)?.getElement()).toHaveTextContent(item.name),
