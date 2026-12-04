@@ -15,6 +15,9 @@
 // role Studio may have made is adopted, so it is taken apart when the check ends. An emulator's refusal the wizard
 // must show is read from the emulator itself with the same request sent directly, which it refuses and so changes
 // nothing (requirement R2, `CreateRole`).
+//
+// Issue 749 (its test-criteria/iam.md; requirement C1, R2.1): step 2's policies are selected with `selectPolicy` of
+// IAM's support, which finds a policy's row on whichever page of the filter's matches the emulator puts it.
 
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
@@ -32,6 +35,7 @@ import {
   READ_ONLY_ACCESS,
   type DirectRole,
 } from './services/iam/iam';
+import { selectPolicy } from './services/iam/iam-screens';
 import { Lines } from './support/lines';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -103,7 +107,6 @@ function screen(page: Page) {
     accountId: main.getByLabel(F_ACCOUNT_ID, { exact: true }),
     externalId: main.getByLabel(F_EXTERNAL_ID, { exact: true }),
     custom: main.getByRole('textbox', { name: F_CUSTOM, exact: true }),
-    policies: main.getByRole('table', { name: POLICIES, exact: true }),
     filter: main.getByRole('searchbox', { name: FILTER, exact: true }),
     roleName: main.getByLabel(F_NAME, { exact: true }),
     description: main.getByLabel(F_DESCRIPTION, { exact: true }),
@@ -165,25 +168,6 @@ async function fillStep1(page: Page, trusted: Trusted): Promise<void> {
   }
 }
 
-/** The data row of `policy` in step 2's table. */
-function policyRow(page: Page, policy: string) {
-  return screen(page)
-    .policies.getByRole('row')
-    .filter({ has: page.getByRole('cell', { name: policy, exact: true }) });
-}
-
-/** On step 2: finds each of `policies` with the filter and selects it. */
-async function selectPolicies(page: Page, policies: string[]): Promise<void> {
-  const s = screen(page);
-  for (const policy of policies) {
-    await s.filter.fill(policy, ACTION);
-    await s.filter.press('Enter', ACTION);
-    const row = policyRow(page, policy);
-    await expect(row, `the row of ${policy} under the filter`).toHaveCount(1, { timeout: 20_000 });
-    await row.getByRole('checkbox').check(ACTION);
-  }
-}
-
 /** On step 3: the name, a description and tags. */
 async function fillStep3(page: Page, name: string, description?: string, tag?: { key: string; value: string }) {
   const s = screen(page);
@@ -202,12 +186,17 @@ async function completeWizard(
   page: Page,
   trusted: Trusted,
   name: string,
-  more: { policies?: string[]; description?: string; tag?: { key: string; value: string } } = {},
+  more: {
+    /** On step 2: selects the role's policies. */
+    policies?: () => Promise<void>;
+    description?: string;
+    tag?: { key: string; value: string };
+  } = {},
 ): Promise<void> {
   await openWizard(page);
   await fillStep1(page, trusted);
   await next(page, 2);
-  if (more.policies !== undefined) await selectPolicies(page, more.policies);
+  if (more.policies !== undefined) await more.policies();
   await next(page, 3);
   await fillStep3(page, name, more.description, more.tag);
 }
@@ -361,7 +350,10 @@ test('studio.iam-role-create-appears-in-the-emulator', async ({ ctx, page }) => 
     async () => {
       const account = (await callerUserDirect(ctx, port)).account;
       await completeWizard(page, { type: 'this-account', externalId: `${p}-ext`, mfa: true }, names.full, {
-        policies: ['ReadOnlyAccess', customer],
+        policies: async () => {
+          await selectPolicy(page, ctx, port, { name: 'ReadOnlyAccess', arn: READ_ONLY_ACCESS });
+          await selectPolicy(page, ctx, port, { name: customer, arn: customerArn });
+        },
         description: fullDescription,
         tag: { key: 'team', value: 'studio' },
       });

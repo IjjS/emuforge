@@ -1,6 +1,11 @@
 // Request checks of IAM's managed policies (issue 740, test-criteria.md, "Request scenarios of IAM"): the request
 // functions of `api.ts` a policy's screens call, each with the input its caller gives it, and the emulator asked
 // directly what it holds. What the emulator reports (an order, a date, a default) is read from it in the run.
+//
+// Issue 749 (its test-criteria/iam.md; requirement C2, R2.2): aws-emulator 1.0.1036 returns some AWS managed policy
+// versions with no `Document`. `studio.iam-request-read-a-policy` no longer reads the first AWS managed policy's
+// document as JSON; it compares Studio's reading of an AWS managed policy with a document, and of one without, each
+// against a direct `GetPolicyVersion` in the run, and names no policy.
 
 import { EnvError } from './support/check';
 import { expect, test } from './support/request-check';
@@ -10,6 +15,7 @@ import {
   iamApi,
   iamFormat,
   instant,
+  type StudioCursor,
   policiesDirect,
   seeded,
   userIsHeld,
@@ -24,6 +30,7 @@ import {
   policyDefaultTextDirect,
   policyDirect,
   policyEntitiesDirect,
+  policyVersionDocumentDirect,
   policyVersionsDirect,
   policyVersionTextDirect,
 } from './services/iam/iam';
@@ -204,14 +211,47 @@ test('studio.iam-request-read-a-policy', async ({ ctx, studio }) => {
     'getPolicyDocument of an ARN not held: not found',
   ).toEqual({ kind: 'not-found' });
 
-  const listed = (await api.listPolicies(studio.endpoint, { pageSize: 10 }, studio.signal, 'AWS')).policies[0];
-  if (listed === undefined) throw new EnvError('listPolicies of the scope AWS gave no policy');
-  const theirs = await api.getPolicyDocument(studio.endpoint, listed.arn, undefined, studio.signal);
-  if (theirs.kind !== 'found') throw new Error(`getPolicyDocument of ${listed.arn}: ${theirs.kind}`);
+  // The AWS managed policies the emulator holds, 10 a page: the first whose default version a direct
+  // `GetPolicyVersion` reports with a document, and the first it reports without one. The default version's ID is
+  // the one a direct `GetPolicy` reports.
+  let withDocument: { arn: string; versionId: string; text: string } | undefined;
+  let withoutDocument: { arn: string; versionId: string } | undefined;
+  let from: StudioCursor | undefined;
+  for (let page = 0; withDocument === undefined || withoutDocument === undefined; page++) {
+    if (page === 400) throw new Error('listPolicies of the scope AWS gave a cursor for 400 pages');
+    const listed = await api.listPolicies(
+      studio.endpoint,
+      { pageSize: 10, ...(from === undefined ? {} : { from }) },
+      studio.signal,
+      'AWS',
+    );
+    for (const policy of listed.policies) {
+      const versionId = (await policyDirect(ctx, port, policy.arn)).defaultVersionId;
+      const text = await policyVersionDocumentDirect(ctx, port, policy.arn, versionId);
+      if (text === null) withoutDocument ??= { arn: policy.arn, versionId };
+      else withDocument ??= { arn: policy.arn, versionId, text };
+      if (withDocument !== undefined && withoutDocument !== undefined) break;
+    }
+    if (listed.next === undefined) break;
+    from = listed.next;
+  }
+  if (withDocument === undefined) {
+    throw new EnvError('the emulator returned no document for the default version of any AWS managed policy');
+  }
   expect(
-    () => JSON.parse(theirs.text) as unknown,
-    'the document of an AWS managed policy: one JSON value',
-  ).not.toThrow();
+    await api.getPolicyDocument(studio.endpoint, withDocument.arn, undefined, studio.signal),
+    `getPolicyDocument of ${withDocument.arn}, no version: the text of a direct GetPolicyVersion of its default version, that ID, marked the default`,
+  ).toEqual({ kind: 'found', text: withDocument.text, versionId: withDocument.versionId, isDefault: true });
+  if (withoutDocument === undefined) {
+    ctx.log(
+      'not asserted: the no-document result. The emulator returned a document for the default version of every AWS managed policy',
+    );
+  } else {
+    expect(
+      await api.getPolicyDocument(studio.endpoint, withoutDocument.arn, undefined, studio.signal),
+      `getPolicyDocument of ${withoutDocument.arn}, no version: no document, the default version's ID of a direct GetPolicy, marked the default`,
+    ).toEqual({ kind: 'no-document', versionId: withoutDocument.versionId, isDefault: true });
+  }
 });
 
 test('studio.iam-request-policy-versions', async ({ ctx, studio }) => {

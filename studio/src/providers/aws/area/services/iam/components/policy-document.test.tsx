@@ -58,6 +58,22 @@ describe('a policy document', () => {
     );
   });
 
+  it('shows only the explanatory text when a managed version has no document', () => {
+    const { container } = show({ read: { kind: 'no-document', versionId: 'v1', isDefault: true } }, ARN);
+
+    expect(screen.getByText('The emulator holds no document for this policy version.')).toBeInTheDocument();
+    expect(container.querySelector('.aws-iam-policy-document')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.queryByText('Policy not found')).toBeNull();
+  });
+
+  it('keeps the code box for a present empty document', () => {
+    const { container } = show({ read: { kind: 'found', text: '', versionId: 'v1', isDefault: true } }, ARN);
+
+    expect(container.querySelector('.aws-iam-policy-document')?.textContent).toBe('');
+    expect(screen.queryByText('The emulator holds no document for this policy version.')).toBeNull();
+  });
+
   it('shows a failed read in the failure’s words', () => {
     const { container } = show({
       failure: { kind: 'access-denied', operation: 'GetPolicyVersion', message: 'not authorized' },
