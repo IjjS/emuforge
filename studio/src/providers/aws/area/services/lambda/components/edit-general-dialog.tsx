@@ -1,11 +1,11 @@
-import Alert from '@cloudscape-design/components/alert';
+import Alert, { type AlertProps } from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { actionFailureItem } from '../../../components/failure-states';
@@ -66,12 +66,19 @@ export function EditGeneralDialog({
     {},
   );
   const [failure, setFailure] = useState<FlashItem>();
+  const failureRef = useRef<AlertProps.Ref>(null);
   const descriptionRef = useRef<TextareaProps.Ref>(null);
   const memoryRef = useRef<InputProps.Ref>(null);
   const timeoutRef = useRef<InputProps.Ref>(null);
   const flash = usePageFlash();
   const update = useUpdateFunctionConfiguration(engineOrigin, name);
   const pending = update.isPending;
+
+  useEffect(() => {
+    if (failure !== undefined) {
+      failureRef.current?.focus();
+    }
+  }, [failure]);
 
   const handleDismiss = () => {
     if (!pending) {
@@ -171,6 +178,13 @@ export function EditGeneralDialog({
       }
     >
       <SpaceBetween size="m">
+        {failure !== undefined && (
+          <div role="alert">
+            <Alert ref={failureRef} type={failure.type} header={failure.header}>
+              {failure.content}
+            </Alert>
+          </div>
+        )}
         <FormField label="Description" constraintText={DESCRIPTION_RULE} errorText={errors.description}>
           <Textarea
             ref={descriptionRef}
@@ -226,11 +240,6 @@ export function EditGeneralDialog({
           groupErrorText={groupError}
           ref={networkRef}
         />
-        {failure !== undefined && (
-          <Alert type={failure.type} header={failure.header}>
-            {failure.content}
-          </Alert>
-        )}
       </SpaceBetween>
     </AreaModal>
   );

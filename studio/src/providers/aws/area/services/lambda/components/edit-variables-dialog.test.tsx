@@ -329,13 +329,15 @@ describe('the dialog "Edit environment variables"', () => {
     expect(changes().map(({ input: sent }) => sent)).toEqual([{ variables: [] }]);
   });
 
-  it('a refusal of the emulator: the dialog stays with the code and message, the rows as typed, in their places', async () => {
+  it('focuses and announces the refusal while keeping the rows as typed, in their places', async () => {
     renderDialog();
     const dialog = await openDialog();
     addRow(dialog);
     type(dialog, 3, 1, 'AWS_REGION');
     type(dialog, 3, 2, 'x');
-    fireEvent.click(button(dialog, 'Save'));
+    const save = button(dialog, 'Save');
+    save.focus();
+    fireEvent.click(save);
 
     const message =
       'Lambda was unable to configure your environment variables because the environment variables you have provided contains reserved keys that are currently not supported for modification. Reserved keys used in this request: AWS_REGION';
@@ -349,9 +351,10 @@ describe('the dialog "Edit environment variables"', () => {
     });
 
     expect(screen.getByRole('dialog', { name: 'Edit environment variables' })).toBe(dialog);
-    expect(norm(createWrapper(dialog).findAlert()?.findContent().getElement().textContent)).toBe(
-      `InvalidParameterValueException: ${message}`,
-    );
+    const alert = createWrapper(dialog).findAlert();
+    expect(within(dialog).getByRole('alert')).toContainElement(document.activeElement as HTMLElement);
+    expect(alert?.findHeader()?.getElement()).toHaveTextContent('Saving the environment variables of orders failed');
+    expect(norm(alert?.findContent().getElement().textContent)).toBe(`InvalidParameterValueException: ${message}`);
     expect(rows(dialog)).toEqual([
       ['EXTRA', 'x'],
       ['GREETING', 'hello-1'],

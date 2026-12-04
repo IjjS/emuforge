@@ -1,11 +1,11 @@
-import Alert from '@cloudscape-design/components/alert';
+import Alert, { type AlertProps } from '@cloudscape-design/components/alert';
 import AttributeEditor from '@cloudscape-design/components/attribute-editor';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { ChoiceSelect } from '../../../components/choice-select';
@@ -50,10 +50,17 @@ export function EditVariablesDialog({
   const [rows, setRows] = useState<VariableRow[]>(() => fn.environment.map(({ key, value }) => ({ key, value })));
   const [keyErrors, setKeyErrors] = useState<(string | undefined)[]>([]);
   const [failure, setFailure] = useState<FlashItem>();
+  const failureRef = useRef<AlertProps.Ref>(null);
   const keyRefs = useRef<(InputProps.Ref | null)[]>([]);
   const flash = usePageFlash();
   const update = useUpdateFunctionConfiguration(engineOrigin, name);
   const pending = update.isPending;
+
+  useEffect(() => {
+    if (failure !== undefined) {
+      failureRef.current?.focus();
+    }
+  }, [failure]);
 
   const handleDismiss = () => {
     if (!pending) {
@@ -122,6 +129,13 @@ export function EditVariablesDialog({
       }
     >
       <SpaceBetween size="m">
+        {failure !== undefined && (
+          <div role="alert">
+            <Alert ref={failureRef} type={failure.type} header={failure.header}>
+              {failure.content}
+            </Alert>
+          </div>
+        )}
         <AttributeEditor<VariableRow>
           items={rows}
           addButtonText="Add variable"
@@ -177,11 +191,6 @@ export function EditVariablesDialog({
             onChange={setKey}
           />
         </FormField>
-        {failure !== undefined && (
-          <Alert type={failure.type} header={failure.header}>
-            {failure.content}
-          </Alert>
-        )}
       </SpaceBetween>
     </AreaModal>
   );
