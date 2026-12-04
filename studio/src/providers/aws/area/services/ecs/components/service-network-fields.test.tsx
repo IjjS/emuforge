@@ -88,11 +88,10 @@ it('spaces the subnet, security group and public IP fields together', () => {
   open();
   const publicIp = screen.getByRole('checkbox', { name: 'Assign public IP' });
   const layout = createWrapper(publicIp).findClosestSpaceBetween();
+  if (!layout) throw new Error('Missing service network field spacing');
 
-  expect(layout?.findAllFormFields().map((field) => field.findLabel()?.getElement().textContent)).toEqual([
-    'Subnets',
-    'Security groups',
-  ]);
+  const fields = createWrapper(layout.getElement()).findAllFormFields();
+  expect(fields.map((field) => field.findLabel()?.getElement().textContent)).toEqual(['Subnets', 'Security groups']);
 });
 
 it('locks security groups until a subnet is chosen and describes the public IP checkbox', () => {
