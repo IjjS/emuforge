@@ -30,6 +30,7 @@ function languageOf(store: LanguageStore, state: LanguageState, languages: reado
 export function LanguageProvider({ store: given, children }: LanguageProviderProps) {
   const [store] = useState(() => given ?? createLanguageStore(BUNDLED_CATALOGUES));
   const state = useSyncExternalStore(store.subscribe, store.getState);
+  // Use 'en' for a fixed order because 'und' or no locale falls back to the runtime's default locale (issue 750, E1).
   const languages = useMemo(() => {
     const collator = new Intl.Collator('en');
     return Array.from(store.catalogues.byTag.values(), ({ tag, name }) => ({ tag, name })).sort((a, b) =>
