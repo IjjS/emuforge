@@ -1,4 +1,9 @@
-import { DescribeTaskDefinitionCommand, ListTaskDefinitionFamiliesCommand, ListTaskDefinitionsCommand, type TaskDefinition } from '@aws-sdk/client-ecs';
+import {
+  DescribeTaskDefinitionCommand,
+  ListTaskDefinitionFamiliesCommand,
+  ListTaskDefinitionsCommand,
+  type TaskDefinition,
+} from '@aws-sdk/client-ecs';
 
 import type { ChoiceSource } from '../../components/use-paged-choices';
 import type { TokenPage } from '../../components/use-token-listing';
@@ -121,14 +126,19 @@ export async function describeRevision(endpoint: string, choice: RevisionChoice,
   return taskDefinition;
 }
 
-export function withRevisionDescription(choice: RevisionChoice, definition: TaskDefinition | undefined): RevisionChoice {
+export function withRevisionDescription(
+  choice: RevisionChoice,
+  definition: TaskDefinition | undefined,
+): RevisionChoice {
   const cpu = text(definition?.cpu);
   const memory = text(definition?.memory);
   const description = [
     cpu === undefined ? undefined : `${cpu} CPU units`,
     memory === undefined ? undefined : `${memory} MB`,
     text(definition?.networkMode),
-  ].filter((part) => part !== undefined).join(' · ');
+  ]
+    .filter((part) => part !== undefined)
+    .join(' · ');
   return description === '' ? choice : { ...choice, description };
 }
 
@@ -170,6 +180,10 @@ export function revisionChoices(
       const items = await Promise.all(page.items.map((choice) => describeIfAvailable(at, choice, signal)));
       return { ...page, items };
     },
-    optionOf: ({ value, description }) => ({ value, label: value, ...(description === undefined ? {} : { description }) }),
+    optionOf: ({ value, description }) => ({
+      value,
+      label: value,
+      ...(description === undefined ? {} : { description }),
+    }),
   };
 }

@@ -1,6 +1,12 @@
 import type { ChoiceSource } from '../../components/use-paged-choices';
 import type { TokenPage } from '../../components/use-token-listing';
-import { describeRevision, listRevisionChoices, revisionChoices, withRevisionDescription, type RevisionChoice } from './definition-choices';
+import {
+  describeRevision,
+  listRevisionChoices,
+  revisionChoices,
+  withRevisionDescription,
+  type RevisionChoice,
+} from './definition-choices';
 
 /** Skip raw pages with no eligible revisions, keeping the emulator's order and continuation. */
 export async function listFargateRevisions(
