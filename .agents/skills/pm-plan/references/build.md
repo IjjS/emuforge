@@ -1,7 +1,8 @@
 # Build
 
-1. `pm-worktree new <id>`: the collecting branch `feat/<id>` and the issue's worktree `emuforge-<id>`, even for an
-   issue of one unit.
+1. Use the issue's own worktree if you created it for an [analyst request](analyst.md). Otherwise run
+   `pm-worktree new <id>` for the collecting branch `feat/<id>` and worktree `emuforge-<id>`, even for an issue
+   of one unit. Already-briefed issues keep the workflow they began with.
 2. Per unit: `pm-worktree new <id> <unit> [--base <unit branch>]`, then
    `pm-brief worker <id> <unit> --summary "<summary>" --owned "<owned files>" --inputs "<unit paths and shared inputs>" --scenarios "test-criteria/<unit>.md" [--close "<ids>"]`.
    Include `breakdown/<unit>.md`, `decisions.md`, and the unit's requirement and design paths (or the short
