@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { assert, beforeEach, expect, it, vi } from 'vitest';
 
@@ -101,6 +101,12 @@ it.each<[RequestFailure, string, boolean]>([
   create.mockRejectedValueOnce(new RequestError(failure));
   const { modal, input, off, button, user, close, succeeded } = await open();
   await user.type(input, 'dev');
+  const form = within(modal.getElement());
+  const description = form.getByRole('textbox', { name: 'Description' });
+  fireEvent.change(description, { target: { value: 'Test deployments' } });
+  fireEvent.click(form.getByRole('button', { name: 'Add tag' }));
+  const key = form.getByRole('textbox', { name: 'Key' });
+  fireEvent.change(key, { target: { value: 'owner' } });
   await user.click(off);
   await user.click(button);
 
@@ -109,10 +115,33 @@ it.each<[RequestFailure, string, boolean]>([
     expect(alert).toHaveTextContent(text);
     expect(alert).toHaveTextContent('CreateStage');
   });
+  if (failure.kind === 'other') expect(modal.findContent().findAlert()?.getElement()).toHaveTextContent(failure.code);
+  expect(description).toHaveValue('Test deployments');
+  expect(key).toHaveValue('owner');
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    endpoint,
+    'api-1',
+    { stageName: 'dev', autoDeploy: false, description: 'Test deployments', tags: { owner: '' } },
+    expect.any(AbortSignal),
+  );
   expect(input).toHaveValue('dev');
   expect(off).toBeChecked();
   if (unavailable) expect(button).toBeDisabled();
   else expect(button).toBeEnabled();
   expect(close).not.toHaveBeenCalled();
   expect(succeeded).not.toHaveBeenCalled();
+});
+
+it('starts with an empty description and tags, then explains the 50-tag limit', async () => {
+  const { modal } = await open();
+  const form = within(modal.getElement());
+  expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue('');
+  expect(form.queryByRole('textbox', { name: 'Key' })).toBeNull();
+  const add = form.getByRole('button', { name: 'Add tag' });
+  for (let row = 0; row < 50; row += 1) fireEvent.click(add);
+  expect(form.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+  expect(add).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(add);
+  expect(form.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+  expect(form.getByText('A stage can have up to 50 tags.')).toBeVisible();
 });

@@ -130,6 +130,12 @@ export function V2Stages({ api, stages, connection }: V2StagesProps) {
     });
   }
 
+  columns.push({
+    id: 'description',
+    header: 'Description',
+    cell: (stage) => <ValueText kind="text" value={stage.Description} none="-" />,
+  });
+
   const failure =
     stages.failure === undefined ? null : (
       <RequestReadFailure failure={stages.failure} connection={connection} thing="stages" onRetry={stages.retry} />
