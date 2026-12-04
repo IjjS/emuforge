@@ -103,11 +103,14 @@ it.each(['ResourceInUseException', 'InvalidArgumentException'])(
   async (code) => {
     const message = 'The shard change was refused.';
     update.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code, message }));
-    const { dialog, field, save, enter, saved } = await open();
+    const { field, save, enter, saved } = await open();
     enter('6');
     fireEvent.click(save);
-    await within(dialog).findByText(`${operation} failed`);
-    expect(dialog).toHaveTextContent(`${code}: ${message}`);
+    await waitFor(() => {
+      const alert = createWrapper().findModal()?.findContent().findAlert();
+      expect(alert?.findHeader()?.getElement().textContent).toBe(`${operation} failed`);
+      expect(alert?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`);
+    });
     expect(field).toHaveValue('6');
     expect(saved).not.toHaveBeenCalled();
   },
@@ -115,11 +118,14 @@ it.each(['ResourceInUseException', 'InvalidArgumentException'])(
 
 it('shows a 501 and leaves Save unavailable', async () => {
   update.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
-  const { dialog, save, enter, saved } = await open();
+  const { save, enter, saved } = await open();
   enter('6');
   fireEvent.click(save);
-  await within(dialog).findByText('Not implemented by the emulator');
-  expect(dialog).toHaveTextContent(operation);
+  await waitFor(() => {
+    const alert = createWrapper().findModal()?.findContent().findAlert();
+    expect(alert?.findHeader()?.getElement().textContent).toBe('Not implemented by the emulator');
+    expect(alert?.findContent().getElement()).toHaveTextContent(operation);
+  });
   expect(save).toBeDisabled();
   expect(saved).not.toHaveBeenCalled();
 });
