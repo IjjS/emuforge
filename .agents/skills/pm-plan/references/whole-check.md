@@ -1,5 +1,8 @@
 # Whole check
 
+An issue whose `brief.json` has no `plan_context` keeps the workflow it began with: no `reset requirement`,
+no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.
+
 After the reviews pass, or after `impl` passes for an issue with the tests stage omitted, run
 `pm-check emuforge-<id>`. Finish adopted review fixes and issue-file commits first. The resulting
 `output/checks/last.json` must pass on the branch's final head. The focused records show what the named IDs did
@@ -26,6 +29,6 @@ When a focused run or the whole check fails, determine its cause before acting (
    (`pm-merge <id> --take-main`) once its fix is there, renew any review whose submitted changes moved, and resume
    the interrupted stage.
 
-Append the cause of a failed run with `pm-state write <id> plan` before retrying. Renew a review using its next round and the
-same scope. If the stage has used three rounds, stop with `BLOCKED i<id>-plan review <stage>`. When the whole
-check passes, proceed to [Close](close.md).
+Append the cause of a failed run with `pm-state write <id> plan` before retrying. Renew a review using its
+[next round and applicable scope](reviews.md#a-review-round). If the stage has used three rounds, stop with
+`BLOCKED i<id>-plan review <stage>`. When the whole check passes, proceed to [Close](close.md).

@@ -1,7 +1,7 @@
 # Brief: rev pane i{{issue}}-rev
 
 Read the `pm-rev` skill at `{{root}}/.agents/skills/pm-rev/SKILL.md`. Role: `rev`. Root: `{{root}}`.
-Your lead is `i{{issue}}-plan`. The `REVIEW <stage> r<k> <paths>` line names your round and submission.
+Your lead is `i{{issue}}-plan`. The `REVIEW <stage> r<k> …` line names your round and submission.
 
 Issue #{{issue}} ({{module}}, {{kind}}): {{title}}.
 Issue evidence as required by the round: `.pm/issue-{{issue}}/decisions.md`, issue file `{{issue_file}}`,

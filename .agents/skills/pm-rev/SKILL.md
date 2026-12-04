@@ -7,11 +7,14 @@ description: Independently review one EmuForge stage round from the submitted fi
 
 Read [shared harness rules](../pm/references/shared.md) first, then your brief and the references it names.
 
-The issue's plan opens you for one `REVIEW <stage> r<k> <paths>` and closes you after the result.
+The issue's plan opens you for one `REVIEW <stage> r<k> …` and closes you after the result.
 The PM reviews harness issues directly. Your ground truth, in order, is the issue's `decisions.md`
 (owner decisions win), issue file, `requirement.md`, the applicable repository references and the prior
-version of the files in scope. Read the [review protocol](references/protocol.md) and the checklist of
-your assigned stage. For an already-briefed issue with `lead: plan` and no review order in `brief.json`, use the protocol from
+version of the files in scope. Use the [review protocol](references/protocol.md) to determine what to read
+from those sources and from your stage checklist. With `plan_context: split` in `brief.json`, review only the
+corrections from round 2 onward. An issue whose `brief.json` has no `plan_context` keeps the workflow it began with:
+no `reset requirement`, no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.
+For an already-briefed issue with `lead: plan` and no review order in `brief.json`, use the protocol from
 `git show c9843ccb:.agents/skills/pm/references/review-protocol.md`.
 
 You see only the files, no lead reasoning or chat. Read the earlier rounds of your stage from disk as the

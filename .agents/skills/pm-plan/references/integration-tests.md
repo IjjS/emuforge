@@ -26,7 +26,7 @@ the integration changes. Handle failures by cause ([Whole check](whole-check.md)
 Open `REVIEW tests r1 <integration diff> <test-criteria index> <focused run record>`. Limit the diff to
 `tests/integration/` against the branch's merge base with main. Include the record from `output/checks/`
 for the submitted tests and cite any omission reasons. Rev reads the index and each listed file. Fix adopted findings on `feat/<id>`, run the affected IDs
-on the revised tests, and send the next tests round.
+on the revised tests, and include the new record in the [next tests round](reviews.md#a-review-round).
 
 After the tests review passes, [record state and hand over for reset](state.md) before the whole check.
 
