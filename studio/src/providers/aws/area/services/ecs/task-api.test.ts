@@ -122,13 +122,18 @@ describe('a page of tasks', () => {
 });
 
 describe('a described task', () => {
-  it('its values, the network details of its attachment, and its containers with exit code 0 kept', async () => {
-    engine.handle = () => ({ tasks: [rawTask('abc')] });
+  it('the kept getTask call returns its values and tags, with container exit code 0 kept', async () => {
+    const tags = [
+      { key: 'team', value: 'local' },
+      { key: 'aws:ecs:clusterName', value: 'dev' },
+    ];
+    engine.handle = () => ({ tasks: [rawTask('abc', { tags })] });
     expect(await getTask(endpoint, 'dev', 'abc', signal())).toEqual({
       found: true,
       task: {
         id: 'abc',
         arn: TASK_ARN('abc'),
+        tags,
         lastStatus: 'STOPPED',
         desiredStatus: 'STOPPED',
         definitionArn: DEFINITION_ARN,
@@ -152,7 +157,9 @@ describe('a described task', () => {
         ],
       },
     });
-    expect(engine.of('DescribeTasks').map((sent) => sent.body)).toEqual([{ cluster: 'dev', tasks: ['abc'] }]);
+    expect(engine.of('DescribeTasks').map((sent) => sent.body)).toEqual([
+      { cluster: 'dev', tasks: ['abc'], include: ['TAGS'] },
+    ]);
   });
 });
 

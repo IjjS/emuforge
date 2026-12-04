@@ -5,10 +5,12 @@ import {
   ECSClient,
   ListClustersCommand,
   type Cluster as SdkCluster,
+  type Tag as SdkTag,
 } from '@aws-sdk/client-ecs';
 
 import { createAwsClient } from '../../../../../lib/aws/client-factory';
 import { sendRequest } from '../../../../../lib/aws/request';
+import type { TagRow } from '../../lib/tag-rows';
 
 // The calls of ECS's cluster screens (issue 575, design tasks 1 and 5), through the engine, mapped to plain typed
 // results, and the one place a client class of ECS's folder meets the factory: ECS's (`sendEcs`) and CloudWatch
@@ -117,6 +119,15 @@ export interface Cluster {
   activeServices?: number;
   runningTasks?: number;
   pendingTasks?: number;
+  tags?: TagRow[];
+}
+
+/** Read tag rows in the emulator's order, keeping empty values. */
+export function tagRowsOf(tags: readonly SdkTag[] | undefined): TagRow[] | undefined {
+  const rows = tags?.flatMap(({ key, value }) =>
+    key === undefined || key === '' ? [] : [{ key, value: value ?? '' }],
+  );
+  return rows?.length ? rows : undefined;
 }
 
 function clusterOf(raw: SdkCluster): Cluster | undefined {
@@ -133,6 +144,8 @@ function clusterOf(raw: SdkCluster): Cluster | undefined {
   if (running !== undefined) cluster.runningTasks = running;
   const pending = count(raw.pendingTasksCount);
   if (pending !== undefined) cluster.pendingTasks = pending;
+  const tags = tagRowsOf(raw.tags);
+  if (tags !== undefined) cluster.tags = tags;
   return cluster;
 }
 
@@ -201,7 +214,8 @@ export async function getCluster(endpoint: string, name: string, signal: AbortSi
   const output = await sendEcs(
     endpoint,
     OPERATIONS.describeClusters,
-    (client, abortSignal) => client.send(new DescribeClustersCommand({ clusters: [name] }), { abortSignal }),
+    (client, abortSignal) =>
+      client.send(new DescribeClustersCommand({ clusters: [name], include: ['TAGS'] }), { abortSignal }),
     signal,
   );
   const cluster = (output.clusters ?? [])
@@ -210,12 +224,18 @@ export async function getCluster(endpoint: string, name: string, signal: AbortSi
   return cluster === undefined || cluster.status === 'INACTIVE' ? { found: false } : { found: true, cluster };
 }
 
-/** "Create cluster": `CreateCluster` with `clusterName`. */
-export async function createCluster(endpoint: string, name: string, signal: AbortSignal): Promise<void> {
+/** "Create cluster": `CreateCluster` with `clusterName` and any tags. */
+export async function createCluster(
+  endpoint: string,
+  name: string,
+  signal: AbortSignal,
+  tags?: TagRow[],
+): Promise<void> {
   await sendEcs(
     endpoint,
     OPERATIONS.createCluster,
-    (client, abortSignal) => client.send(new CreateClusterCommand({ clusterName: name }), { abortSignal }),
+    (client, abortSignal) =>
+      client.send(new CreateClusterCommand({ clusterName: name, ...(tags?.length ? { tags } : {}) }), { abortSignal }),
     signal,
   );
 }

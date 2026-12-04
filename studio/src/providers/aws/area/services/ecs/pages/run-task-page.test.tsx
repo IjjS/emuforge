@@ -71,6 +71,7 @@ const GROUPS: Record<string, { GroupId: string; GroupName: string }[]> = {
 
 interface Input {
   familyPrefix?: string;
+  taskDefinition?: string;
 }
 
 function answerEcs(operation: string, input: Input): unknown {
@@ -79,6 +80,14 @@ function answerEcs(operation: string, input: Input): unknown {
   }
   if (operation === 'ListTaskDefinitions') {
     return { taskDefinitionArns: (revisions[input.familyPrefix ?? ''] ?? []).map(ARN) };
+  }
+  if (operation === 'DescribeTaskDefinition') {
+    return {
+      taskDefinition:
+        input.taskDefinition === 'web:3'
+          ? { cpu: '256', memory: '512', networkMode: 'awsvpc' }
+          : { cpu: '512', memory: '1024', networkMode: 'awsvpc' },
+    };
   }
   throw new Error(`unexpected ${operation}`);
 }
@@ -342,6 +351,34 @@ function sentRequest(): RunRequest | undefined {
 }
 
 describe('Run task', () => {
+  it('describes each revision while keeping its label and value', async () => {
+    openPage();
+    await opened();
+    await choose(FAMILY, 'web');
+
+    const select = selectIn(REVISION);
+    select.openDropdown();
+    for (const [value, description] of [
+      ['web:3', '256 CPU units · 512 MB · awsvpc'],
+      ['web:2', '512 CPU units · 1024 MB · awsvpc'],
+    ] as const) {
+      await waitFor(() => {
+        const option = select.findDropdown().findOptionByValue(value);
+        expect(text(option?.getElement())).toContain(value);
+        expect(text(option?.getElement())).toContain(description);
+      });
+    }
+  });
+
+  it('stops adding tags at 50 rows', async () => {
+    openPage();
+    await opened();
+    const add = screen.getByRole('button', { name: 'Add tag' });
+    for (let row = 0; row < 50; row += 1) fireEvent.click(add);
+    expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+    expect(isDisabled(add)).toBe(true);
+    expect(screen.getByText('A task can have up to 50 tags.')).toBeInTheDocument();
+  });
   it('the form → the fields of R4 with their texts, the public IP checked and its description shown', async () => {
     openPage();
     await opened();
@@ -476,12 +513,16 @@ describe('Run task', () => {
     await fill();
     fireEvent.change(countInput(), { target: { value: '2' } });
     fireEvent.click(publicIpBox());
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'team' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Value - optional' }), { target: { value: 'local' } });
     fireEvent.click(runButton());
     await waitFor(() => {
       expect(formAlert()).not.toBeNull();
     });
     const alert = text(formAlert()?.getElement());
     expect(alert).toContain('The emulator did not run the task.');
+    expect(alert).toContain('RunTask');
     expect(alert).toContain('InvalidParameterException');
     expect(alert).toContain('TaskDefinition is inactive');
     // Above the fields: the alert comes before the first field in the form.
@@ -492,6 +533,9 @@ describe('Run task', () => {
     expect(text(selectIn(FAMILY).findTrigger().getElement())).toContain('web');
     expect(text(selectIn(REVISION).findTrigger().getElement())).toContain('web:3');
     expect(countInput().value).toBe('2');
+    expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('team');
+    expect(screen.getByRole('textbox', { name: 'Value - optional' })).toHaveValue('local');
+    expect(sentRequest()?.tags).toEqual([{ key: 'team', value: 'local' }]);
     expect(publicIpBox().checked).toBe(false);
     expect((multiIn(SUBNETS).findTokens() ?? []).map((token) => text(token.findLabel().getElement()))).toEqual([
       expect.stringContaining('subnet-a'),

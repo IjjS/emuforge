@@ -6,7 +6,8 @@ import {
   type Task as SdkTask,
 } from '@aws-sdk/client-ecs';
 
-import { count, sendEcs, text } from './api';
+import type { TagRow } from '../../lib/tag-rows';
+import { count, sendEcs, tagRowsOf, text } from './api';
 import { definitionOf, taskIdOf, type Definition } from './task-format';
 
 // The calls of a cluster's tasks (issue 575, design tasks 1 and 2): a page of the tasks table, one task for S5, and
@@ -41,6 +42,7 @@ export interface Task {
   /** The last part of its ARN. */
   id: string;
   arn: string;
+  tags?: TagRow[];
   lastStatus?: string;
   desiredStatus?: string;
   /** `taskDefinitionArn` as answered. */
@@ -138,6 +140,8 @@ export function taskOf(raw: SdkTask): Task | undefined {
     const read = containerOf(container);
     return read === undefined ? [] : [read];
   });
+  const tags = tagRowsOf(raw.tags);
+  if (tags !== undefined) task.tags = tags;
   return task;
 }
 
@@ -218,7 +222,8 @@ export async function getTask(endpoint: string, cluster: string, id: string, sig
   const output = await sendEcs(
     endpoint,
     TASK_OPERATIONS.describeTasks,
-    (client, abortSignal) => client.send(new DescribeTasksCommand({ cluster, tasks: [id] }), { abortSignal }),
+    (client, abortSignal) =>
+      client.send(new DescribeTasksCommand({ cluster, tasks: [id], include: ['TAGS'] }), { abortSignal }),
     signal,
   );
   const task = (output.tasks ?? []).map(taskOf).find((candidate) => candidate !== undefined && candidate.id === id);
