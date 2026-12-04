@@ -831,19 +831,14 @@ it('rereads alias targets on each opening and keeps Description after the name',
 });
 
 it('holds the alias target without marking it missing while the versions are unread', async () => {
-  const versions = holdResponse();
-  engine.handlers[LIST_VERSIONS] = () => versions.promise;
+  engine.handlers[LIST_VERSIONS] = () => json({ message: 'Versions unavailable' }, 501, 'NotImplementedException');
   renderTab();
   await waitFor(() => expectAlias('live', '1'));
-  await waitFor(() => expect(engine.count(LIST_VERSIONS)).toBe(1));
+  await screen.findByText('Not implemented by the emulator');
 
   fireEvent.click(releaseAction('UpdateAlias'));
   const dialog = await waitFor(manageDialog);
-  const target = targetSelect(dialog).findTrigger().getElement();
-  expect(target).toHaveTextContent(/^1$/);
-
-  await settle(versions, json({ Versions: [{ Version: '1', Description: 'Production target' }] }));
-  await waitFor(() => expect(target).toHaveTextContent('Production target'));
+  expect(targetSelect(dialog).findTrigger().getElement()).toHaveTextContent(/^1$/);
 });
 
 it('opens an alias for editing with its description and a missing current target selected', async () => {

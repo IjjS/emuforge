@@ -280,7 +280,7 @@ export function VersionsTab({
     };
   }, []);
   const narrow = useSyncExternalStore(subscribeToNarrowViewport, isNarrowViewport);
-  const published = versions.items?.filter(({ version }) => /^[1-9]\d*$/.test(version));
+  const published = (versions.items ?? []).filter(({ version }) => /^[1-9]\d*$/.test(version));
   const aliasPrerequisite =
     versions.items === undefined
       ? 'Published versions must be available to choose an alias target.'
@@ -293,7 +293,7 @@ export function VersionsTab({
     if (!ready) {
       return 'Wait until the function is ready.';
     }
-    if (operation === 'CreateAlias' && (published === undefined || published.length === 0)) {
+    if (operation === 'CreateAlias' && published.length === 0) {
       return aliasPrerequisite;
     }
     return undefined;
@@ -452,7 +452,7 @@ export function VersionsTab({
       {dialog !== undefined && (
         <ManageAliasDialog
           dialog={dialog}
-          versions={published}
+          versions={versions.items === undefined ? undefined : published}
           choices={versions.choices}
           connection={connection}
           pending={mutation.pending !== undefined}
