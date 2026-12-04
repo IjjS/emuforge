@@ -3,12 +3,16 @@
 // unavailable button gives, the confirmation typed in a dialog, and the IAM actions the page sent to the engine.
 // Used by the `iam-role-*.spec.ts` and `iam-policy-*.spec.ts` checks of that issue. Nothing here holds a value of the
 // emulator: names come from the check's prefix, everything else from a direct answer.
+//
+// Issue 749 (its test-criteria/iam.md, Browser scenarios; requirement C1, R2.1): `selectPolicy` finds a managed
+// policy's row in a policy table through the table's pages, for the checks of "Create role" (issue 82).
 
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 
-import { expect, type Ctx } from '../../support/check';
+import { EnvError, expect, type Ctx } from '../../support/check';
 import { ACTION } from '../../support/frame';
+import { getPolicyAnswer, shownRead, type Caller } from './iam';
 
 export const ROLES_PATH = '/aws/iam/roles';
 
@@ -208,4 +212,51 @@ export async function openRole(page: Page, role: string, trust = false): Promise
 export async function chooseRow(tableLocator: Locator, name: string): Promise<void> {
   const row = rowOf(tableLocator, name);
   await row.locator('input[type="radio"], input[type="checkbox"]').first().check(ACTION);
+}
+
+const POLICY_TABLE = wrapper.findTable();
+const POLICY_ROWS = POLICY_TABLE.findRows().toSelector();
+const POLICY_LOADING = POLICY_TABLE.findLoadingText().toSelector();
+const POLICY_CURRENT_PAGE = POLICY_TABLE.findPagination().findCurrentPage().toSelector();
+const POLICY_NEXT_PAGE = POLICY_TABLE.findPagination().findNextPageButton().toSelector();
+
+/**
+ * On a page that holds one table of managed policies with a filter and pages (step 2 of "Create role"):
+ * selects the managed policy `policy` as a developer does. Asks the emulator directly that it holds the policy (an
+ * `EnvError` when it does not), applies its name as the filter, then looks for the row whose name cell is exactly
+ * the name on the page shown and, while it is not there and the table offers a next page, on the next one; then
+ * checks the row's box. However many names hold the filter's text and wherever the emulator puts the policy among
+ * them, the row is found; no row on any page fails. Each step goes on by what the table shows: its page's number
+ * and its loading text gone.
+ */
+export async function selectPolicy(
+  page: Page,
+  caller: Caller,
+  port: number,
+  policy: { name: string; arn: string },
+): Promise<void> {
+  const held = await getPolicyAnswer(caller, port, policy.arn);
+  if (!held.ok) throw new EnvError(`the emulator holds no policy ${policy.arn}: ${shownRead(held)}`);
+
+  await applyFilter(page.getByRole('main'), policy.name);
+  const row = page
+    .locator(POLICY_ROWS)
+    .filter({ has: page.getByRole('rowheader', { name: policy.name, exact: true }) });
+  const next = page.locator(POLICY_NEXT_PAGE);
+  for (let shown = 1; ; shown++) {
+    await expect(
+      page.locator(POLICY_CURRENT_PAGE),
+      `page ${String(shown)} of the policies under the filter ${policy.name}`,
+    ).toHaveText(String(shown), { timeout: 20_000 });
+    await expect(page.locator(POLICY_LOADING), `page ${String(shown)} is read`).toHaveCount(0, { timeout: 20_000 });
+    if ((await row.count()) > 0) break;
+    if (!(await next.isEnabled())) {
+      throw new Error(
+        `no row of ${policy.name} on any of the ${String(shown)} pages of the policies under the filter ${policy.name}`,
+      );
+    }
+    await next.click(ACTION);
+  }
+  await expect(row, `the row of ${policy.name}`).toHaveCount(1);
+  await row.getByRole('checkbox').check(ACTION);
 }

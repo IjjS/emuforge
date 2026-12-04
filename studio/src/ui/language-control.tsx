@@ -1,15 +1,6 @@
 import './language-control.css';
 
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FocusEvent,
-  type KeyboardEvent,
-} from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 
 import { useLanguage } from '../i18n/language-context';
 import { CheckIcon, ExpandIcon, GlobeIcon } from './icons';
@@ -113,7 +104,7 @@ function swallowRestOfPress(): () => void {
 
 /**
  * The language control of Studio's bar (requirement R3): a button that names the current language and opens a menu
- * of "Browser language" and every language by its own name, in the order of `Intl.Collator('und')`. The menu opens
+ * of "Browser language" and every language by its own name, in the fixed order from `useLanguage()`. The menu opens
  * with focus on the checked option; Up and Down wrap, Home and End go to the ends, letters go to the next option
  * whose name starts with them; Esc and Tab close it without a change; choosing an option applies it and puts focus
  * back on the control (R2.6). A press outside it only puts the menu away (issue 32, R2); at 480 and below a veil,
@@ -131,14 +122,10 @@ export function LanguageControl() {
   const typed = useRef({ text: '', at: 0 });
   const facesLoaded = useRef(false);
 
-  const sorted = useMemo(() => {
-    const collator = new Intl.Collator('und');
-    return [...languages].sort((a, b) => collator.compare(a.name, b.name));
-  }, [languages]);
   const browserLabel = t('language.browser');
   const options: Option[] = [
     { tag: null, label: browserLabel },
-    ...sorted.map((language) => ({ tag: language.tag, label: language.name })),
+    ...languages.map((language) => ({ tag: language.tag, label: language.name })),
   ];
   const checked = Math.max(
     0,
