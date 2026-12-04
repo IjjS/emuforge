@@ -1,11 +1,13 @@
 // API Gateway's APIs list, Create API and the list's delete (issue 69, tasks 1, 3 and 5), on the run's emulator.
 //
 // `studio.apigateway-apis-made-outside-are-listed`, `studio.apigateway-create-rest-and-http-apis`,
-// `studio.apigateway-delete-apis-from-the-list`.
+// `studio.apigateway-delete-apis-from-the-list`, and, of issue 680 (test-criteria/apigateway.md),
+// `studio.apigateway-create-rest-api-copied-and-tagged`: a REST API created as a copy of one made outside.
 // The file's other check was moved to request checks and unit tests (issue 741).
 
 import { expect, test } from './support';
 import { ABOUT_CONTROL, crumbs } from './support/aws-area';
+import { addTag, formField, openSelect, triggerOf } from './support/form-choices';
 import { SEOUL } from './support/service-screens';
 import {
   APIS,
@@ -25,6 +27,7 @@ import {
   fixture,
   link,
   pageHeading,
+  resourceOf,
   restApiPath,
   expectNamed,
   alertIn,
@@ -138,6 +141,55 @@ test('studio.apigateway-create-rest-and-http-apis', async ({ ctx, page }) => {
   const stages = (await f.v2.getStages({ ApiId: madeHttp[0]!.ApiId! })).Items!;
   expect(stages.map((stage) => [stage.StageName, stage.AutoDeploy])).toEqual([['$default', true]]);
   await expect(await cellOf(tableOf(page, 'Stages'), '$default', 2)).toHaveText('On');
+});
+
+test('studio.apigateway-create-rest-api-copied-and-tagged', async ({ ctx, page }) => {
+  const f = await fixture(ctx);
+  // Given, made outside: a REST API with a resource under its root and a method on the root.
+  const source = await f.rest.createRestApi({ name: `${f.prefix}-source` });
+  const root = (await f.rest.getResources({ restApiId: source.id! })).items![0]!.id!;
+  await f.rest.createResource({ restApiId: source.id!, parentId: root, pathPart: 'items' });
+  await f.rest.putMethod({ restApiId: source.id!, resourceId: root, httpMethod: 'GET', authorizationType: 'NONE' });
+  /** The resource paths of an API with the methods of each, as a direct `GetResources` reports them. */
+  const served = async (restApiId: string) =>
+    ((await f.rest.getResources({ restApiId, limit: 500, embed: ['methods'] })).items ?? [])
+      .map((resource) => ({ path: resource.path, methods: Object.keys(resource.resourceMethods ?? {}).sort() }))
+      .sort((a, b) => ((a.path ?? '') < (b.path ?? '') ? -1 : 1));
+  const tile = (value: string) => page.locator(sel(ui.findTiles().findInputByValue(value)));
+  const main = page.getByRole('main');
+  const copyFrom = formField(main, 'Copy from');
+
+  // On Create API, with REST chosen, "Copy from" offers that API, described by its id.
+  await page.goto(CREATE_API);
+  await tile('REST').check();
+  const list = await openSelect(copyFrom);
+  await list.loadUntil(source.id!);
+  await list.expectOption(source.id!, source.name!, source.id!);
+
+  // The developer chooses it, gives a name and one tag, and creates the API.
+  await list.choose(source.id!);
+  await expect(triggerOf(copyFrom), '"Copy from" shows the chosen API').toContainText(source.name!);
+  const name = `${f.prefix}-copy`;
+  await textbox(page, 'Name').fill(name);
+  await addTag(main, 'team', 'checks');
+  await button(page, 'Create API').click();
+  await expectResult(page, `API ${name} created.`);
+  const made = (await f.rest.getRestApis({ limit: 500 })).items!.filter((api) => api.name === name);
+  expect(made, 'the emulator holds one API of that name').toHaveLength(1);
+  const id = made[0]!.id!;
+  await expect(page).toHaveURL(at(restApiPath(id)));
+  await expect(pageHeading(page)).toHaveText(name);
+  await expect(resourceOf(page, '/items'), 'the page shows the copied resource').toHaveCount(1);
+
+  const sourceServes = await served(source.id!);
+  expect(sourceServes, 'the source serves its root with a method and the resource under it').toEqual([
+    { path: '/', methods: ['GET'] },
+    { path: '/items', methods: [] },
+  ]);
+  expect(await served(id), "the new API's resource paths and methods are the source's").toEqual(sourceServes);
+  expect((await f.rest.getRestApi({ restApiId: id })).tags, 'and the emulator reports the tag').toEqual({
+    team: 'checks',
+  });
 });
 
 test('studio.apigateway-delete-apis-from-the-list', async ({ ctx, page }) => {
