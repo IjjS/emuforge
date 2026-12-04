@@ -2,7 +2,7 @@ import FormField from '@cloudscape-design/components/form-field';
 import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useQuery } from '@tanstack/react-query';
-import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 
 import { requestFailure } from '../../../../../../lib/aws/request';
 import { ChoiceMultiselect } from '../../../components/choice-multiselect';
@@ -86,21 +86,21 @@ export function NetworkFields({ connection, value, onChange, groupErrorText, ref
     retry: false,
   });
 
-  const reconcileGroups = useEffectEvent(() => {
-    if (vpcId === checkedVpc) return;
-    if (vpcId === undefined || securityGroups.length === 0) {
-      setCheckedVpc(vpcId);
-      if (securityGroups.length > 0) onChange({ subnets, securityGroups: [] });
-    } else if (check.data !== undefined) {
-      const found = check.data;
-      setCheckedVpc(vpcId);
-      onChange({ subnets, securityGroups: securityGroups.flatMap(({ id }) => found.get(id) ?? []) });
-    }
-  });
+  const verifiedGroups = check.data;
+  if (vpcId !== checkedVpc && (!needsCheck || verifiedGroups !== undefined)) {
+    setCheckedVpc(vpcId);
+  }
 
   useLayoutEffect(() => {
-    reconcileGroups();
-  }, [check.data, checkedVpc, securityGroups, vpcId]);
+    if (vpcId === undefined && securityGroups.length > 0) {
+      onChange({ subnets, securityGroups: [] });
+    } else if (verifiedGroups !== undefined) {
+      const kept = securityGroups.flatMap(({ id }) => verifiedGroups.get(id) ?? []);
+      if (kept.length !== securityGroups.length || kept.some((group, index) => group !== securityGroups[index])) {
+        onChange({ subnets, securityGroups: kept });
+      }
+    }
+  }, [onChange, securityGroups, subnets, verifiedGroups, vpcId]);
 
   useImperativeHandle(
     ref,

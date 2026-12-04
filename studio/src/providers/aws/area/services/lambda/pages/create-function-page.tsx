@@ -26,7 +26,7 @@ import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { ValueText } from '../../../components/value-text';
 import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
-import { isTooLarge, type CreateFunctionRequest, type FunctionCode, type LambdaFailure } from '../api';
+import { CREATE_FUNCTION, isTooLarge, type CreateFunctionRequest, type FunctionCode, type LambdaFailure } from '../api';
 import { actionFailureItem, useAnnouncer } from '../components/failure-states';
 import { quoting } from '../components/quoting';
 import { NetworkFields, type LambdaNetwork, type NetworkFieldsRef } from '../components/network-fields';
@@ -753,6 +753,9 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
                 <Alert type={failureItem.type} header={failureItem.header}>
                   <SpaceBetween size="xxs">
                     <Box variant="span" color="inherit">
+                      {failure.failure.kind === 'other' && failure.failure.operation === CREATE_FUNCTION && (
+                        <>{CREATE_FUNCTION} · </>
+                      )}
                       {failureItem.content}
                     </Box>
                     {failure.createdRole !== undefined && (

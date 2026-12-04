@@ -478,16 +478,14 @@ function dropdownStatus(label: string): string {
 function chooseRuntime(value: string): void {
   const select = selectOf('Runtime');
   select.openDropdown();
-  const option = select.findDropdown().findOptionByValue(value);
-  expect(option).not.toBeNull();
-  option?.click();
+  select.selectOptionByValue(value);
 }
 
 async function chooseFrom(label: string, value: string): Promise<void> {
   const select = selectOf(label);
   select.openDropdown();
   await waitFor(() => expect(select.findDropdown().findOptionByValue(value)).not.toBeNull());
-  select.findDropdown().findOptionByValue(value)?.click();
+  select.selectOptionByValue(value);
 }
 
 async function chooseRole(name: string): Promise<void> {
@@ -852,7 +850,7 @@ describe('"Create Event Function" sent', () => {
     });
     const role = String(engine.sentOf('CreateRole')[0]?.params['RoleName']);
     expect(failureText()).toBe(
-      `Creating the function failed ResourceConflictException: Function already exist: orders The role “${role}” was created in the local emulator and is still there.`,
+      `Creating the function failed CreateFunction · ResourceConflictException: Function already exist: orders The role “${role}” was created in the local emulator and is still there.`,
     );
     expect(alertType(failureAlert()?.getElement())).toBe('error');
     expect(nameField().value).toBe('orders');
@@ -1392,7 +1390,7 @@ async function chooseMany(label: string, value: string) {
   const field = multiOf(label);
   field.openDropdown();
   await waitFor(() => expect(field.findDropdown().findOptionByValue(value)).not.toBeNull());
-  field.findDropdown().findOptionByValue(value)?.click();
+  field.selectOptionByValue(value);
   field.closeDropdown();
 }
 
@@ -1462,7 +1460,7 @@ describe('the optional settings and runtime compatibility (issue 680, F1)', () =
     expect(textOf(formField(KEY_FIELD)?.findDescription()?.getElement())).toBe('Only enabled symmetric keys.');
     expect(select.findDropdown().findOptionByValue(`${KMS_ARN}/disabled`)).toBeNull();
     expect(select.findDropdown().findOptionByValue(`${KMS_ARN}/signing`)).toBeNull();
-    select.findDropdown().findOptionByValue(`${KMS_ARN}/enabled`)?.click();
+    select.selectOptionByValue(`${KMS_ARN}/enabled`);
     if (key === '') await chooseFrom(KEY_FIELD, '');
     await chooseMany('Subnets', 'subnet-a');
     await chooseMany('Security groups', 'sg-a');
@@ -1560,7 +1558,7 @@ describe('the optional settings and runtime compatibility (issue 680, F1)', () =
     await openForm();
     const add = screen.getByRole('button', { name: 'Add tag' });
     for (let index = 0; index < 50; index += 1) fireEvent.click(add);
-    expect(add).toBeDisabled();
+    expect(add).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByText('A function can have up to 50 tags.')).toBeInTheDocument();
   });
 

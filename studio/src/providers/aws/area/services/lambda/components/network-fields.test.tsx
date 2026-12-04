@@ -118,7 +118,7 @@ async function selectSubnet(id: string) {
   const input = picker(SUBNETS);
   input.openDropdown();
   await waitFor(() => expect(input.findDropdown().findOptionByValue(id)).not.toBeNull());
-  input.findDropdown().findOptionByValue(id)?.click();
+  input.selectOptionByValue(id);
   input.closeDropdown();
 }
 
@@ -138,12 +138,14 @@ describe('the Lambda network fields', () => {
     expect(subnets.findDropdown().findOptionByValue(A.id)?.findDescription()?.getElement()).toHaveTextContent(
       'subnet-a · 10.0.0.0/24 · us-east-1a · vpc-a',
     );
-    subnets.findDropdown().findOptionByValue(A.id)?.click();
+    subnets.selectOptionByValue(A.id);
     subnets.closeDropdown();
     subnets.openDropdown();
-    await waitFor(() => expect(subnets.findDropdown().findOptionByValue(B.id)).not.toBeNull());
-    expect(subnets.findDropdown().findOptionByValue(C.id)).toBeNull();
-    expect(filter(requests.at(-1), 'vpc-id')).toEqual([A.vpcId]);
+    await waitFor(() => {
+      expect(filter(requests.at(-1), 'vpc-id')).toEqual([A.vpcId]);
+      expect(subnets.findDropdown().findOptionByValue(B.id)).not.toBeNull();
+      expect(subnets.findDropdown().findOptionByValue(C.id)).toBeNull();
+    });
     subnets.closeDropdown();
 
     const groups = picker(GROUPS);
