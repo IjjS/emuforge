@@ -122,14 +122,10 @@ export function GroupListPage({ connection }: { connection: AreaConnection }) {
   const deleteReason =
     selected === undefined ? SELECT_ONE : selected.name === DEFAULT_GROUP_NAME ? DEFAULT_REASON : undefined;
 
-  const changeName = (next: string) => {
-    setSelectedId(undefined);
-    setName(next);
-  };
-
   const handleClearFilter = () => {
+    setSelectedId(undefined);
     setNameText('');
-    changeName('');
+    setName('');
   };
 
   const handlePageChange = ({ detail }: { detail: { currentPageIndex: number } }) => {
@@ -233,12 +229,11 @@ export function GroupListPage({ connection }: { connection: AreaConnection }) {
             filteringAriaLabel="Name"
             filteringClearAriaLabel="Clear the name filter"
             onChange={({ detail }) => {
+              setSelectedId(undefined);
               setNameText(detail.filteringText);
             }}
             onDelayedChange={({ detail }) => {
-              if (detail.filteringText !== name) {
-                changeName(detail.filteringText);
-              }
+              setName(detail.filteringText);
             }}
           />
         }
