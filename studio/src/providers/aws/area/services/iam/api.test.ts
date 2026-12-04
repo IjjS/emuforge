@@ -700,18 +700,23 @@ describe('creating a role', () => {
   const created: Handler = (request) =>
     ok('CreateRole', `<Role>${roleXml({ name: request.params.get('RoleName') ?? '' })}</Role>`);
 
-  it('sends one CreateRole with RoleName and AssumeRolePolicyDocument and no other member', async () => {
+  it('(kept call) sends CreateRole with the original inputs and returns the original result', async () => {
     engine.handlers.CreateRole = created;
 
-    await createRole(endpoint, { name: 'new-role', trustPolicy: '{"Version":"2012-10-17","Statement":[]}' }, signal());
+    const result = await createRole(
+      endpoint,
+      { name: 'new-role', trustPolicy: '{"Version":"2012-10-17","Statement":[]}' },
+      signal(),
+    );
 
+    expect(result).toEqual({ name: 'new-role', attachFailures: [] });
     expect(engine.actions()).toEqual(['CreateRole']);
     const params = engine.sent[0]?.params;
     expect([...(params?.keys() ?? [])].sort()).toEqual(['Action', 'AssumeRolePolicyDocument', 'RoleName', 'Version']);
     expect(params?.get('AssumeRolePolicyDocument')).toBe('{"Version":"2012-10-17","Statement":[]}');
   });
 
-  it('adds Description and Tags in the editor’s order, and never Path, MaxSessionDuration or PermissionsBoundary', async () => {
+  it('adds Description, Path and Tags in the editor’s order', async () => {
     engine.handlers.CreateRole = created;
 
     await createRole(
@@ -720,6 +725,7 @@ describe('creating a role', () => {
         name: 'new-role',
         trustPolicy: '{}',
         description: 'a role',
+        path: '/team/',
         tags: [
           { key: 'z', value: '1' },
           { key: 'a', value: '2' },
@@ -730,12 +736,13 @@ describe('creating a role', () => {
 
     const params = engine.sent[0]?.params;
     expect(params?.get('Description')).toBe('a role');
+    expect(params?.get('Path')).toBe('/team/');
     expect(params?.get('Tags.member.1.Key')).toBe('z');
     expect(params?.get('Tags.member.1.Value')).toBe('1');
     expect(params?.get('Tags.member.2.Key')).toBe('a');
     expect(params?.get('Tags.member.2.Value')).toBe('2');
     for (const name of params?.keys() ?? []) {
-      expect(name).not.toMatch(/^(Path|MaxSessionDuration|PermissionsBoundary)/);
+      expect(name).not.toMatch(/^(MaxSessionDuration|PermissionsBoundary)/);
     }
   });
 
@@ -1139,10 +1146,10 @@ function getRolePolicyAnswer(role: string, name: string, document: string): Answ
   );
 }
 
-function getPolicyAnswer(arn: string, defaultVersion = 'v2'): Answer {
+function getPolicyAnswer(arn: string, defaultVersion = 'v2', tags = ''): Answer {
   return ok(
     'GetPolicy',
-    `<Policy><PolicyName>${esc(arn.slice(arn.lastIndexOf('/') + 1))}</PolicyName><PolicyId>ANPA1</PolicyId><Arn>${esc(arn)}</Arn><Path>/team/</Path><DefaultVersionId>${defaultVersion}</DefaultVersionId><AttachmentCount>2</AttachmentCount><IsAttachable>true</IsAttachable><Description>Read &lt;b&gt;</Description><CreateDate>2026-11-17T09:05:03Z</CreateDate><UpdateDate>2026-11-18T10:00:00Z</UpdateDate></Policy>`,
+    `<Policy><PolicyName>${esc(arn.slice(arn.lastIndexOf('/') + 1))}</PolicyName><PolicyId>ANPA1</PolicyId><Arn>${esc(arn)}</Arn><Path>/team/</Path><DefaultVersionId>${defaultVersion}</DefaultVersionId><AttachmentCount>2</AttachmentCount><IsAttachable>true</IsAttachable><Description>Read &lt;b&gt;</Description><CreateDate>2026-11-17T09:05:03Z</CreateDate><UpdateDate>2026-11-18T10:00:00Z</UpdateDate>${tags}</Policy>`,
   );
 }
 
@@ -1385,7 +1392,7 @@ describe('the calls of customer managed policies', () => {
     expect(engine.of('ListPolicies').map((request) => request.params.get('MaxItems'))).toEqual(['2', '2', '2']);
   });
 
-  it('reads a policy, then its versions and its entities, each to its end by Marker, one after another', async () => {
+  it('(kept call) reads a policy without tags, then its versions and its entities, each to its end by Marker, one after another', async () => {
     engine.handlers.GetPolicy = () => getPolicyAnswer(POLICY_ARN);
     engine.handlers.ListPolicyVersions = inTurn([
       versionsAnswer([['v2', true]], 'mv'),
@@ -1441,6 +1448,29 @@ describe('the calls of customer managed policies', () => {
     });
   });
 
+  it('reads the policy path and tags from GetPolicy in the order returned', async () => {
+    engine.handlers.GetPolicy = () =>
+      getPolicyAnswer(
+        POLICY_ARN,
+        'v2',
+        '<Tags><member><Key>team</Key><Value>studio</Value></member><member><Key>owner</Key><Value></Value></member></Tags>',
+      );
+    engine.handlers.ListPolicyVersions = () => versionsAnswer([]);
+    engine.handlers.ListEntitiesForPolicy = () => entitiesAnswer({});
+
+    const read = await getPolicy(endpoint, POLICY_ARN, signal());
+    expect(read).toMatchObject({
+      kind: 'found',
+      policy: {
+        path: '/team/',
+        tags: [
+          { key: 'team', value: 'studio' },
+          { key: 'owner', value: '' },
+        ],
+      },
+    });
+  });
+
   it('is "not found" when GetPolicy answers NoSuchEntity, and reads nothing more', async () => {
     engine.handlers.GetPolicy = () => errorAnswer(404, 'NoSuchEntity', 'Policy was not found.');
 
@@ -1474,27 +1504,47 @@ describe('the calls of customer managed policies', () => {
     });
   });
 
-  it('sends CreatePolicy with the name, the description when not empty and the text as given', async () => {
+  it('sends optional Path and Tags with CreatePolicy and preserves the original call and ARN (kept call)', async () => {
     engine.handlers.CreatePolicy = (request) =>
       ok(
         'CreatePolicy',
         `<Policy><PolicyName>${esc(request.params.get('PolicyName') ?? '')}</PolicyName><Arn>arn:aws:iam::000000000000:policy/${esc(request.params.get('PolicyName') ?? '')}</Arn></Policy>`,
       );
 
-    expect(await createPolicy(endpoint, { name: 'p1', description: 'Reads', document: DOC_A }, signal())).toBe(
-      'arn:aws:iam::000000000000:policy/p1',
-    );
+    expect(
+      await createPolicy(
+        endpoint,
+        {
+          name: 'p1',
+          description: 'Reads',
+          path: '/team/',
+          tags: [
+            { key: 'team', value: 'studio' },
+            { key: 'owner', value: '' },
+          ],
+          document: DOC_A,
+        },
+        signal(),
+      ),
+    ).toBe('arn:aws:iam::000000000000:policy/p1');
     expect(await createPolicy(endpoint, { name: 'p2', description: '', document: DOC_A }, signal())).toBe(
       'arn:aws:iam::000000000000:policy/p2',
     );
     const [first, second] = engine.of('CreatePolicy');
     expect(Object.fromEntries(first?.params ?? [])).toMatchObject({
       PolicyName: 'p1',
+      Path: '/team/',
+      'Tags.member.1.Key': 'team',
+      'Tags.member.1.Value': 'studio',
+      'Tags.member.2.Key': 'owner',
+      'Tags.member.2.Value': '',
       Description: 'Reads',
       PolicyDocument: DOC_A,
     });
     expect(second?.params.get('PolicyName')).toBe('p2');
     expect(second?.params.has('Description')).toBe(false);
+    expect(second?.params.has('Path')).toBe(false);
+    expect([...(second?.params.keys() ?? [])].some((key) => key.startsWith('Tags'))).toBe(false);
     expect(second?.params.get('PolicyDocument')).toBe(DOC_A);
   });
 

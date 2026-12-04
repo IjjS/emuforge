@@ -50,3 +50,19 @@ it('preserves the actual refusal of CreateService', async () => {
     failure: { kind: 'other', operation: 'CreateService', code: 'InvalidParameterException', message },
   });
 });
+
+it('sends the entire request including tags in order', async () => {
+  const tagged = {
+    ...request,
+    tags: [
+      { key: 'env', value: 'dev' },
+      { key: 'owner', value: '' },
+    ],
+  };
+  const sent = engine({ service: { serviceName: 'returned' } }, 200);
+  const endpoint = 'http://127.0.0.1:9611';
+  await expect(createService(endpoint, tagged, new AbortController().signal)).resolves.toBe('returned');
+  expect(sent).toEqual([
+    { url: `${endpoint}/`, target: 'AmazonEC2ContainerServiceV20141113.CreateService', body: tagged },
+  ]);
+});

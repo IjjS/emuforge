@@ -1,4 +1,6 @@
-import type { Policy, Tag } from '../api';
+import type { TagsFieldRef } from '../../../components/tags-field';
+import { checkTagRows, type TagRow, type TagRowsCheck } from '../../../lib/tag-rows';
+import type { Policy } from '../api';
 import type { TrustedEntity } from '../trust-policy';
 
 // What "Create role" holds and the rules of its three steps (issue 82, requirement R6.3 to R6.6), in EmuForge's own
@@ -37,13 +39,6 @@ export interface TrustedEntityValues {
   document: string;
 }
 
-/** A tag of the tag editor, as the editor holds it. */
-export interface EditorTag {
-  key: string;
-  value: string;
-  existing: boolean;
-}
-
 /** Everything the wizard holds; nothing of it is kept once the wizard is left (R6.8). */
 export interface WizardValues {
   entity: TrustedEntityValues;
@@ -51,7 +46,8 @@ export interface WizardValues {
   policies: readonly Policy[];
   name: string;
   description: string;
-  tags: readonly EditorTag[];
+  path: string;
+  tags: readonly TagRow[];
 }
 
 /** "This account" as the caller's `GetUser` gave it (R6.3). */
@@ -77,6 +73,16 @@ export const POLICIES_MAX = 10;
 /** The tags the editor takes at most (R6.5). */
 export const TAGS_MAX = 50;
 
+export const PATH_CONSTRAINT = "Begins and ends with /. Empty: the emulator's own, /.";
+
+export function pathMessage(path: string): string | undefined {
+  return path === '' || (path.startsWith('/') && path.endsWith('/')) ? undefined : 'Begin and end the path with /.';
+}
+
+export function checkIamTags(rows: readonly TagRow[]): TagRowsCheck {
+  return checkTagRows(rows, undefined, { awsPrefix: true, blankRows: true, lengths: true });
+}
+
 /** A role name's alphabet (R6.6). */
 const NAME_ALPHABET = /^[A-Za-z0-9+=,.@_-]+$/;
 const ACCOUNT_ID = /^\d{12}$/;
@@ -95,16 +101,26 @@ export const MESSAGES = {
 
 /** The fields that can hold a message, in the order of the steps and, inside a step, of the form. */
 export type Field =
-  'principal' | 'accountId' | 'externalId' | 'document' | 'policies' | 'name' | 'description' | 'tags';
+  'principal' | 'accountId' | 'externalId' | 'document' | 'policies' | 'name' | 'path' | 'description' | 'tags';
 
 export const FIELDS_OF: Record<WizardStep, readonly Field[]> = {
   1: ['principal', 'accountId', 'externalId', 'document'],
   2: ['policies'],
-  3: ['name', 'description', 'tags'],
+  3: ['name', 'path', 'description', 'tags'],
 };
 
-/** A message per field that breaks a rule; `tags` is `true` when the editor's own messages apply. */
-export type Messages = Partial<Record<Exclude<Field, 'tags'>, string>> & { tags?: true };
+/** Messages for the fields and any invalid tag rows. */
+export type Messages = Partial<Record<Exclude<Field, 'tags'>, string>> & { tags?: TagRowsCheck };
+
+export function focusInvalidTag(field: TagsFieldRef | null, validation: TagRowsCheck | undefined): void {
+  const row = validation?.firstInvalid;
+  if (row === undefined) return;
+  if (validation?.errors[row] !== undefined) {
+    field?.focusKey(row);
+  } else {
+    field?.focusValue(row);
+  }
+}
 
 function isJson(text: string): boolean {
   try {
@@ -140,12 +156,6 @@ function nameMessage(name: string): string | undefined {
   return NAME_ALPHABET.test(name) ? undefined : MESSAGES.nameSigns;
 }
 
-/** A tag with an empty key, or a key another tag has too: the editor's own messages (R6.6). */
-export function tagsBroken(tags: readonly EditorTag[]): boolean {
-  const keys = tags.map((tag) => tag.key);
-  return keys.some((key, index) => key === '' || keys.indexOf(key) !== index);
-}
-
 /** The messages of step `step` for what the wizard holds. */
 export function stepMessages(step: WizardStep, values: WizardValues, caller: CallerAccount): Messages {
   switch (step) {
@@ -155,10 +165,13 @@ export function stepMessages(step: WizardStep, values: WizardValues, caller: Cal
       return values.policies.length > POLICIES_MAX ? { policies: MESSAGES.policies } : {};
     case 3: {
       const name = nameMessage(values.name);
+      const path = pathMessage(values.path);
+      const tags = checkIamTags(values.tags);
       return {
         ...(name !== undefined && { name }),
+        ...(path !== undefined && { path }),
         ...(values.description.length > DESCRIPTION_MAX && { description: MESSAGES.description }),
-        ...(tagsBroken(values.tags) && { tags: true as const }),
+        ...(tags.firstInvalid !== undefined && { tags }),
       };
     }
   }
@@ -200,9 +213,4 @@ export function trustedEntityOf(values: WizardValues, caller: CallerAccount): Tr
       };
     }
   }
-}
-
-/** The tags `CreateRole` sends, in the editor's order. */
-export function tagsOf(tags: readonly EditorTag[]): Tag[] {
-  return tags.map(({ key, value }) => ({ key, value }));
 }

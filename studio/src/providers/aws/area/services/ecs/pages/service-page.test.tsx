@@ -251,6 +251,22 @@ async function deleteFromThePage() {
 }
 
 describe('S4, a service', () => {
+  it.each([
+    {
+      tags: [
+        { key: 'owner', value: '<dev>' },
+        { key: 'env', value: 'local' },
+      ],
+      expected: 'owner: <dev>env: local',
+    },
+    { tags: [], expected: '-' },
+  ])('shows the service tags as text or a dash when empty', async ({ tags, expected }) => {
+    vi.mocked(services.getService).mockResolvedValue(found(service({ tags })));
+    open();
+    await details();
+    expect(pairs()['Tags']).toBe(expected);
+  });
+
   it('a service → h1 its name, the summary of R4, the deployments table, the events newest first, its tasks table without "Group"', async () => {
     // `getService` gives the events newest first (`service-api.test.ts`); the page keeps that order.
     vi.mocked(tasks.listTasks).mockResolvedValue({ tasks: [task('abc')] });

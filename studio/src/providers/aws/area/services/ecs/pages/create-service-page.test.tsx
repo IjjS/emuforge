@@ -367,7 +367,9 @@ it('identifies the cluster and launch type and presents the seven initial inputs
     'Cluster dev · Launch type Fargate',
   );
   expect(field(FAMILY).findSelect()?.findTrigger().getElement()).toHaveTextContent('Choose a family');
-  expect(field(REVISION).findSelect()?.findTrigger().getElement()).toHaveTextContent('Choose a family first');
+  expect(field(REVISION).findSelect()?.findTrigger().getElement()).toHaveTextContent(
+    'Choose Task definition family first',
+  );
   expect(countInput()).toHaveValue(1);
   expect(labeledField('Desired tasks').findConstraint()?.getElement()).toHaveTextContent('A whole number, 0 or more.');
   expect(field(SUBNETS).findMultiselect()?.findTokens()).toHaveLength(0);
@@ -380,35 +382,18 @@ it('identifies the cluster and launch type and presents the seven initial inputs
   );
 });
 
-it('disables family and create only after a successful empty family read and associates the registration reason', async () => {
-  const first = deferred<unknown>();
-  let retry = false;
-  emulator.mockImplementation((operation) => {
-    if (operation !== 'ListTaskDefinitionFamilies') return normal(operation);
-    return retry ? reply({ families: [] }) : first.promise;
-  });
+it('shows the empty family list and offers the registration link', async () => {
+  emulator.mockImplementation((operation) =>
+    operation === 'ListTaskDefinitionFamilies' ? reply({ families: [] }) : normal(operation),
+  );
   open();
   await screen.findByRole('textbox', { name: 'Service name' });
-  const family = () => field(FAMILY).findSelect()?.findTrigger().getElement();
-  expect(family()).toBeEnabled();
-  expect(submitButton()).toBeEnabled();
-
-  first.resolve(Promise.resolve().then(() => reply({ __type: 'ClientException', message: 'family read failed' }, 400)));
-  const diagnostic = await screen.findByRole('group', { name: `${FAMILY} diagnostic` });
-  expect(diagnostic).toHaveTextContent('family read failed');
-  expect(family()).toBeEnabled();
-  expect(submitButton()).toBeEnabled();
-
-  retry = true;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  const register = await screen.findByRole('link', { name: 'Register one first.' });
-  expect(register).toBeVisible();
-  expect(register).toHaveAttribute('href', '/aws/ecs/task-definitions/register');
-  expect(family()).toBeDisabled();
-  expect(family()).toHaveAccessibleDescription(/No task definitions\./);
-  expect(submitButton()).toBeDisabled();
-  expect(submitButton()).toHaveAccessibleDescription(/No task definitions\./);
-  fireEvent.click(submitButton());
+  field(FAMILY).findSelect()?.openDropdown();
+  expect(await screen.findByText('No task definitions')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Register task definition' })).toHaveAttribute(
+    'href',
+    '/aws/ecs/task-definitions/register',
+  );
   expect(calls('CreateService')).toHaveLength(0);
 });
 
@@ -431,41 +416,15 @@ it('validates each missing or invalid field and focuses the first without sendin
   expect(calls('CreateService')).toHaveLength(0);
 });
 
-it('focuses the diagnostic when the first invalid choice failed with 501', async () => {
+it('shows an unsupported family read in its own list and keeps revision locked', async () => {
   emulator.mockImplementation((op) => (op === 'ListTaskDefinitionFamilies' ? reply({}, 501) : normal(op)));
   open();
   await screen.findByRole('textbox', { name: 'Service name' });
-  const diagnostic = await screen.findByRole('group', { name: `${FAMILY} diagnostic` });
-  const trigger = field(FAMILY).findSelect()?.findTrigger().getElement();
-  expect(trigger).toBeDisabled();
-  fireEvent.change(nameInput(), { target: { value: 'entered' } });
-
-  fireEvent.change(countInput(), { target: { value: '-1' } });
-  fireEvent.click(submitButton());
-
-  expect(labeledField(FAMILY).findError()?.getElement().textContent ?? '').not.toContain(
-    'Choose a task definition family.',
-  );
-  expect(labeledField(REVISION).findError()?.getElement().textContent ?? '').not.toContain('Choose a revision.');
-  expect(labeledField('Desired tasks').findError()?.getElement()).toHaveTextContent('Enter a whole number, 0 or more.');
-  expect(labeledField(SUBNETS).findError()?.getElement()).toHaveTextContent('Choose at least one subnet.');
-  expect(diagnostic).toHaveFocus();
-  expect(diagnostic).toHaveAccessibleDescription(/501 Not Implemented for ListTaskDefinitionFamilies/);
-  expect(nameInput()).toHaveValue('entered');
+  field(FAMILY).findSelect()?.openDropdown();
+  expect(await screen.findByText(/501 Not Implemented for ListTaskDefinitionFamilies/)).toBeVisible();
+  expect(field(REVISION).findSelect()?.findTrigger().getElement()).toBeDisabled();
   expect(calls('CreateService')).toHaveLength(0);
 });
-
-function requestMoreFamilies() {
-  const picker = field(FAMILY).findSelect();
-  if (!picker) throw new Error('Missing family picker');
-  picker.openDropdown();
-  const menu = picker.findDropdown().findOpenDropdown()?.getElement();
-  if (!menu) throw new Error('Missing open family menu');
-  const loadMore = createWrapper(menu).findButton()?.getElement();
-  if (!loadMore) throw new Error('Missing continuation button');
-  expect(loadMore).toHaveTextContent('Load more');
-  fireEvent.click(loadMore);
-}
 
 it('creates with the retained family and eligible revision after a family continuation 501', async () => {
   const operation = 'ListTaskDefinitionFamilies';
@@ -477,18 +436,17 @@ it('creates with the retained family and eligible revision after a family contin
   });
   const { router } = open();
   await fill();
-  requestMoreFamilies();
+  field(FAMILY).findSelect()?.openDropdown();
+  fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
 
-  const diagnostic = await screen.findByRole('group', { name: `${FAMILY} diagnostic` });
-  expect(diagnostic).toHaveTextContent('501 Not Implemented for ListTaskDefinitionFamilies');
-  expect(field(FAMILY).findSelect()?.findTrigger().getElement()).toBeDisabled();
+  expect(await screen.findByText(/501 Not Implemented for ListTaskDefinitionFamilies/)).toBeVisible();
   expectKept();
   expect(submitButton()).toBeEnabled();
 
   fireEvent.click(submitButton());
 
   await waitFor(() => expect(router.state.location.pathname).toBe(DETAIL));
-  expect(calls(operation)).toHaveLength(2);
+  expect(calls(operation).at(-1)?.[1]).toMatchObject({ nextToken: 'more' });
   expect(calls('CreateService')).toHaveLength(1);
   expect(calls('CreateService')[0]?.[1]).toMatchObject({
     cluster: 'dev',
@@ -499,190 +457,36 @@ it('creates with the retained family and eligible revision after a family contin
   });
 });
 
-it('blocks submit only after the locked family successfully exhausts its eligible revisions', async () => {
-  const pending = deferred<unknown>();
-  let retry = false;
+it('clears the previous revision when the family changes and offers the new family’s revision', async () => {
   emulator.mockImplementation((op, input) => {
-    const nextToken = (input as { nextToken?: string } | undefined)?.nextToken;
-    if (op === 'ListTaskDefinitionFamilies') {
-      return nextToken ? reply({}, 501) : reply({ families: ['web'], nextToken: 'families-more' });
-    }
-    if (op === 'ListTaskDefinitions') {
-      if (!retry) return pending.promise;
-      return nextToken
-        ? reply({ taskDefinitionArns: [DEFINITION.replace(/:2$/, ':1')] })
-        : reply({ taskDefinitionArns: [DEFINITION], nextToken: 'revisions-more' });
-    }
-    if (op === 'DescribeTaskDefinition') {
-      return reply({ taskDefinition: { status: 'ACTIVE', compatibilities: ['EC2'], networkMode: 'bridge' } });
+    if (op === 'ListTaskDefinitionFamilies') return reply({ families: ['web', 'api'] });
+    if (op === 'ListTaskDefinitions' && (input as { familyPrefix: string }).familyPrefix === 'api') {
+      return reply({ taskDefinitionArns: [DEFINITION.replace('web:2', 'api:1')] });
     }
     return normal(op);
   });
-  const { router } = open();
+  open();
   await screen.findByRole('textbox', { name: 'Service name' });
-  fireEvent.change(nameInput(), { target: { value: 'entered' } });
-  fireEvent.change(countInput(), { target: { value: '0' } });
+  expect(field(REVISION).findSelect()?.findTrigger().getElement()).toBeDisabled();
   await choose(FAMILY, 'web');
-  await choose(SUBNETS, 'subnet-a');
-  await choose(GROUPS, 'sg-a');
-  fireEvent.click(publicIp());
-  requestMoreFamilies();
-  const familyDiagnostic = await screen.findByRole('group', { name: `${FAMILY} diagnostic` });
-  const family = field(FAMILY).findSelect()?.findTrigger().getElement();
-  expect(family).toBeDisabled();
-  expect(family).toHaveTextContent('web');
-
-  fireEvent.click(submitButton());
-  const revisionError = () => labeledField(REVISION).findError()?.getElement();
-  expect(revisionError()).toHaveTextContent('Choose a revision.');
-  expect(familyDiagnostic).not.toHaveFocus();
-
-  pending.resolve(
-    Promise.resolve().then(() => reply({ __type: 'ClientException', message: 'revision read failed' }, 400)),
-  );
-  const revisionDiagnostic = await screen.findByRole('group', { name: `${REVISION} diagnostic` });
-  expect(revisionDiagnostic).toHaveTextContent('revision read failed');
-  fireEvent.click(submitButton());
-  expect(revisionError()).toHaveTextContent('Choose a revision.');
-  expect(familyDiagnostic).not.toHaveFocus();
-
-  retry = true;
-  const retryButton = createWrapper(revisionDiagnostic).findButton()?.getElement();
-  if (!retryButton) throw new Error('Missing revision retry action');
-  expect(retryButton).toHaveTextContent('Retry');
-  fireEvent.click(retryButton);
-  const exhausted = await waitFor(() => {
-    const state = labeledField(REVISION).getElement().parentElement?.parentElement?.nextElementSibling;
-    const message = state?.firstElementChild?.matches('[role="group"]')
-      ? undefined
-      : state && createWrapper(state).findBox()?.getElement();
-    if (!message) throw new Error('Missing empty revision explanation');
-    return message;
-  });
-  expect(exhausted).toHaveTextContent('This family has no active Fargate revisions.');
-  fireEvent.click(submitButton());
-
-  expect(familyDiagnostic).toHaveFocus();
-  expect(familyDiagnostic).toHaveAccessibleDescription(/501 Not Implemented for ListTaskDefinitionFamilies/);
-  expect(revisionError()).toBeUndefined();
-  expect(field(REVISION).findSelect()?.findTrigger().getElement()).toHaveTextContent('No revision selected');
-  expect(exhausted).toBeVisible();
-  expect(nameInput()).toHaveValue('entered');
-  expect(countInput()).toHaveValue(0);
-  expect(field(SUBNETS).findMultiselect()?.findTokens()[0]?.findLabel().getElement()).toHaveTextContent('subnet-a');
-  expect(field(GROUPS).findMultiselect()?.findTokens()[0]?.findLabel().getElement()).toHaveTextContent('frontend');
-  expect(publicIp()).not.toBeChecked();
-  expect(calls('ListTaskDefinitions').map(([, input]) => (input as { nextToken?: string }).nextToken)).toEqual([
-    undefined,
-    undefined,
-    'revisions-more',
-  ]);
-  expect(calls('CreateService')).toHaveLength(0);
-  expect(router.state.location.pathname).toBe(FORM);
+  await choose(REVISION, 'web:2');
+  await choose(FAMILY, 'api');
+  expect(field(REVISION).findSelect()?.findTrigger().getElement()).toHaveTextContent('Choose a revision');
+  await choose(REVISION, 'api:1');
+  expect(field(REVISION).findSelect()?.findTrigger().getElement()).toHaveTextContent('api:1');
 });
 
-it.each(['covered mobile', 'visible mobile', 'desktop'] as const)(
-  'keeps family diagnostic focus and corrects only the covered landing (%s)',
-  async (landing) => {
-    emulator.mockImplementation((op) => (op === 'ListTaskDefinitionFamilies' ? reply({}, 501) : normal(op)));
-    open();
-    const diagnostic = await screen.findByRole('group', { name: `${FAMILY} diagnostic` });
-    const toolbar = screen.getByRole('navigation', { name: 'Breadcrumbs' }).parentElement;
-    if (!toolbar) throw new Error('Missing breadcrumb toolbar');
-    if (landing !== 'desktop') {
-      toolbar.style.position = 'sticky';
-      vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 56, 390, 48));
-    }
-    const filled = landing !== 'visible mobile';
-    if (filled) {
-      fireEvent.change(nameInput(), { target: { value: 'entered' } });
-      fireEvent.change(countInput(), { target: { value: '-1' } });
-      await choose(SUBNETS, 'subnet-a');
-      await choose(GROUPS, 'sg-a');
-      fireEvent.click(publicIp());
-    }
-    vi.spyOn(diagnostic, 'getBoundingClientRect').mockReturnValue(
-      new DOMRect(0, landing === 'visible mobile' ? 120 : 56, 350, 100),
-    );
-    const scrollIntoView = vi.fn(() => {
-      expect(diagnostic).toHaveFocus();
-      expect(labeledField('Desired tasks').findError()?.getElement()).toHaveTextContent(
-        'Enter a whole number, 0 or more.',
-      );
-      expect(diagnostic.style.scrollMarginTop).toBe('calc(48px + var(--space-static-xs-b6kz15))');
-    });
-    Object.defineProperty(diagnostic, 'scrollIntoView', { value: scrollIntoView });
-    submitButton().focus();
-
-    fireEvent.click(submitButton());
-
-    expect(diagnostic).toHaveFocus();
-    if (landing === 'covered mobile') {
-      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'instant' });
-    } else {
-      expect(scrollIntoView).not.toHaveBeenCalled();
-    }
-    if (filled) {
-      expect(nameInput()).toHaveValue('entered');
-      expect(countInput()).toHaveValue(-1);
-      expect(field(SUBNETS).findMultiselect()?.findTokens()[0]?.getElement()).toHaveTextContent('subnet-a');
-      expect(field(GROUPS).findMultiselect()?.findTokens()[0]?.getElement()).toHaveTextContent('frontend');
-      expect(publicIp()).not.toBeChecked();
-    } else {
-      expect(labeledField('Service name').findError()?.getElement()).toHaveTextContent('Enter a service name.');
-      expect(labeledField(SUBNETS).findError()?.getElement()).toHaveTextContent('Choose at least one subnet.');
-    }
-    expect(calls('CreateService')).toHaveLength(0);
-  },
-);
-
-it.each([true, false])(
-  'reveals the enabled revision trigger after validating a failed read (mobile: %s)',
-  async (mobile) => {
-    emulator.mockImplementation((op) =>
-      op === 'DescribeTaskDefinition'
-        ? reply({ __type: 'ClientException', message: 'revision read failed' }, 400)
-        : normal(op),
-    );
-    open();
-    await screen.findByRole('textbox', { name: 'Service name' });
-    fireEvent.change(nameInput(), { target: { value: 'entered' } });
-    await choose(FAMILY, 'web');
-    await choose(SUBNETS, 'subnet-a');
-    const diagnostic = await screen.findByRole('group', { name: `${REVISION} diagnostic` });
-    const retry = createWrapper(diagnostic).findButton()?.getElement();
-    expect(retry).toHaveTextContent('Retry');
-
-    const toolbar = screen.getByRole('navigation', { name: 'Breadcrumbs' }).parentElement;
-    const trigger = field(REVISION).findSelect()?.findTrigger().getElement();
-    if (!toolbar || !trigger) throw new Error('Missing breadcrumb toolbar or Revision trigger');
-    if (mobile) {
-      toolbar.style.position = 'sticky';
-      vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 56, 390, 40));
-    }
-    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 57, 350, 32));
-    const scrollIntoView = vi.fn(() => {
-      expect(trigger).toHaveFocus();
-      expect(labeledField(REVISION).findError()?.getElement()).toHaveTextContent('Choose a revision.');
-      expect(trigger.style.scrollMarginTop).toBe('calc(40px + var(--space-static-xs-b6kz15))');
-    });
-    Object.defineProperty(trigger, 'scrollIntoView', { value: scrollIntoView });
-    submitButton().focus();
-
-    fireEvent.click(submitButton());
-
-    expect(trigger).toBeEnabled();
-    expect(trigger).toHaveFocus();
-    if (mobile) {
-      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'instant' });
-    } else {
-      expect(scrollIntoView).not.toHaveBeenCalled();
-    }
-    expect(diagnostic).toHaveTextContent('revision read failed');
-    expect(retry).toBeVisible();
-    expect(calls('CreateService')).toHaveLength(0);
-  },
-);
+it('limits the service to 50 rows and explains why more rows are unavailable', async () => {
+  open();
+  await screen.findByRole('textbox', { name: 'Service name' });
+  const add = screen.getByRole('button', { name: 'Add tag' });
+  for (let index = 0; index < 50; index += 1) fireEvent.click(add);
+  expect(add).toHaveAttribute('aria-disabled', 'true');
+  expect(add).toHaveAccessibleDescription('A service can have up to 50 tags.');
+  expect(screen.getByText('A service can have up to 50 tags.')).toBeVisible();
+  fireEvent.click(add);
+  expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+});
 
 it.each([false, true])('cancels immediately while at defaults, after editing = %s', async (changed) => {
   const { router } = open();
@@ -860,12 +664,16 @@ it.each([
     emulator.mockImplementation((op) => (op === 'CreateService' && refused ? response() : normal(op)));
     const { router } = open();
     await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'environment' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Value - optional' }), { target: { value: 'dev' } });
     fireEvent.click(submitButton());
     const item = await flashByType(unsupported ? 'info' : 'error');
     await waitFor(() => expect(item.getElement()).toContainElement(document.activeElement as HTMLElement));
     if (title !== undefined) {
       expect(item.findHeader()?.getElement()).toHaveTextContent(title);
       expect(item.findContent()?.getElement()).toHaveTextContent(code === undefined ? detail : `${code}: ${detail}`);
+      if (code !== undefined) expect(item.findContent()?.getElement()).toHaveTextContent('CreateService');
       expect(document.activeElement).toHaveAccessibleName(title);
       expect(document.activeElement).toHaveAccessibleDescription(expect.stringContaining(detail) as string);
     } else {
@@ -874,6 +682,9 @@ it.each([
       expect(document.activeElement).toHaveAccessibleName(header);
     }
     expect(router.state.location.pathname).toBe(FORM);
+    expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('environment');
+    expect(screen.getByRole('textbox', { name: 'Value - optional' })).toHaveValue('dev');
+    expect(calls('CreateService')[0]?.[1]).toMatchObject({ tags: [{ key: 'environment', value: 'dev' }] });
     expectKept();
     if (rename) {
       expect(labeledField('Service name').findError()?.getElement()).toHaveTextContent(
