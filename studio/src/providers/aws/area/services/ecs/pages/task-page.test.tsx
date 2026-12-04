@@ -292,7 +292,9 @@ describe('S5, a task', () => {
     const tagItem = PAGE.findAllKeyValuePairs()
       .flatMap((group) => group.findItems())
       .find((item) => text(item.findLabel()?.getElement()) === 'Tags');
-    const values = within(tagItem!.findValue()!.getElement());
+    const tagValue = tagItem?.findValue()?.getElement();
+    if (tagValue === undefined) throw new Error('No Tags value');
+    const values = within(tagValue);
     for (const { key, value } of tags) {
       expect(values.getByText(key)).toBeInTheDocument();
       expect(values.getByText(value)).toBeInTheDocument();

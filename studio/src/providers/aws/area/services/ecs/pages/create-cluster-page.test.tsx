@@ -205,13 +205,17 @@ const addTag = () => fireEvent.click(screen.getByRole('button', { name: 'Add tag
 
 function fillTag(index: number, key: string, value: string) {
   addTag();
-  fireEvent.change(screen.getAllByRole('textbox', { name: 'Key' })[index]!, { target: { value: key } });
-  fireEvent.change(screen.getAllByRole('textbox', { name: 'Value - optional' })[index]!, { target: { value } });
+  const keyInput = screen.getAllByRole('textbox', { name: 'Key' })[index];
+  const valueInput = screen.getAllByRole('textbox', { name: 'Value - optional' })[index];
+  if (keyInput === undefined || valueInput === undefined) throw new Error(`No tag row ${String(index)}`);
+  fireEvent.change(keyInput, { target: { value: key } });
+  fireEvent.change(valueInput, { target: { value } });
 }
 
 describe('Create cluster', () => {
   it('creates the cluster with both tags in order', async () => {
-    open();
+    vi.mocked(api.getCluster).mockResolvedValue({ found: false });
+    openPage();
     await opened();
     type('dev');
     fillTag(0, 'team', 'local');
@@ -247,7 +251,7 @@ describe('Create cluster', () => {
     const add = screen.getByRole('button', { name: 'Add tag' });
     for (let row = 0; row < 50; row += 1) fireEvent.click(add);
     expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
-    expect(add).toBeDisabled();
+    expect(isDisabled(add)).toBe(true);
     expect(screen.getByText('A cluster can have up to 50 tags.')).toBeInTheDocument();
   });
   it('the form at start → the field "Cluster name" with its constraint text', async () => {
