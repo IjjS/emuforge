@@ -10,6 +10,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import AwsArea from '../../../index';
 import { READ_AGAIN_MS } from '../queries';
+import { putRecord, readRecords, startRead } from '../records-api';
 import { listShards, listStreamTags } from '../stream-api';
 import { deleteStream, listStreams, readStream, type StreamRead } from '../streams-api';
 
@@ -18,6 +19,12 @@ vi.mock('../streams-api', async (load) => ({
   deleteStream: vi.fn(),
   listStreams: vi.fn(),
   readStream: vi.fn(),
+}));
+vi.mock('../records-api', async (load) => ({
+  ...(await load<typeof import('../records-api')>()),
+  putRecord: vi.fn(),
+  readRecords: vi.fn(),
+  startRead: vi.fn(),
 }));
 vi.mock('../stream-api', async (load) => ({
   ...(await load<typeof import('../stream-api')>()),
@@ -110,6 +117,12 @@ beforeEach(() => {
     items: [{ id: 'orders-shard', startHashKey: '0', endHashKey: '99', parentId: undefined, closed: false }],
   });
   tags.mockResolvedValue([{ key: 'owner', value: 'orders-team' }]);
+  vi.mocked(startRead).mockResolvedValue('iterator');
+  vi.mocked(readRecords).mockResolvedValue({
+    records: [{ sequenceNumber: '101', partitionKey: 'partition', arrival: undefined, data: new Uint8Array() }],
+    nextIterator: 'next',
+    childShardIds: [],
+  });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -146,12 +159,27 @@ async function poll() {
   });
 }
 
+function findShardRow() {
+  return screen.findByRole('rowheader', { name: 'orders-shard' });
+}
+
+async function showRecords() {
+  const read = await screen.findByRole('button', { name: 'Read records' });
+  const choice = createWrapper().findSelect();
+  await waitFor(() => expect(choice?.findTrigger().getElement()).toHaveTextContent('orders-shard'));
+  fireEvent.click(read);
+  expect(await screen.findByRole('rowheader', { name: '101' })).toBeVisible();
+}
+
 function expectNoParts() {
   expect(shards).not.toHaveBeenCalled();
   expect(tags).not.toHaveBeenCalled();
+  expect(screen.queryByRole('heading', { name: 'Records' })).not.toBeInTheDocument();
+  expect(startRead).not.toHaveBeenCalled();
+  expect(readRecords).not.toHaveBeenCalled();
 }
 
-it('loads the named stream, shows Details, Shards, Tags and the streams notice', async () => {
+it('loads the named stream, shows Details, Shards, Tags, Records and the streams notice', async () => {
   const summary = deferred<StreamRead>();
   read.mockReturnValueOnce(summary.promise);
   open();
@@ -159,13 +187,16 @@ it('loads the named stream, shows Details, Shards, Tags and the streams notice',
   expectNoParts();
   await act(() => summary.resolve(found()));
   expect(await screen.findByRole('heading', { name: 'orders', level: 1 })).toBeVisible();
-  for (const title of ['Details', 'Shards', 'Tags'])
+  for (const title of ['Details', 'Shards', 'Tags', 'Records'])
     expect(await screen.findByRole('heading', { name: title })).toBeVisible();
   expect(screen.getByText(/These streams are in your local emulator/)).toBeVisible();
-  expect(await screen.findByText('orders-shard')).toBeVisible();
+  expect(await findShardRow()).toBeVisible();
   expect(await screen.findByText('orders-team')).toBeVisible();
   expect(read).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', expect.any(AbortSignal));
-  expect(shards).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', undefined, expect.any(AbortSignal));
+  expect(shards).toHaveBeenCalledTimes(2);
+  for (const call of shards.mock.calls) {
+    expect(call).toEqual([engineOrigin, 'orders', undefined, expect.any(AbortSignal)]);
+  }
   expect(tags).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', expect.any(AbortSignal));
 });
 
@@ -179,7 +210,7 @@ it.each(['', '?name=', '?name=a+b'])('shows not found without a request for an i
 it('reads a stream literally named ".."', async () => {
   read.mockResolvedValueOnce(found('ACTIVE', '..'));
   open(`${streamPath}?name=..`);
-  expect(await screen.findByText('orders-shard')).toBeVisible();
+  expect(await findShardRow()).toBeVisible();
   expect(read).toHaveBeenCalledExactlyOnceWith(engineOrigin, '..', expect.any(AbortSignal));
 });
 
@@ -215,7 +246,7 @@ it.each<[RequestFailure, AreaConnection['result'], RegExp]>([
   expect(screen.queryByRole('heading', { name: 'Details' })).not.toBeInTheDocument();
   expectNoParts();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('orders-shard')).toBeVisible();
+  expect(await findShardRow()).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -234,8 +265,8 @@ it('polls a creating stream while reading tags and starts shards only when activ
   expect(tags).toHaveBeenCalledTimes(1);
   await act(() => summary.resolve(found()));
   expect(await screen.findByText('Active')).toBeVisible();
-  expect(await screen.findByText('orders-shard')).toBeVisible();
-  expect(shards).toHaveBeenCalledTimes(1);
+  expect(await findShardRow()).toBeVisible();
+  expect(shards).toHaveBeenCalledTimes(2);
 });
 
 it('reads shards and tags again once after an updating stream settles', async () => {
@@ -243,13 +274,16 @@ it('reads shards and tags again once after an updating stream settles', async ()
   read.mockResolvedValueOnce(found('UPDATING'));
   open();
   expect(await screen.findByText('Updating')).toBeVisible();
-  await screen.findByText('orders-shard');
+  await findShardRow();
   await screen.findByText('orders-team');
+  await showRecords();
   await poll();
   expect(await screen.findByText('Active')).toBeVisible();
+  expect(screen.getByRole('rowheader', { name: '101' })).toBeVisible();
+  expect(readRecords).toHaveBeenCalledTimes(1);
   await poll();
   expect(read).toHaveBeenCalledTimes(2);
-  expect(shards).toHaveBeenCalledTimes(2);
+  expect(shards).toHaveBeenCalledTimes(3);
   expect(tags).toHaveBeenCalledTimes(2);
 });
 
@@ -265,7 +299,7 @@ it('shows Stream not found when a deleting stream disappears on its next read', 
 
 it.each(['shards', 'tags'])('shows details and the other part when the %s read fails', async (part) => {
   const shardFailure = part === 'shards';
-  (shardFailure ? shards : tags).mockRejectedValueOnce(
+  (shardFailure ? shards : tags).mockRejectedValue(
     new RequestError({
       kind: 'other',
       operation: shardFailure ? 'ListShards' : 'ListTagsForStream',
@@ -276,19 +310,23 @@ it.each(['shards', 'tags'])('shows details and the other part when the %s read f
   open();
   expect(await screen.findByRole('alert')).toHaveTextContent(`The ${part} could not be read`);
   expect(screen.getByRole('heading', { name: 'Details' })).toBeVisible();
-  expect(await screen.findByText(shardFailure ? 'orders-team' : 'orders-shard')).toBeVisible();
+  expect(shardFailure ? await screen.findByText('orders-team') : await findShardRow()).toBeVisible();
 });
 
 it('reads the summary, shards and tags again when refreshed', async () => {
   open();
-  await screen.findByText('orders-shard');
+  await findShardRow();
   await screen.findByText('orders-team');
+  await showRecords();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(screen.getByRole('rowheader', { name: '101' })).toBeVisible();
   await waitFor(() => {
     expect(read).toHaveBeenCalledTimes(2);
-    expect(shards).toHaveBeenCalledTimes(2);
+    expect(shards).toHaveBeenCalledTimes(3);
     expect(tags).toHaveBeenCalledTimes(2);
   });
+  expect(screen.getByRole('rowheader', { name: '101' })).toBeVisible();
+  expect(readRecords).toHaveBeenCalledTimes(1);
 });
 
 async function confirmDelete() {
@@ -304,7 +342,7 @@ async function confirmDelete() {
 
 it('hands the confirmed deletion result over to Streams', async () => {
   const router = open();
-  await screen.findByText('orders-shard');
+  await findShardRow();
   await confirmDelete();
   expect(await screen.findByRole('heading', { name: 'Streams', level: 1 })).toBeVisible();
   expect(screen.getByText('Stream orders is being deleted.')).toBeVisible();
@@ -317,7 +355,7 @@ it('keeps the pending delete when polling finds the stream gone before the reply
   read.mockResolvedValueOnce(found('UPDATING')).mockResolvedValueOnce(found()).mockResolvedValueOnce({ found: false });
   remove.mockReturnValueOnce(deleted.promise);
   const router = open();
-  await screen.findByText('orders-shard');
+  await findShardRow();
   await confirmDelete();
   await poll();
   expect(await screen.findByText('Stream not found')).toBeInTheDocument();
@@ -335,4 +373,27 @@ it('shows a creation flash above the details', async () => {
   const details = await screen.findByRole('heading', { name: 'Details' });
   expect(flash).toBeVisible();
   expect(flash.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it('keeps the stream page when PutRecord is refused with ResourceNotFoundException', async () => {
+  vi.mocked(putRecord).mockRejectedValueOnce(
+    new RequestError({
+      kind: 'other',
+      operation: 'PutRecord',
+      code: 'ResourceNotFoundException',
+      message: 'Stream orders not ACTIVE, instead in state DELETING.',
+    }),
+  );
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: 'Put record' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Put record' });
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'Partition key' }), { target: { value: 'partition' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Put record' }));
+  expect(await within(dialog).findByText('PutRecord failed')).toBeVisible();
+  expect(createWrapper(dialog).findAlert()?.findContent().getElement()).toHaveTextContent(
+    'ResourceNotFoundException: Stream orders not ACTIVE, instead in state DELETING.',
+  );
+  expect(screen.queryByText('Stream not found')).not.toBeInTheDocument();
+  expect(screen.getByText('Active')).toBeInTheDocument();
+  expect(read).toHaveBeenCalledTimes(1);
 });

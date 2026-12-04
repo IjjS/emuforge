@@ -14,6 +14,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { RecordsSection } from '../components/records-section';
 import { ShardsTable } from '../components/shards-table';
 import { StreamActions } from '../components/stream-actions';
 import { StreamDetails, StreamReadFailure } from '../components/stream-details';
@@ -47,6 +48,9 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const [tagGeneration, setTagGeneration] = useState(0);
   const [previousStatus, setPreviousStatus] = useState(stream?.status);
   const status = stream?.status;
+  const [lastStream, setLastStream] = useState(stream);
+  if (!reading.loading && lastStream !== stream) setLastStream(stream);
+  const recordsStream = reading.loading ? lastStream : stream;
 
   if (status !== previousStatus) {
     setPreviousStatus(status);
@@ -121,7 +125,12 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
         </Header>
       }
     >
-      {content}
+      <SpaceBetween size="l">
+        {content}
+        {recordsStream !== undefined && (
+          <RecordsSection connection={connection} name={recordsStream.name} status={recordsStream.status} />
+        )}
+      </SpaceBetween>
     </ContentLayout>
   );
 }
