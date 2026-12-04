@@ -224,7 +224,9 @@ describe('the dialog "Edit runtime settings"', () => {
     });
 
     expect(screen.getByRole('dialog', { name: 'Edit runtime settings' })).toBe(dialog);
-    expect(norm(createWrapper(dialog).findAlert()?.findContent().getElement().textContent)).toBe(
+    const alert = createWrapper(dialog).findAlert();
+    expect(norm(alert?.findHeader()?.getElement().textContent)).toBe('UpdateFunctionConfiguration failed');
+    expect(norm(alert?.findContent().getElement().textContent)).toBe(
       'ResourceConflictException: An update is in progress for resource: orders',
     );
     expect(handlerInput(dialog).value).toBe('typed.handler');
@@ -267,14 +269,12 @@ describe('the dialog "Edit runtime settings"', () => {
     renderDialog();
     const dialog = await openDialog();
     const select = field(dialog, 'Runtime').findControl()?.findSelect();
-    select?.openDropdown();
-    expect(select?.findDropdown().findOptionByValue('python3.13')?.findDescription()?.getElement()).toHaveTextContent(
-      'python3.13',
-    );
+    if (select == null) throw new Error('Expected a runtime select');
+    select.openDropdown();
     for (const [index, { value }] of RUNTIMES.entries()) {
-      const option = select?.findDropdown().findOptionByValue(value);
-      expect(option).toBeDefined();
-      if (index < 10) expect(option?.findDescription()?.getElement()).toHaveTextContent(value);
+      const option = select.findDropdown().findOptionByValue(value);
+      expect(option).not.toBeNull();
+      if (index < 10) expect(option?.findDescription()?.getElement().textContent).toBe(value);
       else expect(option?.findDescription()).toBeNull();
     }
   });

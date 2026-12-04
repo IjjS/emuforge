@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AreaModal } from '../../../components/area-modal';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
-import { actionFailureItem } from '../../../components/failure-states';
+import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import { checkVariableRows, NOT_READY, variablesOf, type VariableRow } from '../configuration-form';
@@ -37,9 +37,9 @@ export function EditVariablesDialog({
   );
   const source = kmsKeyChoices(engineOrigin, { spec: 'SYMMETRIC_DEFAULT' });
   const heldKeys = useHeldChoices(source, startingArn === undefined ? [] : [startingArn]);
-  const selected = key?.arn === startingArn && startingArn !== undefined ? (heldKeys?.get(startingArn) ?? key) : key;
-  const missing =
-    startingArn !== undefined && key?.arn === startingArn && heldKeys !== undefined && !heldKeys.has(startingArn);
+  const isHeld = startingArn !== undefined && key?.arn === startingArn;
+  const selected = isHeld ? (heldKeys.items?.get(startingArn) ?? key) : key;
+  const missing = isHeld && heldKeys.items !== undefined && !heldKeys.items.has(startingArn);
   const described = {
     ...source,
     optionOf: (choice: KmsKeyChoice) =>
@@ -95,7 +95,7 @@ export function EditVariablesDialog({
           onClose();
         },
         onError: (failed) => {
-          setFailure(actionFailureItem(failed, `Saving the environment variables of ${name}`, engineOrigin));
+          setFailure(actionFailureItem(failed, failed.operation, engineOrigin));
         },
       },
     );
@@ -190,6 +190,12 @@ export function EditVariablesDialog({
             value={selected}
             onChange={setKey}
           />
+          {isHeld && heldKeys.failure !== undefined && (
+            <ReadFailure
+              state={readFailureState(heldKeys.failure, connection, 'encryption key')}
+              onRetry={heldKeys.refresh}
+            />
+          )}
         </FormField>
       </SpaceBetween>
     </AreaModal>

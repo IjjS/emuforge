@@ -102,7 +102,8 @@ export function NetworkFields({
     subnetChoices(endpoint, startingVpc),
     startingNetwork?.subnets.map(({ id }) => id) ?? [],
   );
-  const vpcId = subnets[0]?.vpcId ?? (subnets[0] === undefined ? undefined : heldSubnets?.get(subnets[0].id)?.vpcId);
+  const vpcId =
+    subnets[0]?.vpcId ?? (subnets[0] === undefined ? undefined : heldSubnets.items?.get(subnets[0].id)?.vpcId);
   const heldGroups = useHeldChoices(
     securityGroupChoices(endpoint, startingVpc),
     startingNetwork?.securityGroups.map(({ id }) => id) ?? [],
@@ -168,10 +169,10 @@ export function NetworkFields({
     }
   };
 
-  const subnetSource = describeHeld(subnetChoices(endpoint, vpcId), heldSubnets, startingNetwork?.subnets ?? []);
+  const subnetSource = describeHeld(subnetChoices(endpoint, vpcId), heldSubnets.items, startingNetwork?.subnets ?? []);
   const groupSource = describeHeld(
     securityGroupChoices(endpoint, vpcId),
-    heldGroups,
+    heldGroups.items,
     startingNetwork?.securityGroups ?? [],
   );
   const checkFailure = check.error === null ? undefined : requestFailure(DESCRIBE_SECURITY_GROUPS, check.error);
@@ -189,6 +190,12 @@ export function NetworkFields({
           value={subnets}
           onChange={handleSubnets}
         />
+        {heldSubnets.failure !== undefined && startingNetwork?.subnets.some((subnet) => subnets.includes(subnet)) && (
+          <ReadFailure
+            state={readFailureState(heldSubnets.failure, connection, 'subnets')}
+            onRetry={heldSubnets.refresh}
+          />
+        )}
       </FormField>
       <FormField label={GROUPS} description="Only groups of the chosen subnets' VPC." errorText={groupErrorText}>
         <ChoiceMultiselect
@@ -206,6 +213,13 @@ export function NetworkFields({
           invalid={groupErrorText !== undefined}
           multiselectRef={groupsRef}
         />
+        {heldGroups.failure !== undefined &&
+          startingNetwork?.securityGroups.some((group) => securityGroups.includes(group)) && (
+            <ReadFailure
+              state={readFailureState(heldGroups.failure, connection, 'security groups')}
+              onRetry={heldGroups.refresh}
+            />
+          )}
       </FormField>
       {groupNoticeVpc !== undefined && groupNoticeVpc === vpcId && (
         <Box color="text-status-info" nativeAttributes={{ role: 'status' }}>

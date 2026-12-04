@@ -4,6 +4,7 @@ import type { Ref } from 'react';
 
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { ReadFailure, readFailureState } from '../../../components/failure-states';
 import { roleChoices, type RoleChoice } from '../../../components/role-choices';
 import { useHeldChoices } from '../queries';
 
@@ -34,8 +35,8 @@ export function LambdaRoleChoice({
 
   const held = useHeldChoices(source, heldArn === undefined ? [] : [heldArn]);
   const isHeld = heldArn !== undefined && value?.arn === heldArn;
-  const missing = isHeld && held !== undefined && !held.has(heldArn);
-  const selected = isHeld ? (held?.get(heldArn) ?? value) : value;
+  const missing = isHeld && held.items !== undefined && !held.items.has(heldArn);
+  const selected = isHeld ? (held.items?.get(heldArn) ?? value) : value;
   const described = {
     ...source,
     optionOf: (role: RoleChoice) =>
@@ -62,6 +63,9 @@ export function LambdaRoleChoice({
         invalid={errorText !== undefined}
         selectRef={selectRef}
       />
+      {isHeld && held.failure !== undefined && (
+        <ReadFailure state={readFailureState(held.failure, connection, 'roles')} onRetry={held.refresh} />
+      )}
     </FormField>
   );
 }

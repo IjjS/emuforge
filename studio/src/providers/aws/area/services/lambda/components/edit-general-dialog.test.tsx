@@ -130,6 +130,7 @@ beforeEach(() => {
   held.changes = [];
   shown = [];
   endpoint = engineEndpoint(++port);
+  unavailableOperation = undefined;
   answerGroups = (vpc) => groupPage(vpc === 'vpc-b' ? ['sg-b'] : ['sg-a']);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
@@ -137,7 +138,9 @@ beforeEach(() => {
       return Response.json({ token: 'test-lambda-general-session' });
     const params = new URLSearchParams(await request.text());
     const vpc = filterValue(params, 'vpc-id');
-    switch (params.get('Action')) {
+    const operation = params.get('Action');
+    if (operation === unavailableOperation) return new Response(null, { status: 501 });
+    switch (operation) {
       case 'ListRoles':
         return rolePage();
       case 'DescribeSubnets':
@@ -157,6 +160,7 @@ beforeEach(() => {
 });
 
 let port = 9860;
+let unavailableOperation: string | undefined;
 let answerGroups: (vpc: string | undefined) => Response | Promise<Response>;
 const roleArn = (name: string) => `arn:aws:iam::000000000000:role/${name}`;
 
@@ -460,8 +464,28 @@ describe('storage, role and network', () => {
     const trigger = executionRole(dialog).findTrigger().getElement();
     await waitFor(() => expect(trigger).toHaveTextContent("Not in the emulator's list"));
     expect(trigger).toHaveTextContent(roleArn('missing'));
+    type(dialog, 'Memory (MB)', '256');
     fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input.memorySize).toBe(256);
     expect(changes()[0]?.input).not.toHaveProperty('role');
+  });
+
+  it.each([
+    ['ListRoles', 'Execution role'],
+    ['DescribeSubnets', 'Subnets'],
+    ['DescribeSecurityGroups', 'Security groups'],
+  ])('shows a failed held %s read in %s', async (operation, label) => {
+    unavailableOperation = operation;
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    const control = field(dialog, label).findControl()?.getElement();
+    if (control === undefined) throw new Error(`Expected the ${label} control`);
+    expect(await within(control).findByText('Not implemented by the emulator')).toBeVisible();
+    expect(
+      within(control).getByText(`The emulator answered 501 Not Implemented for ${operation},`, { exact: false }),
+    ).toBeVisible();
+    expect(within(control).getByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(within(control).queryByText("Not in the emulator's list")).toBeNull();
   });
 
   it('sends both lists when a subnet is added', async () => {
