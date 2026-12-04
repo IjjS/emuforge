@@ -434,3 +434,33 @@ it('appends the description after the existing HTTP stage columns', () => {
   expect(within(first.getElement()).getAllByRole('cell').at(-1)).toHaveTextContent(/^[-]$/);
   expect(within(second.getElement()).getAllByRole('cell').at(-1)).toHaveTextContent('Testing');
 });
+
+it('keeps HTTP stage descriptions with their names at 390px and restores the column at 1280px', () => {
+  const media = new EventTarget();
+  let width = 390;
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() {
+      return query === '(width < 688px)' && width < 688;
+    },
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  const description = 'Testing the dev stage';
+  renderView(view(catalog([defaultStage, { ...devStage, Description: description }])));
+
+  expect(screen.queryByRole('columnheader', { name: 'Description' })).not.toBeInTheDocument();
+  expect(table().findBodyCell(1, 2)?.getElement()).toHaveTextContent(/^\$default$/);
+  const devNameCell = table().findBodyCell(2, 2)?.getElement();
+  assert(devNameCell);
+  expect(within(devNameCell).getByText('dev')).toBeVisible();
+  expect(within(devNameCell).getByText(description)).toBeVisible();
+
+  act(() => {
+    width = 1280;
+    media.dispatchEvent(new Event('change'));
+  });
+
+  expect(screen.getByRole('columnheader', { name: 'Description' })).toBeInTheDocument();
+  expect(table().findBodyCell(2, 2)?.getElement()).toHaveTextContent(/^dev$/);
+  expect(table().findBodyCell(2, 7)?.getElement()).toHaveTextContent(description);
+});
