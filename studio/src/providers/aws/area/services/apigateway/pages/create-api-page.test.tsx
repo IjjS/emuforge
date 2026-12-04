@@ -1,11 +1,11 @@
 import { APIGatewayClient, CreateRestApiCommand, GetRestApisCommand } from '@aws-sdk/client-api-gateway';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AreaRootContext } from '../../../area-root';
 import { AreaFlash } from '../../../components/area-flash';
@@ -368,6 +368,36 @@ it('removes Copy from for HTTP, keeps the tags, and starts at Nothing again for 
   expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('purpose');
   await form.chooseKind('REST');
   expect(form.copyField()?.getElement()).toHaveTextContent('Nothing');
+});
+
+describe.each(['REST', 'HTTP'] as const)('%s API tag validation', (kind) => {
+  it.each([
+    ['a duplicate key', 'team', '', 1, 'This key is already used.'],
+    ['an aws: key', 'aws:team', '', 1, 'A key cannot begin with “aws:”.'],
+    ['a 129-character key', 'x'.repeat(129), '', 1, 'A key can have up to 128 characters.'],
+    ['a 257-character value', 'owner', 'x'.repeat(257), 2, 'A value can have up to 256 characters.'],
+  ])('rejects %s on submit', async (_case, key, value, column, message) => {
+    const form = openForm();
+    const user = userEvent.setup();
+    chooseKind(form, kind);
+    enterName(form, 'Local');
+    const add = screen.getByRole('button', { name: 'Add tag' });
+    await user.click(add);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'team' } });
+    await user.click(add);
+
+    const row = form.findAttributeEditor()?.findRow(2);
+    if (!row) throw new Error('Missing second tag row');
+    const fields = within(row.getElement());
+    fireEvent.change(fields.getByRole('textbox', { name: 'Key' }), { target: { value: key } });
+    fireEvent.change(fields.getByRole('textbox', { name: 'Value - optional' }), { target: { value } });
+    await user.click(screen.getByRole('button', { name: 'Create API' }));
+
+    const invalid = row.findField(column);
+    expect(invalid?.findError()?.getElement()).toHaveTextContent(message);
+    expect(invalid?.getElement().querySelector('input')).toHaveFocus();
+    expect(sent).not.toHaveBeenCalled();
+  });
 });
 
 it('explains the 50 tag limit and disables Add tag at the limit', async () => {
