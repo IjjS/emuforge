@@ -1780,6 +1780,38 @@ describe('Versions and aliases', () => {
     );
   }
 
+  it('edits a loaded alias while published versions are loading and waits to allow creation', async () => {
+    const versions = deferredAnswer();
+    engine.functions = [ORDERS];
+    engine.answerRelease = ({ url }) =>
+      url.pathname.endsWith('/versions') ? versions.promise : aliasAnswer('live', '2');
+    open(pagePath('orders') + versionsPath);
+
+    const menu = await waitFor(() => {
+      expect(aliasesShown()).toEqual([['live', '2']]);
+      const dropdown = releaseTable('Aliases')?.findBodyCell(1, 1)?.findButtonDropdown();
+      if (!dropdown) throw new Error('Expected the alias row menu');
+      return dropdown;
+    });
+    const create = screen.getByRole('button', { name: 'Create alias' });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    act(() => menu.openDropdown());
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit alias live' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit alias' });
+    const target = within(dialog).getByRole('button', { name: /Target version/ });
+    expect(target).toHaveTextContent('2');
+    expect(target).not.toHaveTextContent('Not in the emulator');
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Loading published versions');
+
+    await act(async () => versions.resolve(versionAnswer('2')));
+    await waitFor(() => {
+      expect(within(dialog).queryByText('Loading published versions')).not.toBeInTheDocument();
+      expect(target).toHaveTextContent('Release 2');
+      expect(create).not.toHaveAttribute('aria-disabled', 'true');
+      expect(create).not.toBeDisabled();
+    });
+  });
+
   it('explains a forced alias confirmation dismissal once and leaves ordinary Escape focus restoration intact', async () => {
     const explanation =
       'The Delete alias confirmation closed. After verification, reopen it from the actions menu in the alias row.';
