@@ -1,4 +1,8 @@
 // API Gateway's APIs list, Create API and the list's delete (issue 69, tasks 1, 3 and 5), on the run's emulator.
+//
+// `studio.apigateway-apis-made-outside-are-listed`, `studio.apigateway-create-rest-and-http-apis`,
+// `studio.apigateway-delete-apis-from-the-list`.
+// The file's other check was moved to request checks and unit tests (issue 741).
 
 import { expect, test } from './support';
 import { ABOUT_CONTROL, crumbs } from './support/aws-area';
@@ -9,7 +13,6 @@ import {
   at,
   button,
   cellOf,
-  columnTexts,
   confirmDeleteApi,
   containerOf,
   CREATE_API,
@@ -25,7 +28,6 @@ import {
   restApiPath,
   expectNamed,
   alertIn,
-  rowsOf,
   selectRow,
   sel,
   tableOf,
@@ -33,6 +35,8 @@ import {
   ui,
   v2ApiPath,
   warnings,
+  restApiIds,
+  v2ApiIds,
 } from './services/apigateway/apigateway';
 
 test.use({ timezoneId: SEOUL.timeZone });
@@ -90,50 +94,6 @@ test('studio.apigateway-apis-made-outside-are-listed', async ({ ctx, page }) => 
   await link(await cellOf(await apisRead(page), http.Name!, 1), http.Name!).click();
   await expect(page).toHaveURL(at(v2ApiPath(http.ApiId!)));
   await expect(pageHeading(page)).toHaveText(http.Name!);
-});
-
-test('studio.apigateway-api-list-reads-further-pages', async ({ ctx, page }) => {
-  test.setTimeout(240_000);
-  const f = await fixture(ctx);
-  const two = (n: number) => String(n).padStart(2, '0');
-  const names: string[] = [];
-  for (let n = 0; n < 26; n++) {
-    names.push(`${f.prefix}-r${two(n)}`, `${f.prefix}-h${two(n)}`);
-    await f.rest.createRestApi({ name: `${f.prefix}-r${two(n)}` });
-    await f.v2.createApi({ Name: `${f.prefix}-h${two(n)}`, ProtocolType: 'HTTP' });
-  }
-
-  await page.goto(APIS);
-  const list = await apisRead(page);
-  const moreRest = button(list, 'Load more REST APIs');
-  const moreV2 = button(list, 'Load more HTTP and WebSocket APIs');
-  // The first pages are both read once each kind offers its further page.
-  await expect(moreRest).toBeEnabled();
-  await expect(moreV2).toBeEnabled();
-  const shownNames = () => columnTexts(list, 1);
-  const first = await shownNames();
-  expect(names.filter((name) => !first.includes(name)).length).toBeGreaterThan(0);
-
-  for (const more of [moreRest, moreV2]) {
-    for (;;) {
-      const before = await rowsOf(list).count();
-      await more.click();
-      // The page asked for is read: its rows are added, or it was the last and the control is gone.
-      await expect(async () => {
-        const gone = (await more.count()) === 0;
-        const grown = (await rowsOf(list).count()) > before;
-        expect(gone || grown).toBe(true);
-        if (!gone) await expect(more).toBeEnabled({ timeout: 1 });
-      }).toPass();
-      if ((await more.count()) === 0) break;
-    }
-  }
-
-  const all = await shownNames();
-  expect(names.filter((name) => !all.includes(name))).toEqual([]);
-  const ids = await columnTexts(list, 2);
-  expect(ids.length).toBe(all.length);
-  expect(new Set(ids).size).toBe(ids.length);
 });
 
 test('studio.apigateway-create-rest-and-http-apis', async ({ ctx, page }) => {
@@ -198,7 +158,7 @@ test('studio.apigateway-delete-apis-from-the-list', async ({ ctx, page }) => {
   await expect(dialog(page)).toBeHidden();
   await expectResult(page, `API ${rest.name!} deleted.`);
   await expectNamed(list, rest.name!, 0);
-  await expect(f.rest.getRestApi({ restApiId: rest.id! })).rejects.toMatchObject({ name: 'NotFoundException' });
+  expect(await restApiIds(f.rest), 'GetRestApis lists no API of that ID').not.toContain(rest.id);
 
   await expectNamed(list, http.Name!, 1);
   await selectRow(list, http.Name!);
@@ -206,7 +166,7 @@ test('studio.apigateway-delete-apis-from-the-list', async ({ ctx, page }) => {
   await expect(dialog(page)).toBeHidden();
   await expectResult(page, `API ${http.Name!} deleted.`);
   await expectNamed(list, http.Name!, 0);
-  await expect(f.v2.getApi({ ApiId: http.ApiId! })).rejects.toMatchObject({ name: 'NotFoundException' });
+  expect(await v2ApiIds(f.v2), 'GetApis lists no API of that ID').not.toContain(http.ApiId);
 
   await expectNamed(list, gone.name!, 1);
   await selectRow(list, gone.name!);

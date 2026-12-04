@@ -53,3 +53,15 @@ export function sentNumber(sent: readonly SentBody[], operation: string, field: 
   if (typeof value !== 'number') throw new Error(`Studio's ${operation} holds no number under ${field}`);
   return value;
 }
+
+/**
+ * The number the last request whose path holds `part` carries in its query string under `name`; fails the check
+ * when Studio's code sent no such request or the query holds no number there.
+ */
+export function sentQueryNumber(sent: readonly SentBody[], part: string, name: string): number {
+  const last = [...sent].reverse().find((request) => request.path.split('?')[0]?.includes(part) === true);
+  if (last === undefined) throw new Error(`Studio's code sent no request to ${part}`);
+  const value = new URLSearchParams(last.path.split('?')[1] ?? '').get(name);
+  if (value === null || value.trim() === '' || !Number.isFinite(Number(value))) throw new Error(`Studio's request to ${part} holds no number under ${name}`);
+  return Number(value);
+}
