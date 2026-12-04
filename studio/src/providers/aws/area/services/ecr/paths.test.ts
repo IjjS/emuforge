@@ -1,0 +1,39 @@
+import { expect, it } from 'vitest';
+
+import { editRepositoryPath, isRepositoryName, repositoryName, repositoryPath } from './paths';
+
+it.each([
+  [repositoryPath, '/aws/ecr/repositories/detail?name=team%2Fapp'],
+  [editRepositoryPath, '/aws/ecr/repositories/edit?name=team%2Fapp'],
+])('encodes and decodes a repository name in the query of %s', (path, expected) => {
+  const address = new URL(path('team/app'), 'http://127.0.0.1');
+  expect(address.pathname + address.search).toBe(expected);
+  expect(repositoryName(address.searchParams)).toBe('team/app');
+});
+
+it('reads an empty name from a query with no name', () => {
+  expect(repositoryName(new URLSearchParams('other=team%2Fapp'))).toBe('');
+});
+
+it.each(['ab', 'p1/team/app', 'p1.dots_and-dash', 'p1__x', 'p1--x', '9p1', 'a'.repeat(256)])(
+  'accepts the repository name %j',
+  (name) => expect(isRepositoryName(name)).toBe(true),
+);
+
+it.each([
+  '',
+  'a',
+  'a'.repeat(257),
+  'P1',
+  'p1 x',
+  'p1-',
+  '-p1',
+  'p1//x',
+  'p1/',
+  '/p1',
+  'p1..x',
+  'p1.-x',
+  'p1_',
+  'p1:x',
+  'p1-한글',
+])('rejects the repository name %j', (name) => expect(isRepositoryName(name)).toBe(false));

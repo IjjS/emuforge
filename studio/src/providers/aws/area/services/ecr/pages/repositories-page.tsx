@@ -158,7 +158,7 @@ export function RepositoriesPage({ connection }: Pick<ScreenPageProps, 'connecti
                 <Button
                   disabled={name === undefined}
                   disabledReason={SELECT_FIRST}
-                  href={name === undefined ? undefined : editRepositoryPath(name)}
+                  {...(name === undefined ? {} : { href: editRepositoryPath(name) })}
                   onFollow={handleFollow}
                 >
                   Edit
