@@ -321,6 +321,32 @@ describe('the dialog "Edit general configuration"', () => {
     expect(shown).toEqual([]);
   });
 
+  it('moves focus from Save to the announced refusal again when a retry is refused', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const save = button(dialog, 'Save');
+    const refusal: RequestFailure = {
+      kind: 'other',
+      operation: 'UpdateFunctionConfiguration',
+      code: 'ResourceConflictException',
+      message: 'An update is in progress for resource: orders',
+    };
+
+    for (const attempt of [0, 1]) {
+      save.focus();
+      fireEvent.click(save);
+      expect(within(dialog).queryByRole('alert')).toBeNull();
+
+      act(() => {
+        changes()[attempt]?.answer(refusal);
+      });
+
+      const alert = within(dialog).getByRole('alert');
+      expect(alert).toHaveTextContent('UpdateFunctionConfiguration failed');
+      expect(alert).toContainElement(document.activeElement as HTMLElement);
+    }
+  });
+
   it.each(['Cancel', 'Escape', 'the close control'])('%s: nothing sent, focus on "Edit"', async (how) => {
     renderDialog();
     const dialog = await openDialog();
