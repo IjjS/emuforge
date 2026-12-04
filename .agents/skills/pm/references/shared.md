@@ -1,9 +1,11 @@
 # Shared harness rules
 
 Read these rules at the start of your role skill, before the brief. The PM gives each issue to its lead and talks to the owner.
-A product issue's lead is its `plan`, which opens its workers, crit and each round's rev. The PM opens and hears
-the harness-engineer of a harness issue. A pane is an `hc` terminal. Your brief gives the main checkout (`Root`),
-issue folder `<Root>/.pm/issue-<id>/` and, for a worker or harness-engineer, the worktree and unit. Read the
+A product issue's lead is its `plan`, which opens its workers, crit and each round's rev. With `plan_context: split`
+in `brief.json` it also opens an analyst for a probe or survey. An issue already briefed keeps the workflow it
+began with. The PM opens and hears the harness-engineer of a harness issue. A pane is an `hc` terminal. Your
+brief gives the main checkout (`Root`), issue folder `<Root>/.pm/issue-<id>/` and, for a worker or
+harness-engineer, the worktree and unit. Read the
 repository references your brief lists fresh from disk. Never re-read a file already in context unless it changed.
 
 ## Terminal names and messages
@@ -63,6 +65,7 @@ On `EVENT room <name> check <worktree>`, run the same command again.
 | what | where |
 |---|---|
 | stage documents, reviews, decisions, scores | `<Root>/.pm/issue-<id>/` (text only, never images) |
+| analyst request and answers | `<Root>/.pm/issue-<id>/` (`analyst-request.md` and the answer path named in the request) |
 | state, questions | see [State and resuming](#state-and-resuming); questions go to `.pm/issue-<id>/decisions-needed.md` (append only) |
 | logs, check records, captures | your worktree's `output/` (ignored): `logs/`, `checks/`, `captures/<phase>/` |
 | the running check | your worktree's `output/checks/running.json` while `pm-check` runs (what `pm-check --stop` ends) |
@@ -81,8 +84,8 @@ Record what is done, what is next, open P1s and file paths. Keep older entries. 
 `pm-state last <issue> <role> [<unit>]` for the newest entry, and `pm-state show <issue> <role> [<unit>] <n>`
 when you need a specific older entry.
 
-A worker or harness-engineer records state in its worktree's `output/state.md`. A plan, rev or crit records it in
-`<Root>/.pm/issue-<id>/state-<role>.md`; the PM uses `<Root>/.pm/issue-<id>/state.md`. A rev records state
+A worker or harness-engineer records state in its worktree's `output/state.md`. A plan, rev, crit or analyst
+records it in `<Root>/.pm/issue-<id>/state-<role>.md`; the PM uses `<Root>/.pm/issue-<id>/state.md`. A rev records state
 only when a round in progress must resume. A pane's lead handles resets through `pm-pane reset` after confirming
 an entry records the next action. The reset replaces the terminal under its same name and labels.
 On resuming, read your role skill, brief and only your newest state entry. Continue from it and keep finished work.
@@ -184,13 +187,14 @@ Use `WAITING` when you stop on purpose.
 | `STAGE READY <name> …` | crit: the scores are recorded; harness-engineer: `output/plan.md` is written; plan: a [reset point](../../pm-plan/references/state.md) was reached | delivered to your lead |
 | `UNIT READY <name> <branch> …` | worker: `pm-check` (the fast check) passed on the branch's head; harness-engineer: `pm-check` passed and `output/report.md` is written | delivered to your lead |
 | `ISSUE READY <name> <branch> report=<path> [filed #<n> …]` | plan: the issue is whole on its collecting branch ([Close](../../pm-plan/references/close.md)) | delivered to the `pm` |
+| `ANALYSIS READY <name> <answer-path>` | analyst: the answer to the request is written | delivered to its plan |
 | `DONE <name> <one line>` | an order your lead sent after your ready line finished (what changed, committed) | delivered to your lead |
 | `BLOCKED <name> <reason>` | you cannot continue without your lead: `decision-needed <q>` \| `memory` \| `thermal` \| `depends <unit> <what>` \| `review <stage>` (3 rounds failed) \| `check <id>` | delivered to your lead; `memory`, `thermal` and `depends emulator image` to the `pm` |
-| `WAITING <name> <what>` | you stop on purpose and something else will prompt you: `check <worktree>` (a `WAIT` answer, until `EVENT room`), `room <role>` (a `QUEUE` answer, until `EVENT room`), `unit <unit>` (a plan, until that worker's line), `review <stage> r<k>` (a plan, until rev's `REVIEWED`), `run <what>` (a run of your own in the background that prompts you when it ends) | logged only |
+| `WAITING <name> <what>` | you stop on purpose and something else will prompt you: `check <worktree>` (a `WAIT` answer, until `EVENT room`), `room <role>` (a `QUEUE` answer, until `EVENT room`), `unit <unit>` (a plan, until that worker's line), `review <stage> r<k>` (a plan, until rev's `REVIEWED`), `analysis <request>` (a plan, until `ANALYSIS READY`), `run <what>` (a run of your own in the background that prompts you when it ends) | logged only |
 | `REVIEWED <stage> r<k> verdict=<pass\|revise> p1=<n> p2=<n> p3=<n> <review-file>` | rev only: sent to the lead with `hc send`, and `pm-report --from <rev-name>` for the log | logged only (the lead has it from rev) |
 | no typed line | never on purpose | `EVENT silent <name>` to your lead |
 
-A delivered line goes to whoever opened your pane: a worker's, rev's and crit's to their plan, a plan's and a
+A delivered line goes to its lead: a worker's, rev's, crit's and analyst's to their plan, a plan's and a
 harness-engineer's to the PM. `BLOCKED … memory`, `thermal` and `depends emulator image` go to the PM from every pane,
 since the PM hears the machine. What your lead does with a delivered line, and with `EVENT silent`, is in its own
 events table: the `pm`'s in the PM skill (Events), a plan's in its [events reference](../../pm-plan/references/events.md). Progress is never reported. Report faithfully: a failed or skipped check is stated with its log path.
