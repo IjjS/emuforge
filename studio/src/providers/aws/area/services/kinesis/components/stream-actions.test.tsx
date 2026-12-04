@@ -143,6 +143,13 @@ function tagField(dialog: HTMLElement, row: number, column: number) {
   return field;
 }
 
+function flashesWithContent(message: string) {
+  return createWrapper()
+    .findFlashbar()
+    ?.findItems()
+    .filter((item) => item.findContent()?.getElement().textContent === message);
+}
+
 function save(dialog: HTMLElement) {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 }
@@ -177,7 +184,9 @@ it('opens each change with the values that were read', async () => {
   expect(input(shards)).toHaveValue('3');
   fireEvent.click(within(shards).getByRole('button', { name: 'Cancel' }));
   const mode = await select(view, 'mode', 'Change mode');
-  expect(within(mode).getByRole('radio', { name: 'Provisioned' })).toBeChecked();
+  expect(
+    createWrapper().findModal()?.findContent().findRadioGroup()?.findInputByValue('PROVISIONED')?.getElement(),
+  ).toBeChecked();
   fireEvent.click(within(mode).getByRole('button', { name: 'Cancel' }));
   const tags = await select(view, 'tags', 'Manage tags');
   expect(tagField(tags, 1, 1)).toHaveValue('a');
@@ -225,7 +234,7 @@ it('closes a saved dialog, flashes the result, and asks the page to read again',
   const dialog = await select(view, 'retention', 'Edit retention');
   fireEvent.change(input(dialog), { target: { value: '48' } });
   save(dialog);
-  await screen.findByText('Retention of orders set to 48 hours.');
+  await waitFor(() => expect(flashesWithContent('Retention of orders set to 48 hours.')).toHaveLength(1));
   expect(dialog).not.toBeInTheDocument();
   expect(view.refresh).toHaveBeenCalledOnce();
 });
@@ -260,7 +269,9 @@ it.each([
     save(dialog);
 
     const partial = `The removals were saved. The added and changed tags were not: ${operation}: ${code}: ${message}`;
-    await within(dialog).findByText(partial);
+    const partialAlert = () =>
+      createWrapper().findModal()?.findContent().findAlert()?.findContent().getElement().textContent;
+    await waitFor(() => expect(partialAlert()).toBe(partial));
     expect(view.shown).toHaveBeenCalledExactlyOnceWith([{ type: 'error', content: partial, announcedInDialog: true }]);
     expect(view.refreshTags).toHaveBeenCalledOnce();
     expect(view.refresh).not.toHaveBeenCalled();
@@ -268,15 +279,15 @@ it.each([
     for (const tags of [{ kind: 'loading' } as const, newTags]) {
       view.reads(stream, tags);
       expect(screen.getByRole('dialog', { name: 'Manage tags' })).toBe(dialog);
-      expect(within(dialog).getByText(partial)).toBeInTheDocument();
-      expect(screen.getAllByText(partial)).toHaveLength(2);
+      expect(partialAlert()).toBe(partial);
+      expect(flashesWithContent(partial)).toHaveLength(1);
       expect(tagField(dialog, 1, 2)).toHaveValue('new');
       expect(tagField(dialog, 2, 2)).toHaveValue('current');
     }
 
     if (newTags.kind === 'ready') {
       save(dialog);
-      await screen.findByText('Tags of orders saved.');
+      await waitFor(() => expect(flashesWithContent('Tags of orders saved.')).toHaveLength(1));
       expect(dialog).not.toBeInTheDocument();
       expect(view.refreshTags).toHaveBeenCalledTimes(2);
       expect(vi.mocked(removeStreamTags)).toHaveBeenCalledExactlyOnceWith(
@@ -301,12 +312,12 @@ it('keeps the shard flash after the tags and an updating stream arrive in that o
   fireEvent.change(input(dialog), { target: { value: '6' } });
   save(dialog);
   const message = 'The shard count of orders is changing to 6.';
-  await screen.findByText(message);
+  await waitFor(() => expect(flashesWithContent(message)).toHaveLength(1));
   const reread = { kind: 'ready', tags: [] } satisfies StreamTagsState;
   view.reads(stream, reread);
-  expect(screen.getByText(message)).toBeInTheDocument();
+  expect(flashesWithContent(message)).toHaveLength(1);
   view.reads({ ...stream, status: 'UPDATING' }, reread);
-  expect(screen.getAllByText(message)).toHaveLength(1);
+  expect(flashesWithContent(message)).toHaveLength(1);
   expect(dialog).not.toBeInTheDocument();
 });
 
@@ -325,6 +336,6 @@ it('flashes retention once when the stream arrives before the request reports su
   await act(async () => resolve());
   expect(dialog).not.toBeInTheDocument();
   const message = 'Retention of orders set to 48 hours.';
-  expect(screen.getAllByText(message)).toHaveLength(1);
+  expect(flashesWithContent(message)).toHaveLength(1);
   expect(view.shown).toHaveBeenCalledOnce();
 });

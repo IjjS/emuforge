@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -80,10 +80,15 @@ it('loads and shows shards in the emulator order, with status, range and parent'
   list.mockResolvedValueOnce({ items: [first, second] });
   open();
   expect(screen.getByText('Loading shards')).toBeVisible();
-  await screen.findByText(first.id);
-  const rows = table().findRows();
+  await waitFor(() => expect(table().findBodyCell(1, 1)?.getElement().textContent).toBe(first.id));
+  const shards = table();
+  const rows = shards.findRows();
   expect(rows).toHaveLength(2);
-  expect(rows.map((row) => row.findAll('th, td').map((cell) => cell.getElement().textContent))).toEqual([
+  expect(
+    rows.map((_, row) =>
+      shards.findColumnHeaders().map((_, column) => shards.findBodyCell(row + 1, column + 1)?.getElement().textContent),
+    ),
+  ).toEqual([
     ['z-shard', 'Closed', '10 to 99', 'parent'],
     ['a-shard', 'Open', '0 to 9', '-'],
   ]);
@@ -91,7 +96,11 @@ it('loads and shows shards in the emulator order, with status, range and parent'
 
 it('shows No shards for an empty first page', async () => {
   open();
-  expect(await screen.findByText('No shards')).toBeVisible();
+  await waitFor(() => {
+    const empty = table().findEmptySlot()?.getElement();
+    expect(empty).toHaveTextContent(/^No shards$/);
+    expect(empty).toBeVisible();
+  });
 });
 
 it.each(['CREATING', 'DELETING'])('shows the waiting message and sends no request while %s', (status) => {
@@ -103,9 +112,13 @@ it.each(['CREATING', 'DELETING'])('shows the waiting message and sends no reques
 it('uses the token from the previous answer when Next is pressed', async () => {
   list.mockResolvedValueOnce({ items: [first], next: 'more' }).mockResolvedValueOnce({ items: [second] });
   open();
-  await screen.findByText(first.id);
+  await waitFor(() => expect(table().findBodyCell(1, 1)?.getElement().textContent).toBe(first.id));
   table().findPagination()?.findNextPageButton().click();
-  expect(await screen.findByText(second.id)).toBeVisible();
+  await waitFor(() => {
+    const shard = table().findBodyCell(1, 1)?.getElement();
+    expect(shard?.textContent).toBe(second.id);
+    expect(shard).toBeVisible();
+  });
   expect(list).toHaveBeenNthCalledWith(2, endpoint, 'orders', 'more', expect.any(AbortSignal));
 });
 

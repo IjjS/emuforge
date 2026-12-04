@@ -189,12 +189,15 @@ it('keeps the edited rows and sends no addition if removal is refused', async ()
   const code = 'ResourceInUseException';
   const message = 'The tags could not be removed.';
   remove.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code, message }));
-  const { editor, dialog, field, enter, dropRow, save, saved, partial } = await open();
+  const { editor, field, enter, dropRow, save, saved, partial } = await open();
   enter(1, 2, 'new');
   dropRow(2);
   fireEvent.click(save);
-  await within(dialog).findByText(`${operation} failed`);
-  expect(dialog).toHaveTextContent(`${code}: ${message}`);
+  await waitFor(() => {
+    const alert = createWrapper().findModal()?.findContent().findAlert();
+    expect(alert?.findHeader()?.getElement().textContent).toBe(`${operation} failed`);
+    expect(alert?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`);
+  });
   expect(editor.findRows()).toHaveLength(1);
   expect(field(1, 2)).toHaveValue('new');
   expect(add).not.toHaveBeenCalled();
@@ -207,12 +210,14 @@ it('reports a partial save and retries the addition against the tags read again'
   const code = 'LimitExceededException';
   const message = 'The tag limit was reached.';
   add.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code, message }));
-  const { editor, dialog, field, enter, dropRow, save, saved, partial, read } = await open();
+  const { editor, field, enter, dropRow, save, saved, partial, read } = await open();
   enter(1, 2, 'new');
   dropRow(2);
   fireEvent.click(save);
   const result = `The removals were saved. The added and changed tags were not: ${operation}: ${code}: ${message}`;
-  await within(dialog).findByText(result);
+  await waitFor(() =>
+    expect(createWrapper().findModal()?.findContent().findAlert()?.findContent().getElement().textContent).toBe(result),
+  );
   expect(partial).toHaveBeenCalledExactlyOnceWith(result);
   expect(saved).not.toHaveBeenCalled();
   expect(editor.findRows()).toHaveLength(1);
@@ -231,12 +236,18 @@ it.each([
   { operation: UPDATE_OPERATIONS.addStreamTags, request: add },
 ])('shows $operation answering 501 and leaves Save unavailable', async ({ operation, request }) => {
   request.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
-  const { dialog, enter, dropRow, save, saved } = await open();
+  const { enter, dropRow, save, saved } = await open();
   enter(1, 2, 'new');
   dropRow(2);
   fireEvent.click(save);
-  await within(dialog).findByText('Not implemented by the emulator', { exact: true });
-  expect(dialog).toHaveTextContent(operation);
+  await waitFor(() => {
+    const alert = createWrapper()
+      .findModal()
+      ?.findContent()
+      .findAllAlerts()
+      .find((alert) => alert.findHeader()?.getElement().textContent === 'Not implemented by the emulator');
+    expect(alert?.findContent().getElement()).toHaveTextContent(operation);
+  });
   expect(save).toBeDisabled();
   expect(saved).not.toHaveBeenCalled();
 });
