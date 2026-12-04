@@ -522,9 +522,8 @@ describe('Run task', () => {
     });
     const alert = text(formAlert()?.getElement());
     expect(alert).toContain('The emulator did not run the task.');
-    expect(alert).toContain('RunTask');
-    expect(alert).toContain('InvalidParameterException');
-    expect(alert).toContain('TaskDefinition is inactive');
+    expect(alert).toContain('RunTask · InvalidParameterException: TaskDefinition is inactive');
+    expect(screen.getByText('RunTask', { selector: 'code' })).toBeVisible();
     // Above the fields: the alert comes before the first field in the form.
     const first = field(FAMILY).getElement();
     const alertElement = formAlert()?.getElement();

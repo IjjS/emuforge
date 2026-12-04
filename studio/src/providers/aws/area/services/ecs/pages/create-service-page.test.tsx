@@ -457,11 +457,15 @@ it('creates with the retained family and eligible revision after a family contin
   });
 });
 
-it('clears the previous revision when the family changes and offers the new family’s revision', async () => {
+it('clears the previous revision and presets the new family’s newest eligible revision when its list answers', async () => {
+  const apiRevisions = deferred<unknown>();
   emulator.mockImplementation((op, input) => {
     if (op === 'ListTaskDefinitionFamilies') return reply({ families: ['web', 'api'] });
     if (op === 'ListTaskDefinitions' && (input as { familyPrefix: string }).familyPrefix === 'api') {
-      return reply({ taskDefinitionArns: [DEFINITION.replace('web:2', 'api:1')] });
+      return apiRevisions.promise;
+    }
+    if (op === 'DescribeTaskDefinition' && (input as { taskDefinition: string }).taskDefinition === 'api:4') {
+      return reply({ taskDefinition: { status: 'ACTIVE', compatibilities: ['EC2'], networkMode: 'awsvpc' } });
     }
     return normal(op);
   });
@@ -472,8 +476,10 @@ it('clears the previous revision when the family changes and offers the new fami
   await choose(REVISION, 'web:2');
   await choose(FAMILY, 'api');
   expect(field(REVISION).findSelect()?.findTrigger().getElement()).toHaveTextContent('Choose a revision');
-  await choose(REVISION, 'api:1');
-  expect(field(REVISION).findSelect()?.findTrigger().getElement()).toHaveTextContent('api:1');
+  apiRevisions.resolve(
+    reply({ taskDefinitionArns: ['api:4', 'api:3', 'api:2'].map((revision) => DEFINITION.replace('web:2', revision)) }),
+  );
+  await waitFor(() => expect(field(REVISION).findSelect()?.findTrigger().getElement()).toHaveTextContent('api:3'));
 });
 
 it('limits the service to 50 rows and explains why more rows are unavailable', async () => {
