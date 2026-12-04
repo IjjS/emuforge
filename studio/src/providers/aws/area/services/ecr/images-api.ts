@@ -9,7 +9,8 @@ export const DELETE_IMAGE = 'BatchDeleteImage';
 
 export type ImageChoice = 'all' | 'tagged' | 'untagged';
 export type RepositoryImage = Omit<ImageDetail, 'imageTags'> & { imageTags: string[] };
-export type DeleteImageResult = { kind: 'deleted' } | { kind: 'refused'; code?: string; reason?: string };
+export type DeleteImageResult =
+  { kind: 'deleted' } | { kind: 'refused'; code?: string | undefined; reason?: string | undefined };
 
 const TAG_STATUS = { tagged: 'TAGGED', untagged: 'UNTAGGED' } as const;
 
