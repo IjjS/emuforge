@@ -7,9 +7,9 @@ write the stage documents yourself.
 1. Use the issue's own worktree. If it does not exist yet, run `pm-worktree new <id>`. Reuse it at the build stage.
 2. Write one request in `.pm/issue-<id>/analyst-request.md`. Specify each of the following.
    - The exact facts you need and the form of the answer, such as one row per operation with its status and error code.
-   - The scope and sources to inspect, including the revision and paths for a code survey. For an emulator probe,
-     name the existing plan probe script and how to invoke it on the worktree's emulator port from `output/ports.json`.
-     Include the operations and inputs you need observed. Use the script's existing start and stop procedure.
+   - For a code survey, the scope, revision and paths to inspect. For an emulator probe, the operations, inputs
+     and emulator versions to observe. The analyst writes and runs the probe scripts, keeps them under
+     `.pm/issue-<id>/probe/`, and follows the shared [Emulator rules](../../pm/references/shared.md#emulator).
    - The answer path in `.pm/issue-<id>/` and the raw evidence paths in the worktree's `output/logs/`. Use paths
      specific to this request so later requests keep the evidence intact.
 3. Run `pm-brief analyst <id>` and `pm-pane new <id> analyst` from the main checkout. The pane starts in the
