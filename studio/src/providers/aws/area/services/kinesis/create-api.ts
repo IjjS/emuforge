@@ -6,8 +6,7 @@ import { kinesisClient } from './client';
 export const CREATE_STREAM = 'CreateStream';
 
 export type CreateStreamResult =
-  | { kind: 'created' }
-  | { kind: 'name-held' | 'shard-limit'; failure: Extract<RequestFailure, { kind: 'other' }> };
+  { kind: 'created' } | { kind: 'name-held' | 'shard-limit'; failure: Extract<RequestFailure, { kind: 'other' }> };
 
 export async function createStream(
   endpoint: string,

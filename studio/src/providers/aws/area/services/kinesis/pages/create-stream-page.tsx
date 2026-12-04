@@ -138,7 +138,7 @@ export function CreateStreamPage({ connection }: ScreenPageProps) {
       const message = refusalMessage(result.failure);
       if (message && result.kind === 'name-held') {
         setRefusal({ field: 'name', message });
-      } else if (message && form.mode === 'PROVISIONED') {
+      } else if (message && result.kind === 'shard-limit' && form.mode === 'PROVISIONED') {
         setRefusal({ field: 'shardCount', message });
       } else {
         setFailure(result.failure);
