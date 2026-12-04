@@ -682,7 +682,7 @@ describe('the actions of a function’s page', () => {
     const onSuccess = vi.fn();
 
     act(() => {
-      page.result.current.upload.mutate(new Uint8Array([80, 75, 5, 6]), { onSuccess });
+      page.result.current.upload.mutate({ zipFile: new Uint8Array([80, 75, 5, 6]) }, { onSuccess });
     });
     (await nthOf('/code', 0)).respond(json(200, { FunctionName: 'orders', LastUpdateStatus: 'InProgress' }));
 
@@ -794,7 +794,7 @@ describe('the actions of a function’s page', () => {
     const page = await openedPage();
 
     act(() => {
-      page.result.current.upload.mutate(new Uint8Array([1]));
+      page.result.current.upload.mutate({ zipFile: new Uint8Array([1]) });
     });
     const request = await nthOf('/code', 0);
 

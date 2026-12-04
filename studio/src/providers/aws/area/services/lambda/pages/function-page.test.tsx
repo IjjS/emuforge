@@ -114,6 +114,8 @@ interface FakeFunction {
   /** Its function URL; none when absent. */
   url?: string;
   environment?: Record<string, string>;
+  memorySize?: number;
+  timeout?: number;
 }
 
 interface Answer {
@@ -134,6 +136,8 @@ interface MonitoringRequest {
   body: { MetricName?: string; StartTime?: number; EndTime?: number; nextToken?: string };
 }
 
+const TAGS_PATH = '/2017-03-31/tags/';
+const CONFIGURATION_PATH = '/2015-03-31/functions/orders/configuration';
 const FUNCTION_PATH = /^\/2015-03-31\/functions\/([^/]+)$/;
 const URL_PATH = /^\/2021-10-31\/functions\/([^/]+)\/url$/;
 const RELEASE_PATH = /^\/2015-03-31\/functions\/([^/]+)\/(versions|aliases)$/;
@@ -164,6 +168,7 @@ class FakeEngine {
   readonly monitoring: MonitoringRequest[] = [];
   readonly invocationBodies: string[] = [];
   readonly urlCreateBodies: unknown[] = [];
+  readonly configurationUpdates: unknown[] = [];
   readonly urlMutationRedirects: RequestRedirect[] = [];
   sessionRequests = 0;
   answerSession: () => Answer | Promise<Answer> = () => json(200, { token: 'emuforge-test-token-84' });
@@ -171,6 +176,7 @@ class FakeEngine {
     json(200, operation === 'FilterLogEvents' ? { events: [] } : { Datapoints: [] });
   /** The answer to `GetFunction`; by default the emulator's. */
   answerFunction: (request: SentRequest) => EngineAnswer = (request) => this.emulator(request);
+  answerTags: () => Answer | Promise<Answer> = () => json(200, {});
   answerInvoke: (request: SentRequest) => EngineAnswer = (request) => this.emulator(request);
   answerDelete: (request: SentRequest) => Answer | Promise<Answer> = (request) => this.emulator(request);
   answerRelease: (request: SentRequest) => Answer | Promise<Answer> = ({ method, url }) => {
@@ -205,6 +211,8 @@ class FakeEngine {
           FunctionName: fn.name,
           FunctionArn: `${ACCOUNT_ARN}:${fn.name}`,
           Description: fn.description ?? '',
+          MemorySize: fn.memorySize,
+          Timeout: fn.timeout,
           PackageType: 'Zip',
           ...(fn.runtime === undefined ? {} : { Runtime: fn.runtime }),
           ...(fn.handler === undefined ? {} : { Handler: fn.handler }),
@@ -284,6 +292,14 @@ class FakeEngine {
     }
     const sent = { method: request.method, url };
     this.aws.push(sent);
+    if (url.pathname.startsWith(TAGS_PATH)) {
+      const answer = await this.answerTags();
+      return new Response(answer.body, { status: answer.status, headers: answer.headers ?? {} });
+    }
+    if (url.pathname === CONFIGURATION_PATH && request.method === 'PUT') {
+      this.configurationUpdates.push(await request.json());
+      return Response.json({});
+    }
     if (url.pathname === EVENT_SOURCE_PATH || url.pathname.startsWith(`${EVENT_SOURCE_PATH}/`)) {
       // An old read can answer even after the browser has canceled it.
       const answer = await this.answerEventSources(sent);
@@ -3704,5 +3720,99 @@ describe('ready', () => {
     await screen.findByTestId('stand-in-configuration');
 
     expect(handed.configuration?.ready).toBe(false);
+  });
+});
+
+describe('the function’s tags alongside changes', () => {
+  async function openConfiguration() {
+    handed.renderConfiguration = true;
+    engine.functions = [{ ...ORDERS, memorySize: 128, timeout: 3 }];
+    const opened = open(`${pagePath('orders')}?tab=configuration`);
+    await screen.findByRole('heading', { name: 'Tags' });
+    return opened;
+  }
+
+  function tagReads() {
+    return engine.aws.filter(({ url }) => url.pathname.startsWith(TAGS_PATH));
+  }
+
+  it.each(['tags first', 'function first'])(
+    'retains the saved values and flash when the save rereads %s',
+    async (order) => {
+      engine.answerTags = () => json(200, { Tags: { stage: 'Initial tag' } });
+      await openConfiguration();
+      await screen.findByText('Initial tag');
+
+      const detail = deferredAnswer();
+      const tags = deferredAnswer();
+      engine.answerFunction = (request) =>
+        FUNCTION_PATH.test(request.url.pathname) ? detail.promise : engine.emulator(request);
+      engine.answerTags = () => tags.promise;
+      fireEvent.click(screen.getByRole('button', { name: 'Edit general configuration' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Edit general configuration' });
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Memory (MB)' }), { target: { value: '256' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(engine.configurationUpdates).toEqual([{ Description: ORDERS.description, MemorySize: 256, Timeout: 3 }]);
+        expect(engine.gets).toHaveLength(2);
+        expect(tagReads()).toHaveLength(2);
+      });
+
+      engine.functions = [{ ...ORDERS, memorySize: 256, timeout: 3 }];
+      const respondDetail = () =>
+        detail.resolve(engine.emulator({ method: 'GET', url: new URL('/2015-03-31/functions/orders', engineOrigin) }));
+      const respondTags = () => tags.resolve(json(200, { Tags: { stage: 'Reread tag' } }));
+      if (order === 'tags first') {
+        await act(respondTags);
+        await screen.findByText('Reread tag');
+        expect(screen.queryByText('General configuration of orders saved.')).toBeNull();
+        await act(respondDetail);
+      } else {
+        await act(respondDetail);
+        await screen.findByText('General configuration of orders saved.');
+        await act(respondTags);
+      }
+      expect(await screen.findByText('General configuration of orders saved.')).toBeVisible();
+      expect(await screen.findByText('Reread tag')).toBeVisible();
+      expect(await screen.findByText('256 MB')).toBeVisible();
+    },
+  );
+
+  it.each(['tags first', 'function first'])('hands over the delete when %s answers not found', async (order) => {
+    engine.answerTags = () => json(200, { Tags: { stage: 'Initial tag' } });
+    const { router } = await openConfiguration();
+    await screen.findByText('Initial tag');
+
+    const tags = deferredAnswer();
+    const detail = deferredAnswer();
+    engine.answerTags = () => tags.promise;
+    engine.answerFunction = (request) =>
+      FUNCTION_PATH.test(request.url.pathname) ? detail.promise : engine.emulator(request);
+    fireEvent.click(within(header()).getByRole('button', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete functions' });
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'confirm' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(tagReads()).toHaveLength(2));
+    const respondTags = () => tags.resolve(errorAnswer(404, 'ResourceNotFoundException', 'Tags not found'));
+    const respondDetail = () => detail.resolve(errorAnswer(404, 'ResourceNotFoundException', 'Function not found'));
+    if (order === 'tags first') {
+      await act(respondTags);
+      await act(respondDetail);
+    } else {
+      await act(respondDetail);
+      await act(respondTags);
+    }
+    await waitFor(() => expect(router.state.location.pathname).toBe('/aws/lambda/functions'));
+    expect(await screen.findByText('1 function was deleted from the local emulator.')).toBeVisible();
+    expect(screen.queryByText('Tags not found')).toBeNull();
+  });
+
+  it('shows a rejected ListTags in Tags while the rest of the function stays visible', async () => {
+    engine.answerTags = () => errorAnswer(501, 'NotImplemented', 'Tags unavailable');
+    await openConfiguration();
+    expect(await screen.findByText(/ListTags/)).toBeVisible();
+    expect(screen.getByText('Not implemented by the emulator')).toBeVisible();
+    expect(await screen.findByText('128 MB')).toBeVisible();
   });
 });

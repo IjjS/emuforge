@@ -1,3 +1,4 @@
+import Box from '@cloudscape-design/components/box';
 import FormField from '@cloudscape-design/components/form-field';
 import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -16,6 +17,8 @@ import {
 } from '../../../components/security-group-choices';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { listSubnetChoices, NETWORK_CHOICE_OPERATIONS, type SubnetChoice } from '../../../lib/ec2-network-choices';
+import { sameNetworkChoices } from '../configuration-form';
+import { useHeldChoices } from '../queries';
 
 export interface LambdaNetwork {
   subnets: readonly SubnetChoice[];
@@ -32,11 +35,28 @@ interface NetworkFieldsProps {
   value: LambdaNetwork;
   onChange: (network: LambdaNetwork) => void;
   groupErrorText?: string | undefined;
+  startingNetwork?: LambdaNetwork | undefined;
   ref?: Ref<NetworkFieldsRef> | undefined;
 }
 
 const SUBNETS = 'Subnets';
 const GROUPS = 'Security groups';
+
+function describeHeld<T extends { id: string }>(
+  source: ChoiceSource<T>,
+  held: ReadonlyMap<string, T> | undefined,
+  initial: readonly T[],
+) {
+  return {
+    ...source,
+    optionOf: (choice: T) => {
+      if (held !== undefined && initial.includes(choice) && !held.has(choice.id)) {
+        return { ...source.optionOf(choice), description: "Not in the emulator's list" };
+      }
+      return source.optionOf(choice);
+    },
+  };
+}
 
 function subnetChoices(endpoint: string | undefined, vpcId: string | undefined): ChoiceSource<SubnetChoice> {
   return {
@@ -67,13 +87,32 @@ async function groupsInVpc(endpoint: string, vpcId: string, ids: string[], signa
   return found;
 }
 
-export function NetworkFields({ connection, value, onChange, groupErrorText, ref }: NetworkFieldsProps) {
+export function NetworkFields({
+  connection,
+  value,
+  onChange,
+  groupErrorText,
+  startingNetwork,
+  ref,
+}: NetworkFieldsProps) {
   const { subnets, securityGroups } = value;
   const endpoint = connection.engineOrigin;
-  const vpcId = subnets[0]?.vpcId;
+  const startingVpc = startingNetwork?.subnets[0]?.vpcId;
+  const heldSubnets = useHeldChoices(
+    subnetChoices(endpoint, startingVpc),
+    startingNetwork?.subnets.map(({ id }) => id) ?? [],
+  );
+  const vpcId = subnets[0]?.vpcId ?? (subnets[0] === undefined ? undefined : heldSubnets?.get(subnets[0].id)?.vpcId);
+  const heldGroups = useHeldChoices(
+    securityGroupChoices(endpoint, startingVpc),
+    startingNetwork?.securityGroups.map(({ id }) => id) ?? [],
+  );
+  const [groupNoticeVpc, setGroupNoticeVpc] = useState<string>();
+  const groupsBeforeRemovingSubnets = useRef<readonly SecurityGroupChoice[]>([]);
   const [checkedVpc, setCheckedVpc] = useState(vpcId);
   const groupsRef = useRef<MultiselectProps.Ref>(null);
-  const needsCheck = vpcId !== checkedVpc && vpcId !== undefined && securityGroups.length > 0;
+  const startingSubnets = startingNetwork !== undefined && sameNetworkChoices(subnets, startingNetwork.subnets);
+  const needsCheck = !startingSubnets && vpcId !== checkedVpc && vpcId !== undefined && securityGroups.length > 0;
   const ids = securityGroups.map(({ id }) => id);
   const check = useQuery({
     queryKey: ['aws', 'lambda', 'groups-in-vpc', endpoint, vpcId, ids],
@@ -89,10 +128,13 @@ export function NetworkFields({ connection, value, onChange, groupErrorText, ref
   const verifiedGroups = check.data;
   if (vpcId !== checkedVpc && (!needsCheck || verifiedGroups !== undefined)) {
     setCheckedVpc(vpcId);
+    if (startingNetwork !== undefined && verifiedGroups !== undefined && ids.some((id) => !verifiedGroups.has(id))) {
+      setGroupNoticeVpc(vpcId);
+    }
   }
 
   useLayoutEffect(() => {
-    if (vpcId === undefined && securityGroups.length > 0) {
+    if (startingNetwork === undefined && vpcId === undefined && securityGroups.length > 0) {
       onChange({ subnets, securityGroups: [] });
     } else if (verifiedGroups !== undefined) {
       const kept = securityGroups.flatMap(({ id }) => verifiedGroups.get(id) ?? []);
@@ -100,7 +142,7 @@ export function NetworkFields({ connection, value, onChange, groupErrorText, ref
         onChange({ subnets, securityGroups: kept });
       }
     }
-  }, [onChange, securityGroups, subnets, verifiedGroups, vpcId]);
+  }, [onChange, securityGroups, startingNetwork, subnets, verifiedGroups, vpcId]);
 
   useImperativeHandle(
     ref,
@@ -111,6 +153,27 @@ export function NetworkFields({ connection, value, onChange, groupErrorText, ref
     [needsCheck],
   );
 
+  const handleSubnets = (chosen: SubnetChoice[]) => {
+    setGroupNoticeVpc(undefined);
+    if (chosen.length === 0) {
+      groupsBeforeRemovingSubnets.current = securityGroups;
+      onChange({ subnets: [], securityGroups: [] });
+    } else if (startingNetwork !== undefined && sameNetworkChoices(chosen, startingNetwork.subnets)) {
+      setCheckedVpc(startingVpc ?? chosen[0]?.vpcId);
+      onChange(startingNetwork);
+    } else {
+      const retained =
+        startingNetwork !== undefined && subnets.length === 0 ? groupsBeforeRemovingSubnets.current : securityGroups;
+      onChange({ subnets: chosen, securityGroups: retained });
+    }
+  };
+
+  const subnetSource = describeHeld(subnetChoices(endpoint, vpcId), heldSubnets, startingNetwork?.subnets ?? []);
+  const groupSource = describeHeld(
+    securityGroupChoices(endpoint, vpcId),
+    heldGroups,
+    startingNetwork?.securityGroups ?? [],
+  );
   const checkFailure = check.error === null ? undefined : requestFailure(DESCRIBE_SECURITY_GROUPS, check.error);
   return (
     <SpaceBetween size="l">
@@ -119,30 +182,36 @@ export function NetworkFields({ connection, value, onChange, groupErrorText, ref
         description="The function's role must allow creating network interfaces, or the emulator refuses the function."
       >
         <ChoiceMultiselect
-          source={subnetChoices(endpoint, vpcId)}
+          source={subnetSource}
           connection={connection}
           things="subnets"
           placeholder="Choose subnets"
           value={subnets}
-          onChange={(chosen) => {
-            onChange({ subnets: chosen, securityGroups: chosen.length === 0 ? [] : securityGroups });
-          }}
+          onChange={handleSubnets}
         />
       </FormField>
       <FormField label={GROUPS} description="Only groups of the chosen subnets' VPC." errorText={groupErrorText}>
         <ChoiceMultiselect
-          source={securityGroupChoices(endpoint, vpcId)}
+          source={groupSource}
           connection={connection}
           things="security groups"
           placeholder="Choose security groups"
           value={securityGroups}
-          onChange={(chosen) => onChange({ subnets, securityGroups: chosen })}
+          onChange={(chosen) => {
+            setGroupNoticeVpc(undefined);
+            onChange({ subnets, securityGroups: chosen });
+          }}
           lockedBy={vpcId === undefined ? SUBNETS : undefined}
           held={needsCheck ? 'Checking security groups for the chosen VPC' : undefined}
           invalid={groupErrorText !== undefined}
           multiselectRef={groupsRef}
         />
       </FormField>
+      {groupNoticeVpc !== undefined && groupNoticeVpc === vpcId && (
+        <Box color="text-status-info" nativeAttributes={{ role: 'status' }}>
+          Choose security groups for {groupNoticeVpc}
+        </Box>
+      )}
       {needsCheck && checkFailure !== undefined && (
         <ReadFailure
           state={readFailureState(checkFailure, connection, 'security groups')}

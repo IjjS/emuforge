@@ -22,7 +22,7 @@ import { usePageFlash, type FlashResult } from '../../../components/page-flash';
 import type { ScreenPageProps } from '../../../screens';
 import type { LambdaFunction } from '../api';
 import { CodeTab } from '../components/code-tab';
-import { ConfigurationTab } from '../components/configuration-tab';
+import { ConfigurationTab, type ConfigurationTabProps } from '../components/configuration-tab';
 import { DeleteFunctionsDialog } from '../components/delete-functions-dialog';
 import { EventSourcesTab } from '../components/event-sources-tab';
 import { readFailureState, useAnnouncer } from '../components/failure-states';
@@ -45,6 +45,7 @@ import {
   useFunctionLayersReading,
   useFunctionLayersUpdate,
   useFunctionReading,
+  useFunctionTags,
   useInvoke,
   useReadAgain,
 } from '../queries';
@@ -72,6 +73,7 @@ interface FunctionTabsProps {
   ready: boolean;
   urlChanges: FunctionUrlChanges;
   layerChanges: FunctionLayerChanges;
+  tags: ConfigurationTabProps['tags'];
   testScope: string;
   test: Omit<TestTabProps, 'functionName' | 'connection' | 'versions' | 'aliases'>;
   releases: Pick<VersionsTabProps, 'versions' | 'aliases' | 'mutation' | 'onAliasConfirmationChange'>;
@@ -95,6 +97,7 @@ function FunctionTabs({
   ready,
   urlChanges,
   layerChanges,
+  tags,
   testScope,
   test,
   releases,
@@ -168,6 +171,7 @@ function FunctionTabs({
           ready={ready}
           urlChanges={urlChanges}
           layerChanges={layerChanges}
+          tags={tags}
         />
       ),
     },
@@ -350,6 +354,12 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
   }
   const sessionScope = JSON.stringify([functionScope, reading.session]);
   const verificationScope = JSON.stringify([sessionScope, network.revision]);
+  const tags = useFunctionTags(
+    connection.engineOrigin,
+    name,
+    active === 'configuration' ? fn?.arn : undefined,
+    verificationScope,
+  );
   const invoke = useInvoke(connection.engineOrigin, name, reading.session, network.revision);
   const invocationPanel = useRef<HTMLDivElement>(null);
   const scroll = useRef({ scope: verificationScope, answers: 0, shown: false });
@@ -715,7 +725,10 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
   const handleRefresh = () => {
     setRefreshing(active === 'monitor' ? 'monitor' : 'function');
     refresh();
-    if (active === 'configuration') attachedLayers.refresh();
+    if (active === 'configuration') {
+      attachedLayers.refresh();
+      if (fn?.arn !== undefined) tags.refresh();
+    }
     if (active === 'versions' || active === 'test') {
       releases.versions.refresh();
       releases.aliases.refresh();
@@ -762,6 +775,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
             rememberPickerRefusal,
             submit: submitLayers,
           }}
+          tags={tags}
           testScope={verificationScope}
           test={{
             invoke,

@@ -1,8 +1,10 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type FlashResult, type PageFlash } from '../../../components/page-flash';
@@ -49,7 +51,8 @@ function useStandInChange(): FunctionChange<ConfigurationChange> {
   };
 }
 
-vi.mock('../queries', () => ({
+vi.mock('../queries', async (original) => ({
+  ...(await original<typeof import('../queries')>()),
   useUpdateFunctionConfiguration: () => useStandInChange(),
 }));
 
@@ -66,6 +69,7 @@ const ORDERS: LambdaFunction = {
 };
 
 let shown: FlashResult[];
+let endpoint: string;
 
 function Opener({ fn, ready }: { fn: LambdaFunction; ready: boolean }) {
   const [open, setOpen] = useState(false);
@@ -84,7 +88,7 @@ function Opener({ fn, ready }: { fn: LambdaFunction; ready: boolean }) {
         <EditVariablesDialog
           fn={fn}
           name={fn.name}
-          engineOrigin="http://127.0.0.1:8999"
+          engineOrigin={endpoint}
           ready={ready}
           onClose={() => {
             setOpen(false);
@@ -104,25 +108,56 @@ function renderDialog({ fn = ORDERS, ready = true }: { fn?: LambdaFunction; read
     handOver: () => undefined,
   };
   const root = { current: null as HTMLDivElement | null };
+  const client = new QueryClient();
   render(
-    <AreaRootContext.Provider value={root}>
-      <PageFlashContext.Provider value={flash}>
-        <div
-          ref={(element) => {
-            root.current = element;
-          }}
-        >
-          <Opener fn={fn} ready={ready} />
-        </div>
-      </PageFlashContext.Provider>
-    </AreaRootContext.Provider>,
+    <QueryClientProvider client={client}>
+      <AreaRootContext.Provider value={root}>
+        <PageFlashContext.Provider value={flash}>
+          <div
+            ref={(element) => {
+              root.current = element;
+            }}
+          >
+            <Opener fn={fn} ready={ready} />
+          </div>
+        </PageFlashContext.Provider>
+      </AreaRootContext.Provider>
+    </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
   held.changes = [];
   shown = [];
+  endpoint = engineEndpoint(++port);
+  keyState = 'Enabled';
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (new URL(request.url).pathname === '/__emuforge/session')
+      return Response.json({ token: 'test-lambda-keys-session' });
+    const operation = request.headers.get('x-amz-target')?.split('.').at(-1);
+    if (operation === 'ListAliases') return Response.json({ Aliases: [] });
+    if (operation === 'ListKeys') return Response.json({ Keys: [{ KeyId: 'starting' }, { KeyId: 'replacement' }] });
+    if (operation === 'DescribeKey') {
+      const { KeyId } = (await request.json()) as { KeyId: string };
+      return Response.json({
+        KeyMetadata: {
+          Arn: keyArn(KeyId),
+          KeyId,
+          KeyState: KeyId === 'starting' ? keyState : 'Enabled',
+          KeySpec: 'SYMMETRIC_DEFAULT',
+        },
+      });
+    }
+    throw new Error(`Unexpected operation ${operation}`);
+  });
 });
+
+let port = 9845;
+let keyState: 'Enabled' | 'Disabled';
+const keyArn = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
+
+afterEach(() => vi.unstubAllGlobals());
 
 async function openDialog(): Promise<HTMLElement> {
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -355,5 +390,73 @@ describe('the dialog "Edit environment variables"', () => {
     expect(save.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(save);
     expect(changes()).toHaveLength(1);
+  });
+});
+
+function keyPicker(dialog: HTMLElement) {
+  const field = createWrapper(dialog)
+    .findAllFormFields()
+    .find((entry) => norm(entry.findLabel()?.getElement().textContent) === 'Encryption key');
+  const picker = field?.findControl()?.findSelect();
+  if (picker == null) throw new Error('No encryption key picker');
+  return picker;
+}
+
+describe('the variables’ encryption key', () => {
+  it('starts on the current key, and omits it when only a variable changes', async () => {
+    renderDialog({ fn: { ...ORDERS, kmsKeyArn: keyArn('starting') } });
+    const dialog = await openDialog();
+    await waitFor(() => expect(keyPicker(dialog).findTrigger().getElement()).toHaveTextContent(/^starting$/));
+    type(dialog, 2, 2, 'new-value');
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input).toEqual({
+      variables: [
+        { key: 'EXTRA', value: 'x' },
+        { key: 'GREETING', value: 'new-value' },
+      ],
+    });
+  });
+
+  it('shows Default key with its description when no key is configured, and submits a chosen ARN', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const picker = keyPicker(dialog);
+    expect(picker.findTrigger().getElement()).toHaveTextContent("Default keyThe function's key is removed.");
+    picker.openDropdown();
+    await waitFor(() => expect(picker.findDropdown().findOptionByValue(keyArn('replacement'))).not.toBeNull());
+    picker.selectOptionByValue(keyArn('replacement'));
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input.kmsKeyArn).toBe(keyArn('replacement'));
+  });
+
+  it('sends an empty ARN when Default key replaces the configured key', async () => {
+    renderDialog({ fn: { ...ORDERS, kmsKeyArn: keyArn('starting') } });
+    const dialog = await openDialog();
+    const picker = keyPicker(dialog);
+    picker.openDropdown();
+    picker.selectOptionByValue('');
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input.kmsKeyArn).toBe('');
+  });
+
+  it('holds a disabled key as missing, without sending it', async () => {
+    keyState = 'Disabled';
+    renderDialog({ fn: { ...ORDERS, kmsKeyArn: keyArn('starting') } });
+    const dialog = await openDialog();
+    const trigger = keyPicker(dialog).findTrigger().getElement();
+    await waitFor(() => expect(trigger).toHaveTextContent("Not in the emulator's list"));
+    expect(trigger).toHaveTextContent(keyArn('starting'));
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes()[0]?.input).not.toHaveProperty('kmsKeyArn');
+  });
+
+  it('refuses a one-character variable name before saving', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    type(dialog, 1, 1, 'X');
+    fireEvent.click(button(dialog, 'Save'));
+
+    expect(keyErrors(dialog)).toEqual(['A name has at least two characters.', '']);
+    expect(changes()).toEqual([]);
   });
 });

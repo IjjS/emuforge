@@ -263,6 +263,42 @@ describe('the dialog "Edit runtime settings"', () => {
     expect(changes()).toHaveLength(1);
   });
 
+  it('describes the first ten runtimes by identifier and leaves the others without a description', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const select = field(dialog, 'Runtime').findControl()?.findSelect();
+    select?.openDropdown();
+    expect(select?.findDropdown().findOptionByValue('python3.13')?.findDescription()?.getElement()).toHaveTextContent(
+      'python3.13',
+    );
+    for (const [index, { value }] of RUNTIMES.entries()) {
+      const option = select?.findDropdown().findOptionByValue(value);
+      expect(option).toBeDefined();
+      if (index < 10) expect(option?.findDescription()?.getElement()).toHaveTextContent(value);
+      else expect(option?.findDescription()).toBeNull();
+    }
+  });
+
+  it('keeps a runtime absent from the list selected and described', async () => {
+    renderDialog({ fn: { ...ORDERS, runtime: 'custom-runtime' } });
+    const dialog = await openDialog();
+    expect(selectedRuntime(dialog)).toContain('custom-runtime');
+    expect(selectedRuntime(dialog)).toContain("Not in the emulator's list");
+  });
+
+  it('saves java21 and keeps the handler unchanged', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const select = field(dialog, 'Runtime').findControl()?.findSelect();
+    select?.openDropdown();
+    select?.selectOptionByValue('java21');
+    expect(handlerInput(dialog).value).toBe(ORDERS.handler);
+
+    fireEvent.click(button(dialog, 'Save'));
+
+    expect(changes().map(({ input }) => input)).toEqual([{ runtime: 'java21', handler: ORDERS.handler }]);
+  });
+
   it('a function of java21: "Runtime" holds the offered runtimes alone, with java21 selected', async () => {
     renderDialog({ fn: { ...ORDERS, runtime: 'java21' } });
     const dialog = await openDialog();

@@ -1,3 +1,4 @@
+import type { Architecture } from '@aws-sdk/client-lambda';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -8,6 +9,7 @@ import {
   requestFailure,
   type RequestFailure,
 } from '../../../../../lib/aws/request';
+import type { ChoiceSource } from '../../components/use-paged-choices';
 import {
   createFunction,
   createFunctionUrl,
@@ -22,6 +24,8 @@ import {
   isFunctionNotFound,
   LambdaRequestError,
   listFunctions,
+  listFunctionTags,
+  LIST_TAGS,
   readFunction,
   readFunctionLayers,
   UPDATE_FUNCTION_CODE,
@@ -56,6 +60,10 @@ function generationKey(endpoint: string | undefined): unknown[] {
 /** The prefix of every key of the readings of the function `name`: invalidating it reads the function again. */
 export function functionKey(endpoint: string | undefined, name: string): unknown[] {
   return [...lambdaKey(endpoint), 'function', name];
+}
+
+function functionTagsKey(endpoint: string | undefined, name: string): unknown[] {
+  return [...lambdaKey(endpoint), 'function-tags', name];
 }
 
 /** What one page of the function list is read with. */
@@ -447,6 +455,54 @@ export function useFunctionReading({
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+/** Read only until all held values are found or the choice source is exhausted. */
+export function useHeldChoices<T>(source: ChoiceSource<T>, values: readonly string[]) {
+  return useQuery({
+    queryKey: [...source.key, 'held', source.endpoint, values],
+    enabled: source.endpoint !== undefined && values.length > 0,
+    queryFn: async ({ signal }) => {
+      const endpoint = source.endpoint;
+      if (endpoint === undefined) throw new Error('The engine endpoint is unknown.');
+      const found = new Map<string, T>();
+      const remaining = new Set(values);
+      let page = await source.read(endpoint, '', undefined, signal);
+      for (;;) {
+        for (const item of page.items) {
+          const { value } = source.optionOf(item);
+          if (remaining.delete(value)) found.set(value, item);
+        }
+        if (remaining.size === 0 || page.next === undefined) return found;
+        page = page.readNext ? await page.readNext(signal) : await source.read(endpoint, '', page.next, signal);
+      }
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  }).data;
+}
+
+// Tags read independently so waiting on ListTags never delays a save or replaces the function's page.
+export function useFunctionTags(endpoint: string | undefined, name: string, arn: string | undefined, scope: string) {
+  const query = useQuery({
+    queryKey: [...functionTagsKey(endpoint, name), arn, scope],
+    enabled: endpoint !== undefined && arn !== undefined,
+    queryFn: ({ signal }) => {
+      if (endpoint === undefined || arn === undefined)
+        throw new Error('The engine endpoint or function ARN is unknown.');
+      return listFunctionTags(endpoint, arn, signal);
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  return {
+    tags: query.data ?? [],
+    loading: query.isLoading,
+    failure: query.isError ? requestFailure(LIST_TAGS, query.error) : undefined,
+    refresh: () => void query.refetch(),
+  };
+}
+
 // Delete
 
 /**
@@ -479,6 +535,9 @@ export function useDeleteFunctions(endpoint: string | undefined) {
     },
     onSettled: (result, _error, submission) => {
       if (!submission.controller.signal.aborted || result?.interrupted) {
+        for (const name of result?.deleted ?? []) {
+          void client.invalidateQueries({ queryKey: functionTagsKey(submission.endpoint, name) });
+        }
         return client.invalidateQueries({ queryKey: generationKey(submission.endpoint) });
       }
     },
@@ -744,6 +803,10 @@ function useFunctionChange<Input>(
       return send(endpoint, input, signal);
     },
     onSuccess: async () => {
+      if (operation === UPDATE_FUNCTION_CONFIGURATION || operation === UPDATE_FUNCTION_CODE) {
+        const filter = { queryKey: functionTagsKey(endpoint, name) };
+        void client.cancelQueries(filter).then(() => client.invalidateQueries(filter));
+      }
       if (changesUrl) {
         await Promise.all([
           readAgain(),
@@ -801,10 +864,15 @@ function useFunctionChange<Input>(
   };
 }
 
+export interface CodeChange {
+  zipFile: Uint8Array;
+  architecture?: Architecture;
+}
+
 /** Uploads a .zip file's bytes as the code of the function `name` (task 3); a success reads the function again. */
-export function useUpdateFunctionCode(endpoint: string | undefined, name: string): FunctionChange<Uint8Array> {
-  return useFunctionChange(endpoint, name, UPDATE_FUNCTION_CODE, (at, zipFile: Uint8Array, signal) =>
-    updateFunctionCode(at, name, zipFile, signal),
+export function useUpdateFunctionCode(endpoint: string | undefined, name: string): FunctionChange<CodeChange> {
+  return useFunctionChange(endpoint, name, UPDATE_FUNCTION_CODE, (at, change: CodeChange, signal) =>
+    updateFunctionCode(at, name, change.zipFile, signal, change.architecture),
   );
 }
 

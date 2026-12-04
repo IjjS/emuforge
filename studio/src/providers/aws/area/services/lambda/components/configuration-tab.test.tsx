@@ -1,4 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +11,7 @@ import { PageFlashContext, type PageFlash } from '../../../components/page-flash
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { LambdaFunction } from '../api';
 import type { FunctionChange } from '../queries';
-import { ConfigurationTab } from './configuration-tab';
+import { ConfigurationTab, type ConfigurationTabProps } from './configuration-tab';
 
 // The tab "Configuration" with its read-only content and its actions (issue 516, test criteria "Unit s1, then s3 —
 // components/configuration-tab.test.tsx", and "Unit s3 — components/configuration-tab.test.tsx").
@@ -51,7 +52,8 @@ function useStandInChange<Input>(): FunctionChange<Input> {
   };
 }
 
-vi.mock('../queries', () => ({
+vi.mock('../queries', async (original) => ({
+  ...(await original<typeof import('../queries')>()),
   useUpdateFunctionCode: () => useStandInChange(),
   useUpdateFunctionConfiguration: () => useStandInChange(),
 }));
@@ -129,17 +131,25 @@ function variableRows(): string[][] {
     .map((_, row) => [1, 2].map((column) => norm(table.findBodyCell(row + 1, column)?.getElement().textContent)));
 }
 
-function renderTab(fn: LambdaFunction = ORDERS, ready = true) {
+function renderTab(
+  fn: LambdaFunction = ORDERS,
+  ready = true,
+  tags: ConfigurationTabProps['tags'] = { tags: [], loading: false, failure: undefined, refresh: vi.fn() },
+) {
+  const client = new QueryClient();
   const change: FunctionChange<void> = { isPending: false, error: undefined, mutate: vi.fn(), reset: vi.fn() };
   const view = (shown: LambdaFunction, available: boolean) =>
     inArea(
-      <ConfigurationTab
-        fn={shown}
-        name={shown.name}
-        connection={CONNECTION}
-        ready={available}
-        urlChanges={{ create: change, remove: change, onDeleteSettled: vi.fn() }}
-      />,
+      <QueryClientProvider client={client}>
+        <ConfigurationTab
+          fn={shown}
+          name={shown.name}
+          connection={CONNECTION}
+          ready={available}
+          tags={tags}
+          urlChanges={{ create: change, remove: change, onDeleteSettled: vi.fn() }}
+        />
+      </QueryClientProvider>,
     );
   const result = render(view(fn, ready));
   return {
@@ -161,6 +171,10 @@ describe('the tab "Configuration"', () => {
       ['Memory', '256 MB'],
       ['Timeout', '3 seconds'],
       ['Execution role', ROLE],
+      ['Ephemeral storage', '-'],
+      ['Encryption key', '-'],
+      ['Subnets', '-'],
+      ['Security groups', '-'],
     ]);
     expect(
       within(section('General configuration')).getByRole('button', { name: /Copy Execution role/ }),
@@ -330,5 +344,55 @@ describe('the actions of "Configuration"', () => {
       ['EXTRA', 'x'],
       ['GREETING', 'hello-1'],
     ]);
+  });
+});
+
+describe('additional function configuration', () => {
+  it.each([false, true])('shows the storage, key, and network as read (%s)', (configured) => {
+    const kmsKeyArn = 'arn:aws:kms:us-east-1:000000000000:key/configuration';
+    renderTab({
+      ...ORDERS,
+      ephemeralStorage: 1024,
+      ...(configured ? { kmsKeyArn, subnetIds: ['subnet-a', 'subnet-b'], securityGroupIds: ['sg-a'] } : {}),
+    });
+    expect(pairs('General configuration').slice(4)).toEqual([
+      ['Ephemeral storage', '1024 MB'],
+      ['Encryption key', configured ? kmsKeyArn : '-'],
+      ['Subnets', configured ? 'subnet-a, subnet-b' : '-'],
+      ['Security groups', configured ? 'sg-a' : '-'],
+    ]);
+  });
+
+  it('renders tags as text in response order', () => {
+    renderTab(ORDERS, true, {
+      tags: [
+        { key: 'Second', value: '<button>text</button>' },
+        { key: 'First', value: 'value' },
+      ],
+      loading: false,
+      failure: undefined,
+      refresh: vi.fn(),
+    });
+    expect(pairs('Tags')).toEqual([
+      ['Second', '<button>text</button>'],
+      ['First', 'value'],
+    ]);
+  });
+
+  it('shows a dash when the function has no tags', () => {
+    renderTab();
+    expect(within(section('Tags')).getByText('-')).toBeVisible();
+  });
+
+  it.each([
+    { kind: 'not-implemented', operation: 'ListTags' },
+    { kind: 'other', operation: 'ListTags', code: 'ServiceException', message: 'Tag read failed' },
+  ] as const)('keeps the $kind ListTags failure within Tags', (failure) => {
+    renderTab(ORDERS, true, { tags: [], loading: false, failure, refresh: vi.fn() });
+    expect(section('Tags')).toHaveTextContent('ListTags');
+    expect(section('Tags')).toHaveTextContent(
+      failure.kind === 'not-implemented' ? 'Not implemented by the emulator' : 'Tag read failed',
+    );
+    expect(section('General configuration')).toHaveTextContent('Takes the orders');
   });
 });
