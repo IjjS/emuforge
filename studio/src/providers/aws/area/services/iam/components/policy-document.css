@@ -5,3 +5,10 @@
 .aws-iam-policy-document {
   white-space: pre-wrap;
 }
+
+@media (max-width: 600px) {
+  /* Keep the notice from widening the Document column on a narrow role page. */
+  td .aws-iam-policy-no-document {
+    max-inline-size: 26ch;
+  }
+}
