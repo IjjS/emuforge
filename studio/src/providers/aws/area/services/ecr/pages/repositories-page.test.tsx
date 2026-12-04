@@ -132,7 +132,7 @@ it('shows loading, then counts and renders the rows in emulator order with their
   expect(table.findHeaderSlot()?.findHeader()?.findCounter()?.getElement()).toHaveTextContent('(2)');
 });
 
-it('keeps the Name column sticky when the table overflows at 390 pixels', async () => {
+it('shows Cloudscape’s sticky Name divider when scrolling an overflowing table with room for it', async () => {
   // Provide the column and viewport measurements that jsdom does not calculate.
   const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const width = this.tagName === 'TABLE' ? 1200 : this.matches('th, td') ? 100 : 390;
@@ -142,11 +142,13 @@ it('keeps the Name column sticky when the table overflows at 390 pixels', async 
     read.mockResolvedValueOnce(first);
     const { table } = renderPage();
     await waitFor(() => expect(table.findRows()).toHaveLength(2));
-    fireEvent.scroll(required(screen.getByRole('table', { name: 'Repositories' }).parentElement));
+    fireEvent.scroll(required(screen.getByRole('table', { name: 'Repositories' }).parentElement), {
+      target: { scrollLeft: 100 },
+    });
 
     await waitFor(() => {
-      const [nameHeader, ...otherHeaders] = table.findColumnHeaders();
-      expect(required(nameHeader).getElement().className).toMatch(/sticky-cell/);
+      const [, nameHeader, ...otherHeaders] = table.findColumnHeaders();
+      expect(required(nameHeader).getElement().className).toMatch(/sticky-cell-last-inline-start/);
       expect(otherHeaders.some((header) => /sticky-cell/.test(header.getElement().className))).toBe(false);
     });
   } finally {
