@@ -4,7 +4,7 @@ Issue-Module: harness
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: harness|plan-context|reset-after-requirement-analyst-role-narrow-rereview
-Issue-Check-Ids:
+Issue-Check-Ids: none (harness issue, no kept guard shows it)
 Issue-Commit: 3fd9ce2ee4037283eb8741966a5eb6881fc29da8
 
 # Cut a plan's context: a reset after the requirement, an analyst role for probes and surveys, tests written service by service, and re-reviews of the corrections only
