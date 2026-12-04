@@ -695,8 +695,10 @@ describe('Release actions', () => {
 
     const table = releaseTable('Aliases');
     expect(table?.findBodyCell(1, 2)?.getElement()).toHaveTextContent(`${name}Target version ${target}`);
-    expect(table?.findColumnHeaders()).toHaveLength(2);
-    expect(table?.findBodyCell(1, 3)).toBeNull();
+    const headers = table?.findColumnHeaders();
+    expect(headers).toHaveLength(3);
+    expect(headers?.[2]?.getElement()).toHaveTextContent('Description');
+    expect(table?.findBodyCell(1, 3)?.getElement()).toHaveTextContent('-');
     expect(aliasMenu(1).findNativeButton().getElement()).toBe(trigger);
     expect(trigger).toHaveFocus();
     expect(menuAction(1, 'UpdateAlias')).toHaveAccessibleName(`Edit alias ${name}`);
@@ -846,7 +848,9 @@ it('opens an alias for editing with its description and a missing current target
   expect(aliases?.findBodyCell(aliasIndex('candidate'), 4)?.getElement()).toHaveTextContent('-');
   fireEvent.click(releaseAction('UpdateAlias'));
   const dialog = await waitFor(manageDialog);
-  expect(targetSelect(dialog).findTrigger().getElement()).toHaveTextContent("1 Not in the emulator's list");
+  const target = targetSelect(dialog).findTrigger().getElement();
+  expect(target).toHaveTextContent(/^1/);
+  expect(target).toHaveTextContent("Not in the emulator's list");
   const description = dialog
     .findContent()
     .findAllFormFields()[1]

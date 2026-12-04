@@ -521,9 +521,9 @@ it('offers optional compatibility fields and submits the chosen metadata', async
   expect(architectures.findTokens()).toHaveLength(0);
   runtimes.openDropdown();
   expect(runtimes.findDropdown().findOptions()).toHaveLength(46);
-  expect(runtimes.findDropdown().findOptionByValue('python3.13')?.getElement()).toHaveTextContent(
-    'Python 3.13 python3.13',
-  );
+  const python = required(runtimes.findDropdown().findOptionByValue('python3.13'));
+  expect(python.findLabel().getElement()).toHaveTextContent('Python 3.13');
+  expect(python.findDescription()?.getElement()).toHaveTextContent('python3.13');
   runtimes.selectOptionByValue('python3.13');
   fireEvent.click(runtimes.findTrigger().getElement());
   architectures.openDropdown();
