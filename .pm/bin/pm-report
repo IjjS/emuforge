@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Write a pane's reporting line to .pm/run/reports.jsonl and deliver it.
 
-  pm-report "<STAGE READY|UNIT READY|ISSUE READY|BLOCKED|DONE|WAITING|RESET READY> <pane-name> …"
+  pm-report "<STAGE READY|UNIT READY|ISSUE READY|ANALYSIS READY|BLOCKED|DONE|WAITING|RESET READY> <pane-name> …"
   pm-report --from <pane-name> "REVIEWED <stage> r<k> …"
 
 Ready lines go to the terminal named by the caller's pm.lead label. Machine

@@ -11,7 +11,8 @@ Use short names such as i12-plan and i12-worker-s1. Labels identify the live
 terminals. A reset needs a state entry already written with pm-state. It
 restarts the terminal under the same name and labels with an incremented reset
 count. Reset and close sweep the affected registered worktrees' orphans.
-A plan can open, reset and close the worker, rev and crit terminals it leads.
+A plan can open, reset and close the worker, rev, crit and analyst terminals it leads.
+An analyst runs in its issue's own worktree and requires plan_context: split.
 """
 import argparse
 import json
@@ -22,14 +23,16 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pmlib import (HCError, LIMITS, MODEL_IDS, PANE_ADMISSION, PANE_ROLES, PANES_HISTORY, PLAN_OPENS, ROOT,
-                    brief_path, cpu_pct, guard, hc, label_args, locked, log, mem_gb, now, room, side_of,
+                    WORKTREES, brief_path, cpu_pct, guard, hc, label_args, load, locked, log, mem_gb, now,
+                    require_split_plan, room, side_of,
                     state_note, terminal_labels, terminal_name, terminals, wait_for_room, wake_watchd)
 from _pmorphans import line, sweep, worktree_paths
 from _pmstate import entries
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 KINDS = ("claude", "codex")
-EFFORT_BY_ROLE = {"plan": "high", "rev": "high", "crit": "high", "harness-engineer": "high", "worker": "medium"}
+EFFORT_BY_ROLE = {"plan": "high", "rev": "high", "crit": "high", "analyst": "high",
+                  "harness-engineer": "high", "worker": "medium"}
 
 
 def last_opened(name):
@@ -174,18 +177,30 @@ def cmd_new(a):
     asker = guard(f"pm-pane new {a.issue} {a.role}", issue=a.issue, plan_may=True)
     if asker and (a.role not in PLAN_OPENS or a.no_limit):
         sys.exit(f"refused: a plan opens only {', '.join(PLAN_OPENS)} panes within the limits")
+    if a.role == "analyst":
+        require_split_plan(a.issue)
+        if a.unit:
+            sys.exit("refused: an analyst has no unit")
+        wt = next((w for w in load(WORKTREES, []) if w.get("issue") == a.issue and w.get("unit") == "issue"), None)
+        if wt is None:
+            sys.exit(f"no registered issue worktree for #{a.issue}; run pm-worktree new {a.issue} first")
+        if a.cwd and os.path.realpath(a.cwd) != os.path.realpath(wt["path"]):
+            sys.exit(f"refused: an analyst must run in {wt['path']}")
+        a.cwd = wt["path"]
     side = side_of(a.unit)
     from _pmquota import start_allowed
     with locked(PANE_ADMISSION):
         live = terminals(same_root=False)
         if any(r["name"] == name for r in live):
             sys.exit(f"terminal {terminal_name(name)} already exists")
+        has_plan = any(r["name"] == f"i{a.issue}-plan" and r.get("root") == str(ROOT) for r in live)
+        if a.role == "analyst" and not has_plan:
+            sys.exit(f"refused: no live plan for issue #{a.issue}")
         why = start_allowed(a.issue) if a.no_limit else room(a.role, a.issue, alive=live)
         if why:
             queue(asker, a, side, why)
         before = last_opened(name)
         a.kind, model = kind_and_model(a, before)
-        has_plan = any(r["name"] == f"i{a.issue}-plan" and r.get("root") == str(ROOT) for r in live)
         lead = f"i{a.issue}-plan" if a.role in PLAN_OPENS and has_plan else "pm"
         entry = dict(name=name, issue=a.issue, role=a.role, unit=a.unit, cwd=os.path.realpath(a.cwd or ROOT),
                      kind=a.kind, model=model, effort=effort_of(a, before), resets=0, side=side,
@@ -198,7 +213,7 @@ def cmd_new(a):
 def authorize(action, target):
     asker = guard(action, issue=target.get("issue") if target else None, plan_may=True)
     if asker and (target.get("role") not in PLAN_OPENS or target.get("lead") != terminal_name(asker["name"])):
-        sys.exit(f"refused: {asker['name']} may act only on the worker, rev and crit terminals it leads")
+        sys.exit(f"refused: {asker['name']} may act only on the terminals it leads ({', '.join(PLAN_OPENS)})")
 
 
 def remove(target):
