@@ -163,13 +163,33 @@ describe('a page of clusters', () => {
 });
 
 describe('reading one cluster', () => {
+  it('getCluster keeps its call and existing fields, with the tags from DescribeClusters', async () => {
+    const tags = [
+      { key: 'team', value: 'local' },
+      { key: 'note', value: '' },
+    ];
+    engine.handle = () => ok({ clusters: [cluster('dev', { tags })] });
+    expect(await getCluster(endpoint, 'dev', signal())).toEqual({
+      found: true,
+      cluster: {
+        name: 'dev',
+        arn: ARN('dev'),
+        status: 'ACTIVE',
+        activeServices: 1,
+        runningTasks: 2,
+        pendingTasks: 3,
+        tags,
+      },
+    });
+    expect(engine.of('DescribeClusters')[0]?.body).toEqual({ clusters: ['dev'], include: ['TAGS'] });
+  });
   it('ACTIVE → the cluster; a failure MISSING → not found; status INACTIVE → not found', async () => {
     engine.handle = () => ok({ clusters: [cluster('dev')], failures: [] });
     expect(await getCluster(endpoint, 'dev', signal())).toEqual({
       found: true,
       cluster: { name: 'dev', arn: ARN('dev'), status: 'ACTIVE', activeServices: 1, runningTasks: 2, pendingTasks: 3 },
     });
-    expect(engine.of('DescribeClusters')[0]?.body).toEqual({ clusters: ['dev'] });
+    expect(engine.of('DescribeClusters')[0]?.body).toEqual({ clusters: ['dev'], include: ['TAGS'] });
 
     engine.handle = () => ok({ clusters: [], failures: [{ arn: ARN('gone'), reason: 'MISSING' }] });
     expect(await getCluster(endpoint, 'gone', signal())).toEqual({ found: false });
@@ -180,7 +200,16 @@ describe('reading one cluster', () => {
 });
 
 describe('create and delete', () => {
-  it('CreateCluster with clusterName, DeleteCluster with cluster', async () => {
+  it('CreateCluster sends tags in row order, including an empty value', async () => {
+    const tags = [
+      { key: 'team', value: 'local' },
+      { key: 'note', value: '' },
+    ];
+    engine.handle = () => ok({ cluster: cluster('dev') });
+    await createCluster(endpoint, 'dev', signal(), tags);
+    expect(engine.of('CreateCluster').map(({ body }) => body)).toEqual([{ clusterName: 'dev', tags }]);
+  });
+  it('the kept CreateCluster call sends only clusterName, DeleteCluster sends cluster', async () => {
     engine.handle = (sent) => ok({ cluster: cluster(String(sent.body.clusterName ?? sent.body.cluster)) });
     await createCluster(endpoint, 'dev', signal());
     await deleteCluster(endpoint, 'dev', signal());

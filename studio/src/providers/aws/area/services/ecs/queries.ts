@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../lib/aws/request';
 import { failureOf, noEndpoint, useTokenListing, type TokenListing } from '../../components/use-token-listing';
+import type { TagRow } from '../../lib/tag-rows';
 import {
   createCluster,
   deleteCluster,
@@ -113,10 +114,10 @@ export type CreateOutcome = 'created' | 'exists';
  */
 export function useCreateCluster(
   endpoint: string | undefined,
-): (name: string, signal: AbortSignal) => Promise<CreateOutcome> {
+): (name: string, signal: AbortSignal, tags?: TagRow[]) => Promise<CreateOutcome> {
   const client = useQueryClient();
   return useCallback(
-    async (name: string, signal: AbortSignal) => {
+    async (name: string, signal: AbortSignal, tags?: TagRow[]) => {
       if (endpoint === undefined) {
         noEndpoint();
       }
@@ -124,7 +125,7 @@ export function useCreateCluster(
       if (read.found) {
         return 'exists';
       }
-      await createCluster(endpoint, name, signal);
+      await createCluster(endpoint, name, signal, tags);
       await client.cancelQueries({ queryKey: ECS_KEYS.cluster(name) });
       client.removeQueries({ queryKey: ECS_KEYS.cluster(name) });
       void client.invalidateQueries({ queryKey: ECS_KEYS.clusters() });

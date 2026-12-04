@@ -46,7 +46,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const REQUEST: RunRequest = {
+const REQUEST = {
   cluster: 'dev',
   taskDefinition: 'web:3',
   count: 3,
@@ -54,12 +54,12 @@ const REQUEST: RunRequest = {
   networkConfiguration: {
     awsvpcConfiguration: { subnets: ['subnet-a'], securityGroups: ['sg-1'], assignPublicIp: 'ENABLED' },
   },
-};
+} satisfies Omit<RunRequest, 'tags'>;
 
 const TASK = (id: string) => `arn:aws:ecs:us-east-1:000000000000:task/dev/${id}`;
 
 describe('run', () => {
-  it("RunTask with the request as built → the answer's task ids and its failures' reasons", async () => {
+  it('the kept RunTask call sends the existing request and returns task ids and failure reasons', async () => {
     answer = {
       status: 200,
       body: {
@@ -73,6 +73,24 @@ describe('run', () => {
     // The SDK adds its own idempotency token; the rest is the request as built.
     expect(sent[0]?.body).toEqual({ ...REQUEST, clientToken: expect.any(String) });
     expect(outcome).toEqual({ taskIds: ['aaa111', 'bbb222'], failures: ['RESOURCE:ENI'] });
+  });
+
+  it('RunTask sends the request with its tags', async () => {
+    const request = {
+      ...REQUEST,
+      tags: [
+        { key: 'team', value: 'local' },
+        { key: 'note', value: '' },
+      ],
+    };
+    answer = { status: 200, body: { tasks: [{ taskArn: TASK('aaa111') }] } };
+    expect(await runTask(endpoint, request, new AbortController().signal)).toEqual({
+      taskIds: ['aaa111'],
+      failures: [],
+    });
+    expect(sent).toEqual([
+      { target: 'AmazonEC2ContainerServiceV20141113.RunTask', body: { ...request, clientToken: expect.any(String) } },
+    ]);
   });
 
   it('a refusal → the failure under RunTask', async () => {

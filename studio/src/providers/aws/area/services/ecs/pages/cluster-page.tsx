@@ -56,6 +56,20 @@ function Summary({ cluster }: { cluster: Cluster }) {
           { label: 'Active services', value: fixed(countText(cluster.activeServices)) },
           { label: 'Running tasks', value: fixed(countText(cluster.runningTasks)) },
           { label: 'Pending tasks', value: fixed(countText(cluster.pendingTasks)) },
+          {
+            label: 'Tags',
+            value: cluster.tags?.length ? (
+              <SpaceBetween size="xxs">
+                {cluster.tags.map(({ key, value }, index) => (
+                  <Box key={index}>
+                    <ValueText kind="name" value={key} />: <ValueText kind="text" value={value} />
+                  </Box>
+                ))}
+              </SpaceBetween>
+            ) : (
+              fixed(NONE)
+            ),
+          },
         ]}
       />
     </Container>
