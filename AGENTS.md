@@ -24,8 +24,8 @@ folder that holds its stages and rules.
 
 A PM session starts in the main checkout with the `pm` skill (`.agents/skills/pm`). Each pane reads the
 shared rules in `.agents/skills/pm/references/shared.md`, its own role skill (`pm-plan`, `pm-worker`,
-`pm-rev`, `pm-crit` or `pm-harness-engineer`) and its brief. The harness scripts are in `.pm/bin/`; working files are in
-`.pm/issue-<id>/`, summaries in `.pm/archive/`. Of `.pm/`, only `bin/` is tracked.
+`pm-rev`, `pm-crit`, `pm-analyst` or `pm-harness-engineer`) and its brief. The harness scripts are in `.pm/bin/`;
+working files are in `.pm/issue-<id>/`, summaries in `.pm/archive/`. Of `.pm/`, only `bin/` is tracked.
 
 During development the product's Compose form is started with the machine's own `.pm/local/compose-up`, never with
 `docker compose up --build` by hand: it removes the images the build replaced.
@@ -36,12 +36,13 @@ This repository is written for any coding agent, not one vendor's. `AGENTS.md` a
 `CLAUDE.md` and `.claude/skills` are symlinks to them. Never write a rule into a `CLAUDE.md` or under `.claude/`.
 
 Every agent but the `pm` runs in an `hc` terminal, opened with `.pm/bin/pm-pane`: a `plan` or a `harness-engineer` by the
-`pm`, an issue's workers, `rev` and `crit` by that issue's `plan`. Nothing in the harness starts an agent any other
-way.
+`pm`, an issue's workers, `rev`, `crit` and `analyst` by that issue's `plan`. Nothing in the harness starts an
+agent any other way. Only an issue briefed with `plan_context: split` uses an analyst. An issue already briefed
+keeps the workflow it began with.
 
 ## Roles
 
-Six roles, no more. A role is a separation of duty, not a head count.
+Seven roles, no more. A role is a separation of duty, not a head count.
 
 | Role | Does | Never does |
 |---|---|---|
@@ -50,6 +51,7 @@ Six roles, no more. A role is a separation of duty, not a head count.
 | `worker` | Implements one unit, engine or Studio, in its own worktree, with the unit tests its brief's scenarios ask | Writes integration tests, changes a confirmed check, touches files outside its unit, merges |
 | `rev` | Reviews an issue from files only: the stage documents before the build, the implementation on the units' fast checks, and the integration tests against the confirmed scenarios in their own review | Edits anything, sees the author's reasoning |
 | `crit` | Scores Studio screens with the impeccable critique, on the built app | Fixes anything |
+| `analyst` | Answers one request from its plan with sourced facts from a code survey or emulator probe | Makes decisions, edits product code, tests or stage documents, or files issues |
 | `harness-engineer` | Plans and implements a harness issue alone, judged by the `pm` directly; runs `pm-check`, whose harness step is the three guards, and adds no test | Merges, opens panes |
 
 Test author (`plan`), implementer (`worker`) and reviewer (`rev`) stay three. The machine's room (panes, CPU,

@@ -1,6 +1,7 @@
 import {
   CloudFormationClient,
   CreateStackCommand,
+  DeleteStackCommand,
   ListStacksCommand,
   type StackSummary,
 } from "@aws-sdk/client-cloudformation";
@@ -35,13 +36,18 @@ export function directStacks(ctx: Ctx, port: number) {
   });
   ctx.own({ dispose: async () => client.destroy() });
   return {
-    async create(name: string) {
+    async create(
+      name: string,
+      resources: Record<string, { Type: string }> = {
+        Bucket: { Type: "AWS::S3::Bucket" },
+      },
+    ) {
       const result = await client.send(
         new CreateStackCommand({
           StackName: name,
           TemplateBody: JSON.stringify({
             Description: `External stack ${name}`,
-            Resources: { Bucket: { Type: "AWS::S3::Bucket" } },
+            Resources: resources,
           }),
         }),
       );
@@ -55,7 +61,63 @@ export function directStacks(ctx: Ctx, port: number) {
       );
       return { rows: result.StackSummaries ?? [], next: result.NextToken };
     },
+    /** Every summary a direct `ListStacks` gives, over its pages. */
+    async listAll() {
+      const rows: StackSummary[] = [];
+      let token: string | undefined;
+      for (let pages = 0; pages < MOST_PAGES; pages++) {
+        const result = await client.send(
+          new ListStacksCommand(token ? { NextToken: token } : {}),
+        );
+        rows.push(...(result.StackSummaries ?? []));
+        token = result.NextToken;
+        if (!token) return rows;
+      }
+      throw new EnvError(
+        `a direct ListStacks did not end in ${String(MOST_PAGES)} pages`,
+      );
+    },
+    /** Deletes a stack by its id; the emulator keeps its summary as a deleted one. */
+    async remove(id: string) {
+      await client.send(new DeleteStackCommand({ StackName: id }));
+    },
   };
+}
+
+/** The most pages a list is followed before the check gives up. */
+const MOST_PAGES = 1000;
+
+/** A resource that makes nothing in another service. */
+export const NOTHING_ELSE = {
+  Handle: { Type: "AWS::CloudFormation::WaitConditionHandle" },
+};
+
+/**
+ * Waits until a direct `ListStacks`, over its pages, reports the status `settled` for every id. The caller reads
+ * `settled` from the emulator: the status of a stack it waited for with `waitUntilCreated`.
+ */
+export async function waitUntilAll(
+  direct: ReturnType<typeof directStacks>,
+  ids: readonly string[],
+  settled: string,
+) {
+  await expect
+    .poll(
+      async () => {
+        const status = new Map(
+          (await direct.listAll()).map((stack) => [
+            stack.StackId,
+            stack.StackStatus,
+          ]),
+        );
+        return ids.filter((id) => status.get(id) !== settled);
+      },
+      {
+        timeout: 90_000,
+        message: `Direct ListStacks reports ${settled} for every stack made`,
+      },
+    )
+    .toEqual([]);
 }
 
 export async function waitUntilCreated(
@@ -65,7 +127,7 @@ export async function waitUntilCreated(
   await expect
     .poll(
       async () => {
-        const row = (await direct.list()).rows.find(
+        const row = (await direct.listAll()).find(
           (stack) => stack.StackId === id,
         );
         if (
@@ -97,17 +159,6 @@ export function stacksScreen(page: Page) {
     ),
     empty: page.locator(table.findEmptySlot().toSelector()),
     refresh: page.getByRole("button", { name: "Refresh", exact: true }),
-    filter: page.getByRole("searchbox", { name: "Filter by stack name" }),
-    next: page.locator(
-      table.findPagination().findNextPageButton().toSelector(),
-    ),
-    async expectNames(summaries: StackSummary[]) {
-      await expect(rows).toHaveCount(summaries.length);
-      const names = await Promise.all(
-        summaries.map((_, index) => cell(index + 1, 1).innerText()),
-      );
-      expect(names).toEqual(summaries.map((stack) => stack.StackName));
-    },
     async expectDetails(summaries: StackSummary[]) {
       await expect(rows).toHaveCount(summaries.length);
       for (const [index, stack] of summaries.entries()) {

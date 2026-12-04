@@ -1,13 +1,21 @@
 # Review protocol
 
-- The first prompt names the stage and round and lists paths. `requirement` reads `requirement.md` alone;
-  `plan-set` reads its indexes and every file they list in one round; `impl` uses the units' fast checks;
-  `tests` uses the focused check record. Consult the checklist for the assigned stage.
+An issue whose `brief.json` has no `plan_context` keeps the workflow it began with: no `reset requirement`,
+no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.
+
+- The first prompt names the stage, round and submission. In round 1 and whole re-review rounds, consult the
+  checklist for the assigned stage. `requirement` reads the requirement; `plan-set` reads its indexes and
+  every file they list in one round; `impl` uses the units' fast checks; `tests` uses the focused check record.
+- With `plan_context: split` in `brief.json`, from round 2 of any stage, `REVIEW` gives changed files and line
+  ranges since the previous submission, the findings they answer and any needed evidence paths. Read the
+  named changes, the cited findings and only the context and evidence needed to judge the corrections against
+  the stage checklist. Check the previous round's open P1s, using earlier findings only when needed to trace
+  a correction. An unanswered P1 is a P1 again. Raise new findings only when the submitted changes cause them.
+- For whole re-review rounds, read `review-<stage>-r1.md` through `review-<stage>-r<k-1>.md`. Check that each
+  earlier P1 was answered. An unanswered one is a P1 again. In any review, a recorded P2 or P3 under
+  `## Review decisions` is closed for this issue.
 - You write `.pm/issue-<id>/review-<stage>-r<k>.md` and report
   `REVIEWED <stage> r<k> verdict=<pass|revise> p1=<n> p2=<n> p3=<n> .pm/issue-<id>/review-<stage>-r<k>.md`.
-- r<k> with k > 1 reads `review-<stage>-r1.md` through `r<k-1>.md`. Check that each of their P1s was
-  answered. An unanswered one is a P1 again. A recorded P2 or P3 under `## Review decisions` is closed
-  for this issue, so do not raise it again.
 - `pass` means no P1; `revise` means at least one P1. For a plan-set P1, give the location in the exact
   submitted file that needs to change.
 

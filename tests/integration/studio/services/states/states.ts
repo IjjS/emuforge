@@ -15,453 +15,17 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 
-import { directSfn } from '../../support/aws-clients';
-import { directIam, directKms, directSqs, type DirectAnswer } from '../../support/aws-clients-general';
-import { EnvError, expect, type Ctx } from '../../support/check';
+import { EnvError, expect } from '../../support/check';
 import { ACTION, heading } from '../../support/frame';
 import { creationDateText, SEOUL } from '../../support/service-screens';
-import { waitFor } from '../../support/wait';
 
-// ---------------------------------------------------------------------------------------------------------------
-// Direct calls.
-// ---------------------------------------------------------------------------------------------------------------
+import { isoOf } from './states-requests';
 
-/** A direct answer: its status, its body parsed (or `{}`), and for a refusal the emulator's code and message. */
-export interface Answer {
-  status: number;
-  body: Record<string, unknown>;
-  code: string | null;
-  message: string | null;
-}
-
-function parsed(text: string): Record<string, unknown> {
-  if (text.trim() === '') return {};
-  try {
-    const value = JSON.parse(text) as unknown;
-    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function jsonAnswer(answer: DirectAnswer | { error: string } | { status: number; body: string }, what: string): Answer {
-  if ('error' in answer) throw new EnvError(`direct ${what}: ${answer.error}`);
-  const body = parsed(answer.body);
-  const ok = answer.status >= 200 && answer.status < 300;
-  const type = typeof body.__type === 'string' ? (body.__type.split('#').at(-1) ?? null) : null;
-  const message =
-    typeof body.message === 'string' ? body.message : typeof body.Message === 'string' ? body.Message : null;
-  return { status: answer.status, body, code: ok ? null : type, message: ok ? null : message };
-}
-
-/** A Step Functions action with its input, straight to the emulator; logs its status. */
-export async function sfn(ctx: Ctx, port: number, action: string, input: object = {}): Promise<Answer> {
-  const answer = jsonAnswer(await directSfn(ctx, port, action, input), action);
-  ctx.log(`direct states ${action}: status ${String(answer.status)}${answer.code ? ` ${answer.code}` : ''}`);
-  return answer;
-}
-
-/** A Step Functions action that must answer 200; an `EnvError` otherwise (a check's Given that does not hold). */
-async function sfnGiven(ctx: Ctx, port: number, action: string, input: object): Promise<Record<string, unknown>> {
-  const answer = await sfn(ctx, port, action, input);
-  if (answer.status !== 200) {
-    throw new EnvError(`direct ${action} answered ${String(answer.status)} ${String(answer.code)} ${String(answer.message)}`);
-  }
-  return answer.body;
-}
-
-async function sqs(ctx: Ctx, port: number, action: string, input: object): Promise<Answer> {
-  const answer = jsonAnswer(await directSqs(ctx, port, action, input), action);
-  ctx.log(`direct sqs ${action}: status ${String(answer.status)}${answer.code ? ` ${answer.code}` : ''}`);
-  return answer;
-}
-
-async function kms(ctx: Ctx, port: number, action: string, input: object): Promise<Answer> {
-  const answer = jsonAnswer(await directKms(ctx, port, action, input), action);
-  ctx.log(`direct kms ${action}: status ${String(answer.status)}${answer.code ? ` ${answer.code}` : ''}`);
-  return answer;
-}
-
-async function iam(ctx: Ctx, port: number, action: string, params: Record<string, string>): Promise<{ status: number; body: string }> {
-  const answer = await directIam(ctx, port, action, params);
-  if ('error' in answer) throw new EnvError(`direct ${action}: ${answer.error}`);
-  ctx.log(`direct iam ${action}: status ${String(answer.status)}`);
-  return answer;
-}
-
-/** The text of the first XML element `tag` of `xml`; `null` when it has none. */
-function element(xml: string, tag: string): string | null {
-  const found = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(xml);
-  return found === null ? null : (found[1] ?? '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-}
-
-/** A state machine as `DescribeStateMachine` reports it. */
-export interface DirectMachine {
-  stateMachineArn: string;
-  name: string;
-  status?: string;
-  definition: string;
-  roleArn: string;
-  type: string;
-  creationDate: number;
-  revisionId?: string;
-  encryptionConfiguration?: { type?: string; kmsKeyId?: string; kmsDataKeyReusePeriodSeconds?: number };
-  loggingConfiguration?: { level?: string };
-}
-
-/** `DescribeStateMachine arn`: the machine, or `null` when the emulator holds none of that ARN. */
-export async function machineDirect(ctx: Ctx, port: number, arn: string): Promise<DirectMachine | null> {
-  const answer = await sfn(ctx, port, 'DescribeStateMachine', { stateMachineArn: arn });
-  if (answer.status === 200) return answer.body as unknown as DirectMachine;
-  if (answer.code === 'StateMachineDoesNotExist') return null;
-  throw new EnvError(`direct DescribeStateMachine answered ${String(answer.status)} ${String(answer.code)}`);
-}
-
-/** A row of `ListStateMachines`. */
-export interface DirectMachineRow {
-  stateMachineArn: string;
-  name: string;
-  type: string;
-  creationDate: number;
-}
-
-/** Every state machine the emulator lists, page by page, in its order. */
-export async function machinesDirect(ctx: Ctx, port: number): Promise<DirectMachineRow[]> {
-  const rows: DirectMachineRow[] = [];
-  let token: string | undefined;
-  for (let i = 0; i < 200; i++) {
-    const body = await sfnGiven(ctx, port, 'ListStateMachines', { maxResults: 1000, ...(token ? { nextToken: token } : {}) });
-    rows.push(...((body.stateMachines ?? []) as DirectMachineRow[]));
-    token = typeof body.nextToken === 'string' && body.nextToken !== '' ? body.nextToken : undefined;
-    if (token === undefined) return rows;
-  }
-  throw new EnvError('ListStateMachines gave more than 200 pages');
-}
-
-/** The ARNs of the machines the emulator lists with the name `name`. */
-export async function machinesNamed(ctx: Ctx, port: number, name: string): Promise<DirectMachineRow[]> {
-  return (await machinesDirect(ctx, port)).filter((row) => row.name === name);
-}
-
-/** The tags of `arn`, as `ListTagsForResource` reports them. */
-export async function tagsDirect(ctx: Ctx, port: number, arn: string): Promise<Record<string, string>> {
-  const body = await sfnGiven(ctx, port, 'ListTagsForResource', { resourceArn: arn });
-  const tags: Record<string, string> = {};
-  for (const tag of (body.tags ?? []) as { key: string; value: string }[]) tags[tag.key] = tag.value;
-  return tags;
-}
-
-/** An execution as `DescribeExecution` reports it. */
-export interface DirectExecution {
-  executionArn: string;
-  stateMachineArn: string;
-  name: string;
-  status: string;
-  input?: string;
-  output?: string;
-  error?: string;
-  cause?: string;
-  startDate: number;
-  stopDate?: number;
-  redriveCount?: number;
-  redriveStatus?: string;
-}
-
-/** `DescribeExecution arn`: the execution, or `null` when the emulator holds none of that ARN. */
-export async function executionDirect(ctx: Ctx, port: number, arn: string): Promise<DirectExecution | null> {
-  const answer = await sfn(ctx, port, 'DescribeExecution', { executionArn: arn });
-  if (answer.status === 200) return answer.body as unknown as DirectExecution;
-  if (answer.code === 'ExecutionDoesNotExist') return null;
-  throw new EnvError(`direct DescribeExecution answered ${String(answer.status)} ${String(answer.code)}`);
-}
-
-/** A row of `ListExecutions`. */
-export interface DirectExecutionRow {
-  executionArn: string;
-  name: string;
-  status: string;
-}
-
-/** Every execution the emulator lists of the machine `arn`, newest first, page by page. */
-export async function executionsDirect(ctx: Ctx, port: number, arn: string): Promise<DirectExecutionRow[]> {
-  const rows: DirectExecutionRow[] = [];
-  let token: string | undefined;
-  for (let i = 0; i < 100; i++) {
-    const body = await sfnGiven(ctx, port, 'ListExecutions', {
-      stateMachineArn: arn,
-      maxResults: 1000,
-      ...(token ? { nextToken: token } : {}),
-    });
-    rows.push(...((body.executions ?? []) as DirectExecutionRow[]));
-    token = typeof body.nextToken === 'string' && body.nextToken !== '' ? body.nextToken : undefined;
-    if (token === undefined) return rows;
-  }
-  throw new EnvError('ListExecutions gave more than 100 pages');
-}
-
-/** Waits up to `boundMs` for the execution `arn` to end; the execution as it ended. */
-export async function endedDirect(ctx: Ctx, port: number, arn: string, boundMs = 30_000): Promise<DirectExecution> {
-  let last: DirectExecution | null = null;
-  await waitFor(boundMs, async () => {
-    last = await executionDirect(ctx, port, arn);
-    return last !== null && last.status !== 'RUNNING' ? true : undefined;
-  });
-  const ended = last as DirectExecution | null;
-  if (ended === null || ended.status === 'RUNNING') {
-    throw new EnvError(`the execution ${arn} did not end within ${String(boundMs / 1000)} s`);
-  }
-  return ended;
-}
-
-/** The messages a queue holds, read outside and left there (visibility 0), up to 10. */
-export async function messagesDirect(ctx: Ctx, port: number, url: string): Promise<string[]> {
-  const answer = await sqs(ctx, port, 'ReceiveMessage', {
-    QueueUrl: url,
-    MaxNumberOfMessages: 10,
-    VisibilityTimeout: 0,
-    WaitTimeSeconds: 1,
-  });
-  if (answer.status !== 200) throw new EnvError(`direct ReceiveMessage answered ${String(answer.status)}`);
-  return ((answer.body.Messages ?? []) as { Body: string }[]).map((m) => m.Body);
-}
-
-/** A date of the emulator's JSON answer (seconds since the epoch) as an ISO text. */
-export function isoOf(seconds: number | undefined): string | null {
-  return seconds === undefined ? null : new Date(seconds * 1000).toISOString();
-}
+export * from './states-requests';
 
 /** How Studio draws a date of the emulator's answer in the checks' time zone, Seoul (`test.use({ timezoneId })`). */
 export function dateText(seconds: number | undefined): string {
   return creationDateText(isoOf(seconds), SEOUL);
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Definitions (test-criteria.md, header).
-// ---------------------------------------------------------------------------------------------------------------
-
-/** A Pass machine: one `Pass` state that ends. */
-export const PASS_DEFINITION = JSON.stringify({ StartAt: 'P', States: { P: { Type: 'Pass', End: true } } });
-
-/** A wait machine: one `Wait` state of 300 seconds. */
-export const WAIT_DEFINITION = JSON.stringify({ StartAt: 'W', States: { W: { Type: 'Wait', Seconds: 300, End: true } } });
-
-/** A choice machine: a `Choice` on `$.fail` to a `Fail` state (`Boom`, `On purpose`) when true, else `Succeed`. */
-export const CHOICE_DEFINITION = JSON.stringify({
-  StartAt: 'C',
-  States: {
-    C: {
-      Type: 'Choice',
-      Choices: [{ Variable: '$.fail', BooleanEquals: true, Next: 'F' }],
-      Default: 'S',
-    },
-    F: { Type: 'Fail', Error: 'Boom', Cause: 'On purpose' },
-    S: { Type: 'Succeed' },
-  },
-});
-
-export const FAIL_ERROR = 'Boom';
-export const FAIL_CAUSE = 'On purpose';
-
-function trustPolicy(service: string): string {
-  return JSON.stringify({
-    Version: '2012-10-17',
-    Statement: [{ Effect: 'Allow', Principal: { Service: service }, Action: 'sts:AssumeRole' }],
-  });
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// What a check makes.
-// ---------------------------------------------------------------------------------------------------------------
-
-/** A queue a check made: its name, the URL the emulator returned and its ARN. */
-export interface MadeQueue {
-  name: string;
-  url: string;
-  arn: string;
-}
-
-/** What a machine is made with besides its name, definition and role. */
-export interface MachineOptions {
-  type?: 'STANDARD' | 'EXPRESS';
-  tags?: Record<string, string>;
-}
-
-/**
- * The roles, machines, executions, queues and keys a check makes directly on the emulator on `port`, each named under
- * the check's prefix. Making one that the emulator refuses is an environment failure: the check's Given would not hold.
- */
-export class StatesSeeded {
-  private readonly roles: { name: string; policies: string[] }[] = [];
-  private readonly keys: string[] = [];
-  private readonly aliases: string[] = [];
-
-  constructor(
-    private readonly ctx: Ctx,
-    readonly port: number,
-    readonly prefix: string,
-  ) {
-    ctx.own(this);
-  }
-
-  private named(name: string): void {
-    if (!name.startsWith(this.prefix)) throw new Error(`${name} is not under the check's prefix ${this.prefix}`);
-  }
-
-  /** A role `name` trusted by `service` (`states.amazonaws.com` or `lambda.amazonaws.com`); its ARN. */
-  async role(name: string, service: 'states.amazonaws.com' | 'lambda.amazonaws.com'): Promise<string> {
-    this.named(name);
-    const made = await iam(this.ctx, this.port, 'CreateRole', { RoleName: name, AssumeRolePolicyDocument: trustPolicy(service) });
-    if (made.status !== 200) throw new EnvError(`direct CreateRole ${name} answered ${String(made.status)} ${made.body}`);
-    this.roles.push({ name, policies: [] });
-    const arn = element(made.body, 'Arn');
-    if (arn === null || arn === '') throw new EnvError(`the emulator gave the role ${name} no Arn`);
-    return arn;
-  }
-
-  /** A trusted role: Step Functions may assume it (test-criteria.md, header). */
-  trustedRole(name: string): Promise<string> {
-    return this.role(name, 'states.amazonaws.com');
-  }
-
-  /** A plain role: it trusts `lambda.amazonaws.com` only (test-criteria.md, header). */
-  plainRole(name: string): Promise<string> {
-    return this.role(name, 'lambda.amazonaws.com');
-  }
-
-  /** Puts the inline policy `policyName` holding `statement` on the role `roleName`, made by this check. */
-  async allow(roleName: string, policyName: string, statement: object): Promise<void> {
-    const role = this.roles.find((each) => each.name === roleName);
-    if (role === undefined) throw new Error(`the role ${roleName} was not made by this check`);
-    const put = await iam(this.ctx, this.port, 'PutRolePolicy', {
-      RoleName: roleName,
-      PolicyName: policyName,
-      PolicyDocument: JSON.stringify({ Version: '2012-10-17', Statement: [statement] }),
-    });
-    if (put.status !== 200) throw new EnvError(`direct PutRolePolicy ${roleName} answered ${String(put.status)} ${put.body}`);
-    role.policies.push(policyName);
-  }
-
-  /** `CreateStateMachine name`; its ARN as returned. */
-  async machine(name: string, definition: string, roleArn: string, options: MachineOptions = {}): Promise<string> {
-    this.named(name);
-    const body = await sfnGiven(this.ctx, this.port, 'CreateStateMachine', {
-      name,
-      definition,
-      roleArn,
-      type: options.type ?? 'STANDARD',
-      ...(options.tags === undefined
-        ? {}
-        : { tags: Object.entries(options.tags).map(([key, value]) => ({ key, value })) }),
-    });
-    const arn = body.stateMachineArn;
-    if (typeof arn !== 'string' || arn === '') throw new EnvError(`the emulator gave ${name} no stateMachineArn`);
-    return arn;
-  }
-
-  /** `DeleteStateMachine arn`, as an app would while a screen shows the machine. */
-  async deleteMachine(arn: string): Promise<void> {
-    await sfnGiven(this.ctx, this.port, 'DeleteStateMachine', { stateMachineArn: arn });
-  }
-
-  /** `StartExecution` of the machine `machineArn` named `name` with `input`; the execution's ARN as returned. */
-  async start(machineArn: string, name: string, input: unknown): Promise<string> {
-    const body = await sfnGiven(this.ctx, this.port, 'StartExecution', {
-      stateMachineArn: machineArn,
-      name,
-      input: JSON.stringify(input),
-    });
-    const arn = body.executionArn;
-    if (typeof arn !== 'string' || arn === '') throw new EnvError(`the emulator gave the execution ${name} no executionArn`);
-    return arn;
-  }
-
-  /** Starts an execution and waits until it has ended; the execution's ARN and how it ended. */
-  async run(machineArn: string, name: string, input: unknown): Promise<DirectExecution> {
-    return endedDirect(this.ctx, this.port, await this.start(machineArn, name, input));
-  }
-
-  /** `StopExecution arn`, as the cleanup of a check that leaves one running does. */
-  async stop(arn: string): Promise<void> {
-    await sfn(this.ctx, this.port, 'StopExecution', { executionArn: arn });
-  }
-
-  /** A queue `name`; its URL and ARN. */
-  async queue(name: string): Promise<MadeQueue> {
-    this.named(name);
-    const made = await sqs(this.ctx, this.port, 'CreateQueue', { QueueName: name });
-    if (made.status !== 200 || typeof made.body.QueueUrl !== 'string') {
-      throw new EnvError(`direct CreateQueue ${name} answered ${String(made.status)}`);
-    }
-    const url = made.body.QueueUrl;
-    const read = await sqs(this.ctx, this.port, 'GetQueueAttributes', { QueueUrl: url, AttributeNames: ['QueueArn'] });
-    const arn = (read.body.Attributes as Record<string, string> | undefined)?.QueueArn;
-    if (arn === undefined) throw new EnvError(`the emulator gave the queue ${name} no QueueArn`);
-    return { name, url, arn };
-  }
-
-  /** A symmetric KMS key with the alias `alias/<name>`; its ARN. */
-  async key(name: string): Promise<string> {
-    this.named(name);
-    const made = await kms(this.ctx, this.port, 'CreateKey', { Description: name });
-    const metadata = made.body.KeyMetadata as { Arn?: string; KeyId?: string } | undefined;
-    if (made.status !== 200 || metadata?.Arn === undefined) throw new EnvError(`direct CreateKey answered ${String(made.status)}`);
-    this.keys.push(metadata.Arn);
-    const alias = `alias/${name}`;
-    const aliased = await kms(this.ctx, this.port, 'CreateAlias', { AliasName: alias, TargetKeyId: metadata.KeyId });
-    if (aliased.status !== 200) throw new EnvError(`direct CreateAlias ${alias} answered ${String(aliased.status)}`);
-    this.aliases.push(alias);
-    return metadata.Arn;
-  }
-
-  /** Stops and deletes the machines under the prefix, deletes its queues and roles, schedules its keys' deletion. */
-  async dispose(): Promise<void> {
-    const { ctx, port } = this;
-    try {
-      for (const row of await machinesDirect(ctx, port)) {
-        if (!row.name.startsWith(this.prefix)) continue;
-        if (row.type === 'STANDARD') {
-          try {
-            for (const execution of await executionsDirect(ctx, port, row.stateMachineArn)) {
-              if (execution.status === 'RUNNING') await this.stop(execution.executionArn);
-            }
-          } catch (e) {
-            ctx.log(`cleanup of the executions of ${row.name} failed: ${(e as Error).message}`);
-          }
-        }
-        await sfn(ctx, port, 'DeleteStateMachine', { stateMachineArn: row.stateMachineArn });
-      }
-    } catch (e) {
-      ctx.log(`cleanup of the state machines ${this.prefix}* failed: ${(e as Error).message}`);
-    }
-    try {
-      const listed = await sqs(ctx, port, 'ListQueues', { QueueNamePrefix: this.prefix, MaxResults: 1000 });
-      for (const url of (listed.body.QueueUrls ?? []) as string[]) await sqs(ctx, port, 'DeleteQueue', { QueueUrl: url });
-    } catch (e) {
-      ctx.log(`cleanup of the queues ${this.prefix}* failed: ${(e as Error).message}`);
-    }
-    for (const role of this.roles) {
-      try {
-        for (const policy of role.policies) await iam(ctx, port, 'DeleteRolePolicy', { RoleName: role.name, PolicyName: policy });
-        await iam(ctx, port, 'DeleteRole', { RoleName: role.name });
-      } catch (e) {
-        ctx.log(`cleanup of the role ${role.name} failed: ${(e as Error).message}`);
-      }
-    }
-    for (const alias of this.aliases) {
-      try {
-        await kms(ctx, port, 'DeleteAlias', { AliasName: alias });
-      } catch (e) {
-        ctx.log(`cleanup of the alias ${alias} failed: ${(e as Error).message}`);
-      }
-    }
-    for (const key of this.keys) {
-      try {
-        await kms(ctx, port, 'ScheduleKeyDeletion', { KeyId: key, PendingWindowInDays: 7 });
-      } catch (e) {
-        ctx.log(`cleanup of the key ${key} failed: ${(e as Error).message}`);
-      }
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -487,28 +51,11 @@ export function startPath(arn: string): string {
 export function executionPath(arn: string): string {
   return `${STATES_PATH}/executions/execution/${encodeURIComponent(arn)}`;
 }
-/** An execution's ARN formed from its machine's (every execution ARN of the probes reads so). */
-export function executionArnOf(machineArn: string, name: string): string {
-  return `${machineArn.replace(':stateMachine:', ':execution:')}:${name}`;
-}
-
-/** The requirement's table of the service's entries ("The service's entries"), in its order. */
-export const ENTRIES: { label: string; path: string; screen: boolean }[] = [
-  { label: 'State machines', path: '/aws/states/state-machines', screen: true },
-  { label: 'Activities', path: '/aws/states/activities', screen: false },
-  { label: 'Executions', path: '/aws/states/executions', screen: false },
-  { label: 'State machine aliases', path: '/aws/states/state-machine-aliases', screen: false },
-  { label: 'State machine versions', path: '/aws/states/state-machine-versions', screen: false },
-];
-export const EXECUTIONS_ENTRY = { path: '/aws/states/executions', shownPlace: "a state machine's page" };
-
-export const NAVIGATION_HEADER = 'Step Functions';
 export const STATE_MACHINES = 'State machines';
 export const CREATE_STATE_MACHINE = 'Create state machine';
 export const START_EXECUTION = 'Start execution';
 export const EDIT = 'Edit';
 export const DELETE = 'Delete';
-export const MANAGE_TAGS = 'Manage tags';
 export const CREATE = 'Create';
 export const SAVE = 'Save';
 export const START = 'Start';
@@ -519,40 +66,42 @@ export const CHECK_DEFINITION = 'Check definition';
 
 export const STANDARD = 'Standard';
 export const EXPRESS = 'Express';
-export const ACTIVE = 'Active';
-export const DELETING = 'Deleting';
-export const SUCCEEDED = 'Succeeded';
-export const FAILED = 'Failed';
-export const RUNNING = 'Running';
-export const ABORTED = 'Aborted';
-export const AWS_OWNED_KEY = 'AWS owned key';
-export const CUSTOMER_KEY = 'Customer managed KMS key';
-export const OFF = 'Off';
+
+/**
+ * Studio's words for values of the API's model (requirement.md, section 4): a check reads the value from the emulator
+ * in the run and asserts the word of it, so it holds no status or default the emulator chose.
+ */
+const WORDS = {
+  'machine status': { ACTIVE: 'Active', DELETING: 'Deleting' },
+  'encryption type': { AWS_OWNED_KEY: 'AWS owned key', CUSTOMER_MANAGED_KMS_KEY: 'Customer managed KMS key' },
+  'execution status': {
+    RUNNING: 'Running',
+    SUCCEEDED: 'Succeeded',
+    FAILED: 'Failed',
+    TIMED_OUT: 'Timed out',
+    ABORTED: 'Aborted',
+    PENDING_REDRIVE: 'Pending redrive',
+  },
+} as const;
+
+/** Studio's word for the value `value` of `kind` the emulator reported; fails the check when it has none. */
+export function wordOf(kind: keyof typeof WORDS, value: string | undefined): string {
+  const word = value === undefined ? undefined : (WORDS[kind] as Record<string, string>)[value];
+  if (word === undefined) throw new Error(`Studio has no word for the ${kind} ${String(value)} the emulator reports`);
+  return word;
+}
 export const TRUSTS_STEP_FUNCTIONS = 'Trusts Step Functions';
 
-export const STATE_MACHINE_NOT_FOUND = 'State machine not found';
-export const EXECUTION_NOT_FOUND = 'Execution not found';
-export const NO_EXECUTIONS = 'No executions';
-export const NO_EXECUTIONS_WITH_STATUS = 'No executions with this status';
 export const EXPRESS_EXECUTIONS =
   'The emulator lists no executions of an Express state machine. Start one to see its result.';
 export const EXPRESS_RESULT_NOTE = 'This result is shown once: the emulator keeps no Express execution to read again.';
 export const DEFINITION_VALID = 'The definition is valid.';
-export const TWO_PROBLEMS = 'The emulator found 2 problems in the definition.';
-export const DELETING_REASON = 'The state machine is being deleted.';
-
 export const created = (name: string) => `State machine ${name} created.`;
 export const saved = (name: string) => `State machine ${name} saved.`;
 export const deleted = (name: string) => `State machine ${name} deleted.`;
-export const tagsSaved = (name: string) => `Tags of ${name} saved.`;
 export const started = (name: string) => `Execution ${name} started.`;
 export const stopped = (name: string) => `Execution ${name} stopped.`;
 export const redriven = (name: string) => `Execution ${name} redriven.`;
-export const nameHeld = (name: string) =>
-  `A state machine named ${name} already exists. Creating it again would return the existing one.`;
-export const executionNameUsed = (name: string) =>
-  `This state machine already has an execution named ${name}. Starting it again would return that execution.`;
-
 /** The definition as S3 draws it for reading: the stored text parsed as JSON, indented by two spaces. */
 export function indented(text: string): string {
   return JSON.stringify(JSON.parse(text), null, 2);
@@ -575,7 +124,6 @@ function inside(selector: { toSelector(): string }): string {
 const TABLE = rel(wrapper.findTable());
 const ALERT = rel(wrapper.findAlert());
 const CONTAINER = rel(wrapper.findContainer());
-const FORM_FIELD_ERROR = inside(wrapper.findFormField().findError());
 const NEXT_PAGE = inside(wrapper.findPagination().findNextPageButton());
 const PREVIOUS_PAGE = inside(wrapper.findPagination().findPreviousPageButton());
 const SELECT = rel(wrapper.findSelect());
@@ -676,13 +224,6 @@ export async function rowsOf(table: Locator): Promise<Record<string, string>[]> 
   );
 }
 
-/** The text a table says in place of rows (its empty slot), white space folded; '' when it shows rows. */
-export async function emptyText(table: Locator): Promise<string> {
-  const slot = table.locator(inside(wrapper.findTable().findEmptySlot()));
-  if ((await slot.count()) === 0) return '';
-  return ((await slot.first().textContent()) ?? '').replace(/\s+/g, ' ').trim();
-}
-
 /** Waits until the table's loading text is gone and its rows or its empty slot are shown. */
 export async function settled(table: Locator, what: string): Promise<void> {
   const loading = table.locator(inside(wrapper.findTable().findLoadingText()));
@@ -738,16 +279,6 @@ export function dialogOf(page: Page): Locator {
 /** The alerts inside `scope`. */
 export function alertsIn(scope: Locator): Locator {
   return scope.locator(ALERT);
-}
-
-/** The error text of the form field labelled `label` on the page. */
-export function fieldError(page: Page, label: string): Locator {
-  return page
-    .getByRole('main')
-    .locator(rel(wrapper.findFormField()))
-    .filter({ has: page.getByText(label, { exact: true }) })
-    .locator(FORM_FIELD_ERROR)
-    .first();
 }
 
 /** A container of the page whose header is the heading `title`. */
@@ -897,13 +428,6 @@ export function machineScreen(page: Page) {
   };
 }
 
-/** S3's executions as shown once read: name and status of each row. */
-export async function executionRows(page: Page): Promise<Record<string, string>[]> {
-  const table = machineScreen(page).executions;
-  await settled(table, 'the executions');
-  return rowsOf(table);
-}
-
 /** The tags S3 shows, as `key=value` texts, sorted. */
 export async function shownTags(page: Page): Promise<string[]> {
   const table = machineScreen(page).tags;
@@ -941,12 +465,6 @@ export async function chooseRole(page: Page, arn: string, name: string): Promise
   await expect(selectShown(f.roleField), `the role choice shows ${name}`).toContainText(name);
 }
 
-/** Chooses the key `arn` in the key choice of S2 or S4, found by `find` (its alias). */
-export async function chooseKey(page: Page, arn: string, find: string): Promise<void> {
-  const f = formScreen(page);
-  await chooseOption(f.encryptionField, arn, find);
-}
-
 /** The parts of a tag editor inside `scope` a check acts on. */
 export function tagEditor(scope: Locator) {
   return {
@@ -956,16 +474,6 @@ export function tagEditor(scope: Locator) {
     remove: (row: number) => scope.locator(editorRemove(row)),
     add: scope.getByRole('button', { name: 'Add tag', exact: true }),
   };
-}
-
-/** The 1-based row of the tag editor inside `scope` whose key reads `key`. */
-export async function tagRow(scope: Locator, key: string): Promise<number> {
-  const editor = tagEditor(scope);
-  const count = await editor.rows.count();
-  for (let row = 1; row <= count; row++) {
-    if ((await editor.key(row).inputValue()) === key) return row;
-  }
-  throw new Error(`the tag editor holds no row with the key ${key}`);
 }
 
 // --- S5 ---
