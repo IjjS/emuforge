@@ -4,10 +4,14 @@ import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import RadioGroup from '@cloudscape-design/components/radio-group';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import Textarea from '@cloudscape-design/components/textarea';
 import { useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
-import { V2_STAGE_NAME_RULE, v2StageNameError } from '../v2-stage-form';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
+import { MAX_TAGS, tagsToRecord } from '../../../components/tags';
+import type { TagRow } from '../../../lib/tag-rows';
+import { checkV2StageTags, V2_STAGE_NAME_RULE, v2StageNameError } from '../v2-stage-form';
 import { useCreateV2Stage } from '../v2-stage-queries';
 import { RestChangeFailure } from './delete-resource-dialog';
 
@@ -23,11 +27,15 @@ export function CreateV2StageDialog({
   onClose: () => void;
 }) {
   const [stageName, setStageName] = useState('');
+  const [description, setDescription] = useState('');
+  const [tags, setTags] = useState<TagRow[]>([]);
   const [autoDeploy, setAutoDeploy] = useState(true);
   const [submitted, setSubmitted] = useState(false);
   const nameRef = useRef<InputProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
   const create = useCreateV2Stage(apiId, endpoint, onCreated);
   const nameError = v2StageNameError(stageName);
+  const tagCheck = checkV2StageTags(tags);
 
   function handleClose() {
     if (!create.isPending) onClose();
@@ -40,7 +48,18 @@ export function CreateV2StageDialog({
       nameRef.current?.focus();
       return;
     }
-    create.submit({ stageName, autoDeploy });
+    const { firstInvalid, errors, tags: checkedTags } = tagCheck;
+    if (firstInvalid !== undefined) {
+      if (errors[firstInvalid]) tagsRef.current?.focusKey(firstInvalid);
+      else tagsRef.current?.focusValue(firstInvalid);
+      return;
+    }
+    create.submit({
+      stageName,
+      autoDeploy,
+      ...(description && { description }),
+      ...(checkedTags.length > 0 && { tags: tagsToRecord(checkedTags) }),
+    });
   }
 
   return (
@@ -74,6 +93,13 @@ export function CreateV2StageDialog({
             }}
           />
         </FormField>
+        <FormField label="Description" stretch>
+          <Textarea
+            value={description}
+            readOnly={create.isPending}
+            onChange={({ detail }) => setDescription(detail.value)}
+          />
+        </FormField>
         <FormField label="Auto-deploy">
           <RadioGroup
             ariaLabel="Auto-deploy"
@@ -90,6 +116,16 @@ export function CreateV2StageDialog({
             onChange={({ detail }) => setAutoDeploy(detail.value === 'on')}
           />
         </FormField>
+        <TagsField
+          ref={tagsRef}
+          rows={tags}
+          onChange={setTags}
+          errors={submitted ? tagCheck.errors : undefined}
+          valueErrors={submitted ? tagCheck.valueErrors : undefined}
+          maxRows={MAX_TAGS}
+          maxRowsReason="A stage can have up to 50 tags."
+          disabled={create.isPending}
+        />
         {create.failure && <RestChangeFailure failure={create.failure} endpoint={endpoint} />}
       </SpaceBetween>
     </AreaModal>

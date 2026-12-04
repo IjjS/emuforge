@@ -44,3 +44,16 @@ it('deletes the named stage from that API', async () => {
   await deleteV2Stage(endpoint, 'api-1', 'dev', signal);
   requestSent('DELETE', '/v2/apis/api-1/stages/dev');
 });
+
+it('sends the description and tags when they are supplied', async () => {
+  const description = 'Test deployments';
+  const tags = { owner: 'local', blank: '' };
+  sent.mockReturnValue(Response.json({ stageName: 'dev' }));
+  await createV2Stage(endpoint, 'api-1', { stageName: 'dev', autoDeploy: false, description, tags }, signal);
+  expect(await requestSent('POST', '/v2/apis/api-1/stages').json()).toEqual({
+    stageName: 'dev',
+    autoDeploy: false,
+    description,
+    tags,
+  });
+});
