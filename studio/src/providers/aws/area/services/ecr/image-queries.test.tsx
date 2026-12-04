@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 
 it('keys by name, choice and size and ignores the earlier choice’s late page', async () => {
-  let resolvePage = (_page: TokenPage<RepositoryImage>) => {};
+  let resolvePage: (page: TokenPage<RepositoryImage>) => void = () => {};
   const delayed = new Promise<TokenPage<RepositoryImage>>((resolve) => {
     resolvePage = resolve;
   });

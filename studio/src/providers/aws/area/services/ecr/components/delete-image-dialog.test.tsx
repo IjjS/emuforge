@@ -108,7 +108,7 @@ it('shows Untagged for an image with no tags', async () => {
 });
 
 it('sends the digest once while pending, then clears selection and rereads the first page of the active choice', async () => {
-  let resolveDelete = (_result: DeleteImageResult) => {};
+  let resolveDelete: (result: DeleteImageResult) => void = () => {};
   drop.mockReturnValueOnce(
     new Promise((resolve) => {
       resolveDelete = resolve;

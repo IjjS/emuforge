@@ -75,7 +75,14 @@ function renderImages() {
   return createWrapper(container);
 }
 
-it.each(['Tagged', 'Untagged'] as const)(
+function choose(wrapper: ReturnType<typeof createWrapper>, value: ImageChoice) {
+  const select = wrapper.findSelect();
+  if (select === null) throw new Error('Expected the image tag status choice');
+  select.openDropdown();
+  select.selectOptionByValue(value);
+}
+
+it.each(['tagged', 'untagged'] as const)(
   'loads, then distinguishes an empty list from an empty %s choice',
   async (choice) => {
     read.mockResolvedValue({ items: [] });
@@ -83,8 +90,7 @@ it.each(['Tagged', 'Untagged'] as const)(
     expect(wrapper.findTable()?.findLoadingText()?.getElement()).toHaveTextContent('Loading images');
     expect(await screen.findByText('No images')).toBeInTheDocument();
     expect(wrapper.findSelect()?.findTrigger().getElement()).toHaveTextContent('All images');
-    fireEvent.click(screen.getByRole('button', { name: /Image tag status/ }));
-    fireEvent.click(await screen.findByRole('option', { name: choice }));
+    choose(wrapper, choice);
     expect(await screen.findByText('No images match')).toBeInTheDocument();
   },
 );
@@ -93,22 +99,14 @@ it('renders rows in answer order with exact tags and digests, formatted values a
   read.mockResolvedValue({ items: [image, untagged, { imageTags: [] }] });
   const wrapper = renderImages();
   await waitFor(() => expect(wrapper.findTable()?.findRows()).toHaveLength(3));
-  const rows = wrapper.findTable()?.findRows();
-  const cells = (index: number) =>
-    rows?.[index]
-      ?.findAll('td')
-      .slice(-6)
-      .map((cell) => cell.getElement());
-  expect(cells(0)?.[0]?.textContent).toBe('Bad Tag!' + longTag);
+  const cells = (row: number) =>
+    [2, 3, 4, 5, 6, 7].map((column) => wrapper.findTable()?.findBodyCell(row, column)?.getElement().textContent);
+  expect(cells(1)[0]).toBe('Bad Tag!' + longTag);
   expect(screen.getByText('Bad Tag!')).toBeInTheDocument();
   expect(screen.getByText(longTag)).toBeInTheDocument();
-  expect(
-    cells(0)
-      ?.slice(1)
-      .map((cell) => cell.textContent),
-  ).toEqual([digest, creationDateText(pushed), '2.5 GB', media, 'Archived']);
-  expect(cells(1)?.map((cell) => cell.textContent)).toEqual(['Untagged', otherDigest, '-', '-', '-', '-']);
-  expect(cells(2)?.map((cell) => cell.textContent)).toEqual(['Untagged', '-', '-', '-', '-', '-']);
+  expect(cells(1).slice(1)).toEqual([digest, creationDateText(pushed), '2.5 GB', media, 'Archived']);
+  expect(cells(2)).toEqual(['Untagged', otherDigest, '-', '-', '-', '-']);
+  expect(cells(3)).toEqual(['Untagged', '-', '-', '-', '-', '-']);
 });
 
 it('uses the next token, then changes to the first untagged page and clears selection', async () => {
@@ -116,7 +114,7 @@ it('uses the next token, then changes to the first untagged page and clears sele
     .mockResolvedValueOnce({ items: [image], next: 'next' })
     .mockResolvedValueOnce({ items: [untagged] })
     .mockResolvedValueOnce({ items: [untagged] });
-  renderImages();
+  const wrapper = renderImages();
   const copy = screen.getByRole('button', { name: 'Copy digest' });
   const remove = screen.getByRole('button', { name: 'Delete' });
   expect(copy).toHaveAttribute('aria-disabled', 'true');
@@ -129,8 +127,7 @@ it('uses the next token, then changes to the first untagged page and clears sele
   expect(read).toHaveBeenLastCalledWith(endpoint, name, 'all', 'next', expect.any(AbortSignal));
 
   fireEvent.click(otherRow);
-  fireEvent.click(screen.getByRole('button', { name: /Image tag status/ }));
-  fireEvent.click(await screen.findByRole('option', { name: 'Untagged' }));
+  choose(wrapper, 'untagged');
   await screen.findByRole('radio', { name: otherDigest });
   expect(read).toHaveBeenLastCalledWith(endpoint, name, 'untagged', undefined, expect.any(AbortSignal));
   expect(screen.getByRole('radio', { name: otherDigest })).not.toBeChecked();

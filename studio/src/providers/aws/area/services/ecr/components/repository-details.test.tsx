@@ -87,7 +87,9 @@ it('shows tag loading and empty states and keeps order, empty values, and markup
     { Key: '<b>', Value: '<b>' },
   ];
   rerender(<RepositoryTags tags={tags} loading={false} failure={undefined} onRetry={onRetry} />);
-  expect(table?.findRows().map((row) => row.findAll('td').map((cell) => cell.getElement().textContent))).toEqual([
+  expect(
+    tags.map((_, index) => [1, 2].map((column) => table?.findBodyCell(index + 1, column)?.getElement().textContent)),
+  ).toEqual([
     ['z', ''],
     ['', 'blank key'],
     ['<b>', '<b>'],

@@ -138,7 +138,7 @@ const readFailures: Array<{
   },
   {
     caseName: 'emulator not started',
-    result: { kind: 'emulator-unreachable', reason: 'not_started', emulator, checkedAt: 0 },
+    result: { kind: 'emulator-unreachable', reason: 'not_started', message: '', emulator, checkedAt: 0 },
     failure: { kind: 'emulator-did-not-answer', operation, message: '' },
     text: 'Not started on port 9313',
   },
@@ -175,7 +175,7 @@ it.each(readFailures)(
     renderPage(repositoryPath(name), result);
     const retry = await screen.findByRole('button', { name: 'Retry' });
     expect(document.body).toHaveTextContent(text);
-    if (failure.kind === 'other') expect(screen.getByText('Try later')).toBeInTheDocument();
+    if (failure.kind === 'other') expect(screen.getByText(/Try later/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Details' })).not.toBeInTheDocument();
     expect(readTags).not.toHaveBeenCalled();
     expect(readImages).not.toHaveBeenCalled();
@@ -243,7 +243,9 @@ it('hands the repository delete result to the list without rereading the removed
   renderPage();
   await screen.findByText(digest);
   await screen.findByText('development');
-  fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]!);
+  const [deleteButton] = screen.getAllByRole('button', { name: 'Delete' });
+  if (deleteButton === undefined) throw new Error('Expected the repository delete button');
+  fireEvent.click(deleteButton);
   const dialog = within(await screen.findByRole('dialog', { name: 'Delete repository team/app?' }));
   fireEvent.change(dialog.getByRole('textbox'), { target: { value: name } });
   fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
