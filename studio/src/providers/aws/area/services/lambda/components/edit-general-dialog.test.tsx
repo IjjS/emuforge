@@ -2,6 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
@@ -111,17 +112,19 @@ function renderDialog({ fn = ORDERS, ready = true }: { fn?: LambdaFunction; read
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
-      <AreaRootContext.Provider value={root}>
-        <PageFlashContext.Provider value={flash}>
-          <div
-            ref={(element) => {
-              root.current = element;
-            }}
-          >
-            <Opener fn={fn} ready={ready} />
-          </div>
-        </PageFlashContext.Provider>
-      </AreaRootContext.Provider>
+      <MemoryRouter>
+        <AreaRootContext.Provider value={root}>
+          <PageFlashContext.Provider value={flash}>
+            <div
+              ref={(element) => {
+                root.current = element;
+              }}
+            >
+              <Opener fn={fn} ready={ready} />
+            </div>
+          </PageFlashContext.Provider>
+        </AreaRootContext.Provider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
