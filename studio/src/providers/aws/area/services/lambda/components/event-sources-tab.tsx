@@ -4,11 +4,12 @@ import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
-import Select from '@cloudscape-design/components/select';
+import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
 import { useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 
 import { AreaRootContext } from '../../../area-root';
 import { AreaModal } from '../../../components/area-modal';
@@ -145,6 +146,10 @@ function MappingDialog({
     initialDraft?.startingPosition ?? 'LATEST',
   );
   const [invalid, setInvalid] = useState(false);
+  const typeRef = useRef<SelectProps.Ref>(null);
+  const sourceRef = useRef<SelectProps.Ref>(null);
+  const typeInvalid = invalid && type === undefined;
+  const sourceInvalid = invalid && type !== undefined && source === undefined;
   const field = type === undefined ? undefined : SOURCE_FIELDS[type];
   const sourceLabel = field?.label ?? 'Source';
   const deleting = dialog.kind === 'delete';
@@ -157,7 +162,9 @@ function MappingDialog({
     if (dialog.kind === 'delete') {
       onSubmit({ operation: 'DeleteEventSourceMapping', mapping: dialog.mapping });
     } else if (source === undefined || type === undefined) {
-      setInvalid(true);
+      // Associate the error before focusing the control so its description is announced.
+      flushSync(() => setInvalid(true));
+      (type === undefined ? typeRef : sourceRef).current?.focus();
     } else {
       onSubmit(
         {
@@ -199,11 +206,10 @@ function MappingDialog({
       ) : (
         <fieldset disabled={pending} style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>
           <SpaceBetween size="m">
-            <FormField
-              label="Source type"
-              errorText={invalid && type === undefined ? 'Choose a source type.' : undefined}
-            >
+            <FormField label="Source type" errorText={typeInvalid ? 'Choose a source type.' : undefined}>
               <Select
+                ref={typeRef}
+                invalid={typeInvalid}
                 options={SOURCE_TYPES}
                 selectedOption={SOURCE_TYPES.find(({ value }) => value === type) ?? null}
                 placeholder="Choose a source type"
@@ -221,10 +227,12 @@ function MappingDialog({
             <FormField
               label={sourceLabel}
               description="The function's role must allow reading the source, or the emulator refuses the mapping."
-              errorText={invalid && type !== undefined ? `Choose a ${sourceLabel.toLowerCase()}.` : undefined}
+              errorText={sourceInvalid ? `Choose a ${sourceLabel.toLowerCase()}.` : undefined}
             >
               <ChoiceSelect
                 key={type}
+                selectRef={sourceRef}
+                invalid={sourceInvalid}
                 connection={connection}
                 source={field?.choices(connection.engineOrigin, mappings) ?? LOCKED_SOURCE}
                 things={field?.things ?? 'sources'}

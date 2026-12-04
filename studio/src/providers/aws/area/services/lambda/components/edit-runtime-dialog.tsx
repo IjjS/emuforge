@@ -108,6 +108,9 @@ export function EditRuntimeDialog({ fn, name, engineOrigin, ready, onClose }: Ed
           <Select
             selectedOption={options.find((option) => option.value === runtime) ?? null}
             options={options}
+            filteringType="auto"
+            filteringAriaLabel="Find runtimes"
+            noMatch="No runtimes match"
             triggerVariant={
               options.find((option) => option.value === runtime)?.description === "Not in the emulator's list"
                 ? 'option'

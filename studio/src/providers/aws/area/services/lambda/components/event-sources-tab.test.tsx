@@ -301,7 +301,7 @@ it('U3: leaves list Refresh visible and disabled when the list is unsupported', 
 
 it('describes the source types and requires a source choice', async () => {
   open();
-  const { dialog, submit } = await add();
+  const { dialog, submitButton, submit } = await add();
   expect(selectOf(dialog, 'Source').findTrigger().getElement()).toBeDisabled();
   expect(selectOf(dialog, 'Source').findPlaceholder()?.getElement()).toHaveTextContent('Choose Source type first');
   expect(fieldOf(dialog, 'Source').getElement()).toHaveTextContent(
@@ -309,7 +309,16 @@ it('describes the source types and requires a source choice', async () => {
   );
   expect(within(dialog.getElement()).queryByText('Starting position')).toBeNull();
   const type = selectOf(dialog, 'Source type');
+  const typeTrigger = type.findTrigger().getElement();
   expect(type.findPlaceholder()?.getElement()).toHaveTextContent('Choose a source type');
+  submitButton.focus();
+  submit();
+  expect(typeTrigger).toHaveFocus();
+  expect(typeTrigger).toHaveAttribute('aria-invalid', 'true');
+  expect(typeTrigger).toHaveAccessibleDescription('Choose a source type.');
+  expect(selectOf(dialog, 'Source').findTrigger().getElement()).not.toHaveAttribute('aria-invalid');
+  expect(calls.filter(({ method }) => method === 'POST')).toEqual([]);
+
   type.openDropdown();
   for (const [value, description] of [
     ['sqs', 'Lambda reads messages from the queue.'],
@@ -319,7 +328,13 @@ it('describes the source types and requires a source choice', async () => {
     expect(type.findDropdown().findOptionByValue(value)?.getElement()).toHaveTextContent(description);
   }
   type.selectOptionByValue('sqs');
+  const queueTrigger = selectOf(dialog, 'Queue').findTrigger().getElement();
+  expect(typeTrigger).not.toHaveAttribute('aria-invalid');
+  submitButton.focus();
   submit();
+  expect(queueTrigger).toHaveFocus();
+  expect(queueTrigger).toHaveAttribute('aria-invalid', 'true');
+  expect(queueTrigger).toHaveAccessibleDescription(expect.stringContaining('Choose a queue.'));
   expect(fieldOf(dialog, 'Queue').findError()?.getElement()).toHaveTextContent('Choose a queue.');
   expect(within(dialog.getElement()).queryByText('Starting position')).toBeNull();
   expect(calls.filter(({ method }) => method === 'POST')).toEqual([]);
