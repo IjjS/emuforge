@@ -107,7 +107,10 @@ test('studio.cloudwatch-request-create-an-alarm', async ({ ctx, studio }) => {
   expect(leastHeld.AlarmDescription ?? '', 'the least form: no description').toBe('');
   expect(leastHeld.Dimensions ?? [], 'no dimension').toEqual([]);
   expect(leastHeld.AlarmActions ?? [], 'no action').toEqual([]);
-  expect(leastHeld.DatapointsToAlarm, 'the emulator reports the alarm with no data points to alarm').toBeUndefined();
+  expect(
+    { datapoints: leastHeld.DatapointsToAlarm, periods: leastHeld.EvaluationPeriods },
+    "the count of data points is the form's evaluation periods, which the form sends",
+  ).toEqual({ datapoints: Number(least.evaluationPeriods), periods: Number(least.evaluationPeriods) });
 
   expect(await create({ ...whole, name: held, threshold: '9' }), 'the name the metric alarm holds').toBe('exists');
   expect((await metricAlarmDirect(ctx, seeded.port, held)).Threshold, 'the emulator reports that alarm with the threshold it had (CW5)').toBe(3);
