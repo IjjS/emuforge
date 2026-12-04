@@ -12,6 +12,15 @@ const policy: PolicyDetail = {
   path: '/team/',
 };
 
+it('spaces the Policy details and Tags containers as separate sections', () => {
+  const { container } = render(<DetailsSection policy={policy} />);
+
+  const spacing = createWrapper(container).findSpaceBetween()?.getElement();
+  expect(spacing).toBeInTheDocument();
+  const sections = createWrapper(spacing).findAllContainers();
+  expect(sections.map((section) => section.findHeader()?.getElement().textContent)).toEqual(['Policy details', 'Tags']);
+});
+
 it('shows the policy path and tag pairs as text, with a dash for missing tags', () => {
   const { container, rerender } = render(
     <DetailsSection

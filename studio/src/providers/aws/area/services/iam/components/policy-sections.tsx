@@ -47,7 +47,7 @@ const DETAILS_COLUMN_MIN_WIDTH = 240;
 /** "Policy details". */
 export function DetailsSection({ policy }: { policy: PolicyDetail }) {
   return (
-    <>
+    <SpaceBetween size="l">
       <Container header={<Header variant="h2">Policy details</Header>}>
         <KeyValuePairs
           columns={3}
@@ -67,7 +67,7 @@ export function DetailsSection({ policy }: { policy: PolicyDetail }) {
         />
       </Container>
       <IamTagsSection tags={policy.tags} />
-    </>
+    </SpaceBetween>
   );
 }
 
