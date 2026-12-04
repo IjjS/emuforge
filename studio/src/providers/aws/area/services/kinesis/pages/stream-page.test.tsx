@@ -159,7 +159,8 @@ it('loads the named stream, shows Details, Shards, Tags and the streams notice',
   expectNoParts();
   await act(() => summary.resolve(found()));
   expect(await screen.findByRole('heading', { name: 'orders', level: 1 })).toBeVisible();
-  for (const title of ['Details', 'Shards', 'Tags']) expect(screen.getByRole('heading', { name: title })).toBeVisible();
+  for (const title of ['Details', 'Shards', 'Tags'])
+    expect(await screen.findByRole('heading', { name: title })).toBeVisible();
   expect(screen.getByText(/These streams are in your local emulator/)).toBeVisible();
   expect(await screen.findByText('orders-shard')).toBeVisible();
   expect(await screen.findByText('orders-team')).toBeVisible();
@@ -312,7 +313,7 @@ it('hands the confirmed deletion result over to Streams', async () => {
 
 it('keeps the pending delete when polling finds the stream gone before the reply', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  const deleted = deferred<void>();
+  const deleted = deferred<undefined>();
   read.mockResolvedValueOnce(found('UPDATING')).mockResolvedValueOnce(found()).mockResolvedValueOnce({ found: false });
   remove.mockReturnValueOnce(deleted.promise);
   const router = open();

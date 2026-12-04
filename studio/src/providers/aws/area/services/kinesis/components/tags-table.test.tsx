@@ -1,5 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
@@ -37,7 +37,7 @@ it('keeps tags in read order and gives only the empty key its explanation', () =
     />,
   );
   const rows = createWrapper().findTable()?.findRows();
-  expect(rows?.map((row) => within(row.getElement()).getByRole('cell').textContent)).toEqual([
+  expect(rows?.map((row) => row.findAll('th, td')[1]?.getElement().textContent)).toEqual([
     '<b>text</b>',
     'empty',
     'space',

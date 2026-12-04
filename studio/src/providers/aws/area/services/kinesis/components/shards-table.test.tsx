@@ -83,8 +83,10 @@ it('loads and shows shards in the emulator order, with status, range and parent'
   await screen.findByText(first.id);
   const rows = table().findRows();
   expect(rows).toHaveLength(2);
-  expect(rows[0]?.getElement()).toHaveTextContent('z-shard Closed 10 to 99 parent');
-  expect(rows[1]?.getElement()).toHaveTextContent('a-shard Open 0 to 9 -');
+  expect(rows.map((row) => row.findAll('th, td').map((cell) => cell.getElement().textContent))).toEqual([
+    ['z-shard', 'Closed', '10 to 99', 'parent'],
+    ['a-shard', 'Open', '0 to 9', '-'],
+  ]);
 });
 
 it('shows No shards for an empty first page', async () => {
