@@ -200,7 +200,7 @@ export function CreateStreamPage({ connection }: ScreenPageProps) {
                   <RadioGroup
                     items={MODE_ITEMS}
                     value={form.mode}
-                    disabled={pending}
+                    readOnly={pending}
                     onChange={({ detail }) => {
                       const choice = MODES.find(({ value }) => value === detail.value);
                       if (choice !== undefined) handleChange({ mode: choice.value });

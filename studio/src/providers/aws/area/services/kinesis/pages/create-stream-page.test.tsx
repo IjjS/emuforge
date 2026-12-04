@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { createMemoryRouter, Outlet, RouterProvider, useLocation } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -94,12 +94,20 @@ function chooseMode(mode: string) {
   fireEvent.click(radio.getElement());
 }
 
+function formButton(label: string) {
+  const button = page
+    .findAllButtons()
+    .find((item) => item.findTextRegion()?.getElement().textContent?.trim() === label);
+  if (!button) throw new Error(`Missing button ${label}`);
+  return button;
+}
+
 function submit() {
-  fireEvent.click(screen.getByRole('button', { name: 'Create stream' }));
+  fireEvent.click(formButton('Create stream').getElement());
 }
 
 function cancel() {
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(formButton('Cancel').getElement());
 }
 
 function refusal(code: string, message: string) {
@@ -114,8 +122,8 @@ it('opens the form with the descriptions, defaults and no request', () => {
     '1 to 128 characters. Letters, digits and _ . - only.',
   );
   expect(findField('Capacity mode')).toBeDefined();
-  expect(screen.getByRole('radio', { name: /Provisioned/ })).toBeChecked();
-  expect(screen.getByRole('radio', { name: /On-demand/ })).not.toBeChecked();
+  expect(page.findRadioGroup()?.findInputByValue('PROVISIONED')?.getElement()).toBeChecked();
+  expect(page.findRadioGroup()?.findInputByValue('ON_DEMAND')?.getElement()).not.toBeChecked();
   expect(page.findRadioGroup()?.getElement()).toHaveTextContent('You set the number of shards.');
   expect(page.findRadioGroup()?.getElement()).toHaveTextContent('The emulator sets the number of shards.');
   expect(input(SHARDS)).toHaveValue('1');
@@ -167,9 +175,9 @@ it('sends the entered request once while showing progress', () => {
     { StreamName: 'orders', StreamModeDetails: { StreamMode: 'PROVISIONED' }, ShardCount: 2, MaxRecordSizeInKiB: 2048 },
     expect.any(AbortSignal),
   );
-  const button = screen.getByRole('button', { name: 'Create stream' });
-  expect(createWrapper(button).findButton()?.findLoadingIndicator()).toBeTruthy();
-  const form = button.closest('form');
+  const button = formButton('Create stream');
+  expect(button.findLoadingIndicator()).toBeTruthy();
+  const form = button.getElement().closest('form');
   if (!form) throw new Error('Missing stream form');
   fireEvent.submit(form);
   expect(create).toHaveBeenCalledTimes(1);
@@ -178,8 +186,8 @@ it('sends the entered request once while showing progress', () => {
 it('opens the created stream by its query value and hands over the success flash', async () => {
   const router = open();
   enter(NAME, '..');
-  submit();
-  await screen.findByRole('heading', { name: 'Stream details' });
+  await act(async () => submit());
+  expect(screen.getByRole('heading', { name: 'Stream details' })).toBeInTheDocument();
   expect(router.state.location).toMatchObject({ pathname: `${PATH}/stream`, search: '?name=..' });
   expect(page.findFlashbar()?.getElement()).toHaveTextContent('Stream .. is being created.');
 });
@@ -192,8 +200,8 @@ it.each([
   create.mockResolvedValueOnce({ kind, failure: refusal(code, message) });
   enter(NAME, 'orders');
   enter(SHARDS, '2');
-  submit();
-  await waitFor(() => expect(findField(label)?.findError()?.getElement()).toHaveTextContent(message));
+  await act(async () => submit());
+  expect(findField(label)?.findError()?.getElement()).toHaveTextContent(message);
   expect(input(label)).toHaveFocus();
   expect(router.state.location.pathname).toBe(`${PATH}/create`);
   expect(input(NAME)).toHaveValue('orders');
@@ -209,8 +217,7 @@ it('shows the shard-limit code and message above the actions in On-demand', asyn
   create.mockResolvedValueOnce({ kind: 'shard-limit', failure: refusal('LimitExceededException', message) });
   enter(NAME, 'orders');
   chooseMode('ON_DEMAND');
-  submit();
-  await screen.findByText(message, { exact: false });
+  await act(async () => submit());
   expect(page.findAlert()?.getElement()).toHaveTextContent('CreateStream failed');
   expect(page.findAlert()?.getElement()).toHaveTextContent(`LimitExceededException: ${message}`);
   expect(input(NAME)).toHaveValue('orders');
@@ -224,8 +231,7 @@ it('keeps the entered form and shows another refusal with the operation, code an
   enter(NAME, 'orders');
   enter(SHARDS, '3');
   enter(SIZE, '2048');
-  submit();
-  await screen.findByText(message, { exact: false });
+  await act(async () => submit());
   expect(page.findAlert()?.getElement()).toHaveTextContent('CreateStream failed');
   expect(page.findAlert()?.getElement()).toHaveTextContent(`ValidationException: ${message}`);
   expect(input(NAME)).toHaveValue('orders');
@@ -237,12 +243,12 @@ it('shows a 501 and disables the create action', async () => {
   open();
   create.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'CreateStream' }));
   enter(NAME, 'orders');
-  submit();
-  await screen.findByText('Not implemented by the emulator');
+  await act(async () => submit());
+  expect(page.findAlert()?.getElement()).toHaveTextContent('Not implemented by the emulator');
   expect(page.findAlert()?.getElement()).toHaveTextContent(
     'The emulator answered 501 Not Implemented for CreateStream.',
   );
-  expect(screen.getByRole('button', { name: 'Create stream' })).toBeDisabled();
+  expect(formButton('Create stream').getElement()).toBeDisabled();
 });
 
 const connectionFailures: [RequestFailure, AreaConnection['result'], RegExp][] = [
@@ -264,31 +270,31 @@ it.each(connectionFailures)('preserves the form after %j', async (failure, resul
   create.mockRejectedValueOnce(new RequestError(failure));
   enter(NAME, 'orders');
   enter(SHARDS, '2');
-  submit();
-  await waitFor(() => expect(page.findAlert()?.getElement()).toHaveTextContent(sentence));
+  await act(async () => submit());
+  expect(page.findAlert()?.getElement()).toHaveTextContent(sentence);
   expect(input(NAME)).toHaveValue('orders');
   expect(input(SHARDS)).toHaveValue('2');
 });
 
 it('cancels a form with its opening values immediately', async () => {
   const router = open();
-  cancel();
-  await screen.findByRole('heading', { name: 'Streams' });
+  await act(async () => cancel());
+  expect(screen.getByRole('heading', { name: 'Streams' })).toBeInTheDocument();
   expect(router.state.location.pathname).toBe(PATH);
 });
 
 it('keeps an edited form on request and discards it when confirmed', async () => {
   const router = open();
   enter(NAME, 'orders');
-  cancel();
-  let dialog = screen.getByRole('dialog', { name: 'Discard what you entered?' });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
+  await act(async () => cancel());
+  expect(page.findModal()?.findHeader().getElement()).toHaveTextContent('Discard what you entered?');
+  await act(async () => fireEvent.click(formButton('Keep editing').getElement()));
   expect(input(NAME)).toHaveValue('orders');
   expect(router.state.location.pathname).toBe(`${PATH}/create`);
 
-  cancel();
-  dialog = screen.getByRole('dialog', { name: 'Discard what you entered?' });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
-  await screen.findByRole('heading', { name: 'Streams' });
+  await act(async () => cancel());
+  expect(page.findModal()?.findHeader().getElement()).toHaveTextContent('Discard what you entered?');
+  await act(async () => fireEvent.click(formButton('Discard').getElement()));
+  expect(screen.getByRole('heading', { name: 'Streams' })).toBeInTheDocument();
   expect(router.state.location.pathname).toBe(PATH);
 });
