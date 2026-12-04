@@ -12,6 +12,8 @@ export interface TagsFieldRef {
 }
 
 interface TagsFieldProps {
+  header?: string;
+  addButtonText?: string;
   rows: readonly TagRow[];
   onChange: (rows: TagRow[]) => void;
   errors?: readonly (TagRowError | undefined)[] | undefined;
@@ -28,6 +30,8 @@ interface TagsFieldProps {
  * field and focuses the first failing field.
  */
 export function TagsField({
+  header = 'Tags - optional',
+  addButtonText = 'Add tag',
   rows,
   onChange,
   errors,
@@ -55,10 +59,10 @@ export function TagsField({
   const atLimit = maxRows !== undefined && rows.length >= maxRows;
 
   return (
-    <Container header={<Header variant="h2">Tags - optional</Header>}>
+    <Container header={<Header variant="h2">{header}</Header>}>
       <AttributeEditor
         items={rows}
-        addButtonText="Add tag"
+        addButtonText={addButtonText}
         removeButtonText="Remove"
         disableAddButton={disabled === true || atLimit}
         {...(atLimit && maxRowsReason !== undefined && { additionalInfo: maxRowsReason })}

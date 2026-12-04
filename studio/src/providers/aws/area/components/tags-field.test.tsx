@@ -175,3 +175,39 @@ it('focusValue moves the focus to the value field of that row', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Focus second value' }));
   expect(screen.getAllByRole('textbox', { name: 'Value - optional' })[1]).toHaveFocus();
 });
+
+it('uses the supplied heading and button text with the same limit and row behavior', () => {
+  function ResourceTags() {
+    const [rows, setRows] = useState(() => givenRows(49));
+    return (
+      <TagsField
+        header="Resource tags"
+        addButtonText="Add resource tag"
+        rows={rows}
+        onChange={setRows}
+        maxRows={50}
+        maxRowsReason={LIMIT_REASON}
+      />
+    );
+  }
+  render(<ResourceTags />);
+  expect(screen.getByRole('heading', { name: 'Resource tags' })).toBeInTheDocument();
+  const add = screen.getByRole('button', { name: 'Add resource tag' });
+
+  fireEvent.click(add);
+  expect(keyFields()).toHaveLength(50);
+  expect(keyFields()[49]).toHaveValue('');
+  const lastKey = keyFields()[49];
+  if (lastKey === undefined) throw new Error('Expected the new key field');
+  fireEvent.change(lastKey, { target: { value: 'new' } });
+  expect(keyFields()[49]).toHaveValue('new');
+  expect(add).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByText(LIMIT_REASON)).toBeInTheDocument();
+
+  const remove = screen.getAllByRole('button', { name: 'Remove' })[49];
+  if (remove === undefined) throw new Error('Expected the new row’s remove button');
+  fireEvent.click(remove);
+  expect(keyFields()).toHaveLength(49);
+  expect(add).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.queryByText(LIMIT_REASON)).toBeNull();
+});
