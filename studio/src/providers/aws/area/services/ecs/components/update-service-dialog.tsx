@@ -17,11 +17,13 @@ import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { revisionChoices, type RevisionChoice } from '../definition-choices';
 import { definitionText, type Definition } from '../task-format';
 import type { Service } from '../service-api';
+import { ServiceNetworkFields } from './service-network-fields';
 import { SERVICE_CHANGE_OPERATIONS } from '../service-change-api';
 import { useUpdateService } from '../service-change-queries';
 import {
   COUNT_RULE,
   keepLabel,
+  serviceNetworkStart,
   updateFormMessages,
   updateFormStart,
   updateRequestOf,
@@ -75,7 +77,7 @@ function revisionSource(endpoint: string | undefined, current: Definition | unde
     optionOf: (choice) => {
       const option = listed.optionOf(choice);
       return current !== undefined && choice.family === current.family && choice.revision === current.revision
-        ? { ...option, description: currentRevisionSends(current) }
+        ? { ...option, description: [option.description, currentRevisionSends(current)].filter(Boolean).join(' · ') }
         : option;
     },
   };
@@ -108,6 +110,7 @@ function Dialog({
 }: Omit<UpdateServiceDialogProps, 'service'> & { service: Service }) {
   const update = useUpdateService(connection.engineOrigin, cluster);
   const pageSignal = usePageSignal();
+  const [initial] = useState(() => serviceNetworkStart(service.network));
   const [form, setForm] = useState<UpdateFormState>(() => updateFormStart(service));
   const [messages, setMessages] = useState<UpdateFormMessages>({});
   const [pending, setPending] = useState(false);
@@ -118,9 +121,9 @@ function Dialog({
     if (pending || updated) {
       return;
     }
-    const found = updateFormMessages(form);
+    const found = updateFormMessages(form, initial);
     setMessages(found);
-    const request = updateRequestOf(form);
+    const request = updateRequestOf(form, initial);
     if (request === undefined) {
       return;
     }
@@ -198,6 +201,13 @@ function Dialog({
               }}
             />
           </FormField>
+          <ServiceNetworkFields
+            connection={connection}
+            starting={initial}
+            value={form.network ?? initial}
+            subnetError={messages.subnets}
+            onChange={(network) => setForm((current) => ({ ...current, network }))}
+          />
           <Checkbox
             checked={form.force}
             description={FORCE_SENDS}

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { listFargateRevisions } from './create-service-choices';
+import { fargateRevisionChoices, listFargateRevisions } from './create-service-choices';
 
 const eligible = { status: 'ACTIVE', networkMode: 'awsvpc', compatibilities: ['FARGATE'] };
 const arn = (value: string) => `arn:aws:ecs:us-east-1:000000000000:task-definition/${value}`;
@@ -11,7 +11,7 @@ function page(values: string[], nextToken?: string) {
 
 function engine(
   pages: Record<string, ReturnType<typeof page>>,
-  descriptions: Record<string, Partial<typeof eligible>> = {},
+  descriptions: Record<string, Partial<typeof eligible & { cpu: string; memory: string }>> = {},
 ) {
   const lists: unknown[] = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -100,4 +100,21 @@ it('preserves a failed revision description as a failure of the page', async () 
       message: 'Unable to describe task definition.',
     },
   });
+});
+
+it('describes the eligible revisions and leaves a failed describe available without a description', async () => {
+  engine(
+    { first: page(['web:9', 'web:8', 'web:7']) },
+    {
+      'web:8': { cpu: '256', memory: '512' },
+      'web:7': { compatibilities: ['EC2'] },
+    },
+  );
+  const endpoint = 'http://127.0.0.1:9614';
+  const source = fargateRevisionChoices(endpoint, 'web');
+  const result = await source.read(endpoint, '', undefined, new AbortController().signal);
+  expect(result.items.map(source.optionOf)).toEqual([
+    { value: 'web:9', label: 'web:9' },
+    { value: 'web:8', label: 'web:8', description: '256 CPU units · 512 MB · awsvpc' },
+  ]);
 });

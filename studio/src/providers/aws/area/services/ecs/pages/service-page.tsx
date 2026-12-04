@@ -89,6 +89,20 @@ function Summary({ service }: { service: Service }) {
           { label: 'Subnets', value: <ValueText kind="name" value={network.subnets} /> },
           { label: 'Security groups', value: <ValueText kind="name" value={network.securityGroups} /> },
           { label: 'Public IP', value: fixed(network.publicIp) },
+          {
+            label: 'Tags',
+            value: service.tags?.length ? (
+              <SpaceBetween size="xxs">
+                {service.tags.map(({ key, value }, index) => (
+                  <Box key={index}>
+                    <ValueText kind="name" value={key} />: <ValueText kind="text" value={value} />
+                  </Box>
+                ))}
+              </SpaceBetween>
+            ) : (
+              fixed(NONE)
+            ),
+          },
         ]}
       />
     </Container>
