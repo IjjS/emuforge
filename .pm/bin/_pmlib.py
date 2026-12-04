@@ -176,10 +176,44 @@ def terminal_entry(record, *, same_root=True):
 def terminals(*, finished=False, same_root=True, check=True):
     """Local project terminals. None distinguishes an optional failed listing from an empty registry."""
     opts = ["--all"] if finished else []
-    result = hc("ls", "--label", PROJECT_LABEL, *opts, check=check)
-    if result is None:
+    entries = []
+    try:
+        result = hc("ls", "--label", PROJECT_LABEL, *opts)
+        records = result.get("terminals") if isinstance(result, dict) else None
+        if not isinstance(records, list):
+            raise HCError(("ls",), "invalid_response", "expected a terminals list")
+        # The list filters by label, but hc 0.1.23 only returns labels in the terminal detail.
+        for index, record in enumerate(records, 1):
+            address = record.get("address") if isinstance(record, dict) else None
+            if not isinstance(address, str) or not address:
+                raise HCError(("ls",), "invalid_response", f"terminal record {index} has no address")
+            if "/" in address:
+                continue
+            try:
+                detail = hc("get", address)
+            except HCError as e:
+                if e.kind == "not_found":
+                    continue  # Removed after the list was read.
+                raise
+            labels = detail.get("labels") if isinstance(detail, dict) else None
+            if not isinstance(labels, dict):
+                raise HCError(("get",), "invalid_response", f"terminal {address} has no labels")
+            if labels.get("pm.project") and labels["pm.project"] != PROJECT:
+                continue
+            if detail.get("address") != address:
+                raise HCError(("get",), "invalid_response", f"terminal {address} has no matching address")
+            missing = [key for key in ("pm.project", "pm.root", "pm.role") if not labels.get(key)]
+            missing += [key for key in ("name", "cwd", "state") if not detail.get(key)]
+            if missing:
+                raise HCError(("get",), "invalid_response", f"terminal {address} is missing {', '.join(missing)}")
+            if (finished or detail["state"] == "live") and (entry := terminal_entry(detail, same_root=same_root)):
+                entries.append(entry)
+    except HCError as e:
+        if check:
+            raise
+        print(e, file=sys.stderr)
         return None
-    return [entry for record in result["terminals"] if (entry := terminal_entry(record, same_root=same_root))]
+    return entries
 
 
 def terminal_at(address):
