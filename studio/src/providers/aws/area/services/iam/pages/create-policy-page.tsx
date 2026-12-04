@@ -20,10 +20,9 @@ import type { ScreenPageProps } from '../../../screens';
 import { documentErrorText, POLICY_SKELETON } from '../document-text';
 import { POLICIES_PATH, policyPath } from '../format';
 import { failureOf, useCreatePolicy } from '../queries';
-import { PATH_CONSTRAINT, TAGS_MAX, checkIamTags, pathMessage } from '../components/create-role-rules';
+import { PATH_CONSTRAINT, TAGS_MAX, checkIamTags, focusInvalidTag, pathMessage } from '../components/create-role-rules';
 import { DocumentEditor } from '../components/document-editor';
 import { actionFailureItem } from '../components/failures';
-import { focusInvalidTag } from '../components/role-tags';
 
 // IAM's "Create policy" (issue 535, S6): a name, a description (optional) and the document as JSON text, starting
 // from the skeleton. Studio checks, in this order, the name's rule, the description's length and that the text is one

@@ -1,3 +1,4 @@
+import type { TagsFieldRef } from '../../../components/tags-field';
 import { checkTagRows, type TagRow, type TagRowsCheck } from '../../../lib/tag-rows';
 import type { Policy } from '../api';
 import type { TrustedEntity } from '../trust-policy';
@@ -110,6 +111,16 @@ export const FIELDS_OF: Record<WizardStep, readonly Field[]> = {
 
 /** Messages for the fields and any invalid tag rows. */
 export type Messages = Partial<Record<Exclude<Field, 'tags'>, string>> & { tags?: TagRowsCheck };
+
+export function focusInvalidTag(field: TagsFieldRef | null, validation: TagRowsCheck | undefined): void {
+  const row = validation?.firstInvalid;
+  if (row === undefined) return;
+  if (validation?.errors[row] !== undefined) {
+    field?.focusKey(row);
+  } else {
+    field?.focusValue(row);
+  }
+}
 
 function isJson(text: string): boolean {
   try {

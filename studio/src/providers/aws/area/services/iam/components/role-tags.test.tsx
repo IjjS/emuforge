@@ -58,7 +58,7 @@ describe('"Tags" at the limit of fifty', () => {
     given(49);
     addNewTag();
     expect(rows()).toHaveLength(50);
-    expect(screen.getByRole('button', { name: 'Add tag' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add tag' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByText('A role can have up to 50 tags.')).toBeInTheDocument();
     addNewTag();
     expect(rows()).toHaveLength(50);

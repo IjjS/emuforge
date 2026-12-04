@@ -24,13 +24,3 @@ export function RoleTags({ tags, onChange, validation, tagsRef }: RoleTagsProps)
     />
   );
 }
-
-export function focusInvalidTag(field: TagsFieldRef | null, validation: TagRowsCheck | undefined): void {
-  const row = validation?.firstInvalid;
-  if (row === undefined) return;
-  if (validation?.errors[row] !== undefined) {
-    field?.focusKey(row);
-  } else {
-    field?.focusValue(row);
-  }
-}

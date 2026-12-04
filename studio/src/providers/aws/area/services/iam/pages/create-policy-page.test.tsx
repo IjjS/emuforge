@@ -299,7 +299,7 @@ describe('"Create policy"', () => {
     }
 
     expect(tagEditor().findRows()).toHaveLength(50);
-    expect(screen.getByRole('button', { name: 'Add tag' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add tag' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByText('A policy can have up to 50 tags.')).toBeInTheDocument();
   });
 

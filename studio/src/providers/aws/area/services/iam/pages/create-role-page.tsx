@@ -20,6 +20,7 @@ import { createdRoleResult } from '../components/created-role';
 import {
   accountChoiceOf,
   firstField,
+  focusInvalidTag,
   STEPS,
   stepMessages,
   stepOf,
@@ -33,7 +34,6 @@ import {
 } from '../components/create-role-rules';
 import { actionFailureItem } from '../components/failures';
 import { PermissionsStep } from '../components/permissions-step';
-import { focusInvalidTag } from '../components/role-tags';
 import { ReviewStep } from '../components/review-step';
 import { TrustedEntityStep } from '../components/trusted-entity-step';
 
