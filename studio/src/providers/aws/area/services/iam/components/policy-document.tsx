@@ -81,7 +81,11 @@ export function PolicyDocument({ source, arn, connection }: PolicyDocumentProps)
     return <NotFound arn={arn} />;
   }
   if (query.read.kind === 'no-document') {
-    return <Box variant="p">The emulator holds no document for this policy version.</Box>;
+    return (
+      <Box variant="p" className="aws-iam-policy-no-document">
+        The emulator holds no document for this policy version.
+      </Box>
+    );
   }
   return <DocumentText text={query.read.text} />;
 }
