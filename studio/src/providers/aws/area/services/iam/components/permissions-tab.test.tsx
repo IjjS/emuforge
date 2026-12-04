@@ -37,6 +37,7 @@ const MANAGED_TEXT =
   '{\n  "Version": "2012-10-17",\n  "Statement": [{"Effect": "Allow",  "Action": "s3:GetObject"}]\n}';
 const OWN = { kind: 'managed', name: 'team-read', arn: 'arn:aws:iam::000000000000:policy/team-read' } as const;
 const ABSENT = { kind: 'managed', name: 'p-absent', arn: 'arn:aws:iam::aws:policy/p-absent' } as const;
+const NO_DOCUMENT = { kind: 'managed', name: 'p-no-document', arn: 'arn:aws:iam::aws:policy/p-no-document' } as const;
 const INLINE = { kind: 'inline', name: 'inline-one' } as const;
 
 interface Sent {
@@ -48,8 +49,9 @@ let sent: Sent[];
 let port = 9450;
 let connection: AreaConnection;
 
-/** The emulator's answer to a document read: the inline policy, the customer managed one; nothing else is held. */
+/** The emulator's answers for the held inline and managed policies. */
 function answer(action: string, params: URLSearchParams): Response {
+  const arn = params.get('PolicyArn');
   switch (action) {
     case 'GetRolePolicy':
       return params.get('PolicyName') === INLINE.name
@@ -58,18 +60,22 @@ function answer(action: string, params: URLSearchParams): Response {
             `<RoleName>r</RoleName><PolicyName>${INLINE.name}</PolicyName><PolicyDocument>${esc(encodeURIComponent(INLINE_TEXT))}</PolicyDocument>`,
           )
         : refusal(404, 'NoSuchEntity', 'no such policy');
-    case 'GetPolicy':
-      return params.get('PolicyArn') === OWN.arn
+    case 'GetPolicy': {
+      const policy = [OWN, NO_DOCUMENT].find((item) => item.arn === arn);
+      return policy !== undefined
         ? ok(
             action,
-            `<Policy><PolicyName>${OWN.name}</PolicyName><Arn>${OWN.arn}</Arn><DefaultVersionId>v2</DefaultVersionId></Policy>`,
+            `<Policy><PolicyName>${policy.name}</PolicyName><Arn>${policy.arn}</Arn><DefaultVersionId>v2</DefaultVersionId></Policy>`,
           )
-        : refusal(404, 'NoSuchEntity', `Policy ${params.get('PolicyArn') ?? ''} does not exist.`);
-    case 'GetPolicyVersion':
+        : refusal(404, 'NoSuchEntity', `Policy ${arn ?? ''} does not exist.`);
+    }
+    case 'GetPolicyVersion': {
+      const document = arn === NO_DOCUMENT.arn ? '' : `<Document>${esc(encodeURIComponent(MANAGED_TEXT))}</Document>`;
       return ok(
         action,
-        `<PolicyVersion><Document>${esc(encodeURIComponent(MANAGED_TEXT))}</Document><VersionId>v2</VersionId><IsDefaultVersion>true</IsDefaultVersion></PolicyVersion>`,
+        `<PolicyVersion>${document}<VersionId>v2</VersionId><IsDefaultVersion>true</IsDefaultVersion></PolicyVersion>`,
       );
+    }
     default:
       return refusal(400, 'InvalidAction', action);
   }
@@ -194,6 +200,24 @@ describe('"Show document"', () => {
     });
     expect(sent.map(({ action }) => action)).toEqual(['GetPolicy', 'GetPolicyVersion']);
     expect(sent[1]?.params.get('VersionId')).toBe('v2');
+  });
+
+  it('shows the missing document and the available text under their respective managed policies', async () => {
+    show({ kind: 'read', items: [NO_DOCUMENT, OWN], truncated: false });
+    const sentence = 'The emulator holds no document for this policy version.';
+
+    toggle(NO_DOCUMENT.name, 'Show document');
+    await waitFor(() => {
+      expect(within(row(NO_DOCUMENT.name)).getByText(sentence)).toBeInTheDocument();
+    });
+    expect(documentOf(NO_DOCUMENT.name)).toBeUndefined();
+
+    toggle(OWN.name, 'Show document');
+    await waitFor(() => {
+      expect(documentOf(OWN.name)).toBe(MANAGED_TEXT);
+    });
+    expect(within(row(NO_DOCUMENT.name)).getByText(sentence)).toBeInTheDocument();
+    expect(within(row(OWN.name)).queryByText(sentence)).toBeNull();
   });
 
   it('two rows open at once each show their own; hiding one leaves the other', async () => {

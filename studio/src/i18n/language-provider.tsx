@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNod
 
 import { BUNDLED_CATALOGUES } from './bundled';
 import { createLanguageStore, type LanguageState, type LanguageStore } from './language';
-import { LanguageContext, type Language } from './language-context';
+import { LanguageContext, type Language, type LanguageName } from './language-context';
 import { messagesFor } from './messages';
 
 interface LanguageProviderProps {
@@ -12,12 +12,12 @@ interface LanguageProviderProps {
 }
 
 /** What the hook gives for `state`: the messages of its current language, and the choice that made it current. */
-function languageOf(store: LanguageStore, state: LanguageState): Language<string> {
+function languageOf(store: LanguageStore, state: LanguageState, languages: readonly LanguageName[]): Language<string> {
   return {
     ...messagesFor<string>(store.catalogues, state.current),
     choice: state.choice,
     browser: state.browser,
-    languages: Array.from(store.catalogues.byTag.values(), ({ tag, name }) => ({ tag, name })),
+    languages,
     choose: store.choose,
   };
 }
@@ -30,7 +30,14 @@ function languageOf(store: LanguageStore, state: LanguageState): Language<string
 export function LanguageProvider({ store: given, children }: LanguageProviderProps) {
   const [store] = useState(() => given ?? createLanguageStore(BUNDLED_CATALOGUES));
   const state = useSyncExternalStore(store.subscribe, store.getState);
-  const language = useMemo(() => languageOf(store, state), [store, state]);
+  // Use 'en' for a fixed order because 'und' or no locale falls back to the runtime's default locale (issue 750, E1).
+  const languages = useMemo(() => {
+    const collator = new Intl.Collator('en');
+    return Array.from(store.catalogues.byTag.values(), ({ tag, name }) => ({ tag, name })).sort((a, b) =>
+      collator.compare(a.name, b.name),
+    );
+  }, [store]);
+  const language = useMemo(() => languageOf(store, state, languages), [store, state, languages]);
   useLayoutEffect(() => {
     document.documentElement.lang = language.tag;
   }, [language.tag]);

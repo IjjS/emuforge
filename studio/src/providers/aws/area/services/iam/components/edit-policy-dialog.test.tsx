@@ -96,6 +96,18 @@ describe('"Edit" of a policy', () => {
     expect(dialog.textContent).toContain('Saving creates a new version and makes it the default.');
   });
 
+  it('opens an empty editor when the default version has no document', async () => {
+    getPolicyDocument.mockResolvedValue({ kind: 'no-document', versionId: 'v5', isDefault: true });
+    open();
+
+    expect(await field()).toHaveValue('');
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit p-five' }));
+    expect(dialog.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(dialog.queryByText('The emulator holds no document for this policy version.')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('shows the message for a text that is not JSON and sends nothing', async () => {
     open();
     fireEvent.change(await field(), { target: { value: '{"Version": ' } });
