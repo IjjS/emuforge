@@ -227,9 +227,10 @@ test('studio.apigateway-request-read-a-rest-api', async ({ ctx, studio }) => {
     connectionType: 'VPC_LINK',
     connectionId: 'link01',
   });
-  await d.rest.putMethod({ restApiId: id, resourceId: item.id!, httpMethod: 'DELETE', authorizationType: 'NONE' });
   const deployment = await d.rest.createDeployment({ restApiId: id, stageName: 'dev' });
   await d.rest.createStage({ restApiId: id, stageName: 'prod', deploymentId: deployment.id!, description: 'the second stage' });
+  // After the deployment: the emulator deploys no API that holds a method with no integration.
+  await d.rest.putMethod({ restApiId: id, resourceId: item.id!, httpMethod: 'DELETE', authorizationType: 'NONE' });
   expect(await restApiIds(d.rest), 'Given: an ID no API holds').not.toContain(NO_SUCH_API);
 
   const read = await api.readRestApi(studio.endpoint, id, studio.signal);
