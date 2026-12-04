@@ -99,7 +99,7 @@ function CollectionFailure<T>({
 
 interface AliasDialogProps {
   dialog: AliasDialog;
-  versions: readonly FunctionVersion[];
+  versions: readonly FunctionVersion[] | undefined;
   choices: ChoiceSource<FunctionVersion>;
   connection: AreaConnection;
   pending: boolean;
@@ -112,11 +112,16 @@ function ManageAliasDialog({ dialog, versions, choices, connection, pending, onD
   const creating = operation === 'CreateAlias';
   const deleting = operation === 'DeleteAlias';
   const [name, setName] = useState(creating ? '' : dialog.alias.name);
-  const [selected, setSelected] = useState<FunctionVersion | undefined>(() => {
-    if (creating) return undefined;
-    const { version } = dialog.alias;
-    return versions.find((item) => item.version === version) ?? { version, description: NOT_IN_LIST };
-  });
+  const [chosenVersion, setChosenVersion] = useState<FunctionVersion>();
+  const heldVersion = creating ? undefined : dialog.alias.version;
+  const startingVersion =
+    heldVersion === undefined
+      ? undefined
+      : (versions?.find(({ version }) => version === heldVersion) ?? {
+          version: heldVersion,
+          ...(versions === undefined ? {} : { description: NOT_IN_LIST }),
+        });
+  const selected = chosenVersion ?? startingVersion;
   const [description, setDescription] = useState(creating ? '' : (dialog.alias.description ?? ''));
   const [nameError, setNameError] = useState<string>();
   const [refusal, setRefusal] = useState<FlashItem>();
@@ -244,7 +249,7 @@ function ManageAliasDialog({ dialog, versions, choices, connection, pending, onD
                   triggerVariant="option"
                   value={selected}
                   onChange={(choice) => {
-                    setSelected(choice);
+                    setChosenVersion(choice);
                     feedback.current.refusal = undefined;
                     setRefusal(undefined);
                   }}
@@ -275,7 +280,7 @@ export function VersionsTab({
     };
   }, []);
   const narrow = useSyncExternalStore(subscribeToNarrowViewport, isNarrowViewport);
-  const published = (versions.items ?? []).filter(({ version }) => /^[1-9]\d*$/.test(version));
+  const published = versions.items?.filter(({ version }) => /^[1-9]\d*$/.test(version));
   const aliasPrerequisite =
     versions.items === undefined
       ? 'Published versions must be available to choose an alias target.'
@@ -288,7 +293,7 @@ export function VersionsTab({
     if (!ready) {
       return 'Wait until the function is ready.';
     }
-    if (operation === 'CreateAlias' && published.length === 0) {
+    if (operation === 'CreateAlias' && (published === undefined || published.length === 0)) {
       return aliasPrerequisite;
     }
     return undefined;
