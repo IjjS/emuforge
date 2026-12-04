@@ -14,7 +14,6 @@ import {
   refusalMessage,
   reportedNotImplementedMessage,
   reportedServiceCode,
-  requestFailure,
   type RequestFailure,
 } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
@@ -144,8 +143,17 @@ function AddLayerDialog({
       try {
         return await read(at, text, token, signal);
       } catch (error) {
-        const failure = requestFailure(operation, error);
-        if (!signal.aborted && failure.kind === 'not-implemented') rememberPickerRefusal(target, failure);
+        if (error instanceof RequestError) {
+          const { failure } = error;
+          if (!signal.aborted && failure.kind === 'not-implemented') rememberPickerRefusal(target, failure);
+          if (failure.kind === 'other') {
+            const reason = refusalMessage(failure);
+            throw new RequestError({
+              ...failure,
+              message: `${operation} failed.${reason ? ` ${reason}` : ''}`,
+            });
+          }
+        }
         throw error;
       }
     };

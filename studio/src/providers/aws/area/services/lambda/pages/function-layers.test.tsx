@@ -530,7 +530,7 @@ describe.each([
     const select = picker(dialog, label);
     select.openDropdown();
     await within(dialog.getElement()).findByText(
-      new RegExp(`The ${resource} could not be loaded: InvalidParameterValueException`),
+      new RegExp(`The ${resource} could not be loaded: InvalidParameterValueException: ${operation} failed`),
     );
     expect(dialogSubmit(dialog)).toBeDisabled();
     const other = path === LAYERS ? VERSIONS : LAYERS;
