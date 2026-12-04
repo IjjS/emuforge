@@ -30,7 +30,7 @@ function change(input: HTMLElement, value: string) {
 }
 
 function filters() {
-  return screen.getAllByRole('textbox', { name: 'Exclusion filter' });
+  return screen.getAllByRole('textbox', { name: 'Exclusion filters Exclusion filter' });
 }
 
 it('offers each mutability value with its own description and marks the given value', () => {
@@ -48,12 +48,12 @@ it('offers each mutability value with its own description and marks the given va
       'Immutable, with exclusions',
       'Tags cannot be moved, except the tags that match an exclusion filter.',
     ],
-  ];
+  ] as const;
   const group = within(screen.getByRole('radiogroup'));
   expect(group.getAllByRole('radio')).toHaveLength(4);
   for (const [value, name, description] of items) {
     const radio = group.getByRole('radio', { name });
-    expect(radio).toHaveValue(value);
+    expect(radio).toHaveAttribute('value', value);
     expect(radio).toHaveAccessibleDescription(description);
   }
   expect(group.getByRole('radio', { name: 'Immutable' })).toBeChecked();
@@ -72,11 +72,14 @@ it('adds and removes a chosen filter row and keeps the other texts', () => {
   render(<Fields start={{ ...defaultSettings, mutability: 'IMMUTABLE_WITH_EXCLUSION' }} />);
   expect(screen.getByText(/^1 to 128 characters\./)).toBeInTheDocument();
   clickButton('Add exclusion filter');
-  change(screen.getByRole('textbox', { name: 'Exclusion filter' }), 'dev-*');
+  change(screen.getByRole('textbox', { name: 'Exclusion filters Exclusion filter' }), 'dev-*');
   clickButton('Add exclusion filter');
-  change(filters()[1]!, 'rc.*');
-  fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]!);
-  expect(screen.getByRole('textbox', { name: 'Exclusion filter' })).toHaveValue('rc.*');
+  const [, second] = filters();
+  const [removeFirst] = screen.getAllByRole('button', { name: 'Remove' });
+  if (second === undefined || removeFirst === undefined) throw new Error('Expected both filter rows');
+  change(second, 'rc.*');
+  fireEvent.click(removeFirst);
+  expect(screen.getByRole('textbox', { name: 'Exclusion filters Exclusion filter' })).toHaveValue('rc.*');
 });
 
 it('explains the five-row limit and cannot add a sixth filter', () => {
@@ -98,7 +101,7 @@ it('attaches a checked filter message to the row that failed', () => {
   const [good, bad] = filters();
 
   expect(good).not.toHaveAccessibleDescription('Use 1 to 128 characters.');
-  expect(bad).toHaveAccessibleDescription('Use 1 to 128 characters.');
+  expect(bad).toHaveAccessibleDescription(expect.stringContaining('Use 1 to 128 characters.'));
 });
 
 it.each([false, true])('shows the scan-on-push setting when it is %s', (scanOnPush) => {

@@ -60,11 +60,11 @@ it('offers the three encryption types in order and hides the key choice for AES-
   const radios = screen.getAllByRole('radio');
   expect(radios).toEqual(['AES-256', 'KMS', 'KMS, dual-layer'].map((name) => screen.getByRole('radio', { name })));
   expect(radios[0]).toBeChecked();
-  expect(radios[0]).toHaveValue('AES256');
+  expect(radios[0]).toHaveAttribute('value', 'AES256');
   expect(radios[0]).toHaveAccessibleDescription('The emulator stores the type as AES256.');
-  expect(radios[1]).toHaveValue('KMS');
+  expect(radios[1]).toHaveAttribute('value', 'KMS');
   expect(radios[1]).toHaveAccessibleDescription(/^The emulator stores the type as KMS\. It reports the key/);
-  expect(radios[2]).toHaveValue('KMS_DSSE');
+  expect(radios[2]).toHaveAttribute('value', 'KMS_DSSE');
   expect(radios[2]).toHaveAccessibleDescription(/^The emulator stores the type as KMS_DSSE\. It reports the key/);
   expect(screen.queryByText('KMS key')).not.toBeInTheDocument();
   expect(send).not.toHaveBeenCalled();

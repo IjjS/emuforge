@@ -44,7 +44,6 @@ export function EncryptionFields({ encryption, onChange, connection, disabled = 
                 source={kmsKeyChoices(connection.engineOrigin, { spec: 'SYMMETRIC_DEFAULT' })}
                 connection={connection}
                 things="KMS keys"
-                ariaLabel="KMS key"
                 fixed="Chosen by the emulator"
                 fixedDescription="No key is sent."
                 value={encryption.kmsKey}

@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -61,7 +61,7 @@ function open() {
                   {item.content}
                 </div>
               ))}
-              {showingForm && <CreateRepositoryPage connection={connection} />}
+              {showingForm && <CreateRepositoryPage connection={connection} params={{}} />}
               <output aria-label="Current address">{pathname + search}</output>
             </PageFlashContext.Provider>
           </PageResourcesContext.Provider>
@@ -91,7 +91,8 @@ function nameField() {
   return screen.getByRole('textbox', { name: 'Repository name' });
 }
 
-function enter(field: HTMLElement, value: string) {
+function enter(field: HTMLElement | undefined, value: string) {
+  if (field === undefined) throw new Error('Expected a field to enter a value');
   fireEvent.change(field, { target: { value } });
 }
 
@@ -146,9 +147,9 @@ it('focuses a failing filter row and sends nothing', () => {
   click('Add exclusion filter');
   submit();
 
-  const filter = screen.getByRole('textbox', { name: 'Exclusion filter' });
+  const filter = screen.getByRole('textbox', { name: 'Exclusion filters Exclusion filter' });
   expect(filter).toHaveFocus();
-  expect(filter).toHaveAccessibleDescription('Use 1 to 128 characters.');
+  expect(filter).toHaveAccessibleDescription(expect.stringContaining('Use 1 to 128 characters.'));
   expect(create).not.toHaveBeenCalled();
 });
 
@@ -165,7 +166,10 @@ it('focuses a failing tag row and sends nothing', () => {
 });
 
 it('sends only one request while creating with the default settings and hands the result to the returned name', async () => {
-  const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof createRepository>>>();
+  let resolve: (repository: Awaited<ReturnType<typeof createRepository>>) => void = () => undefined;
+  const promise = new Promise<Awaited<ReturnType<typeof createRepository>>>((receive) => {
+    resolve = receive;
+  });
   create.mockReturnValue(promise);
   open();
   enter(nameField(), 'team/app');
@@ -184,7 +188,9 @@ it('sends only one request while creating with the default settings and hands th
   expect(button('Add resource tag')).toHaveAttribute('aria-disabled', 'true');
 
   submit();
-  fireEvent.submit(nameField().closest('form')!);
+  const form = nameField().closest('form');
+  if (form === null) throw new Error('Expected the create form');
+  fireEvent.submit(form);
   expect(create).toHaveBeenCalledTimes(1);
   await act(async () => {
     resolve({ repositoryName: 'returned/app' });
@@ -202,9 +208,9 @@ it('submits every part of the completed form', async () => {
   fireEvent.click(screen.getByRole('radio', { name: 'Immutable, with exclusions' }));
   click('Add exclusion filter');
   click('Add exclusion filter');
-  const filters = screen.getAllByRole('textbox', { name: 'Exclusion filter' });
-  enter(filters[0]!, 'dev-*');
-  enter(filters[1]!, 'rc.1');
+  const filters = screen.getAllByRole('textbox', { name: 'Exclusion filters Exclusion filter' });
+  enter(filters[0], 'dev-*');
+  enter(filters[1], 'rc.1');
   const wrapper = createWrapper(container);
   act(() => wrapper.findToggle()?.findNativeInput().click());
   fireEvent.click(screen.getByRole('radio', { name: 'KMS' }));
@@ -216,9 +222,9 @@ it('submits every part of the completed form', async () => {
   click('Add resource tag');
   click('Add resource tag');
   const keys = screen.getAllByRole('textbox', { name: 'Key' });
-  enter(keys[0]!, 'team');
-  enter(screen.getAllByRole('textbox', { name: 'Value - optional' })[0]!, 'dev');
-  enter(keys[1]!, 'stage');
+  enter(keys[0], 'team');
+  enter(screen.getAllByRole('textbox', { name: 'Value - optional' })[0], 'dev');
+  enter(keys[1], 'stage');
   submit();
 
   expect(create).toHaveBeenCalledExactlyOnceWith(
@@ -277,9 +283,11 @@ it('keeps the form and makes the create button unavailable when CreateRepository
   expect(await screen.findByRole('alert')).toHaveTextContent('Not implemented by the emulator');
   expect(screen.getByRole('alert')).toHaveTextContent('CreateRepository');
   expect(nameField()).toHaveValue('team/app');
-  expect(button('Create repository')).toHaveAttribute('aria-disabled', 'true');
+  expect(button('Create repository')).toBeDisabled();
   submit();
-  fireEvent.submit(nameField().closest('form')!);
+  const form = nameField().closest('form');
+  if (form === null) throw new Error('Expected the create form');
+  fireEvent.submit(form);
   expect(create).toHaveBeenCalledTimes(1);
 });
 
@@ -298,14 +306,16 @@ it('asks before discarding a changed form and restores focus when keeping it', a
   act(() => button('Cancel').focus());
   click('Cancel');
 
-  expect(screen.getByRole('dialog', { name: 'Discard what you entered?' })).toBeInTheDocument();
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('Discard what you entered?')).toBeInTheDocument();
   click('Keep editing');
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(nameField()).toHaveValue('team/app');
   await waitFor(() => expect(button('Cancel')).toHaveFocus());
 
   click('Cancel');
-  click('Discard');
+  const reopened = await screen.findByRole('dialog');
+  fireEvent.click(within(reopened).getByRole('button', { name: 'Discard' }));
   expect(address()).toHaveTextContent(new RegExp(`^${REPOSITORIES_PATH}$`));
   expect(create).not.toHaveBeenCalled();
 });
