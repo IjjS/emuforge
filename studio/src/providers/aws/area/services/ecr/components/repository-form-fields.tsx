@@ -58,6 +58,7 @@ export function RepositoryFormFields({
   ref,
 }: RepositoryFormFieldsProps) {
   const filterInputs = useRef(new Map<number, InputProps.Ref>());
+  const pendingFilterFocus = useRef<number | null>(null);
   const tagsRef = useRef<TagsFieldRef>(null);
   useImperativeHandle(
     ref,
@@ -71,8 +72,14 @@ export function RepositoryFormFields({
 
   const atFilterLimit = settings.filters.length >= MAX_EXCLUSION_FILTERS;
 
+  function handleAddFilter() {
+    const filters = addExclusionFilter(settings.filters);
+    if (filters !== settings.filters) pendingFilterFocus.current = settings.filters.length;
+    onChange({ ...settings, filters });
+  }
+
   return (
-    <>
+    <SpaceBetween size="l">
       <Container header={<Header variant="h2">Image tags</Header>}>
         <SpaceBetween size="l">
           <FormField label="Tag mutability">
@@ -92,7 +99,7 @@ export function RepositoryFormFields({
                 disableAddButton={disabled || atFilterLimit}
                 additionalInfo={atFilterLimit ? 'You can add up to five exclusion filters.' : undefined}
                 isItemRemovable={() => !disabled}
-                onAddButtonClick={() => onChange({ ...settings, filters: addExclusionFilter(settings.filters) })}
+                onAddButtonClick={handleAddFilter}
                 onRemoveButtonClick={({ detail }) =>
                   onChange({ ...settings, filters: settings.filters.filter((_, index) => index !== detail.itemIndex) })
                 }
@@ -103,8 +110,15 @@ export function RepositoryFormFields({
                     control: (filter, index) => (
                       <Input
                         ref={(input) => {
-                          if (input === null) filterInputs.current.delete(index);
-                          else filterInputs.current.set(index, input);
+                          if (input === null) {
+                            filterInputs.current.delete(index);
+                            return;
+                          }
+                          filterInputs.current.set(index, input);
+                          if (pendingFilterFocus.current === index) {
+                            pendingFilterFocus.current = null;
+                            input.focus();
+                          }
                         }}
                         value={filter}
                         disabled={disabled}
@@ -147,6 +161,6 @@ export function RepositoryFormFields({
         maxRows={MAX_RESOURCE_TAGS}
         maxRowsReason="You can add up to 50 resource tags."
       />
-    </>
+    </SpaceBetween>
   );
 }

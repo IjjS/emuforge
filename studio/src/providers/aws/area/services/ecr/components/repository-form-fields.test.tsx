@@ -82,6 +82,18 @@ it('adds and removes a chosen filter row and keeps the other texts', () => {
   expect(screen.getByRole('textbox', { name: 'Exclusion filters Exclusion filter' })).toHaveValue('rc.*');
 });
 
+it('moves focus from Add exclusion filter to the appended input', () => {
+  render(<Fields start={{ ...defaultSettings, mutability: 'IMMUTABLE_WITH_EXCLUSION', filters: ['dev-*'] }} />);
+  const addButton = screen.getByRole('button', { name: 'Add exclusion filter' });
+  addButton.focus();
+  expect(addButton).toHaveFocus();
+
+  fireEvent.click(addButton);
+
+  expect(filters()).toHaveLength(2);
+  expect(filters()[1]).toHaveFocus();
+});
+
 it('explains the five-row limit and cannot add a sixth filter', () => {
   render(
     <Fields
