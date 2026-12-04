@@ -140,6 +140,8 @@ it('starts with an empty description and tags, then explains the 50-tag limit', 
   const add = form.getByRole('button', { name: 'Add tag' });
   for (let row = 0; row < 50; row += 1) fireEvent.click(add);
   expect(form.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
-  expect(add).toBeDisabled();
+  expect(add).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(add);
+  expect(form.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
   expect(form.getByText('A stage can have up to 50 tags.')).toBeVisible();
 });

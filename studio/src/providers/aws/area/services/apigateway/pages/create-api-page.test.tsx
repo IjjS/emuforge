@@ -310,6 +310,7 @@ function copyForm() {
     chooseKind: (kind: 'REST' | 'HTTP') => chooseKind(form, kind),
     copyField,
     openCopy,
+    alert: () => findAlert(form),
     submit: () => {
       enterName(form, 'New API');
       submit();
@@ -346,7 +347,7 @@ it('offers Nothing and pages of REST APIs with their IDs and descriptions, read 
   );
   expect(send.mock.calls[0]?.[0]).toBeInstanceOf(GetRestApisCommand);
   expect(send.mock.calls[1]?.[0]?.input).toMatchObject({ position: 'page-2' });
-  await form.user.keyboard('{Escape}');
+  select.selectOptionByValue(second.id);
   await form.openCopy();
   await waitFor(() => expect(select.findDropdown().findOptionByValue(second.id)).not.toBeNull());
   expect(select.findDropdown().findOptionByValue(original.id)).toBeNull();
@@ -376,12 +377,17 @@ it('explains the 50 tag limit and disables Add tag at the limit', async () => {
   expect(add).toBeEnabled();
   for (let row = 0; row < 50; row += 1) fireEvent.click(add);
   expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
-  expect(add).toBeDisabled();
+  expect(add).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(add);
+  expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
   expect(screen.getByText('An API can have up to 50 tags.')).toBeVisible();
 });
 
 it.each([
-  [{ name: 'AccessDeniedException', message: 'Listing denied', $metadata: { httpStatusCode: 403 } }, 'GetRestApis'],
+  [
+    { name: 'AccessDeniedException', $fault: 'client', message: 'Listing denied', $metadata: { httpStatusCode: 403 } },
+    'GetRestApis',
+  ],
   [{ $metadata: { httpStatusCode: 501 } }, 'Not implemented by the emulator'],
 ])('shows a rejected REST API list in Copy from and still creates with Nothing', async (error, expected) => {
   const send = vi
@@ -408,6 +414,7 @@ it('retains the source and shows the operation, code and reason if the source is
     .mockResolvedValueOnce({ items: [original] } as never)
     .mockRejectedValueOnce({
       name: 'NotFoundException',
+      $fault: 'client',
       message: 'Source API no longer exists.',
       $metadata: { httpStatusCode: 404 },
     });
@@ -417,9 +424,10 @@ it('retains the source and shows the operation, code and reason if the source is
   await waitFor(() => expect(select.findDropdown().findOptionByValue(original.id)).not.toBeNull());
   select.selectOptionByValue(original.id);
   await form.submit();
-  expect(await screen.findByText('Source API no longer exists.')).toBeVisible();
-  expect(screen.getByText('NotFoundException')).toBeVisible();
-  expect(screen.getByText(/CreateRestApi/)).toBeVisible();
+  const alert = await form.alert();
+  expect(alert).toHaveTextContent('CreateRestApi');
+  expect(alert).toHaveTextContent('NotFoundException');
+  expect(alert).toHaveTextContent('Source API no longer exists.');
   expect(select.findTrigger().getElement()).toHaveTextContent(original.name);
   expect(send.mock.calls[1]?.[0]?.input).toMatchObject({ cloneFrom: original.id });
   expect(handOver).not.toHaveBeenCalled();

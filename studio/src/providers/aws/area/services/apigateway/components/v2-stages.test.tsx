@@ -420,7 +420,15 @@ it('appends the description after the existing HTTP stage columns', () => {
       .findColumnHeaders()
       .map((header) => header.getElement().textContent?.trim())
       .filter(Boolean),
-  ).toEqual(['Name', 'Auto-deploy', 'Deployment ID', 'Last change', 'Invoke address', 'Description']);
+  ).toEqual([
+    'Stage selection',
+    'Name',
+    'Auto-deploy',
+    'Deployment ID',
+    'Last change',
+    'Invoke address',
+    'Description',
+  ]);
   const [first, second] = table().findRows();
   assert(first && second);
   expect(within(first.getElement()).getAllByRole('cell').at(-1)).toHaveTextContent(/^[-]$/);
