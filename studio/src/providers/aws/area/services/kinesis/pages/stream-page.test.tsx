@@ -1,0 +1,510 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
+import type { AreaConnection } from '../../../components/emulator-line';
+import { usePageFlash } from '../../../components/page-flash';
+import AwsArea from '../../../index';
+import { KINESIS_KEY, READ_AGAIN_MS } from '../queries';
+import { putRecord, readRecords, startRead, type PutRecordResult } from '../records-api';
+import { listShards, listStreamTags } from '../stream-api';
+import { deleteStream, listStreams, readStream, type StreamRead } from '../streams-api';
+
+vi.mock('../streams-api', async (load) => ({
+  ...(await load<typeof import('../streams-api')>()),
+  deleteStream: vi.fn(),
+  listStreams: vi.fn(),
+  readStream: vi.fn(),
+}));
+vi.mock('../records-api', async (load) => ({
+  ...(await load<typeof import('../records-api')>()),
+  putRecord: vi.fn(),
+  readRecords: vi.fn(),
+  startRead: vi.fn(),
+}));
+vi.mock('../stream-api', async (load) => ({
+  ...(await load<typeof import('../stream-api')>()),
+  listShards: vi.fn(),
+  listStreamTags: vi.fn(),
+}));
+vi.mock('../screens/create', () => ({
+  CREATE_SCREENS: [
+    {
+      paths: ['/aws/kinesis/streams/create'],
+      title: 'Create stream',
+      crumbs: [{ text: 'Create stream' }],
+      navigation: { header: { text: 'Kinesis', href: '/aws/kinesis' }, activeHref: '/aws/kinesis/streams' },
+      Page: function Create() {
+        const flash = usePageFlash();
+        return (
+          <button
+            onClick={() =>
+              flash.handOver('/aws/kinesis/streams/stream?name=orders', [
+                { type: 'success', content: 'Stream orders is being created.' },
+              ])
+            }
+          >
+            Finish creating
+          </button>
+        );
+      },
+    },
+  ],
+}));
+
+const read = vi.mocked(readStream);
+const remove = vi.mocked(deleteStream);
+const shards = vi.mocked(listShards);
+const tags = vi.mocked(listStreamTags);
+const shardListingRead = vi.fn();
+const recordsFirstPageRead = vi.fn();
+const engineOrigin = 'http://127.0.0.1:8310';
+const emulator = { endpoint: 'https://127.0.0.1:9310', port: 9310 };
+const connected = { kind: 'connected', emulator, checkedAt: 0 } as const;
+const notStarted = {
+  kind: 'emulator-unreachable',
+  emulator,
+  checkedAt: 0,
+  reason: 'not_started',
+  message: '',
+} as const;
+const operation = 'DescribeStreamSummary';
+const listPath = '/aws/kinesis/streams';
+const streamPath = `${listPath}/stream`;
+
+function found(status = 'ACTIVE', name = 'orders'): StreamRead {
+  return {
+    found: true,
+    stream: {
+      name,
+      status,
+      arn: undefined,
+      mode: 'PROVISIONED',
+      createdAt: undefined,
+      openShardCount: 1,
+      retentionHours: 24,
+      encryptionType: 'NONE',
+      keyId: undefined,
+      consumerCount: 0,
+      maxRecordSizeInKiB: undefined,
+      shardLevelMetrics: undefined,
+    },
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  read.mockResolvedValue(found());
+  remove.mockResolvedValue(undefined);
+  vi.mocked(listStreams).mockResolvedValue({ items: [] });
+  shards.mockResolvedValue({
+    items: [{ id: 'orders-shard', startHashKey: '0', endHashKey: '99', parentId: undefined, closed: false }],
+  });
+  tags.mockResolvedValue([{ key: 'owner', value: 'orders-team' }]);
+  vi.mocked(startRead).mockResolvedValue('iterator');
+  vi.mocked(readRecords).mockResolvedValue({
+    records: [{ sequenceNumber: '101', partitionKey: 'partition', arrival: undefined, data: new Uint8Array() }],
+    nextIterator: 'next',
+    childShardIds: [],
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function open(path = `${streamPath}?name=orders`, result: AreaConnection['result'] = connected) {
+  function Area() {
+    const { pathname } = useLocation();
+    const [visit, setVisit] = useState({ pathname, count: 0 });
+    if (visit.pathname !== pathname) setVisit({ pathname, count: visit.count + 1 });
+    return (
+      <AwsArea
+        headerSelector="#top-bar"
+        onPageTitle={() => undefined}
+        onContentTarget={() => undefined}
+        routeChanges={visit.count}
+        connection={{ result, engineOrigin }}
+      />
+    );
+  }
+  const router = createMemoryRouter([{ path: '/aws/*', element: <Area /> }], { initialEntries: [path] });
+  const client = new QueryClient();
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.action.type !== 'fetch') return;
+    const part = event.query.queryKey[KINESIS_KEY.length];
+    if (part === 'shards') shardListingRead();
+    if (part === 'records-first-shard-page') recordsFirstPageRead();
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+async function poll() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
+  });
+}
+
+function table(firstColumn: string) {
+  return createWrapper()
+    .findAllTables()
+    .find((wrapper) => wrapper.findColumnHeaders()[0]?.getElement().textContent?.trim() === firstColumn);
+}
+
+function expectVisibleCell(firstColumn: string, column: number, text: string) {
+  const cell = table(firstColumn)?.findBodyCell(1, column)?.getElement();
+  expect(cell).toBeVisible();
+  expect(cell?.textContent).toBe(text);
+}
+
+const expectRecordNumber = () => expectVisibleCell('Sequence number', 1, '101');
+
+const findShardRow = () => waitFor(() => expectVisibleCell('Shard ID', 1, 'orders-shard'));
+
+const findTagValue = () => waitFor(() => expectVisibleCell('Key', 2, 'orders-team'));
+
+function findFlash(message: string) {
+  return waitFor(() => {
+    const flashes = createWrapper().findFlashbar()?.findItems();
+    const content = flashes
+      ?.map((item) => item.findContent()?.getElement())
+      .find((item) => item?.textContent === message);
+    if (!content) throw new Error(`Missing flash: ${message}`);
+    expect(content).toBeVisible();
+    return content;
+  });
+}
+
+async function showRecords() {
+  const read = await screen.findByRole('button', { name: 'Read records' });
+  const choice = createWrapper().findSelect();
+  await waitFor(() => expect(choice?.findTrigger().getElement()).toHaveTextContent('orders-shard'));
+  fireEvent.click(read);
+  await waitFor(expectRecordNumber);
+}
+
+function expectNoParts() {
+  expect(shards).not.toHaveBeenCalled();
+  expect(tags).not.toHaveBeenCalled();
+  expect(screen.queryByRole('heading', { name: 'Records' })).not.toBeInTheDocument();
+  expect(startRead).not.toHaveBeenCalled();
+  expect(readRecords).not.toHaveBeenCalled();
+}
+
+it('loads the named stream, shows Details, Shards, Tags, Records and the streams notice', async () => {
+  const summary = deferred<StreamRead>();
+  read.mockReturnValueOnce(summary.promise);
+  open();
+  expect(screen.getByText('Loading stream')).toBeVisible();
+  expectNoParts();
+  await act(() => summary.resolve(found()));
+  expect(await screen.findByRole('heading', { name: 'orders', level: 1 })).toBeVisible();
+  for (const title of ['Details', 'Shards', 'Tags', 'Records'])
+    expect(await screen.findByRole('heading', { name: title })).toBeVisible();
+  expect(screen.getByText(/These streams are in your local emulator/)).toBeVisible();
+  await findShardRow();
+  await findTagValue();
+  expect(read).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', expect.any(AbortSignal));
+  expect(shardListingRead).toHaveBeenCalledTimes(1);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(1);
+  expect(shards).toHaveBeenCalledTimes(2);
+  for (const call of shards.mock.calls) {
+    expect(call).toEqual([engineOrigin, 'orders', undefined, expect.any(AbortSignal)]);
+  }
+  expect(tags).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', expect.any(AbortSignal));
+});
+
+it.each(['', '?name=', '?name=a+b'])('shows not found without a request for an invalid name %s', (query) => {
+  open(`${streamPath}${query}`);
+  expect(screen.getByText('Stream not found')).toBeVisible();
+  expect(read).not.toHaveBeenCalled();
+  expectNoParts();
+});
+
+it('reads a stream literally named ".."', async () => {
+  read.mockResolvedValueOnce(found('ACTIVE', '..'));
+  open(`${streamPath}?name=..`);
+  await findShardRow();
+  expect(read).toHaveBeenCalledExactlyOnceWith(engineOrigin, '..', expect.any(AbortSignal));
+});
+
+it('shows a missing stream with a link to Streams and no further requests', async () => {
+  read.mockResolvedValueOnce({ found: false });
+  open();
+  expect(await screen.findByText('Stream not found')).toBeVisible();
+  expect(screen.getAllByRole('link', { name: 'Streams' }).some((link) => link.getAttribute('href') === listPath)).toBe(
+    true,
+  );
+  expectNoParts();
+});
+
+it.each<[RequestFailure, AreaConnection['result'], RegExp]>([
+  [{ kind: 'engine-did-not-answer', operation }, connected, /engine at .* did not answer/],
+  [{ kind: 'emulator-did-not-answer', operation, message: '' }, notStarted, /Not started on port 9310/],
+  [
+    { kind: 'emulator-did-not-answer', operation, message: 'Timed out' },
+    connected,
+    /The emulator did not answer.*Timed out/,
+  ],
+  [{ kind: 'not-implemented', operation }, connected, /Not implemented by the emulator.*DescribeStreamSummary/],
+  [{ kind: 'access-denied', operation, message: 'No permission' }, connected, /Access denied.*No permission/],
+  [
+    { kind: 'other', operation, code: 'ValidationException', message: 'Invalid stream' },
+    connected,
+    /ValidationException: Invalid stream/,
+  ],
+])('replaces the page data with the summary failure and retries: %j', async (failure, result, message) => {
+  read.mockRejectedValueOnce(new RequestError(failure));
+  open(undefined, result);
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  expect(screen.queryByRole('heading', { name: 'Details' })).not.toBeInTheDocument();
+  expectNoParts();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await findShardRow();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('polls a creating stream while reading tags and starts shards only when active', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const summary = deferred<StreamRead>();
+  read.mockResolvedValueOnce(found('CREATING')).mockReturnValueOnce(summary.promise);
+  open();
+  expect(await screen.findByText('Creating')).toBeVisible();
+  expect(table('Shard ID')?.findEmptySlot()?.getElement()).toHaveTextContent(
+    'Shards are shown once the stream is active.',
+  );
+  await findTagValue();
+  expect(shards).not.toHaveBeenCalled();
+  await poll();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(shards).not.toHaveBeenCalled();
+  expect(tags).toHaveBeenCalledTimes(1);
+  await act(() => summary.resolve(found()));
+  expect(await screen.findByText('Active')).toBeVisible();
+  await findShardRow();
+  expect(shardListingRead).toHaveBeenCalledTimes(1);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(1);
+  expect(shards).toHaveBeenCalledTimes(2);
+});
+
+it('reads shards and tags again once after an updating stream settles', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  read.mockResolvedValueOnce(found('UPDATING'));
+  open();
+  expect(await screen.findByText('Updating')).toBeVisible();
+  await findShardRow();
+  await findTagValue();
+  await showRecords();
+  await poll();
+  expect(await screen.findByText('Active')).toBeVisible();
+  expectRecordNumber();
+  expect(readRecords).toHaveBeenCalledTimes(1);
+  await poll();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(shardListingRead).toHaveBeenCalledTimes(2);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(1);
+  expect(shards).toHaveBeenCalledTimes(3);
+  expect(tags).toHaveBeenCalledTimes(2);
+});
+
+it('shows Stream not found when a deleting stream disappears on its next read', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  read.mockResolvedValueOnce(found('DELETING')).mockResolvedValueOnce({ found: false });
+  open();
+  expect(await screen.findByText('Deleting')).toBeVisible();
+  await poll();
+  expect(await screen.findByText('Stream not found')).toBeVisible();
+  expect(shards).not.toHaveBeenCalled();
+});
+
+it.each(['shards', 'tags'])('shows details and the other part when the %s read fails', async (part) => {
+  const shardFailure = part === 'shards';
+  (shardFailure ? shards : tags).mockRejectedValue(
+    new RequestError({
+      kind: 'other',
+      operation: shardFailure ? 'ListShards' : 'ListTagsForStream',
+      code: 'ValidationException',
+      message: 'Invalid read',
+    }),
+  );
+  open();
+  expect(await screen.findByRole('alert')).toHaveTextContent(`The ${part} could not be read`);
+  expect(screen.getByRole('heading', { name: 'Details' })).toBeVisible();
+  await (shardFailure ? findTagValue() : findShardRow());
+});
+
+it('reads the summary, shards and tags again when refreshed', async () => {
+  open();
+  await findShardRow();
+  await findTagValue();
+  await showRecords();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expectRecordNumber();
+  await waitFor(() => {
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shardListingRead).toHaveBeenCalledTimes(2);
+    expect(recordsFirstPageRead).toHaveBeenCalledTimes(1);
+    expect(shards).toHaveBeenCalledTimes(3);
+    expect(tags).toHaveBeenCalledTimes(2);
+  });
+  expectRecordNumber();
+  expect(readRecords).toHaveBeenCalledTimes(1);
+});
+
+async function confirmDelete() {
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  const modal = await findModal('Delete stream orders?');
+  const field = modal.findContent().findInput()?.findNativeInput().getElement();
+  if (field === undefined) throw new Error('Confirmation input is missing');
+  fireEvent.change(field, { target: { value: 'delete' } });
+  const footer = modal.findFooter()?.getElement();
+  if (footer === undefined) throw new Error('Delete dialog footer is missing');
+  const confirm = within(footer).getByRole('button', { name: 'Delete' });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+}
+
+it('hands the confirmed deletion result over to Streams', async () => {
+  const router = open();
+  await findShardRow();
+  await confirmDelete();
+  expect(await screen.findByRole('heading', { name: 'Streams', level: 1 })).toBeVisible();
+  await findFlash('Stream orders is being deleted.');
+  expect(router.state.location.pathname).toBe(listPath);
+});
+
+it('keeps the pending delete when polling finds the stream gone before the reply', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const deleted = deferred<undefined>();
+  read.mockResolvedValueOnce(found('UPDATING')).mockResolvedValueOnce(found()).mockResolvedValueOnce({ found: false });
+  remove.mockReturnValueOnce(deleted.promise);
+  const router = open();
+  await findShardRow();
+  await confirmDelete();
+  await poll();
+  expect(await screen.findByText('Stream not found')).toBeInTheDocument();
+  expect(remove).toHaveBeenCalledOnce();
+  await act(() => deleted.resolve(undefined));
+  await findFlash('Stream orders is being deleted.');
+  expect(router.state.location.pathname).toBe(listPath);
+  expect(screen.queryByText('Stream not found')).not.toBeInTheDocument();
+});
+
+it('shows a creation flash above the details', async () => {
+  open(`${listPath}/create`);
+  fireEvent.click(screen.getByRole('button', { name: 'Finish creating' }));
+  const flash = await findFlash('Stream orders is being created.');
+  const details = await screen.findByRole('heading', { name: 'Details' });
+  expect(flash).toBeVisible();
+  expect(flash.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+function findModal(title: string) {
+  return waitFor(() => {
+    const modal = createWrapper().findModal();
+    if (!modal) throw new Error(`Missing dialog: ${title}`);
+    expect(modal.findHeader().getElement()).toHaveTextContent(title);
+    return modal;
+  });
+}
+
+async function submitPut() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Put record' }));
+  const modal = await findModal('Put record');
+  const key = modal.findContent().findInput()?.findNativeInput().getElement();
+  const footer = modal.findFooter()?.getElement();
+  if (!key || !footer) throw new Error('Missing Put record controls');
+  expect(key).toHaveAccessibleName('Partition key');
+  fireEvent.change(key, { target: { value: 'partition' } });
+  fireEvent.click(within(footer).getByRole('button', { name: 'Put record' }));
+  return modal;
+}
+
+it('puts a record, shows the result in the page flash and leaves the read alone', async () => {
+  vi.mocked(putRecord).mockResolvedValueOnce({ shardId: 'shard-7', sequenceNumber: '802' });
+  open();
+  await showRecords();
+  const modal = await submitPut();
+  await waitFor(() => expect(modal.getElement()).not.toBeInTheDocument());
+  await findFlash('Record put in shard shard-7. Sequence number 802.');
+  expect(createWrapper().findFlashbar()?.findItemsByType('success')).toHaveLength(1);
+  expectRecordNumber();
+  expect(readRecords).toHaveBeenCalledTimes(1);
+  expect(startRead).toHaveBeenCalledTimes(1);
+});
+
+it.each(['not found', 'failed'])(
+  'flashes the put result after the repeated stream read returns %s',
+  async (outcome) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const put = deferred<PutRecordResult>();
+    read.mockResolvedValueOnce(found('UPDATING'));
+    if (outcome === 'not found') read.mockResolvedValueOnce({ found: false });
+    else {
+      read.mockRejectedValueOnce(
+        new RequestError({
+          kind: 'other',
+          operation,
+          code: 'ValidationException',
+          message: 'Could not reread orders.',
+        }),
+      );
+    }
+    vi.mocked(putRecord).mockReturnValueOnce(put.promise);
+    open();
+    const modal = await submitPut();
+    expect(putRecord).toHaveBeenCalledOnce();
+    await poll();
+    if (outcome === 'not found') expect(await screen.findByText('Stream not found')).toBeVisible();
+    else expect(await screen.findByRole('alert')).toHaveTextContent('ValidationException: Could not reread orders.');
+    expect(screen.queryByRole('heading', { name: 'Records' })).not.toBeInTheDocument();
+    expect(modal.getElement()).toBeInTheDocument();
+    await act(() => put.resolve({ shardId: 'shard-7', sequenceNumber: '802' }));
+    await findFlash('Record put in shard shard-7. Sequence number 802.');
+  },
+);
+
+it('keeps the stream page when PutRecord is refused with ResourceNotFoundException', async () => {
+  vi.mocked(putRecord).mockRejectedValueOnce(
+    new RequestError({
+      kind: 'other',
+      operation: 'PutRecord',
+      code: 'ResourceNotFoundException',
+      message: 'Stream orders not ACTIVE, instead in state DELETING.',
+    }),
+  );
+  open();
+  const modal = await submitPut();
+  await waitFor(() =>
+    expect(modal.findContent().findAlert()?.findHeader()?.getElement()).toHaveTextContent('PutRecord failed'),
+  );
+  expect(modal.findContent().findAlert()?.findContent().getElement()).toHaveTextContent(
+    'ResourceNotFoundException: Stream orders not ACTIVE, instead in state DELETING.',
+  );
+  expect(screen.queryByText('Stream not found')).not.toBeInTheDocument();
+  expect(screen.getByText('Active')).toBeInTheDocument();
+  expect(read).toHaveBeenCalledTimes(1);
+});

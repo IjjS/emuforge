@@ -67,7 +67,7 @@ test('studio.frame-leads-between-layers', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    "Each of `/`, `/aws`, `/aws/kinesis`, `/aws/does-not-exist` and `/does-not-exist` → exactly one `main` landmark, the frame's banner outside it, and the document title of R4.4",
+    "Each of `/`, `/aws`, `/aws/route53`, `/aws/does-not-exist` and `/does-not-exist` → exactly one `main` landmark, the frame's banner outside it, and the document title of R4.4",
     async () => {
       const found: string[] = [];
       for (const { path, h1 } of PAGES) {
@@ -99,7 +99,7 @@ test('studio.frame-leads-between-layers', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Open `/`, `/aws` and `/aws/kinesis`, light and dark, at 1280 and 390 → the frame link with `aria-current` differs from the frame link without it in computed `color` and in a second visible property that is not a colour of the text; on `/does-not-exist` no frame link shows that mark (R5.1)',
+    'Open `/`, `/aws` and `/aws/route53`, light and dark, at 1280 and 390 → the frame link with `aria-current` differs from the frame link without it in computed `color` and in a second visible property that is not a colour of the text; on `/does-not-exist` no frame link shows that mark (R5.1)',
     async () => {
       const found: string[] = [];
       for (const width of [1280, 390]) {
@@ -158,7 +158,7 @@ test('studio.frame-leads-between-layers', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Open `/` and `/aws/kinesis` at 390 wide → "EmuForge Studio", "Home" and "AWS" are each inside the viewport and inside the bar, and the page does not scroll sideways — 390 wide',
+    'Open `/` and `/aws/route53` at 390 wide → "EmuForge Studio", "Home" and "AWS" are each inside the viewport and inside the bar, and the page does not scroll sideways — 390 wide',
     async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       const found: string[] = [];

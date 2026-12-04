@@ -30,7 +30,7 @@ test('studio.service-routes-say-no-screen-yet', async ({ ctx, page }) => {
   const lines = new Lines(ctx);
 
   await lines.line(
-    '(changed) On `/`, choose "Amazon Kinesis" in Home\'s "Providers" section → the "no screen yet" page for it inside the AWS area, the address is `/aws/kinesis`',
+    '(changed) On `/`, choose "Amazon Route 53" in Home\'s "Providers" section → the "no screen yet" page for it inside the AWS area, the address is `/aws/route53`',
     async () => {
       await page.goto('/');
       await expectHome(page);
@@ -40,7 +40,7 @@ test('studio.service-routes-say-no-screen-yet', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    '(changed, issue 496) In the AWS area\'s side navigation, choose "Amazon Kinesis" → its "no screen yet" page, the address is `/aws/kinesis` (open `/aws/kinesis/streams` first)',
+    '(changed, issue 496) In the AWS area\'s side navigation, choose "Amazon Route 53" → its "no screen yet" page, the address is `/aws/route53` (open `/aws/route53/hosted-zones` first)',
     async () => {
       await page.goto(NO_SCREEN_SERVICE.below);
       await expectNoScreenYet(page, SERVICE, NO_SCREEN_SERVICE.below);
@@ -50,7 +50,7 @@ test('studio.service-routes-say-no-screen-yet', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    '(changed, issue 496) Open `/aws/kinesis/streams` directly, then refresh the page → the "no screen yet" page for Amazon Kinesis both times',
+    '(changed, issue 496) Open `/aws/route53/hosted-zones` directly, then refresh the page → the "no screen yet" page for Amazon Route 53 both times',
     async () => {
       await page.goto(NO_SCREEN_SERVICE.below);
       await expectNoScreenYet(page, SERVICE, NO_SCREEN_SERVICE.below);

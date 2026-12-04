@@ -340,7 +340,7 @@ test('studio.frame-wordmark-shows-the-tile', async ({ ctx, page, context, browse
   );
 
   await lines.line(
-    'Click the tile on `/aws/kinesis` → Home opens, as a click on the text does; click the text → the same',
+    'Click the tile on `/aws/route53` → Home opens, as a click on the text does; click the text → the same',
     async () => {
       await open(page, NO_SCREEN_SERVICE.path, 1280);
       await expectInAwsArea(page, NO_SCREEN_SERVICE.label);
@@ -354,7 +354,7 @@ test('studio.frame-wordmark-shows-the-tile', async ({ ctx, page, context, browse
   );
 
   await lines.line(
-    'Open `/`, `/does-not-exist`, `/aws`, `/aws/kinesis/streams` → the tile is at the same place with the same size and colours on all four; go back and forward between them and reload one → it is unchanged',
+    'Open `/`, `/does-not-exist`, `/aws`, `/aws/route53/hosted-zones` → the tile is at the same place with the same size and colours on all four; go back and forward between them and reload one → it is unchanged',
     async () => {
       const found: string[] = [];
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -518,7 +518,7 @@ test('studio.frame-wordmark-shows-the-tile', async ({ ctx, page, context, browse
   );
 
   await lines.line(
-    "Open `/aws/kinesis` → no element inside the AWS area's root has a class, a custom property or a computed colour that comes from the tile's rules, and the tile's rules are in the `studio` layer",
+    "Open `/aws/route53` → no element inside the AWS area's root has a class, a custom property or a computed colour that comes from the tile's rules, and the tile's rules are in the `studio` layer",
     async () => {
       await open(page, NO_SCREEN_SERVICE.path, 1280);
       await expectInAwsArea(page, NO_SCREEN_SERVICE.label);
@@ -878,8 +878,8 @@ test('studio.frame-bar-fits-with-the-tile-in-every-language', async ({ ctx, brow
             ).toBeVisible();
             await rest(page);
             const area = await tileShot(page);
-            ctx.log(`${where}: the tile on / ${fmt(home.box)}, on /aws/kinesis ${fmt(area.box)}`);
-            found.area.push(...tileShotDiffers(home, area).map((d) => `${where}: /aws/kinesis against /: ${d}`));
+            ctx.log(`${where}: the tile on / ${fmt(home.box)}, on /aws/route53 ${fmt(area.box)}`);
+            found.area.push(...tileShotDiffers(home, area).map((d) => `${where}: /aws/route53 against /: ${d}`));
           } catch (e) {
             found.area.push(`${where}: ${(e as Error).message.split('\n')[0]}`);
           }
@@ -907,7 +907,7 @@ test('studio.frame-bar-fits-with-the-tile-in-every-language', async ({ ctx, brow
     async () => expect(cap(found.w641)).toEqual([]),
   );
   await lines.line(
-    'Thai and German on `/aws/kinesis` at 390 and 1280 → the bar is as on `/`: same tile, same place',
+    'Thai and German on `/aws/route53` at 390 and 1280 → the bar is as on `/`: same tile, same place',
     async () => expect(cap(found.area)).toEqual([]),
   );
   await lines.line(

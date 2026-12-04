@@ -127,7 +127,7 @@ describe('Studio with a second provider in the list', () => {
 });
 
 describe('Studio in the browser', () => {
-  it('stores nothing in localStorage, sessionStorage, cookies or IndexedDB across Home, /aws, /aws/kinesis and not found', async () => {
+  it('stores nothing in localStorage, sessionStorage, cookies or IndexedDB across Home, /aws, /aws/route53 and not found', async () => {
     render(<App />);
     await advance();
     expect(row('Engine').status).toBe('Connected');

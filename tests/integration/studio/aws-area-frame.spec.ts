@@ -93,7 +93,7 @@ test('studio.aws-area-breadcrumbs-start-at-emuforge', async ({ ctx, page }) => {
   await lines.line(
     // Issue 496 (decisions.md, Review decisions of 2026-11-19, as issue 72 had decided): the path below a service without screens is the example service's,
     // since DynamoDB has screens of its own from that issue on.
-    '(changed, issue 496) Open `/aws/kinesis` → the crumbs are "EmuForge", "AWS", "Kinesis"; open `/aws/kinesis/streams` → "EmuForge", "AWS", "Kinesis"',
+    '(changed, issue 496) Open `/aws/route53` → the crumbs are "EmuForge", "AWS", "Route 53"; open `/aws/route53/hosted-zones` → "EmuForge", "AWS", "Route 53"',
     async () => {
       await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
       await expect
@@ -112,7 +112,7 @@ test('studio.aws-area-breadcrumbs-start-at-emuforge', async ({ ctx, page }) => {
   });
 
   await lines.line(
-    'On each of those pages → no crumb reads "Amazon Web Services", and the frame\'s "AWS" is marked current: `aria-current="page"` on `/aws`, `"true"` on the pages below it (changed, issue 45 PM decision; issue 496: `/aws/kinesis/streams` in place of `/aws/dynamodb/tables/orders`)',
+    'On each of those pages → no crumb reads "Amazon Web Services", and the frame\'s "AWS" is marked current: `aria-current="page"` on `/aws`, `"true"` on the pages below it (changed, issue 45 PM decision; issue 496: `/aws/route53/hosted-zones` in place of `/aws/dynamodb/tables/orders`)',
     async () => {
       const found: string[] = [];
       for (const { path, h1, marked } of [
@@ -135,7 +135,7 @@ test('studio.aws-area-breadcrumbs-start-at-emuforge', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'On `/aws/kinesis`, choose "AWS" in the crumbs → the address is `/aws`, the `h1` is "Amazon Web Services", and the document was not reloaded',
+    'On `/aws/route53`, choose "AWS" in the crumbs → the address is `/aws`, the `h1` is "Amazon Web Services", and the document was not reloaded',
     async () => {
       await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
       await markPage(page);
@@ -147,7 +147,7 @@ test('studio.aws-area-breadcrumbs-start-at-emuforge', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'On `/aws/kinesis`, choose "EmuForge" in the crumbs → the address is `/`, Home is shown, focus is on the content target named "Home", the document was not reloaded, and Back returns to `/aws/kinesis`',
+    'On `/aws/route53`, choose "EmuForge" in the crumbs → the address is `/`, Home is shown, focus is on the content target named "Home", the document was not reloaded, and Back returns to `/aws/route53`',
     async () => {
       await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
       await markPage(page);
@@ -162,7 +162,7 @@ test('studio.aws-area-breadcrumbs-start-at-emuforge', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Open `/aws/kinesis`, at 390 wide → the crumbs can still be reached: opening the breadcrumbs\' collapsed entry lists "EmuForge" and "AWS" — 390 wide',
+    'Open `/aws/route53`, at 390 wide → the crumbs can still be reached: opening the breadcrumbs\' collapsed entry lists "EmuForge" and "AWS" — 390 wide',
     async () => {
       await narrow(page);
       try {
@@ -192,7 +192,7 @@ test('studio.aws-area-emulator-line-shows-connected-endpoint', async ({ ctx, pag
   const connected = connectedAt(stack.emulatorPort);
 
   await lines.line(
-    'Open each of `/aws`, `/aws/kinesis`, `/aws/does-not-exist` with the emulator running → the emulator line reads "Local emulator, not AWS" and "Connected at `<endpoint>`", where `<endpoint>` is `https://127.0.0.1:` and the port of the run\'s emulator',
+    'Open each of `/aws`, `/aws/route53`, `/aws/does-not-exist` with the emulator running → the emulator line reads "Local emulator, not AWS" and "Connected at `<endpoint>`", where `<endpoint>` is `https://127.0.0.1:` and the port of the run\'s emulator',
     async () => {
       for (const p of PAGES) {
         await open(page, p.path, p.h1);
@@ -261,7 +261,7 @@ test('studio.aws-area-emulator-line-shows-connected-endpoint', async ({ ctx, pag
     },
   );
 
-  await lines.line('Reload `/aws/kinesis` → the line shows "Connected at `<endpoint>`" again', async () => {
+  await lines.line('Reload `/aws/route53` → the line shows "Connected at `<endpoint>`" again', async () => {
     await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
     await expectLine(page, connected);
     await page.reload();
@@ -270,7 +270,7 @@ test('studio.aws-area-emulator-line-shows-connected-endpoint', async ({ ctx, pag
   });
 
   await lines.line(
-    "Open `/aws/kinesis` at 390 wide with the side navigation closed → the line is visible without opening anything and its whole text is inside the page's width — 390 wide",
+    "Open `/aws/route53` at 390 wide with the side navigation closed → the line is visible without opening anything and its whole text is inside the page's width — 390 wide",
     async () => {
       await narrow(page);
       try {
@@ -302,7 +302,7 @@ test('studio.aws-area-emulator-line-follows-emulator-stop-and-start', async ({ c
   const link = connectionStatusLink(page);
 
   await lines.line(
-    'Open `/aws/kinesis` with the check\'s own emulator running → "Connected at `<endpoint>`" with that emulator\'s port',
+    'Open `/aws/route53` with the check\'s own emulator running → "Connected at `<endpoint>`" with that emulator\'s port',
     async () => {
       await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
       await expectLine(page, connectedAt(emulator.port));
@@ -311,7 +311,7 @@ test('studio.aws-area-emulator-line-follows-emulator-stop-and-start', async ({ c
   await markPage(page);
 
   await lines.line(
-    'Stop that emulator while the page stays open → without a reload the line reads "Not started on port `<port>`" and shows the link "Connection status"; the `h1` and "Studio has no screen for Amazon Kinesis yet." are still shown',
+    'Stop that emulator while the page stays open → without a reload the line reads "Not started on port `<port>`" and shows the link "Connection status"; the `h1` and "Studio has no screen for Amazon Route 53 yet." are still shown',
     async () => {
       await emulator.stop();
       await expectLine(page, notStartedOn(emulator.port));
@@ -400,7 +400,7 @@ test('studio.aws-area-emulator-line-shows-engine-unreachable', async ({ ctx, pag
   const fresh = await context.newPage();
 
   await lines.line(
-    'Open `/aws/kinesis` in a fresh page while the engine is stopped → the page still shows its `h1`, crumbs and "Go to Home", and the line reads "The EmuForge engine at `<engine origin>` is not answering"',
+    'Open `/aws/route53` in a fresh page while the engine is stopped → the page still shows its `h1`, crumbs and "Go to Home", and the line reads "The EmuForge engine at `<engine origin>` is not answering"',
     async () => {
       await open(fresh, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
       await expect
@@ -484,7 +484,7 @@ test('studio.aws-area-emulator-line-keyboard-and-layout', async ({ ctx, page }) 
   );
 
   await lines.line(
-    'With the emulator stopped, fresh load of `/aws/kinesis`, Tab on from the current-page crumb "Kinesis" → the next stop is "Connection status", with a visible focus indicator, and the one after is "Go to Home" (changed, issue 45 PM decision)',
+    'With the emulator stopped, fresh load of `/aws/route53`, Tab on from the current-page crumb "Route 53" → the next stop is "Connection status", with a visible focus indicator, and the one after is "Go to Home" (changed, issue 45 PM decision)',
     async () => {
       await emulatorIs('stopped');
       await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
@@ -501,7 +501,7 @@ test('studio.aws-area-emulator-line-keyboard-and-layout', async ({ ctx, page }) 
   );
 
   await lines.line(
-    'With the emulator stopped, fresh load of `/aws/kinesis`, "Skip to content", Enter → focus is on the content target named "Amazon Kinesis", and the next Tab reaches "Connection status"',
+    'With the emulator stopped, fresh load of `/aws/route53`, "Skip to content", Enter → focus is on the content target named "Amazon Route 53", and the next Tab reaches "Connection status"',
     async () => {
       await emulatorIs('stopped');
       await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
@@ -515,7 +515,7 @@ test('studio.aws-area-emulator-line-keyboard-and-layout', async ({ ctx, page }) 
   );
 
   await lines.line(
-    "Each of `/aws`, `/aws/kinesis`, `/aws/does-not-exist`, connected and with the emulator stopped → the page does not scroll sideways, and every part of the emulator line is inside the page's width — 1280 and 390 wide, light and dark",
+    "Each of `/aws`, `/aws/route53`, `/aws/does-not-exist`, connected and with the emulator stopped → the page does not scroll sideways, and every part of the emulator line is inside the page's width — 1280 and 390 wide, light and dark",
     async () => {
       const found: string[] = [];
       for (const state of ['running', 'stopped'] as const) {
@@ -593,7 +593,7 @@ test('studio.aws-area-shows-no-image', async ({ ctx, page, context }) => {
     if (isImageRequest(request)) requested.push(request.url());
   });
 
-  // Open each of `/aws`, `/aws/kinesis`, `/aws/does-not-exist` → the area holds no `img`, `picture` or `image`
+  // Open each of `/aws`, `/aws/route53`, `/aws/does-not-exist` → the area holds no `img`, `picture` or `image`
   // element and no element whose background is an image file, and the page requested no image file for the area
   // (Cloudscape's own inline interface icons are not image files).
   const found: string[] = [];

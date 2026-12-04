@@ -328,10 +328,10 @@ test('studio.aws-landing-every-declared-service-has-its-parts', async ({ ctx, pa
   );
 
   await lines.line(
-    'Open `/aws/kinesis` (a service without screens) → its "no screen yet" page as before: the `h1` "Amazon Kinesis", "Studio has no screen for Amazon Kinesis yet.", no "Resource kinds"',
+    'Open `/aws/route53` (a service without screens) → its "no screen yet" page as before: the `h1` "Amazon Route 53", "Studio has no screen for Amazon Route 53 yet.", no "Resource kinds"',
     async () => {
       expect(NO_SCREEN_SERVICE, 'the service without screens the line names').toEqual(
-        expect.objectContaining({ label: 'Amazon Kinesis', path: '/aws/kinesis' }),
+        expect.objectContaining({ label: 'Amazon Route 53', path: '/aws/route53' }),
       );
       await page.goto(NO_SCREEN_SERVICE.path);
       await expectNoScreenYet(page, NO_SCREEN_SERVICE.label, NO_SCREEN_SERVICE.path);
