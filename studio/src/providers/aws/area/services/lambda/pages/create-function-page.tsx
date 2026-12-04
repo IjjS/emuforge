@@ -134,8 +134,13 @@ function nameMessage(name: string): string | undefined {
 
 /** What "Handler" says a handler is, with an example in the language of the runtime `runtime`. */
 function handlerDescription(runtime: string | undefined): string {
-  const example = offeredRuntime(runtime)?.language === 'python' ? 'lambda_function.lambda_handler' : 'index.handler';
-  return `The function the emulator calls, as file.function: for example ${example}.`;
+  if (runtime?.startsWith('python')) {
+    return 'The function the emulator calls, as file.function: for example lambda_function.lambda_handler.';
+  }
+  if (runtime?.startsWith('nodejs')) {
+    return 'The function the emulator calls, as file.function: for example index.handler.';
+  }
+  return 'The entry point the emulator calls. Use the handler format for the selected runtime.';
 }
 
 /** The message under "File" for a file that is no .zip archive. */

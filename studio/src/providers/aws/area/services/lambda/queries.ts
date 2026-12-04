@@ -457,7 +457,7 @@ export function useFunctionReading({
 // ---------------------------------------------------------------------------------------------------------------
 /** Read only until all held values are found or the choice source is exhausted. */
 export function useHeldChoices<T>(source: ChoiceSource<T>, values: readonly string[]) {
-  return useQuery({
+  const query = useQuery({
     queryKey: [...source.key, 'held', source.endpoint, values],
     enabled: source.endpoint !== undefined && values.length > 0,
     queryFn: async ({ signal }) => {
@@ -478,7 +478,12 @@ export function useHeldChoices<T>(source: ChoiceSource<T>, values: readonly stri
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
-  }).data;
+  });
+  return {
+    items: query.data,
+    failure: query.isError ? requestFailure(source.operation, query.error) : undefined,
+    refresh: () => void query.refetch(),
+  };
 }
 
 // Tags read independently so waiting on ListTags never delays a save or replaces the function's page.
@@ -536,7 +541,7 @@ export function useDeleteFunctions(endpoint: string | undefined) {
     onSettled: (result, _error, submission) => {
       if (!submission.controller.signal.aborted || result?.interrupted) {
         for (const name of result?.deleted ?? []) {
-          void client.invalidateQueries({ queryKey: functionTagsKey(submission.endpoint, name) });
+          void client.cancelQueries({ queryKey: functionTagsKey(submission.endpoint, name) });
         }
         return client.invalidateQueries({ queryKey: generationKey(submission.endpoint) });
       }

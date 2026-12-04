@@ -71,7 +71,7 @@ export function EditRuntimeDialog({ fn, name, engineOrigin, ready, onClose }: Ed
           onClose();
         },
         onError: (failed) => {
-          setFailure(actionFailureItem(failed, `Saving the runtime settings of ${name}`, engineOrigin));
+          setFailure(actionFailureItem(failed, failed.operation, engineOrigin));
         },
       },
     );

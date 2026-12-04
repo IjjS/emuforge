@@ -604,22 +604,32 @@ it.each([
 });
 
 it('keeps Kinesis choices when the earlier queue read arrives late', async () => {
-  let resolveQueues!: (response: Response) => void;
-  const queues = new Promise<Response>((resolve) => {
-    resolveQueues = resolve;
+  let resolveAttributes!: (response: Response) => void;
+  const attributes = new Promise<Response>((resolve) => {
+    resolveAttributes = resolve;
   });
-  const listQueues = vi.fn(() => queues);
-  choices = (operation, body) => (operation === 'ListQueues' ? listQueues() : choiceAnswer(operation, body));
+  const fifoAttributes = vi.fn(() => attributes);
+  choices = (operation, body) =>
+    operation === 'GetQueueAttributes' && (body as { QueueUrl: string }).QueueUrl.endsWith('.fifo')
+      ? fifoAttributes()
+      : choiceAnswer(operation, body);
   open();
   const { dialog } = await add();
   chooseType(dialog, 'sqs');
   selectOf(dialog, 'Queue').openDropdown();
-  await waitFor(() => expect(listQueues).toHaveBeenCalledOnce());
+  await waitFor(() => expect(fifoAttributes).toHaveBeenCalledOnce());
   chooseType(dialog, 'kinesis');
   const streams = selectOf(dialog, 'Stream');
   streams.openDropdown();
   await waitFor(() => required(streams.findDropdown().findOptionByValue(STREAM_ARN)));
-  await act(async () => resolveQueues(choiceAnswer('ListQueues', {})));
-  expect(streams.findDropdown().findOptionByValue(STREAM_ARN)).not.toBeNull();
-  expect(streams.findDropdown().findOptionByValue(SOURCE_ARN)).toBeNull();
+  await act(async () => {
+    resolveAttributes(Response.json({ Attributes: { QueueArn: FIFO_ARN } }));
+    await fifoAttributes.mock.results[0]?.value;
+  });
+  expect(
+    streams
+      .findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().getAttribute('data-value')),
+  ).toEqual([STREAM_ARN]);
 });

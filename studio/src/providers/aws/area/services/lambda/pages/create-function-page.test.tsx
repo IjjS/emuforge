@@ -1461,9 +1461,22 @@ describe('the optional settings and runtime compatibility (issue 680, F1)', () =
     expect(screen.getByText('The function reports architecture arm64.')).toBeInTheDocument();
   });
 
+  it.each([
+    ['python3.8', 'The function the emulator calls, as file.function: for example lambda_function.lambda_handler.'],
+    ['nodejs16.x', 'The function the emulator calls, as file.function: for example index.handler.'],
+    ['java21', 'The entry point the emulator calls. Use the handler format for the selected runtime.'],
+  ])('describes the ZIP handler for %s', async (runtime, description) => {
+    await openForm();
+    chooseRuntime(runtime);
+    expect(norm(formField('Handler')?.findDescription()?.getElement().textContent)).toBe(description);
+  });
+
   it('switches to ZIP for a runtime without starter code and makes the starter available again on returning', async () => {
     await openForm();
 
+    fireEvent.click(radio('Upload a .zip file'));
+    fireEvent.change(handlerField(), { target: { value: 'app.handler' } });
+    fireEvent.click(radio('Starter code'));
     chooseRuntime('java21');
     expect(radio('Upload a .zip file')).toBeChecked();
     expect(radio('Starter code')).toBeDisabled();
