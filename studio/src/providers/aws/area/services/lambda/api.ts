@@ -1,5 +1,6 @@
 import { AttachRolePolicyCommand, CreateRoleCommand, IAMClient } from '@aws-sdk/client-iam';
 import {
+  type Architecture,
   CreateFunctionCommand,
   CreateFunctionUrlConfigCommand,
   DeleteFunctionCommand,
@@ -13,6 +14,7 @@ import {
   LambdaClient,
   ListFunctionsCommand,
   type ListFunctionsCommandOutput,
+  ListTagsCommand,
   UpdateFunctionCodeCommand,
   UpdateFunctionConfigurationCommand,
   type UpdateFunctionConfigurationCommandInput,
@@ -25,6 +27,7 @@ import {
   sendRequest,
   type RequestFailure,
 } from '../../../../../lib/aws/request';
+import type { TagRow } from '../../lib/tag-rows';
 import { canMatch, readRun } from './marker';
 import { starterCode } from './starter-code';
 import { storedZip } from './zip';
@@ -99,6 +102,11 @@ export interface LambdaFunction extends FunctionSummary {
   architectures?: string[];
   /** `MemorySize`, in MB. */
   memorySize?: number;
+  ephemeralStorage?: number;
+  kmsKeyArn?: string;
+  subnetIds?: string[];
+  securityGroupIds?: string[];
+  vpcId?: string;
   /** `Timeout`, in seconds. */
   timeout?: number;
   /** `Role`, the execution role's ARN. */
@@ -150,6 +158,7 @@ export class LambdaRequestError extends Error {
 
 export const LIST_FUNCTIONS = 'ListFunctions';
 export const GET_FUNCTION = 'GetFunction';
+export const LIST_TAGS = 'ListTags';
 export const GET_FUNCTION_URL_CONFIG = 'GetFunctionUrlConfig';
 export const CREATE_FUNCTION_URL_CONFIG = 'CreateFunctionUrlConfig';
 export const DELETE_FUNCTION_URL_CONFIG = 'DeleteFunctionUrlConfig';
@@ -413,6 +422,8 @@ function toFunction(output: GetFunctionCommandOutput, url: FunctionUrl): LambdaF
   const optional: [keyof LambdaFunction, unknown][] = [
     ['arn', configuration.FunctionArn],
     ['handler', configuration.Handler],
+    ['kmsKeyArn', configuration.KMSKeyArn],
+    ['vpcId', configuration.VpcConfig?.VpcId],
     ['logGroup', configuration.LoggingConfig?.LogGroup],
     ['state', configuration.State],
     ['stateReason', configuration.StateReason],
@@ -432,7 +443,12 @@ function toFunction(output: GetFunctionCommandOutput, url: FunctionUrl): LambdaF
   if (architectures.length > 0) {
     fn.architectures = architectures;
   }
+  const subnetIds = configuration.VpcConfig?.SubnetIds?.filter(Boolean);
+  const securityGroupIds = configuration.VpcConfig?.SecurityGroupIds?.filter(Boolean);
+  if (subnetIds?.length) fn.subnetIds = subnetIds;
+  if (securityGroupIds?.length) fn.securityGroupIds = securityGroupIds;
   const numbers: [keyof LambdaFunction, unknown][] = [
+    ['ephemeralStorage', configuration.EphemeralStorage?.Size],
     ['memorySize', configuration.MemorySize],
     ['timeout', configuration.Timeout],
     ['codeSize', configuration.CodeSize],
@@ -901,10 +917,23 @@ export async function updateFunctionCode(
   name: string,
   zipFile: Uint8Array,
   signal: AbortSignal,
+  architecture?: Architecture,
 ): Promise<void> {
   const client = lambdaClient(endpoint);
-  const command = new UpdateFunctionCodeCommand({ FunctionName: name, ZipFile: zipFile });
+  const command = new UpdateFunctionCodeCommand({
+    FunctionName: name,
+    ZipFile: zipFile,
+    ...(architecture === undefined ? {} : { Architectures: [architecture] }),
+  });
   await sendRequest(UPDATE_FUNCTION_CODE, (abortSignal) => client.send(command, { abortSignal }), signal);
+}
+
+/** Reads the tags of the function ARN, in the order returned by the emulator. */
+export async function listFunctionTags(endpoint: string, arn: string, signal: AbortSignal): Promise<TagRow[]> {
+  const client = lambdaClient(endpoint);
+  const command = new ListTagsCommand({ Resource: arn });
+  const answer = await sendRequest(LIST_TAGS, (abortSignal) => client.send(command, { abortSignal }), signal);
+  return Object.entries(answer.Tags ?? {}).map(([key, value]) => ({ key, value }));
 }
 
 /** Reads the version ARNs in the order the function uses them. */
@@ -926,6 +955,10 @@ export interface ConfigurationChange {
   description?: string;
   memorySize?: number;
   timeout?: number;
+  ephemeralStorage?: number;
+  role?: string;
+  kmsKeyArn?: string;
+  vpcConfig?: { subnetIds: readonly string[]; securityGroupIds: readonly string[] };
   /** The whole map of variables, in this order; an empty list removes them all. */
   variables?: readonly EnvironmentVariable[];
   /** The whole ordered list of version ARNs; an empty list detaches them all. */
@@ -957,6 +990,21 @@ export async function updateFunctionConfiguration(
   }
   if (change.timeout !== undefined) {
     input.Timeout = change.timeout;
+  }
+  if (change.ephemeralStorage !== undefined) {
+    input.EphemeralStorage = { Size: change.ephemeralStorage };
+  }
+  if (change.role !== undefined) {
+    input.Role = change.role;
+  }
+  if (change.kmsKeyArn !== undefined) {
+    input.KMSKeyArn = change.kmsKeyArn;
+  }
+  if (change.vpcConfig !== undefined) {
+    input.VpcConfig = {
+      SubnetIds: [...change.vpcConfig.subnetIds],
+      SecurityGroupIds: [...change.vpcConfig.securityGroupIds],
+    };
   }
   if (change.variables !== undefined) {
     input.Environment = { Variables: Object.fromEntries(change.variables.map(({ key, value }) => [key, value])) };
