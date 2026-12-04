@@ -9,7 +9,7 @@ import type { Ref } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import { ValueText } from '../../../components/value-text';
-import type { Role } from '../api';
+import type { Role, Tag } from '../api';
 import {
   descriptionText,
   isServiceLinked,
@@ -84,6 +84,26 @@ export function BoundarySection({ role }: { role: Role }) {
       <Box variant="p">
         <CopyValue label="Permissions boundary" value={role.permissionsBoundary} none="Not set" />
       </Box>
+    </Container>
+  );
+}
+
+/** The tags read with an IAM role or policy. */
+export function IamTagsSection({ tags = [] }: { tags?: readonly Tag[] | undefined }) {
+  return (
+    <Container header={<Header variant="h2">Tags</Header>}>
+      {tags.length === 0 ? (
+        NO_VALUE
+      ) : (
+        <KeyValuePairs
+          columns={3}
+          minColumnWidth={SUMMARY_COLUMN_MIN_WIDTH}
+          items={tags.map(({ key, value }) => ({
+            label: <ValueText kind="text" value={key} />,
+            value: <ValueText kind="text" value={value} />,
+          }))}
+        />
+      )}
     </Container>
   );
 }

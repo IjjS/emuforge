@@ -393,7 +393,7 @@ const DURATION_VALUES: Readonly<Record<string, string>> = {
   '4 hours': '14400',
   '8 hours': '28800',
   '12 hours': '43200',
-  'Custom duration': 'custom',
+  Custom: 'custom',
 };
 
 function chooseDuration(dialog: HTMLElement, label: string) {
@@ -407,15 +407,19 @@ function chooseDuration(dialog: HTMLElement, label: string) {
   expect(durationShown(dialog)).toBe(label);
 }
 
-function optionLabels(dialog: HTMLElement): string[] {
+function expectDurationOptions(dialog: HTMLElement) {
   const select = durationSelect(dialog);
   select.openDropdown();
-  const labels = select
-    .findDropdown()
-    .findOptions()
-    .map((option) => (option.getElement().textContent ?? '').trim());
+  const dropdown = select.findDropdown();
+  expect(dropdown.findOptions()).toHaveLength(6);
+  for (const [label, value] of Object.entries(DURATION_VALUES)) {
+    const option = dropdown.findOptionByValue(value)?.getElement();
+    expect(option).toHaveTextContent(label);
+    expect(option).toHaveTextContent(
+      value === 'custom' ? 'A number of seconds from 3600 to 43200.' : `Sends ${value} seconds.`,
+    );
+  }
   select.findTrigger().click();
-  return labels;
 }
 
 function secondsField(dialog: HTMLElement): HTMLInputElement | null {
@@ -519,33 +523,33 @@ describe('the dialog', () => {
 
     expect(descriptionField(dialog).value).toBe('d');
     expect(durationShown(dialog)).toBe('2 hours');
-    expect(optionLabels(dialog)).toEqual(['1 hour', '2 hours', '4 hours', '8 hours', '12 hours', 'Custom duration']);
+    expectDurationOptions(dialog);
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     expect(saveButton(dialog)).toHaveTextContent('Save changes');
     expect(secondsField(dialog)).toBeNull();
   });
 
-  it('a role with 5400 seconds: "Custom duration" with "Seconds" 5400; "Custom duration" chosen on another role: "Seconds" appears', async () => {
+  it('a role with 5400 seconds: "Custom" with "Seconds" 5400; "Custom" chosen on another role: "Seconds" appears', async () => {
     const { dialog, unmount } = await openDialog({ name: 'odd-duration', maxSessionDuration: 5400 });
 
-    expect(durationShown(dialog)).toBe('Custom duration');
+    expect(durationShown(dialog)).toBe('Custom');
     expect(secondsField(dialog)?.value).toBe('5400');
     unmount();
 
     const other = await openDialog({ name: 'plain-role' });
     expect(durationShown(other.dialog)).toBe('1 hour');
     expect(secondsField(other.dialog)).toBeNull();
-    chooseDuration(other.dialog, 'Custom duration');
+    chooseDuration(other.dialog, 'Custom');
     expect(secondsField(other.dialog)).not.toBeNull();
   });
 });
 
 describe('the constraint texts (issue 467, R4)', () => {
-  it('as opened: under "Description" "Up to 1000 characters."; "Custom duration": under "Seconds" "A whole number from 3600 to 43200."; no message under either', async () => {
+  it('as opened: under "Description" "Up to 1000 characters."; "Custom": under "Seconds" "A whole number from 3600 to 43200."; no message under either', async () => {
     const { dialog } = await openDialog(ROLE_D);
 
     expect(fieldTexts(dialog, 'Description')).toEqual({ constraint: 'Up to 1000 characters.', error: null });
-    chooseDuration(dialog, 'Custom duration');
+    chooseDuration(dialog, 'Custom');
     expect(fieldTexts(dialog, 'Seconds')).toEqual({
       constraint: 'A whole number from 3600 to 43200.',
       error: null,
@@ -557,7 +561,7 @@ describe('the constraint texts (issue 467, R4)', () => {
     const { dialog } = await openDialog(ROLE_D);
 
     typeDescription(dialog, 'x'.repeat(1001));
-    chooseDuration(dialog, 'Custom duration');
+    chooseDuration(dialog, 'Custom');
     typeSeconds(dialog, '3599');
     save(dialog);
 
@@ -606,7 +610,7 @@ describe('the rules at "Save changes"', () => {
     async (seconds) => {
       const { dialog } = await openDialog(ROLE_D);
 
-      chooseDuration(dialog, 'Custom duration');
+      chooseDuration(dialog, 'Custom');
       typeSeconds(dialog, seconds);
       save(dialog);
 
@@ -618,7 +622,7 @@ describe('the rules at "Save changes"', () => {
   it.each(['3600', '43200'])('"Seconds" %s: sent', async (seconds) => {
     const { dialog } = await openDialog(ROLE_D);
 
-    chooseDuration(dialog, 'Custom duration');
+    chooseDuration(dialog, 'Custom');
     typeSeconds(dialog, seconds);
     save(dialog);
 
@@ -666,10 +670,10 @@ describe('saving', () => {
     expect(lastUpdate()).toEqual({ name: 'team-role', description: 'd', duration: '14400' });
   });
 
-  it('"Custom duration" with 5000: the update carries 5000', async () => {
+  it('"Custom" with 5000: the update carries 5000', async () => {
     const { dialog } = await openDialog(ROLE_D);
 
-    chooseDuration(dialog, 'Custom duration');
+    chooseDuration(dialog, 'Custom');
     typeSeconds(dialog, '5000');
     save(dialog);
 

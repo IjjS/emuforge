@@ -17,26 +17,28 @@ import type { EntityType, Messages, TrustedEntityValues } from './create-role-ru
 
 /** The suggestions of "Service or use case": a fixed list of principals in Studio (R6.3). */
 const SERVICE_PRINCIPALS = [
-  'ec2.amazonaws.com',
-  'lambda.amazonaws.com',
-  'ecs-tasks.amazonaws.com',
-  'states.amazonaws.com',
-  'events.amazonaws.com',
-  'apigateway.amazonaws.com',
-  'cloudformation.amazonaws.com',
+  ['ec2.amazonaws.com', 'EC2'],
+  ['lambda.amazonaws.com', 'Lambda'],
+  ['ecs-tasks.amazonaws.com', 'ECS tasks'],
+  ['states.amazonaws.com', 'Step Functions'],
+  ['events.amazonaws.com', 'EventBridge'],
+  ['apigateway.amazonaws.com', 'API Gateway'],
+  ['cloudformation.amazonaws.com', 'CloudFormation'],
 ] as const;
 
-const SERVICE_OPTIONS: AutosuggestProps.Options = SERVICE_PRINCIPALS.map((value) => ({ value }));
+const SERVICE_OPTIONS: AutosuggestProps.Options = SERVICE_PRINCIPALS.map(([value, name]) => ({
+  value,
+  description: `${name} may assume the role.`,
+}));
 
-const ENTITY_TYPES: readonly { value: EntityType; label: string }[] = [
-  { value: 'aws-service', label: 'AWS service' },
-  { value: 'aws-account', label: 'AWS account' },
-  { value: 'custom', label: 'Custom trust policy' },
+const ENTITY_TYPES: { value: EntityType; label: string; description: string }[] = [
+  { value: 'aws-service', label: 'AWS service', description: 'A service of the emulator may assume the role.' },
+  { value: 'aws-account', label: 'AWS account', description: 'Principals of an account may assume the role.' },
+  { value: 'custom', label: 'Custom trust policy', description: 'The trust policy is written by hand.' },
 ];
 
 /** The description of "Service or use case" (issue 492, R5): help about the emulator, not a rule the form keeps. */
-const SERVICE_HELP =
-  'Enter the principal of the service that may assume the role, written as a host name. The emulator accepts one that names no service.';
+const SERVICE_HELP = "Any service principal is accepted. The emulator lists none, so the suggestions are Studio's own.";
 const CUSTOM_HELP = 'The emulator refuses a document that is not JSON or has no statement list.';
 /** The constraint text of "Account ID" (issue 467, requirement R4): the form's own rule, narrower than the emulator's. */
 export const ACCOUNT_ID_RULE = '12 digits.';
@@ -79,7 +81,7 @@ export function TrustedEntityStep({
           <Tiles
             ariaLabel="Trusted entity type"
             value={values.type}
-            items={ENTITY_TYPES.map(({ value, label }) => ({ value, label }))}
+            items={ENTITY_TYPES}
             onChange={({ detail }) => {
               onChange({ type: detail.value as EntityType });
             }}

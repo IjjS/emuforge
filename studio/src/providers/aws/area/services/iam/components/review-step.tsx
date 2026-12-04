@@ -11,14 +11,16 @@ import type { ReactNode, RefObject } from 'react';
 
 import './create-role.css';
 import { ValueText } from '../../../components/value-text';
+import type { TagsFieldRef } from '../../../components/tags-field';
+import type { TagRow } from '../../../lib/tag-rows';
 import type { Policy } from '../api';
-import type { EditorTag, Messages } from './create-role-rules';
+import { PATH_CONSTRAINT, type Messages } from './create-role-rules';
 import { NAME_COLUMN_MIN_WIDTH } from './page-parts';
 import { RoleTags } from './role-tags';
 
 // Step 3 of "Create role", "Name, review, and create" (issue 82, requirement R6.5): "Role details", the review of
-// the two earlier steps with "Edit", and "Add tags" (`role-tags.tsx`). The trust policy is the text that
-// will be sent; every value is rendered as text. The two fields of "Role details" state their rule from the start
+// the two earlier steps with "Edit", and the tags field (`role-tags.tsx`). The trust policy is the text that
+// will be sent; every value is rendered as text. The fields of "Role details" state their rule from the start
 // (issue 467, requirement R4).
 
 const STEP_1_INCOMPLETE = 'Step 1 is not complete.';
@@ -30,8 +32,9 @@ export const DESCRIPTION_RULE = 'Up to 1000 characters.';
 export interface ReviewStepProps {
   name: string;
   description: string;
-  tags: readonly EditorTag[];
-  onChange: (change: { name?: string; description?: string; tags?: readonly EditorTag[] }) => void;
+  path: string;
+  tags: readonly TagRow[];
+  onChange: (change: { name?: string; description?: string; path?: string; tags?: readonly TagRow[] }) => void;
   /** The trust policy that will be sent; `undefined` while step 1 is not complete. */
   trustPolicy: string | undefined;
   policies: readonly Policy[];
@@ -40,7 +43,8 @@ export interface ReviewStepProps {
   /** The fields of step 3 that focus can be moved to, and the tag editor's holder. */
   nameRef: RefObject<InputProps.Ref | null>;
   descriptionRef: RefObject<TextareaProps.Ref | null>;
-  tagsRef: RefObject<HTMLDivElement | null>;
+  pathRef: RefObject<InputProps.Ref | null>;
+  tagsRef: RefObject<TagsFieldRef | null>;
   /** The failure of "Create role", above the wizard's buttons. */
   failure: ReactNode;
 }
@@ -49,6 +53,7 @@ export interface ReviewStepProps {
 export function ReviewStep({
   name,
   description,
+  path,
   tags,
   onChange,
   trustPolicy,
@@ -57,6 +62,7 @@ export function ReviewStep({
   messages,
   nameRef,
   descriptionRef,
+  pathRef,
   tagsRef,
   failure,
 }: ReviewStepProps) {
@@ -70,6 +76,15 @@ export function ReviewStep({
               value={name}
               onChange={({ detail }) => {
                 onChange({ name: detail.value });
+              }}
+            />
+          </FormField>
+          <FormField label="Path" constraintText={PATH_CONSTRAINT} errorText={messages.path}>
+            <Input
+              ref={pathRef}
+              value={path}
+              onChange={({ detail }) => {
+                onChange({ path: detail.value });
               }}
             />
           </FormField>
@@ -149,6 +164,7 @@ export function ReviewStep({
       />
       <RoleTags
         tags={tags}
+        validation={messages.tags}
         onChange={(changed) => {
           onChange({ tags: changed });
         }}

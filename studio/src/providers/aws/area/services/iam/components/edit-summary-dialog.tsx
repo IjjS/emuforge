@@ -35,7 +35,7 @@ const SECONDS_OUT_OF_RANGE = 'Enter a whole number from 3600 to 43200.';
 
 const CUSTOM = 'custom';
 
-/** The select's options, in order (R5.5): five durations, then "Custom duration". */
+/** The select's options, in order (R5.5): five durations, then "Custom". */
 const DURATIONS: readonly { seconds: number; label: string }[] = [
   { seconds: 3600, label: '1 hour' },
   { seconds: 7200, label: '2 hours' },
@@ -44,16 +44,26 @@ const DURATIONS: readonly { seconds: number; label: string }[] = [
   { seconds: 43200, label: '12 hours' },
 ];
 
+const CUSTOM_OPTION: SelectProps.Option = {
+  value: CUSTOM,
+  label: 'Custom',
+  description: 'A number of seconds from 3600 to 43200.',
+};
+
 const OPTIONS: SelectProps.Option[] = [
-  ...DURATIONS.map(({ seconds, label }) => ({ value: String(seconds), label })),
-  { value: CUSTOM, label: 'Custom duration' },
+  ...DURATIONS.map(({ seconds, label }) => ({
+    value: String(seconds),
+    label,
+    description: `Sends ${String(seconds)} seconds.`,
+  })),
+  CUSTOM_OPTION,
 ];
 
 function optionOf(value: string): SelectProps.Option {
-  return OPTIONS.find((option) => option.value === value) ?? { value: CUSTOM, label: 'Custom duration' };
+  return OPTIONS.find((option) => option.value === value) ?? CUSTOM_OPTION;
 }
 
-/** What the select shows at start: the role's duration, or "Custom duration" when it is none of the five. */
+/** What the select shows at start: the role's duration, or "Custom" when it is none of the five. */
 function startChoice(seconds: number | undefined): { choice: string; seconds: string } {
   const read = seconds ?? SECONDS_MIN;
   return DURATIONS.some((duration) => duration.seconds === read)

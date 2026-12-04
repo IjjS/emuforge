@@ -23,7 +23,7 @@ import { readFailureState, type ReadFailureState } from '../components/failures'
 import { useAnnouncer } from '../components/page-parts';
 import { Quoted } from '../components/quoted';
 import { PermissionsTab } from '../components/permissions-tab';
-import { SummarySection } from '../components/role-sections';
+import { IamTagsSection, SummarySection } from '../components/role-sections';
 import { ReadFailure } from '../components/states';
 import { TrustTab } from '../components/trust-tab';
 
@@ -274,6 +274,7 @@ export function RolePage({ connection, params }: ScreenPageProps) {
                 ),
             }))}
           />
+          <IamTagsSection tags={found.role.tags} />
         </SpaceBetween>
       );
       break;
