@@ -19,7 +19,7 @@ LED = ("worker", "rev", "crit")
 LED_NAME = re.compile(r"i([0-9]+)-(worker|rev|crit)(?:-.+)?")  # the roles of the panes a plan opens and hears
 READY_LINES = ("STAGE READY", "UNIT READY", "ISSUE READY", "BLOCKED", "DONE")
 LOGGED_LINES = ("REVIEWED", "RESET READY", "WAITING")
-PLAN_RESET = re.compile(r"^STAGE READY i[0-9]+-plan reset (plan-set|impl|tests)$")
+PLAN_RESET = re.compile(r"^STAGE READY i[0-9]+-plan reset (requirement|plan-set|impl|tests-service|tests)$")
 MACHINE = re.compile(r"^BLOCKED \S+ (memory|thermal|depends emulator image)\b")  # a pane's line about the machine
 
 

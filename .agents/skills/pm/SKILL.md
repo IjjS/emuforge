@@ -269,12 +269,16 @@ flow step 1:
 
 ## Events
 
+An issue whose `brief.json` has no `plan_context` keeps the workflow it began with: no `reset requirement`,
+no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.
+
 | line | you do |
 |---|---|
 | `EVENT emulator-image refreshed <before> -> <after>` | the emulator version changed: run the full checks on `main`, as `Next issue` allows. That is `pm-check .` in your own checkout. File each check it fails that no open issue lists with `--source finder`; the line goes into the next report to the owner |
 | `EVENT emulator-image failed <reason>` | `aws-emulator` was left as it was: the refresh is not retried, in a loop or otherwise; the line goes into the next report to the owner, with `.pm/run/emulator-image-refresh.log` |
 | `EVENT ready <pane> ISSUE READY feat/<id> report=…` | flow step 2 for that issue |
-| `EVENT ready <plan> STAGE READY reset <stage>` | the plan has reached a [fixed reset point](../pm-plan/references/state.md). Read its newest entry with `pm-state last <id> plan`, then run `pm-pane reset <plan>`. The plan resumes from the entry |
+| `EVENT ready <plan> STAGE READY <plan> reset <stage>` | the plan has reached a [fixed reset point](../pm-plan/references/state.md): `requirement`, `plan-set`, `impl` or `tests`. Read its newest entry with `pm-state last <id> plan` and confirm the next action before `pm-pane reset <plan>`. The plan resumes from the entry |
+| `EVENT ready <plan> STAGE READY <plan> reset tests-service` | the plan has committed an integration test service's changes. Read its newest entry with `pm-state last <id> plan` and confirm the next service before `pm-pane reset <plan>` |
 | `EVENT ready <pane> STAGE READY …` | a harness-engineer's plan: read its `output/plan.md` and answer once (flow step 1); for an issue begun before issue 478, the next step of that issue's flow |
 | `EVENT ready <pane> UNIT READY <branch>` | a harness-engineer: judge its change and merge it (flow step 1); for an issue begun before issue 478, note it in `state.md` and take it when its turn in the order comes |
 | `EVENT ready <pane> DONE <what>` | a post-processing order finished: note it; report at ② or in three lines if ② already went |

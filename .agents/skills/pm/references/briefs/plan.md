@@ -10,3 +10,8 @@ References, fresh from disk: {{plan_refs}}.
 
 This issue's design stage: {{design_step}}
 Review brief: `{{root}}/.pm/issue-{{issue}}/brief-rev.md`.
+
+The issue's workflow is recorded in `.pm/issue-{{issue}}/brief.json`. With `plan_context: split`, follow the
+requirement and service resets and the correction-only review rounds in the plan guide. An issue whose
+`brief.json` has no `plan_context` keeps the workflow it began with: no `reset requirement`, no
+`reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.

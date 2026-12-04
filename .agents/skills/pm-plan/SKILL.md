@@ -40,3 +40,7 @@ when a pane or the machine reports. If you find a fault outside the issue, follo
 This order applies when `brief.json` has `review_order: split`. An already-briefed issue with
 `lead: plan` and no review order finishes under its prior stages. Read the earlier order with
 `git show c9843ccb:.agents/skills/pm/references/lead.md`.
+
+The requirement and service resets and correction-only re-reviews apply with `plan_context: split` in
+`brief.json`. An issue whose `brief.json` has no `plan_context` keeps the workflow it began with: no
+`reset requirement`, no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.
