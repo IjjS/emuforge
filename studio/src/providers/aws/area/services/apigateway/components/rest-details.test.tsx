@@ -190,3 +190,31 @@ it.each(['earlier read first', 'save read first'])('keeps the new fields and fla
     expectSaved();
   }
 });
+
+it.each([{ owner: 'local', purpose: '<test>' }, undefined])('shows a separate Tags container for %j', (tags) => {
+  const { container } = render(
+    <RestDetails api={{ name: 'API', tags: tags }} apiId="api" endpoint={undefined} onRefresh={vi.fn()} />,
+  );
+  const [details, tagSection] = createWrapper(container).findAllContainers();
+  expect(details?.findHeader()?.getElement()).toHaveTextContent('Details');
+  const detailsPairs = details && createWrapper(details.getElement()).findKeyValuePairs();
+  expect(detailsPairs?.findItems().map((pair) => pair.findLabel()?.getElement().textContent)).toEqual([
+    'Name',
+    'ID',
+    'Endpoint type',
+    'Description',
+    'Creation time',
+  ]);
+
+  expect(tagSection?.findHeader()?.getElement()).toHaveTextContent('Tags');
+  if (tags === undefined) {
+    expect(tagSection?.findContent().getElement()).toHaveTextContent(/^[-]$/);
+  } else {
+    const pairs = tagSection && createWrapper(tagSection.getElement()).findKeyValuePairs();
+    expect(
+      pairs
+        ?.findItems()
+        .map((pair) => [pair.findLabel()?.getElement().textContent, pair.findValue()?.getElement().textContent]),
+    ).toEqual(Object.entries(tags));
+  }
+});

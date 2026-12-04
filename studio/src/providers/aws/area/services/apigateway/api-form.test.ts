@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { apiFormChanged, apiNameError, initialApiForm } from './api-form';
+import { apiFormChanged, apiNameError, checkApiTags, initialApiForm, newApi } from './api-form';
 
 it.each([
   ['REST', 512],
@@ -23,4 +23,44 @@ it('detects changes to each field and treats a restored value as unchanged', () 
   expect(apiFormChanged(form)).toBe(true);
   form.name = '';
   expect(apiFormChanged(form)).toBe(false);
+});
+
+it.each([
+  [{ key: 'owner', value: 'second' }, undefined, 'This key is already used.'],
+  [{ key: 'aws:owner', value: '' }, undefined, 'A key cannot begin with “aws:”.'],
+  [{ key: 'k'.repeat(129), value: '' }, undefined, 'A key can have up to 128 characters.'],
+  [{ key: 'purpose', value: 'v'.repeat(257) }, 'A value can have up to 256 characters.', undefined],
+])('flags an invalid tag row %j while keeping a valid empty value', (row, valueError, keyError) => {
+  const valid = { key: 'owner', value: '' };
+  expect(checkApiTags([valid, row])).toEqual({
+    firstInvalid: 1,
+    errors: [undefined, keyError],
+    valueErrors: [undefined, valueError],
+    tags: [valid],
+  });
+});
+
+it('drops the REST source from the HTTP request while retaining the tags', () => {
+  const tags = { owner: '' };
+  const form = {
+    ...initialApiForm,
+    name: 'new-api',
+    source: {
+      id: 'original',
+      name: 'Original',
+      kind: 'REST' as const,
+      description: undefined,
+      createdDate: undefined,
+      endpointTypes: [],
+    },
+    tags: [{ key: 'owner', value: '' }],
+  };
+  expect(newApi(form, 'REST', tags)).toMatchObject({ cloneFrom: 'original', tags });
+  expect(newApi({ ...form, kind: 'HTTP' }, 'HTTP', tags)).toStrictEqual({
+    kind: 'HTTP',
+    name: 'new-api',
+    description: '',
+    defaultStage: 'create',
+    tags,
+  });
 });

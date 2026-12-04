@@ -215,3 +215,32 @@ it.each(['earlier', 'saved'] as const)(
     await waitFor(expectSaved);
   },
 );
+
+it.each([{ owner: 'local', purpose: '<test>' }, undefined])('shows a separate Tags container for %j', (tags) => {
+  const { container } = render(
+    <V2Details api={{ Name: 'API', Tags: tags }} id="api" endpoint={undefined} onRefresh={vi.fn()} />,
+  );
+  const [details, tagSection] = createWrapper(container).findAllContainers();
+  expect(details?.findHeader()?.getElement()).toHaveTextContent('Details');
+  const detailsPairs = details && createWrapper(details.getElement()).findKeyValuePairs();
+  expect(detailsPairs?.findItems().map((pair) => pair.findLabel()?.getElement().textContent)).toEqual([
+    'Name',
+    'ID',
+    'Protocol',
+    'Description',
+    'API endpoint',
+    'Creation time',
+  ]);
+
+  expect(tagSection?.findHeader()?.getElement()).toHaveTextContent('Tags');
+  if (tags === undefined) {
+    expect(tagSection?.findContent().getElement()).toHaveTextContent(/^[-]$/);
+  } else {
+    const pairs = tagSection && createWrapper(tagSection.getElement()).findKeyValuePairs();
+    expect(
+      pairs
+        ?.findItems()
+        .map((pair) => [pair.findLabel()?.getElement().textContent, pair.findValue()?.getElement().textContent]),
+    ).toEqual(Object.entries(tags));
+  }
+});
