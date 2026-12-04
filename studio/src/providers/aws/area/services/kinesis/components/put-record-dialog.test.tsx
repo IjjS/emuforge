@@ -160,6 +160,8 @@ it('shows the size refusal at Data with the code and message as returned', async
   expect(data).toHaveValue('first\nsecond');
   expect(onPut).not.toHaveBeenCalled();
   expect(submit).toBeEnabled();
+  change(data, 'shorter');
+  expect(dataField.findError()).toBeNull();
 });
 
 it('shows a 501 on PutRecord and makes the operation unavailable', async () => {

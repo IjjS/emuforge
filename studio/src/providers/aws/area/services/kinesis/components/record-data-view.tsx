@@ -11,6 +11,7 @@ import { recordData, RECORD_PREVIEW_LENGTH } from '../record-data';
 export function RecordDataView({ bytes }: { bytes: Uint8Array }) {
   const data = useMemo(() => recordData(bytes), [bytes]);
   const [open, setOpen] = useState(false);
+  const valueKind = data.kind === 'text' ? 'text' : 'name';
   const truncated = data.length > RECORD_PREVIEW_LENGTH;
   const encoding = data.kind === 'base64' && (
     <Box color="text-body-secondary">Shown as base64: this data is not UTF-8 text.</Box>
@@ -22,7 +23,7 @@ export function RecordDataView({ bytes }: { bytes: Uint8Array }) {
 
   return (
     <SpaceBetween size="xxs">
-      <ValueText kind="name" value={data.preview} none="-" />
+      <ValueText kind={valueKind} value={data.preview} none="-" />
       {encoding}
       {truncated && (
         <>
@@ -48,7 +49,7 @@ export function RecordDataView({ bytes }: { bytes: Uint8Array }) {
         >
           <SpaceBetween size="s">
             {encoding}
-            <CopyValue kind="name" label="data" value={data.value} />
+            <CopyValue kind={valueKind} label="data" value={data.value} />
           </SpaceBetween>
         </AreaModal>
       )}

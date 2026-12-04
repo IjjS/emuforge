@@ -119,7 +119,15 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
           constraintText="Sent as UTF-8 text."
           errorText={sizeRefused ? item?.content : undefined}
         >
-          <Textarea value={data} readOnly={pending} rows={5} onChange={({ detail }) => setData(detail.value)} />
+          <Textarea
+            value={data}
+            readOnly={pending}
+            rows={5}
+            onChange={({ detail }) => {
+              setData(detail.value);
+              if (sizeRefused) setFailure(undefined);
+            }}
+          />
         </FormField>
       </SpaceBetween>
     </AreaModal>
