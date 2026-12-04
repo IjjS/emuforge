@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|frame.language-menu|order-follows-the-machine-locale
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/app/frame.test.tsx studio-unit:src/i18n/language-provider.test.tsx
 Issue-Commit: 57e353a721746b167c3ead13dd9cf181cbd5eb08
 
 # Keep the language menu's order the same whatever the machine's locale

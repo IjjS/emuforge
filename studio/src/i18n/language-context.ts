@@ -15,7 +15,7 @@ export interface Language<K extends string = MessageKey> extends Messages<K> {
   readonly choice: string | null;
   /** The language the browser's languages resolved to at start. */
   readonly browser: string;
-  /** Every language Studio has, one per catalogue, in the order of their tags. */
+  /** Every language Studio has, one per catalogue, ordered by its own name using English collation (issue 750). */
   readonly languages: readonly LanguageName[];
   /** Choose a language by its tag, or `null` for "Browser language" (R2.4, R2.6). */
   readonly choose: (tag: string | null) => void;
