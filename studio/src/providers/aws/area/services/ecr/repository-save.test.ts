@@ -121,7 +121,7 @@ it('removes an edited key and then puts the renamed tag', async () => {
   expectSent(untagRepository, tagRepository);
   expect(untagRepository).toHaveBeenCalledWith(endpoint, arn, ['team'], signal);
   expect(tagRepository).toHaveBeenCalledWith(endpoint, arn, [renamed], signal);
-  expect(untagRepository).toHaveBeenCalledBefore(tagRepository);
+  expect(untagRepository).toHaveBeenCalledBefore(vi.mocked(tagRepository));
 });
 
 it('puts only the added tag', async () => {
@@ -134,9 +134,12 @@ it('puts only the added tag', async () => {
 
 it('waits for each request before sending the next and reports success after the last', async () => {
   const requests = operations.map((operation) => {
-    const pending = Promise.withResolvers<void>();
-    vi.mocked(operation).mockReturnValueOnce(pending.promise);
-    return pending;
+    let resolve!: () => void;
+    const promise = new Promise<void>((finish) => {
+      resolve = finish;
+    });
+    vi.mocked(operation).mockReturnValueOnce(promise);
+    return { promise, resolve };
   });
   const run = save(changed);
 

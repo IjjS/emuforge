@@ -74,6 +74,20 @@ function refusal(code: string, message: string, status = 400) {
   return { name: code, message, $fault: 'client', $metadata: { httpStatusCode: status } };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => {
+    resolve = finish;
+  });
+  return { promise, resolve };
+}
+
+function expectSaveAvailable() {
+  const save = button('Save changes');
+  expect(save).toBeEnabled();
+  expect(save).not.toHaveAttribute('aria-disabled', 'true');
+}
+
 function open(path = editRepositoryPath(name), result: AreaConnection['result'] = connected) {
   const resources = vi.fn();
   const client = new QueryClient();
@@ -219,7 +233,13 @@ const failures = [
   {
     label: 'emulator not started',
     error: refusal('EmulatorUnavailable', 'Start the emulator.', 502),
-    result: { kind: 'emulator-unreachable', checkedAt: 0, emulator, reason: 'not_started' } as const,
+    result: {
+      kind: 'emulator-unreachable',
+      checkedAt: 0,
+      emulator,
+      reason: 'not_started',
+      message: 'Start the emulator.',
+    } as const,
     text: 'Not started on port 9306',
   },
   {
@@ -307,7 +327,7 @@ it('leaves an unchanged empty key out of the update', async () => {
 });
 
 it('sends all four changes in order, disables the form while saving, and hands over the success flash', async () => {
-  const first = Promise.withResolvers<object>();
+  const first = deferred<object>();
   update.mockReturnValueOnce(first.promise);
   const { container } = await openForm();
   changeMutability();
@@ -380,7 +400,7 @@ it('keeps the form after a later failure and sends only the parts still differen
   expect(listTags).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('radio', { name: 'Mutable' })).toBeChecked();
   expect(scanToggle()).not.toBeChecked();
-  await waitFor(() => expect(button('Save changes')).not.toHaveAttribute('aria-disabled', 'true'));
+  await waitFor(expectSaveAvailable);
   update.mockClear();
   click('Save changes');
 
@@ -392,7 +412,7 @@ it('keeps the form after a later failure and sends only the parts still differen
 });
 
 it('waits for the repository when the refreshed tags arrive first, retaining the failure and the form', async () => {
-  const reread = Promise.withResolvers<DescribeRepositoriesCommandOutput>();
+  const reread = deferred<DescribeRepositoriesCommandOutput>();
   describe.mockResolvedValueOnce(described).mockReturnValueOnce(reread.promise);
   const failure = await beginPartialSave();
 
@@ -400,10 +420,10 @@ it('waits for the repository when the refreshed tags arrive first, retaining the
   expect(failure).toHaveTextContent('Saved: tag mutability.');
   expect(screen.getByRole('radio', { name: 'Mutable' })).toBeChecked();
   expect(scanToggle()).not.toBeChecked();
-  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+  expect(button('Save changes')).toBeDisabled();
   await act(async () => reread.resolve(updatedRepositoryRead()));
   expect(failure).toHaveTextContent('Not saved: scan on push.');
-  expect(button('Save changes')).not.toHaveAttribute('aria-disabled', 'true');
+  expectSaveAvailable();
 
   update.mockClear();
   click('Save changes');
@@ -425,9 +445,9 @@ it('keeps the form and save failure when the reread fails, then allows save afte
   expect(failure).toHaveTextContent('Saved: tag mutability.');
   expect(screen.getByRole('radio', { name: 'Mutable' })).toBeChecked();
   expect(scanToggle()).not.toBeChecked();
-  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+  expect(button('Save changes')).toBeDisabled();
   click('Retry');
-  await waitFor(() => expect(button('Save changes')).not.toHaveAttribute('aria-disabled', 'true'));
+  await waitFor(expectSaveAvailable);
   expect(describe).toHaveBeenCalledTimes(3);
   expect(listTags).toHaveBeenCalledTimes(3);
   expect(failure).toHaveTextContent('Not saved: scan on push.');
@@ -445,11 +465,11 @@ it('keeps Save changes visible and unavailable when mutability answers 501, then
   expect(screen.getByRole('radio', { name: 'Mutable, with exclusions' })).toBeChecked();
   expect(scanToggle()).not.toBeChecked();
   expect(update).toHaveBeenCalledTimes(1);
-  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+  expect(button('Save changes')).toBeDisabled();
   await waitFor(() => expect(screen.getByRole('radio', { name: 'Mutable, with exclusions' })).not.toBeDisabled());
   changeMutability('Immutable, with exclusions');
 
-  expect(button('Save changes')).not.toHaveAttribute('aria-disabled', 'true');
+  expectSaveAvailable();
   update.mockClear();
   click('Save changes');
   await waitFor(() => expectAddress(repositoryPath(name)));
@@ -475,7 +495,7 @@ it('shows the saved parts and unavailable submit when TagResource is the last ca
     'Saved: tag mutability, scan on push. Not saved: added and changed resource tags. TagResource:',
   );
   expect(update).toHaveBeenCalledTimes(3);
-  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+  expect(button('Save changes')).toBeDisabled();
 });
 
 it('cancels immediately with no changes', async () => {
@@ -492,7 +512,7 @@ it('asks before discarding changes and leaves without a write', async () => {
   fireEvent.click(scanToggle());
   click('Cancel');
 
-  const dialog = screen.getByRole('dialog');
+  const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByText('Discard what you entered?')).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
   expectAddress(repositoryPath(name));
