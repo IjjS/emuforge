@@ -36,8 +36,9 @@ it('keeps tags in read order and gives only the empty key its explanation', () =
       onRetry={vi.fn()}
     />,
   );
-  const rows = createWrapper().findTable()?.findRows();
-  expect(rows?.map((row) => row.findAll('th, td')[1]?.getElement().textContent)).toEqual([
+  const table = createWrapper().findTable();
+  const rows = table?.findRows();
+  expect(rows?.map((_, row) => table?.findBodyCell(row + 1, 2)?.getElement().textContent)).toEqual([
     '<b>text</b>',
     'empty',
     'space',
@@ -54,7 +55,9 @@ it('distinguishes loading and an empty tag list', () => {
   const { rerender } = render(<TagsTable connection={connection} state={{ kind: 'loading' }} onRetry={onRetry} />);
   expect(screen.getByText('Loading tags')).toBeVisible();
   rerender(<TagsTable connection={connection} state={{ kind: 'ready', tags: [] }} onRetry={onRetry} />);
-  expect(screen.getByText('No tags')).toBeVisible();
+  const empty = createWrapper().findTable()?.findEmptySlot()?.getElement();
+  expect(empty).toHaveTextContent(/^No tags$/);
+  expect(empty).toBeVisible();
 });
 
 it.each<[RequestFailure, AreaConnection['result'], RegExp]>([
@@ -95,5 +98,7 @@ it.each<[RequestFailure, AreaConnection['result'], RegExp]>([
   expect(screen.getByRole('alert')).toHaveTextContent(message);
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(retry).toHaveBeenCalledOnce();
-  expect(screen.getByText('team')).toBeVisible();
+  const value = createWrapper().findTable()?.findBodyCell(1, 2)?.getElement();
+  expect(value).toHaveTextContent(/^team$/);
+  expect(value).toBeVisible();
 });
