@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|kms-rotate-key-first-on-demand-rotation|bug
-Issue-Check-Ids:
+Issue-Check-Ids: studio.kms-rotate-key
 Issue-Commit: 82607d76c082235ddc2d821096767ac703c89833
 
 # Make the KMS rotation check hold when the emulator lists a key's first on-demand rotation
