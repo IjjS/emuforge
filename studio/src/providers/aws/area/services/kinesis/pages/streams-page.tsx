@@ -58,9 +58,12 @@ export function StreamsPage({ connection }: { connection: AreaConnection }) {
     {
       id: 'status',
       header: 'Status',
+      minWidth: 128,
       cell: ({ status }) =>
         isActive(status) || isInBetween(status) ? (
-          <StatusIndicator type={isActive(status) ? 'success' : 'in-progress'}>{statusText(status)}</StatusIndicator>
+          <StatusIndicator type={isActive(status) ? 'success' : 'in-progress'}>
+            <ValueText kind="fixed" value={statusText(status)} />
+          </StatusIndicator>
         ) : (
           <ValueText kind="fixed" value={statusText(status)} />
         ),
