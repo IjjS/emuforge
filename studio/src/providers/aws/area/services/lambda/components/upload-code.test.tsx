@@ -264,10 +264,13 @@ describe('not ready', () => {
 describe('upload architecture', () => {
   it.each([false, true])('starts from arm64 and sends an architecture only if changed (%s)', async (changed) => {
     renderUpload({ architecture: 'arm64' });
-    expect(screen.getByRole('radio', { name: 'arm64' })).toBeChecked();
-    expect(screen.getByText('The function reports architecture arm64.')).toBeVisible();
-    expect(screen.getByText('The function reports architecture x86_64.')).toBeVisible();
-    if (changed) fireEvent.click(screen.getByRole('radio', { name: 'x86_64' }));
+    const architecture = createWrapper(document.body).findRadioGroup();
+    expect(architecture?.findInputByValue('arm64')?.getElement()).toBeChecked();
+    for (const value of ['arm64', 'x86_64']) {
+      const item = architecture?.findButtons().find((button) => button.findNativeInput().getElement().value === value);
+      expect(item?.findDescription()?.getElement()).toHaveTextContent(`The function reports architecture ${value}.`);
+    }
+    if (changed) architecture?.findInputByValue('x86_64')?.click();
     choose(zipFile());
 
     await pressUpload();
