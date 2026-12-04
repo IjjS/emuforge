@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   COUNT_MESSAGE,
   keepLabel,
+  serviceNetworkStart,
   updateFormMessages,
   updateFormStart,
   updateRequestOf,
@@ -39,5 +40,45 @@ describe('the form of "Update service"', () => {
       desiredCount: 3,
       forceNewDeployment: true,
     });
+  });
+});
+
+const network = { subnets: ['subnet-a'], securityGroups: ['sg-a'], assignPublicIp: 'DISABLED' };
+
+it('omits the network configuration when only the count changed', () => {
+  const form = updateFormStart({ ...SERVICE, network });
+  expect(updateRequestOf({ ...form, count: '5' }, serviceNetworkStart(network))).toEqual({ desiredCount: 5 });
+});
+
+it.each([false, true])('sends the whole network when only the public address changes = %s', (publicIp) => {
+  const before = serviceNetworkStart(network);
+  const form = updateFormStart({ ...SERVICE, network });
+  const subnets = publicIp ? before.subnets : [...before.subnets, { id: 'subnet-b' }];
+  expect(updateRequestOf({ ...form, network: { ...before, subnets, publicIp } }, before)).toMatchObject({
+    networkConfiguration: {
+      awsvpcConfiguration: {
+        subnets: subnets.map(({ id }) => id),
+        securityGroups: ['sg-a'],
+        assignPublicIp: publicIp ? 'ENABLED' : 'DISABLED',
+      },
+    },
+  });
+});
+
+it('sends retained starting ids even if they have no entry in a choice list', () => {
+  const before = serviceNetworkStart({
+    subnets: ['subnet-missing'],
+    securityGroups: ['sg-missing'],
+    assignPublicIp: 'DISABLED',
+  });
+  const form = updateFormStart(SERVICE);
+  expect(updateRequestOf({ ...form, network: { ...before, publicIp: true } }, before)).toMatchObject({
+    networkConfiguration: {
+      awsvpcConfiguration: {
+        subnets: ['subnet-missing'],
+        securityGroups: ['sg-missing'],
+        assignPublicIp: 'ENABLED',
+      },
+    },
   });
 });

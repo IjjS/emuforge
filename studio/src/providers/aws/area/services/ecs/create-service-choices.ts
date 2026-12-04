@@ -1,11 +1,12 @@
-import { DescribeTaskDefinitionCommand } from '@aws-sdk/client-ecs';
-
 import type { ChoiceSource } from '../../components/use-paged-choices';
 import type { TokenPage } from '../../components/use-token-listing';
-import { sendEcs } from './api';
-import { listRevisionChoices, revisionChoices, type RevisionChoice } from './definition-choices';
-
-const DESCRIBE = 'DescribeTaskDefinition';
+import {
+  describeRevision,
+  listRevisionChoices,
+  revisionChoices,
+  withRevisionDescription,
+  type RevisionChoice,
+} from './definition-choices';
 
 /** Skip raw pages with no eligible revisions, keeping the emulator's order and continuation. */
 export async function listFargateRevisions(
@@ -14,24 +15,28 @@ export async function listFargateRevisions(
   token: string | undefined,
   signal: AbortSignal,
 ): Promise<TokenPage<RevisionChoice>> {
+  return readFargateRevisions(endpoint, family, token, signal, false);
+}
+
+async function readFargateRevisions(
+  endpoint: string,
+  family: string,
+  token: string | undefined,
+  signal: AbortSignal,
+  describeOptions: boolean,
+): Promise<TokenPage<RevisionChoice>> {
   let next = token;
   while (true) {
     const page = await listRevisionChoices(endpoint, family, next, signal);
     const items: RevisionChoice[] = [];
     for (const revision of page.items) {
-      const { taskDefinition } = await sendEcs(
-        endpoint,
-        DESCRIBE,
-        (client, abortSignal) =>
-          client.send(new DescribeTaskDefinitionCommand({ taskDefinition: revision.value }), { abortSignal }),
-        signal,
-      );
+      const taskDefinition = await describeRevision(endpoint, revision, signal);
       if (
         taskDefinition?.status === 'ACTIVE' &&
         taskDefinition.networkMode === 'awsvpc' &&
         taskDefinition.compatibilities?.includes('FARGATE')
       ) {
-        items.push(revision);
+        items.push(describeOptions ? withRevisionDescription(revision, taskDefinition) : revision);
       }
     }
     if (items.length > 0 || page.next === undefined) {
@@ -49,6 +54,6 @@ export function fargateRevisionChoices(
   return {
     ...source,
     key: [...source.key, 'fargate'],
-    read: (at, _text, token, signal) => listFargateRevisions(at, family ?? '', token, signal),
+    read: (at, _text, token, signal) => readFargateRevisions(at, family ?? '', token, signal, true),
   };
 }
