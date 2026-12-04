@@ -4,7 +4,7 @@ Issue-Module: harness
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: harness|hc-terminals|tools-of-the-interactive-shell-not-on-path
-Issue-Check-Ids:
+Issue-Check-Ids: none (harness issue, no kept guard shows it)
 Issue-Commit: 88e2058c7b380ca0847cd35ce6e0b4fdc4f5e795
 
 # Make a check started in an hc terminal find the tools the owner's shell has (bun)

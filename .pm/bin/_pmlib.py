@@ -42,6 +42,16 @@ def now():
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def tool_path():
+    """Keep the current PATH first and add Bun's install directory if it exists."""
+    path = os.environ.get("PATH", os.defpath)
+    install = os.path.expanduser(os.environ.get("BUN_INSTALL") or "~/.bun")
+    bin_dir = str(pathlib.Path(install).absolute() / "bin")
+    if bin_dir in path.split(os.pathsep) or not os.path.isdir(bin_dir):
+        return path
+    return f"{path}{os.pathsep}{bin_dir}" if path else bin_dir
+
+
 def load(path, default):
     try:
         return json.loads(pathlib.Path(path).read_text())

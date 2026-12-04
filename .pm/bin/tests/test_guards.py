@@ -319,7 +319,7 @@ class WorktreeRm(unittest.TestCase):
         (run / "ports.json").write_text(json.dumps({str(s): str(p) for _, p, _, s in entries}))
 
     def rm(self, *args):
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "HERDR_"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "HERDR_", "HC_"))}
         env["HOME"] = str(self.root.parent / "home")
         return subprocess.run([str(self.root / ".pm" / "bin" / "pm-worktree"), "rm", *args], capture_output=True,
                               text=True, env=env, cwd=str(self.root), timeout=60)
