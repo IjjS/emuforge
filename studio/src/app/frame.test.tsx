@@ -579,7 +579,7 @@ describe('the frame in each of the twelve languages (R5.2, R2.7)', () => {
   });
 
   it.each([...BUNDLED_CATALOGUES.byTag.keys()])(
-    "%s: from / to /does-not-exist the route change announces the catalogue's page title; to /aws/kinesis, the area's",
+    "%s: from / to /does-not-exist the route change announces the catalogue's page title; to /aws/route53, the area's",
     async (tag) => {
       // The engine answers connected, so the AWS area's emulator line adds no Tab stop (issue 45, R4.8).
       vi.stubGlobal('fetch', new FakeEngine().fetch);
@@ -1498,7 +1498,7 @@ describe("the AWS area's connection, as the frame checks it (issue 45, R4.4)", (
     expect(lineStatus()).toBe('Connected at https://127.0.0.1:9411');
   });
 
-  it('on /aws/kinesis, more than 5 seconds after an answer: a new request, and the line shows its answer', async () => {
+  it('on /aws/route53, more than 5 seconds after an answer: a new request, and the line shows its answer', async () => {
     engine.healthAnswers = [connected(9411), emulatorDown('not_started', 9411)];
     await openArea(NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
     await advance();

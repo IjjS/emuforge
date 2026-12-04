@@ -342,7 +342,7 @@ describe('the AWS area', () => {
     expect(titles.at(-1)).toBe(AWS);
   });
 
-  it('on /aws/kinesis/streams: crumbs EmuForge (to /), AWS (to /aws), then Kinesis, the current page, the service active', () => {
+  it('on /aws/route53/hosted-zones: crumbs EmuForge (to /), AWS (to /aws), then Route 53, the current page, the service active', () => {
     const { wrapper } = open(NO_SCREEN_SERVICE.below);
 
     expect(breadcrumbs(wrapper)).toEqual([
@@ -460,7 +460,7 @@ describe('the AWS area', () => {
     expect(wrapper.findSideNavigation()?.findActiveLink()?.getElement()).toHaveTextContent(NO_SCREEN);
   });
 
-  it('on /aws/kinesis, AWS chosen in the breadcrumbs: /aws and focus on the content target named Amazon Web Services', async () => {
+  it('on /aws/route53, AWS chosen in the breadcrumbs: /aws and focus on the content target named Amazon Web Services', async () => {
     const { wrapper, router } = open(NO_SCREEN_SERVICE.path);
     const crumb = wrapper
       .findBreadcrumbGroup()
@@ -495,7 +495,7 @@ describe('the AWS area', () => {
     await expectFocusOnTarget('Amazon API Gateway', 'Go to Home');
   });
 
-  it('on /aws/kinesis/streams, the service chosen in the side navigation: /aws/kinesis and focus on its content target', async () => {
+  it('on /aws/route53/hosted-zones, the service chosen in the side navigation: /aws/route53 and focus on its content target', async () => {
     const { wrapper, router } = open(NO_SCREEN_SERVICE.below);
     const service = wrapper.findSideNavigation()?.findLinkByHref(NO_SCREEN_SERVICE.path)?.getElement();
     expect(service).toBeDefined();
@@ -590,7 +590,7 @@ describe('the AWS area from EmuForge (issue 45)', () => {
     },
   );
 
-  it('on /aws/kinesis, EmuForge chosen in the crumbs: the path is /, without a reload of the document', () => {
+  it('on /aws/route53, EmuForge chosen in the crumbs: the path is /, without a reload of the document', () => {
     const { wrapper, router } = open(NO_SCREEN_SERVICE.path);
     const crumb = crumbLink(wrapper, 'EmuForge');
     expect(crumb).toHaveAttribute('href', '/');
@@ -606,7 +606,7 @@ describe('the AWS area from EmuForge (issue 45)', () => {
     expect(screen.getByText("Studio's Home")).toBeInTheDocument();
   });
 
-  it('after a connected answer on /aws, Kinesis then AWS: each page reads "Connected at <endpoint>" at once, nothing said, nothing asked', async () => {
+  it('after a connected answer on /aws, Route 53 then AWS: each page reads "Connected at <endpoint>" at once, nothing said, nothing asked', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     try {
       connection.value = { result: undefined, engineOrigin: ENGINE_ORIGIN };
@@ -1303,7 +1303,7 @@ describe('a console screen in the AWS area (issue 56, R5)', () => {
   });
 });
 
-// Test screens of issue 386 (requirement R4), under Amazon Kinesis, a service of the list with no product screen.
+// Test screens of issue 386 (requirement R4), registered under Amazon Kinesis in the test registry.
 const KINESIS_NAVIGATION = {
   header: { text: 'Things of Kinesis', href: '/aws/kinesis' },
   items: [{ type: 'link', text: 'Things', href: '/aws/kinesis/things' }],
@@ -1441,8 +1441,8 @@ const KINESIS_CRUMBS: [string, string | null][] = [
 function expectNoScreenPart(wrapper: ReturnType<typeof createWrapper>, above: [string, string][] = []) {
   expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN_PART })).toBeInTheDocument();
   expect(titles.at(-1)).toBe(NO_SCREEN_PART);
-  expect(screen.getByRole('main')).toHaveTextContent(`Studio has no screen for this part of ${NO_SCREEN} yet.`);
-  expect(screen.getByRole('main')).not.toHaveTextContent(NO_SCREEN_SENTENCE);
+  expect(screen.getByRole('main')).toHaveTextContent(`Studio has no screen for this part of Amazon Kinesis yet.`);
+  expect(screen.getByRole('main')).not.toHaveTextContent('Studio has no screen for Amazon Kinesis yet.');
   expect(wrapper.findSideNavigation()?.findHeaderLink()?.getElement()).toHaveTextContent('Things of Kinesis');
   const links = sideLinks(wrapper);
   for (const [label, route] of SERVICES) {
@@ -1610,7 +1610,7 @@ describe('paths and parameters (issue 386, R4.1 to R4.5, R4.7, R4.9)', () => {
 
   // Issue 57 (test-criteria.md, "Unit — providers/aws/area/area-layout.test.tsx", the Kinesis lines rewritten): each
   // path below opens no screen, as issue 386 asks, and shows the "no screen yet" page for that part of the service.
-  it.each(['/aws/kinesis/%zz', '/aws/kinesis/gadget', NO_SCREEN_SERVICE.below])(
+  it.each(['/aws/kinesis/%zz', '/aws/kinesis/gadget', '/aws/kinesis/streams'])(
     '%s, which no pattern matches and no screen is above: the "no screen yet" page for this part of the service, no navigation link current',
     (address) => {
       const { wrapper } = open(address);
@@ -2087,10 +2087,14 @@ describe('the flash (issue 386, R5)', () => {
   it('the area\'s index, a "no screen yet" page and the area\'s "Page not found" after a screen showed a result: none shows a flash', async () => {
     const { wrapper, router } = open(FLASHES_PATH);
     choose('Act');
-    for (const [path, name] of PAGES) {
+    for (const [path, name] of [
+      ['/aws', AWS],
+      ['/aws/kinesis', NO_SCREEN_PART],
+      ['/aws/does-not-exist', 'Page not found'],
+    ] as const) {
       await act(() => router.navigate(path));
       // Issue 57: with the flash's screens of Amazon Kinesis registered, its route shows the page for that part of it.
-      expect(h1()).toHaveTextContent(path === NO_SCREEN_SERVICE.path ? NO_SCREEN_PART : name);
+      expect(h1()).toHaveTextContent(name);
       expectNoFlash(wrapper);
     }
     // Nor does a result handed to one of them.
@@ -2671,7 +2675,7 @@ describe('a change of target (issue 486, R3)', () => {
 
   it.each([
     ["the area's index", '/aws'],
-    ['a service with no screen', '/aws/kinesis'],
+    ['a service with no screen', NO_SCREEN_SERVICE.path],
     ['the area\'s "Page not found"', '/aws/does-not-exist'],
   ])(
     "on %s, which shows no flash: the line's live region announces the change of target alone, once",
