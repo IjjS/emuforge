@@ -342,9 +342,8 @@ describe('Create cluster', () => {
     type('dev');
     fillTag(0, 'team', 'local');
     submit();
-    expect(await screen.findByText('InvalidParameterException')).toBeInTheDocument();
-    expect(alertText()).toContain('CreateCluster');
-    expect(alertText()).toContain('Cluster name is invalid');
+    expect(await screen.findByText('CreateCluster', { selector: 'code' })).toBeVisible();
+    expect(alertText()).toContain('CreateCluster · InvalidParameterException: Cluster name is invalid');
     expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('team');
     expect(screen.getByRole('textbox', { name: 'Value - optional' })).toHaveValue('local');
     expect(router.state.location.pathname).toBe(CREATE_PATH);

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router';
 
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
-import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
+import { actionFailureItem, Code, CodeAndMessage } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { useShowsResources } from '../../../components/page-resources';
@@ -149,7 +149,9 @@ export function CreateClusterPage({ connection }: ScreenPageProps) {
               ...item,
               content: (
                 <>
-                  {refused.operation}: <CodeAndMessage code={refused.code} message={refused.message} />
+                  <Code>{refused.operation}</Code>
+                  {' · '}
+                  <CodeAndMessage code={refused.code} message={refused.message} />
                 </>
               ),
             }

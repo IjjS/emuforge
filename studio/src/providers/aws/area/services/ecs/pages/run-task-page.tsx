@@ -19,7 +19,13 @@ import { ChoiceMultiselect } from '../../../components/choice-multiselect';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
+import {
+  actionFailureItem,
+  Code,
+  CodeAndMessage,
+  ReadFailure,
+  readFailureState,
+} from '../../../components/failure-states';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import type { SecurityGroupChoice } from '../../../components/security-group-choices';
 import type { SubnetChoice } from '../../../lib/ec2-network-choices';
@@ -256,7 +262,9 @@ function RunTaskForm({ connection, cluster }: RunTaskFormProps) {
               header: NOT_RUN,
               content: (
                 <>
-                  {refused.operation}: <CodeAndMessage code={refused.code} message={refused.message} />
+                  <Code>{refused.operation}</Code>
+                  {' · '}
+                  <CodeAndMessage code={refused.code} message={refused.message} />
                 </>
               ),
             }
