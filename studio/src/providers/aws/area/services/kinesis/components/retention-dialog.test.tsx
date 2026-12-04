@@ -1,7 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import ButtonWrapper from '@cloudscape-design/components/test-utils/dom/button';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -90,16 +88,27 @@ it.each([
   { hours: 24, next: 48, request: increase },
   { hours: 72, next: 36, request: decrease },
 ])('saves a change from $hours to $next once and reports success', async ({ hours, next, request }) => {
-  const reply = Promise.withResolvers<void>();
-  request.mockReturnValueOnce(reply.promise);
+  let resolve!: () => void;
+  const reply = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  request.mockReturnValueOnce(reply);
   const { field, save, enter, saved } = await open(hours);
   enter(String(next));
   fireEvent.click(save);
-  expect(new ButtonWrapper(save).findLoadingIndicator()).not.toBeNull();
+  expect(
+    createWrapper()
+      .findModal()
+      ?.findFooter()
+      ?.findAllButtons()
+      .some((button) => button.findLoadingIndicator() !== null),
+  ).toBe(true);
   fireEvent.click(save);
-  fireEvent.keyDown(field, { key: 'Enter' });
+  const form = field.form;
+  if (form === null) throw new Error('Missing retention form');
+  fireEvent.submit(form);
   expect(request).toHaveBeenCalledExactlyOnceWith(endpoint, name, next, expect.any(AbortSignal));
-  await act(async () => reply.resolve());
+  await act(async () => resolve());
   expect(saved).toHaveBeenCalledExactlyOnceWith(`Retention of ${name} set to ${next} hours.`);
 });
 
@@ -140,8 +149,13 @@ it.each(['Cancel', 'Escape', 'Close dialog'])(
   async (via) => {
     const { dialog, enter } = await open();
     enter('48');
-    if (via === 'Escape') await userEvent.setup().keyboard('{Escape}');
-    else fireEvent.click(within(dialog).getByRole('button', { name: via }));
+    if (via === 'Escape') {
+      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), {
+        key: 'Escape',
+        code: 'Escape',
+        keyCode: 27,
+      });
+    } else fireEvent.click(within(dialog).getByRole('button', { name: via }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     const reopened = controls(await screen.findByRole('dialog', { name: title }));

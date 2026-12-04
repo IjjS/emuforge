@@ -135,6 +135,7 @@ function tagField(dialog: HTMLElement, row: number, column: number) {
     .findAttributeEditor()
     ?.findRow(row)
     ?.findField(column)
+    ?.findControl()
     ?.findInput()
     ?.findNativeInput()
     .getElement();
@@ -310,15 +311,18 @@ it('keeps the shard flash after the tags and an updating stream arrive in that o
 });
 
 it('flashes retention once when the stream arrives before the request reports success', async () => {
-  const reply = Promise.withResolvers<void>();
-  vi.mocked(increaseRetention).mockReturnValueOnce(reply.promise);
+  let resolve!: () => void;
+  const reply = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  vi.mocked(increaseRetention).mockReturnValueOnce(reply);
   const view = open();
   const dialog = await select(view, 'retention', 'Edit retention');
   fireEvent.change(input(dialog), { target: { value: '48' } });
   save(dialog);
   view.reads({ ...stream, retentionHours: 48 }, readyTags);
   expect(dialog).toBeInTheDocument();
-  await act(async () => reply.resolve());
+  await act(async () => resolve());
   expect(dialog).not.toBeInTheDocument();
   const message = 'Retention of orders set to 48 hours.';
   expect(screen.getAllByText(message)).toHaveLength(1);

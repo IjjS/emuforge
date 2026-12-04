@@ -51,11 +51,13 @@ const requests = [
   },
 ];
 
-const send = vi.fn<(command: object, options: { abortSignal: AbortSignal }) => Promise<object>>();
+type Send = (command: object, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+
+const send = vi.fn<Send>();
 
 beforeEach(() => {
   send.mockReset().mockResolvedValue({});
-  vi.spyOn(KinesisClient.prototype, 'send').mockImplementation(send);
+  vi.spyOn(KinesisClient.prototype as { send: Send }, 'send').mockImplementation(send);
 });
 
 afterEach(() => vi.restoreAllMocks());

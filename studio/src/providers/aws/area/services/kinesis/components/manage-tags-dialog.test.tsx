@@ -1,6 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -73,7 +72,7 @@ function controls(dialog: HTMLElement) {
   if (editor === null) throw new Error('Missing tag rows');
 
   function field(row: number, column: number) {
-    const input = editor?.findRow(row)?.findField(column)?.findInput()?.findNativeInput().getElement();
+    const input = editor?.findRow(row)?.findField(column)?.findControl()?.findInput()?.findNativeInput().getElement();
     if (input === undefined) throw new Error('Missing tag field');
     return input;
   }
@@ -149,8 +148,11 @@ it('leaves an unchanged legacy key alone when saving another row', async () => {
 });
 
 it('removes before adding changed values and reports success after both replies', async () => {
-  const reply = Promise.withResolvers<void>();
-  remove.mockReturnValueOnce(reply.promise);
+  let resolve!: () => void;
+  const reply = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  remove.mockReturnValueOnce(reply);
   const { enter, dropRow, save, saved } = await open();
   enter(1, 2, 'new');
   dropRow(2);
@@ -158,7 +160,7 @@ it('removes before adding changed values and reports success after both replies'
   expect(remove).toHaveBeenCalledExactlyOnceWith(endpoint, name, ['b'], expect.any(AbortSignal));
   expect(add).not.toHaveBeenCalled();
   expect(saved).not.toHaveBeenCalled();
-  await act(async () => reply.resolve());
+  await act(async () => resolve());
   expect(add).toHaveBeenCalledExactlyOnceWith(endpoint, name, { a: 'new' }, expect.any(AbortSignal));
   expect(saved).toHaveBeenCalledExactlyOnceWith('Tags of orders saved.');
 });
@@ -216,7 +218,7 @@ it('reports a partial save and retries the addition against the tags read again'
   expect(editor.findRows()).toHaveLength(1);
   expect(field(1, 2)).toHaveValue('new');
 
-  read({ kind: 'ready', tags: [initial[0]!] });
+  read({ kind: 'ready', tags: [{ key: 'a', value: '1' }] });
   fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith('Tags of orders saved.'));
   expect(remove).toHaveBeenCalledOnce();
@@ -244,8 +246,13 @@ it.each(['Cancel', 'Escape', 'Close dialog'])(
   async (via) => {
     const { dialog, enter } = await open();
     enter(1, 2, 'new');
-    if (via === 'Escape') await userEvent.setup().keyboard('{Escape}');
-    else fireEvent.click(within(dialog).getByRole('button', { name: via }));
+    if (via === 'Escape') {
+      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), {
+        key: 'Escape',
+        code: 'Escape',
+        keyCode: 27,
+      });
+    } else fireEvent.click(within(dialog).getByRole('button', { name: via }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     const reopened = controls(await screen.findByRole('dialog', { name: title }));

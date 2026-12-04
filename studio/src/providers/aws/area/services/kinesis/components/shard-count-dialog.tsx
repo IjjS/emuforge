@@ -20,7 +20,7 @@ export function ShardCountDialog({ open, name, ...dialog }: StreamChangeProps & 
         await updateShardCount(endpoint, name, next, signal);
         return `The shard count of ${name} is changing to ${next}.`;
       }}
-      fields={(pending, submit) => (
+      fields={(pending) => (
         <ChangeNumberField
           label="Shard count"
           rule={`${min} to ${max}. The stream has ${open} open; the emulator takes from half to double that.`}
@@ -28,7 +28,6 @@ export function ShardCountDialog({ open, name, ...dialog }: StreamChangeProps & 
           invalid={next === undefined}
           pending={pending}
           onChange={setValue}
-          onSubmit={submit}
         />
       )}
     />

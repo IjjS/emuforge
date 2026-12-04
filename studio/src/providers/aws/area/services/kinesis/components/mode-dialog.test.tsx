@@ -1,7 +1,6 @@
 import type { StreamMode } from '@aws-sdk/client-kinesis';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -116,8 +115,13 @@ it.each(['Cancel', 'Escape', 'Close dialog'])(
   async (via) => {
     const { dialog, onDemand } = await open();
     fireEvent.click(onDemand);
-    if (via === 'Escape') await userEvent.setup().keyboard('{Escape}');
-    else fireEvent.click(within(dialog).getByRole('button', { name: via }));
+    if (via === 'Escape') {
+      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), {
+        key: 'Escape',
+        code: 'Escape',
+        keyCode: 27,
+      });
+    } else fireEvent.click(within(dialog).getByRole('button', { name: via }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     const reopened = await screen.findByRole('dialog', { name: title });

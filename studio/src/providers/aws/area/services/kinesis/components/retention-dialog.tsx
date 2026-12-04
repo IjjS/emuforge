@@ -4,7 +4,7 @@ import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Input from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
@@ -26,7 +26,7 @@ interface StreamChangeDialogProps extends Omit<StreamChangeProps, 'name'> {
   canSave: boolean;
   save: (endpoint: string, signal: AbortSignal) => Promise<string | undefined>;
   partialFailure?: string | undefined;
-  fields: (pending: boolean, submit: () => void) => ReactNode;
+  fields: (pending: boolean) => ReactNode;
 }
 
 export function StreamChangeDialog({
@@ -40,6 +40,7 @@ export function StreamChangeDialog({
   partialFailure,
   fields,
 }: StreamChangeDialogProps) {
+  const formId = useId();
   const pageSignal = usePageSignal();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
@@ -69,10 +70,6 @@ export function StreamChangeDialog({
     if (!inFlight.current) onDismiss();
   }
 
-  function submit() {
-    void handleSave();
-  }
-
   return (
     <AreaModal
       visible
@@ -85,25 +82,33 @@ export function StreamChangeDialog({
             <Button variant="link" disabled={pending} onClick={handleDismiss}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={unavailable} loading={pending} onClick={submit}>
+            <Button variant="primary" disabled={unavailable} loading={pending} form={formId} formAction="submit">
               Save
             </Button>
           </SpaceBetween>
         </Box>
       }
     >
-      <SpaceBetween size="m">
-        {fields(pending, submit)}
-        {partialFailure !== undefined && <Alert type="error">{partialFailure}</Alert>}
-        {item !== undefined && (partialFailure === undefined || failure?.kind === 'not-implemented') && (
-          <Alert header={item.header} type={item.type === 'info' ? 'info' : 'error'}>
-            {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
-              <>{failure.operation} got no answer. </>
-            )}
-            {item.content}
-          </Alert>
-        )}
-      </SpaceBetween>
+      <form
+        id={formId}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void handleSave();
+        }}
+      >
+        <SpaceBetween size="m">
+          {fields(pending)}
+          {partialFailure !== undefined && <Alert type="error">{partialFailure}</Alert>}
+          {item !== undefined && (partialFailure === undefined || failure?.kind === 'not-implemented') && (
+            <Alert header={item.header} type={item.type === 'info' ? 'info' : 'error'}>
+              {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
+                <>{failure.operation} got no answer. </>
+              )}
+              {item.content}
+            </Alert>
+          )}
+        </SpaceBetween>
+      </form>
     </AreaModal>
   );
 }
@@ -115,21 +120,12 @@ interface NumberFieldProps {
   invalid: boolean;
   pending: boolean;
   onChange: (value: string) => void;
-  onSubmit: () => void;
 }
 
-export function ChangeNumberField({ label, rule, value, invalid, pending, onChange, onSubmit }: NumberFieldProps) {
+export function ChangeNumberField({ label, rule, value, invalid, pending, onChange }: NumberFieldProps) {
   return (
     <FormField label={label} description={rule} errorText={invalid ? rule : undefined}>
-      <Input
-        value={value}
-        inputMode="numeric"
-        readOnly={pending}
-        onChange={({ detail }) => onChange(detail.value)}
-        onKeyDown={({ detail }) => {
-          if (detail.key === 'Enter' && !detail.isComposing) onSubmit();
-        }}
-      />
+      <Input value={value} inputMode="numeric" readOnly={pending} onChange={({ detail }) => onChange(detail.value)} />
     </FormField>
   );
 }
@@ -151,7 +147,7 @@ export function RetentionDialog({ hours, name, ...dialog }: StreamChangeProps & 
         await request(endpoint, name, next, signal);
         return `Retention of ${name} set to ${next} hours.`;
       }}
-      fields={(pending, submit) => (
+      fields={(pending) => (
         <ChangeNumberField
           label="Retention hours"
           rule="24 to 8760 hours."
@@ -159,7 +155,6 @@ export function RetentionDialog({ hours, name, ...dialog }: StreamChangeProps & 
           invalid={next === undefined}
           pending={pending}
           onChange={setValue}
-          onSubmit={submit}
         />
       )}
     />
