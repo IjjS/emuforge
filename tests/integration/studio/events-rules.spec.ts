@@ -1,15 +1,15 @@
 // Rules (S4) and a rule's page (S6) as they read what the emulator holds, in the built app in front of a real engine
 // and emulator (test-criteria.md, issue 75).
 //
-// `studio.events-rules-entry-lists-a-chosen-bus`, `studio.events-rule-page-shows-rule-and-targets`,
-// `studio.events-rule-names-of-dots-open-by-their-address`.
+// `studio.events-rule-page-shows-rule-and-targets`.
+// The file's other checks were moved to request checks and unit tests (issue 741).
 //
 // Each check names what it makes with its own prefix `<p>` and removes it when it ends (`EventsSeeded`); a rule on
 // `default` carries the prefix and the bus itself is not changed. What the emulator holds is read directly. Words,
 // direct calls and readers: `services/events/events.ts`.
 
 import { expect, startStack, test } from './support';
-import { expectPairs, navigationLink } from './support/aws-entries';
+import { expectPairs } from './support/aws-entries';
 import { ACTION, addressOf, heading } from './support/frame';
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
@@ -19,104 +19,23 @@ import {
   AT_MOST_FIVE_TARGETS,
   busPath,
   busScreen,
-  chooseBus,
   dialogOf,
-  EVENT_BUSES,
-  EVENT_BUSES_PATH,
   EventsSeeded,
-  expectBusChosen,
   expectFlash,
-  expectRows,
-  expectRules,
   expectTargetIds,
   expectUnavailable,
-  filterRules,
   finish,
   open,
   pairsIn,
   REMOVE,
-  rowsIn,
   ruleDirect,
-  ruleFilter,
   rulePath,
-  RULES,
-  RULES_PATH,
   ruleScreen,
-  shownRule,
   shownTargets,
-  tableTitled,
   targetCell,
   targetRemoved,
   targetsDirect,
-  withBus,
 } from './services/events/events';
-
-test('studio.events-rules-entry-lists-a-chosen-bus', async ({ ctx, page }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'er-pick');
-  const seeded = new EventsSeeded(ctx, port, p);
-  const pick = (await seeded.bus(`${p}-pick`)).Name;
-  await seeded.rule(pick, 'only-here', { pattern: '{"source":["shop"]}' });
-  await seeded.rule('default', `${p}-timer`, { schedule: 'rate(5 minutes)', disabled: true });
-  await seeded.rule('default', `${p}-both`, {
-    pattern: '{"source":["shop"]}',
-    schedule: 'rate(1 hour)',
-    disabled: true,
-  });
-  const rules = tableTitled(page, RULES);
-
-  await lines.line(
-    'Open Rules from the navigation → `default` is chosen; filter by `<p>-` → `<p>-timer` starts by "rate(5 minutes)" and `<p>-both` by "Event pattern, rate(1 hour)"',
-    async () => {
-      await open(page, EVENT_BUSES_PATH, EVENT_BUSES);
-      await navigationLink(page, RULES_PATH).click(ACTION);
-      await expect(page, 'the address of Rules').toHaveURL(addressOf(RULES_PATH));
-      await expect(heading(page, RULES), 'the h1 "Rules"').toBeVisible();
-      await expectBusChosen(page, 'default');
-      await filterRules(page, rules, `${p}-`);
-      await expectRows(
-        rules,
-        (r) => ({ name: shownRule(r).name, trigger: shownRule(r).trigger }),
-        [
-          { name: `${p}-both`, trigger: 'Event pattern, rate(1 hour)' },
-          { name: `${p}-timer`, trigger: 'rate(5 minutes)' },
-        ],
-        'the two rules of `default` under the prefix, each with what starts it',
-      );
-    },
-  );
-
-  await lines.line(
-    "Choose `<p>-pick` → the name filter is empty again and the list is its one rule `only-here`, and the address holds the bus; reloading shows the same; the rule's name leads to its page",
-    async () => {
-      await open(page, RULES_PATH, RULES);
-      await expectBusChosen(page, 'default');
-      await filterRules(page, rules, `${p}-`);
-      await expectRules(rules, [`${p}-both`, `${p}-timer`]);
-      await chooseBus(page, pick);
-      await expectBusChosen(page, pick);
-      await expectRules(rules, ['only-here']);
-      await expect(ruleFilter(rules), 'the name filter after the bus changed').toHaveValue('');
-      await expect(page, 'the address holds the bus').toHaveURL(addressOf(withBus(RULES_PATH, pick)));
-
-      await page.reload();
-      await expect(heading(page, RULES), 'the h1 "Rules" after reloading').toBeVisible({ timeout: 15_000 });
-      await expectBusChosen(page, pick);
-      await expectRules(rules, ['only-here']);
-      await expect(ruleFilter(rules), 'the name filter after reloading').toHaveValue('');
-
-      await rowsIn(rules).getByRole('link', { name: 'only-here', exact: true }).click(ACTION);
-      await expect(page, "the rule's page, at its address").toHaveURL(addressOf(rulePath(pick, 'only-here')), {
-        timeout: 15_000,
-      });
-      await expect(heading(page, 'only-here'), 'the h1 "only-here"').toBeVisible();
-    },
-  );
-
-  await finish(lines, seeded);
-});
 
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -253,42 +172,3 @@ test('studio.events-rule-page-shows-rule-and-targets', async ({ ctx, page }) => 
 
 // ---------------------------------------------------------------------------------------------------------------
 
-test('studio.events-rule-names-of-dots-open-by-their-address', async ({ ctx, page }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'er-dots');
-  const seeded = new EventsSeeded(ctx, port, p);
-  const bus = (await seeded.bus(`${p}-dots`)).Name;
-  await seeded.rule(bus, '.', { pattern: '{"source":["shop"]}', description: 'one dot' });
-  await seeded.rule(bus, '..', { pattern: '{"source":["shop"]}', description: 'two dots' });
-
-  await lines.line(
-    "From the bus's page follow each rule's name → that rule's page shows its name as title and its description; reloading the page at that address shows the same",
-    async () => {
-      for (const [name, description] of [
-        ['.', 'one dot'],
-        ['..', 'two dots'],
-      ] as const) {
-        expect((await ruleDirect(ctx, port, bus, name)).Description, `the description of \`${name}\`, directly`).toBe(
-          description,
-        );
-        await open(page, busPath(bus), bus);
-        await expectRules(busScreen(page).rules, ['.', '..']);
-        await busScreen(page).ruleLink(name).click(ACTION);
-        await expect(page, `the page of the rule \`${name}\`, at its address`).toHaveURL(addressOf(rulePath(bus, name)), {
-          timeout: 15_000,
-        });
-        await expect(heading(page, name), `the h1 "${name}"`).toBeVisible();
-        await expectPairs(page, { Description: description, 'Event bus': bus });
-
-        await page.reload();
-        await expect(heading(page, name), `the h1 "${name}" after reloading`).toBeVisible({ timeout: 15_000 });
-        await expect(page, 'the address after reloading').toHaveURL(addressOf(rulePath(bus, name)));
-        await expectPairs(page, { Description: description, 'Event bus': bus });
-      }
-    },
-  );
-
-  await finish(lines, seeded);
-});

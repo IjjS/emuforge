@@ -15,502 +15,13 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 
-import {
-  createdTopicArn,
-  directJson,
-  directLogs,
-  directSns,
-  directSqs,
-  type DirectAnswer,
-} from '../../support/aws-clients-general';
-import { EnvError, expect, type Ctx } from '../../support/check';
+import { expect } from '../../support/check';
 import { ACTION, heading } from '../../support/frame';
-import { creationDateText } from '../../support/service-screens';
 import { waitFor } from '../../support/wait';
 
-// ---------------------------------------------------------------------------------------------------------------
-// Direct calls.
-// ---------------------------------------------------------------------------------------------------------------
+import { type EventsSeeded } from './events-requests';
 
-/** A direct answer, parsed: its status, its JSON body (`{}` when empty), and for a refusal its type and message. */
-export interface Answer {
-  status: number;
-  json: Record<string, unknown>;
-  type: string | null;
-  message: string | null;
-}
-
-function parsed(answer: DirectAnswer, what: string): Answer {
-  if ('error' in answer) throw new EnvError(`${what}: ${answer.error}`);
-  let json: Record<string, unknown> = {};
-  if (answer.body.trim() !== '') {
-    try {
-      json = JSON.parse(answer.body) as Record<string, unknown>;
-    } catch {
-      json = { raw: answer.body };
-    }
-  }
-  const type = typeof json.__type === 'string' ? (json.__type.split('#').at(-1) ?? null) : null;
-  const text = json.message ?? json.Message;
-  return { status: answer.status, json, type, message: typeof text === 'string' ? text : null };
-}
-
-/** An EventBridge action (AWS JSON 1.1) with its JSON input, straight to the emulator. */
-function directEvents(ctx: Ctx, port: number, action: string, input: object): Promise<DirectAnswer> {
-  return directJson(ctx, port, 'events', '1.1', `AWSEvents.${action}`, input);
-}
-
-type Direct = (ctx: Ctx, port: number, action: string, input: object) => Promise<DirectAnswer>;
-
-/** A sender of one service's JSON operations: sends, parses and logs the status. */
-function sender(service: string, direct: Direct) {
-  return async (ctx: Ctx, port: number, operation: string, input: object = {}): Promise<Answer> => {
-    const answer = parsed(await direct(ctx, port, operation, input), `direct ${service} ${operation}`);
-    ctx.log(`direct ${service} ${operation}: status ${String(answer.status)}${answer.type ? ` ${answer.type}` : ''}`);
-    return answer;
-  };
-}
-
-/** Fails the check unless `answer` is a 200. */
-function ok(answer: Answer, what: string): Answer {
-  if (answer.status !== 200) throw new Error(`direct ${what} answered ${String(answer.status)} ${JSON.stringify(answer.json)}`);
-  return answer;
-}
-
-/** Sends the EventBridge `operation` with `input` straight to the emulator and logs its status. */
-export const events = sender('events', directEvents);
-const sqs = sender('sqs', directSqs);
-const logs = sender('logs', directLogs);
-
-/** Sends the EventBridge `operation` and fails the check unless the emulator answered 200. */
-export async function eventsOk(ctx: Ctx, port: number, operation: string, input: object = {}): Promise<Answer> {
-  return ok(await events(ctx, port, operation, input), operation);
-}
-
-/** A refusal of the emulator's: its code (the last part of `__type`) and its message. */
-export interface Refusal {
-  code: string;
-  message: string;
-}
-
-/**
- * The emulator's reason for refusing the EventBridge `operation` with `input`, directly: the code and the `message`
- * of its refusal. Fails the check when the emulator does not refuse it with both.
- */
-export async function refusalDirect(ctx: Ctx, port: number, operation: string, input: object): Promise<Refusal> {
-  const answer = await events(ctx, port, operation, input);
-  if (answer.status === 200 || !answer.type || !answer.message) {
-    throw new Error(`direct ${operation} was not refused with a reason: ${String(answer.status)} ${JSON.stringify(answer.json)}`);
-  }
-  return { code: answer.type, message: answer.message };
-}
-
-/** What a failed write shows for `refusal`: its heading and, below it, the emulator's code and message. */
-export function writeRefused(operation: string, refusal: Refusal): { header: string; content: string } {
-  return { header: `${operation} failed`, content: `${refusal.code}: ${refusal.message}` };
-}
-
-/** An event bus as `ListEventBuses` and `DescribeEventBus` report it; the times are seconds since the epoch. */
-export interface DirectBus {
-  Name: string;
-  Arn: string;
-  Description?: string;
-  CreationTime?: number;
-  LastModifiedTime?: number;
-  DeadLetterConfig?: { Arn?: string };
-}
-
-/** Every event bus whose name starts with `prefix`, directly, every page. */
-export async function busesDirect(ctx: Ctx, port: number, prefix: string): Promise<DirectBus[]> {
-  const buses: DirectBus[] = [];
-  let token: string | undefined;
-  do {
-    const answer = await eventsOk(ctx, port, 'ListEventBuses', {
-      NamePrefix: prefix,
-      Limit: 100,
-      ...(token === undefined ? {} : { NextToken: token }),
-    });
-    buses.push(...((answer.json.EventBuses ?? []) as DirectBus[]));
-    token = answer.json.NextToken as string | undefined;
-  } while (token !== undefined);
-  return buses;
-}
-
-/** The event buses named exactly `name`, directly: none, or one. */
-export async function busesNamedDirect(ctx: Ctx, port: number, name: string): Promise<DirectBus[]> {
-  return (await busesDirect(ctx, port, name)).filter((bus) => bus.Name === name);
-}
-
-/** The event bus `name` as `DescribeEventBus` reports it; fails the check when the emulator holds none. */
-export async function busDirect(ctx: Ctx, port: number, name: string): Promise<DirectBus> {
-  return (await eventsOk(ctx, port, 'DescribeEventBus', { Name: name })).json as unknown as DirectBus;
-}
-
-/** The tags of the resource `arn`, directly. */
-export async function tagsDirect(ctx: Ctx, port: number, arn: string): Promise<Record<string, string>> {
-  const answer = await eventsOk(ctx, port, 'ListTagsForResource', { ResourceARN: arn });
-  return Object.fromEntries(((answer.json.Tags ?? []) as { Key: string; Value: string }[]).map((t) => [t.Key, t.Value]));
-}
-
-/** A rule as `ListRules` and `DescribeRule` report it. */
-export interface DirectRule {
-  Name: string;
-  Arn?: string;
-  State?: string;
-  Description?: string;
-  EventPattern?: string;
-  ScheduleExpression?: string;
-  EventBusName?: string;
-}
-
-/** Every rule of `bus` whose name starts with `prefix`, directly, every page. */
-export async function rulesDirect(ctx: Ctx, port: number, bus: string, prefix = ''): Promise<DirectRule[]> {
-  const rules: DirectRule[] = [];
-  let token: string | undefined;
-  do {
-    const answer = await eventsOk(ctx, port, 'ListRules', {
-      EventBusName: bus,
-      Limit: 100,
-      ...(prefix === '' ? {} : { NamePrefix: prefix }),
-      ...(token === undefined ? {} : { NextToken: token }),
-    });
-    rules.push(...((answer.json.Rules ?? []) as DirectRule[]));
-    token = answer.json.NextToken as string | undefined;
-  } while (token !== undefined);
-  return rules;
-}
-
-/** The rules of `bus` named exactly `name`, directly: none, or one. */
-export async function rulesNamedDirect(ctx: Ctx, port: number, bus: string, name: string): Promise<DirectRule[]> {
-  return (await rulesDirect(ctx, port, bus, name)).filter((rule) => rule.Name === name);
-}
-
-/** The rule `name` of `bus` as `DescribeRule` reports it; fails the check when the emulator holds none. */
-export async function ruleDirect(ctx: Ctx, port: number, bus: string, name: string): Promise<DirectRule> {
-  return (await eventsOk(ctx, port, 'DescribeRule', { Name: name, EventBusName: bus })).json as unknown as DirectRule;
-}
-
-/** A target as `ListTargetsByRule` reports it and `PutTargets` takes it. */
-export interface DirectTarget {
-  Id: string;
-  Arn: string;
-  Input?: string;
-  InputPath?: string;
-  InputTransformer?: { InputPathsMap?: Record<string, string>; InputTemplate: string };
-  SqsParameters?: { MessageGroupId: string };
-  DeadLetterConfig?: { Arn: string };
-  RetryPolicy?: { MaximumRetryAttempts?: number; MaximumEventAgeInSeconds?: number };
-}
-
-/** The targets of the rule `rule` of `bus`, directly, by ID. */
-export async function targetsDirect(ctx: Ctx, port: number, bus: string, rule: string): Promise<DirectTarget[]> {
-  const targets: DirectTarget[] = [];
-  let token: string | undefined;
-  do {
-    const answer = await eventsOk(ctx, port, 'ListTargetsByRule', {
-      Rule: rule,
-      EventBusName: bus,
-      ...(token === undefined ? {} : { NextToken: token }),
-    });
-    targets.push(...((answer.json.Targets ?? []) as DirectTarget[]));
-    token = answer.json.NextToken as string | undefined;
-  } while (token !== undefined);
-  return targets.sort((a, b) => (a.Id < b.Id ? -1 : 1));
-}
-
-/** Whether the emulator still reports the topic `arn`, directly (`GetTopicAttributes` answers 200). */
-export async function topicReported(ctx: Ctx, port: number, arn: string): Promise<boolean> {
-  const answer = await directSns(ctx, port, 'GetTopicAttributes', { TopicArn: arn });
-  if ('error' in answer) throw new EnvError(`direct sns GetTopicAttributes: ${answer.error}`);
-  ctx.log(`direct sns GetTopicAttributes: status ${String(answer.status)}`);
-  return answer.status === 200;
-}
-
-/** One bounded read of a queue: the bodies it returned and the moment `ReceiveMessage` answered. */
-export interface DirectRead {
-  bodies: string[];
-  /** Taken when `ReceiveMessage` answered, before any message is deleted. */
-  answeredAt: number;
-}
-
-/**
- * One bounded read of the queue `url`, directly: the bodies it returned and the moment the read answered, each
- * message deleted from the queue after that moment is taken.
- */
-export async function receiveDirect(ctx: Ctx, port: number, url: string): Promise<DirectRead> {
-  const answer = ok(
-    await sqs(ctx, port, 'ReceiveMessage', { QueueUrl: url, MaxNumberOfMessages: 10, WaitTimeSeconds: 1 }),
-    'ReceiveMessage',
-  );
-  const answeredAt = Date.now();
-  const messages = (answer.json.Messages ?? []) as { Body: string; ReceiptHandle: string }[];
-  for (const message of messages) {
-    ok(await sqs(ctx, port, 'DeleteMessage', { QueueUrl: url, ReceiptHandle: message.ReceiptHandle }), 'DeleteMessage');
-  }
-  return { bodies: messages.map((message) => message.Body), answeredAt };
-}
-
-/** Waits until a condition read directly holds, within `boundMs`; returns its last value. */
-export async function eventually<T>(boundMs: number, read: () => Promise<T>, holds: (v: T) => boolean): Promise<T> {
-  let last = await read();
-  const found = await waitFor(boundMs, async () => {
-    last = await read();
-    return holds(last) ? last : undefined;
-  });
-  return found ?? last;
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// What a check makes.
-// ---------------------------------------------------------------------------------------------------------------
-
-/** What a seeded event bus is made with. */
-export interface BusSeed {
-  description?: string;
-  deadLetterArn?: string;
-  tags?: Record<string, string>;
-}
-
-/** What a seeded rule is made with: a pattern, a schedule, or both. */
-export interface RuleSeed {
-  pattern?: string;
-  schedule?: string;
-  disabled?: boolean;
-  description?: string;
-}
-
-/** A queue the check made: its URL and its ARN as the emulator gives them. */
-export interface SeededQueue {
-  name: string;
-  url: string;
-  arn: string;
-}
-
-/** The policy that lets EventBridge send to a queue (test-criteria.md: a queue "that lets EventBridge in"). */
-const LET_EVENTS_IN = JSON.stringify({
-  Version: '2012-10-17',
-  Statement: [
-    { Effect: 'Allow', Principal: { Service: 'events.amazonaws.com' }, Action: 'sqs:SendMessage', Resource: '*' },
-  ],
-});
-
-/** What a check makes under its prefix; all of it is removed when the check ends. */
-export class EventsSeeded {
-  private readonly queues: string[] = [];
-  private readonly topics: string[] = [];
-  private readonly groups: string[] = [];
-
-  constructor(
-    private readonly ctx: Ctx,
-    readonly port: number,
-    readonly prefix: string,
-  ) {
-    ctx.own(this);
-  }
-
-  /** Whether the removal was already made: it is made once, by the check's own end or else by the teardown. */
-  private removed = false;
-
-  /**
-   * The removal as the check's own last act (`finish`): what could not be removed fails the check. The shared
-   * teardown only logs an error of `dispose`, so a check that ends by itself does not leave it to that.
-   */
-  async removeAll(): Promise<void> {
-    this.removed = true;
-    await this.remove();
-  }
-
-  /** The teardown's removal, for a check that stopped before its end; nothing is done after `removeAll`. */
-  async dispose(): Promise<void> {
-    if (this.removed) return;
-    this.removed = true;
-    await this.remove();
-  }
-
-  private under(name: string): void {
-    if (!name.startsWith(this.prefix)) throw new Error(`${name} is not under the check's prefix ${this.prefix}`);
-  }
-
-  /** `CreateEventBus name` with `seed`'s description, dead-letter queue and tags; returns the bus as described. */
-  async bus(name: string, seed: BusSeed = {}): Promise<DirectBus> {
-    this.under(name);
-    await eventsOk(this.ctx, this.port, 'CreateEventBus', {
-      Name: name,
-      ...(seed.description === undefined ? {} : { Description: seed.description }),
-      ...(seed.deadLetterArn === undefined ? {} : { DeadLetterConfig: { Arn: seed.deadLetterArn } }),
-      ...(seed.tags === undefined
-        ? {}
-        : { Tags: Object.entries(seed.tags).map(([Key, Value]) => ({ Key, Value })) }),
-    });
-    return busDirect(this.ctx, this.port, name);
-  }
-
-  /**
-   * `PutRule name` on `bus` with `seed`; returns its name. A rule on `default` carries the check's prefix; a rule on
-   * a bus of the check is removed with its bus.
-   */
-  async rule(bus: string, name: string, seed: RuleSeed): Promise<string> {
-    if (bus === 'default') this.under(name);
-    else this.under(bus);
-    await eventsOk(this.ctx, this.port, 'PutRule', {
-      Name: name,
-      EventBusName: bus,
-      State: seed.disabled === true ? 'DISABLED' : 'ENABLED',
-      ...(seed.pattern === undefined ? {} : { EventPattern: seed.pattern }),
-      ...(seed.schedule === undefined ? {} : { ScheduleExpression: seed.schedule }),
-      ...(seed.description === undefined ? {} : { Description: seed.description }),
-    });
-    return name;
-  }
-
-  /** `PutTargets` of `targets` on the rule `rule` of `bus`; fails the check when the emulator refuses an entry. */
-  async targets(bus: string, rule: string, targets: DirectTarget[]): Promise<void> {
-    const answer = await eventsOk(this.ctx, this.port, 'PutTargets', { Rule: rule, EventBusName: bus, Targets: targets });
-    if (answer.json.FailedEntryCount !== 0) {
-      throw new Error(`the emulator did not store every seeded target: ${JSON.stringify(answer.json)}`);
-    }
-  }
-
-  /** `CreateQueue name` (a FIFO queue when the name ends `.fifo`), with the policy that lets EventBridge in when asked. */
-  async queue(name: string, seed: { letsEventsIn?: boolean } = {}): Promise<SeededQueue> {
-    this.under(name);
-    const attributes = {
-      ...(name.endsWith('.fifo') ? { FifoQueue: 'true' } : {}),
-      ...(seed.letsEventsIn === true ? { Policy: LET_EVENTS_IN } : {}),
-    };
-    const made = ok(
-      await sqs(this.ctx, this.port, 'CreateQueue', {
-        QueueName: name,
-        ...(Object.keys(attributes).length === 0 ? {} : { Attributes: attributes }),
-      }),
-      'CreateQueue',
-    );
-    const url = made.json.QueueUrl as string;
-    this.queues.push(url);
-    const read = ok(
-      await sqs(this.ctx, this.port, 'GetQueueAttributes', { QueueUrl: url, AttributeNames: ['QueueArn'] }),
-      'GetQueueAttributes',
-    );
-    const arn = (read.json.Attributes as Record<string, string> | undefined)?.QueueArn;
-    if (arn === undefined) throw new Error(`the emulator gave no ARN for the queue ${name}`);
-    return { name, url, arn };
-  }
-
-  /** `CreateTopic name`; returns the topic's ARN. */
-  async topic(name: string): Promise<string> {
-    this.under(name);
-    const answer = await directSns(this.ctx, this.port, 'CreateTopic', { Name: name });
-    if ('error' in answer) throw new EnvError(`direct sns CreateTopic: ${answer.error}`);
-    const arn = answer.status === 200 ? createdTopicArn(answer.body) : '';
-    if (arn === '') throw new Error(`direct sns CreateTopic ${name} answered ${String(answer.status)} ${answer.body}`);
-    this.topics.push(arn);
-    return arn;
-  }
-
-  /**
-   * `CreateLogGroup name`, the check's prefix somewhere in the name; returns the ARN the emulator reports as
-   * `logGroupArn` (the form without `:*`).
-   */
-  async logGroup(name: string): Promise<string> {
-    if (!name.includes(this.prefix)) throw new Error(`${name} does not hold the check's prefix ${this.prefix}`);
-    ok(await logs(this.ctx, this.port, 'CreateLogGroup', { logGroupName: name }), 'CreateLogGroup');
-    this.groups.push(name);
-    const read = ok(await logs(this.ctx, this.port, 'DescribeLogGroups', { logGroupNamePrefix: name }), 'DescribeLogGroups');
-    const group = ((read.json.logGroups ?? []) as { logGroupName: string; logGroupArn?: string }[]).find(
-      (each) => each.logGroupName === name,
-    );
-    if (group?.logGroupArn === undefined) throw new Error(`the emulator gave no logGroupArn for ${name}`);
-    return group.logGroupArn;
-  }
-
-  /** Removes the rule `name` of `bus` with its targets, directly; what the emulator refused is returned. */
-  private async removeRule(bus: string, name: string): Promise<string | null> {
-    try {
-      const ids = (await targetsDirect(this.ctx, this.port, bus, name)).map((target) => target.Id);
-      if (ids.length > 0) {
-        const removed = await events(this.ctx, this.port, 'RemoveTargets', { Rule: name, EventBusName: bus, Ids: ids });
-        if (removed.status !== 200) return `RemoveTargets answered ${String(removed.status)} ${JSON.stringify(removed.json)}`;
-      }
-      const deleted = await events(this.ctx, this.port, 'DeleteRule', { Name: name, EventBusName: bus });
-      return deleted.status === 200 ? null : `DeleteRule answered ${String(deleted.status)} ${JSON.stringify(deleted.json)}`;
-    } catch (e) {
-      return (e as Error).message;
-    }
-  }
-
-  /** Removes the event bus `name` with its rules and their targets, directly (a check that removes one outside). */
-  async removeBus(name: string): Promise<void> {
-    this.under(name);
-    for (const rule of await rulesDirect(this.ctx, this.port, name)) {
-      const refused = await this.removeRule(name, rule.Name);
-      if (refused !== null) throw new Error(`the rule ${rule.Name} of ${name} could not be removed: ${refused}`);
-    }
-    await eventsOk(this.ctx, this.port, 'DeleteEventBus', { Name: name });
-  }
-
-  /**
-   * Removes everything of the check: the rules of `default` under the prefix, every bus under the prefix with its
-   * rules, then the queues, topics and log groups it made. One thing that could not be removed does not stop the
-   * rest; what is still there at the end is an error that names it.
-   */
-  private async remove(): Promise<void> {
-    const refused: string[] = [];
-    const attempt = async (what: string, act: () => Promise<Answer | null>): Promise<void> => {
-      try {
-        const answer = await act();
-        if (answer !== null && answer.status !== 200) {
-          refused.push(`${what}: ${String(answer.status)} ${JSON.stringify(answer.json)}`);
-        }
-      } catch (e) {
-        refused.push(`${what}: ${(e as Error).message}`);
-      }
-    };
-    const removeRules = async (bus: string, prefix: string): Promise<void> => {
-      let rules: DirectRule[] = [];
-      await attempt(`ListRules ${bus}`, async () => {
-        rules = await rulesDirect(this.ctx, this.port, bus, prefix);
-        return null;
-      });
-      for (const rule of rules) {
-        const said = await this.removeRule(bus, rule.Name);
-        if (said !== null) refused.push(`rule ${rule.Name} of ${bus}: ${said}`);
-      }
-    };
-    await removeRules('default', this.prefix);
-    let buses: DirectBus[] = [];
-    await attempt('ListEventBuses', async () => {
-      buses = await busesDirect(this.ctx, this.port, this.prefix);
-      return null;
-    });
-    for (const bus of buses) {
-      await removeRules(bus.Name, '');
-      await attempt(`DeleteEventBus ${bus.Name}`, () => events(this.ctx, this.port, 'DeleteEventBus', { Name: bus.Name }));
-    }
-    for (const url of this.queues) {
-      await attempt(`DeleteQueue ${url}`, () => sqs(this.ctx, this.port, 'DeleteQueue', { QueueUrl: url }));
-    }
-    for (const arn of this.topics) {
-      await attempt(`DeleteTopic ${arn}`, async () => {
-        const answer = await directSns(this.ctx, this.port, 'DeleteTopic', { TopicArn: arn });
-        return 'error' in answer
-          ? { status: 0, json: { error: answer.error }, type: null, message: null }
-          : { status: answer.status, json: { body: answer.body }, type: null, message: null };
-      });
-    }
-    for (const name of this.groups) {
-      await attempt(`DeleteLogGroup ${name}`, () => logs(this.ctx, this.port, 'DeleteLogGroup', { logGroupName: name }));
-    }
-    const left = [
-      ...(await busesDirect(this.ctx, this.port, this.prefix)).map((bus) => `event bus ${bus.Name}`),
-      ...(await rulesDirect(this.ctx, this.port, 'default', this.prefix)).map((rule) => `rule ${rule.Name} of default`),
-    ];
-    if (left.length > 0 || refused.length > 0) {
-      throw new Error(
-        `what the check made under ${this.prefix} could not all be removed: still there: ${left.join(', ') || 'nothing of EventBridge'}; refused: ${refused.join('; ') || 'nothing'}`,
-      );
-    }
-  }
-}
+export * from './events-requests';
 
 /**
  * The end of a check: removes what it made, then fails the check when a criteria line failed or when something
@@ -537,7 +48,6 @@ export async function finish(lines: { end(): void }, seeded: EventsSeeded): Prom
 // ---------------------------------------------------------------------------------------------------------------
 
 export const EVENT_BUSES_PATH = '/aws/events/event-buses';
-export const CREATE_EVENT_BUS_PATH = `${EVENT_BUSES_PATH}/create`;
 export const RULES_PATH = '/aws/events/rules';
 export const CREATE_RULE_PATH = `${RULES_PATH}/create`;
 export const SEND_EVENTS_PATH = '/aws/events/send-events';
@@ -559,46 +69,27 @@ export function withBus(path: string, bus: string): string {
   return `${path}?${new URLSearchParams({ bus }).toString()}`;
 }
 
-export const NAVIGATION_HEADER = 'EventBridge';
 export const EVENT_BUSES = 'Event buses';
 export const RULES = 'Rules';
-export const CREATE_EVENT_BUS = 'Create event bus';
 export const CREATE_RULE = 'Create rule';
 export const SEND_EVENTS = 'Send events';
 export const SEND = 'Send';
 export const DELETE = 'Delete';
 export const DELETE_RULE = 'Delete rule';
-export const SAVE = 'Save';
-export const CANCEL = 'Cancel';
 export const REMOVE = 'Remove';
 export const ENABLE = 'Enable';
 export const DISABLE = 'Disable';
 export const ADD_TARGET = 'Add target';
-export const ADD_TAG = 'Add tag';
-export const EDIT_DESCRIPTION = 'Edit description';
-export const MANAGE_TAGS = 'Manage tags';
 export const NO_BUSES_MATCH = 'No event buses match';
-export const NO_RULES = 'No rules';
 export const NO_RULES_MATCH = 'No rules match';
-export const BUS_NOT_FOUND = 'Event bus not found';
 export const RULE_NOT_FOUND = 'Rule not found';
 export const DEFAULT_BUS_CANNOT_BE_DELETED = 'The default event bus cannot be deleted.';
 export const AT_MOST_FIVE_TARGETS = 'A rule holds at most 5 targets.';
-export const TARGET_ID_HELD = 'The rule already holds a target with this ID.';
 export const ADDRESS_NAMES_NO_BUS = 'The address names no event bus. Choose an event bus.';
 export const EVENT_PATTERN = 'Event pattern';
 
-export function busCreated(name: string): string {
-  return `Event bus ${name} created.`;
-}
 export function busDeleted(name: string): string {
   return `Event bus ${name} deleted.`;
-}
-export function descriptionSaved(name: string): string {
-  return `Description of ${name} saved.`;
-}
-export function tagsSaved(name: string): string {
-  return `Tags of ${name} saved.`;
 }
 export function ruleCreated(name: string): string {
   return `Rule ${name} created.`;
@@ -608,9 +99,6 @@ export function ruleDeleted(name: string): string {
 }
 export function ruleSwitched(name: string, to: 'enabled' | 'disabled'): string {
   return `Rule ${name} ${to}.`;
-}
-export function targetAdded(id: string, rule: string): string {
-  return `Target ${id} added to ${rule}.`;
 }
 export function targetRemoved(id: string, rule: string): string {
   return `Target ${id} removed from ${rule}.`;
@@ -627,10 +115,6 @@ export function ruleNameTaken(name: string, bus: string): string {
 export function ruleAndTargetsRemoved(count: number): string {
   return `The rule and its ${String(count)} targets are removed from your local emulator. This cannot be undone.`;
 }
-/** What Send events says of the accepted event `id`: the whole receipt. */
-export function eventAccepted(bus: string, id: string): string {
-  return `The emulator accepted the event for ${bus}. Event ID ${id}.`;
-}
 /** The heading of what Send events says when nothing was sent, and what stands below it. */
 export const EVENT_NOT_SENT = 'The event was not sent.';
 export const CHECK_THE_FORM = 'Check the form for details.';
@@ -644,68 +128,6 @@ export function removeTarget(id: string): string {
 export function stateText(state: string | undefined): string {
   return { ENABLED: 'Enabled', DISABLED: 'Disabled' }[state ?? ''] ?? '-';
 }
-/**
- * The date a screen shows for the time `seconds` of a direct answer, in the zone of the machine the check and its
- * browser run on: "October 30, 2026, 23:18:34 (UTC+09:00)"; "-" without a time.
- */
-export function dateText(seconds: number | undefined): string {
-  if (seconds === undefined) return '-';
-  const ms = Math.floor(seconds * 1000);
-  const offsetMinutes = -new Date(ms).getTimezoneOffset();
-  const two = (n: number) => String(Math.trunc(n)).padStart(2, '0');
-  const size = Math.abs(offsetMinutes);
-  const label = `UTC${offsetMinutes < 0 ? '-' : '+'}${two(size / 60)}:${two(size % 60)}`;
-  return creationDateText(new Date(ms).toISOString(), { offsetMinutes, label });
-}
-
-/** A group of the service's entries as the requirement's table has it (section 3, "The service's entries"). */
-export interface EntryGroup {
-  name: string;
-  /** The sub-service's own link in its group; the first group is the service's own and has none. */
-  subService?: { name: string; path: string };
-  entries: { label: string; path: string; screen: boolean }[];
-}
-
-export const ENTRY_GROUPS: EntryGroup[] = [
-  {
-    name: 'EventBridge',
-    entries: [
-      { label: 'Event buses', path: '/aws/events/event-buses', screen: true },
-      { label: 'Rules', path: '/aws/events/rules', screen: true },
-      { label: 'API destinations', path: '/aws/events/api-destinations', screen: false },
-      { label: 'Archives', path: '/aws/events/archives', screen: false },
-      { label: 'Connections', path: '/aws/events/connections', screen: false },
-      { label: 'Endpoints', path: '/aws/events/endpoints', screen: false },
-      { label: 'Replays', path: '/aws/events/replays', screen: false },
-      { label: 'Targets', path: '/aws/events/targets', screen: false },
-    ],
-  },
-  {
-    name: 'EventBridge Scheduler',
-    subService: { name: 'EventBridge Scheduler', path: '/aws/events/eventbridge-scheduler' },
-    entries: [
-      { label: 'Schedule groups', path: '/aws/events/schedule-groups', screen: false },
-      { label: 'Schedules', path: '/aws/events/schedules', screen: false },
-    ],
-  },
-  {
-    name: 'EventBridge Pipes',
-    subService: { name: 'EventBridge Pipes', path: '/aws/events/eventbridge-pipes' },
-    entries: [{ label: 'Pipes', path: '/aws/events/pipes', screen: false }],
-  },
-  {
-    name: 'EventBridge Schemas',
-    subService: { name: 'EventBridge Schemas', path: '/aws/events/eventbridge-schemas' },
-    entries: [
-      { label: 'Discoverers', path: '/aws/events/discoverers', screen: false },
-      { label: 'Registries', path: '/aws/events/registries', screen: false },
-      { label: 'Schemas', path: '/aws/events/schemas', screen: false },
-    ],
-  },
-];
-/** The entry "Targets" and the place its page says they are shown in (the requirement's table, `shownIn`). */
-export const TARGETS_ENTRY = { label: 'Targets', path: '/aws/events/targets', shownPlace: "a rule's page" };
-
 // ---------------------------------------------------------------------------------------------------------------
 // Readers.
 // ---------------------------------------------------------------------------------------------------------------
@@ -731,7 +153,6 @@ const HEADING_TEXT = rel(wrapper.findHeader().findHeadingText());
 const TEXT_FILTER = rel(wrapper.findTextFilter().findInput().findNativeInput());
 const NEXT_PAGE = rel(wrapper.findPagination().findNextPageButton());
 const PREVIOUS_PAGE = rel(wrapper.findPagination().findPreviousPageButton());
-const ALERT = rel(wrapper.findAlert());
 const CONTAINER = rel(wrapper.findContainer());
 const FORM_FIELD = rel(wrapper.findFormField());
 const FORM_FIELD_LABEL = inside(wrapper.findFormField().findLabel());
@@ -741,7 +162,6 @@ const SELECT_TRIGGER = inside(wrapper.findSelect().findTrigger());
 const SELECT_OPEN = inside(wrapper.findSelect().findDropdown().findOpenDropdown());
 const SELECT_OPTIONS = inside(wrapper.findSelect().findDropdown().findOptions());
 const SELECT_FILTER = inside(wrapper.findSelect().findFilteringInput().findNativeInput());
-const EDITOR_ROWS = rel(wrapper.findAttributeEditor().findRows());
 /** The part of `whole` below `root`, for a locator that is `root`'s element. */
 function below(root: { toSelector(): string }, whole: { toSelector(): string }): string {
   return whole.toSelector().slice(root.toSelector().length).trim();
@@ -750,9 +170,6 @@ const FIRST_FLASH = wrapper.findFlashbar().findItems().get(1);
 /** A flash item's heading and content, below the item. */
 const FLASH_HEADER = below(FIRST_FLASH, FIRST_FLASH.findHeader());
 const FLASH_CONTENT = below(FIRST_FLASH, FIRST_FLASH.findContent());
-/** An alert's heading and content, below the alert. */
-const ALERT_HEADER = below(wrapper.findAlert(), wrapper.findAlert().findHeader());
-const ALERT_CONTENT = below(wrapper.findAlert(), wrapper.findAlert().findContent());
 const MODAL_CONTENT = below(wrapper.findModal(), wrapper.findModal().findContent());
 const FIRST_PAIR = wrapper.findKeyValuePairs().findItems().get(1);
 const PAIRS = rel(wrapper.findKeyValuePairs().findItems());
@@ -768,15 +185,6 @@ const norm = (text: string) => text.replace(/\s+/g, ' ').trim();
 function optionByValue(value: string): string {
   return inside(wrapper.findSelect().findDropdown().findOptionByValue(value));
 }
-/** The native input of field `column` (1 the first) of row `row` (1 the first) of an attribute editor. */
-function editorInput(row: number, column: number): string {
-  return rel(wrapper.findAttributeEditor().findRow(row).findField(column).findControl().findInput().findNativeInput());
-}
-/** The remove button of row `row` (1 the first) of an attribute editor. */
-function editorRemove(row: number): string {
-  return rel(wrapper.findAttributeEditor().findRow(row).findRemoveButton());
-}
-
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Opens `path` and waits for its `h1` `name`. */
@@ -997,34 +405,6 @@ export function selectOf(scope: Locator): Locator {
   return scope.locator(SELECT).first().locator(SELECT_TRIGGER);
 }
 
-/** The alerts of `scope`. */
-export function alerts(scope: Locator): Locator {
-  return scope.locator(ALERT);
-}
-
-/**
- * Waits until the announced alerts of `scope` are one, whose heading is `shown.header` and whose content is `shown.content`,
- * each whole. A reason of the emulator's may hold a line break, which the alert draws as a space: both sides are
- * read with every run of white space as one space.
- */
-export async function expectAlert(scope: Locator, shown: { header: string; content: string }): Promise<void> {
-  const read = async () => {
-    // The result of a write is announced: its alert stands in an element of the role `alert`. The area's own notice
-    // of the local emulator, an alert too, does not.
-    const all = alerts(scope.getByRole('alert'));
-    const count = await all.count();
-    return Promise.all(
-      Array.from({ length: count }, async (_, i) => ({
-        header: norm((await all.nth(i).locator(ALERT_HEADER).allTextContents()).join(' ')),
-        content: norm((await all.nth(i).locator(ALERT_CONTENT).allTextContents()).join(' ')),
-      })),
-    );
-  };
-  await expect
-    .poll(read, { message: `the one alert "${shown.header}": "${shown.content}"`, timeout: 15_000 })
-    .toEqual([{ header: norm(shown.header), content: norm(shown.content) }]);
-}
-
 /** The content of the open dialog `dialog`, below its heading and above its actions. */
 export function dialogContent(dialog: Locator): Locator {
   return dialog.locator(MODAL_CONTENT);
@@ -1059,11 +439,6 @@ export async function confirmWith(page: Page, name: string, action: string): Pro
   await expect(dialog, 'the dialog').toBeVisible();
   await dialog.getByRole('textbox').fill(name, ACTION);
   await dialog.getByRole('button', { name: action, exact: true }).click(ACTION);
-}
-
-/** The text `text`, whole, inside a container of the page's content (a state in the place of the data). */
-export function stateShown(page: Page, text: string): Locator {
-  return page.getByRole('main').locator(CONTAINER).getByText(text, { exact: true });
 }
 
 /**
@@ -1160,20 +535,6 @@ export async function expectBuses(page: Page, want: string[]): Promise<void> {
 
 // --- S2, Create event bus ---------------------------------------------------------------------------------------
 
-/** The parts of S2 a check acts on. */
-export function createBusScreen(page: Page) {
-  const main = page.getByRole('main');
-  return {
-    main,
-    name: main.getByRole('textbox', { name: 'Event bus name', exact: true }),
-    description: main.getByRole('textbox', { name: 'Description - optional', exact: true }),
-    addTag: main.getByRole('button', { name: ADD_TAG, exact: true }),
-    tagKey: (row: number) => main.locator(editorInput(row, 1)),
-    tagValue: (row: number) => main.locator(editorInput(row, 2)),
-    submit: main.getByRole('button', { name: CREATE_EVENT_BUS, exact: true }),
-  };
-}
-
 // --- S3, an event bus's page ------------------------------------------------------------------------------------
 
 /** The parts of S3 a check acts on. */
@@ -1187,26 +548,6 @@ export function busScreen(page: Page) {
     tags: tableTitled(page, 'Tags'),
     rules,
     ruleLink: (name: string) => rowsIn(rules).getByRole('link', { name, exact: true }),
-  };
-}
-
-/** The 1-based row of the open tag editor whose key reads `key`; fails the check when no row holds it. */
-export async function tagRow(dialog: Locator, key: string): Promise<number> {
-  const count = await dialog.locator(EDITOR_ROWS).count();
-  for (let row = 1; row <= count; row++) {
-    if ((await dialog.locator(editorInput(row, 1)).inputValue()) === key) return row;
-  }
-  throw new Error(`the tag editor holds no row with the key ${key}`);
-}
-
-/** The parts of the tag editor of `scope` (a dialog) a check acts on. */
-export function tagEditor(scope: Locator) {
-  return {
-    rows: scope.locator(EDITOR_ROWS),
-    key: (row: number) => scope.locator(editorInput(row, 1)),
-    value: (row: number) => scope.locator(editorInput(row, 2)),
-    remove: (row: number) => scope.locator(editorRemove(row)),
-    add: scope.getByRole('button', { name: ADD_TAG, exact: true }),
   };
 }
 
@@ -1233,11 +574,6 @@ export async function filterRules(page: Page, table: Locator, prefix: string): P
   const answer = answerTo(page, 'ListRules', (body) => body.NamePrefix === prefix);
   await table.locator(TEXT_FILTER).fill(prefix, ACTION);
   await answer;
-}
-
-/** The name filter of the rules table `table`. */
-export function ruleFilter(table: Locator): Locator {
-  return table.locator(TEXT_FILTER);
 }
 
 /** Waits until the rule names the table `table` shows are `want`, in that order. */
@@ -1316,21 +652,6 @@ export async function expectTargetIds(page: Page, want: string[]): Promise<void>
     .toEqual([...want].sort());
 }
 
-/** The parts of the "Add target" dialog a check acts on. */
-export function addTargetDialog(page: Page) {
-  const dialog = dialogOf(page);
-  return {
-    dialog,
-    id: dialog.getByRole('textbox', { name: 'Target ID', exact: true }),
-    idField: field(dialog, 'Target ID'),
-    kind: field(dialog, 'Target kind'),
-    resource: (label: 'Queue' | 'Topic' | 'Log group') => field(dialog, label),
-    receives: field(dialog, 'What the target receives'),
-    submit: dialog.getByRole('button', { name: ADD_TARGET, exact: true }),
-    cancel: dialog.getByRole('button', { name: CANCEL, exact: true }),
-  };
-}
-
 // --- S7, Send events --------------------------------------------------------------------------------------------
 
 /** The parts of S7 a check acts on. */
@@ -1343,52 +664,6 @@ export function sendScreen(page: Page) {
     detail: main.getByRole('textbox', { name: 'Detail', exact: true }),
     send: main.getByRole('button', { name: SEND, exact: true }),
   };
-}
-
-/**
- * The event IDs the page's success flash shows for events accepted for `bus`: the ID of each item whose content
- * is, whole, the receipt of that bus with an ID.
- */
-export async function shownEventIds(page: Page, bus: string): Promise<string[]> {
-  const receipt = new RegExp(`^${escaped(eventAccepted(bus, '\u0000')).replace('\u0000', '(\\S+)')}$`);
-  return (await shownFlashes(page, 'success'))
-    .map((flash) => (flash.header === null ? (receipt.exec(flash.content)?.[1] ?? '') : ''))
-    .filter((id) => id !== '');
-}
-
-/** One `PutEvents` of the page: the entries its request held and the event ID the emulator answered it with. */
-export interface SentEvent {
-  id: string;
-  /** The `Entries` of the request this ID answered, as the page sent them. */
-  entries: Record<string, unknown>[];
-}
-
-/**
- * Runs `act` and returns the page's `PutEvents`: the entries of its request and the event ID the emulator gave in
- * the answer to that same request (the `EventId` of its one entry). Fails the check when the answer holds none.
- */
-export async function sentEvent(page: Page, act: () => Promise<void>): Promise<SentEvent> {
-  const answer = answerTo(page, 'PutEvents');
-  await act();
-  const response = await answer;
-  const body = (await response.json()) as { Entries?: { EventId?: string }[] };
-  const id = body.Entries?.[0]?.EventId;
-  if (!id) throw new Error(`the answer to PutEvents holds no event ID: ${JSON.stringify(body)}`);
-  const sent = JSON.parse(response.request().postData() ?? '{}') as { Entries?: Record<string, unknown>[] };
-  return { id, entries: sent.Entries ?? [] };
-}
-
-/**
- * Waits until the page shows one success flash and its content, found with Cloudscape's selector and taken only
- * where it is visible, is, whole, the receipt of `bus` with the event ID `id`. A receipt that is in the page but
- * hidden does not hold this, nor does a visible content of another bus with the same ID.
- */
-export async function expectReceiptVisible(page: Page, bus: string, id: string): Promise<void> {
-  await expectFlash(page, 'success', eventAccepted(bus, id));
-  await expect(
-    flashItems(page, 'success').locator(FLASH_CONTENT).locator('visible=true'),
-    `the visible receipt of ${bus} with the event ID ${id}, whole`,
-  ).toHaveText(norm(eventAccepted(bus, id)), { timeout: 15_000 });
 }
 
 /**
