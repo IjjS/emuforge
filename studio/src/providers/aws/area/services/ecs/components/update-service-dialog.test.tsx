@@ -23,6 +23,9 @@ vi.mock('../service-change-api', async (importOriginal) => {
 });
 
 const readRevisions = vi.fn<() => Promise<TokenPage<choices.RevisionChoice>>>();
+const readGroupList = vi.fn(async (vpc: string | undefined): Promise<TokenPage<groupChoices.SecurityGroupChoice>> => ({
+  items: groupList.filter((group) => group.vpcId === vpc),
+}));
 
 vi.mock('../definition-choices', async (importOriginal) => {
   const real = await importOriginal<typeof import('../definition-choices')>();
@@ -46,7 +49,7 @@ vi.mock('../../../components/security-group-choices', async (original) => {
     readSecurityGroupsById: vi.fn(),
     securityGroupChoices: (endpoint: string | undefined, vpc: string | undefined) => ({
       ...real.securityGroupChoices(endpoint, vpc),
-      read: async () => ({ items: groupList.filter((group) => group.vpcId === vpc) }),
+      read: () => readGroupList(vpc),
     }),
   };
 });
@@ -455,20 +458,46 @@ it('keeps unavailable starting subnet and group IDs selected and sends them with
   );
 });
 
-it.each([true, false])('keeps the service network when the groups read resolves first = %s', async (groupsFirst) => {
-  let resolveGroups: (items: groupChoices.SecurityGroupChoice[]) => void = () => undefined;
-  const groupRead = new Promise<groupChoices.SecurityGroupChoice[]>((resolve) => {
-    resolveGroups = resolve;
+it.each(['VPC list', 'ID lookup'] as const)('keeps the service network when the %s answers first', async (first) => {
+  const startingGroup = { id: 'sg-a', vpcId: 'vpc-a' };
+  const otherGroup = { id: 'sg-other', vpcId: 'vpc-a' };
+  let resolveLookup: (items: groupChoices.SecurityGroupChoice[]) => void = () => undefined;
+  let resolveList: (page: TokenPage<groupChoices.SecurityGroupChoice>) => void = () => undefined;
+  const lookup = new Promise<groupChoices.SecurityGroupChoice[]>((resolve) => {
+    resolveLookup = resolve;
   });
-  vi.mocked(groupChoices.readSecurityGroupsById).mockReturnValue(groupRead);
-  const view = open(null);
-  if (groupsFirst) resolveGroups([{ id: 'sg-a', vpcId: 'vpc-a' }]);
-  view.reread(service({ network: existingNetwork }));
+  const list = new Promise<TokenPage<groupChoices.SecurityGroupChoice>>((resolve) => {
+    resolveList = resolve;
+  });
+  vi.mocked(groupChoices.readSecurityGroupsById).mockReturnValueOnce(lookup);
+  readGroupList.mockReturnValueOnce(list);
+  open(service({ network: existingNetwork }));
   const dialog = await screen.findByRole('dialog');
-  expect(tokens('Subnets')).toEqual(['subnet-a']);
-  expect(tokens('Security groups')).toEqual(['sg-a']);
-  if (!groupsFirst) resolveGroups([{ id: 'sg-a', vpcId: 'vpc-a' }]);
-  await waitFor(() => expect(screen.queryByText('Reading the service’s network choices')).not.toBeInTheDocument());
-  expect(tokens('Security groups')).toEqual(['sg-a']);
-  expect(within(dialog).getByRole('checkbox', { name: 'Assign public IP' })).toBeChecked();
+  const picker = networkPicker('Security groups');
+  const expectStartingNetwork = () => {
+    expect(tokens('Subnets')).toEqual(['subnet-a']);
+    expect(tokens('Security groups')).toEqual(['sg-a']);
+    expect(within(dialog).getByRole('checkbox', { name: 'Assign public IP' })).toBeChecked();
+  };
+  expectStartingNetwork();
+
+  await waitFor(() => expect(picker.findTrigger().getElement()).toBeEnabled());
+  picker.openDropdown();
+  await waitFor(() => expect(readGroupList).toHaveBeenCalledWith('vpc-a'));
+  expect(groupChoices.readSecurityGroupsById).toHaveBeenCalledWith(ENGINE, ['sg-a'], expect.any(AbortSignal));
+
+  const answer = {
+    'VPC list': async () => {
+      resolveList({ items: [startingGroup, otherGroup] });
+      await waitFor(() => expect(picker.findDropdown().findOptionByValue(otherGroup.id)).not.toBeNull());
+    },
+    'ID lookup': async () => {
+      resolveLookup([startingGroup]);
+      await waitFor(() => expect(screen.queryByText('Reading the service’s network choices')).not.toBeInTheDocument());
+    },
+  };
+  await answer[first]();
+  expectStartingNetwork();
+  await answer[first === 'VPC list' ? 'ID lookup' : 'VPC list']();
+  expectStartingNetwork();
 });
