@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useRef } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -159,6 +160,22 @@ it.each(['two shards', 'one with a token', 'pending', 'failed'])(
   },
 );
 
+it('returns focus to the Shard choice with its error on every invalid keyboard submission', async () => {
+  shards.mockResolvedValueOnce({ items: [shard('shard-1'), shard('shard-2')] });
+  const user = userEvent.setup();
+  open();
+  const readButton = screen.getByRole('button', { name: 'Read records' });
+  const shardTrigger = selection(0);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    readButton.focus();
+    await user.keyboard('{Enter}');
+    expect(shardTrigger).toHaveFocus();
+    expect(shardTrigger).toHaveAccessibleDescription('Choose a shard.');
+  }
+  expect(start).not.toHaveBeenCalled();
+});
+
 it('requires a real local date and time before sending a timestamp start', async () => {
   open();
   await autoSelect();
@@ -209,6 +226,7 @@ it('shows loading, renders record fields literally and appends a continuation in
   expect(row).toHaveTextContent(partitionKey, { normalizeWhitespace: false });
   expect(row?.querySelector('b')).toBeNull();
   expect(screen.getByRole('table', { name: 'Shard records' })).toBeVisible();
+  expect(screen.getByRole('columnheader', { name: 'Data' }).style.minWidth).toBe('32ch');
   for (const rowIndex of [1, 2]) {
     expect(table?.findBodyCell(rowIndex, 3)?.getElement()).toHaveTextContent(creationDateText(arrival));
   }
