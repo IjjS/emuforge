@@ -530,3 +530,36 @@ test('studio.apigateway-request-deploy-and-test', async ({ ctx, studio }) => {
     body: postedDirect.body,
   });
 });
+
+// Issue 680 (test-criteria/apigateway.md): the create form's "Copy from" and tags.
+test('studio.apigateway-request-create-apis-copied-and-tagged', async ({ ctx, studio }) => {
+  const d = directClients(ctx, ctx.emulatorPort);
+  const { createApi } = await apiCreateApi(studio);
+  const { readRestApi } = await restApiModule(studio);
+  const { getV2Api } = await v2Api(studio);
+  const tags = { team: 'checks', stage: 'local' };
+  const source = await d.rest.createRestApi({ name: `${d.prefix}-source` });
+  await d.rest.createResource({ restApiId: source.id!, parentId: await rootId(d.rest, source.id!), pathPart: 'items' });
+  const paths = async (restApiId: string) =>
+    ((await d.rest.getResources({ restApiId, limit: 500 })).items ?? []).map((resource) => resource.path).sort();
+
+  const rest = await createApi(
+    studio.endpoint,
+    { kind: 'REST', name: `${d.prefix}-copy`, description: '', endpointType: 'REGIONAL', cloneFrom: source.id!, tags },
+    studio.signal,
+  );
+  expect((await d.rest.getRestApi({ restApiId: rest.id })).tags, 'a REST form with "Copy from" and two tags: the emulator reports the tags').toEqual(tags);
+  const sourcePaths = await paths(source.id!);
+  expect(sourcePaths, 'Given: the source holds its root and the resource under it').toHaveLength(2);
+  expect(await paths(rest.id), "and the source's resource paths").toEqual(sourcePaths);
+  expect((await readRestApi(studio.endpoint, rest.id, studio.signal))?.tags, 'readRestApi holds the tags the page shows').toEqual(tags);
+
+  const http = await createApi(
+    studio.endpoint,
+    { kind: 'HTTP', name: `${d.prefix}-tagged`, description: '', defaultStage: 'skip', tags },
+    studio.signal,
+  );
+  expect((await d.v2.getApi({ ApiId: http.id })).Tags, 'an HTTP form with two tags: the emulator reports the tags').toEqual(tags);
+  const read = await getV2Api(studio.endpoint, http.id, studio.signal);
+  expect(read.found ? read.api.Tags : undefined, 'getV2Api holds the tags the page shows').toEqual(tags);
+});

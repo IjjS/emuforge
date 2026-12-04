@@ -64,9 +64,10 @@ export interface ApiRow {
   endpointTypes: readonly string[];
 }
 
-export type NewApi =
-  | { kind: 'REST'; name: string; description: string; endpointType: 'EDGE' | 'REGIONAL' | 'PRIVATE' }
-  | { kind: 'HTTP'; name: string; description: string; defaultStage: 'create' | 'skip' };
+export type NewApi = { name: string; description: string; tags?: Record<string, string> } & (
+  | { kind: 'REST'; endpointType: 'EDGE' | 'REGIONAL' | 'PRIVATE'; cloneFrom?: string }
+  | { kind: 'HTTP'; defaultStage: 'create' | 'skip' }
+);
 
 export interface LambdaFunction {
   name: string;
@@ -200,7 +201,12 @@ export interface V2RouteChangeApi {
 }
 
 export interface V2StageApi {
-  createV2Stage(endpoint: string, apiId: string, input: { stageName: string; autoDeploy: boolean }, signal: AbortSignal): Promise<void>;
+  createV2Stage(
+    endpoint: string,
+    apiId: string,
+    input: { stageName: string; autoDeploy: boolean; description?: string; tags?: Record<string, string> },
+    signal: AbortSignal,
+  ): Promise<void>;
   deployV2Stage(endpoint: string, apiId: string, stageName: string, signal: AbortSignal): Promise<void>;
   deleteV2Stage(endpoint: string, apiId: string, stageName: string, signal: AbortSignal): Promise<void>;
 }
