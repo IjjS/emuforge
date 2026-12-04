@@ -221,7 +221,7 @@ const POLICY_CURRENT_PAGE = POLICY_TABLE.findPagination().findCurrentPage().toSe
 const POLICY_NEXT_PAGE = POLICY_TABLE.findPagination().findNextPageButton().toSelector();
 
 /**
- * On a screen whose `main` holds one table of managed policies with a filter and pages (step 2 of "Create role"):
+ * On a page that holds one table of managed policies with a filter and pages (step 2 of "Create role"):
  * selects the managed policy `policy` as a developer does. Asks the emulator directly that it holds the policy (an
  * `EnvError` when it does not), applies its name as the filter, then looks for the row whose name cell is exactly
  * the name on the page shown and, while it is not there and the table offers a next page, on the next one; then
@@ -238,18 +238,17 @@ export async function selectPolicy(
   const held = await getPolicyAnswer(caller, port, policy.arn);
   if (!held.ok) throw new EnvError(`the emulator holds no policy ${policy.arn}: ${shownRead(held)}`);
 
-  const main = page.getByRole('main');
-  await applyFilter(main, policy.name);
-  const row = main
+  await applyFilter(page.getByRole('main'), policy.name);
+  const row = page
     .locator(POLICY_ROWS)
     .filter({ has: page.getByRole('rowheader', { name: policy.name, exact: true }) });
-  const next = main.locator(POLICY_NEXT_PAGE);
+  const next = page.locator(POLICY_NEXT_PAGE);
   for (let shown = 1; ; shown++) {
     await expect(
-      main.locator(POLICY_CURRENT_PAGE),
+      page.locator(POLICY_CURRENT_PAGE),
       `page ${String(shown)} of the policies under the filter ${policy.name}`,
     ).toHaveText(String(shown), { timeout: 20_000 });
-    await expect(main.locator(POLICY_LOADING), `page ${String(shown)} is read`).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.locator(POLICY_LOADING), `page ${String(shown)} is read`).toHaveCount(0, { timeout: 20_000 });
     if ((await row.count()) > 0) break;
     if (!(await next.isEnabled())) {
       throw new Error(
