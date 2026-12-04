@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _pmlib import caller, load
+from _pmlib import caller, load, tool_path
 from _pmtest import CAPACITY, TICKETS, acquire, end_group, release, try_slot
 
 
@@ -28,7 +28,8 @@ def run(suite, command):
         if why:
             return wait(why)
         try:
-            proc = subprocess.Popen(command, start_new_session=True, pass_fds=(fd,))
+            env = {**os.environ, "PATH": tool_path()} if command[0] == "bun" else None
+            proc = subprocess.Popen(command, env=env, start_new_session=True, pass_fds=(fd,))
         except OSError as error:
             print(error, file=sys.stderr)
             return 127

@@ -40,6 +40,8 @@ for integration. The steps, for each module that exists in the checkout:
                keyed by each module's own text, so it can hold the result of an earlier tree)
   integration  tests/integration/run (the suite's own entry point), given the worktree's engine and emulator ports
   harness      .pm/bin/tests/run (the harness guards, issue 523: unittest discovery, under 30 s in all)
+The check adds Bun's install directory to PATH if it exists. Before any step, a missing executable required by
+the called-for modules produces one preflight error with the tools missing and the PATH searched.
 Studio selection (issue 686). A fast check uses Vitest related for changed Studio source paths and the discovered
 test inputs that read files outside the import graph (_pmstudio.py). Shared test setup or a change that cannot be
 placed in this selection calls for the whole suite. Whenever studio-unit runs, its step records `selection`:
@@ -185,6 +187,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -195,7 +198,7 @@ from _pmbuildcache import cache_activity, prune_if_idle
 from _pmitrun import SWEEP_BOUND, sweep_earlier, sweep_log
 from _pmlib import (CHECKS, HCError, ROOT, WORKTREES, caller_terminal, check_room, cpu_pct, end_check, hc,
                     label_args, load, machine_room, note_check, now, record_duration, save, side_of,
-                    terminal_at, terminal_labels, terminal_name, wait_for_check_room)
+                    terminal_at, terminal_labels, terminal_name, tool_path, wait_for_check_room)
 from _pmscope import called, deferred, kinds, lines, manifest_parts, scope_and_paths, services_file
 from _pmstudio import related_command, unit_selection
 from _pmtest import STEP_SUITE, end_group, try_slot
@@ -219,6 +222,11 @@ STEPS = {
     "harness": (".pm/bin/tests", "run", [
         ("harness-test", ["./run"]),
     ]),
+}
+TOOLS = {
+    "engine": ("cargo",),
+    "studio": ("bun", "node"),
+    "integration": ("docker", "cargo", "curl", "shasum"),
 }
 # real AWS credentials and profiles never reach a check
 SCRUB = ("AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE",
@@ -680,7 +688,8 @@ def launch_check(co, pane, a):
     if a.checks:
         args.extend(("--checks", *a.checks))
     result = hc("run", "--bg", "--name", name, "--cwd", str(co), "--parent", pane["address"],
-                *label_args(terminal_labels(entry)), "--", os.path.abspath(__file__), str(co), *args)
+                *label_args(terminal_labels(entry)), "--", "/usr/bin/env", f"PATH={tool_path()}",
+                os.path.abspath(__file__), str(co), *args)
     print(f"check {name} started at {result['address']}; hc read {result['address']} --lines 100")
     return 0
 
@@ -723,10 +732,26 @@ def main():
     return verdict
 
 
+def tool_preflight(co, active, path, logs):
+    """Record one error if a called-for module cannot find a required executable."""
+    required = dict.fromkeys(tool for mod in active for tool in TOOLS.get(mod, ()))
+    if "integration" in active and (co / "studio" / "package.json").is_file():
+        required.update(dict.fromkeys(TOOLS["studio"]))
+    missing = [tool for tool in required if shutil.which(tool, path=path) is None]
+    if not missing:
+        return None
+    log = logs / "check-preflight.log"
+    message = f"pm-check: required tools not found: {', '.join(missing)} (searched PATH={path!r})"
+    log.write_text(message + "\n")
+    print(f"{message}  {log}", file=sys.stderr, flush=True)
+    return dict(name="preflight", module="preflight", status="error", seconds=0, log=str(log))
+
+
 def run_check(a, co, ids, cache_fd):
     logs = co / "output" / "logs"; logs.mkdir(parents=True, exist_ok=True)
     out = co / "output" / "checks"; out.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+    env["PATH"] = tool_path()
     env["AWS_EC2_METADATA_DISABLED"] = "true"
     ports = {}
     if (co / "output" / "ports.json").exists():
@@ -742,14 +767,18 @@ def run_check(a, co, ids, cache_fd):
             print(line, flush=True)
     sc, paths = scope_and_paths(co, full=a.full, only=a.only, checks=a.checks)
     print("\n".join(lines(sc)), flush=True)
-    if a.checks:
-        return checks_run(co, out, logs, env, record, commit, dirty, ports, sc, a.checks, ids, cache_fd)
     calls = called(sc)
     mods = a.only or list(STEPS)
     held = deferred(sc)
     present = [m for m in mods if (co / STEPS[m][0] / STEPS[m][1]).exists()]
-    cpu, waited = None, dict(seconds=0, asks=0)
     active = [m for m in present if m in calls and m not in held]
+    preflight = tool_preflight(co, active, env["PATH"], logs)
+    if preflight is not None:
+        waited_file(co).unlink(missing_ok=True)
+        return finish(co, out, commit, dirty, ports, sc, [preflight], None, bool(a.on_request))
+    if a.checks:
+        return checks_run(co, out, logs, env, record, commit, dirty, ports, sc, a.checks, ids, cache_fd)
+    cpu, waited = None, dict(seconds=0, asks=0)
     if any(m in HEAVY for m in active):
         steps = []
         for mod in active:
@@ -926,8 +955,9 @@ def finish(co, out, commit, dirty, ports, sc, results, cpu, on_request=False, wa
     summary = dict(at=now(), commit=commit, dirty=dirty, full=full, on_request=on_request, passed=passed, failed=failed,
                    cpu_at_start=cpu, waited=waited or dict(seconds=0, asks=0), ports=ports, scope=sc,
                    steps=results)
-    (out / "last.json").write_text(json.dumps(summary, indent=1))
-    (out / f"{now()[:19].replace(':', '')}.json").write_text(json.dumps(summary, indent=1))
+    filename, suffix = ("checks.json", "-checks") if sc["kind"] == "checks" else ("last.json", "")
+    (out / filename).write_text(json.dumps(summary, indent=1))
+    (out / f"{now()[:19].replace(':', '')}{suffix}.json").write_text(json.dumps(summary, indent=1))
     notes = []
     if dirty:
         notes.append("uncommitted changes: commit, then run again")

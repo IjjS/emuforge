@@ -60,7 +60,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _pmlib import BIN, PORTS, ROOT, WORKTREES, guard, load, log, now, update
+from _pmlib import BIN, PORTS, ROOT, WORKTREES, guard, load, log, now, tool_path, update
 from _pmorphans import CannotTell, inside, kept_text, line, scan_left, sweep, table, worktree_paths
 from _pmscope import Unreadable, run_git
 
@@ -235,6 +235,7 @@ def register(path, name, issue, unit, branch, base):
     ports = {k: base + slot for k, base in PORT_BASES.items()}
     (path / "output" / "ports.json").write_text(json.dumps(ports))
     if (path / "studio" / "package.json").exists():
+        os.environ["PATH"] = tool_path()
         print("bun install in studio (log: output/logs/install.log) ...")
         if run(["bun", "install"], cwd=str(path / "studio"), out=str(path / "output/logs/install.log")) != 0:
             print("WARN bun install failed; see output/logs/install.log")
