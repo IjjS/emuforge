@@ -672,13 +672,13 @@ describe('routes', () => {
     expect(inCloudscape(await heading('Amazon Simple Storage Service'))).toBe(true);
   });
 
-  it('opens /aws/kinesis: the document title "Amazon Kinesis | EmuForge Studio" and the sentence that Studio has no screen for it, as before', async () => {
-    open('/aws/kinesis');
+  it('opens /aws/route53: the document title "Amazon Route 53 | EmuForge Studio" and the sentence that Studio has no screen for it, as before', async () => {
+    open('/aws/route53');
 
-    await heading('Amazon Kinesis');
-    expect(main()).toHaveTextContent('Studio has no screen for Amazon Kinesis yet.');
+    await heading('Amazon Route 53');
+    expect(main()).toHaveTextContent('Studio has no screen for Amazon Route 53 yet.');
     await waitFor(() => {
-      expect(document.title).toBe('Amazon Kinesis | EmuForge Studio');
+      expect(document.title).toBe('Amazon Route 53 | EmuForge Studio');
     });
   });
 
