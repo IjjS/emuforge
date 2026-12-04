@@ -291,7 +291,8 @@ test('studio.apigateway-request-read-a-rest-api', async ({ ctx, studio }) => {
 
   const one = await api.readRestResource(studio.endpoint, id, items.id!, studio.signal);
   expect(one, 'readRestResource: that resource').not.toBeNull();
-  expect(plain(one!), 'with its methods, as the emulator reports it').toEqual(plain(await d.rest.getResource({ restApiId: id, resourceId: items.id! })));
+  expect(plain(one!), 'as the emulator reports it').toEqual(plain(await d.rest.getResource({ restApiId: id, resourceId: items.id! })));
+  expect(Object.keys(one?.resourceMethods ?? {}).sort(), 'with its methods: the two the Given put on it').toEqual(['GET', 'POST']);
 
   const stage = (list: { stageName?: string | undefined; deploymentId?: string | undefined; description?: string | undefined }[]) =>
     list.map(({ stageName, deploymentId, description }) => ({ stageName, deploymentId, description })).sort((x, y) => ((x.stageName ?? '') < (y.stageName ?? '') ? -1 : 1));

@@ -79,7 +79,8 @@ test('studio.states-request-list-machines-pages', async ({ ctx, studio }) => {
     made.push(await seeded.machine(`${prefix}-${String(made.length).padStart(3, '0')}`, PASS_DEFINITION, role));
   };
   await make();
-  while (!(await givesToken(ctx, seeded.port, 'ListStateMachines', { maxResults: api.PAGE_SIZE }))) {
+  // The check's own machines fill a page too: a machine another check deleted may still be listed for a moment.
+  while (made.length <= api.PAGE_SIZE || !(await givesToken(ctx, seeded.port, 'ListStateMachines', { maxResults: api.PAGE_SIZE }))) {
     if (made.length >= MOST_MADE)
       throw new EnvError(`a direct ListStateMachines of ${String(api.PAGE_SIZE)} gives no token after ${String(MOST_MADE)} machines`);
     await make();

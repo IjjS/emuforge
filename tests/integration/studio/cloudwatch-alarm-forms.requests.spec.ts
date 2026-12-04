@@ -227,13 +227,18 @@ test('studio.cloudwatch-request-edit-an-alarm', async ({ ctx, studio }) => {
   ).toBe('gone');
   expect(namesOf(await alarmDirect(ctx, seeded.port, first)), 'and the emulator holds no alarm of that name').toEqual([]);
 
-  // A metric math alarm (CW1).
-  const mathBefore = await alarmDirect(ctx, seeded.port, math);
+  // An alarm that became a metric math alarm while its form was open (CW1): the baseline is the metric alarm read.
+  const becomes = await seeded.metricAlarm(`${prefix}-becomes-math`);
+  const metricRead = await read(becomes);
+  await seeded.mathAlarm(becomes);
+  const mathBefore = await alarmDirect(ctx, seeded.port, becomes);
+  expect(mathBefore.metric[0]?.Metrics, 'Given: the emulator reports a metric math alarm of that name').toBeDefined();
   expect(
-    (await editAlarm(studio.endpoint, math, await read(math), { ...alarmEditValues(explicit, explicitOpened), name: math }, studio.signal)).kind,
+    (await editAlarm(studio.endpoint, becomes, metricRead, { ...alarmEditValues(becomes, metricRead), threshold: '21' }, studio.signal)).kind,
     'the metric math alarm',
   ).toBe('not-editable');
-  expect(await alarmDirect(ctx, seeded.port, math), 'and the emulator reports it unchanged').toEqual(mathBefore);
+  expect(await alarmDirect(ctx, seeded.port, becomes), 'and the emulator reports it unchanged').toEqual(mathBefore);
+  expect(namesOf(await alarmDirect(ctx, seeded.port, math)), 'Given: the metric math alarm made directly is held').toEqual([math]);
 });
 
 test('studio.cloudwatch-request-metric-choices', async ({ ctx, studio }) => {

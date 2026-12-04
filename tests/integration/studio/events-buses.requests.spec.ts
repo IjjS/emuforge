@@ -107,6 +107,8 @@ test('studio.events-request-list-buses-pages', async ({ ctx, studio }) => {
       throw new EnvError(`a direct ListEventBuses of ${String(size)} gives no token after ${String(MOST_BUSES)} buses`);
     await make();
   }
+  // Should the emulator give a token for a list that ends with the page, one more bus is on the second page.
+  await make();
 
   const pages = await everyPage((token) => api.listEventBuses(studio.endpoint, prefix, token, studio.signal));
   expect(pages[0]?.length, "no token: as many buses as Studio's page size").toBe(size);

@@ -162,6 +162,8 @@ test('studio.events-request-list-rules-pages', async ({ ctx, studio }) => {
       throw new EnvError(`a direct ListRules of ${String(size)} gives no token after ${String(MOST_RULES)} rules`);
     await make();
   }
+  // Should the emulator give a token for a list that ends with the page, one more rule is on the second page.
+  await make();
 
   const pages = await everyPage((token) => api.listRules(studio.endpoint, bus, '', token, studio.signal));
   expect(pages[0]?.length, "no token: as many rules as Studio's page size").toBe(size);
@@ -304,7 +306,7 @@ test('studio.events-request-rule-targets', async ({ ctx, studio }) => {
   const queue = await seeded.queue(`${prefix}-q`);
   const fifo = await seeded.queue(`${prefix}-q.fifo`);
   const topic = await seeded.topic(`${prefix}-topic`);
-  const groupName = `/aws/events/${prefix}`;
+  const groupName = `${prefix}-group`;
   const group = await seeded.logGroup(groupName);
 
   // The drafts as the target fields fill them: a resource is the option Studio's own list gives, a queue's ARN the
@@ -437,7 +439,7 @@ test('studio.events-request-target-choices', async ({ ctx, studio }) => {
   const queue = await seeded.queue(`${prefix}-q`);
   const fifo = await seeded.queue(`${prefix}-q.fifo`);
   const topic = await seeded.topic(`${prefix}-topic`);
-  const groupName = `/aws/events/${prefix}`;
+  const groupName = `${prefix}-group`;
   const group = await seeded.logGroup(groupName);
   const all = async (list: typeof sources.listTargetQueues) =>
     (await everyPage((token) => list(studio.endpoint, token, studio.signal))).flat();

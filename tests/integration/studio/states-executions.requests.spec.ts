@@ -231,7 +231,7 @@ test('studio.states-request-stop-and-redrive', async ({ ctx, studio }) => {
   ).toEqual({ error: FAIL_ERROR, cause: FAIL_CAUSE });
 
   await api.redriveExecution(studio.endpoint, failed, studio.signal);
-  const redriven = await ended(studio, failed, async () => ((await executionDirect(ctx, seeded.port, failed)).redriveCount ?? 0) > 0);
+  const redriven = await ended(studio, failed, (execution) => (execution.redriveCount ?? 0) > 0);
   const direct = await executionDirect(ctx, seeded.port, failed);
   expect(
     { count: redriven.redriveCount, date: redriven.redriveDate?.getTime() },

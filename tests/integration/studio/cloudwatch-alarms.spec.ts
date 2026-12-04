@@ -86,12 +86,20 @@ test('studio.cloudwatch-alarms-made-outside-are-listed', async ({ ctx, page }) =
         ],
         'the four alarms with their type, condition and actions',
       );
-      const states = (await rowsOf(alarmList(page).table)).slice(0, 2).map((r) => r.State);
-      const reported = new Map(direct.metric.map((a) => [a.AlarmName, a.StateValue]));
-      expect(states, "Studio's words for the states the emulator reports for the two metric alarms").toEqual([
-        stateText(reported.get(inAlarm)),
-        stateText(reported.get(ok)),
-      ]);
+      // An evaluation may still move a state: the rows, read again after a refresh of the list, are compared with a
+      // direct read made around them, until the two agree.
+      await expect
+        .poll(
+          async () => {
+            const before = [await stateOf(inAlarm), await stateOf(ok)];
+            await openAlarms(page, `${p}-`);
+            const shown = (await rowsOf(alarmList(page).table)).slice(0, 2).map((r) => r.State);
+            const after = [await stateOf(inAlarm), await stateOf(ok)];
+            return before.join() === after.join() && shown.join() === after.map((state) => stateText(state)).join();
+          },
+          { message: "Studio's words for the states the emulator reports for the two metric alarms", timeout: 30_000 },
+        )
+        .toBe(true);
     },
   );
 

@@ -209,12 +209,16 @@ const MOST_PAGES = 1000;
 /** Every page of a pager of Studio's, in order. */
 export async function everyPage<T>(read: (token: string | undefined) => Promise<Page<T>>): Promise<T[][]> {
   const pages: T[][] = [];
+  const given = new Set<string>();
   let token: string | undefined;
   for (let n = 0; n < MOST_PAGES; n++) {
     const page = await read(token);
     pages.push(page.items);
     token = page.next;
     if (token === undefined) return pages;
+    // A token given twice is the function's fault, not the environment's: the check fails.
+    if (given.has(token)) throw new Error(`a list gave the token of page ${String(n + 2)} a second time`);
+    given.add(token);
   }
   throw new EnvError(`a list did not end in ${String(MOST_PAGES)} pages`);
 }

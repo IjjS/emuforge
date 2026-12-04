@@ -127,7 +127,7 @@ export async function waitUntilCreated(
   await expect
     .poll(
       async () => {
-        const row = (await direct.list()).rows.find(
+        const row = (await direct.listAll()).find(
           (stack) => stack.StackId === id,
         );
         if (
