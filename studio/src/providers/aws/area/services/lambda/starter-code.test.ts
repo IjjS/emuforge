@@ -30,7 +30,7 @@ describe('the starter code', () => {
     });
   });
 
-  it.each(['java21', 'nodejs16.x', 'python3.8', 'provided.al2023'])(
+  it.each(['java21', 'nodejs16.x', 'python3.8', 'provided.al2023', ''])(
     'is none for a runtime outside the ten (%s)',
     (runtime) => {
       expect(starterCode(runtime)).toBeUndefined();
