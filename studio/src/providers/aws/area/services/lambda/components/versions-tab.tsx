@@ -5,15 +5,16 @@ import ButtonDropdown from '@cloudscape-design/components/button-dropdown';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
-import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { ChoiceSelect, NOT_IN_LIST } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { Code, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
+import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { ValueText } from '../../../components/value-text';
 import { valueText } from '../format';
 import type { FunctionAlias, FunctionVersion, ReleaseChange } from '../version-api';
@@ -50,7 +51,7 @@ type AliasDialog = { operation: 'CreateAlias' } | { operation: 'UpdateAlias' | '
 export interface VersionsTabProps {
   connection: AreaConnection;
   ready: boolean;
-  versions: ReleaseReading<FunctionVersion>;
+  versions: ReleaseReading<FunctionVersion> & { choices: ChoiceSource<FunctionVersion> };
   aliases: ReleaseReading<FunctionAlias>;
   mutation: ReturnType<typeof useReleaseMutation>;
   /** Reports Delete alias openings and ordinary closings. The page classifies and clears a removed tab. */
@@ -99,17 +100,24 @@ function CollectionFailure<T>({
 interface AliasDialogProps {
   dialog: AliasDialog;
   versions: readonly FunctionVersion[];
+  choices: ChoiceSource<FunctionVersion>;
+  connection: AreaConnection;
   pending: boolean;
   onDismiss: () => void;
   onSubmit: (change: ReleaseChange, showInline: InlineReleaseRefusal) => Promise<void>;
 }
 
-function ManageAliasDialog({ dialog, versions, pending, onDismiss, onSubmit }: AliasDialogProps) {
+function ManageAliasDialog({ dialog, versions, choices, connection, pending, onDismiss, onSubmit }: AliasDialogProps) {
   const { operation } = dialog;
   const creating = operation === 'CreateAlias';
   const deleting = operation === 'DeleteAlias';
   const [name, setName] = useState(creating ? '' : dialog.alias.name);
-  const [version, setVersion] = useState(creating ? '' : dialog.alias.version);
+  const [selected, setSelected] = useState<FunctionVersion | undefined>(() => {
+    if (creating) return undefined;
+    const { version } = dialog.alias;
+    return versions.find((item) => item.version === version) ?? { version, description: NOT_IN_LIST };
+  });
+  const [description, setDescription] = useState(creating ? '' : (dialog.alias.description ?? ''));
   const [nameError, setNameError] = useState<string>();
   const [refusal, setRefusal] = useState<FlashItem>();
   const refusalRef = useRef<AlertProps.Ref>(null);
@@ -131,23 +139,25 @@ function ManageAliasDialog({ dialog, versions, pending, onDismiss, onSubmit }: A
       refusalRef.current?.focus();
     }
   }, [refusal]);
-  const options = versions.map(({ version }) => ({ label: version, value: version }));
-  const selected = options.find(({ value }) => value === version) ?? null;
-  const editingUnchanged = operation === 'UpdateAlias' && dialog.alias.version === version;
+  const version = selected?.version;
+  const editingUnchanged =
+    operation === 'UpdateAlias' && dialog.alias.version === version && (dialog.alias.description ?? '') === description;
+  const canSubmit = deleting || (version !== undefined && !editingUnchanged);
 
   const handleSubmit = () => {
-    if (pending) {
-      return;
-    }
-    if (!deleting && (selected === null || editingUnchanged)) {
-      return;
-    }
+    if (pending || !canSubmit) return;
     const trimmed = name.trim();
     if (creating && (!/^[a-zA-Z0-9_-]{1,128}$/.test(trimmed) || /^\d+$/.test(trimmed))) {
       setNameError('Enter 1–128 letters, numbers, hyphens, or underscores. The name cannot be all numbers.');
       return;
     }
-    const change = deleting ? { operation, name } : { operation, alias: { name: trimmed, version } };
+    const change: ReleaseChange = deleting
+      ? { operation, name }
+      : {
+          operation,
+          alias: { name: trimmed, version: version ?? '', description },
+          ...(creating ? {} : { previous: dialog.alias }),
+        };
     feedback.current.refusal = undefined;
     setRefusal(undefined);
     void onSubmit(change, (item) => {
@@ -172,12 +182,7 @@ function ManageAliasDialog({ dialog, versions, pending, onDismiss, onSubmit }: A
             <Button variant="link" disabled={pending} onClick={onDismiss}>
               Cancel
             </Button>
-            <Button
-              variant="primary"
-              disabled={!deleting && (selected === null || editingUnchanged)}
-              loading={pending}
-              onClick={handleSubmit}
-            >
+            <Button variant="primary" disabled={!canSubmit} loading={pending} onClick={handleSubmit}>
               {operation === 'UpdateAlias' ? 'Save changes' : ACTION_LABELS[operation]}
             </Button>
           </SpaceBetween>
@@ -218,14 +223,33 @@ function ManageAliasDialog({ dialog, versions, pending, onDismiss, onSubmit }: A
                 <Code>{name}</Code>
               )}
             </FormField>
-            <FormField label="Target version">
-              <Select
-                options={options}
-                selectedOption={selected}
-                placeholder="Choose a published version"
+            <FormField label="Description">
+              <Input
+                value={description}
                 disabled={pending}
-                onChange={({ detail }) => setVersion(detail.selectedOption.value ?? '')}
+                onChange={({ detail }) => {
+                  setDescription(detail.value);
+                  feedback.current.refusal = undefined;
+                  setRefusal(undefined);
+                }}
               />
+            </FormField>
+            <FormField label="Target version">
+              <fieldset disabled={pending} style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}>
+                <ChoiceSelect
+                  source={choices}
+                  connection={connection}
+                  things="published versions"
+                  placeholder="Choose a published version"
+                  triggerVariant="option"
+                  value={selected}
+                  onChange={(choice) => {
+                    setSelected(choice);
+                    feedback.current.refusal = undefined;
+                    setRefusal(undefined);
+                  }}
+                />
+              </fieldset>
             </FormField>
           </SpaceBetween>
         )}
@@ -264,7 +288,7 @@ export function VersionsTab({
     if (!ready) {
       return 'Wait until the function is ready.';
     }
-    if ((operation === 'CreateAlias' || operation === 'UpdateAlias') && published.length === 0) {
+    if (operation === 'CreateAlias' && published.length === 0) {
       return aliasPrerequisite;
     }
     return undefined;
@@ -340,6 +364,7 @@ export function VersionsTab({
           { id: 'actions', visible: true },
           { id: 'name', visible: true },
           { id: 'version', visible: !narrow },
+          { id: 'description', visible: true },
         ]}
         header={
           <Header
@@ -416,12 +441,15 @@ export function VersionsTab({
             ),
           },
           { id: 'version', header: 'Target version', cell: ({ version }) => <Code>{version}</Code> },
+          { id: 'description', header: 'Description', cell: ({ description }) => valueText(description) },
         ]}
       />
       {dialog !== undefined && (
         <ManageAliasDialog
           dialog={dialog}
           versions={published}
+          choices={versions.choices}
+          connection={connection}
           pending={mutation.pending !== undefined}
           onDismiss={() => {
             if (mutation.pending === undefined) {
