@@ -1,8 +1,11 @@
 # Brief placeholders
 
 `.pm/bin/pm-brief` fills a template and writes `.pm/issue-<id>/brief-<role or unit>.md`; the `pm` (and a plan, for
-its own issue's workers and crit) never fills one by hand. Nothing else is added or removed. The table says where each value comes from; `pm-brief` looks up
+its own issue's workers, rev, crit and analyst) never fills one by hand. Nothing else is added or removed. The table says where each value comes from; `pm-brief` looks up
 everything it can and fails when a placeholder would be left unfilled.
+
+The analyst brief uses the issue header values and points to `analyst-request.md`, written by the plan. It is
+available for `plan_context: split` issues. Already-briefed issues keep the workflow they began with.
 
 | placeholder | value |
 |---|---|
