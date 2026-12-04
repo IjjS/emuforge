@@ -122,10 +122,19 @@ it('opens the form with the descriptions, defaults and no request', () => {
     '1 to 128 characters. Letters, digits and _ . - only.',
   );
   expect(findField('Capacity mode')).toBeDefined();
-  expect(page.findRadioGroup()?.findInputByValue('PROVISIONED')?.getElement()).toBeChecked();
-  expect(page.findRadioGroup()?.findInputByValue('ON_DEMAND')?.getElement()).not.toBeChecked();
-  expect(page.findRadioGroup()?.getElement()).toHaveTextContent('You set the number of shards.');
-  expect(page.findRadioGroup()?.getElement()).toHaveTextContent('The emulator sets the number of shards.');
+  const modes = page.findRadioGroup();
+  const options = modes?.findButtons();
+  expect(options).toHaveLength(2);
+  expect(modes?.findInputByValue('PROVISIONED')?.getElement()).toBeChecked();
+  expect(modes?.findInputByValue('ON_DEMAND')?.getElement()).not.toBeChecked();
+  for (const [value, label, description] of [
+    ['PROVISIONED', 'Provisioned', 'You set the number of shards.'],
+    ['ON_DEMAND', 'On-demand', 'The emulator sets the number of shards.'],
+  ] as const) {
+    const option = options?.find((button) => button.findNativeInput().getElement().value === value);
+    expect(option?.findLabel().getElement()).toHaveTextContent(label);
+    expect(option?.findDescription()?.getElement()).toHaveTextContent(description);
+  }
   expect(input(SHARDS)).toHaveValue('1');
   expect(findField(SHARDS)?.findConstraint()?.getElement()).toHaveTextContent('A whole number, 1 or more.');
   expect(input(SIZE)).toHaveValue('');
@@ -209,6 +218,22 @@ it.each([
   expect(page.findAlert()).toBeNull();
   enter(label, label === NAME ? 'events' : '1');
   expect(findField(label)?.findError()).toBeNull();
+});
+
+it('clears the shard count refusal when the capacity mode changes', async () => {
+  open();
+  const message = 'The shard limit was exceeded.';
+  create.mockResolvedValueOnce({ kind: 'shard-limit', failure: refusal('LimitExceededException', message) });
+  enter(NAME, 'orders');
+  enter(SHARDS, '2');
+  await act(async () => submit());
+  expect(findField(SHARDS)?.findError()?.getElement()).toHaveTextContent(message);
+
+  chooseMode('ON_DEMAND');
+  expect(findField(SHARDS)).toBeUndefined();
+  chooseMode('PROVISIONED');
+  expect(input(SHARDS)).toHaveValue('2');
+  expect(findField(SHARDS)?.findError()).toBeNull();
 });
 
 it('shows the shard-limit code and message above the actions in On-demand', async () => {

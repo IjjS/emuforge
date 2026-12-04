@@ -75,7 +75,10 @@ export function CreateStreamPage({ connection }: ScreenPageProps) {
 
   function handleChange(patch: Partial<StreamForm>) {
     if (inFlight.current) return;
-    if (refusal !== undefined && refusal.field in patch) setRefusal(undefined);
+    const modeChanged = patch.mode !== undefined && patch.mode !== form.mode;
+    if (refusal && (refusal.field in patch || (refusal.field === 'shardCount' && modeChanged))) {
+      setRefusal(undefined);
+    }
     setForm((current) => ({ ...current, ...patch }));
   }
 
