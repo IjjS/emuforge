@@ -84,6 +84,17 @@ async function choose(label: string, id: string) {
   picker.closeDropdown();
 }
 
+it('spaces the subnet, security group and public IP fields together', () => {
+  open();
+  const publicIp = screen.getByRole('checkbox', { name: 'Assign public IP' });
+  const layout = createWrapper(publicIp).findClosestSpaceBetween();
+
+  expect(layout?.findAllFormFields().map((field) => field.findLabel()?.getElement().textContent)).toEqual([
+    'Subnets',
+    'Security groups',
+  ]);
+});
+
 it('locks security groups until a subnet is chosen and describes the public IP checkbox', () => {
   open();
   const trigger = pick('Security groups').findTrigger().getElement();
