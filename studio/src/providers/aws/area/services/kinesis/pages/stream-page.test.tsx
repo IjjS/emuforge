@@ -389,7 +389,10 @@ it('keeps the stream page when PutRecord is refused with ResourceNotFoundExcepti
   const dialog = await screen.findByRole('dialog', { name: 'Put record' });
   fireEvent.change(within(dialog).getByRole('textbox', { name: 'Partition key' }), { target: { value: 'partition' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Put record' }));
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent(/PutRecord failed.*ResourceNotFoundException/);
+  expect(await within(dialog).findByText('PutRecord failed')).toBeVisible();
+  expect(createWrapper(dialog).findAlert()?.findContent().getElement()).toHaveTextContent(
+    'ResourceNotFoundException: Stream orders not ACTIVE, instead in state DELETING.',
+  );
   expect(screen.queryByText('Stream not found')).not.toBeInTheDocument();
   expect(screen.getByText('Active')).toBeInTheDocument();
   expect(read).toHaveBeenCalledTimes(1);

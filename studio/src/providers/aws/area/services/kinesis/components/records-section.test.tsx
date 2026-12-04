@@ -92,12 +92,8 @@ function selection(index: 0 | 1) {
 
 async function choose(index: 0 | 1, value: string) {
   select(index).openDropdown();
-  const option = await waitFor(() => {
-    const match = select(index).findDropdown().findOptionByValue(value);
-    expect(match).not.toBeNull();
-    return match;
-  });
-  option?.click();
+  await waitFor(() => expect(select(index).findDropdown().findOptionByValue(value)).not.toBeNull());
+  select(index).selectOptionByValue(value);
 }
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
@@ -111,14 +107,15 @@ it('offers all three described starts and reads only the first page of shards be
   expect(screen.getByRole('button', { name: 'Read records' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Put record' })).toBeEnabled();
   select(1).openDropdown();
-  const dropdown = select(1).findDropdown().getElement();
-  for (const [label, detail] of [
-    ['Oldest record', 'Reads from the first record the shard holds.'],
-    ['New records only', 'Reads records put after this read starts.'],
-    ['From a time', 'Reads records that arrived at or after the time.'],
+  const dropdown = select(1).findDropdown();
+  for (const [value, label, detail] of [
+    ['oldest', 'Oldest record', 'Reads from the first record the shard holds.'],
+    ['new', 'New records only', 'Reads records put after this read starts.'],
+    ['time', 'From a time', 'Reads records that arrived at or after the time.'],
   ] as const) {
-    expect(within(dropdown).getByText(label)).toBeVisible();
-    expect(within(dropdown).getByText(detail)).toBeVisible();
+    const option = dropdown.findOptionByValue(value);
+    expect(option?.findLabel().getElement()).toHaveTextContent(label);
+    expect(option?.findDescription()?.getElement()).toHaveTextContent(detail);
   }
   expect(shards).toHaveBeenCalledExactlyOnceWith(connection.engineOrigin, 'orders', undefined, expect.any(AbortSignal));
   expect(start).not.toHaveBeenCalled();
@@ -134,7 +131,7 @@ it('reads the shard choices on open and follows the token to additional open and
   select(0).openDropdown();
   const dropdown = select(0).findDropdown();
   expect(await within(dropdown.getElement()).findByText('Open')).toBeVisible();
-  const more = dropdown.findFooterRegion()?.getElement();
+  const more = select(0).findDropdownFooter()?.getElement();
   if (!more) throw new Error('Missing shard pagination footer.');
   fireEvent.click(within(more).getByRole('button', { name: 'Load more' }));
   expect(await within(dropdown.getElement()).findByText('Closed')).toBeVisible();
@@ -208,9 +205,10 @@ it('shows loading, renders record fields literally and appends a continuation in
   expect(row).toHaveTextContent('101');
   expect(row).toHaveTextContent(partitionKey, { normalizeWhitespace: false });
   expect(row?.querySelector('b')).toBeNull();
-  expect(
-    within(screen.getByRole('table', { name: 'Shard records' })).getAllByText(creationDateText(arrival)),
-  ).toHaveLength(2);
+  expect(screen.getByRole('table', { name: 'Shard records' })).toBeVisible();
+  for (const rowIndex of [1, 2]) {
+    expect(table?.findBodyCell(rowIndex, 3)?.getElement()).toHaveTextContent(creationDateText(arrival));
+  }
   expect(table?.findBodyCell(1, 4)?.getElement()).toHaveTextContent('9');
   expect(table?.findBodyCell(2, 4)?.getElement()).toHaveTextContent('0');
   expect(table?.findBodyCell(2, 5)?.getElement()).toHaveTextContent('-');
@@ -271,8 +269,9 @@ it('keeps rows on a refusal and restarts at the same choice', async () => {
     }),
   );
   click('Read more');
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    /GetRecords failed.*InvalidArgumentException: Invalid ShardIterator/,
+  expect(await screen.findByText('GetRecords failed')).toBeVisible();
+  expect(createWrapper().findAlert()?.findContent().getElement()).toHaveTextContent(
+    'InvalidArgumentException: Invalid ShardIterator.',
   );
   expect(screen.getByText('101')).toBeVisible();
   read.mockResolvedValueOnce(page([record('102')]));

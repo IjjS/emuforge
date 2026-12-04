@@ -94,7 +94,8 @@ it.each(['', 'first line\nsecond line'])(
     change(key, 'partition');
     change(data, value);
     fireEvent.click(submit);
-    expect(new ButtonWrapper(submit).findLoadingIndicator()).not.toBeNull();
+    expect(submit).toBeInstanceOf(HTMLButtonElement);
+    expect(new ButtonWrapper(submit as HTMLButtonElement).findLoadingIndicator()).not.toBeNull();
     fireEvent.click(submit);
     fireEvent.keyDown(key, { key: 'Enter', code: 'Enter' });
     expect(put).toHaveBeenCalledExactlyOnceWith(
@@ -120,7 +121,8 @@ it.each([
   change(key, 'partition');
   change(data, 'first\nsecond');
   fireEvent.click(submit);
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent(`PutRecord failed${code}: ${message}`);
+  expect(await within(dialog).findByText('PutRecord failed')).toBeVisible();
+  expect(createWrapper(dialog).findAlert()?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`);
   expect(key).toHaveValue('partition');
   expect(data).toHaveValue('first\nsecond');
   expect(onPut).not.toHaveBeenCalled();

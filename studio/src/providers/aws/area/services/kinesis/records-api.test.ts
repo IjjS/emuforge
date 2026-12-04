@@ -87,7 +87,12 @@ it.each([
     sequenceNumber: '128',
   });
   expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(PutRecordCommand), { abortSignal });
-  expect(send.mock.calls[0]?.[0].input).toStrictEqual({ StreamName: 'orders', PartitionKey: 'customer', Data });
+  const command = send.mock.calls[0]?.[0];
+  if (!(command instanceof PutRecordCommand)) throw new Error('Expected PutRecordCommand.');
+  const { Data: sentData, ...input } = command.input;
+  expect(input).toStrictEqual({ StreamName: 'orders', PartitionKey: 'customer' });
+  expect(Object.prototype.toString.call(sentData)).toBe('[object Uint8Array]');
+  expect(Array.from(sentData ?? [])).toEqual(Array.from(Data));
 });
 
 const requests = [
