@@ -132,6 +132,33 @@ it.each<[RequestFailure, string, boolean]>([
   expect(succeeded).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['a duplicate key', 'team', '', 1, 'This key is already used.'],
+  ['an aws: key', 'aws:team', '', 1, 'A key cannot begin with “aws:”.'],
+  ['a 129-character key', 'x'.repeat(129), '', 1, 'A key can have up to 128 characters.'],
+  ['a 257-character value', 'owner', 'x'.repeat(257), 2, 'A value can have up to 256 characters.'],
+])('rejects %s on submit', async (_case, key, value, column, message) => {
+  const { modal, input, button, user } = await open();
+  await user.type(input, 'dev');
+  const form = within(modal.getElement());
+  const add = form.getByRole('button', { name: 'Add tag' });
+  await user.click(add);
+  fireEvent.change(form.getByRole('textbox', { name: 'Key' }), { target: { value: 'team' } });
+  await user.click(add);
+
+  const row = modal.findContent().findAttributeEditor()?.findRow(2);
+  assert(row);
+  const fields = within(row.getElement());
+  fireEvent.change(fields.getByRole('textbox', { name: 'Key' }), { target: { value: key } });
+  fireEvent.change(fields.getByRole('textbox', { name: 'Value - optional' }), { target: { value } });
+  await user.click(button);
+
+  const invalid = row.findField(column);
+  expect(invalid?.findError()?.getElement()).toHaveTextContent(message);
+  expect(invalid?.getElement().querySelector('input')).toHaveFocus();
+  expect(create).not.toHaveBeenCalled();
+});
+
 it('starts with an empty description and tags, then explains the 50-tag limit', async () => {
   const { modal } = await open();
   const form = within(modal.getElement());
