@@ -135,8 +135,11 @@ it('shows loading, then counts and renders the rows in emulator order with their
 it('offers Create repository from an empty first page', async () => {
   read.mockResolvedValueOnce({ items: [] });
   const { table } = renderPage();
-  const empty = required(table.findEmptySlot());
-  await waitFor(() => expect(empty.getElement()).toHaveTextContent('No repositories'));
+  const empty = await waitFor(() => {
+    const slot = required(table.findEmptySlot());
+    expect(slot.getElement()).toHaveTextContent('No repositories');
+    return slot;
+  });
   const create = within(empty.getElement()).getByRole('link', { name: 'Create repository' });
   fireEvent.click(create);
   expect(screen.getByLabelText('Current address')).toHaveTextContent('/aws/ecr/repositories/create');
@@ -247,7 +250,7 @@ const refusals: {
   {
     failure: emulatorFailure,
     status: 'Not started on port 9306',
-    connection: { kind: 'emulator-unreachable', reason: 'not_started', emulator, checkedAt: 0 },
+    connection: { kind: 'emulator-unreachable', reason: 'not_started', message: '', emulator, checkedAt: 0 },
   },
   { failure: emulatorFailure, status: 'The emulator did not answer', detail: 'Timed out' },
   {
@@ -272,8 +275,11 @@ it.each(refusals)(
   async ({ failure, status, detail, connection }) => {
     read.mockRejectedValueOnce(new RequestError(failure)).mockResolvedValueOnce(first);
     const { table } = renderPage(connection);
-    const empty = required(table.findEmptySlot());
-    await waitFor(() => expect(empty.getElement()).toHaveTextContent(status));
+    const empty = await waitFor(() => {
+      const slot = required(table.findEmptySlot());
+      expect(slot.getElement()).toHaveTextContent(status);
+      return slot;
+    });
     if (detail !== undefined) expect(empty.getElement()).toHaveTextContent(detail);
     fireEvent.click(within(empty.getElement()).getByRole('button', { name: 'Retry' }));
     await screen.findByRole('link', { name });

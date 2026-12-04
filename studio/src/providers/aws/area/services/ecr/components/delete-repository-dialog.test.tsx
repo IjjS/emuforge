@@ -102,7 +102,7 @@ it('guards the in-flight request and reports success without refreshing or inval
 
   confirm();
   expect(action).toBeDisabled();
-  expect(modal.findFooter()?.findButton(':last-child')?.findLoadingIndicator()?.getElement()).toBeInTheDocument();
+  expect(modal.findFooter()?.findAllButtons().at(-1)?.findLoadingIndicator()?.getElement()).toBeInTheDocument();
   fireEvent.click(action);
   fireEvent.keyDown(field, { key: 'Enter' });
   expect(drop).toHaveBeenCalledExactlyOnceWith(endpoint, name, expect.any(AbortSignal));
@@ -146,10 +146,10 @@ it('keeps the dialog open and leaves Delete unavailable after a 501', async () =
 it.each(['Cancel', 'Escape', 'Close dialog'])(
   'dismisses with %s and opens again with an empty field',
   async (control) => {
-    const { dialog, type, modal, onDismiss } = await open();
+    const { dialog, field, type, modal, onDismiss } = await open();
     type(name);
     if (control === 'Escape') {
-      fireEvent.keyDown(dialog, { key: 'Escape' });
+      fireEvent.keyDown(field, { key: 'Escape', code: 'Escape', keyCode: 27 });
     } else if (control === 'Close dialog') {
       fireEvent.click(modal.findDismissButton().getElement());
     } else {
