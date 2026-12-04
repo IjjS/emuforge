@@ -98,6 +98,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -176,6 +177,24 @@ function selectRow(name: string) {
   fireEvent.click(screen.getByRole('radio', { name }));
 }
 
+function expectNoSelection() {
+  expect(within(table().getElement()).queryByRole('radio', { checked: true })).toBeNull();
+  expect(isDisabled(action('Delete'))).toBe(true);
+  expect(reasonOf(action('Delete'))).toBe('Select one security group.');
+}
+
+function typeNameBeforeSending(name: string) {
+  vi.useFakeTimers();
+  PAGE.findTextFilter()?.findInput().setInputValue(name);
+}
+
+async function sendName() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  vi.useRealTimers();
+}
+
 const lastCall = () => vi.mocked(api.listSecurityGroups).mock.calls.at(-1);
 
 function dialog(): Promise<HTMLElement> {
@@ -189,6 +208,7 @@ async function confirmDelete() {
 }
 
 const WEB = group('sg-a', 'web');
+const API = group('sg-b', 'api');
 const DEFAULT = group('sg-d', 'default', { description: 'default VPC security group' });
 
 /**
@@ -369,8 +389,92 @@ describe('the security groups list', () => {
     expect(isDisabled(action('Delete'))).toBe(false);
   });
 
+  it.each([
+    ['default', true, 'The default security group cannot be deleted.'],
+    ['web', false, 'Select one security group.'],
+  ])(
+    'selecting %s after typing uses that selection in the filtered list if it matches',
+    async (selectedName, checked, reason) => {
+      answer({ '|': { groups: [WEB, DEFAULT] }, 'default|': { groups: [DEFAULT] } });
+      open('/aws/ec2/security-groups');
+      await waitFor(() => expect(rows()).toHaveLength(2));
+
+      typeNameBeforeSending('default');
+      expect(lastCall()?.slice(1, 3)).toEqual(['', undefined]);
+      selectRow(selectedName);
+      expect(screen.getByRole('radio', { name: selectedName })).toBeChecked();
+      await sendName();
+
+      await expectRows([['default', 'sg-d', 'vpc-1', 'default VPC security group']]);
+      expect(screen.getByRole('radio', { name: 'default' })).toHaveProperty('checked', checked);
+      expect(isDisabled(action('Delete'))).toBe(true);
+      expect(reasonOf(action('Delete'))).toBe(reason);
+    },
+  );
+
+  it('typing a name clears an existing selection immediately, even if the group matches', async () => {
+    answer({ '|': { groups: [WEB, DEFAULT] }, 'default|': { groups: [DEFAULT] } });
+    open('/aws/ec2/security-groups');
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    selectRow('default');
+    expect(screen.getByRole('radio', { name: 'default' })).toBeChecked();
+
+    typeNameBeforeSending('default');
+    expect(lastCall()?.slice(1, 3)).toEqual(['', undefined]);
+    expectNoSelection();
+    await sendName();
+
+    await expectRows([['default', 'sg-d', 'vpc-1', 'default VPC security group']]);
+    expectNoSelection();
+  });
+
+  it('going to the next page and back clears the selection', async () => {
+    answer({ '|': { groups: [WEB], nextToken: 'tok-next' }, '|tok-next': { groups: [API] } });
+    open('/aws/ec2/security-groups');
+    await expectRows([['web', 'sg-a', 'vpc-1', 'web servers']]);
+    selectRow('web');
+    expect(screen.getByRole('radio', { name: 'web' })).toBeChecked();
+
+    fireEvent.click(table().findPagination()?.findNextPageButton().getElement() as HTMLElement);
+    await expectRows([['api', 'sg-b', 'vpc-1', 'api servers']]);
+    expectNoSelection();
+    fireEvent.click(table().findPagination()?.findPreviousPageButton().getElement() as HTMLElement);
+    await expectRows([['web', 'sg-a', 'vpc-1', 'web servers']]);
+    expectNoSelection();
+  });
+
+  it('refreshing a filtered list keeps the selected group', async () => {
+    answer({ '|': { groups: [WEB, DEFAULT] }, 'default|': { groups: [DEFAULT] } });
+    open('/aws/ec2/security-groups');
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    typeNameBeforeSending('default');
+    await sendName();
+    await expectRows([['default', 'sg-d', 'vpc-1', 'default VPC security group']]);
+    selectRow('default');
+
+    answer({ 'default|': { groups: [{ ...DEFAULT, description: 'refreshed description' }] } });
+    fireEvent.click(action('Refresh'));
+    await expectRows([['default', 'sg-d', 'vpc-1', 'refreshed description']]);
+    expect(screen.getByRole('radio', { name: 'default' })).toBeChecked();
+  });
+
+  it('clearing an empty filter result restores the unfiltered list without a selection', async () => {
+    answer({ '|': { groups: [WEB] } });
+    open('/aws/ec2/security-groups');
+    await expectRows([['web', 'sg-a', 'vpc-1', 'web servers']]);
+    selectRow('web');
+    expect(screen.getByRole('radio', { name: 'web' })).toBeChecked();
+    typeNameBeforeSending('zzz');
+    await sendName();
+    expect(await screen.findByText('No security groups match')).toBeInTheDocument();
+
+    fireEvent.click(within(table().getElement()).getByRole('button', { name: 'Clear filter' }));
+    await expectRows([['web', 'sg-a', 'vpc-1', 'web servers']]);
+    expectNoSelection();
+  });
+
   it('"Delete" confirmed → the group is deleted, "Deleted security group {name}" is shown and the list read again', async () => {
-    answer({ '|': { groups: [WEB, DEFAULT] } });
+    answer({ '|': { groups: [WEB, API] } });
     vi.mocked(api.deleteSecurityGroup).mockResolvedValue(undefined);
     open('/aws/ec2/security-groups');
     await waitFor(() => {
@@ -380,11 +484,12 @@ describe('the security groups list', () => {
     fireEvent.click(action('Delete'));
     expect(text(await dialog())).toContain('web is deleted from the local emulator.');
     const calls = vi.mocked(api.listSecurityGroups).mock.calls.length;
-    answer({ '|': { groups: [DEFAULT] } });
+    answer({ '|': { groups: [API] } });
     await confirmDelete();
     expect(await screen.findByText('Deleted security group web')).toBeInTheDocument();
     expect(vi.mocked(api.deleteSecurityGroup).mock.calls[0]?.slice(0, 2)).toEqual([ENGINE, 'sg-a']);
-    await expectRows([['default', 'sg-d', 'vpc-1', 'default VPC security group']]);
+    await expectRows([['api', 'sg-b', 'vpc-1', 'api servers']]);
+    expectNoSelection();
     expect(vi.mocked(api.listSecurityGroups).mock.calls.length).toBeGreaterThan(calls);
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
