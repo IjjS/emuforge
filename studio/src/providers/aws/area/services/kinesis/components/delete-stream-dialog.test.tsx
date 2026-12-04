@@ -75,12 +75,21 @@ function open() {
 }
 
 async function controls() {
-  const dialog = await screen.findByRole('dialog', { name: 'Delete stream orders?' });
-  const modal = createWrapper().findModal();
-  const field = modal?.findContent().findFormField()?.findControl()?.findInput()?.findNativeInput().getElement();
-  if (modal == null || field === undefined) throw new Error('Confirmation controls are missing');
-  const action = within(dialog).getByRole('button', { name: 'Delete' });
-  return { modal, dialog, field, action };
+  return waitFor(() => {
+    const modal = createWrapper().findModal();
+    if (modal === null) throw new Error('Confirmation dialog is missing');
+    expect(modal.getElement()).toHaveRole('dialog');
+    expect(modal.getElement()).toHaveAccessibleName('Delete stream orders?');
+    const content = modal.findContent();
+    const field = content.findFormField()?.findControl()?.findInput()?.findNativeInput().getElement();
+    const action = modal
+      .findFooter()
+      ?.findAllButtons()
+      .find((button) => button.getElement().textContent === 'Delete');
+    if (field === undefined || action === undefined) throw new Error('Confirmation controls are missing');
+    expect(action.getElement()).toHaveAccessibleName('Delete');
+    return { modal, content, field, action: action.getElement() };
+  });
 }
 
 function type(field: HTMLElement, value = 'delete') {
@@ -95,18 +104,20 @@ it('reads the stream once on open and waits for its summary and the exact word d
     }),
   );
   open();
-  const { dialog, field, action } = await controls();
-  expect(dialog).toHaveTextContent(
+  const { content, field, action } = await controls();
+  expect(content.getElement()).toHaveTextContent(
     'The stream and its records are removed from your local emulator. This cannot be undone.',
   );
   expect(field).toHaveAccessibleName('To confirm, type delete.');
-  expect(within(dialog).getByText('Loading stream')).toBeVisible();
+  const loading = content.findStatusIndicator()?.getElement();
+  expect(loading).toHaveTextContent('Loading stream');
+  expect(loading).toBeVisible();
   expect(read).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', expect.any(AbortSignal));
   type(field);
   expect(action).toBeDisabled();
   await act(() => resolve(found()));
   await waitFor(() => expect(action).toBeEnabled());
-  expect(within(dialog).queryByText(/This stream has .* consumers/)).not.toBeInTheDocument();
+  expect(within(content.getElement()).queryByText(/This stream has .* consumers/)).not.toBeInTheDocument();
   for (const text of ['another word', 'Delete']) {
     type(field, text);
     expect(action).toBeDisabled();
@@ -125,10 +136,11 @@ it.each([0, 2])('deletes once with the correct consumer flag (%s consumers) and 
     }),
   );
   const deleted = open();
-  const { modal, dialog, field, action } = await controls();
+  const { modal, content, field, action } = await controls();
   type(field);
   await waitFor(() => expect(action).toBeEnabled());
-  if (count > 0) expect(dialog).toHaveTextContent('This stream has 2 consumers. They are removed with it.');
+  if (count > 0)
+    expect(content.getElement()).toHaveTextContent('This stream has 2 consumers. They are removed with it.');
   fireEvent.click(action);
   expect(remove).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', count > 0, expect.any(AbortSignal));
   expect(action).toBeDisabled();
@@ -156,12 +168,18 @@ it('keeps Delete unavailable after a read refusal and enables it after Try again
     }),
   );
   open();
-  const { dialog, field, action } = await controls();
+  const { content, field, action } = await controls();
   type(field);
-  const retry = await within(dialog).findByRole('button', { name: 'Try again' });
-  expect(dialog).toHaveTextContent('ValidationException: Unknown argument');
+  const retry = await waitFor(() => {
+    const alert = content.findAlert();
+    const button = alert?.findActionSlot()?.findButton();
+    if (button == null) throw new Error('Retry button is missing');
+    expect(button.getElement()).toHaveAccessibleName('Try again');
+    return button;
+  });
+  expect(content.findAlert()?.getElement()).toHaveTextContent('ValidationException: Unknown argument');
   expect(action).toBeDisabled();
-  fireEvent.click(retry);
+  retry.click();
   await waitFor(() => expect(action).toBeEnabled());
   expect(read).toHaveBeenCalledTimes(2);
   expect(remove).not.toHaveBeenCalled();
@@ -170,9 +188,13 @@ it('keeps Delete unavailable after a read refusal and enables it after Try again
 it('reports a missing stream and keeps Delete unavailable', async () => {
   read.mockResolvedValueOnce({ found: false });
   open();
-  const { dialog, field, action } = await controls();
+  const { content, field, action } = await controls();
   type(field);
-  expect(await within(dialog).findByText('Stream not found')).toBeVisible();
+  await waitFor(() => {
+    const status = content.findStatusIndicator()?.getElement();
+    expect(status).toHaveTextContent('Stream not found');
+    expect(status).toBeVisible();
+  });
   expect(action).toBeDisabled();
   expect(remove).not.toHaveBeenCalled();
 });
@@ -189,12 +211,16 @@ it.each(['ResourceInUseException', 'ResourceNotFoundException', 'ValidationExcep
       }),
     );
     const deleted = open();
-    const { dialog, field, action } = await controls();
+    const { content, field, action } = await controls();
     type(field);
     await waitFor(() => expect(action).toBeEnabled());
     fireEvent.click(action);
-    expect(await within(dialog).findByText('DeleteStream failed')).toBeVisible();
-    expect(dialog).toHaveTextContent(`${code}: The delete was refused.`);
+    await waitFor(() => {
+      const header = content.findAlert()?.findHeader()?.getElement();
+      expect(header).toHaveTextContent('DeleteStream failed');
+      expect(header).toBeVisible();
+    });
+    expect(content.findAlert()?.findContent().getElement()).toHaveTextContent(`${code}: The delete was refused.`);
     expect(field).toHaveValue('delete');
     expect(action).toBeEnabled();
     expect(deleted).not.toHaveBeenCalled();
@@ -204,12 +230,16 @@ it.each(['ResourceInUseException', 'ResourceNotFoundException', 'ValidationExcep
 it('keeps Delete unavailable after a 501 response', async () => {
   remove.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'DeleteStream' }));
   const deleted = open();
-  const { dialog, field, action } = await controls();
+  const { content, field, action } = await controls();
   type(field);
   await waitFor(() => expect(action).toBeEnabled());
   fireEvent.click(action);
-  expect(await within(dialog).findByText('Not implemented by the emulator')).toBeVisible();
-  expect(dialog).toHaveTextContent('501 Not Implemented for DeleteStream');
+  await waitFor(() => {
+    const header = content.findAlert()?.findHeader()?.getElement();
+    expect(header).toHaveTextContent('Not implemented by the emulator');
+    expect(header).toBeVisible();
+  });
+  expect(content.findAlert()?.findContent().getElement()).toHaveTextContent('501 Not Implemented for DeleteStream');
   expect(action).toBeDisabled();
   expect(field).toHaveValue('delete');
   expect(deleted).not.toHaveBeenCalled();
@@ -217,13 +247,20 @@ it('keeps Delete unavailable after a 501 response', async () => {
 
 it.each(['Cancel', 'Escape', 'Close dialog'])('dismisses by %s and reopens empty with a fresh read', async (method) => {
   const deleted = open();
-  const { modal, dialog, field, action } = await controls();
+  const { modal, field, action } = await controls();
   type(field);
   await waitFor(() => expect(action).toBeEnabled());
   if (method === 'Escape') fireEvent.keyDown(field, { key: 'Escape', code: 'Escape', keyCode: 27 });
-  else if (method === 'Cancel') fireEvent.click(within(dialog).getByRole('button', { name: method }));
-  else modal.findDismissButton().click();
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  else if (method === 'Cancel') {
+    const cancel = modal
+      .findFooter()
+      ?.findAllButtons()
+      .find((button) => button.getElement().textContent === 'Cancel');
+    if (cancel === undefined) throw new Error('Cancel button is missing');
+    expect(cancel.getElement()).toHaveAccessibleName('Cancel');
+    cancel.click();
+  } else modal.findDismissButton().click();
+  expect(createWrapper().findModal()).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Open confirmation' }));
   const reopened = await controls();
   expect(reopened.field).toHaveValue('');
