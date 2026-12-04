@@ -130,7 +130,7 @@ it('opens the form with the descriptions, defaults and no request', () => {
   for (const [value, label, description] of [
     ['PROVISIONED', 'Provisioned', 'You set the number of shards.'],
     ['ON_DEMAND', 'On-demand', 'The emulator sets the number of shards.'],
-  ]) {
+  ] as const) {
     const option = options?.find((button) => button.findNativeInput().getElement().value === value);
     expect(option?.findLabel().getElement()).toHaveTextContent(label);
     expect(option?.findDescription()?.getElement()).toHaveTextContent(description);
