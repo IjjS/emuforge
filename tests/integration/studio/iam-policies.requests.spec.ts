@@ -218,7 +218,7 @@ test('studio.iam-request-read-a-policy', async ({ ctx, studio }) => {
   let withoutDocument: { arn: string; versionId: string } | undefined;
   let from: StudioCursor | undefined;
   for (let page = 0; withDocument === undefined || withoutDocument === undefined; page++) {
-    if (page === 400) throw new EnvError('listPolicies of the scope AWS gave a cursor for 400 pages');
+    if (page === 400) throw new Error('listPolicies of the scope AWS gave a cursor for 400 pages');
     const listed = await api.listPolicies(
       studio.endpoint,
       { pageSize: 10, ...(from === undefined ? {} : { from }) },
