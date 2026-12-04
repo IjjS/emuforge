@@ -688,8 +688,7 @@ def launch_check(co, pane, a):
     if a.checks:
         args.extend(("--checks", *a.checks))
     result = hc("run", "--bg", "--name", name, "--cwd", str(co), "--parent", pane["address"],
-                *label_args(terminal_labels(entry)), "--", "/usr/bin/env", f"PATH={tool_path()}",
-                os.path.abspath(__file__), str(co), *args)
+                *label_args(terminal_labels(entry)), "--", os.path.abspath(__file__), str(co), *args)
     print(f"check {name} started at {result['address']}; hc read {result['address']} --lines 100")
     return 0
 

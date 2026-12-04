@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pmlib import (HCError, LIMITS, MODEL_IDS, PANE_ADMISSION, PANE_ROLES, PANES_HISTORY, PLAN_OPENS, ROOT,
                     brief_path, cpu_pct, guard, hc, label_args, locked, log, mem_gb, now, room, side_of,
-                    state_note, terminal_labels, terminal_name, terminals, tool_path, wait_for_room, wake_watchd)
+                    state_note, terminal_labels, terminal_name, terminals, wait_for_room, wake_watchd)
 from _pmorphans import line, sweep, worktree_paths
 from _pmstate import entries
 
@@ -100,7 +100,7 @@ def sweep_worktrees(targets, settle_min=0):
 def launch(entry, task, event):
     """Reserve the name by launching it with its registry labels."""
     kind, model, effort = (entry.get(k) for k in ("kind", "model", "effort"))
-    command = ["/usr/bin/env", f"PATH={tool_path()}", kind]
+    command = [kind]
     if kind == "codex":
         command += ["--no-daemon"]
     if model:
