@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -52,7 +53,7 @@ beforeEach(() => {
   }));
 });
 
-function open(starting?: ServiceNetworkDraft) {
+function open(starting?: ServiceNetworkDraft, onSubmit?: () => void) {
   function Fields() {
     const [value, setValue] = useState(starting ?? serviceNetworkStart(undefined));
     return (
@@ -68,7 +69,14 @@ function open(starting?: ServiceNetworkDraft) {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <Fields />
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmit?.();
+          }}
+        >
+          <Fields />
+        </form>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -153,11 +161,17 @@ it('allows groups with an unlisted starting subnet and narrows them when a subne
 
   const picker = pick('Security groups');
   expect(picker.findTrigger().getElement()).toBeEnabled();
+  expect(picker.findTrigger().getElement()).toHaveAccessibleDescription(
+    'The VPC is unknown. Choose a listed subnet to narrow the security groups to its VPC.',
+  );
   picker.openDropdown();
   await waitFor(() => expect(picker.findDropdown().findOptionByValue('sg-b')).not.toBeNull());
   picker.closeDropdown();
 
   await choose('Subnets', 'subnet-b1');
+  expect(picker.findTrigger().getElement()).toHaveAccessibleDescription(
+    "Choose security groups for vpc-b Only groups of the chosen subnets' VPC.",
+  );
   expect(picker.findTokens()).toHaveLength(0);
   expect(within(field('Security groups')).getByText('Choose security groups for vpc-b')).toBeVisible();
   picker.openDropdown();
@@ -211,6 +225,63 @@ it('shows a rejected group list only in its picker', async () => {
   const words = /DescribeSecurityGroups was refused: Group list denied/;
   expect(await within(field('Security groups')).findByText(words)).toBeVisible();
   expect(within(field('Subnets')).queryByText(words)).not.toBeInTheDocument();
+});
+
+it.each([
+  { label: 'Subnets', moveFocus: false },
+  { label: 'Subnets', moveFocus: true },
+  { label: 'Security groups', moveFocus: false },
+  { label: 'Security groups', moveFocus: true },
+])('handles keyboard focus after a successful $label retry (Tab away: $moveFocus)', async ({ label, moveFocus }) => {
+  const user = userEvent.setup();
+  let finishRetry: () => void = () => undefined;
+  const retryRead = new Promise<void>((resolve) => {
+    finishRetry = resolve;
+  });
+  if (label === 'Subnets') {
+    vi.mocked(subnets.listSubnetChoices)
+      .mockRejectedValueOnce(
+        new RequestError({
+          kind: 'access-denied',
+          operation: 'DescribeSubnets',
+          message: 'Starting subnet read denied',
+        }),
+      )
+      .mockImplementationOnce(async () => {
+        await retryRead;
+        return { choices: listedSubnets };
+      });
+  } else {
+    vi.mocked(groups.readSecurityGroupsById)
+      .mockRejectedValueOnce(
+        new RequestError({
+          kind: 'access-denied',
+          operation: 'DescribeSecurityGroups',
+          message: 'Starting group read denied',
+        }),
+      )
+      .mockImplementationOnce(async () => {
+        await retryRead;
+        return listedGroups.filter(({ id }) => id === 'sg-a');
+      });
+  }
+  const submit = vi.fn();
+  open(serviceNetworkStart({ subnets: ['subnet-a1'], securityGroups: ['sg-a'] }), submit);
+
+  const retry = await within(field(label)).findByRole('button', { name: 'Retry' });
+  retry.focus();
+  await user.keyboard('{Enter}');
+  expect(submit).not.toHaveBeenCalled();
+  expect(retry).toHaveFocus();
+  if (moveFocus) {
+    await user.tab();
+    expect(retry).not.toHaveFocus();
+    expect(document.body).not.toHaveFocus();
+  }
+  const expected = moveFocus ? document.activeElement : pick(label).findTrigger().getElement();
+  finishRetry();
+  await waitFor(() => expect(retry).not.toBeInTheDocument());
+  expect(expected).toHaveFocus();
 });
 
 it.each([
