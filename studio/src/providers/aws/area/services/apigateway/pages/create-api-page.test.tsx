@@ -1,6 +1,8 @@
+import { APIGatewayClient, CreateRestApiCommand, GetRestApisCommand } from '@aws-sdk/client-api-gateway';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -28,7 +30,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function FormArea() {
   const root = useRef<HTMLDivElement>(null);
@@ -285,4 +290,145 @@ it('disables Create API while the request is sending', async () => {
   resolve(Response.json({ id: 'rest-id', name: 'Local' }));
   await waitFor(() => expect(handOver).toHaveBeenCalledTimes(1));
   expect(sent).toHaveBeenCalledTimes(1);
+});
+
+const original = { id: 'original', name: 'Orders', description: 'Order methods' };
+const second = { id: 'later', name: 'Later API' };
+
+function copyForm() {
+  const form = openForm();
+  const user = userEvent.setup();
+  const copyField = () => formField(form, 'Copy from');
+  const openCopy = async () => {
+    const field = copyField();
+    const select = field && createWrapper(field.getElement()).findSelect();
+    if (!select) throw new Error('Missing Copy from');
+    await user.click(select.findTrigger().getElement());
+    return select;
+  };
+  return {
+    chooseKind: (kind: 'REST' | 'HTTP') => chooseKind(form, kind),
+    copyField,
+    openCopy,
+    alert: () => findAlert(form),
+    submit: () => {
+      enterName(form, 'New API');
+      submit();
+    },
+    user,
+  };
+}
+
+it('offers Nothing and pages of REST APIs with their IDs and descriptions, read again on opening', async () => {
+  const send = vi
+    .spyOn(APIGatewayClient.prototype, 'send')
+    .mockResolvedValueOnce({ items: [original], position: 'page-2' } as never)
+    .mockResolvedValueOnce({ items: [second] } as never)
+    .mockResolvedValueOnce({ items: [second] } as never);
+  const form = copyForm();
+  await form.chooseKind('REST');
+  expect(send).not.toHaveBeenCalled();
+  expect(form.copyField()?.findDescription()?.getElement()).toHaveTextContent(
+    'The new API starts with the resources and methods of the chosen API.',
+  );
+  const select = await form.openCopy();
+  expect(select.findTrigger().getElement()).toHaveTextContent('Nothing');
+  expect(select.findDropdown().findOptionByValue('')?.getElement()).toHaveTextContent(
+    'Nothing is sent. The API starts with its root resource.',
+  );
+  await waitFor(() =>
+    expect(select.findDropdown().findOptionByValue(original.id)?.getElement()).toHaveTextContent(
+      'Ordersoriginal · Order methods',
+    ),
+  );
+  await form.user.click(screen.getByRole('button', { name: 'Load more' }));
+  await waitFor(() =>
+    expect(select.findDropdown().findOptionByValue(second.id)?.getElement()).toHaveTextContent('Later APIlater'),
+  );
+  expect(send.mock.calls[0]?.[0]).toBeInstanceOf(GetRestApisCommand);
+  expect(send.mock.calls[1]?.[0]?.input).toMatchObject({ position: 'page-2' });
+  select.selectOptionByValue(second.id);
+  await form.openCopy();
+  await waitFor(() => expect(select.findDropdown().findOptionByValue(second.id)).not.toBeNull());
+  expect(select.findDropdown().findOptionByValue(original.id)).toBeNull();
+  expect(send.mock.calls[2]?.[0]?.input).toMatchObject({ position: undefined });
+});
+
+it('removes Copy from for HTTP, keeps the tags, and starts at Nothing again for REST', async () => {
+  vi.spyOn(APIGatewayClient.prototype, 'send').mockResolvedValue({ items: [original] } as never);
+  const form = copyForm();
+  await form.chooseKind('REST');
+  const select = await form.openCopy();
+  await waitFor(() => expect(select.findDropdown().findOptionByValue(original.id)).not.toBeNull());
+  select.selectOptionByValue(original.id);
+  fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'purpose' } });
+  await form.chooseKind('HTTP');
+  expect(form.copyField()).toBeUndefined();
+  expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('purpose');
+  await form.chooseKind('REST');
+  expect(form.copyField()?.getElement()).toHaveTextContent('Nothing');
+});
+
+it('explains the 50 tag limit and disables Add tag at the limit', async () => {
+  const form = copyForm();
+  await form.chooseKind('REST');
+  const add = screen.getByRole('button', { name: 'Add tag' });
+  expect(add).toBeEnabled();
+  for (let row = 0; row < 50; row += 1) fireEvent.click(add);
+  expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+  expect(add).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(add);
+  expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+  expect(screen.getByText('An API can have up to 50 tags.')).toBeVisible();
+});
+
+it.each([
+  [
+    { name: 'AccessDeniedException', $fault: 'client', message: 'Listing denied', $metadata: { httpStatusCode: 403 } },
+    'GetRestApis',
+  ],
+  [{ $metadata: { httpStatusCode: 501 } }, 'Not implemented by the emulator'],
+])('shows a rejected REST API list in Copy from and still creates with Nothing', async (error, expected) => {
+  const send = vi
+    .spyOn(APIGatewayClient.prototype, 'send')
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce({ id: 'new-api' } as never);
+  const form = copyForm();
+  await form.chooseKind('REST');
+  const select = await form.openCopy();
+  await waitFor(() => expect(select.findStatusIndicator()?.getElement()).toHaveTextContent(expected));
+  expect(select.findStatusIndicator()?.getElement()).toHaveTextContent('GetRestApis');
+  expect(select.findErrorRecoveryButton()?.getElement()).toHaveTextContent('Retry');
+  await form.user.keyboard('{Escape}');
+  await form.submit();
+  await waitFor(() => expect(handOver).toHaveBeenCalledOnce());
+  const request = send.mock.calls[1]?.[0];
+  expect(request).toBeInstanceOf(CreateRestApiCommand);
+  expect(request?.input).not.toHaveProperty('cloneFrom');
+});
+
+it('retains the source and shows the operation, code and reason if the source is gone', async () => {
+  const send = vi
+    .spyOn(APIGatewayClient.prototype, 'send')
+    .mockResolvedValueOnce({ items: [original] } as never)
+    .mockRejectedValueOnce({
+      name: 'NotFoundException',
+      $fault: 'client',
+      message: 'Source API no longer exists.',
+      $metadata: { httpStatusCode: 404 },
+    });
+  const form = copyForm();
+  await form.chooseKind('REST');
+  const select = await form.openCopy();
+  await waitFor(() => expect(select.findDropdown().findOptionByValue(original.id)).not.toBeNull());
+  select.selectOptionByValue(original.id);
+  await form.submit();
+  const alert = await form.alert();
+  expect(alert).toHaveTextContent('CreateRestApi');
+  expect(alert).toHaveTextContent('NotFoundException');
+  expect(alert).toHaveTextContent('Source API no longer exists.');
+  expect(select.findTrigger().getElement()).toHaveTextContent(original.name);
+  expect(send.mock.calls[1]?.[0]?.input).toMatchObject({ cloneFrom: original.id });
+  expect(handOver).not.toHaveBeenCalled();
 });

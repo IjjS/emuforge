@@ -77,6 +77,26 @@ describe('the changes of a service', () => {
     expect(sent[0]?.body).toEqual({ cluster: 'dev', service: 'api', desiredCount: 0 });
   });
 
+  it('passes a network configuration through to UpdateService whole', async () => {
+    const request = {
+      desiredCount: 2,
+      networkConfiguration: {
+        awsvpcConfiguration: {
+          subnets: ['subnet-a', 'subnet-b'],
+          securityGroups: ['sg-a'],
+          assignPublicIp: 'DISABLED' as const,
+        },
+      },
+    };
+    await updateService(endpoint, 'dev', 'api', request, new AbortController().signal);
+    expect(sent).toEqual([
+      {
+        target: 'AmazonEC2ContainerServiceV20141113.UpdateService',
+        body: { cluster: 'dev', service: 'api', ...request },
+      },
+    ]);
+  });
+
   it("a refusal → the failure under its operation's name", async () => {
     answer = { status: 400, body: { __type: 'ServiceNotActiveException', message: 'Service was not ACTIVE.' } };
     const updated = await rejection(
