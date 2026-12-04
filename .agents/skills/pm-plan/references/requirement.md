@@ -9,4 +9,9 @@ Do not rely on memory. Write `requirement.md` and open
 `REVIEW requirement r1 .pm/issue-<id>/requirement.md` ([Reviews](reviews.md)). If the requirement is large,
 use the [stage document layout](plan-set.md#stage-document-layout) with `requirement.md` as its index.
 
-On a passing requirement, write the [plan set](plan-set.md).
+With `plan_context: split` in `brief.json`, when the requirement passes, [record state and hand over for
+`reset requirement`](state.md) before beginning the [plan set](plan-set.md).
+
+An issue whose `brief.json` has no `plan_context` keeps the workflow it began with: no `reset requirement`,
+no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise. Resume its
+plan set directly after the requirement passes.

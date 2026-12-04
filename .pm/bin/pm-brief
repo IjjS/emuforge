@@ -4,7 +4,8 @@
   pm-brief plan <issue> [--precedent <archived id>]...
         writes brief-plan.md and brief-rev.md (the brief of every rev pane of the issue: the plan opens one for each
         review round, with the round's REVIEW line, issue 557). Marks the issue `lead: plan` and, for a new
-        issue, `review_order: split` in brief.json (pm-merge reads it). An existing issue keeps its review order.
+        issue, `review_order: split` and `plan_context: split` in brief.json. pm-merge reads the review order.
+        An existing issue keeps its workflow.
   pm-brief rev <issue>
         writes brief-rev.md alone. The brief points to the issue's recorded review order.
   pm-brief worker <issue> <unit> --summary "<what the unit does>" [--owned "<files>"] [--scenarios "<where>"]
@@ -127,6 +128,7 @@ def cmd_plan(a):
     already_briefed = memo.get("lead") == "plan" or (folder / "brief-plan.md").is_file()
     if not already_briefed:
         memo["review_order"] = "split"
+        memo["plan_context"] = "split"
     common = dict(v, root=str(ROOT))
     plan = dict(common, precedents=precedents(a.precedent), design_step=DESIGN_STEP["studio" if v["module"] == "studio" else "engine"],
                 plan_refs=f"AGENTS.md, issues/README.md, tests/integration/AGENTS.md, {refs}")

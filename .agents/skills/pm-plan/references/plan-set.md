@@ -1,7 +1,11 @@
 # Plan set
 
-Write design, test criteria and breakdown together once the requirement review passes. The module's
-`references/workflow.md` and `references/test-criteria.md` say what each document holds.
+Write design, test criteria and breakdown together once the requirement review passes. With `plan_context: split`
+in `brief.json`, start after [resuming from `reset requirement`](state.md). The module's `references/workflow.md`
+and `references/test-criteria.md` say what each document holds.
+
+An issue whose `brief.json` has no `plan_context` keeps the workflow it began with: no `reset requirement`,
+no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.
 
 - `design.md` is the design described by the module workflow and your brief. Omit it when the module's
   workflow skips design for this kind of issue.
