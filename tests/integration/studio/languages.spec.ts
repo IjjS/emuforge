@@ -559,7 +559,7 @@ test('studio.studio-layer-complete-in-every-language', async ({ ctx, browser, pr
   const lines = new Lines(ctx);
 
   await lines.line(
-    "For each of the twelve languages (stored choice), on `/` connected, on `/does-not-exist`, and the frame on `/aws/kinesis` → `<html lang>` is the language's tag, `dir` is unset or `ltr`, the document title is as R5.2, and every text of Studio's text comes from that language's catalogue or is kept as it is",
+    "For each of the twelve languages (stored choice), on `/` connected, on `/does-not-exist`, and the frame on `/aws/route53` → `<html lang>` is the language's tag, `dir` is unset or `ltr`, the document title is as R5.2, and every text of Studio's text comes from that language's catalogue or is kept as it is",
     async () => {
       const found: string[] = [];
       for (const l of LANGUAGES) {
@@ -633,7 +633,7 @@ test('studio.studio-layer-complete-in-every-language', async ({ ctx, browser, pr
   );
 
   await lines.line(
-    'In German, move from `/` to `/aws/kinesis` within the built app (the area loaded on that move) → #19\'s route announcement comes from the German catalogue, and the area page title in it is in an element with `lang="en"` (binds once #19 is merged)',
+    'In German, move from `/` to `/aws/route53` within the built app (the area loaded on that move) → #19\'s route announcement comes from the German catalogue, and the area page title in it is in an element with `lang="en"` (binds once #19 is merged)',
     async () => {
       const s = await storedPage(ctx, browser, proxy, stack, 'de');
       await visit(s.page, s.traffic, '/');
@@ -767,7 +767,7 @@ test('studio.aws-area-stays-english-in-every-language', async ({ ctx, page, brow
   const traffic = Traffic.attach(ctx, page.context(), page);
 
   await lines.line(
-    'For each of the twelve languages, `/aws`, `/aws/kinesis` and `/aws/does-not-exist` → the area\'s text and accessible names equal those of the English run, and the area\'s root carries `lang="en"`',
+    'For each of the twelve languages, `/aws`, `/aws/route53` and `/aws/does-not-exist` → the area\'s text and accessible names equal those of the English run, and the area\'s root carries `lang="en"`',
     async () => {
       const english = new Map<string, string[] | null>();
       for (const path of AREA_PAGES) {
@@ -792,7 +792,7 @@ test('studio.aws-area-stays-english-in-every-language', async ({ ctx, page, brow
   );
 
   await lines.line(
-    "On `/aws/kinesis` with the side navigation's state set, choose Deutsch → the frame is German; the area's root is the same element as before, its text and state unchanged",
+    "On `/aws/route53` with the side navigation's state set, choose Deutsch → the frame is German; the area's root is the same element as before, its text and state unchanged",
     async () => {
       const s = await languageContext(ctx, browser, proxy, stack.studio);
       const t = Traffic.attach(ctx, s.context, s.page);
@@ -810,7 +810,7 @@ test('studio.aws-area-stays-english-in-every-language', async ({ ctx, page, brow
           areaText: differences(await stableAreaText(s.page), before),
           navigationStillClosed: await s.page.locator(NAVIGATION_TOGGLE).isVisible(),
         },
-        'after choosing Deutsch on /aws/kinesis',
+        'after choosing Deutsch on /aws/route53',
       ).toEqual({
         problems: [],
         sameRoot: true,
@@ -821,7 +821,7 @@ test('studio.aws-area-stays-english-in-every-language', async ({ ctx, page, brow
   );
 
   await lines.line(
-    "On `/aws/kinesis` at 1280 and 390, open the menu → the topmost element at the menu's corners and centre is the menu's; close it → the area as before",
+    "On `/aws/route53` at 1280 and 390, open the menu → the topmost element at the menu's corners and centre is the menu's; close it → the area as before",
     async () => {
       const found: string[] = [];
       for (const width of [1280, 390]) {
@@ -1014,7 +1014,7 @@ test('studio.language-layout-in-every-language', async ({ ctx, browser, proxy })
   await sweep(['/'], false);
 
   await lines.line(
-    'For each of the twelve languages, at 1280 and 390, light and dark, on `/` connected, on `/` with the "No emulator is running" notice and build-once open, on `/does-not-exist` with an over-long path, and on `/aws/kinesis` → no page scrolls sideways, no element of Studio\'s own layer that holds text is wider than its box (scrollers excepted), and no button label or status word is cut',
+    'For each of the twelve languages, at 1280 and 390, light and dark, on `/` connected, on `/` with the "No emulator is running" notice and build-once open, on `/does-not-exist` with an over-long path, and on `/aws/route53` → no page scrolls sideways, no element of Studio\'s own layer that holds text is wider than its box (scrollers excepted), and no button label or status word is cut',
     async () => expect(cap(found.layout, 80)).toEqual([]),
   );
   await lines.line(
@@ -1234,7 +1234,7 @@ test('studio.language-control-keyboard-and-contrast', async ({ ctx, page }) => {
   const control = languageControl(page);
 
   await lines.line(
-    "On `/` and `/aws/kinesis`, Tab from the page's start → the skip link, the wordmark, each navigation link, then the control, in visible order",
+    "On `/` and `/aws/route53`, Tab from the page's start → the skip link, the wordmark, each navigation link, then the control, in visible order",
     async () => {
       const found: string[] = [];
       for (const path of ['/', NO_SCREEN_SERVICE.path]) {

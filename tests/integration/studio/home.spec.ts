@@ -338,7 +338,7 @@ test('studio.shell-finish', async ({ ctx, page, context }) => {
   );
 
   await lines.line(
-    'With the keyboard only, on `/aws/kinesis` and on `/does-not-exist` → focus reaches "Go to Home", and Enter on it opens Home',
+    'With the keyboard only, on `/aws/route53` and on `/does-not-exist` → focus reaches "Go to Home", and Enter on it opens Home',
     async () => {
       for (const path of [NO_SCREEN_SERVICE.path, '/does-not-exist']) {
         await page.goto(path);
@@ -353,7 +353,7 @@ test('studio.shell-finish', async ({ ctx, page, context }) => {
   );
 
   await lines.line(
-    "(changed) Open `/` with the browser's colour scheme dark → `html`'s computed `color-scheme` is `dark`; open `/aws/kinesis` → the area's root has `awsui-dark-mode` and `body` has no `awsui-` class; with the scheme light → `html`'s `color-scheme` is `light` and no element has `awsui-dark-mode` — 1280 wide",
+    "(changed) Open `/` with the browser's colour scheme dark → `html`'s computed `color-scheme` is `dark`; open `/aws/route53` → the area's root has `awsui-dark-mode` and `body` has no `awsui-` class; with the scheme light → `html`'s `color-scheme` is `light` and no element has `awsui-dark-mode` — 1280 wide",
     async () => {
       const found: string[] = [];
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -365,25 +365,25 @@ test('studio.shell-finish', async ({ ctx, page, context }) => {
       await page.goto(NO_SCREEN_SERVICE.path);
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       if (!(await shown(heading(page, NO_SCREEN_SERVICE.label)))) {
-        found.push('/aws/kinesis in dark: no "Amazon Kinesis" header');
+        found.push('/aws/route53 in dark: no "Amazon Route 53" header');
       }
       const dark = await darkModeHolders(page);
-      ctx.log(`awsui-dark-mode on /aws/kinesis in dark: ${JSON.stringify(dark)}`);
+      ctx.log(`awsui-dark-mode on /aws/route53 in dark: ${JSON.stringify(dark)}`);
       if (dark.root === null) {
         const where = dark.holders.join(', ') || 'none';
-        found.push(`/aws/kinesis in dark: no element with awsui-dark-mode holds the area (holders: ${where})`);
+        found.push(`/aws/route53 in dark: no element with awsui-dark-mode holds the area (holders: ${where})`);
       }
       if (dark.root !== null && dark.outside.length > 0) {
         const count = String(dark.outside.length);
         found.push(
-          `/aws/kinesis in dark: ${count} elements outside the area's root carry awsui-dark-mode (${dark.outside.join(', ')})`,
+          `/aws/route53 in dark: ${count} elements outside the area's root carry awsui-dark-mode (${dark.outside.join(', ')})`,
         );
       }
-      if (dark.rootIsHtmlOrBody) found.push('/aws/kinesis in dark: awsui-dark-mode is on html or body');
+      if (dark.rootIsHtmlOrBody) found.push('/aws/route53 in dark: awsui-dark-mode is on html or body');
       if (dark.rootHoldsBanner)
-        found.push("/aws/kinesis in dark: the element with awsui-dark-mode holds the frame's banner");
+        found.push("/aws/route53 in dark: the element with awsui-dark-mode holds the frame's banner");
       if (dark.bodyAwsuiClasses.length > 0)
-        found.push(`/aws/kinesis in dark: body has ${dark.bodyAwsuiClasses.join(' ')}`);
+        found.push(`/aws/route53 in dark: body has ${dark.bodyAwsuiClasses.join(' ')}`);
       await page.emulateMedia({ colorScheme: 'light' });
       for (const path of ['/', NO_SCREEN_SERVICE.path]) {
         await page.goto(path);
@@ -438,7 +438,7 @@ test('studio.shell-finish', async ({ ctx, page, context }) => {
   );
 
   await lines.line(
-    '(changed) Open `/`, `/aws`, `/aws/kinesis`, `/aws/does-not-exist` and `/does-not-exist` with the emulator running, with it stopped and with the engine stopped → no horizontal scrolling and no command line wrapped — 1280 wide and 390 wide, light and dark',
+    '(changed) Open `/`, `/aws`, `/aws/route53`, `/aws/does-not-exist` and `/does-not-exist` with the emulator running, with it stopped and with the engine stopped → no horizontal scrolling and no command line wrapped — 1280 wide and 390 wide, light and dark',
     async () => {
       const states = [
         {

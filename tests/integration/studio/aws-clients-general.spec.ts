@@ -1,6 +1,6 @@
 // Clients of any service made by the factory's general function (`studio/src/lib/aws/client-factory.ts`) from a page at
 // the built Studio's origin, through the engine started for that origin (test-criteria.md, issue 386, the two Flow
-// sections; requirement R6.6, R6.7). Checks of no service: the page opens `/aws/kinesis`, the "no screen yet" page, as
+// sections; requirement R6.6, R6.7). Checks of no service: the page opens `/aws/route53`, the "no screen yet" page, as
 // the checks of `aws-clients.spec.ts` do; its only engine requests are the AWS area's emulator line's, which
 // `EngineRequests` leaves out of its counts. The general function runs bundled for the browser against Studio's
 // installed SDK (`support/aws-clients-general.ts`).
@@ -94,7 +94,7 @@ async function directQueueUrls(ctx: Ctx, port: number, prefix: string): Promise<
 }
 
 /**
- * Opens `/aws/kinesis` with the page's requests recorded (the engine's, and the origin of every request), makes the
+ * Opens `/aws/route53` with the page's requests recorded (the engine's, and the origin of every request), makes the
  * general function's clients and asserts the precondition: the page has made no engine request of the clients yet.
  */
 async function openWithClients(

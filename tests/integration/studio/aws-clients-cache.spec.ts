@@ -1,6 +1,6 @@
 // Issue 26 (test-criteria.md, Integration checks): a read that Studio's AWS SDK clients
 // (`studio/src/lib/aws/client-factory.ts`) send from a page at the built Studio's origin shows the emulator's current
-// state, not an answer the browser kept from an earlier read. The page opens `/aws/kinesis`, the "no screen yet" page;
+// state, not an answer the browser kept from an earlier read. The page opens `/aws/route53`, the "no screen yet" page;
 // its only engine requests are the AWS area's emulator line's (issue 45), which `EngineRequests` leaves out, so every
 // engine request counted is the factory's. The factory runs bundled for the browser against Studio's installed SDK
 // (`support/aws-clients.ts`). Every object is first stored with `Cache-Control: max-age=3600`, the form of the defect
@@ -109,7 +109,7 @@ async function getDirect(ctx: Ctx, bucket: string, key: string): Promise<string>
 }
 
 /**
- * Opens `/aws/kinesis` with the page's requests recorded, loads the factory's clients and asserts the precondition: the
+ * Opens `/aws/route53` with the page's requests recorded, loads the factory's clients and asserts the precondition: the
  * page has made no engine request other than the emulator line's (changed, issue 45 PM decision: the area's line asks
  * for the session and the health on its own, R4.4; `EngineRequests` leaves those out).
  */

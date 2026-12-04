@@ -76,7 +76,7 @@ test('studio.document-icons-are-served-as-images', async ({ ctx, page, context }
   );
 
   await lines.line(
-    "Open `/aws/kinesis/streams` and `/does-not-exist/deeper/still` directly → the same three links resolve to the same three addresses at Studio's origin, not under the page's path",
+    "Open `/aws/route53/hosted-zones` and `/does-not-exist/deeper/still` directly → the same three links resolve to the same three addresses at Studio's origin, not under the page's path",
     async () => {
       const found: string[] = [];
       for (const p of [NO_SCREEN_SERVICE.below, '/does-not-exist/deeper/still']) {

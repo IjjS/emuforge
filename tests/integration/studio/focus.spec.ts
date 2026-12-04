@@ -234,7 +234,7 @@ test('studio.skip-link-reaches-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/kinesis`, Tab, Enter → focus is on the content target named "Amazon Kinesis"; the next Tab reaches "Go to Home" — 390 wide',
+    'Fresh load of `/aws/route53`, Tab, Enter → focus is on the content target named "Amazon Route 53"; the next Tab reaches "Go to Home" — 390 wide',
     async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       try {
@@ -248,7 +248,7 @@ test('studio.skip-link-reaches-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/kinesis`, Tab, click "Skip to content" → focus is on the content target named "Amazon Kinesis" and the address is unchanged',
+    'Fresh load of `/aws/route53`, Tab, click "Skip to content" → focus is on the content target named "Amazon Route 53" and the address is unchanged',
     async () => {
       await openFresh(page, SERVICE_PAGE);
       await tabToSkip(page);
@@ -418,11 +418,11 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/kinesis`, focus the frame\'s "EmuForge Studio", Enter → the address is `/`, focus is on the content target named "Home"',
+    'Fresh load of `/aws/route53`, focus the frame\'s "EmuForge Studio", Enter → the address is `/`, focus is on the content target named "Home"',
     async () => {
       await openFresh(page, SERVICE_PAGE);
       await follow(page, f.wordmark);
-      expectArrived(await arrive('/aws/kinesis → "EmuForge Studio"', HOME), false);
+      expectArrived(await arrive('/aws/route53 → "EmuForge Studio"', HOME), false);
     },
   );
 
@@ -445,7 +445,7 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    '(changed, issue 84) Fresh load of `/aws`, focus "Amazon Kinesis" in the side navigation, Enter → the address is `/aws/kinesis`, focus is on the content target named "Amazon Kinesis", and the next Tab reaches "Go to Home" (regression)',
+    '(changed, issue 84) Fresh load of `/aws`, focus "Amazon Route 53" in the side navigation, Enter → the address is `/aws/route53`, focus is on the content target named "Amazon Route 53", and the next Tab reaches "Go to Home" (regression)',
     async () => {
       await openFresh(page, INDEX);
       await follow(page, sideNavigationLink(page, SERVICE_PAGE.h1));
@@ -454,16 +454,16 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    '(changed, issue 45) Fresh load of `/aws/kinesis`, focus "AWS" in the breadcrumbs, Enter → the address is `/aws`, focus is on the content target named "Amazon Web Services"',
+    '(changed, issue 45) Fresh load of `/aws/route53`, focus "AWS" in the breadcrumbs, Enter → the address is `/aws`, focus is on the content target named "Amazon Web Services"',
     async () => {
       await openFresh(page, SERVICE_PAGE);
       await follow(page, breadcrumbLink(page, 'AWS'));
-      expectArrived(await arrive('/aws/kinesis → "AWS" in the breadcrumbs', INDEX), false);
+      expectArrived(await arrive('/aws/route53 → "AWS" in the breadcrumbs', INDEX), false);
     },
   );
 
   await lines.line(
-    'Fresh load of `/aws/kinesis` and of `/aws/does-not-exist`, focus "Go to Home", Enter → the address is `/`, focus is on the content target named "Home"',
+    'Fresh load of `/aws/route53` and of `/aws/does-not-exist`, focus "Go to Home", Enter → the address is `/`, focus is on the content target named "Home"',
     async () => {
       const found: string[] = [];
       for (const from of [SERVICE_PAGE, AREA_NOT_FOUND]) {
@@ -494,19 +494,19 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/kinesis/streams`, focus "Amazon Kinesis" in the side navigation, Enter → the address is `/aws/kinesis` and focus is on the content target named "Amazon Kinesis"; press Back → the address is `/aws/kinesis/streams` and focus is on the content target named "Amazon Kinesis"',
+    'Fresh load of `/aws/route53/hosted-zones`, focus "Amazon Route 53" in the side navigation, Enter → the address is `/aws/route53` and focus is on the content target named "Amazon Route 53"; press Back → the address is `/aws/route53/hosted-zones` and focus is on the content target named "Amazon Route 53"',
     async () => {
       await openFresh(page, SERVICE_BELOW);
       await follow(page, sideNavigationLink(page, SERVICE));
-      const there = await arrive('/aws/kinesis/streams → "Amazon Kinesis" in the side navigation', SERVICE_PAGE);
+      const there = await arrive('/aws/route53/hosted-zones → "Amazon Route 53" in the side navigation', SERVICE_PAGE);
       await page.goBack();
-      const back = await arrive('/aws/kinesis → Back', SERVICE_BELOW);
+      const back = await arrive('/aws/route53 → Back', SERVICE_BELOW);
       expect(
         [
-          ...there.target.problems.map((p) => `to /aws/kinesis: ${p}`),
+          ...there.target.problems.map((p) => `to /aws/route53: ${p}`),
           ...back.target.problems.map((p) => `Back: ${p}`),
         ],
-        'focus is on the content target named "Amazon Kinesis" both times',
+        'focus is on the content target named "Amazon Route 53" both times',
       ).toEqual([]);
     },
   );
@@ -598,7 +598,7 @@ test('studio.focus-moves-change-nothing-on-screen', async ({ ctx, page }) => {
   }
 
   await lines.line(
-    'Fresh load of each of `/`, `/aws`, `/aws/kinesis`, `/aws/does-not-exist` and `/does-not-exist`, Tab, Enter on "Skip to content" → the page\'s `h1`, its first content stop and the frame\'s bar are at the same place as before the Enter, and no element draws an outline; on a page of the area the "before" places are read once the emulator line shows "Connected at `<endpoint>`" (changed, issue 45)',
+    'Fresh load of each of `/`, `/aws`, `/aws/route53`, `/aws/does-not-exist` and `/does-not-exist`, Tab, Enter on "Skip to content" → the page\'s `h1`, its first content stop and the frame\'s bar are at the same place as before the Enter, and no element draws an outline; on a page of the area the "before" places are read once the emulator line shows "Connected at `<endpoint>`" (changed, issue 45)',
     async () => {
       const found: string[] = [];
       for (const p of FIVE) {
@@ -618,7 +618,7 @@ test('studio.focus-moves-change-nothing-on-screen', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Each of those five pages reached by a route change: `/` by the frame\'s "Home" from a fresh `/aws`; `/aws` by the frame\'s "AWS" from a fresh `/`; `/aws/kinesis` by "Amazon Kinesis" in the side navigation from a fresh `/aws`; `/aws/does-not-exist` by Back after a fresh `/aws/does-not-exist` and "AWS" in its breadcrumbs (changed, issue 45); `/does-not-exist` by Back after a fresh `/does-not-exist` and "Go to Home" → the page\'s `h1`, its first content stop and the frame\'s bar are at the same place as on a fresh load of the same path, and no element draws an outline; on a page of the area the places are read, on the fresh load and after the route change alike, once the emulator line shows "Connected at `<endpoint>`" (changed, issue 45)',
+    'Each of those five pages reached by a route change: `/` by the frame\'s "Home" from a fresh `/aws`; `/aws` by the frame\'s "AWS" from a fresh `/`; `/aws/route53` by "Amazon Route 53" in the side navigation from a fresh `/aws`; `/aws/does-not-exist` by Back after a fresh `/aws/does-not-exist` and "AWS" in its breadcrumbs (changed, issue 45); `/does-not-exist` by Back after a fresh `/does-not-exist` and "Go to Home" → the page\'s `h1`, its first content stop and the frame\'s bar are at the same place as on a fresh load of the same path, and no element draws an outline; on a page of the area the places are read, on the fresh load and after the route change alike, once the emulator line shows "Connected at `<endpoint>`" (changed, issue 45)',
     async () => {
       const routes: { to: PageOf; how: string; go: () => Promise<void> }[] = [
         {
@@ -639,7 +639,7 @@ test('studio.focus-moves-change-nothing-on-screen', async ({ ctx, page }) => {
         },
         {
           to: SERVICE_PAGE,
-          how: '"Amazon Kinesis" in the side navigation from a fresh /aws',
+          how: '"Amazon Route 53" in the side navigation from a fresh /aws',
           go: async () => {
             await openFresh(page, INDEX);
             await follow(page, sideNavigationLink(page, SERVICE));
@@ -713,7 +713,7 @@ test('studio.first-load-keeps-focus-at-document-start', async ({ ctx, page }) =>
   }
 
   await lines.line(
-    "Fresh load of `/`, `/aws`, `/aws/kinesis`, `/aws/does-not-exist` and `/does-not-exist` → once the page's `h1` is visible and the document title is the page's, focus is on the document's `body`, and the first Tab reaches \"Skip to content\"",
+    "Fresh load of `/`, `/aws`, `/aws/route53`, `/aws/does-not-exist` and `/does-not-exist` → once the page's `h1` is visible and the document title is the page's, focus is on the document's `body`, and the first Tab reaches \"Skip to content\"",
     async () => {
       const found: string[] = [];
       for (const p of FIVE) {
