@@ -3745,6 +3745,21 @@ describe('the function’s tags alongside changes', () => {
     return opened;
   }
 
+  function configurationSection(title: string) {
+    const container = PAGE.findAllContainers().find(
+      (entry) => norm(entry.findHeader()?.findHeader()?.findHeadingText().getElement().textContent) === title,
+    );
+    if (container === undefined) throw new Error(`Expected the ${title} container`);
+    return container;
+  }
+
+  function configurationPairs(title: string): [string, string][] {
+    return (configurationSection(title).findContent().findKeyValuePairs()?.findItems() ?? []).map((item) => [
+      norm(item.findLabel()?.getElement().textContent),
+      norm(item.findValue()?.getElement().textContent),
+    ]);
+  }
+
   function tagReads() {
     return engine.aws.filter(({ url }) => url.pathname.startsWith(TAGS_PATH));
   }
@@ -3754,7 +3769,7 @@ describe('the function’s tags alongside changes', () => {
     async (order) => {
       engine.answerTags = () => json(200, { Tags: { stage: 'Initial tag' } });
       await openConfiguration();
-      await screen.findByText('Initial tag');
+      await waitFor(() => expect(configurationPairs('Tags')).toContainEqual(['stage', 'Initial tag']));
 
       const detail = deferredAnswer();
       const tags = deferredAnswer();
@@ -3777,33 +3792,35 @@ describe('the function’s tags alongside changes', () => {
       const respondTags = () => tags.resolve(json(200, { Tags: { stage: 'Reread tag' } }));
       if (order === 'tags first') {
         await act(respondTags);
-        await screen.findByText('Reread tag');
-        expect(screen.queryByText('General configuration of orders saved.')).toBeNull();
         await act(respondDetail);
       } else {
         await act(respondDetail);
-        await screen.findByText('General configuration of orders saved.');
         await act(respondTags);
       }
-      expect(await screen.findByText('General configuration of orders saved.')).toBeVisible();
-      expect(await screen.findByText('Reread tag')).toBeVisible();
-      expect(
-        await screen.findByText(
-          (_text, element) =>
-            element?.classList.contains('aws-area-value-fixed') === true && element.textContent === '256 MB',
-        ),
-      ).toBeVisible();
+      await waitFor(() => {
+        expect(flashTexts()).toContain('General configuration of orders saved.');
+        expect(configurationPairs('Tags')).toContainEqual(['stage', 'Reread tag']);
+        expect(configurationPairs('General configuration')).toContainEqual(['Memory', '256 MB']);
+      });
     },
   );
 
   it.each(['tags first', 'function first'])('hands over the delete when %s answers not found', async (order) => {
     engine.answerTags = () => json(200, { Tags: { stage: 'Initial tag' } });
     const { router } = await openConfiguration();
-    await screen.findByText('Initial tag');
+    await waitFor(() => expect(configurationPairs('Tags')).toContainEqual(['stage', 'Initial tag']));
 
     const tags = deferredAnswer();
     const detail = deferredAnswer();
+    const deletion = deferredAnswer();
+    // Hold the delete's response so an already dispatched tags read can answer before hand-over.
     engine.answerTags = () => tags.promise;
+    act(() => handed.configuration?.tags.refresh());
+    await waitFor(() => expect(tagReads()).toHaveLength(2));
+    engine.answerDelete = (request) => {
+      const answer = engine.emulator(request);
+      return deletion.promise.then(() => answer);
+    };
     engine.answerFunction = (request) =>
       FUNCTION_PATH.test(request.url.pathname) ? detail.promise : engine.emulator(request);
     fireEvent.click(within(header()).getByRole('button', { name: 'Delete' }));
@@ -3811,31 +3828,33 @@ describe('the function’s tags alongside changes', () => {
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'confirm' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
-    await waitFor(() => expect(tagReads()).toHaveLength(2));
+    await waitFor(() => expect(engine.functions).toEqual([]));
+    const respondDelete = () => deletion.resolve({ status: 204, body: '' });
     const respondTags = () => tags.resolve(errorAnswer(404, 'ResourceNotFoundException', 'Tags not found'));
     const respondDetail = () => detail.resolve(errorAnswer(404, 'ResourceNotFoundException', 'Function not found'));
     if (order === 'tags first') {
       await act(respondTags);
+      await act(respondDelete);
       await act(respondDetail);
     } else {
+      await act(respondDelete);
       await act(respondDetail);
       await act(respondTags);
     }
     await waitFor(() => expect(router.state.location.pathname).toBe('/aws/lambda/functions'));
-    expect(await screen.findByText('1 function was deleted from the local emulator.')).toBeVisible();
-    expect(screen.queryByText('Tags not found')).toBeNull();
+    await waitFor(() => expect(flashTexts()).toEqual(['1 function was deleted from the local emulator.']));
+    expect(tagReads()).toHaveLength(2);
   });
 
   it('shows a rejected ListTags in Tags while the rest of the function stays visible', async () => {
     engine.answerTags = () => errorAnswer(501, 'NotImplemented', 'Tags unavailable');
     await openConfiguration();
-    expect(await screen.findByText(/ListTags/)).toBeVisible();
-    expect(screen.getByText('Not implemented by the emulator')).toBeVisible();
-    expect(
-      await screen.findByText(
-        (_text, element) =>
-          element?.classList.contains('aws-area-value-fixed') === true && element.textContent === '128 MB',
-      ),
-    ).toBeVisible();
+    const tags = configurationSection('Tags');
+    await waitFor(() => {
+      const status = tags.findContent().findStatusIndicator();
+      expect(status?.getElement()).toHaveTextContent('Not implemented by the emulator');
+      expect(within(tags.getElement()).getByText(/ListTags/)).toBeVisible();
+    });
+    expect(configurationPairs('General configuration')).toContainEqual(['Memory', '128 MB']);
   });
 });

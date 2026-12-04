@@ -536,7 +536,7 @@ export function useDeleteFunctions(endpoint: string | undefined) {
     onSettled: (result, _error, submission) => {
       if (!submission.controller.signal.aborted || result?.interrupted) {
         for (const name of result?.deleted ?? []) {
-          void client.invalidateQueries({ queryKey: functionTagsKey(submission.endpoint, name) });
+          void client.cancelQueries({ queryKey: functionTagsKey(submission.endpoint, name) });
         }
         return client.invalidateQueries({ queryKey: generationKey(submission.endpoint) });
       }
