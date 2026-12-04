@@ -124,7 +124,7 @@ interface NumberFieldProps {
 
 export function ChangeNumberField({ label, rule, value, invalid, pending, onChange }: NumberFieldProps) {
   return (
-    <FormField label={label} description={rule} errorText={invalid ? rule : undefined}>
+    <FormField label={label} constraintText={rule} errorText={invalid ? rule : undefined}>
       <Input value={value} inputMode="numeric" readOnly={pending} onChange={({ detail }) => onChange(detail.value)} />
     </FormField>
   );

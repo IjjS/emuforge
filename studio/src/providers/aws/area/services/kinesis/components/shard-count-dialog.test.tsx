@@ -68,7 +68,7 @@ function controls(dialog: HTMLElement) {
 it('starts from the count read and enables Save for a different target within the range', async () => {
   const { wrapper, field, save, enter } = await open();
   expect(field).toHaveValue('3');
-  expect(wrapper.findFormField()?.findDescription()?.getElement()).toHaveTextContent(rule);
+  expect(wrapper.findFormField()?.findConstraint()?.getElement()).toHaveTextContent(rule);
   expect(save).toBeDisabled();
   enter('6');
   expect(save).toBeEnabled();
@@ -84,7 +84,7 @@ it('starts from the count read and enables Save for a different target within th
 it('shows the range for a stream with one open shard', async () => {
   const { wrapper, field, save } = await open(1);
   expect(field).toHaveValue('1');
-  expect(wrapper.findFormField()?.findDescription()?.getElement()).toHaveTextContent(
+  expect(wrapper.findFormField()?.findConstraint()?.getElement()).toHaveTextContent(
     '1 to 2. The stream has 1 open; the emulator takes from half to double that.',
   );
   expect(save).toBeDisabled();

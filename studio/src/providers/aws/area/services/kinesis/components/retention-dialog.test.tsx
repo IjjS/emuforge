@@ -70,7 +70,7 @@ function controls(dialog: HTMLElement) {
 it('starts from the hours read and enables Save for a valid change only', async () => {
   const { wrapper, field, save, enter } = await open();
   expect(field).toHaveValue('24');
-  expect(wrapper.findFormField()?.findDescription()?.getElement()).toHaveTextContent(rule);
+  expect(wrapper.findFormField()?.findConstraint()?.getElement()).toHaveTextContent(rule);
   expect(save).toBeDisabled();
   enter('48');
   expect(save).toBeEnabled();
