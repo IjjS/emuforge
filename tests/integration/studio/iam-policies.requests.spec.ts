@@ -17,6 +17,7 @@ import {
   instant,
   type StudioCursor,
   policiesDirect,
+  policyPathAndTagsDirect,
   seeded,
   userIsHeld,
   userPoliciesDirect,
@@ -348,4 +349,33 @@ test('studio.iam-request-delete-a-policy', async ({ ctx, studio }) => {
     detachedRoles: [],
   });
   expect(await held(), 'the emulator reports no such policy').not.toContain(free);
+});
+
+// Issue 680 (test-criteria/iam.md): the path and the tags the create form gives.
+test('studio.iam-request-create-a-policy-with-path-and-tags', async ({ ctx, studio }) => {
+  const { port, prefix, seed } = seeded(ctx, 'rq-polpath');
+  const api = await iamApi(studio);
+  const byKey = (tags: { key: string; value: string }[]) => [...tags].sort((a, b) => (a.key < b.key ? -1 : 1));
+  const name = `${prefix}-p`;
+  const path = `/${prefix}/teams/`;
+  const tags = [
+    { key: 'Purpose', value: prefix },
+    { key: 'Stage', value: 'local' },
+  ];
+
+  const arn = await api.createPolicy(studio.endpoint, { name, path, tags, document: DOC_A }, studio.signal);
+  expect(arn, "the result is the policy's ARN, which holds the path").toContain(`:policy${path}${name}`);
+  seed.adoptPolicy(arn);
+  const direct = await policyPathAndTagsDirect(ctx, port, arn);
+  expect(
+    { path: direct.path, tags: byKey(direct.tags) },
+    'the path and the tags the emulator reports',
+  ).toEqual({ path, tags: byKey(tags) });
+
+  const read = await api.getPolicy(studio.endpoint, arn, studio.signal);
+  if (read.kind !== 'found') throw new Error(`getPolicy of ${arn}: ${read.kind}`);
+  expect(
+    { path: read.policy.path, tags: byKey(read.policy.tags ?? []) },
+    'getPolicy: the path and the tags the page shows',
+  ).toEqual({ path: direct.path, tags: byKey(direct.tags) });
 });

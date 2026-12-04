@@ -544,3 +544,57 @@ test('studio.iam-request-update-a-trust-policy', async ({ ctx, studio }) => {
   expect(entities, 'the trusted entities of the document getRole gives name the first service').toContain(one);
   expect(entities, 'and the second').toContain(two);
 });
+
+// Issue 680 (test-criteria/iam.md): the path and the tags the wizard's last step gives.
+test('studio.iam-request-create-a-role-with-a-path', async ({ ctx, studio }) => {
+  const { port, prefix, seed } = seeded(ctx, 'rq-rolepath');
+  const api = await iamApi(studio);
+  const trust = JSON.stringify(LAMBDA_TRUST, null, 2);
+  const byKey = (tags: { key: string; value: string }[]) => [...tags].sort((a, b) => (a.key < b.key ? -1 : 1));
+
+  const name = `${prefix}-pathed`;
+  const path = `/${prefix}/teams/`;
+  const tags = [
+    { key: 'Purpose', value: prefix },
+    { key: 'Stage', value: 'local' },
+  ];
+  seed.adopt(name);
+  const created = await api.createRole(studio.endpoint, { name, trustPolicy: trust, path, tags }, studio.signal);
+  expect(created, 'a path and two tags: created, nothing to attach').toEqual({ name, attachFailures: [] });
+  const direct = await getRoleDirect(ctx, port, name);
+  expect(direct.path, 'the path the emulator reports').toBe(path);
+  expect(direct.arn, 'the ARN the emulator reports holds the path').toContain(`:role${path}${name}`);
+  expect(byKey(direct.tags ?? []), 'and the tags').toEqual(byKey(tags));
+
+  // A path the wizard's own check refuses, given here to hold how the failure is read.
+  const refusedName = `${prefix}-refused`;
+  const badPath = `/${prefix}/teams`;
+  seed.adopt(refusedName);
+  const refused = await iamAnswer(
+    ctx,
+    port,
+    'CreateRole',
+    { ...createRoleParams(refusedName), Path: badPath },
+    'with a path that does not end in /',
+  );
+  if (refused.ok) throw new EnvError(`a direct CreateRole of ${refusedName} under ${badPath} was accepted`);
+  const failure = await failureOf(
+    'createRole with a path that does not end in /',
+    api.createRole(studio.endpoint, { name: refusedName, trustPolicy: trust, path: badPath }, studio.signal),
+  );
+  expect(
+    { kind: failure.kind, operation: failure.operation, code: failure.code, message: failure.message },
+    'a failure of CreateRole with the code and the reason of the same request asked directly',
+  ).toEqual({ kind: 'other', operation: 'CreateRole', code: refused.code, message: refused.message });
+  expect(
+    (await roleNamesDirect(ctx, port)).filter((held) => held === refusedName),
+    'a direct ListRoles holds no role of that name',
+  ).toEqual([]);
+
+  const read = await api.getRole(studio.endpoint, name, studio.signal);
+  if (read.kind !== 'found') throw new Error(`getRole of ${name}: ${read.kind}`);
+  expect(
+    { path: read.role.path, tags: byKey(read.role.tags) },
+    'getRole: the path and the tags the page shows',
+  ).toEqual({ path: direct.path, tags: byKey(direct.tags ?? []) });
+});

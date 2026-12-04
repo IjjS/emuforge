@@ -92,6 +92,9 @@ export type StudioPolicyRead =
         name: string;
         arn: string;
         type: string;
+        /** As the page's "Path" and "Tags" show them (issue 680, I2). */
+        path?: string;
+        tags?: StudioTag[];
         description?: string;
         defaultVersionId?: string;
       };
@@ -129,6 +132,8 @@ export interface Api {
     role: {
       name: string;
       trustPolicy: string;
+      /** The wizard's "Path" (issue 680, I1); sent when not empty. */
+      path?: string;
       description?: string;
       tags?: StudioTag[];
       policies?: StudioNamedPolicy[];
@@ -169,7 +174,7 @@ export interface Api {
   getPolicy(e: string, arn: string, s: AbortSignal): Promise<StudioPolicyRead>;
   createPolicy(
     e: string,
-    policy: { name: string; description?: string; document: string },
+    policy: { name: string; path?: string; tags?: StudioTag[]; description?: string; document: string },
     s: AbortSignal,
   ): Promise<string>;
   createPolicyVersion(e: string, arn: string, document: string, s: AbortSignal): Promise<string>;
@@ -247,6 +252,19 @@ async function asked(ctx: Ctx, port: number, action: string, params: Record<stri
   const read = await iamAnswer(ctx, port, action, params);
   if (!read.ok) throw new EnvError(`direct ${action} answered ${String(read.status)} ${read.code} ${read.message}`);
   return at(read.xml, `${action}Response`, `${action}Result`);
+}
+
+/** The path and the tags a direct `GetPolicy` of `arn` reports (issue 680, I2). */
+export async function policyPathAndTagsDirect(
+  ctx: Ctx,
+  port: number,
+  arn: string,
+): Promise<{ path: string | null; tags: StudioTag[] }> {
+  const policy = at(await asked(ctx, port, 'GetPolicy', { PolicyArn: arn }), 'Policy');
+  return {
+    path: textAt(policy, 'Path'),
+    tags: members(policy, 'Tags').map((tag) => ({ key: textAt(tag, 'Key') ?? '', value: textAt(tag, 'Value') ?? '' })),
+  };
 }
 
 /** Every `<Action>Result` of a direct list, read to its end by `Marker`. */
