@@ -132,6 +132,62 @@ it('shows loading, then counts and renders the rows in emulator order with their
   expect(table.findHeaderSlot()?.findHeader()?.findCounter()?.getElement()).toHaveTextContent('(2)');
 });
 
+it('shows Cloudscape’s sticky Name divider when scrolling an overflowing table with room for it', async () => {
+  // Provide the column and viewport measurements that jsdom does not calculate.
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const width = this.tagName === 'TABLE' ? 1200 : this.matches('th, td') ? 100 : 390;
+    return new DOMRect(0, 0, width, 40);
+  });
+  try {
+    read.mockResolvedValueOnce(first);
+    const { table } = renderPage();
+    await waitFor(() => expect(table.findRows()).toHaveLength(2));
+    fireEvent.scroll(required(screen.getByRole('table', { name: 'Repositories' }).parentElement), {
+      target: { scrollLeft: 100 },
+    });
+
+    await waitFor(() => {
+      const [, nameHeader, ...otherHeaders] = table.findColumnHeaders();
+      expect(required(nameHeader).getElement().className).toMatch(/sticky-cell-last-inline-start/);
+      expect(otherHeaders.some((header) => /sticky-cell/.test(header.getElement().className))).toBe(false);
+    });
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
+it.each([
+  { width: 390, items: first.items, hint: true },
+  { width: 1280, items: first.items, hint: false },
+  { width: 390, items: [], hint: false },
+])('shows the scroll hint only when rows overflow at width $width (hint: $hint)', async ({ width, items, hint }) => {
+  // jsdom does not measure the table's scroll pane.
+  const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? 850 : 0;
+  });
+  const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? width : 0;
+  });
+  try {
+    read.mockResolvedValueOnce({ items });
+    const { table } = renderPage();
+    await waitFor(() => expect(table.findLoadingText()).toBeNull());
+    expect(table.findRows()).toHaveLength(items.length);
+    const description = table.findHeaderSlot()?.findHeader()?.findDescription();
+    const name = hint ? 'Repositories. Scroll sideways for more columns.' : 'Repositories';
+    expect(screen.getByRole('table')).toHaveAccessibleName(name);
+    if (hint) {
+      expect(description?.getElement()).toBeVisible();
+      expect(description?.getElement()).toHaveTextContent('Scroll sideways for more columns.');
+    } else {
+      expect(description).toBeNull();
+    }
+  } finally {
+    scrollWidth.mockRestore();
+    clientWidth.mockRestore();
+  }
+});
+
 it('offers Create repository from an empty first page', async () => {
   read.mockResolvedValueOnce({ items: [] });
   const { table } = renderPage();
