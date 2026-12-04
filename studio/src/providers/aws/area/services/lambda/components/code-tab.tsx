@@ -41,7 +41,12 @@ function Package({ fn, name, connection, ready }: CodeTabProps) {
             { label: 'SHA-256', value: <ValueText kind="name" value={fn.codeSha256} none={NONE} /> },
           ]}
         />
-        <UploadCode name={name} engineOrigin={connection.engineOrigin} ready={ready} />
+        <UploadCode
+          name={name}
+          engineOrigin={connection.engineOrigin}
+          ready={ready}
+          architecture={fn.architectures?.[0]}
+        />
       </SpaceBetween>
     </Container>
   );

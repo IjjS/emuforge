@@ -2,16 +2,19 @@ import Alert from '@cloudscape-design/components/alert';
 import AttributeEditor from '@cloudscape-design/components/attribute-editor';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { ChoiceSelect } from '../../../components/choice-select';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
 import { actionFailureItem } from '../../../components/failure-states';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import { checkVariableRows, NOT_READY, variablesOf, type VariableRow } from '../configuration-form';
-import { useUpdateFunctionConfiguration } from '../queries';
+import { useHeldChoices, useUpdateFunctionConfiguration } from '../queries';
 import type { EditDialogProps } from './edit-runtime-dialog';
 
 // "Edit" of "Environment variables" on the tab "Configuration" (issue 516, design "Task 5"): rows of "Key" and
@@ -20,7 +23,30 @@ import type { EditDialogProps } from './edit-runtime-dialog';
 // the emulator and shown as it answers.
 
 /** The dialog "Edit environment variables". */
-export function EditVariablesDialog({ fn, name, engineOrigin, ready, onClose }: EditDialogProps) {
+export function EditVariablesDialog({
+  fn,
+  name,
+  engineOrigin,
+  ready,
+  onClose,
+  connection = { engineOrigin, result: undefined },
+}: EditDialogProps) {
+  const [startingArn] = useState(fn.kmsKeyArn);
+  const [key, setKey] = useState<KmsKeyChoice | undefined>(() =>
+    startingArn === undefined ? undefined : { arn: startingArn, id: startingArn, aliases: [] },
+  );
+  const source = kmsKeyChoices(engineOrigin, { spec: 'SYMMETRIC_DEFAULT' });
+  const heldKeys = useHeldChoices(source, startingArn === undefined ? [] : [startingArn]);
+  const selected = key?.arn === startingArn && startingArn !== undefined ? (heldKeys?.get(startingArn) ?? key) : key;
+  const missing =
+    startingArn !== undefined && key?.arn === startingArn && heldKeys !== undefined && !heldKeys.has(startingArn);
+  const described = {
+    ...source,
+    optionOf: (choice: KmsKeyChoice) =>
+      missing && choice === selected
+        ? { value: choice.arn, label: choice.arn, description: "Not in the emulator's list" }
+        : source.optionOf(choice),
+  };
   const [rows, setRows] = useState<VariableRow[]>(() => fn.environment.map(({ key, value }) => ({ key, value })));
   const [keyErrors, setKeyErrors] = useState<(string | undefined)[]>([]);
   const [failure, setFailure] = useState<FlashItem>();
@@ -52,7 +78,10 @@ export function EditVariablesDialog({ fn, name, engineOrigin, ready, onClose }: 
     }
     setFailure(undefined);
     update.mutate(
-      { variables: variablesOf(rows) },
+      {
+        variables: variablesOf(rows),
+        ...(key?.arn === startingArn ? {} : { kmsKeyArn: key?.arn ?? '' }),
+      },
       {
         onSuccess: () => {
           flash.show([{ type: 'success', content: `Environment variables of ${name} saved.` }]);
@@ -136,6 +165,18 @@ export function EditVariablesDialog({ fn, name, engineOrigin, ready, onClose }: 
             },
           ]}
         />
+        <FormField label="Encryption key" description="Only enabled symmetric keys.">
+          <ChoiceSelect
+            source={described}
+            connection={connection}
+            things="keys"
+            fixed="Default key"
+            fixedDescription="The function's key is removed."
+            triggerVariant={missing ? 'option' : undefined}
+            value={selected}
+            onChange={setKey}
+          />
+        </FormField>
         {failure !== undefined && (
           <Alert type={failure.type} header={failure.header}>
             {failure.content}

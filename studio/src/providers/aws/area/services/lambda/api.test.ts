@@ -16,6 +16,7 @@ import {
   lambdaClient,
   LambdaRequestError,
   listFunctions,
+  listFunctionTags,
   readFunction,
   readFunctionLayers,
   updateFunctionCode,
@@ -63,6 +64,7 @@ function lambdaOperation(method: string, path: string): string {
   if (/^\/2015-03-31\/functions\/[^/]+\/configuration$/.test(path)) {
     return method === 'GET' ? 'GetFunctionConfiguration' : 'UpdateFunctionConfiguration';
   }
+  if (path.startsWith('/2017-03-31/tags/')) return 'ListTags';
   return `${method} ${path}`;
 }
 
@@ -598,6 +600,9 @@ describe('a function’s page', () => {
         return json(200, {
           Configuration: functionItem('orders', {
             Architectures: ['arm64'],
+            EphemeralStorage: { Size: 1024 },
+            KMSKeyArn: 'arn:aws:kms:us-east-1:000000000000:key/example',
+            VpcConfig: { VpcId: 'vpc-1', SubnetIds: ['subnet-1', 'subnet-2'], SecurityGroupIds: ['sg-1'] },
             Handler: 'lambda_function.lambda_handler',
             State: 'Failed',
             StateReason: 'It broke',
@@ -626,6 +631,11 @@ describe('a function’s page', () => {
         arn: 'arn:aws:lambda:us-east-1:000000000000:function:orders',
         handler: 'lambda_function.lambda_handler',
         architectures: ['arm64'],
+        ephemeralStorage: 1024,
+        kmsKeyArn: 'arn:aws:kms:us-east-1:000000000000:key/example',
+        vpcId: 'vpc-1',
+        subnetIds: ['subnet-1', 'subnet-2'],
+        securityGroupIds: ['sg-1'],
         state: 'Failed',
         stateReason: 'It broke',
         lastUpdateStatus: 'Failed',
@@ -1248,7 +1258,65 @@ describe('invoking a function', () => {
   });
 });
 
+describe('the function detail’s optional configuration and tags', () => {
+  it.each([{}, { KMSKeyArn: '', VpcConfig: { VpcId: '', SubnetIds: [], SecurityGroupIds: [] } }])(
+    'omits configuration members with no value (%j)',
+    async (extra) => {
+      engine.answer = (request) =>
+        request.operation === 'GetFunction'
+          ? json(200, { Configuration: functionItem('orders', extra) })
+          : defaultAnswer(request);
+
+      const read = await readFunction(endpoint, 'orders', signal());
+
+      expect(read.found).toBe(true);
+      if (!read.found) throw new Error('No function');
+      for (const key of ['ephemeralStorage', 'kmsKeyArn', 'vpcId', 'subnetIds', 'securityGroupIds']) {
+        expect(read.function).not.toHaveProperty(key);
+      }
+    },
+  );
+
+  const arn = 'arn:aws:lambda:us-east-1:000000000000:function:orders';
+
+  it.each([
+    {
+      response: { Tags: { Zeta: '<script>', Alpha: '' } },
+      rows: [
+        { key: 'Zeta', value: '<script>' },
+        { key: 'Alpha', value: '' },
+      ],
+    },
+    { response: {}, rows: [] },
+  ])('reads ListTags by ARN and returns tags in response order ($response)', async ({ response, rows }) => {
+    engine.answer = () => json(200, response);
+    await expect(listFunctionTags(endpoint, arn, signal())).resolves.toEqual(rows);
+    expect(engine.operations()).toEqual(['ListTags']);
+    expect(decodeURIComponent(engine.sent[0]?.url.pathname ?? '')).toBe(`/2017-03-31/tags/${arn}`);
+  });
+
+  it('keeps ListTags 501 as the not-implemented failure', async () => {
+    engine.answer = () => lambdaError(501, 'NotImplemented', 'ListTags unavailable');
+    await expect(listFunctionTags(endpoint, arn, signal())).rejects.toMatchObject({
+      failure: { operation: 'ListTags', kind: 'not-implemented' },
+    });
+  });
+});
+
 describe('changing a function’s code', () => {
+  it('includes the requested architecture alongside the ZIP', async () => {
+    engine.answer = () => json(200, functionItem('orders'));
+    const bytes = storedZip('index.py', 'pass');
+
+    await updateFunctionCode(endpoint, 'orders', bytes, signal(), 'arm64');
+
+    expect(engine.operations()).toEqual(['UpdateFunctionCode']);
+    expect(JSON.parse(engine.sent[0]?.body ?? '{}')).toEqual({
+      ZipFile: btoa(String.fromCharCode(...bytes)),
+      Architectures: ['arm64'],
+    });
+  });
+
   it('sends one UpdateFunctionCode with the name and the bytes as ZipFile', async () => {
     engine.answer = () => json(200, functionItem('orders', { LastUpdateStatus: 'InProgress' }));
     const bytes = storedZip('lambda_function.py', 'def lambda_handler(event, context):\n    return 2\n');
@@ -1322,6 +1390,28 @@ describe('changing a function’s configuration', () => {
       },
     ],
     ['the last layer removal', { layers: [] }, { Layers: [] }],
+    [
+      'a different role',
+      { role: 'arn:aws:iam::000000000000:role/new' },
+      { Role: 'arn:aws:iam::000000000000:role/new' },
+    ],
+    ['ephemeral storage', { ephemeralStorage: 2048 }, { EphemeralStorage: { Size: 2048 } }],
+    [
+      'the subnet and group selection',
+      { vpcConfig: { subnetIds: ['subnet-a', 'subnet-b'], securityGroupIds: ['sg-a'] } },
+      { VpcConfig: { SubnetIds: ['subnet-a', 'subnet-b'], SecurityGroupIds: ['sg-a'] } },
+    ],
+    [
+      'leaving the VPC',
+      { vpcConfig: { subnetIds: [], securityGroupIds: [] } },
+      { VpcConfig: { SubnetIds: [], SecurityGroupIds: [] } },
+    ],
+    [
+      'a key ARN',
+      { kmsKeyArn: 'arn:aws:kms:us-east-1:000000000000:key/new' },
+      { KMSKeyArn: 'arn:aws:kms:us-east-1:000000000000:key/new' },
+    ],
+    ['the default key', { kmsKeyArn: '' }, { KMSKeyArn: '' }],
   ])('sends one request holding exactly the fields of %s', async (_, change, body) => {
     engine.answer = () => json(200, functionItem('orders', { LastUpdateStatus: 'InProgress' }));
 

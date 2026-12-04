@@ -5,6 +5,7 @@ import type { Ref } from 'react';
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { roleChoices, type RoleChoice } from '../../../components/role-choices';
+import { useHeldChoices } from '../queries';
 
 interface LambdaRoleChoiceProps {
   connection: AreaConnection;
@@ -13,14 +14,35 @@ interface LambdaRoleChoiceProps {
   onChange: (role: RoleChoice | undefined) => void;
   errorText?: string | undefined;
   selectRef?: Ref<SelectProps.Ref> | undefined;
+  heldArn?: string | undefined;
 }
 
-export function LambdaRoleChoice({ connection, label, value, onChange, errorText, selectRef }: LambdaRoleChoiceProps) {
+export function LambdaRoleChoice({
+  connection,
+  label,
+  value,
+  onChange,
+  errorText,
+  selectRef,
+  heldArn,
+}: LambdaRoleChoiceProps) {
   const source = roleChoices(
     connection.engineOrigin,
     (role) => ({ description: role.description === undefined ? role.arn : `${role.arn} · ${role.description}` }),
     'lambda.amazonaws.com',
   );
+
+  const held = useHeldChoices(source, heldArn === undefined ? [] : [heldArn]);
+  const isHeld = heldArn !== undefined && value?.arn === heldArn;
+  const missing = isHeld && held !== undefined && !held.has(heldArn);
+  const selected = isHeld ? (held?.get(heldArn) ?? value) : value;
+  const described = {
+    ...source,
+    optionOf: (role: RoleChoice) =>
+      missing && role === selected
+        ? { ...source.optionOf(role), description: "Not in the emulator's list" }
+        : source.optionOf(role),
+  };
 
   return (
     <FormField
@@ -29,12 +51,13 @@ export function LambdaRoleChoice({ connection, label, value, onChange, errorText
       errorText={errorText}
     >
       <ChoiceSelect
-        source={source}
+        source={described}
         connection={connection}
         things="roles"
         placeholder="Choose an existing role"
         none="No roles in the emulator trust Lambda"
-        value={value}
+        value={selected}
+        triggerVariant={missing ? 'option' : undefined}
         onChange={onChange}
         invalid={errorText !== undefined}
         selectRef={selectRef}
