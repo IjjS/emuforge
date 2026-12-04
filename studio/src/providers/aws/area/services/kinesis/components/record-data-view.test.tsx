@@ -47,6 +47,14 @@ it('shows binary data as base64 and labels its encoding', () => {
   expect(screen.getByText('Shown as base64: this data is not UTF-8 text.')).toBeVisible();
 });
 
+it('contains the intrinsic width of compact JSON in the preview', () => {
+  const json = '{"event":"checkout","orderId":"123456789012345"}';
+  show(encode(json));
+  const payload = screen.getByText(json);
+  expect(payload).toHaveClass('aws-area-value-text');
+  expect(payload.parentElement).toHaveStyle({ contain: 'inline-size' });
+});
+
 it('reveals and copies the complete displayed value only when requested', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
@@ -59,8 +67,11 @@ it('reveals and copies the complete displayed value only when requested', async 
   fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
   await screen.findByRole('dialog', { name: 'Record data' });
   const modal = createWrapper().findModal();
-  expect(modal?.findContent().getElement()).toHaveTextContent(whole, { normalizeWhitespace: false });
-  expect(modal?.findContent().getElement().querySelector('.aws-area-value-text')?.textContent).toBe(whole);
+  const content = modal?.findContent().getElement();
+  expect(content).toHaveTextContent(whole, { normalizeWhitespace: false });
+  const payload = content?.querySelector('.aws-area-value-text');
+  expect(payload?.textContent).toBe(whole);
+  expect(payload?.closest('[style*="contain:"]')).toHaveStyle({ contain: 'inline-size' });
   fireEvent.click(screen.getByRole('button', { name: 'Copy data' }));
   await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(whole));
 });

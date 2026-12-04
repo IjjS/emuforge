@@ -8,6 +8,9 @@ import { CopyValue } from '../../../components/copy-value';
 import { ValueText } from '../../../components/value-text';
 import { recordData, RECORD_PREVIEW_LENGTH } from '../record-data';
 
+// Size the payload from the space available in the column or dialog.
+const payloadStyle = { contain: 'inline-size' };
+
 export function RecordDataView({ bytes }: { bytes: Uint8Array }) {
   const data = useMemo(() => recordData(bytes), [bytes]);
   const [open, setOpen] = useState(false);
@@ -23,7 +26,9 @@ export function RecordDataView({ bytes }: { bytes: Uint8Array }) {
 
   return (
     <SpaceBetween size="xxs">
-      <ValueText kind={valueKind} value={data.preview} none="-" />
+      <div style={payloadStyle}>
+        <ValueText kind={valueKind} value={data.preview} none="-" />
+      </div>
       {encoding}
       {truncated && (
         <>
@@ -49,7 +54,9 @@ export function RecordDataView({ bytes }: { bytes: Uint8Array }) {
         >
           <SpaceBetween size="s">
             {encoding}
-            <CopyValue kind={valueKind} label="data" value={data.value} />
+            <div style={payloadStyle}>
+              <CopyValue kind={valueKind} label="data" value={data.value} />
+            </div>
           </SpaceBetween>
         </AreaModal>
       )}
