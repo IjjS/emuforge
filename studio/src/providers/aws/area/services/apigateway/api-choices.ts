@@ -19,3 +19,16 @@ export function apiChoices(endpoint: string | undefined, model: ApiModel): Choic
     }),
   };
 }
+
+export function restApiChoices(endpoint: string | undefined): ChoiceSource<ApiRow> {
+  return {
+    ...apiChoices(endpoint, 'rest'),
+    key: ['apigateway', 'rest-api-choices'],
+    readAgainOnOpen: true,
+    optionOf: ({ id, name, description }) => ({
+      value: id,
+      label: name,
+      description: description ? `${id} · ${description}` : id,
+    }),
+  };
+}

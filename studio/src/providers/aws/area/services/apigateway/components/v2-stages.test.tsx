@@ -412,3 +412,25 @@ it.each(changes.flatMap((change) => arrivalOrders.map((first) => ({ ...change, f
     expect(flash()).toHaveTextContent(message);
   },
 );
+
+it('appends the description after the existing HTTP stage columns', () => {
+  renderView(view(catalog([defaultStage, { ...devStage, Description: 'Testing' }])));
+  expect(
+    table()
+      .findColumnHeaders()
+      .map((header) => header.getElement().textContent?.trim())
+      .filter(Boolean),
+  ).toEqual([
+    'Stage selection',
+    'Name',
+    'Auto-deploy',
+    'Deployment ID',
+    'Last change',
+    'Invoke address',
+    'Description',
+  ]);
+  const [first, second] = table().findRows();
+  assert(first && second);
+  expect(within(first.getElement()).getAllByRole('cell').at(-1)).toHaveTextContent(/^[-]$/);
+  expect(within(second.getElement()).getAllByRole('cell').at(-1)).toHaveTextContent('Testing');
+});

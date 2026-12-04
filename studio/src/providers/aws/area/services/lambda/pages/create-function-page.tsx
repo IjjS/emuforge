@@ -1,4 +1,5 @@
 import Alert from '@cloudscape-design/components/alert';
+import AttributeEditor from '@cloudscape-design/components/attribute-editor';
 import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
@@ -11,21 +12,36 @@ import Input, { type InputProps } from '@cloudscape-design/components/input';
 import RadioGroup from '@cloudscape-design/components/radio-group';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import Textarea from '@cloudscape-design/components/textarea';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
+import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import type { RoleChoice } from '../../../components/role-choices';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { ValueText } from '../../../components/value-text';
+import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
-import { isTooLarge, type CreateFunctionRequest, type FunctionCode, type LambdaFailure } from '../api';
+import { CREATE_FUNCTION, isTooLarge, type CreateFunctionRequest, type FunctionCode, type LambdaFailure } from '../api';
 import { actionFailureItem, useAnnouncer } from '../components/failure-states';
 import { quoting } from '../components/quoting';
-import { RoleSelect } from '../components/role-select';
+import { NetworkFields, type LambdaNetwork, type NetworkFieldsRef } from '../components/network-fields';
+import { LambdaRoleChoice } from '../components/role-choice';
 import { FUNCTIONS_PATH, functionPath } from '../format';
 import { useCreateFunction } from '../queries';
-import { checkHandler, HANDLER_RULE } from '../configuration-form';
+import {
+  checkHandler,
+  checkMemory,
+  checkVariableRows,
+  HANDLER_RULE,
+  type Checked,
+  type VariableRow,
+  variablesOf,
+} from '../configuration-form';
 import { offeredRuntime, RUNTIMES } from '../runtimes';
 import { isZipArchive } from '../zip';
 
@@ -43,7 +59,6 @@ const FUNCTION_NAME = 'Function name';
 /** The constraint text under "Function name" (issue 467, R4): what `nameMessage` lets through. */
 export const NAME_RULE = '1 to 64 characters: letters (A-Z, a-z), digits, hyphens (-) and underscores (_).';
 const RUNTIME = 'Runtime';
-const RUNTIME_DESCRIPTION = 'The emulator runs Node.js and Python code only.';
 const ARCHITECTURE = 'Architecture';
 const EXECUTION_ROLE = 'Execution role';
 const CREATE_DEFAULT_ROLE = 'Create default role';
@@ -57,10 +72,22 @@ const UPLOAD_ZIP_DESCRIPTION = 'Your own code and its handler.';
 const FILE = 'File';
 const FILE_RULE = 'One .zip file.';
 const HANDLER = 'Handler';
+const MEMORY_CONSTRAINT = "In MB, 128 to 10240. Empty: the emulator's own, 128.";
+const STORAGE_CONSTRAINT = "In MB, 512 to 10240. Empty: the emulator's own, 512.";
+const GROUP_REQUIRED = 'Choose at least one security group for the subnets.';
+
+function checkStorage(text: string): Checked<number | undefined> {
+  const trimmed = text.trim();
+  if (trimmed === '') return { value: undefined };
+  const value = Number(trimmed);
+  return /^\d+$/.test(trimmed) && value >= 512 && value <= 10240
+    ? { value }
+    : { error: 'Enter a whole number from 512 to 10240.' };
+}
 
 const ARCHITECTURES = ['x86_64', 'arm64'] as const;
 type Architecture = (typeof ARCHITECTURES)[number];
-type RoleChoice = 'default' | 'existing';
+type RoleMode = 'default' | 'existing';
 type CodeChoice = 'starter' | 'zip';
 
 /** The field messages of R6.4. */
@@ -106,7 +133,11 @@ function refusedAsTooLarge(file: File, status: string): ReactNode {
   );
 }
 
-const RUNTIME_OPTIONS: SelectProps.Option[] = RUNTIMES.map(({ label, value }) => ({ label, value }));
+const RUNTIME_OPTIONS: SelectProps.Option[] = RUNTIMES.map(({ label, value, description }) => ({
+  label,
+  value,
+  description,
+}));
 const FIRST_RUNTIME = RUNTIME_OPTIONS[0] as SelectProps.Option;
 
 /** The failure above the buttons as its first line says it, announced once (R10.3). */
@@ -132,7 +163,7 @@ function roleStillThere(roleName: string): ReactNode {
 
 /** What the form showed when it opened, which "Cancel" leaves without asking (issue 467, R7). */
 interface Opened {
-  roleChoice: RoleChoice;
+  roleChoice: RoleMode;
 }
 
 /** The form's fields as they stand, compared with what it showed when it opened. */
@@ -140,10 +171,17 @@ interface Entered extends Opened {
   name: string;
   runtime: SelectProps.Option;
   architecture: Architecture;
-  existingRole: SelectProps.Option | null;
+  existingRole: RoleChoice | undefined;
   codeChoice: CodeChoice;
   file: File | null;
   handler: string;
+  description: string;
+  memory: string;
+  storage: string;
+  variables: readonly VariableRow[];
+  key: KmsKeyChoice | undefined;
+  network: LambdaNetwork;
+  tags: readonly TagRow[];
 }
 
 /**
@@ -156,10 +194,18 @@ function differs(entered: Entered, opened: Opened): boolean {
     entered.runtime.value !== FIRST_RUNTIME.value ||
     entered.architecture !== 'x86_64' ||
     entered.roleChoice !== opened.roleChoice ||
-    (entered.roleChoice === 'existing' && entered.existingRole !== null) ||
+    (entered.roleChoice === 'existing' && entered.existingRole !== undefined) ||
     entered.codeChoice !== 'starter' ||
     entered.file !== null ||
-    entered.handler !== ''
+    entered.handler !== '' ||
+    entered.description !== '' ||
+    entered.memory !== '' ||
+    entered.storage !== '' ||
+    entered.variables.length > 0 ||
+    entered.key !== undefined ||
+    entered.network.subnets.length > 0 ||
+    entered.network.securityGroups.length > 0 ||
+    entered.tags.length > 0
   );
 }
 
@@ -182,12 +228,19 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
   const [opened] = useState<Opened>(() => ({
     roleChoice: new URLSearchParams(search).get('role') === 'existing' ? 'existing' : 'default',
   }));
-  const [roleChoice, setRoleChoice] = useState<RoleChoice>(opened.roleChoice);
-  const [existingRole, setExistingRole] = useState<SelectProps.Option | null>(null);
+  const [roleChoice, setRoleChoice] = useState<RoleMode>(opened.roleChoice);
+  const [existingRole, setExistingRole] = useState<RoleChoice>();
   // The code: switching back to "Starter code" keeps the file and the handler here, and sends neither.
   const [codeChoice, setCodeChoice] = useState<CodeChoice>('starter');
   const [file, setFile] = useState<File | null>(null);
   const [handler, setHandler] = useState('');
+  const [description, setDescription] = useState('');
+  const [memory, setMemory] = useState('');
+  const [storage, setStorage] = useState('');
+  const [variables, setVariables] = useState<VariableRow[]>([]);
+  const [key, setKey] = useState<KmsKeyChoice>();
+  const [network, setNetwork] = useState<LambdaNetwork>({ subnets: [], securityGroups: [] });
+  const [tags, setTags] = useState<TagRow[]>([]);
   /** The file field's value: one array per file chosen, since the field compares it by reference. */
   const fileValue = useMemo(() => (file === null ? [] : [file]), [file]);
   /** The zip check's verdict on the file it last read, at "Create Event Function". */
@@ -201,6 +254,11 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
   const roleRef = useRef<SelectProps.Ref>(null);
   const fileRef = useRef<FileUploadProps.Ref>(null);
   const handlerRef = useRef<InputProps.Ref>(null);
+  const memoryRef = useRef<InputProps.Ref>(null);
+  const storageRef = useRef<InputProps.Ref>(null);
+  const variableRefs = useRef<(InputProps.Ref | null)[]>([]);
+  const networkRef = useRef<NetworkFieldsRef>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
 
   const { create, pending, created, failure } = useCreateFunction(endpoint);
   const [announcement, announce] = useAnnouncer();
@@ -251,7 +309,7 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
   }, [created, flash]);
 
   const nameError = checked ? nameMessage(name) : undefined;
-  const roleError = checked && roleChoice === 'existing' && existingRole === null ? CHOOSE_ROLE : undefined;
+  const roleError = checked && roleChoice === 'existing' && existingRole === undefined ? CHOOSE_ROLE : undefined;
   const choosesZip = codeChoice === 'zip';
   let fileError: ReactNode;
   if (checked && choosesZip) {
@@ -264,6 +322,35 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
     }
   }
   const handlerError = checked && choosesZip ? checkHandler(handler).error : undefined;
+  const hasStarter = offeredRuntime(runtime.value)?.hasStarterCode === true;
+  const memoryCheck = memory.trim() === '' ? undefined : checkMemory(memory);
+  const storageCheck = checkStorage(storage);
+  const variableErrors = checkVariableRows(variables).map((error, index) => {
+    const length = variables[index]?.key.length ?? 0;
+    return length === 1 ? 'A name has at least two characters.' : error;
+  });
+  const groupError = network.subnets.length > 0 && network.securityGroups.length === 0 ? GROUP_REQUIRED : undefined;
+  const tagsCheck = checkTagRows(tags, undefined, { awsPrefix: true, blankRows: true, lengths: true });
+
+  const firstInvalidSetting = () => {
+    const variable = variableErrors.findIndex((error) => error !== undefined);
+    const tag = tagsCheck.firstInvalid;
+    if (memoryCheck?.error !== undefined) return memoryRef.current;
+    if (storageCheck.error !== undefined) return storageRef.current;
+    if (variable >= 0) return variableRefs.current[variable];
+    if (groupError !== undefined || networkRef.current?.groupsReady() === false) {
+      return { focus: () => networkRef.current?.focusGroups() };
+    }
+    if (tag !== undefined) {
+      return {
+        focus: () => {
+          if (tagsCheck.errors[tag] === undefined) tagsRef.current?.focusValue(tag);
+          else tagsRef.current?.focusKey(tag);
+        },
+      };
+    }
+    return undefined;
+  };
 
   /** The code to send, or `undefined` when a field of "Code" stops the form; the file is read only to be sent. */
   const codeToSend = async (): Promise<{ code: FunctionCode; file: File | null } | undefined> => {
@@ -294,7 +381,7 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
     }
     setChecked(true);
     const nameProblem = nameMessage(name);
-    const roleProblem = roleChoice === 'existing' && existingRole === null;
+    const roleProblem = roleChoice === 'existing' && existingRole === undefined;
     if (nameProblem !== undefined) {
       nameRef.current?.focus();
       return;
@@ -308,6 +395,12 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
       (toSend) => {
         if (toSend === undefined) {
           busy.current = false;
+          return;
+        }
+        const invalidSetting = firstInvalidSetting();
+        if (invalidSetting != null) {
+          busy.current = false;
+          invalidSetting.focus();
           return;
         }
         send(toSend.code, toSend.file);
@@ -326,10 +419,26 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
       runtime: runtime.value ?? '',
       architecture,
       role:
-        roleChoice === 'existing' && existingRole !== null
-          ? { kind: 'existing', arn: existingRole.value ?? '' }
+        roleChoice === 'existing' && existingRole !== undefined
+          ? { kind: 'existing', arn: existingRole.arn }
           : { kind: 'default' },
       code,
+      ...(description === '' ? {} : { description }),
+      ...(memoryCheck?.value === undefined ? {} : { memory: memoryCheck.value }),
+      ...(storageCheck.value === undefined ? {} : { ephemeralStorage: storageCheck.value }),
+      ...(variables.length === 0 ? {} : { variables: variablesOf(variables) }),
+      ...(key === undefined ? {} : { kmsKeyArn: key.arn }),
+      ...(network.subnets.length === 0
+        ? {}
+        : {
+            vpcConfig: {
+              subnetIds: network.subnets.map(({ id }) => id),
+              securityGroupIds: network.securityGroups.map(({ id }) => id),
+            },
+          }),
+      ...(tagsCheck.tags.length === 0
+        ? {}
+        : { tags: Object.fromEntries(tagsCheck.tags.map(({ key, value }) => [key, value])) }),
     };
     setSentFile(sending);
     create(request);
@@ -346,7 +455,28 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
     }
   }, [kept]);
   const handleCancel = () => {
-    if (differs({ name, runtime, architecture, roleChoice, existingRole, codeChoice, file, handler }, opened)) {
+    if (
+      differs(
+        {
+          name,
+          runtime,
+          architecture,
+          roleChoice,
+          existingRole,
+          codeChoice,
+          file,
+          handler,
+          description,
+          memory,
+          storage,
+          variables,
+          key,
+          network,
+          tags,
+        },
+        opened,
+      )
+    ) {
       setAsking(true);
       return;
     }
@@ -365,9 +495,17 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
     [navigate],
   );
 
-  const handleRoleChange = useCallback((option: SelectProps.Option) => {
-    setExistingRole(option);
-  }, []);
+  const handleRuntimeChange = (option: SelectProps.Option) => {
+    setRuntime(option);
+    if (codeChoice === 'starter' && offeredRuntime(option.value)?.hasStarterCode !== true) {
+      setCodeChoice('zip');
+      setHandler('');
+    }
+  };
+
+  const changeVariable = (index: number, field: keyof VariableRow, value: string) => {
+    setVariables((rows) => rows.map((row, at) => (at === index ? { ...row, [field]: value } : row)));
+  };
 
   const failureItem = failure === undefined ? undefined : actionFailureItem(failure.failure, failure.step, endpoint);
 
@@ -402,12 +540,10 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
                       spellcheck={false}
                     />
                   </FormField>
-                  <FormField label={RUNTIME} description={RUNTIME_DESCRIPTION}>
+                  <FormField label={RUNTIME}>
                     <Select
                       selectedOption={runtime}
-                      onChange={({ detail }) => {
-                        setRuntime(detail.selectedOption);
-                      }}
+                      onChange={({ detail }) => handleRuntimeChange(detail.selectedOption)}
                       options={RUNTIME_OPTIONS}
                     />
                   </FormField>
@@ -417,7 +553,11 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
                       onChange={({ detail }) => {
                         setArchitecture(detail.value as Architecture);
                       }}
-                      items={ARCHITECTURES.map((value) => ({ value, label: value }))}
+                      items={ARCHITECTURES.map((value) => ({
+                        value,
+                        label: value,
+                        description: `The function reports architecture ${value}.`,
+                      }))}
                     />
                   </FormField>
                 </SpaceBetween>
@@ -428,20 +568,21 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
                     <RadioGroup
                       value={roleChoice}
                       onChange={({ detail }) => {
-                        setRoleChoice(detail.value as RoleChoice);
+                        setRoleChoice(detail.value as RoleMode);
                       }}
                       items={[
                         { value: 'default', label: CREATE_DEFAULT_ROLE, description: CREATE_DEFAULT_ROLE_DESCRIPTION },
-                        { value: 'existing', label: USE_ANOTHER_ROLE },
+                        { value: 'existing', label: USE_ANOTHER_ROLE, description: 'Uses a role you choose.' },
                       ]}
                     />
                   </FormField>
                   {roleChoice === 'existing' && (
-                    <RoleSelect
-                      ref={roleRef}
-                      endpoint={endpoint}
-                      chosen={existingRole}
-                      onChange={handleRoleChange}
+                    <LambdaRoleChoice
+                      selectRef={roleRef}
+                      connection={connection}
+                      label="Existing role"
+                      value={existingRole}
+                      onChange={setExistingRole}
                       errorText={roleError}
                     />
                   )}
@@ -456,7 +597,14 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
                       setCodeChoice(detail.value as CodeChoice);
                     }}
                     items={[
-                      { value: 'starter', label: STARTER_CODE, description: STARTER_CODE_DESCRIPTION },
+                      {
+                        value: 'starter',
+                        label: STARTER_CODE,
+                        description: hasStarter
+                          ? STARTER_CODE_DESCRIPTION
+                          : `Studio has no starter code for ${runtime.value}.`,
+                        disabled: !hasStarter,
+                      },
                       { value: 'zip', label: UPLOAD_ZIP, description: UPLOAD_ZIP_DESCRIPTION },
                     ]}
                   />
@@ -502,10 +650,112 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
                   )}
                 </SpaceBetween>
               </Container>
+              <Container header={<Header variant="h2">Configuration</Header>}>
+                <SpaceBetween size="l">
+                  <FormField label="Description">
+                    <Textarea value={description} onChange={({ detail }) => setDescription(detail.value)} />
+                  </FormField>
+                  <FormField
+                    label="Memory"
+                    constraintText={MEMORY_CONSTRAINT}
+                    errorText={checked ? memoryCheck?.error : undefined}
+                  >
+                    <Input
+                      ref={memoryRef}
+                      inputMode="numeric"
+                      value={memory}
+                      onChange={({ detail }) => setMemory(detail.value)}
+                    />
+                  </FormField>
+                  <FormField
+                    label="Ephemeral storage"
+                    constraintText={STORAGE_CONSTRAINT}
+                    errorText={checked ? storageCheck.error : undefined}
+                  >
+                    <Input
+                      ref={storageRef}
+                      inputMode="numeric"
+                      value={storage}
+                      onChange={({ detail }) => setStorage(detail.value)}
+                    />
+                  </FormField>
+                </SpaceBetween>
+              </Container>
+              <Container header={<Header variant="h2">Environment variables</Header>}>
+                <SpaceBetween size="l">
+                  <AttributeEditor<VariableRow>
+                    items={variables}
+                    addButtonText="Add variable"
+                    removeButtonText="Remove"
+                    removeButtonAriaLabel={(row) => (row.key === '' ? 'Remove' : `Remove ${row.key}`)}
+                    empty="No environment variables"
+                    onAddButtonClick={() => setVariables((rows) => [...rows, { key: '', value: '' }])}
+                    onRemoveButtonClick={({ detail }) =>
+                      setVariables((rows) => rows.filter((_, index) => index !== detail.itemIndex))
+                    }
+                    definition={[
+                      {
+                        label: 'Key',
+                        errorText: (_, index) => (checked ? variableErrors[index] : undefined),
+                        control: (row, index) => (
+                          <Input
+                            ref={(element) => {
+                              variableRefs.current[index] = element;
+                            }}
+                            value={row.key}
+                            onChange={({ detail }) => changeVariable(index, 'key', detail.value)}
+                          />
+                        ),
+                      },
+                      {
+                        label: 'Value',
+                        control: (row, index) => (
+                          <Input
+                            value={row.value}
+                            onChange={({ detail }) => changeVariable(index, 'value', detail.value)}
+                          />
+                        ),
+                      },
+                    ]}
+                  />
+                  <FormField label="Encryption key for the variables" description="Only enabled symmetric keys.">
+                    <ChoiceSelect
+                      source={kmsKeyChoices(endpoint, { spec: 'SYMMETRIC_DEFAULT' })}
+                      connection={connection}
+                      things="keys"
+                      value={key}
+                      onChange={setKey}
+                      fixed="Default key"
+                      fixedDescription="No key is sent. The function reports no key."
+                    />
+                  </FormField>
+                </SpaceBetween>
+              </Container>
+              <Container header={<Header variant="h2">Network</Header>}>
+                <NetworkFields
+                  ref={networkRef}
+                  connection={connection}
+                  value={network}
+                  onChange={setNetwork}
+                  groupErrorText={checked ? groupError : undefined}
+                />
+              </Container>
+              <TagsField
+                ref={tagsRef}
+                rows={tags}
+                onChange={setTags}
+                errors={checked ? tagsCheck.errors : undefined}
+                valueErrors={checked ? tagsCheck.valueErrors : undefined}
+                maxRows={50}
+                maxRowsReason="A function can have up to 50 tags."
+              />
               {failure !== undefined && failureItem !== undefined && tooLarge === undefined && (
                 <Alert type={failureItem.type} header={failureItem.header}>
                   <SpaceBetween size="xxs">
                     <Box variant="span" color="inherit">
+                      {failure.failure.kind === 'other' && failure.failure.operation === CREATE_FUNCTION && (
+                        <>{CREATE_FUNCTION} · </>
+                      )}
                       {failureItem.content}
                     </Box>
                     {failure.createdRole !== undefined && (

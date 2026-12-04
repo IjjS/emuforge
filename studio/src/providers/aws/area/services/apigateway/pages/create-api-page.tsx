@@ -13,19 +13,25 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import { refusalMessage, reportedNotImplementedMessage, type RequestFailure } from '../../../../../../lib/aws/request';
+import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
 import { usePageFlash, type FlashResult } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
+import { MAX_TAGS, tagsToRecord } from '../../../components/tags';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { restApiChoices } from '../api-choices';
 import type { CreatedApi } from '../api-create-api';
 import { useCreateApi } from '../api-create-queries';
 import {
   apiFormChanged,
   apiNameError,
   apiNameRule,
+  checkApiTags,
   initialApiForm,
+  newApi,
   type ApiForm,
   type CreateApiKind,
   type DefaultStageChoice,
@@ -111,7 +117,8 @@ function createResult({ name, stageFailure }: CreatedApi, engineOrigin: string |
   ];
 }
 
-export function CreateApiPage({ connection: { engineOrigin } }: ScreenPageProps) {
+export function CreateApiPage({ connection }: ScreenPageProps) {
+  const { engineOrigin } = connection;
   useShowsResources('APIs');
   const navigate = useNavigate();
   const flash = usePageFlash();
@@ -122,11 +129,14 @@ export function CreateApiPage({ connection: { engineOrigin } }: ScreenPageProps)
   const [failure, setFailure] = useState<RequestFailure>();
   const [unavailable, setUnavailable] = useState<Partial<Record<CreateApiKind, RequestFailure>>>({});
   const nameRef = useRef<InputProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
   const failureRef = useRef<AlertProps.Ref>(null);
   const { kind } = form;
   const shownFailure = (kind && unavailable[kind]) || failure;
   const failureItem = shownFailure && actionFailureItem(shownFailure, shownFailure.operation, engineOrigin);
   const nameError = kind && tried ? apiNameError(form.name, kind) : undefined;
+
+  const tagCheck = checkApiTags(form.tags);
 
   useEffect(() => {
     if (shownFailure) failureRef.current?.focus();
@@ -145,8 +155,15 @@ export function CreateApiPage({ connection: { engineOrigin } }: ScreenPageProps)
       return;
     }
 
+    const { firstInvalid, errors, tags } = tagCheck;
+    if (firstInvalid !== undefined) {
+      if (errors[firstInvalid]) tagsRef.current?.focusKey(firstInvalid);
+      else tagsRef.current?.focusValue(firstInvalid);
+      return;
+    }
+
     setFailure(undefined);
-    const outcome = await submit({ ...form, kind });
+    const outcome = await submit(newApi(form, kind, tagsToRecord(tags)));
     if (!outcome) return;
     if ('failure' in outcome) {
       if (outcome.failure.kind === 'not-implemented') {
@@ -217,7 +234,7 @@ export function CreateApiPage({ connection: { engineOrigin } }: ScreenPageProps)
                   items={kinds.map((option) => ({ ...option, disabled: isPending }))}
                   value={kind}
                   onChange={({ detail }) => {
-                    change({ kind: detail.value as CreateApiKind });
+                    change({ kind: detail.value as CreateApiKind, source: undefined });
                     setFailure(undefined);
                     setTried(false);
                   }}
@@ -243,13 +260,32 @@ export function CreateApiPage({ connection: { engineOrigin } }: ScreenPageProps)
                     />
                   </FormField>
                   {kind === 'REST' ? (
-                    <FormField label="Endpoint type">
-                      <RadioGroup
-                        items={endpointTypes.map((option) => ({ ...option, disabled: isPending }))}
-                        value={form.endpointType}
-                        onChange={({ detail }) => change({ endpointType: detail.value as RestEndpointType })}
-                      />
-                    </FormField>
+                    <>
+                      <FormField label="Endpoint type">
+                        <RadioGroup
+                          items={endpointTypes.map((option) => ({ ...option, disabled: isPending }))}
+                          value={form.endpointType}
+                          onChange={({ detail }) => change({ endpointType: detail.value as RestEndpointType })}
+                        />
+                      </FormField>
+                      <FormField
+                        label="Copy from"
+                        description="The new API starts with the resources and methods of the chosen API."
+                      >
+                        <ChoiceSelect
+                          connection={connection}
+                          source={restApiChoices(engineOrigin)}
+                          things="REST APIs"
+                          none="No REST APIs in the emulator"
+                          fixed="Nothing"
+                          fixedDescription="Nothing is sent. The API starts with its root resource."
+                          value={form.source}
+                          onChange={(source) => {
+                            if (!isPending) change({ source });
+                          }}
+                        />
+                      </FormField>
+                    </>
                   ) : (
                     <FormField label="$default stage">
                       <RadioGroup
@@ -261,6 +297,18 @@ export function CreateApiPage({ connection: { engineOrigin } }: ScreenPageProps)
                   )}
                 </SpaceBetween>
               </Container>
+            )}
+            {kind && (
+              <TagsField
+                ref={tagsRef}
+                rows={form.tags}
+                onChange={(tags) => change({ tags })}
+                errors={tried ? tagCheck.errors : undefined}
+                valueErrors={tried ? tagCheck.valueErrors : undefined}
+                maxRows={MAX_TAGS}
+                maxRowsReason="An API can have up to 50 tags."
+                disabled={isPending}
+              />
             )}
           </SpaceBetween>
         </Form>

@@ -10,6 +10,7 @@ import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-d
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import type { TagsFieldRef } from '../../../components/tags-field';
 import type { ScreenPageProps } from '../../../screens';
 import type { IamFailure } from '../api';
 import { CREATE_ROLE_PATH, ROLES_PATH } from '../format';
@@ -19,11 +20,10 @@ import { createdRoleResult } from '../components/created-role';
 import {
   accountChoiceOf,
   firstField,
+  focusInvalidTag,
   STEPS,
   stepMessages,
   stepOf,
-  tagsBroken,
-  tagsOf,
   trustedEntityOf,
   type CallerAccount,
   type Field,
@@ -67,6 +67,7 @@ const START: WizardValues = {
   policies: [],
   name: '',
   description: '',
+  path: '',
   tags: [],
 };
 
@@ -90,6 +91,7 @@ function differsFromStart(values: WizardValues): boolean {
     values.policies.length > 0 ||
     values.name !== START.name ||
     values.description !== START.description ||
+    values.path !== START.path ||
     values.tags.length > 0
   );
 }
@@ -173,7 +175,8 @@ export function CreateRolePage({ connection }: ScreenPageProps) {
   const documentRef = useRef<TextareaProps.Ref>(null);
   const nameRef = useRef<InputProps.Ref>(null);
   const descriptionRef = useRef<TextareaProps.Ref>(null);
-  const tagsRef = useRef<HTMLDivElement>(null);
+  const pathRef = useRef<InputProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
 
   // Focus moves to the first field with a message once its step is shown, after the wizard has put it on the
   // step's heading.
@@ -190,10 +193,11 @@ export function CreateRolePage({ connection }: ScreenPageProps) {
       externalId: externalIdRef.current,
       document: documentRef.current,
       name: nameRef.current,
+      path: pathRef.current,
       description: descriptionRef.current,
     };
     if (request.field === 'tags') {
-      focusBrokenTag(tagsRef.current, values.tags);
+      focusInvalidTag(tagsRef.current, stepMessages(3, values, caller).tags);
     } else if (request.field !== 'policies') {
       fields[request.field]?.focus();
     }
@@ -259,7 +263,8 @@ export function CreateRolePage({ connection }: ScreenPageProps) {
         name: values.name,
         trustPolicy: trustPolicyText(entity),
         ...(values.description !== '' && { description: values.description }),
-        ...(values.tags.length > 0 && { tags: tagsOf(values.tags) }),
+        ...(values.path !== '' && { path: values.path }),
+        ...(values.tags.length > 0 && { tags: [...values.tags] }),
         policies: values.policies.map(({ name, arn }) => ({ name, arn })),
       },
       {
@@ -268,7 +273,20 @@ export function CreateRolePage({ connection }: ScreenPageProps) {
         },
         onError: (error) => {
           submitting.current = false;
-          setFailure(actionFailureItem(failureOf(error), 'Creating the role', engineOrigin));
+          const reason = failureOf(error);
+          const item = actionFailureItem(reason, 'Creating the role', engineOrigin);
+          setFailure(
+            reason.kind === 'other'
+              ? {
+                  ...item,
+                  content: (
+                    <>
+                      {reason.operation || 'CreateRole'}: {item.content}
+                    </>
+                  ),
+                }
+              : item,
+          );
         },
       },
     );
@@ -320,6 +338,7 @@ export function CreateRolePage({ connection }: ScreenPageProps) {
         <ReviewStep
           name={values.name}
           description={values.description}
+          path={values.path}
           tags={values.tags}
           onChange={(change) => {
             setValues((current) => ({ ...current, ...change }));
@@ -330,6 +349,7 @@ export function CreateRolePage({ connection }: ScreenPageProps) {
           messages={shown(3)}
           nameRef={nameRef}
           descriptionRef={descriptionRef}
+          pathRef={pathRef}
           tagsRef={tagsRef}
           failure={
             failure !== undefined && (
@@ -379,23 +399,4 @@ export function CreateRolePage({ connection }: ScreenPageProps) {
       {asking && <DiscardDialog visible onAnswer={handleDiscardAnswer} />}
     </>
   );
-}
-
-/**
- * Moves focus to the key of the first tag that breaks the editor's rules, through the field and out of it, so the
- * editor shows its own message for an empty key it has not seen typed in, then back to it.
- */
-function focusBrokenTag(holder: HTMLDivElement | null, tags: WizardValues['tags']): void {
-  if (holder === null || !tagsBroken(tags)) {
-    return;
-  }
-  const keys = tags.map((tag) => tag.key);
-  const row = keys.findIndex((key, index) => key === '' || keys.indexOf(key) !== index);
-  const input = holder.querySelectorAll('input')[row * 2];
-  if (input === undefined) {
-    return;
-  }
-  input.focus();
-  input.blur();
-  input.focus();
 }
