@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|s3-request-notification-destinations|put-notification-answers-401-once
-Issue-Check-Ids: studio.s3-request-notification-destinations
+Issue-Check-Ids: studio.request-engine-port-not-reused studio.request-session-refusal-names-its-challenge studio.s3-request-notification-rules studio.s3-request-notification-destinations studio.s3-request-reads-of-a-bucket-not-held
 Issue-Commit: b549098bedb5b1e9478039ee80cd5c4bd2b7f942
 
 # Find why the S3 request check of notification destinations once got 401 for PutBucketNotificationConfiguration, and make it hold
