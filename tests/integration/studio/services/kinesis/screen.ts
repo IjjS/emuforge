@@ -152,7 +152,13 @@ export async function expectFlash(page: Page, message: string): Promise<void> {
   await expect(successFlash(page)).toHaveText([message]);
 }
 
+/** The selector of a part as Cloudscape gives it, without the `body` it starts from: for a locator below another. */
+const within = (part: { toSelector(): string }) => part.toSelector().replace(/^body /, '');
+
 /** The triggers of the selects of the Records part, in order: the shard, then where the read starts. */
 export function recordSelects(page: Page): Locator {
-  return page.locator(ui.findSelect().findTrigger().toSelector());
+  const records = page
+    .locator(ui.findContainer().toSelector())
+    .filter({ has: page.getByRole('heading', { name: 'Records', exact: true }) });
+  return records.locator(within(ui.findSelect().findTrigger()));
 }

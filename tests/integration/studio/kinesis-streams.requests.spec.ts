@@ -359,9 +359,13 @@ test('studio.kinesis-request-create-stream-over-the-shard-limit', async ({ ctx, 
   const name = g.own(`${g.prefix}-cr-lim`);
   if ((await g.held(name)).length > 0) throw new EnvError(`the emulator holds a stream named ${name}`);
   const limit = reported((await g.kinesis.describeLimits({})).ShardLimit, 'shard limit');
-  const refusal = await g.refusalOf('a direct CreateStream over the shard limit', () =>
-    g.kinesis.createStream({ StreamName: name, ShardCount: limit + 1 }),
-  );
+  // The emulator's message holds the account's shard count of the moment, so the refusal is asked directly before
+  // and after Studio's call: Studio's message is the emulator's of one of the two moments.
+  const refused = () =>
+    g.refusalOf('a direct CreateStream over the shard limit', () =>
+      g.kinesis.createStream({ StreamName: name, ShardCount: limit + 1 }),
+    );
+  const before = await refused();
 
   const input = api.createStreamInput({
     ...api.INITIAL_STREAM_FORM,
@@ -370,10 +374,12 @@ test('studio.kinesis-request-create-stream-over-the-shard-limit', async ({ ctx, 
     shardCount: String(limit + 1),
   });
   const result = await api.createStream(studio.endpoint, input, studio.signal);
+  const after = await refused();
+  expect(result.kind, 'the result is "the shard limit is passed", not a failure').toBe('shard-limit');
   expect(
-    { kind: result.kind, message: result.kind === 'created' ? undefined : result.failure.message },
-    'the result is "the shard limit is passed", with the message of the emulator\'s refusal, not a failure',
-  ).toEqual({ kind: 'shard-limit', message: refusal });
+    [before, after],
+    "with the message of the emulator's refusal",
+  ).toContain(result.kind === 'created' ? undefined : result.failure.message);
   expect(await g.held(name), 'the emulator reports no stream of that name').toEqual([]);
 });
 
