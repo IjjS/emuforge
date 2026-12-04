@@ -132,6 +132,28 @@ it('shows loading, then counts and renders the rows in emulator order with their
   expect(table.findHeaderSlot()?.findHeader()?.findCounter()?.getElement()).toHaveTextContent('(2)');
 });
 
+it('keeps the Name column sticky when the table overflows at 390 pixels', async () => {
+  // Provide the column and viewport measurements that jsdom does not calculate.
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const width = this.tagName === 'TABLE' ? 1200 : this.matches('th, td') ? 100 : 390;
+    return new DOMRect(0, 0, width, 40);
+  });
+  try {
+    read.mockResolvedValueOnce(first);
+    const { table } = renderPage();
+    await waitFor(() => expect(table.findRows()).toHaveLength(2));
+    fireEvent.scroll(required(screen.getByRole('table', { name: 'Repositories' }).parentElement));
+
+    await waitFor(() => {
+      const [nameHeader, ...otherHeaders] = table.findColumnHeaders();
+      expect(required(nameHeader).getElement().className).toMatch(/sticky-cell/);
+      expect(otherHeaders.some((header) => /sticky-cell/.test(header.getElement().className))).toBe(false);
+    });
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
 it('offers Create repository from an empty first page', async () => {
   read.mockResolvedValueOnce({ items: [] });
   const { table } = renderPage();

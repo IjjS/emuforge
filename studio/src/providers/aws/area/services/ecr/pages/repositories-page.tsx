@@ -129,6 +129,7 @@ export function RepositoriesPage({ connection }: Pick<ScreenPageProps, 'connecti
         items={listing.items ?? []}
         trackBy="repositoryName"
         columnDefinitions={columns}
+        stickyColumns={{ first: 1 }}
         selectionType="single"
         selectedItems={selected === undefined ? [] : [selected]}
         onSelectionChange={({ detail }) => setSelectedName(detail.selectedItems[0]?.repositoryName)}
