@@ -66,7 +66,6 @@ export const CHECK_DEFINITION = 'Check definition';
 
 export const STANDARD = 'Standard';
 export const EXPRESS = 'Express';
-export const FAILED = 'Failed';
 
 /**
  * Studio's words for values of the API's model (requirement.md, section 4): a check reads the value from the emulator

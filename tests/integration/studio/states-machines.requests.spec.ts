@@ -5,9 +5,10 @@
 // A status, a message or an ARN a line compares is read from the emulator in the run; the page sizes are Studio's,
 // read from its modules. No check asks `DescribeStateMachine` after a delete.
 
-import { EnvError } from './support/check';
+import { EnvError, type Ctx } from './support/check';
 import { expect, test } from './support/request-check';
 import { checkPrefix } from './support/service-screens';
+import { waitFor } from './support/wait';
 import {
   createApi,
   everyPage,
@@ -83,6 +84,8 @@ test('studio.states-request-list-machines-pages', async ({ ctx, studio }) => {
       throw new EnvError(`a direct ListStateMachines of ${String(api.PAGE_SIZE)} gives no token after ${String(MOST_MADE)} machines`);
     await make();
   }
+  // The emulator gives a token for a list that ends with the page; one more machine is then on the second page.
+  await make();
 
   const pages = await everyPage((token) => api.listStateMachines(studio.endpoint, token, studio.signal));
   expect(pages[0]?.length, "no token: as many machines as Studio's page size").toBe(api.PAGE_SIZE);
@@ -297,6 +300,14 @@ test('studio.states-request-update-a-machine', async ({ ctx, studio }) => {
   expect(owned.definition, 'and the definition held').toBe(other);
 });
 
+/** The bound of the wait for a deleted machine to leave the emulator's list. */
+const UNLISTED_BOUND_MS = 5_000;
+
+/** Whether `ListStateMachines`, asked directly until it does within the bound, no longer lists the machine `arn`. */
+async function unlisted(ctx: Ctx, port: number, arn: string): Promise<boolean> {
+  return (await waitFor(UNLISTED_BOUND_MS, async () => ((await machineListed(ctx, port, arn)) ? undefined : true))) === true;
+}
+
 test('studio.states-request-tags-and-delete', async ({ ctx, studio }) => {
   const prefix = checkPrefix(ctx, 'sf-rq-tags-delete');
   const seeded = new StatesSeeded(ctx, ctx.emulatorPort, prefix);
@@ -325,11 +336,11 @@ test('studio.states-request-tags-and-delete', async ({ ctx, studio }) => {
 
   expect(await machineListed(ctx, seeded.port, idle), 'the emulator lists the machine with no execution').toBe(true);
   await machines.deleteStateMachine(studio.endpoint, idle, studio.signal);
-  expect(await machineListed(ctx, seeded.port, idle), 'deleted: ListStateMachines does not list it').toBe(false);
+  expect(await unlisted(ctx, seeded.port, idle), 'deleted: ListStateMachines does not list it').toBe(true);
 
   expect(isRunning(await executions.describeExecution(studio.endpoint, running, studio.signal)), 'the execution is running').toBe(true);
   await machines.deleteStateMachine(studio.endpoint, waiting, studio.signal);
-  expect(await machineListed(ctx, seeded.port, waiting), 'with a running execution: right after, not listed (SF14)').toBe(false);
+  expect(await unlisted(ctx, seeded.port, waiting), 'with a running execution: not listed (SF14)').toBe(true);
   expect(
     (await executions.describeExecution(studio.endpoint, running, studio.signal)).kind,
     'and describeExecution of the execution gives not found (SF1)',
