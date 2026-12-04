@@ -4,7 +4,7 @@ Issue-Module: harness
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: harness|pm-pane.registry|hc-ls-gives-no-labels
-Issue-Check-Ids:
+Issue-Check-Ids: none (harness issue, no kept guard shows it)
 Issue-Commit: 3a7c48e069b78d9143c7a1d68ab4d8275626a43b
 
 # Read the pane registry where hc gives the labels, so live panes are listed, counted, reset and closed
