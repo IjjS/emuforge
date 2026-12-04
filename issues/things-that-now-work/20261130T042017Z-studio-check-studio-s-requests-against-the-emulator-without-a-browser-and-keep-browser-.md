@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: studio|integration-tests|browserless-request-layer
-Issue-Check-Ids:
+Issue-Check-Ids: studio.lambda-request-aliases studio.lambda-request-create-function-from-a-zip-file studio.lambda-request-create-function-name-held studio.lambda-request-create-function-with-the-default-role studio.lambda-request-delete-functions studio.lambda-request-event-source-of-a-queue studio.lambda-request-event-source-of-a-stream studio.lambda-request-event-source-update-and-delete studio.lambda-request-function-layers studio.lambda-request-function-url studio.lambda-request-invoke studio.lambda-request-invoke-function-error studio.lambda-request-list-functions-pages studio.lambda-request-list-functions-with-a-filter studio.lambda-request-list-layer-versions-pages studio.lambda-request-list-layers-pages studio.lambda-request-list-roles studio.lambda-request-monitor-group-not-held studio.lambda-request-monitor-log-pages studio.lambda-request-monitor-reads studio.lambda-request-publish-layer studio.lambda-request-publish-version studio.lambda-request-read-function studio.lambda-request-read-function-not-held studio.lambda-request-update-function-code studio.lambda-request-update-function-configuration studio.request-needs-the-studio-origin studio.request-reads-no-shared-aws-file
 Issue-Commit: 353c7d6aaea6d2ae22034a5190b1f74a82c8fa59
 
 # Check Studio's requests against the emulator without a browser, and keep browser checks for core scenarios only
