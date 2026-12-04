@@ -355,8 +355,14 @@ def side_of(unit):
 
 # A plan acts on its own issue. The owner can run the scripts from outside hc.
 WAITING = RUN / "waiting.json"
-PANE_ROLES = ("plan", "worker", "rev", "crit", "harness-engineer")
-PLAN_OPENS = ("worker", "rev", "crit")
+PLAN_OPENS = ("worker", "rev", "crit", "analyst")
+PANE_ROLES = ("plan", *PLAN_OPENS, "harness-engineer")
+
+
+def require_split_plan(issue):
+    memo = load(PM / f"issue-{issue}" / "brief.json", {})
+    if memo.get("plan_context") != "split":
+        sys.exit(f"refused: issue #{issue} needs plan_context: split to use an analyst")
 
 
 def caller_terminal():
