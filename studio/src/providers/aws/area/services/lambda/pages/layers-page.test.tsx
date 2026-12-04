@@ -583,7 +583,9 @@ it('keeps the version and compatibility together in a narrow row and copies the 
     removeEventListener: vi.fn(),
   }));
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  onTestFinished(() => vi.unstubAllGlobals());
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   versions.mockResolvedValue({
     items: [
       {
