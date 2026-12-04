@@ -85,7 +85,11 @@ function InlineDocument({ role, name, connection }: DocumentProps & { name: stri
 /** A managed policy's default document, read while it is shown (`GetPolicy`, `GetPolicyVersion`). */
 function ManagedDocument({ arn, connection }: DocumentProps & { arn: string }) {
   const query = useManagedPolicyDocument({ endpoint: connection.engineOrigin, arn, enabled: true });
-  return <PolicyDocument source={{ kind: 'query', query }} arn={arn} connection={connection} />;
+  return (
+    <div className="aws-iam-permissions-document">
+      <PolicyDocument source={{ kind: 'query', query }} arn={arn} connection={connection} />
+    </div>
+  );
 }
 
 interface DocumentCellProps extends DocumentProps {

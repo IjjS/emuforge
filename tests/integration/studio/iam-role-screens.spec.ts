@@ -14,13 +14,17 @@
 // Issue 492 changed the data of one line of `studio.iam-role-screens-talk-only-to-the-engine` (its test-criteria.md;
 // requirement R3.1): aws-emulator 1.0.514 and later refuse a `Service` principal that is not a host name, so the
 // markup sits in an `AWS` principal ARN, whose resource part the emulator holds as sent.
+//
+// Issue 749 (its test-criteria/iam.md; requirement C1, R2.1): `ReadOnlyAccess` is selected with `selectPolicy` of
+// IAM's support, which finds its row on whichever page of the filter's matches the emulator puts it.
 
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { BrowserContext, Page } from '@playwright/test';
 
 import { emulatorDir, EnvError, expect, readEmulatorFiles, startStack, test, type Ctx } from './support';
 import { ACTION, heading, SIDE_NAVIGATION } from './support/frame';
-import { getRoleDirect, IamSeeded, roleIsGone, trustPolicy } from './services/iam/iam';
+import { getRoleDirect, IamSeeded, READ_ONLY_ACCESS, roleIsGone, trustPolicy } from './services/iam/iam';
+import { selectPolicy } from './services/iam/iam-screens';
 import { Lines } from './support/lines';
 import { Traffic } from './support/traffic';
 
@@ -41,7 +45,6 @@ const F_SERVICE = 'Service or use case';
 const F_NAME = 'Role name';
 const F_DESCRIPTION = 'Description';
 const ADD_TAG = 'Add new tag';
-const POLICIES = 'Permissions policies';
 const EDIT = 'Edit';
 const EDIT_DIALOG = 'Edit summary';
 const SAVE = 'Save changes';
@@ -222,14 +225,7 @@ test('studio.iam-role-screens-talk-only-to-the-engine', async ({ ctx, page, cont
       await s.main.getByLabel(F_SERVICE, { exact: true }).fill(principal, ACTION);
       await s.main.getByLabel(F_SERVICE, { exact: true }).press('Tab', ACTION);
       await s.button(NEXT).click(ACTION);
-      await s.filter.fill('ReadOnlyAccess', ACTION);
-      await s.filter.press('Enter', ACTION);
-      const policies = s.main.getByRole('table', { name: POLICIES, exact: true });
-      const row = policies
-        .getByRole('row')
-        .filter({ has: page.getByRole('cell', { name: 'ReadOnlyAccess', exact: true }) });
-      await expect(row, 'the row of ReadOnlyAccess').toHaveCount(1, { timeout: 20_000 });
-      await row.getByRole('checkbox').check(ACTION);
+      await selectPolicy(page, ctx, port, { name: 'ReadOnlyAccess', arn: READ_ONLY_ACCESS });
       await s.button(NEXT).click(ACTION);
       await s.main.getByLabel(F_NAME, { exact: true }).fill(made, ACTION);
       await s.main.getByLabel(F_DESCRIPTION, { exact: true }).fill(firstDescription, ACTION);

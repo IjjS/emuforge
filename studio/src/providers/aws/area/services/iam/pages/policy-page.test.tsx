@@ -39,6 +39,7 @@ const getRole = vi.mocked(api.getRole);
 
 const ARN = 'arn:aws:iam::000000000000:policy/p-doc';
 const AWS_ARN = 'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole';
+const NO_DOCUMENT = 'The emulator holds no document for this policy version.';
 const DOC_A =
   '{\n  "Version": "2012-10-17",\n  "Statement":  [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}]\n}';
 const DOC_B =
@@ -51,7 +52,7 @@ interface HeldPolicy {
   description?: string;
   defaultVersion: string;
   /** Each version's document, newest first. */
-  documents: { id: string; text: string }[];
+  documents: { id: string; text?: string }[];
   entities: PolicyEntity[];
   versionsFailure?: IamFailure;
   entitiesFailure?: IamFailure;
@@ -119,10 +120,14 @@ function answerFromHeld() {
     }
     const id = versionId ?? held.defaultVersion;
     const document = held.documents.find((found) => found.id === id);
+    if (document === undefined) {
+      return Promise.resolve({ kind: 'not-found' });
+    }
+    const version = { versionId: id, isDefault: id === held.defaultVersion };
     return Promise.resolve(
-      document === undefined
-        ? { kind: 'not-found' }
-        : { kind: 'found', text: document.text, versionId: id, isDefault: id === held.defaultVersion },
+      document.text === undefined
+        ? { kind: 'no-document', ...version }
+        : { kind: 'found', text: document.text, ...version },
     );
   });
   setDefaultPolicyVersion.mockImplementation((_endpoint, _arn, versionId) => {
@@ -343,6 +348,50 @@ describe("a policy's page", () => {
     const empty = entitiesTable().findEmptySlot()?.getElement() as HTMLElement;
     expect(within(empty).getByText('Not attached')).toBeTruthy();
     expect(within(empty).getByText('No role, user or group has this policy.')).toBeTruthy();
+  });
+
+  it('shows the default version and its missing document for an AWS managed policy', async () => {
+    held = {
+      arn: AWS_ARN,
+      name: 'AWSLambdaBasicExecutionRole',
+      defaultVersion: 'v1',
+      documents: [{ id: 'v1' }],
+      entities: [],
+    };
+    open(pathOf(AWS_ARN));
+    await loaded();
+
+    expect(await screen.findByText(NO_DOCUMENT)).toBeInTheDocument();
+    expect(documentText()).toBeUndefined();
+    expect(documentDescription()).toContain('Version v1, the default.');
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+    await showsReason(edit, 'An AWS managed policy cannot be changed.');
+    expect(rowsOf(versionsTable(), true)).toEqual([['v1', 'Yes', '2026-11-18 08:00:00 UTC']]);
+    expect(entitiesTable().findEmptySlot()?.getElement()).toHaveTextContent('Not attached');
+  });
+
+  it('shows the missing document for a selected version and the text when the default is selected again', async () => {
+    held = { ...holdDoc(), documents: [{ id: 'v2', text: DOC_B }, { id: 'v1' }] };
+    open();
+    await loaded();
+    await waitFor(() => {
+      expect(documentText()).toBe(DOC_B);
+    });
+
+    chooseVersion('v1');
+    fireEvent.click(versionButton('Show document'));
+    expect(await screen.findByText(NO_DOCUMENT)).toBeInTheDocument();
+    expect(documentText()).toBeUndefined();
+    expect(documentDescription()).toContain('Version v1.');
+
+    chooseVersion('v2');
+    fireEvent.click(versionButton('Show document'));
+    await waitFor(() => {
+      expect(documentText()).toBe(DOC_B);
+    });
+    expect(documentDescription()).toContain('Version v2, the default.');
+    expect(screen.queryByText(NO_DOCUMENT)).toBeNull();
   });
 
   it('shows another version on "Show document", and the default again once that version is deleted', async () => {

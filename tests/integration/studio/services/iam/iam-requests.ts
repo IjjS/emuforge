@@ -101,7 +101,9 @@ export type StudioPolicyRead =
   | { kind: 'not-found' };
 
 export type StudioDocument =
-  { kind: 'found'; text: string; versionId: string; isDefault: boolean } | { kind: 'not-found' };
+  | { kind: 'found'; text: string; versionId: string; isDefault: boolean }
+  | { kind: 'no-document'; versionId: string; isDefault: boolean }
+  | { kind: 'not-found' };
 
 export type StudioScope = 'Local' | 'AWS' | 'All';
 
