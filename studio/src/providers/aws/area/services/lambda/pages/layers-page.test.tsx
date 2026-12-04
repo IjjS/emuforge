@@ -558,6 +558,19 @@ it('offers optional compatibility fields and submits the chosen metadata', async
   );
 });
 
+it('publishes with empty compatibility metadata when the optional fields are untouched', async () => {
+  renderPage();
+  await submitPublication('beta');
+
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(engineOrigin, 'beta', expect.any(Uint8Array), expect.any(AbortSignal), {
+      description: '',
+      runtimes: [],
+      architectures: [],
+    }),
+  );
+});
+
 it('shows compatibility metadata and a dash for missing values in the versions list', async () => {
   versions.mockResolvedValue({
     items: [
