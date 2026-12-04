@@ -15,6 +15,7 @@
 // an empty function name, R6.5). Words and readers: `support/lambda-page.ts` and `support/lambda-list.ts`; direct
 // calls: `support/lambda.ts`.
 
+import { MadeNetwork } from './support/made-network';
 import type { Page } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
@@ -36,7 +37,6 @@ import { applyFilter, expectNames, flashTexts, functionPath, openList } from './
 import {
   allowEverything,
   functionTagsDirect,
-  LambdaNetwork,
   makeKey,
   roleTrusting,
 } from './services/lambda/lambda-given';
@@ -235,7 +235,7 @@ test('studio.lambda-function-create-with-what-was-chosen', async ({ ctx, page })
   const lines = new Lines(ctx);
   const p = checkPrefix(ctx, 'lfc-chosen');
   // Given, made outside. The network first: it goes after the function placed in it.
-  const network = await LambdaNetwork.make(ctx, port, p, 86);
+  const network = await MadeNetwork.make(ctx, port, `${p}-group`, 86, 1);
   const seeded = new LambdaSeeded(ctx, port, p);
   const role = { name: `${p}-trusts-lambda`, arn: await seeded.role(`${p}-trusts-lambda`) };
   await allowEverything(ctx, port, role.name);
@@ -266,7 +266,7 @@ test('studio.lambda-function-create-with-what-was-chosen', async ({ ctx, page })
         memory: '256',
         variable: ['STAGE', 'check'],
         key,
-        network: { subnet: network.subnetId, group: network.groupId },
+        network: { subnet: (network.subnetIds[0] as string), group: network.groupId },
         tag: ['team', 'checks'],
       });
       await createAndOpen(page, name);
@@ -291,7 +291,7 @@ test('studio.lambda-function-create-with-what-was-chosen', async ({ ctx, page })
         memory: 256,
         variables: { STAGE: 'check' },
         key,
-        subnets: [network.subnetId],
+        subnets: [(network.subnetIds[0] as string)],
         groups: [network.groupId],
       });
       expect(await functionTagsDirect(ctx, port, c.FunctionArn), `a direct ListTags of ${name}`).toEqual({

@@ -1,11 +1,11 @@
-// What the checks of issue 680 make outside for ECS's create-service form (test-criteria/ecs.md): a VPC of the
-// check's own with its subnets and one security group. Nothing here takes a `page`.
+// A VPC of a check's own with its subnets and one security group (issue 680: Lambda's and ECS's forms choose a
+// function's and a service's network from what the emulator holds). Nothing here takes a `page`.
 //
-// An `EcsNetwork` is made BEFORE the check's `EcsSeeded`, so it is disposed of after it: the services placed in its
-// subnets are gone by then.
+// A `MadeNetwork` is made BEFORE what the check places in it (its service's seed), so it is disposed of after it:
+// the functions and services in its subnets are gone by then.
 
-import { directEc2 } from '../../support/aws-clients-general';
-import { EnvError, type Ctx } from '../../support/check';
+import { directEc2 } from './aws-clients-general';
+import { EnvError, type Ctx } from './check';
 
 async function made(ctx: Ctx, port: number, action: string, params: Record<string, string>, id: string) {
   const answer = await directEc2(ctx, port, action, params);
@@ -21,7 +21,7 @@ async function made(ctx: Ctx, port: number, action: string, params: Record<strin
 /**
  * A VPC `10.<second>.0.0/16` with `subnets` subnets and one security group `<name>`, removed when the check ends.
  */
-export class EcsNetwork {
+export class MadeNetwork {
   vpcId = '';
   subnetIds: string[] = [];
   groupId = '';
@@ -33,8 +33,8 @@ export class EcsNetwork {
     ctx.own(this);
   }
 
-  static async make(ctx: Ctx, port: number, name: string, second: number, subnets: number): Promise<EcsNetwork> {
-    const net = new EcsNetwork(ctx, port);
+  static async make(ctx: Ctx, port: number, name: string, second: number, subnets: number): Promise<MadeNetwork> {
+    const net = new MadeNetwork(ctx, port);
     net.vpcId = await made(ctx, port, 'CreateVpc', { CidrBlock: `10.${String(second)}.0.0/16` }, 'vpcId');
     for (let index = 1; index <= subnets; index++) {
       net.subnetIds.push(

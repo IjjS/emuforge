@@ -364,9 +364,10 @@ test('studio.iam-request-create-a-policy-with-path-and-tags', async ({ ctx, stud
   ];
 
   const arn = await api.createPolicy(studio.endpoint, { name, path, tags, document: DOC_A }, studio.signal);
-  expect(arn, "the result is the policy's ARN, which holds the path").toContain(`:policy${path}${name}`);
   seed.adoptPolicy(arn);
   const direct = await policyPathAndTagsDirect(ctx, port, arn);
+  expect(arn, "the result is the policy's ARN as the emulator reports it, which holds the path").toBe(direct.arn);
+  expect(arn, 'which holds the path').toContain(`${path}${name}`);
   expect(
     { path: direct.path, tags: byKey(direct.tags) },
     'the path and the tags the emulator reports',

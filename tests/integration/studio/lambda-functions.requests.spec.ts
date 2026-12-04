@@ -3,6 +3,7 @@
 // engine against the run's emulator, and the readings of an answer a request check holds (requirement, table 2).
 // Every value of the emulator's a check compares is read from the emulator in the run.
 
+import { MadeNetwork } from './support/made-network';
 import { expect, test } from './support/request-check';
 import { checkPrefix } from './support/service-screens';
 import {
@@ -28,7 +29,6 @@ import {
 import {
   allowEverything,
   functionTagsDirect,
-  LambdaNetwork,
   makeKey,
   roleTrusting,
   tagFunctionDirect,
@@ -627,7 +627,7 @@ function placed(c: Awaited<ReturnType<typeof functionConfigurationDirect>>) {
 
 test('studio.lambda-request-create-function-with-optional-members', async ({ ctx, studio }) => {
   // The network first: it goes after the functions placed in it.
-  const network = await LambdaNetwork.make(ctx, ctx.emulatorPort, checkPrefix(ctx, 'rq-optional'), 87);
+  const network = await MadeNetwork.make(ctx, ctx.emulatorPort, `${checkPrefix(ctx, 'rq-optional')}-group`, 87, 1);
   const { port, prefix, seed } = seeded(ctx, 'rq-optional');
   const api = await lambdaApi(studio);
   const reads = await readings(studio);
@@ -635,7 +635,7 @@ test('studio.lambda-request-create-function-with-optional-members', async ({ ctx
   await allowEverything(ctx, port, `${prefix}-all`);
   const none = await seed.role(`${prefix}-none`);
   const key = await makeKey(ctx, port);
-  const vpcConfig = { subnetIds: [network.subnetId], securityGroupIds: [network.groupId] };
+  const vpcConfig = { subnetIds: [(network.subnetIds[0] as string)], securityGroupIds: [network.groupId] };
   const variables = [{ key: 'STAGE', value: 'check' }];
   const tags = { team: 'checks', stage: 'local' };
 
@@ -776,7 +776,7 @@ test('studio.lambda-request-create-function-with-optional-members', async ({ ctx
 });
 
 test('studio.lambda-request-update-function-role-network-and-key', async ({ ctx, studio }) => {
-  const network = await LambdaNetwork.make(ctx, ctx.emulatorPort, checkPrefix(ctx, 'rq-placed'), 88);
+  const network = await MadeNetwork.make(ctx, ctx.emulatorPort, `${checkPrefix(ctx, 'rq-placed')}-group`, 88, 1);
   const { port, prefix, seed } = seeded(ctx, 'rq-placed');
   const api = await lambdaApi(studio);
   const reads = await readings(studio);
@@ -809,7 +809,7 @@ test('studio.lambda-request-update-function-role-network-and-key', async ({ ctx,
   };
 
   // What "General configuration" saves for another role, a storage size and a network.
-  const vpcConfig = { subnetIds: [network.subnetId], securityGroupIds: [network.groupId] };
+  const vpcConfig = { subnetIds: [(network.subnetIds[0] as string)], securityGroupIds: [network.groupId] };
   const general = await change({ role: second, ephemeralStorage: 1024, vpcConfig });
   expect(general, 'the role, the size, the subnet and the group').toEqual({
     role: second,

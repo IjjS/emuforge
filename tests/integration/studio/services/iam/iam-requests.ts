@@ -259,9 +259,10 @@ export async function policyPathAndTagsDirect(
   ctx: Ctx,
   port: number,
   arn: string,
-): Promise<{ path: string | null; tags: StudioTag[] }> {
+): Promise<{ arn: string | null; path: string | null; tags: StudioTag[] }> {
   const policy = at(await asked(ctx, port, 'GetPolicy', { PolicyArn: arn }), 'Policy');
   return {
+    arn: textAt(policy, 'Arn'),
     path: textAt(policy, 'Path'),
     tags: members(policy, 'Tags').map((tag) => ({ key: textAt(tag, 'Key') ?? '', value: textAt(tag, 'Value') ?? '' })),
   };

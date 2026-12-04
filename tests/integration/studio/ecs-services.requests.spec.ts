@@ -182,15 +182,18 @@ test('studio.ecs-request-create-update-and-delete-a-service', async ({ ctx, stud
 
 // Issue 680 (test-criteria/ecs.md): the create form's network and tags, and the update dialog's network.
 
-/** The service `name` as a direct `DescribeServices` with its tags gives it; an `EnvError` when it gives none. */
+/**
+ * The service `name` as a direct `DescribeServices` with its tags gives it. It follows a request of Studio's, so a
+ * service the emulator does not hold is the check's failure.
+ */
 async function heldWithTags(ctx: Parameters<typeof direct>[0], port: number, cluster: string, name: string): Promise<Json> {
   const found = (
     (await direct(ctx, port, 'DescribeServices', { cluster, services: [name], include: ['TAGS'] })).services as
       | Json[]
       | undefined
   )?.[0];
-  if (found === undefined) throw new EnvError(`a direct DescribeServices gives no service ${name}`);
-  return found;
+  expect(found, `a direct DescribeServices holds the service ${name}`).toBeDefined();
+  return found as Json;
 }
 
 test('studio.ecs-request-create-a-service-with-tags', async ({ ctx, studio }) => {

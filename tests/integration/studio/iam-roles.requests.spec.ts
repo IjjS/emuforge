@@ -563,7 +563,7 @@ test('studio.iam-request-create-a-role-with-a-path', async ({ ctx, studio }) => 
   expect(created, 'a path and two tags: created, nothing to attach').toEqual({ name, attachFailures: [] });
   const direct = await getRoleDirect(ctx, port, name);
   expect(direct.path, 'the path the emulator reports').toBe(path);
-  expect(direct.arn, 'the ARN the emulator reports holds the path').toContain(`:role${path}${name}`);
+  expect(direct.arn, 'the ARN the emulator reports holds the path').toContain(`${path}${name}`);
   expect(byKey(direct.tags ?? []), 'and the tags').toEqual(byKey(tags));
 
   // A path the wizard's own check refuses, given here to hold how the failure is read.

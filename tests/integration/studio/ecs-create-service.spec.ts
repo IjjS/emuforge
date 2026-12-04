@@ -2,13 +2,13 @@ import { expect, startStack, test } from './support';
 import { EnvError } from './support/check';
 import { ACTION, addressOf, heading } from './support/frame';
 import { addTag, formField, openMultiselect } from './support/form-choices';
+import { MadeNetwork } from './support/made-network';
 import { checkPrefix } from './support/service-screens';
 import { CREATE, enterForm, expectService, groupPicker, input, network, publicIpInput, tokens } from './services/ecs/create-service';
 import {
   button, chooseInMultiselect, chooseOption, clusterPath, ecs, EcsSeeded,
   errorOf, expectFlash, field, lastPart, selectOf, serviceNamesDirect, servicePath,
 } from './services/ecs/ecs';
-import { EcsNetwork } from './services/ecs/ecs-given';
 
 test('studio.ecs-create-service-keeps-input-on-duplicate-name', async ({ ctx, page }) => {
   test.setTimeout(300_000);
@@ -69,8 +69,8 @@ test('studio.ecs-create-service-with-what-was-chosen', async ({ ctx, page }) => 
   const { emulatorPort: port } = await startStack(ctx);
   const prefix = checkPrefix(ctx, 'ecschosen');
   // The two VPCs are made before the seed, so they go after the service placed in the first.
-  const first = await EcsNetwork.make(ctx, port, `${prefix}-first`, 90, 2);
-  const second = await EcsNetwork.make(ctx, port, `${prefix}-second`, 91, 1);
+  const first = await MadeNetwork.make(ctx, port, `${prefix}-first`, 90, 2);
+  const second = await MadeNetwork.make(ctx, port, `${prefix}-second`, 91, 1);
   const seed = new EcsSeeded(ctx, port, prefix);
   const cluster = await seed.cluster(prefix + '-cluster');
   const family = prefix + '-family';
