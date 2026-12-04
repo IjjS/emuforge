@@ -1,0 +1,26 @@
+import { expect, it } from 'vitest';
+
+import { registryFaults } from '../../screens';
+import { SCREENS } from './screens';
+import { FORM_SCREENS } from './screens/forms';
+import { REPOSITORIES_SCREENS } from './screens/repositories';
+import { REPOSITORY_SCREENS } from './screens/repository';
+
+it('collects screens in the order of repositories, repository detail and forms', () => {
+  expect(SCREENS).toEqual([...REPOSITORIES_SCREENS, ...REPOSITORY_SCREENS, ...FORM_SCREENS]);
+});
+
+it('registers the list at its entry, with one current crumb and ECR navigation', () => {
+  expect(REPOSITORIES_SCREENS).toHaveLength(1);
+  expect(REPOSITORIES_SCREENS[0]).toMatchObject({
+    paths: ['/aws/ecr/repositories'],
+    title: 'Repositories',
+    crumbs: [{ text: 'Repositories' }],
+    navigation: { header: { text: 'ECR', href: '/aws/ecr' }, activeHref: '/aws/ecr/repositories' },
+  });
+  expect(REPOSITORIES_SCREENS[0]?.crumbs).toEqual([{ text: 'Repositories' }]);
+});
+
+it('passes the area screen registry rules', () => {
+  expect(registryFaults([{ folder: 'ecr', screens: SCREENS }], (folder) => folder === 'ecr')).toEqual([]);
+});

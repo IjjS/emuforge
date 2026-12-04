@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: studio|ecr|repositories-list
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ecr-repositories-made-outside-are-listed-and-read,studio.ecr-create-repository,studio.ecr-edit-repository,studio.ecr-delete-repository,studio.ecr-delete-image,studio.ecr-request-list-repositories,studio.ecr-request-list-repositories-next-page,studio.ecr-request-read-repository,studio.ecr-request-read-repository-not-held,studio.ecr-request-list-repository-tags,studio.ecr-request-delete-repository,studio.ecr-request-list-images,studio.ecr-request-list-images-by-tag-status,studio.ecr-request-list-images-next-page,studio.ecr-request-delete-image,studio.ecr-request-delete-image-not-held,studio.ecr-request-create-repository-with-defaults,studio.ecr-request-create-repository-with-every-option,studio.ecr-request-create-repository-with-exclusions-and-no-filter,studio.ecr-request-create-repository-with-the-emulators-key,studio.ecr-request-put-tag-mutability,studio.ecr-request-put-tag-mutability-with-filters,studio.ecr-request-put-tag-mutability-with-exclusions-and-no-filter,studio.ecr-request-put-scan-on-push,studio.ecr-request-tag-repository,studio.ecr-request-untag-repository
 Issue-Commit: fe28fb4faecc4a824bf214f5b547ac759ca7f7aa
 
 # Show the emulator's ECR repositories: the Repositories screen
