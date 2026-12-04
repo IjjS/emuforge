@@ -100,7 +100,8 @@ both briefs and marks the issue `lead: plan`. Never fill a
 template by hand or with a script of your own, and add nothing to a written brief; after `rev.md` changes, an issue
 in flight takes it from its next round with `pm-brief rev <id>`. New issues receive `review_order: split`; issues
 already briefed keep their prior workflow and gate. The plan opens its workers and its crit, and a rev for
-each review round, as its [reviews reference](../pm-plan/references/reviews.md) says. Handle its reset
+each review round, as its [reviews reference](../pm-plan/references/reviews.md) says. With `plan_context: split`,
+the plan also opens and hears its [analyst](../pm-plan/references/analyst.md). Handle its reset
 handovers and `BLOCKED` lines as described in Events, then close the issue on `ISSUE READY`.
 
 A harness issue goes to one harness-engineer, in a unit worktree of its own:
@@ -269,12 +270,16 @@ flow step 1:
 
 ## Events
 
+An issue whose `brief.json` has no `plan_context` keeps the workflow it began with: no `reset requirement`,
+no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.
+
 | line | you do |
 |---|---|
 | `EVENT emulator-image refreshed <before> -> <after>` | the emulator version changed: run the full checks on `main`, as `Next issue` allows. That is `pm-check .` in your own checkout. File each check it fails that no open issue lists with `--source finder`; the line goes into the next report to the owner |
 | `EVENT emulator-image failed <reason>` | `aws-emulator` was left as it was: the refresh is not retried, in a loop or otherwise; the line goes into the next report to the owner, with `.pm/run/emulator-image-refresh.log` |
 | `EVENT ready <pane> ISSUE READY feat/<id> report=…` | flow step 2 for that issue |
-| `EVENT ready <plan> STAGE READY reset <stage>` | the plan has reached a [fixed reset point](../pm-plan/references/state.md). Read its newest entry with `pm-state last <id> plan`, then run `pm-pane reset <plan>`. The plan resumes from the entry |
+| `EVENT ready <plan> STAGE READY <plan> reset <stage>` | the plan has reached a [fixed reset point](../pm-plan/references/state.md): `requirement`, `plan-set`, `impl` or `tests`. Read its newest entry with `pm-state last <id> plan` and confirm the next action before `pm-pane reset <plan>`. The plan resumes from the entry |
+| `EVENT ready <plan> STAGE READY <plan> reset tests-service` | the plan has committed an integration test service's changes. Read its newest entry with `pm-state last <id> plan` and confirm the next service before `pm-pane reset <plan>` |
 | `EVENT ready <pane> STAGE READY …` | a harness-engineer's plan: read its `output/plan.md` and answer once (flow step 1); for an issue begun before issue 478, the next step of that issue's flow |
 | `EVENT ready <pane> UNIT READY <branch>` | a harness-engineer: judge its change and merge it (flow step 1); for an issue begun before issue 478, note it in `state.md` and take it when its turn in the order comes |
 | `EVENT ready <pane> DONE <what>` | a post-processing order finished: note it; report at ② or in three lines if ② already went |
@@ -348,8 +353,8 @@ compaction to the agent.
 | `pm-emulator-image` | the machine's emulator image `aws-emulator` on the latest package. Run `refresh` at session start (returns at once and reports the outcome as `EVENT emulator-image …`), `refresh --foreground` by hand, or `status` to read the current image and last refresh. An attempted build triggers idle-time cache maintenance after cleanup. |
 | `pm-emulator-dir` | a port folder under `~/.aws/emulator` once nothing uses it: `rm --worktree` (run by `pm-merge` and `pm-worktree rm`), `rm --port`, `orphans [--remove]` on the owner's request |
 | `pm-probe-services` | which of the board's services the emulator answers: `run` by hand starts an emulator of its own from the machine's image on a free loopback port, sends every read call of its table (`.pm/bin/probe-services.json`), removes the emulator and its folder, and writes `.pm/run/probe-services-<stamp>.json` with the emulator's version and each service's result and summary, which you copy into the board's `Emulator` column; `table` regenerates the table's operations from the AWS CLI's model files (`--board` checks its keys against the board) |
-| `pm-brief` | a pane's brief from its template: `plan` (also writes rev's), `rev` (rev's alone), `harness-engineer`, `worker`, `crit`, `show`; a plan runs `worker`, `crit` and `rev` for its own issue |
-| `pm-pane` | panes: `new` (`--kind`, `--model`, `--effort`; a name opened again keeps what it had), `reset`, `close`, `list`; a plan runs `new` of a worker, rev or crit and `reset` and `close` of those panes for its own issue; a `QUEUE` answer to a plan becomes `EVENT room` to it later |
+| `pm-brief` | a pane's brief from its template: `plan` (also writes rev's), `rev` (rev's alone), `harness-engineer`, `worker`, `crit`, `analyst`, `show`; a plan runs `worker`, `crit`, `rev` and `analyst` for its own issue |
+| `pm-pane` | panes: `new` (`--kind`, `--model`, `--effort`; a name opened again keeps what it had), `reset`, `close`, `list`; a plan opens, resets and closes its own issue's worker, rev, crit and analyst panes; a `QUEUE` answer to a plan becomes `EVENT room` to it later |
 | `pm-report` | a pane's typed line that ends its turn, to its lead (you, or the plan of its issue) or to the log |
 | `pm-state` | `write <id> <role> [<unit>]` appends a numbered entry from stdin; `last` reads the newest entry and `show … <n>` reads an older one |
 | `pm-check` | the checks of a checkout, recorded; on a unit of an issue branch the [fast check](references/shared.md#output-hygiene), on the issue's worktree the whole check; `--checks <id>…` single integration checks, never a gate; runs each step once (no second run), a heavy run asks for room and starts or answers `WAIT <n>s` (exit 75; `EVENT room <pane> check <worktree>` follows), the record holds how long it `waited`, `--stop` ends one worktree's run; the harness step runs the three guards |

@@ -220,6 +220,11 @@ test('studio.ec2-security-groups-made-elsewhere-and-in-use', async ({ ctx, page 
       expect(defaults.length, 'the default VPC\'s group default, directly').toBe(1);
       const id = defaults[0]!.id;
       await open(page, GROUPS_PATH, GROUPS_H1);
+      // First the list of the check's own prefix: exactly its two groups, and never the group default. The name then
+      // goes from the prefix to `default` in one change, so the next list that holds the default group's ID is the
+      // list for `default`, and the row is selected in the list that stays.
+      await findBy(table, p);
+      await expectRows(table, 'Group ID', [a, b], "the check's two groups");
       await findBy(table, 'default');
       await expect
         .poll(async () => (await rowsOf(table)).map((row) => row['Group ID']), {
