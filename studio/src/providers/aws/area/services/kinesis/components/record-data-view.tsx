@@ -1,0 +1,57 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useMemo, useState } from 'react';
+
+import { AreaModal } from '../../../components/area-modal';
+import { CopyValue } from '../../../components/copy-value';
+import { ValueText } from '../../../components/value-text';
+import { recordData, RECORD_PREVIEW_LENGTH } from '../record-data';
+
+export function RecordDataView({ bytes }: { bytes: Uint8Array }) {
+  const data = useMemo(() => recordData(bytes), [bytes]);
+  const [open, setOpen] = useState(false);
+  const truncated = data.length > RECORD_PREVIEW_LENGTH;
+  const encoding = data.kind === 'base64' && (
+    <Box color="text-body-secondary">Shown as base64: this data is not UTF-8 text.</Box>
+  );
+
+  function handleClose() {
+    setOpen(false);
+  }
+
+  return (
+    <SpaceBetween size="xxs">
+      <ValueText kind="name" value={data.preview} none="-" />
+      {encoding}
+      {truncated && (
+        <>
+          <Box color="text-body-secondary">
+            First {RECORD_PREVIEW_LENGTH} characters of {data.length}.
+          </Box>
+          <Button variant="inline-link" onClick={() => setOpen(true)}>
+            Show all
+          </Button>
+        </>
+      )}
+      {open && (
+        <AreaModal
+          visible
+          header="Record data"
+          closeAriaLabel="Close dialog"
+          onDismiss={handleClose}
+          footer={
+            <Box float="right">
+              <Button onClick={handleClose}>Close</Button>
+            </Box>
+          }
+        >
+          <SpaceBetween size="s">
+            {encoding}
+            <CopyValue kind="name" label="data" value={data.value} />
+          </SpaceBetween>
+        </AreaModal>
+      )}
+    </SpaceBetween>
+  );
+}

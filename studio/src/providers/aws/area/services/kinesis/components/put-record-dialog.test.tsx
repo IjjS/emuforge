@@ -1,0 +1,157 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useRef, useState } from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import { RequestError } from '../../../../../../lib/aws/request';
+import { AreaRootContext } from '../../../area-root';
+import { putRecord, type PutRecordResult } from '../records-api';
+import { PutRecordDialog } from './put-record-dialog';
+
+vi.mock('../records-api', async (load) => ({
+  ...(await load<typeof import('../records-api')>()),
+  putRecord: vi.fn(),
+}));
+const put = vi.mocked(putRecord);
+const connection = { engineOrigin: 'http://127.0.0.1:8300', result: undefined };
+
+beforeEach(() => put.mockReset());
+
+function open() {
+  const onPut = vi.fn();
+  const onUnavailable = vi.fn();
+  function Area() {
+    const root = useRef<HTMLDivElement>(null);
+    const [visible, setVisible] = useState(true);
+    return (
+      <div ref={root}>
+        <AreaRootContext value={root}>
+          <button onClick={() => setVisible(true)}>Open put dialog</button>
+          {visible && (
+            <PutRecordDialog
+              name="orders"
+              connection={connection}
+              ready
+              onPut={onPut}
+              onUnavailable={onUnavailable}
+              onDismiss={() => setVisible(false)}
+            />
+          )}
+        </AreaRootContext>
+      </div>
+    );
+  }
+  render(<Area />);
+  return { onPut, onUnavailable };
+}
+
+async function controls() {
+  const dialog = await screen.findByRole('dialog', { name: 'Put record' });
+  const modal = createWrapper(dialog).findModal();
+  const key = modal?.findContent().findInput()?.findNativeInput().getElement();
+  const data = modal?.findContent().findTextarea()?.findNativeTextarea().getElement();
+  if (!key || !data) throw new Error('Expected the partition key and data fields.');
+  return { dialog, key, data, submit: within(dialog).getByRole('button', { name: 'Put record' }) };
+}
+
+const change = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+
+it('opens with the labeled fields, constraints and empty values', async () => {
+  open();
+  const { key, data } = await controls();
+  expect(key).toHaveAccessibleName('Partition key');
+  expect(key).toHaveAccessibleDescription('1 to 256 characters.');
+  expect(key).toHaveValue('');
+  expect(data).toHaveAccessibleName('Data');
+  expect(data).toHaveAccessibleDescription('Sent as UTF-8 text.');
+  expect(data).toHaveValue('');
+});
+
+it.each(['', 'k'.repeat(257)])('focuses the invalid partition key and sends nothing for %j', async (value) => {
+  open();
+  const { key, submit } = await controls();
+  change(key, value);
+  fireEvent.click(submit);
+  expect(key).toHaveFocus();
+  expect(key).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getAllByText('1 to 256 characters.')).toHaveLength(2);
+  expect(put).not.toHaveBeenCalled();
+});
+
+it.each(['', 'first line\nsecond line'])(
+  'sends the data unchanged once and reports the answer for %j',
+  async (value) => {
+    let resolve!: (result: PutRecordResult) => void;
+    put.mockReturnValueOnce(
+      new Promise((settle) => {
+        resolve = settle;
+      }),
+    );
+    const { onPut } = open();
+    const { key, data, submit } = await controls();
+    change(key, 'partition');
+    change(data, value);
+    fireEvent.click(submit);
+    expect(createWrapper(submit).findButton()?.findLoadingIndicator()).not.toBeNull();
+    fireEvent.click(submit);
+    fireEvent.keyDown(key, { key: 'Enter', code: 'Enter' });
+    expect(put).toHaveBeenCalledExactlyOnceWith(
+      connection.engineOrigin,
+      'orders',
+      'partition',
+      value,
+      expect.any(AbortSignal),
+    );
+    await act(() => resolve({ shardId: 'shard-2', sequenceNumber: '145' }));
+    expect(onPut).toHaveBeenCalledExactlyOnceWith('Record put in shard shard-2. Sequence number 145.');
+  },
+);
+
+it.each([
+  ['ProvisionedThroughputExceededException', 'Rate exceeded for shard shard-2.'],
+  ['ValidationException', 'Data is over the stream record size.'],
+  ['ResourceNotFoundException', 'Stream orders not ACTIVE, instead in state DELETING.'],
+])('keeps the contents and shows the %s refusal as returned', async (code, message) => {
+  put.mockRejectedValueOnce(new RequestError({ kind: 'other', operation: 'PutRecord', code, message }));
+  const { onPut } = open();
+  const { dialog, key, data, submit } = await controls();
+  change(key, 'partition');
+  change(data, 'first\nsecond');
+  fireEvent.click(submit);
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(`PutRecord failed${code}: ${message}`);
+  expect(key).toHaveValue('partition');
+  expect(data).toHaveValue('first\nsecond');
+  expect(onPut).not.toHaveBeenCalled();
+  expect(submit).toBeEnabled();
+});
+
+it('shows a 501 on PutRecord and makes the operation unavailable', async () => {
+  put.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'PutRecord' }));
+  const { onPut, onUnavailable } = open();
+  const { dialog, key, submit } = await controls();
+  change(key, 'partition');
+  fireEvent.click(submit);
+  expect(await within(dialog).findByText('Not implemented by the emulator')).toBeVisible();
+  expect(within(dialog).getByText(/501 Not Implemented for PutRecord/)).toBeVisible();
+  expect(submit).toBeDisabled();
+  expect(onPut).not.toHaveBeenCalled();
+  expect(onUnavailable).toHaveBeenCalledTimes(1);
+});
+
+it.each(['Cancel', 'Escape', 'Close dialog'])(
+  '%s dismisses without sending and reopening starts empty',
+  async (method) => {
+    open();
+    const { dialog, key, data } = await controls();
+    change(key, 'partition');
+    change(data, 'text');
+    if (method === 'Escape') fireEvent.keyDown(key, { key: 'Escape', code: 'Escape', keyCode: 27 });
+    else fireEvent.click(within(dialog).getByRole('button', { name: method }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open put dialog' }));
+    const reopened = await controls();
+    expect(reopened.key).toHaveValue('');
+    expect(reopened.data).toHaveValue('');
+  },
+);
