@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { ReadFailure, readFailureState } from '../../../components/failure-states';
+import { Code, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
 import type { FunctionUrl, LambdaFunction } from '../api';
 import type { useFunctionTags } from '../queries';
@@ -106,10 +106,20 @@ export function FunctionTags({
   connection: AreaConnection;
 }) {
   const { tags, loading, failure, refresh } = reading;
+  const state = failure === undefined ? undefined : readFailureState(failure, connection, 'tags');
+  const detail =
+    failure === undefined || failure.kind === 'not-implemented' || failure.kind === 'access-denied' ? (
+      state?.detail
+    ) : (
+      <>
+        <Code>{failure.operation}</Code>
+        {state?.detail === undefined ? null : <>. {state.detail}</>}
+      </>
+    );
   return (
     <Container header={<Header variant="h2">Tags</Header>}>
-      {failure !== undefined ? (
-        <ReadFailure state={readFailureState(failure, connection, 'tags')} onRetry={refresh} />
+      {state !== undefined ? (
+        <ReadFailure state={{ ...state, detail }} onRetry={refresh} />
       ) : loading ? (
         <StatusIndicator type="loading">Loading tags</StatusIndicator>
       ) : tags.length === 0 ? (
