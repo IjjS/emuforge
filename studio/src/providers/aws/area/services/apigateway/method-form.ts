@@ -1,4 +1,4 @@
-import type { LambdaFunction } from './lambda-api';
+import type { LambdaFunctionChoice } from '../../components/lambda-function-choices';
 
 export const HTTP_METHODS = [
   { value: 'ANY', label: 'ANY', description: 'Every HTTP method.' },
@@ -23,7 +23,7 @@ export interface MethodForm {
   authorization: 'NONE' | 'AWS_IAM';
   apiKeyRequired: boolean;
   kind: 'lambda' | 'http' | 'mock';
-  function: LambdaFunction | undefined;
+  function: LambdaFunctionChoice | undefined;
   allow: boolean;
   address: string;
   integrationMethod: HttpMethod;
@@ -43,7 +43,7 @@ export const METHOD_START: MethodForm = {
 };
 
 type Integration =
-  | { kind: 'lambda'; function: LambdaFunction; allow: boolean }
+  | { kind: 'lambda'; function: LambdaFunctionChoice; allow: boolean }
   | { kind: 'http'; address: string; method: HttpMethod }
   | { kind: 'mock'; body: string };
 

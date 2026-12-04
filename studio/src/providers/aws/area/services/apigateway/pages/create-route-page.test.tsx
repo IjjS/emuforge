@@ -1,25 +1,26 @@
+import { ApiGatewayV2Client, CreateIntegrationCommand } from '@aws-sdk/client-apigatewayv2';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { areaPage } from '../../../area-page';
 import { AreaRootContext } from '../../../area-root';
 import { AreaFlash } from '../../../components/area-flash';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { lambdaFunctionChoices } from '../../../components/lambda-function-choices';
 import { PageFlashContext, type FlashResult } from '../../../components/page-flash';
 import { registryFaults } from '../../../screens';
 import { createRoutePath, v2ApiPath } from '../format';
-import { readFunctions } from '../lambda-api';
 import { createRoute, type RouteOutcome } from '../route-create-api';
 import { SCREENS } from '../screens';
 import { getV2Api, readV2Integrations } from '../v2-api';
 
 vi.mock('../v2-api', { spy: true });
-vi.mock('../lambda-api', { spy: true });
+vi.mock('../../../components/lambda-function-choices', { spy: true });
 vi.mock('../route-create-api', { spy: true });
 
 const apiId = 'a1b2c3d4e5';
@@ -45,14 +46,21 @@ const existing = { IntegrationId: 'int-existing', IntegrationType: 'AWS_PROXY', 
 const api = vi.mocked(getV2Api);
 const integrations = vi.mocked(readV2Integrations);
 const create = vi.mocked(createRoute);
+const { lambdaFunctionChoices: originalChoices } = await vi.importActual<
+  typeof import('../../../components/lambda-function-choices')
+>('../../../components/lambda-function-choices');
+const functions = vi.fn<ReturnType<typeof lambdaFunctionChoices>['read']>();
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(lambdaFunctionChoices).mockImplementation((origin) => ({ ...originalChoices(origin), read: functions }));
   api.mockResolvedValue({ found: true, api: { ProtocolType: 'HTTP', ApiId: apiId } });
   integrations.mockResolvedValue({ items: [existing] });
-  vi.mocked(readFunctions).mockResolvedValue({ items: [{ name: 'orders', arn }] });
+  functions.mockResolvedValue({ items: [{ name: 'orders', arn }] });
   create.mockResolvedValue({ kind: 'created' });
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 function RegisteredPage({ connection }: { connection: AreaConnection }) {
   const { pathname, search } = useLocation();
@@ -654,4 +662,33 @@ it('registers the create screen without faults and sends the API ID from its add
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('sends the chosen ARN as the Lambda integration URI', async () => {
+  create.mockRestore();
+  const gateway = vi
+    .spyOn(ApiGatewayV2Client.prototype, 'send')
+    .mockResolvedValueOnce({ IntegrationId: 'new-integration' } as never)
+    .mockResolvedValueOnce({ RouteId: 'new-route' } as never);
+  const form = open();
+  await form.shown();
+  await form.choose('Route', 'default');
+  await form.choose('Integration', 'new');
+  await form.choose('Lambda function', arn);
+  await form.user.click(screen.getByRole('checkbox', { name: 'Allow API Gateway to invoke this function' }));
+  await form.submit();
+  await waitFor(() => expect(form.handOver).toHaveBeenCalledOnce());
+  const command = gateway.mock.calls[0]?.[0];
+  expect(command).toBeInstanceOf(CreateIntegrationCommand);
+  expect(command?.input).toMatchObject({ IntegrationUri: arn });
+});
+
+it('requires a function before sending a new Lambda integration and route', async () => {
+  const form = open();
+  await form.shown();
+  await form.choose('Route', 'default');
+  await form.choose('Integration', 'new');
+  await form.submit();
+  expect(form.field('Lambda function').findError()?.getElement()).toHaveTextContent('Choose a Lambda function.');
+  expect(create).not.toHaveBeenCalled();
 });

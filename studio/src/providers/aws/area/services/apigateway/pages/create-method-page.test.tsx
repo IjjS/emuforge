@@ -1,28 +1,29 @@
-import type { Resource, RestApi } from '@aws-sdk/client-api-gateway';
+import { APIGatewayClient, PutIntegrationCommand, type Resource, type RestApi } from '@aws-sdk/client-api-gateway';
+import { AddPermissionCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { areaPage } from '../../../area-page';
 import { AreaRootContext } from '../../../area-root';
 import { AreaFlash } from '../../../components/area-flash';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { lambdaFunctionChoices } from '../../../components/lambda-function-choices';
 import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
 import { useAreaFlash } from '../../../components/use-area-flash';
 import type { TokenPage } from '../../../components/use-token-listing';
 import { registryFaults } from '../../../screens';
 import { createMethodPath, restApiPath } from '../format';
-import { readFunctions } from '../lambda-api';
 import { createMethod } from '../method-create-api';
 import { readRestApi, readRestResource, readRestResources, readRestStages } from '../rest-api';
 import { SCREENS } from '../screens';
 
 vi.mock('../rest-api', { spy: true });
-vi.mock('../lambda-api', { spy: true });
+vi.mock('../../../components/lambda-function-choices', { spy: true });
 vi.mock('../method-create-api', { spy: true });
 
 const apiId = 'a1b2c3d4e5';
@@ -49,11 +50,15 @@ const fn = { name: 'orders', arn: 'arn:aws:lambda:us-west-2:123456789012:functio
 const api = vi.mocked(readRestApi);
 const linked = vi.mocked(readRestResource);
 const resources = vi.mocked(readRestResources);
-const functions = vi.mocked(readFunctions);
 const create = vi.mocked(createMethod);
+const { lambdaFunctionChoices: originalChoices } = await vi.importActual<
+  typeof import('../../../components/lambda-function-choices')
+>('../../../components/lambda-function-choices');
+const functions = vi.fn<ReturnType<typeof lambdaFunctionChoices>['read']>();
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(lambdaFunctionChoices).mockImplementation((origin) => ({ ...originalChoices(origin), read: functions }));
   api.mockResolvedValue({ id: apiId, name: 'Orders' });
   linked.mockResolvedValue(linkedResource);
   resources.mockResolvedValue({ items: [firstResource], next: 'next-page' });
@@ -61,6 +66,8 @@ beforeEach(() => {
   functions.mockResolvedValue({ items: [fn] });
   create.mockResolvedValue({ kind: 'created' });
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 function RegisteredPage({
   connection,
@@ -483,21 +490,28 @@ it.each(choices.flatMap((choice) => choiceFailures.map((scenario) => ({ ...choic
     const retry = choice.findErrorRecoveryButton()?.getElement();
     if (!retry) throw new Error('Missing Retry in the choice');
     expect(retry).toHaveTextContent('Retry');
-    const field = form.field(label).getElement();
-    const heading =
-      'heading' in scenario
-        ? scenario.heading
-        : `The ${operation === 'GetResources' ? 'resources' : 'Lambda functions'} could not be read`;
-    const dropdown = choice.findDropdown().getElement();
-    const fieldWrapper = createWrapper(field);
-    const status = fieldWrapper.findAllStatusIndicators().find((entry) => !dropdown.contains(entry.getElement()));
-    expect(status?.getElement()).toHaveTextContent(heading);
-    expect(field).toHaveTextContent(scenario.detail(operation));
-    const connectionLink = fieldWrapper.findLink('[href="/"]')?.getElement();
-    if ('recovery' in scenario) expect(connectionLink).toHaveTextContent('Connection status');
-    else expect(connectionLink).toBeUndefined();
+    if (operation === 'ListFunctions') {
+      const status =
+        scenario.failure.kind === 'not-implemented'
+          ? 'Not implemented by the emulator. The emulator answered 501 Not Implemented for ListFunctions.'
+          : scenario.dropdown;
+      expect(choice.findStatusIndicator()?.getElement()).toHaveTextContent(
+        `The functions could not be loaded: ${status}`,
+      );
+    } else {
+      const field = form.field(label).getElement();
+      const heading = 'heading' in scenario ? scenario.heading : 'The resources could not be read';
+      const dropdown = choice.findDropdown().getElement();
+      const fieldWrapper = createWrapper(field);
+      const status = fieldWrapper.findAllStatusIndicators().find((entry) => !dropdown.contains(entry.getElement()));
+      expect(status?.getElement()).toHaveTextContent(heading);
+      expect(field).toHaveTextContent(scenario.detail(operation));
+      const connectionLink = fieldWrapper.findLink('[href="/"]')?.getElement();
+      if ('recovery' in scenario) expect(connectionLink).toHaveTextContent('Connection status');
+      else expect(connectionLink).toBeUndefined();
+      expect(fieldWrapper.findButton()?.getElement()).toHaveTextContent('Retry');
+    }
     expect(choice.findDropdown().findOptionByValue(value)).toBeNull();
-    expect(fieldWrapper.findButton()?.getElement()).toHaveTextContent('Retry');
     await form.user.click(retry);
     await waitFor(() => expect(choice.findDropdown().findOptionByValue(value)?.getElement()).toHaveTextContent(text));
   },
@@ -696,4 +710,34 @@ it.each([false, true])('leaves on Cancel and only asks after an edit (changed = 
     await form.clickButton('Discard', createWrapper(footer.getElement()));
   } else expect(form.wrapper.findModal()).toBeNull();
   expect(await screen.findByText(`Destination ${restApiPath(apiId)}`)).toBeVisible();
+});
+
+it('creates a Lambda integration and grants invoke permission for the function chosen by ARN', async () => {
+  create.mockRestore();
+  const gateway = vi.spyOn(APIGatewayClient.prototype, 'send').mockResolvedValue({} as never);
+  const lambda = vi.spyOn(LambdaClient.prototype, 'send').mockResolvedValue({} as never);
+  const form = open();
+  await form.shown();
+  await form.choose('Resource', 'root');
+  await form.choose('Lambda function', fn.arn);
+  await form.submit();
+  await waitFor(() => expect(form.handOver).toHaveBeenCalledOnce());
+  const integration = gateway.mock.calls
+    .map(([command]) => command)
+    .find((command) => command instanceof PutIntegrationCommand);
+  expect(integration?.input.uri).toBe(
+    `arn:aws:apigateway:us-west-2:lambda:path/2015-03-31/functions/${fn.arn}/invocations`,
+  );
+  const permission = lambda.mock.calls[0]?.[0];
+  expect(permission).toBeInstanceOf(AddPermissionCommand);
+  expect(permission?.input).toMatchObject({ FunctionName: fn.arn });
+});
+
+it('requires a function before sending a Lambda method', async () => {
+  const form = open();
+  await form.shown();
+  await form.choose('Resource', 'root');
+  await form.submit();
+  expect(form.field('Lambda function').findError()?.getElement()).toHaveTextContent('Choose a Lambda function.');
+  expect(create).not.toHaveBeenCalled();
 });

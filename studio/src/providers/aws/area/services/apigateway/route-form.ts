@@ -1,4 +1,4 @@
-import type { LambdaFunction } from './lambda-api';
+import type { LambdaFunctionChoice } from '../../components/lambda-function-choices';
 import type { HttpMethod } from './method-form';
 
 export const ROUTE_PATH_RULE = 'The path must begin with /.';
@@ -17,7 +17,7 @@ export interface RouteForm {
   source: 'existing' | 'new';
   existing: IntegrationChoice | undefined;
   kind: 'lambda' | 'http';
-  function: LambdaFunction | undefined;
+  function: LambdaFunctionChoice | undefined;
   payload: '2.0' | '1.0';
   allow: boolean;
   address: string;
@@ -41,7 +41,7 @@ export const ROUTE_START: RouteForm = {
 
 type Integration =
   | { kind: 'existing'; id: string }
-  | { kind: 'lambda'; function: LambdaFunction; payload: RouteForm['payload']; allow: boolean }
+  | { kind: 'lambda'; function: LambdaFunctionChoice; payload: RouteForm['payload']; allow: boolean }
   | { kind: 'http'; address: string; method: HttpMethod };
 
 export interface RouteInput {
