@@ -11,7 +11,7 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
+import { actionFailureItem, Code, CodeAndMessage } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { revisionChoices, type RevisionChoice } from '../definition-choices';
@@ -90,7 +90,13 @@ function Failure({ failure, name, engineOrigin }: { failure: RequestFailure; nam
       ? {
           type: 'error' as const,
           header: 'The emulator did not update the service.',
-          content: <CodeAndMessage code={failure.code} message={failure.message} />,
+          content: (
+            <>
+              <Code>{failure.operation}</Code>
+              {' · '}
+              <CodeAndMessage code={failure.code} message={failure.message} />
+            </>
+          ),
         }
       : actionFailureItem(failure, `Updating service ${name}`, engineOrigin);
   return (

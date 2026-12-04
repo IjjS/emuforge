@@ -113,7 +113,9 @@ it('limits later subnets and groups to the first subnet’s VPC', async () => {
 it('keeps only selected groups in the newly chosen VPC after replacing the first subnet', async () => {
   open(serviceNetworkStart({ subnets: ['subnet-a1'], securityGroups: ['sg-a', 'sg-b'] }));
   await waitFor(() => expect(screen.queryByText('Reading the service’s network choices')).not.toBeInTheDocument());
-  pick('Subnets').findTokens()[0]?.dismiss();
+  const remove = pick('Subnets').findTokens()[0]?.findDismiss();
+  if (!remove) throw new Error('Missing subnet removal control');
+  remove.click();
   await choose('Subnets', 'subnet-b1');
   expect(
     pick('Security groups')

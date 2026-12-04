@@ -682,6 +682,7 @@ it.each([
     if (title !== undefined) {
       expect(item.findHeader()?.getElement()).toHaveTextContent(title);
       expect(item.findContent()?.getElement()).toHaveTextContent(code === undefined ? detail : `${code}: ${detail}`);
+      if (code !== undefined) expect(item.findContent()?.getElement()).toHaveTextContent('CreateService');
       expect(document.activeElement).toHaveAccessibleName(title);
       expect(document.activeElement).toHaveAccessibleDescription(expect.stringContaining(detail) as string);
     } else {

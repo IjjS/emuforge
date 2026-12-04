@@ -157,7 +157,7 @@ beforeEach(() => {
   vi.mocked(subnetChoices.listSubnetChoices).mockImplementation(async (_at, _token, _signal, vpc) => ({
     choices: subnetList.filter((subnet) => vpc === undefined || subnet.vpcId === vpc),
   }));
-  vi.mocked(groupChoices.readSecurityGroupsById).mockResolvedValue([groupList[0]!]);
+  vi.mocked(groupChoices.readSecurityGroupsById).mockResolvedValue([{ id: 'sg-a', vpcId: 'vpc-a' }]);
   readRevisions.mockResolvedValue({ items: [revision(5), revision(4)] });
 });
 
@@ -247,6 +247,7 @@ describe('"Update service"', () => {
     update(dialog);
     const alert = await within(dialog).findByRole('alert');
     expect(text(alert)).toContain('The emulator did not update the service.');
+    expect(text(alert)).toContain('UpdateService');
     expect(text(alert)).toContain('InvalidParameterException');
     expect(text(alert)).toContain('Task definition does not exist.');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -393,7 +394,9 @@ function tokens(label: string) {
 async function replaceSubnet(id: string) {
   const picker = networkPicker('Subnets');
   await waitFor(() => expect(screen.queryByText('Reading the service’s network choices')).not.toBeInTheDocument());
-  picker.findTokens()[0]?.dismiss();
+  const remove = picker.findTokens()[0]?.findDismiss();
+  if (!remove) throw new Error('Missing subnet removal control');
+  remove.click();
   picker.openDropdown();
   await waitFor(() => expect(picker.findDropdown().findOptionByValue(id)).not.toBeNull());
   picker.selectOptionByValue(id);
@@ -453,15 +456,18 @@ it('keeps unavailable starting subnet and group IDs selected and sends them with
 });
 
 it.each([true, false])('keeps the service network when the groups read resolves first = %s', async (groupsFirst) => {
-  const groupRead = Promise.withResolvers<groupChoices.SecurityGroupChoice[]>();
-  vi.mocked(groupChoices.readSecurityGroupsById).mockReturnValue(groupRead.promise);
+  let resolveGroups: (items: groupChoices.SecurityGroupChoice[]) => void = () => undefined;
+  const groupRead = new Promise<groupChoices.SecurityGroupChoice[]>((resolve) => {
+    resolveGroups = resolve;
+  });
+  vi.mocked(groupChoices.readSecurityGroupsById).mockReturnValue(groupRead);
   const view = open(null);
-  if (groupsFirst) groupRead.resolve([groupList[0]!]);
+  if (groupsFirst) resolveGroups([{ id: 'sg-a', vpcId: 'vpc-a' }]);
   view.reread(service({ network: existingNetwork }));
   const dialog = await screen.findByRole('dialog');
   expect(tokens('Subnets')).toEqual(['subnet-a']);
   expect(tokens('Security groups')).toEqual(['sg-a']);
-  if (!groupsFirst) groupRead.resolve([groupList[0]!]);
+  if (!groupsFirst) resolveGroups([{ id: 'sg-a', vpcId: 'vpc-a' }]);
   await waitFor(() => expect(screen.queryByText('Reading the service’s network choices')).not.toBeInTheDocument());
   expect(tokens('Security groups')).toEqual(['sg-a']);
   expect(within(dialog).getByRole('checkbox', { name: 'Assign public IP' })).toBeChecked();

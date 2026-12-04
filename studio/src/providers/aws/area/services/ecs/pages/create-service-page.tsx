@@ -17,7 +17,13 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
+import {
+  actionFailureItem,
+  Code,
+  CodeAndMessage,
+  ReadFailure,
+  readFailureState,
+} from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { usePagedChoices } from '../../../components/use-paged-choices';
@@ -230,7 +236,13 @@ function CreateServiceForm({ cluster, connection }: { cluster: string; connectio
             ? {
                 type: 'error' as const,
                 header: 'The emulator did not create the service.',
-                content: <CodeAndMessage code={failure.code} message={failure.message} />,
+                content: (
+                  <>
+                    <Code>{failure.operation}</Code>
+                    {' · '}
+                    <CodeAndMessage code={failure.code} message={failure.message} />
+                  </>
+                ),
               }
             : actionFailureItem(failure, CREATING, endpoint);
         if (
