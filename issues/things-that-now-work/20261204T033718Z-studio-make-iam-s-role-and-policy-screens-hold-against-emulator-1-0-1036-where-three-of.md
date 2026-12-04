@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|iam.roles-and-policies|checks-fail-on-emulator-1.0.1029
-Issue-Check-Ids: 749
+Issue-Check-Ids: studio.iam-role-create-appears-in-the-emulator studio.iam-role-screens-talk-only-to-the-engine studio.iam-request-read-a-policy
 Issue-Commit: 57e353a721746b167c3ead13dd9cf181cbd5eb08
 
 # Make IAM's role and policy screens hold against emulator 1.0.1036, where three of their checks fail
@@ -39,6 +39,8 @@ Until this is fixed, a whole check that holds IAM's checks cannot pass, on this 
   selected every service (`.pm/bin/_pmlib.py` is shared by the services).
 - The run of the push of `3a7c48e0` on GitHub Actions, emulator 1.0.1036, failed on the same three checks:
   https://github.com/IjjS/emuforge/actions/runs/47256419785.
+- The run of the push of `57e353a7` on GitHub Actions, emulator 1.0.1036, failed on the same three checks:
+  https://github.com/IjjS/emuforge/actions/runs/47256944667.
 
 ## Steps to Reproduce
 
