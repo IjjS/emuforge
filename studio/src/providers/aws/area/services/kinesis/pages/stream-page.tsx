@@ -14,6 +14,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { PutRecordDialog } from '../components/put-record-dialog';
 import { RecordsSection } from '../components/records-section';
 import { ShardsTable } from '../components/shards-table';
 import { StreamActions } from '../components/stream-actions';
@@ -51,6 +52,8 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const [lastStream, setLastStream] = useState(stream);
   if (!reading.loading && lastStream !== stream) setLastStream(stream);
   const recordsStream = reading.loading ? lastStream : stream;
+  const [putOpen, setPutOpen] = useState(false);
+  const [putUnavailable, setPutUnavailable] = useState(false);
 
   if (status !== previousStatus) {
     setPreviousStatus(status);
@@ -128,9 +131,28 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
       <SpaceBetween size="l">
         {content}
         {recordsStream !== undefined && (
-          <RecordsSection connection={connection} name={recordsStream.name} status={recordsStream.status} />
+          <RecordsSection
+            connection={connection}
+            name={recordsStream.name}
+            status={recordsStream.status}
+            putUnavailable={putUnavailable}
+            onOpenPut={() => setPutOpen(true)}
+          />
         )}
       </SpaceBetween>
+      {putOpen && (
+        <PutRecordDialog
+          connection={connection}
+          name={name}
+          ready={recordsStream !== undefined && isReady(recordsStream.status)}
+          onPut={(message) => {
+            setPutOpen(false);
+            flash.show([{ type: 'success', content: message }]);
+          }}
+          onUnavailable={() => setPutUnavailable(true)}
+          onDismiss={() => setPutOpen(false)}
+        />
+      )}
     </ContentLayout>
   );
 }

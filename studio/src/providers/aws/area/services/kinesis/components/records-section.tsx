@@ -18,7 +18,6 @@ import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
-import { usePageFlash } from '../../../components/page-flash';
 import { noEndpoint } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { isReady } from '../format';
@@ -27,7 +26,6 @@ import type { RecordStart, ShardRecord } from '../records-api';
 import { useRecordsReader } from '../records-reader';
 import { listShards, STREAM_OPERATIONS, type StreamShard } from '../stream-api';
 import { shardStatusText } from '../stream-format';
-import { PutRecordDialog } from './put-record-dialog';
 import { RecordDataView } from './record-data-view';
 
 const STARTS = [
@@ -140,24 +138,25 @@ export function RecordsSection({
   connection,
   name,
   status,
+  putUnavailable,
+  onOpenPut,
 }: {
   connection: AreaConnection;
   name: string;
   status: string | undefined;
+  putUnavailable: boolean;
+  onOpenPut: () => void;
 }) {
   const endpoint = connection.engineOrigin;
   const ready = isReady(status);
   const mount = useId();
   const reader = useRecordsReader(endpoint, name);
-  const flash = usePageFlash();
   const [chosen, setChosen] = useState<StreamShard>();
   const [start, setStart] = useState<(typeof STARTS)[number]>(STARTS[0]);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [fieldError, setFieldError] = useState<'shard' | 'date' | 'time'>();
   const shardSelectRef = useRef<SelectProps.Ref>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [putUnavailable, setPutUnavailable] = useState(false);
   const firstPage = useQuery({
     queryKey: [...KINESIS_KEY, 'records-first-shard-page', endpoint, name, mount],
     queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : listShards(endpoint, name, undefined, signal)),
@@ -192,11 +191,6 @@ export function RecordsSection({
     void reader.start(shard.id, from);
   }
 
-  function handlePut(message: string) {
-    setDialogOpen(false);
-    flash.show([{ type: 'success', content: message }]);
-  }
-
   const readButton = (
     <Button disabled={!ready || endpoint === undefined || reader.unavailable} onClick={handleRead}>
       Read records
@@ -209,7 +203,7 @@ export function RecordsSection({
         <Header
           variant="h2"
           actions={
-            <Button disabled={!ready || endpoint === undefined || putUnavailable} onClick={() => setDialogOpen(true)}>
+            <Button disabled={!ready || endpoint === undefined || putUnavailable} onClick={onOpenPut}>
               Put record
             </Button>
           }
@@ -296,16 +290,6 @@ export function RecordsSection({
         <div>{readButton}</div>
         <ReadResults reader={reader} connection={connection} ready={ready} />
       </SpaceBetween>
-      {dialogOpen && (
-        <PutRecordDialog
-          connection={connection}
-          name={name}
-          ready={ready}
-          onPut={handlePut}
-          onUnavailable={() => setPutUnavailable(true)}
-          onDismiss={() => setDialogOpen(false)}
-        />
-      )}
     </Container>
   );
 }
