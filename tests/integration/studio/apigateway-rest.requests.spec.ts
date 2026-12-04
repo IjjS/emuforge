@@ -390,7 +390,7 @@ test('studio.apigateway-request-create-methods', async ({ ctx, studio }) => {
     .filter((listed) => listed.arn === fn.arn)
     .map(({ name, arn }) => ({ name, arn }));
   const configuration = await d.lambda.getFunctionConfiguration({ FunctionName: fn.name });
-  expect(functions, "the function source's read, every marker: the function once, with the name and ARN the emulator reports').toEqual([
+  expect(functions, "the function source's read, every marker: the function once, with the name and ARN the emulator reports").toEqual([
     { name: configuration.FunctionName, arn: configuration.FunctionArn },
   ]);
   const chosen = functions[0]!;
