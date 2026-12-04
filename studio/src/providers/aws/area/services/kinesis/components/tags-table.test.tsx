@@ -36,16 +36,20 @@ it('keeps tags in read order and gives only the empty key its explanation', () =
       onRetry={vi.fn()}
     />,
   );
+  const message = 'This tag has an empty key, which the emulator cannot be asked to remove.';
   const table = createWrapper().findTable();
   const rows = table?.findRows();
-  expect(rows?.map((_, row) => table?.findBodyCell(row + 1, 2)?.getElement().textContent)).toEqual([
-    '<b>text</b>',
-    'empty',
-    'space',
-    'last',
+  expect(
+    rows?.map((_, row) => [
+      table?.findBodyCell(row + 1, 1)?.getElement().textContent,
+      table?.findBodyCell(row + 1, 2)?.getElement().textContent,
+    ]),
+  ).toEqual([
+    ['z', '<b>text</b>'],
+    [message, 'empty'],
+    [' ', 'space'],
+    ['a', 'last'],
   ]);
-  const message = 'This tag has an empty key, which the emulator cannot be asked to remove.';
-  expect(rows?.[1]?.getElement()).toHaveTextContent(message);
   expect(screen.getAllByText(message)).toHaveLength(1);
 });
 
