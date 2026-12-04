@@ -436,6 +436,18 @@ test('studio.lambda-function-screens-keyboard-and-layout', async ({ ctx, page, c
         },
         { what: `"${EXISTING_ROLE}"`, match: (x) => x.role === 'button' && /^Existing role(\s|$)/.test(x.name) },
         { what: 'the choice "Code" (its chosen "Starter code")', match: named('Starter code', 'radio') },
+        // The fields issue 680 adds (F1), in the order the form is built with (create-function-page.tsx).
+        { what: '"Description"', match: named('Description', 'textbox') },
+        { what: '"Memory"', match: named('Memory', 'textbox') },
+        { what: '"Ephemeral storage"', match: named('Ephemeral storage', 'textbox') },
+        { what: '"Add variable"', match: named('Add variable', 'button') },
+        {
+          what: '"Encryption key for the variables"',
+          match: (x) => x.role === 'button' && /^Encryption key for the variables(\s|$)/.test(x.name),
+        },
+        { what: '"Subnets"', match: (x) => x.role === 'button' && /^Subnets(\s|$)/.test(x.name) },
+        { what: '"Security groups"', match: (x) => x.role === 'button' && /^Security groups(\s|$)/.test(x.name) },
+        { what: '"Add tag"', match: named('Add tag', 'button') },
         { what: `"${CANCEL}"`, match: named(CANCEL, 'button') },
         { what: `"${CREATE}"`, match: named(CREATE, 'button') },
       ];

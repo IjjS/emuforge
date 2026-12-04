@@ -78,7 +78,8 @@ const ENTITY_TYPES = ['AWS service', 'AWS account', 'Custom trust policy'];
 const F_SERVICE = 'Service or use case';
 const F_NAME = 'Role name';
 const F_DESCRIPTION = 'Description';
-const ADD_TAG = 'Add new tag';
+const F_PATH = 'Path';
+const ADD_TAG = 'Add tag';
 const CANCEL = 'Cancel';
 const PREVIOUS = 'Previous';
 const NEXT = 'Next';
@@ -474,11 +475,11 @@ test('studio.iam-role-screens-keyboard-and-layout', async ({ ctx, page, context 
       await openWizard(page, 3);
       const step3 = await keyboardWalk(page, named(CREATE, 'button'));
       ctx.log(`step 3, reached: ${step3.map(shown).join(', ')}`);
-      const step3Wanted = [F_NAME, F_DESCRIPTION, EDIT, EDIT, ADD_TAG, CANCEL, PREVIOUS, CREATE];
+      const step3Wanted = [F_NAME, F_PATH, F_DESCRIPTION, EDIT, EDIT, ADD_TAG, CANCEL, PREVIOUS, CREATE];
       const step3Seen = step3
         .filter(
           (stop) =>
-            [F_NAME, F_DESCRIPTION, ADD_TAG, CANCEL, PREVIOUS].includes(stop.name) ||
+            [F_NAME, F_PATH, F_DESCRIPTION, ADD_TAG, CANCEL, PREVIOUS].includes(stop.name) ||
             /^Edit\b/.test(stop.name) ||
             named(CREATE, 'button')(stop),
         )
