@@ -22,7 +22,7 @@ function apiId(id: string | undefined, operation: string): string {
 }
 
 export async function createApi(endpoint: string, input: NewApi, signal: AbortSignal): Promise<CreatedApi> {
-  const { kind, name, description } = input;
+  const { kind, name, description, tags } = input;
   if (kind === 'REST') {
     const rest = await sendRest(
       endpoint,
@@ -33,6 +33,8 @@ export async function createApi(endpoint: string, input: NewApi, signal: AbortSi
             name,
             description: description || undefined,
             endpointConfiguration: { types: [input.endpointType] },
+            ...(input.cloneFrom !== undefined && { cloneFrom: input.cloneFrom }),
+            ...(tags !== undefined && { tags }),
           }),
           { abortSignal },
         ),
@@ -45,9 +47,15 @@ export async function createApi(endpoint: string, input: NewApi, signal: AbortSi
     endpoint,
     CREATE_API,
     (client, abortSignal) =>
-      client.send(new CreateApiCommand({ Name: name, Description: description || undefined, ProtocolType: 'HTTP' }), {
-        abortSignal,
-      }),
+      client.send(
+        new CreateApiCommand({
+          Name: name,
+          Description: description || undefined,
+          ProtocolType: 'HTTP',
+          ...(tags !== undefined && { Tags: tags }),
+        }),
+        { abortSignal },
+      ),
     signal,
   );
   const created = { kind, id: apiId(http.ApiId, CREATE_API), name: http.Name ?? name };

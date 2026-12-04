@@ -83,3 +83,26 @@ it('sends no stage command when HTTP creation is refused', async () => {
   });
   expect(sent.mock.calls.map(([path]) => path)).toEqual(['/v2/apis']);
 });
+
+it('sends the source ID and tags for REST, and only tags for HTTP', async () => {
+  answers.set('/restapis', Response.json({ id: 'rest-id' }));
+  answerHttp();
+  const tags = { owner: 'local', blank: '' };
+  const signal = new AbortController().signal;
+  await createApi(endpoint, { ...rest, cloneFrom: 'original', tags }, signal);
+  await createApi(endpoint, { ...http, defaultStage: 'skip', tags }, signal);
+  expect(sent.mock.calls).toEqual([
+    [
+      '/restapis',
+      'POST',
+      {
+        name: rest.name,
+        description: rest.description,
+        endpointConfiguration: { types: ['PRIVATE'] },
+        cloneFrom: 'original',
+        tags,
+      },
+    ],
+    ['/v2/apis', 'POST', { name: http.name, description: http.description, protocolType: 'HTTP', tags }],
+  ]);
+});
