@@ -5,6 +5,7 @@ import FileUpload from '@cloudscape-design/components/file-upload';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
+import Multiselect from '@cloudscape-design/components/multiselect';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
@@ -25,8 +26,16 @@ import { readFailureState } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { ValueText } from '../../../components/value-text';
-import { LIST_LAYERS, PUBLISH_LAYER_VERSION, type LayerSummary, type LayerVersion } from '../layer-api';
+import {
+  LIST_LAYERS,
+  PUBLISH_LAYER_VERSION,
+  type LayerSummary,
+  type LayerCompatibility,
+  type LayerVersionDetail,
+} from '../layer-api';
 import { useLayerListing, useLayerVersions, usePublishLayerVersion, type LayerReading } from '../layer-queries';
+
+import { runtimeOptions } from '../runtimes';
 
 export const LAYERS_TITLE = 'Layers';
 const PUBLISH = 'Publish layer version';
@@ -51,9 +60,31 @@ const LAYER_COLUMNS: TableProps.ColumnDefinition<LayerSummary>[] = [
   },
 ];
 
-const VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersion>[] = [
+const RUNTIMES = runtimeOptions();
+const ARCHITECTURES = (['x86_64', 'arm64'] as const).map((value) => ({
+  value,
+  label: value,
+  description: `The function reports architecture ${value}.`,
+}));
+
+const VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersionDetail>[] = [
   { id: 'version', header: 'Version', isRowHeader: true, cell: ({ version }) => String(version) },
   { id: 'arn', header: 'Version ARN', cell: ({ arn }) => <ValueText kind="address" value={arn} /> },
+  {
+    id: 'description',
+    header: 'Description',
+    cell: ({ description }) => <ValueText kind="text" value={description} none="-" />,
+  },
+  {
+    id: 'runtimes',
+    header: 'Compatible runtimes',
+    cell: ({ runtimes }) => <ValueText kind="text" value={runtimes?.join(', ')} none="-" />,
+  },
+  {
+    id: 'architectures',
+    header: 'Compatible architectures',
+    cell: ({ architectures }) => <ValueText kind="text" value={architectures?.join(', ')} none="-" />,
+  },
 ];
 
 function failureItem(failure: RequestFailure, header: string, connection: AreaConnection, resource: string): FlashItem {
@@ -288,6 +319,9 @@ function PublishDialog({
   onFailure: (failure: RequestFailure) => FlashItem;
 }) {
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [runtimes, setRuntimes] = useState<typeof RUNTIMES>([]);
+  const [architectures, setArchitectures] = useState<typeof ARCHITECTURES>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string>();
   const [failure, setFailure] = useState<FlashItem>();
@@ -301,7 +335,8 @@ function PublishDialog({
 
   function handleDismiss() {
     if (busy) return;
-    if (name !== '' || file !== undefined) setAsking(true);
+    if (name !== '' || file !== undefined || description !== '' || runtimes.length > 0 || architectures.length > 0)
+      setAsking(true);
     else onClose();
   }
 
@@ -323,7 +358,12 @@ function PublishDialog({
         return;
       }
       if (controller.signal.aborted) return;
-      const result = await publish.mutateAsync({ name, zip, signal: controller.signal });
+      const compatibility: LayerCompatibility = {
+        description,
+        runtimes: runtimes.map(({ value }) => value) as LayerCompatibility['runtimes'],
+        architectures: architectures.map(({ value }) => value),
+      };
+      const result = await publish.mutateAsync({ name, zip, compatibility, signal: controller.signal });
       if (!controller.signal.aborted) onSuccess(result);
     } catch (error) {
       if (!controller.signal.aborted) setFailure(onFailure(requestFailure(PUBLISH_LAYER_VERSION, error)));
@@ -373,6 +413,39 @@ function PublishDialog({
         <SpaceBetween size="m">
           <FormField label="Layer name" description="Reuse an existing layer name to publish a new version.">
             <Input value={name} onChange={({ detail }) => setName(detail.value)} disabled={busy} />
+          </FormField>
+          <FormField label="Description">
+            <Input value={description} disabled={busy} onChange={({ detail }) => setDescription(detail.value)} />
+          </FormField>
+          <FormField label="Compatible runtimes">
+            <Multiselect
+              options={RUNTIMES}
+              selectedOptions={runtimes}
+              disabled={busy}
+              placeholder="Choose runtimes"
+              deselectAriaLabel={({ label }) => `Remove ${label ?? ''}`}
+              onChange={({ detail }) =>
+                setRuntimes(
+                  detail.selectedOptions.flatMap(({ value }) => RUNTIMES.filter((runtime) => runtime.value === value)),
+                )
+              }
+            />
+          </FormField>
+          <FormField label="Compatible architectures">
+            <Multiselect
+              options={ARCHITECTURES}
+              selectedOptions={architectures}
+              disabled={busy}
+              placeholder="Choose architectures"
+              deselectAriaLabel={({ label }) => `Remove ${label ?? ''}`}
+              onChange={({ detail }) =>
+                setArchitectures(
+                  detail.selectedOptions.flatMap(({ value }) =>
+                    ARCHITECTURES.filter((architecture) => architecture.value === value),
+                  ),
+                )
+              }
+            />
           </FormField>
           <FormField label="ZIP file" errorText={fileError}>
             <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>

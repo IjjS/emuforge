@@ -3,6 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { bindAwsMutationAuthorization, reportedServiceCode, requestFailure } from '../../../../../lib/aws/request';
 import type { FlashItem } from '../../components/page-flash';
+import type { ChoiceSource } from '../../components/use-paged-choices';
 import { lambdaKey } from './queries';
 import {
   changeRelease,
@@ -10,6 +11,8 @@ import {
   LIST_ALIASES,
   LIST_VERSIONS,
   listVersions,
+  listVersionPage,
+  type FunctionVersion,
   type ReleaseChange,
   type ReleaseFailure,
   type ReleaseResult,
@@ -87,10 +90,40 @@ function useReleaseReading<T>(
   };
 }
 
+export function aliasVersionChoices({
+  endpoint,
+  name,
+  session,
+}: Pick<ReleaseOptions, 'endpoint' | 'name' | 'session'>): ChoiceSource<FunctionVersion> {
+  return {
+    endpoint,
+    key: ['lambda', 'alias-version-choices', name, session],
+    operation: LIST_VERSIONS,
+    readAgainOnOpen: true,
+    async read(at, _text, token, signal) {
+      let marker = token;
+      do {
+        const { items, nextMarker } = await listVersionPage(at, name, marker, signal);
+        const published = items.filter(({ version }) => /^[1-9]\d*$/.test(version));
+        if (published.length > 0 || !nextMarker || nextMarker === marker) {
+          return nextMarker ? { items: published, next: nextMarker } : { items: published };
+        }
+        marker = nextMarker;
+      } while (marker);
+      return { items: [] };
+    },
+    optionOf: ({ version, description }) => ({
+      value: version,
+      label: version,
+      ...(description ? { description } : {}),
+    }),
+  };
+}
+
 export function useReleaseReadings(options: ReleaseOptions) {
   const versions = useReleaseReading(options, LIST_VERSIONS, listVersions);
   const aliases = useReleaseReading(options, LIST_ALIASES, listAliases);
-  return { versions, aliases };
+  return { versions: { ...versions, choices: aliasVersionChoices(options) }, aliases };
 }
 
 type ReleaseOperation = ReleaseChange['operation'];

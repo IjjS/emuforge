@@ -24,7 +24,7 @@ import type { LambdaFunction } from '../api';
 import { CodeTab } from '../components/code-tab';
 import { ConfigurationTab, type ConfigurationTabProps } from '../components/configuration-tab';
 import { DeleteFunctionsDialog } from '../components/delete-functions-dialog';
-import { EventSourcesTab } from '../components/event-sources-tab';
+import { EventSourcesTab, type EventSourceDraft } from '../components/event-sources-tab';
 import { readFailureState, useAnnouncer } from '../components/failure-states';
 import { ReadFailure } from '../components/failures';
 import { LayerFailureDetail, type FunctionLayerChanges, type LayerPickerRefusals } from '../components/function-layers';
@@ -80,8 +80,8 @@ interface FunctionTabsProps {
   releaseViewRef: Ref<HTMLDivElement>;
   waitingForVerification: boolean;
   eventSources: ReturnType<typeof useEventSources>;
-  createEventSourceArn: string;
-  onCreateEventSourceArnChange: (arn: string) => void;
+  createEventSourceDraft: EventSourceDraft | undefined;
+  onCreateEventSourceDraftChange: (draft: EventSourceDraft | undefined) => void;
   active: ReturnType<typeof tabOf>;
   onMonitorRefreshSettled: ((message: string) => void) | undefined;
 }
@@ -104,8 +104,8 @@ function FunctionTabs({
   releaseViewRef,
   waitingForVerification,
   eventSources,
-  createEventSourceArn,
-  onCreateEventSourceArnChange,
+  createEventSourceDraft,
+  onCreateEventSourceDraftChange,
   active,
   onMonitorRefreshSettled,
 }: FunctionTabsProps) {
@@ -210,8 +210,8 @@ function FunctionTabs({
           sources={eventSources}
           connection={connection}
           ready={ready}
-          createArn={createEventSourceArn}
-          onCreateArnChange={onCreateEventSourceArnChange}
+          createDraft={createEventSourceDraft}
+          onCreateDraftChange={onCreateEventSourceDraftChange}
         />
       ) : (
         <Container>
@@ -347,10 +347,12 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     return () => cancelAnimationFrame(frame);
   }, [areaRoot, settledUrlDeletes]);
   const functionScope = JSON.stringify([connection.engineOrigin, name]);
-  // The area remounts this page on a target change. Keep a refused ARN across tabs on this function's page.
-  const [eventSourceDraft, setEventSourceDraft] = useState({ scope: functionScope, arn: '' });
+  // The area remounts this page on a target change. Keep a refused source across tabs on this function's page.
+  const [eventSourceDraft, setEventSourceDraft] = useState<{ scope: string; draft?: EventSourceDraft | undefined }>({
+    scope: functionScope,
+  });
   if (eventSourceDraft.scope !== functionScope) {
-    setEventSourceDraft({ scope: functionScope, arn: '' });
+    setEventSourceDraft({ scope: functionScope });
   }
   const sessionScope = JSON.stringify([functionScope, reading.session]);
   const verificationScope = JSON.stringify([sessionScope, network.revision]);
@@ -798,8 +800,8 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
           releaseViewRef={captureAliasFocus}
           waitingForVerification={network.online && (result === undefined || connected)}
           eventSources={eventSources}
-          createEventSourceArn={eventSourceDraft.scope === functionScope ? eventSourceDraft.arn : ''}
-          onCreateEventSourceArnChange={(arn) => setEventSourceDraft({ scope: functionScope, arn })}
+          createEventSourceDraft={eventSourceDraft.scope === functionScope ? eventSourceDraft.draft : undefined}
+          onCreateEventSourceDraftChange={(draft) => setEventSourceDraft({ scope: functionScope, draft })}
           active={active}
           onMonitorRefreshSettled={refreshing === 'monitor' ? handleMonitorRefreshSettled : undefined}
         />

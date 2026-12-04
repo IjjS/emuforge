@@ -25,6 +25,7 @@ export interface FunctionVersion {
 export interface FunctionAlias {
   name: string;
   version: string;
+  description?: string | undefined;
 }
 
 interface ReleasePage<T> {
@@ -33,7 +34,9 @@ interface ReleasePage<T> {
 }
 
 function aliasOf(item: AliasConfiguration): FunctionAlias[] {
-  return item.Name && item.FunctionVersion ? [{ name: item.Name, version: item.FunctionVersion }] : [];
+  const { Name, FunctionVersion, Description } = item;
+  if (!Name || !FunctionVersion) return [];
+  return [{ name: Name, version: FunctionVersion, ...(Description ? { description: Description } : {}) }];
 }
 
 async function readAll<T>(operation: string, read: (marker?: string) => Promise<ReleasePage<T>>): Promise<T[]> {
@@ -59,18 +62,25 @@ async function readAll<T>(operation: string, read: (marker?: string) => Promise<
   return items;
 }
 
-export function listVersions(endpoint: string, name: string, signal: AbortSignal): Promise<FunctionVersion[]> {
+export async function listVersionPage(
+  endpoint: string,
+  name: string,
+  marker: string | undefined,
+  signal: AbortSignal,
+): Promise<ReleasePage<FunctionVersion>> {
   const client = lambdaClient(endpoint);
-  return readAll(LIST_VERSIONS, async (marker) => {
-    const command = new ListVersionsByFunctionCommand({ FunctionName: name, Marker: marker });
-    const answer = await sendRequest(LIST_VERSIONS, (abortSignal) => client.send(command, { abortSignal }), signal);
-    return {
-      items: (answer.Versions ?? []).flatMap(({ Version, Description }) =>
-        Version ? [{ version: Version, description: Description }] : [],
-      ),
-      nextMarker: answer.NextMarker,
-    };
-  });
+  const command = new ListVersionsByFunctionCommand({ FunctionName: name, Marker: marker });
+  const answer = await sendRequest(LIST_VERSIONS, (abortSignal) => client.send(command, { abortSignal }), signal);
+  return {
+    items: (answer.Versions ?? []).flatMap(({ Version, Description }) =>
+      Version ? [{ version: Version, ...(Description ? { description: Description } : {}) }] : [],
+    ),
+    nextMarker: answer.NextMarker,
+  };
+}
+
+export function listVersions(endpoint: string, name: string, signal: AbortSignal): Promise<FunctionVersion[]> {
+  return readAll(LIST_VERSIONS, (marker) => listVersionPage(endpoint, name, marker, signal));
 }
 
 export function listAliases(endpoint: string, name: string, signal: AbortSignal): Promise<FunctionAlias[]> {
@@ -84,7 +94,7 @@ export function listAliases(endpoint: string, name: string, signal: AbortSignal)
 
 export type ReleaseChange =
   | { operation: 'PublishVersion' }
-  | { operation: 'CreateAlias' | 'UpdateAlias'; alias: FunctionAlias }
+  | { operation: 'CreateAlias' | 'UpdateAlias'; alias: FunctionAlias; previous?: FunctionAlias }
   | { operation: 'DeleteAlias'; name: string };
 
 export type ReleaseResult =
@@ -113,12 +123,25 @@ export async function changeRelease(
     await sendRequest(operation, (abortSignal) => client.send(command, { abortSignal }), signal);
     return { operation, name: change.name };
   }
-  const input = { FunctionName: name, Name: change.alias.name, FunctionVersion: change.alias.version };
+  const { alias: target, previous } = change;
+  const description = target.description ?? '';
+  const input = {
+    FunctionName: name,
+    Name: target.name,
+    ...(operation === 'CreateAlias' || target.version !== previous?.version ? { FunctionVersion: target.version } : {}),
+    ...(operation === 'CreateAlias'
+      ? description
+        ? { Description: description }
+        : {}
+      : description !== (previous?.description ?? '')
+        ? { Description: description }
+        : {}),
+  };
   const answer = await sendRequest<AliasConfiguration>(
     operation,
     (abortSignal) =>
       operation === 'CreateAlias'
-        ? client.send(new CreateAliasCommand(input), { abortSignal })
+        ? client.send(new CreateAliasCommand({ ...input, FunctionVersion: target.version }), { abortSignal })
         : client.send(new UpdateAliasCommand(input), { abortSignal }),
     signal,
   );

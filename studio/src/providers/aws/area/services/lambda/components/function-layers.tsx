@@ -3,25 +3,34 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
-import Pagination from '@cloudscape-design/components/pagination';
-import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import {
+  RequestError,
+  UNREADABLE_ANSWER,
   refusalMessage,
   reportedNotImplementedMessage,
   reportedServiceCode,
   type RequestFailure,
 } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { readFailureState } from '../../../components/failure-states';
+import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { ValueText } from '../../../components/value-text';
 import { NOT_READY } from '../configuration-form';
-import { useLayerListing, useLayerVersions, type LayerReading } from '../layer-queries';
+import {
+  LIST_LAYER_VERSIONS,
+  LIST_LAYERS,
+  listLayerDetails,
+  listLayerVersionDetails,
+  type LayerDetail,
+  type LayerVersionDetail,
+} from '../layer-api';
 import type { useFunctionLayersReading } from '../queries';
 
 const ADD = 'Add layer version';
@@ -97,74 +106,12 @@ function LayerReadFailure({
   );
 }
 
-function LayerSelect<T>({
-  label,
-  resource,
-  connection,
-  reading,
-  selection,
-  placeholder = `Choose a ${label.toLowerCase()}`,
-  options,
-  disabled,
-  onSelect,
-}: {
-  label: string;
-  resource: string;
-  connection: AreaConnection;
-  reading: LayerReading<T>;
-  selection: SelectProps.Option | null;
-  placeholder?: string;
-  options: SelectProps.Options;
-  disabled: boolean;
-  onSelect: (option: SelectProps.Option) => void;
-}) {
-  return (
-    <SpaceBetween size="xs">
-      <FormField label={label}>
-        <Select
-          selectedOption={selection}
-          options={options}
-          disabled={disabled || reading.loading || reading.failure !== undefined || !options.length}
-          statusType={reading.loading ? 'loading' : 'finished'}
-          loadingText={`Loading ${resource}…`}
-          placeholder={placeholder}
-          empty={`No ${resource}`}
-          onChange={({ detail }) => onSelect(detail.selectedOption)}
-        />
-      </FormField>
-      {reading.loading && <StatusIndicator type="loading">Loading {resource}…</StatusIndicator>}
-      {reading.items?.length === 0 && !reading.loading && <Box>No {resource}</Box>}
-      {reading.failure && (
-        <LayerReadFailure
-          failure={reading.failure}
-          connection={connection}
-          resource={resource}
-          retry={reading.refresh}
-        />
-      )}
-      {reading.pageCount > 1 && (
-        <Pagination
-          currentPageIndex={reading.pageIndex}
-          pagesCount={reading.pageCount}
-          disabled={disabled || reading.loading || reading.failure?.kind === 'not-implemented'}
-          ariaLabels={{
-            paginationLabel: `${label} pages`,
-            nextPageLabel: 'Next page',
-            previousPageLabel: 'Previous page',
-            pageLabel: (page) => `Page ${page}`,
-          }}
-          onChange={({ detail }) => reading.changePage(detail.currentPageIndex)}
-        />
-      )}
-    </SpaceBetween>
-  );
-}
-
 function AddLayerDialog({
   connection,
   scope,
   pickerRefusals,
   rememberPickerRefusal,
+  attached,
   disabled,
   pending,
   onClose,
@@ -174,39 +121,97 @@ function AddLayerDialog({
   scope: string;
   pickerRefusals: FunctionLayerChanges['pickerRefusals'];
   rememberPickerRefusal: FunctionLayerChanges['rememberPickerRefusal'];
+  attached: readonly string[];
   disabled: boolean;
   pending: boolean;
   onClose: () => void;
   onAdd: (arn: string) => Promise<void>;
 }) {
-  const [layer, setLayer] = useState<SelectProps.Option | null>(null);
-  const [version, setVersion] = useState<SelectProps.Option | null>(null);
-  const listing = useLayerListing({ endpoint: pickerRefusals.listing ? undefined : connection.engineOrigin, scope });
-  const versionList = useLayerVersions(
-    { endpoint: pickerRefusals.versions ? undefined : connection.engineOrigin, scope },
-    layer?.value,
-  );
-  const { failure: listingFailure } = listing;
-  const { failure: versionsFailure } = versionList;
-  useEffect(() => {
-    if (listingFailure?.kind === 'not-implemented') rememberPickerRefusal('listing', listingFailure);
-    if (versionsFailure?.kind === 'not-implemented') rememberPickerRefusal('versions', versionsFailure);
-  }, [listingFailure, versionsFailure, rememberPickerRefusal]);
+  const [layer, setLayer] = useState<LayerDetail>();
+  const [version, setVersion] = useState<LayerVersionDetail>();
+  const attachedLayers = attached.map((arn) => arn.slice(0, arn.lastIndexOf(':')));
+  const endpoint = connection.engineOrigin;
 
-  const layers = { ...listing, failure: pickerRefusals.listing ?? listingFailure };
-  const versions = {
-    ...versionList,
-    failure: layer === null ? undefined : (pickerRefusals.versions ?? versionsFailure),
+  function rememberedRead<T>(
+    target: PickerOperation,
+    operation: string,
+    read: ChoiceSource<T>['read'],
+  ): ChoiceSource<T>['read'] {
+    return async (at, text, token, signal) => {
+      const refusal = pickerRefusals[target];
+      if (refusal) throw new RequestError(refusal);
+      try {
+        return await read(at, text, token, signal);
+      } catch (error) {
+        if (error instanceof RequestError) {
+          const { failure } = error;
+          if (!signal.aborted && failure.kind === 'not-implemented') rememberPickerRefusal(target, failure);
+          if (failure.kind === 'other') {
+            const reason = refusalMessage(failure);
+            throw new RequestError({
+              ...failure,
+              message: `${operation} failed.${reason ? ` ${reason}` : ''}`,
+            });
+          }
+        }
+        throw error;
+      }
+    };
+  }
+
+  const layers: ChoiceSource<LayerDetail> = {
+    key: ['lambda', 'layer-choices', scope, ...attachedLayers],
+    endpoint,
+    operation: LIST_LAYERS,
+    readAgainOnOpen: true,
+    filtering: 'local',
+    read: rememberedRead('listing', LIST_LAYERS, async (at, _text, token, signal) => {
+      let marker = token;
+      const seen = new Set<string>();
+      do {
+        if (marker !== undefined) {
+          if (seen.has(marker)) {
+            throw new RequestError({
+              kind: 'other',
+              operation: LIST_LAYERS,
+              code: UNREADABLE_ANSWER,
+              message: 'A page marker repeated.',
+            });
+          }
+          seen.add(marker);
+        }
+        const page = await listLayerDetails(at, marker, signal);
+        const items = page.items.filter(({ arn }) => arn === undefined || !attachedLayers.includes(arn));
+        if (!page.nextMarker) return { items };
+        if (items.length > 0) return { items, next: page.nextMarker };
+        marker = page.nextMarker;
+      } while (marker);
+      return { items: [] };
+    }),
+    optionOf: ({ name, arn, latestVersion, description }) => {
+      const details = [latestVersion === undefined ? undefined : `Latest version ${latestVersion}`, description]
+        .filter(Boolean)
+        .join(' · ');
+      return { value: arn ?? name, label: name, ...(details ? { description: details } : {}) };
+    },
   };
-  const versionArn = version?.value;
-  const canAdd =
-    !disabled &&
-    !pending &&
-    !layers.loading &&
-    !versions.loading &&
-    layers.failure === undefined &&
-    versions.failure === undefined &&
-    versionArn !== undefined;
+  const versions: ChoiceSource<LayerVersionDetail> = {
+    key: ['lambda', 'layer-version-choices', scope, layer?.arn ?? layer?.name],
+    endpoint,
+    operation: LIST_LAYER_VERSIONS,
+    readAgainOnOpen: true,
+    read: rememberedRead('versions', LIST_LAYER_VERSIONS, async (at, _text, token, signal) => {
+      if (layer === undefined) return { items: [] };
+      const { items, nextMarker } = await listLayerVersionDetails(at, layer.name, token, signal);
+      return nextMarker ? { items, next: nextMarker } : { items };
+    }),
+    optionOf: ({ arn, version, description, runtimes, architectures }) => {
+      const details = [description, runtimes?.join(', '), architectures?.join(', ')].filter(Boolean).join(' · ');
+      return { value: arn, label: String(version), ...(details ? { description: details } : {}) };
+    },
+  };
+  const versionArn = version?.arn;
+  const canAdd = !disabled && !pending && versionArn !== undefined;
 
   return (
     <AreaModal
@@ -237,32 +242,36 @@ function AddLayerDialog({
       }
     >
       <SpaceBetween size="m">
-        <LayerSelect
-          label="Layer name"
-          resource="layers"
-          connection={connection}
-          reading={layers}
-          selection={layer}
-          options={layers.items?.map(({ name }) => ({ label: name, value: name })) ?? []}
-          disabled={pending}
-          onSelect={(option) => {
-            setLayer(option);
-            setVersion(null);
-          }}
-        />
-        <LayerSelect
-          label="Version"
-          resource="layer versions"
-          connection={connection}
-          reading={versions}
-          selection={version}
-          placeholder={layer === null ? 'Select a layer first' : 'Choose a version'}
-          options={
-            versions.items?.map(({ arn, version }) => ({ label: String(version), value: arn, description: arn })) ?? []
-          }
-          disabled={pending}
-          onSelect={setVersion}
-        />
+        <fieldset disabled={pending} style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}>
+          <SpaceBetween size="m">
+            <FormField label="Layer">
+              <ChoiceSelect
+                connection={connection}
+                source={layers}
+                things="layers"
+                none="No layers in the emulator that this function does not have"
+                placeholder="Choose a layer"
+                value={layer}
+                onChange={(choice) => {
+                  if ((choice?.arn ?? choice?.name) !== (layer?.arn ?? layer?.name)) setVersion(undefined);
+                  setLayer(choice);
+                }}
+              />
+            </FormField>
+            <FormField label="Version">
+              <ChoiceSelect
+                key={layer?.arn ?? layer?.name}
+                connection={connection}
+                source={versions}
+                things="layer versions"
+                lockedBy={layer === undefined ? 'Layer' : undefined}
+                placeholder="Choose a version"
+                value={version}
+                onChange={setVersion}
+              />
+            </FormField>
+          </SpaceBetween>
+        </fieldset>
       </SpaceBetween>
     </AreaModal>
   );
@@ -351,10 +360,11 @@ export function FunctionLayers({
           )
         }
       />
-      {adding && changes && (
+      {adding && changes && layers && (
         <AddLayerDialog
           connection={connection}
           scope={changes.scope}
+          attached={layers}
           pickerRefusals={changes.pickerRefusals}
           rememberPickerRefusal={changes.rememberPickerRefusal}
           disabled={disabled}

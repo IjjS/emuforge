@@ -61,8 +61,10 @@ export async function listEventSources(
   return items;
 }
 
+export type StartingPosition = 'LATEST' | 'TRIM_HORIZON';
+
 export type EventSourceChange =
-  | { operation: 'CreateEventSourceMapping'; sourceArn: string; startingPosition?: 'LATEST' }
+  | { operation: 'CreateEventSourceMapping'; sourceArn: string; startingPosition?: StartingPosition }
   | { operation: 'UpdateEventSourceMapping'; mapping: EventSourceMapping; enabled: boolean }
   | { operation: 'DeleteEventSourceMapping'; mapping: EventSourceMapping };
 
