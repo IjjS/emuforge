@@ -201,12 +201,63 @@ beforeEach(() => {
   vi.mocked(api.listClusters).mockResolvedValue({ clusters: [] });
 });
 
+const addTag = () => fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+
+function fillTag(index: number, key: string, value: string) {
+  addTag();
+  fireEvent.change(screen.getAllByRole('textbox', { name: 'Key' })[index]!, { target: { value: key } });
+  fireEvent.change(screen.getAllByRole('textbox', { name: 'Value - optional' })[index]!, { target: { value } });
+}
+
 describe('Create cluster', () => {
+  it('creates the cluster with both tags in order', async () => {
+    open();
+    await opened();
+    type('dev');
+    fillTag(0, 'team', 'local');
+    fillTag(1, 'note', '');
+    submit();
+    expect(await screen.findByText("The cluster's page")).toBeInTheDocument();
+    expect(vi.mocked(api.createCluster).mock.calls[0]?.[3]).toEqual([
+      { key: 'team', value: 'local' },
+      { key: 'note', value: '' },
+    ]);
+  });
+
+  it.each([
+    { key: 'team', value: '', error: 'This key is already used.' },
+    { key: 'aws:team', value: '', error: 'A key cannot begin with “aws:”.' },
+    { key: 'a'.repeat(129), value: '', error: 'A key can have up to 128 characters.' },
+    { key: 'note', value: 'a'.repeat(257), error: 'A value can have up to 256 characters.' },
+  ])('shows the row error "$error" before sending any request', async ({ key, value, error }) => {
+    open();
+    await opened();
+    type('dev');
+    fillTag(0, 'team', 'local');
+    fillTag(1, key, value);
+    submit();
+    expect(screen.getByText(error)).toBeInTheDocument();
+    expect(api.getCluster).not.toHaveBeenCalled();
+    expect(api.createCluster).not.toHaveBeenCalled();
+  });
+
+  it('stops adding tags at 50 rows', async () => {
+    open();
+    await opened();
+    const add = screen.getByRole('button', { name: 'Add tag' });
+    for (let row = 0; row < 50; row += 1) fireEvent.click(add);
+    expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+    expect(add).toBeDisabled();
+    expect(screen.getByText('A cluster can have up to 50 tags.')).toBeInTheDocument();
+  });
   it('the form at start → the field "Cluster name" with its constraint text', async () => {
     open();
     await opened();
     expect(input().value).toBe('');
     expect(text(field().findConstraint()?.getElement())).toBe(RULE);
+    expect(screen.getByRole('heading', { name: 'Tags - optional' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add tag' })).toBeEnabled();
+    expect(screen.queryByRole('textbox', { name: 'Key' })).toBeNull();
   });
 
   it('empty, "a b" and 256 characters → their messages and nothing sent', async () => {
@@ -285,9 +336,13 @@ describe('Create cluster', () => {
     const { router } = open();
     await opened();
     type('dev');
+    fillTag(0, 'team', 'local');
     submit();
     expect(await screen.findByText('InvalidParameterException')).toBeInTheDocument();
+    expect(alertText()).toContain('CreateCluster');
     expect(alertText()).toContain('Cluster name is invalid');
+    expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('team');
+    expect(screen.getByRole('textbox', { name: 'Value - optional' })).toHaveValue('local');
     expect(router.state.location.pathname).toBe(CREATE_PATH);
     expect(input().value).toBe('dev');
   });

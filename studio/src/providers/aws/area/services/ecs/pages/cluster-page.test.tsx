@@ -258,6 +258,30 @@ async function deleteFromThePage() {
 const flashTexts = () => (PAGE.findFlashbar()?.findItems() ?? []).map((item) => text(item.getElement()));
 
 describe('S3, a cluster', () => {
+  it('shows a dash when tags are absent', async () => {
+    open();
+    await details();
+    expect(pairs()['Tags']).toBe('-');
+  });
+
+  it('shows each tag key and value as given', async () => {
+    const tags = [
+      { key: 'team', value: '<em>local</em>' },
+      { key: 'project', value: 'demo' },
+    ];
+    vi.mocked(api.getCluster).mockResolvedValue(cluster({ tags }));
+    open();
+    await details();
+    const tagItem = PAGE.findAllKeyValuePairs()
+      .flatMap((group) => group.findItems())
+      .find((item) => text(item.findLabel()?.getElement()) === 'Tags');
+    const values = within(tagItem!.findValue()!.getElement());
+    for (const { key, value } of tags) {
+      expect(values.getByText(key)).toBeInTheDocument();
+      expect(values.getByText(value)).toBeInTheDocument();
+    }
+  });
+
   it('a cluster → h1 its name, the summary with the ARN copied, "Services" and "Tasks", and the actions', async () => {
     open();
     expect(await screen.findByRole('heading', { level: 1, name: 'dev' })).toBeInTheDocument();

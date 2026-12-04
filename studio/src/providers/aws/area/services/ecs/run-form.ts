@@ -1,5 +1,6 @@
 import type { SecurityGroupChoice } from '../../components/security-group-choices';
 import type { SubnetChoice } from '../../lib/ec2-network-choices';
+import { checkTagRows, type TagRow } from '../../lib/tag-rows';
 import type { RevisionChoice } from './definition-choices';
 
 // What S6, "Run task", holds and checks before it sends `RunTask` (issue 575, requirement S6; design task 2): a
@@ -15,6 +16,12 @@ export const COUNT_MESSAGE = 'Enter a whole number from 1 to 10.';
 /** The most tasks `RunTask` starts at once. */
 export const COUNT_MAX = 10;
 
+export const TASK_TAG_LIMIT = 50;
+
+export function checkTaskTags(rows: readonly TagRow[]) {
+  return checkTagRows(rows, undefined, { awsPrefix: true, lengths: true, blankRows: true });
+}
+
 /** What the form holds. */
 export interface RunFormState {
   family: string | undefined;
@@ -24,6 +31,7 @@ export interface RunFormState {
   subnets: SubnetChoice[];
   groups: SecurityGroupChoice[];
   publicIp: boolean;
+  tags: TagRow[];
 }
 
 /** The form at start: one task, the public IP on, nothing else chosen. */
@@ -34,6 +42,7 @@ export const RUN_FORM_START: RunFormState = {
   subnets: [],
   groups: [],
   publicIp: true,
+  tags: [],
 };
 
 /** The message of each field that fails its check; a field that passes has none. */
@@ -79,7 +88,8 @@ export function runFormDiffers(form: RunFormState): boolean {
     form.count !== RUN_FORM_START.count ||
     form.subnets.length > 0 ||
     form.groups.length > 0 ||
-    form.publicIp !== RUN_FORM_START.publicIp
+    form.publicIp !== RUN_FORM_START.publicIp ||
+    form.tags.length > 0
   );
 }
 
@@ -110,6 +120,7 @@ export interface RunRequest {
   taskDefinition: string;
   count: number;
   launchType: 'FARGATE';
+  tags?: TagRow[];
   networkConfiguration: {
     awsvpcConfiguration: {
       subnets: string[];
@@ -122,11 +133,14 @@ export interface RunRequest {
 /** The request of a form that passes its checks, run in the cluster `cluster`; `undefined` for one that does not. */
 export function runRequestOf(cluster: string, form: RunFormState): RunRequest | undefined {
   const count = countOf(form.count);
+  const tags = checkTaskTags(form.tags);
   if (
     Object.keys(runFormMessages(form)).length > 0 ||
     form.revision === undefined ||
     count === undefined ||
-    form.subnets.length === 0
+    form.subnets.length === 0 ||
+    form.tags.length > TASK_TAG_LIMIT ||
+    tags.firstInvalid !== undefined
   ) {
     return undefined;
   }
@@ -136,6 +150,7 @@ export function runRequestOf(cluster: string, form: RunFormState): RunRequest | 
     taskDefinition: form.revision.value,
     count,
     launchType: 'FARGATE',
+    ...(tags.tags.length === 0 ? {} : { tags: tags.tags }),
     networkConfiguration: {
       awsvpcConfiguration: {
         subnets: form.subnets.map((subnet) => subnet.id),

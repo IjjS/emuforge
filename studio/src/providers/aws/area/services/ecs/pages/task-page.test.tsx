@@ -275,6 +275,30 @@ async function stopFromThePage() {
 }
 
 describe('S5, a task', () => {
+  it('shows a dash when tags are absent', async () => {
+    open();
+    await details();
+    expect(pairs()['Tags']).toBe('-');
+  });
+
+  it('shows each tag key and value as given', async () => {
+    const tags = [
+      { key: 'team', value: '<em>local</em>' },
+      { key: 'aws:ecs:clusterName', value: 'dev' },
+    ];
+    vi.mocked(tasks.getTask).mockResolvedValue(found(task({ lastStatus: 'STOPPED', tags })));
+    open();
+    await details();
+    const tagItem = PAGE.findAllKeyValuePairs()
+      .flatMap((group) => group.findItems())
+      .find((item) => text(item.findLabel()?.getElement()) === 'Tags');
+    const values = within(tagItem!.findValue()!.getElement());
+    for (const { key, value } of tags) {
+      expect(values.getByText(key)).toBeInTheDocument();
+      expect(values.getByText(value)).toBeInTheDocument();
+    }
+  });
+
   it('a running task → h1 "Task abc", the summary of R4 with the ARN copied, the containers table, a log part per container', async () => {
     vi.mocked(tasks.getTask).mockImplementation(() => Promise.resolve(found(task())));
     open();
