@@ -13,7 +13,16 @@ import RadioGroup from '@cloudscape-design/components/radio-group';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea from '@cloudscape-design/components/textarea';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { ChoiceSelect } from '../../../components/choice-select';
@@ -59,6 +68,7 @@ const FUNCTION_NAME = 'Function name';
 /** The constraint text under "Function name" (issue 467, R4): what `nameMessage` lets through. */
 export const NAME_RULE = '1 to 64 characters: letters (A-Z, a-z), digits, hyphens (-) and underscores (_).';
 const RUNTIME = 'Runtime';
+const FIND_RUNTIMES = 'Find runtimes';
 const ARCHITECTURE = 'Architecture';
 const EXECUTION_ROLE = 'Execution role';
 const CREATE_DEFAULT_ROLE = 'Create default role';
@@ -75,6 +85,16 @@ const HANDLER = 'Handler';
 const MEMORY_CONSTRAINT = "In MB, 128 to 10240. Empty: the emulator's own, 128.";
 const STORAGE_CONSTRAINT = "In MB, 512 to 10240. Empty: the emulator's own, 512.";
 const GROUP_REQUIRED = 'Choose at least one security group for the subnets.';
+
+function handleRuntimeFilterFocus({ target, currentTarget }: FocusEvent<HTMLDivElement>) {
+  if (!(target instanceof HTMLInputElement) || target.getAttribute('aria-label') !== FIND_RUNTIMES) return;
+
+  const topInset = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockStart);
+  if (target.getBoundingClientRect().top < topInset) {
+    // The page's scroll padding clears the sticky bar. Cloudscape refits the open menu after this scroll.
+    currentTarget.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+  }
+}
 
 function checkStorage(text: string): Checked<number | undefined> {
   const trimmed = text.trim();
@@ -527,7 +547,7 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
           >
             <SpaceBetween size="l">
               <Container header={<Header variant="h2">Basic information</Header>}>
-                <SpaceBetween size="l">
+                <SpaceBetween size="l" nativeAttributes={{ onFocusCapture: handleRuntimeFilterFocus }}>
                   <FormField label={FUNCTION_NAME} constraintText={NAME_RULE} errorText={nameError}>
                     <Input
                       ref={nameRef}
@@ -546,7 +566,7 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
                       onChange={({ detail }) => handleRuntimeChange(detail.selectedOption)}
                       options={RUNTIME_OPTIONS}
                       filteringType="auto"
-                      filteringAriaLabel="Find runtimes"
+                      filteringAriaLabel={FIND_RUNTIMES}
                       noMatch="No runtimes match"
                     />
                   </FormField>

@@ -530,6 +530,37 @@ const ROLE_NAME = /^orders-role-[a-z0-9]{8}$/;
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('the form as it opens', () => {
+  it.each([
+    { top: 16, scrolls: true },
+    { top: 120, scrolls: false },
+  ])('keeps the Runtime filter focused when it opens at y=$top', async ({ top, scrolls }) => {
+    await openForm();
+    const fields = nameField().closest(`.${SpaceBetweenWrapper.rootSelector}`);
+    if (!fields) throw new Error('Missing Basic information fields');
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(fields, 'scrollIntoView', { value: scrollIntoView });
+    vi.spyOn(HTMLInputElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, top, 300, 30));
+
+    const rootStyle = document.documentElement.style;
+    const previousInset = rootStyle.scrollPaddingBlockStart;
+    rootStyle.scrollPaddingBlockStart = '72px';
+    try {
+      selectOf('Runtime').openDropdown();
+      expect(screen.getByRole('combobox', { name: 'Find runtimes' })).toHaveFocus();
+      if (scrolls) {
+        expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+          block: 'start',
+          inline: 'nearest',
+          behavior: 'instant',
+        });
+      } else {
+        expect(scrollIntoView).not.toHaveBeenCalled();
+      }
+    } finally {
+      rootStyle.scrollPaddingBlockStart = previousInset;
+    }
+  });
+
   it('filters runtimes by display name and identifier', async () => {
     await openForm();
     const runtime = selectOf('Runtime');
