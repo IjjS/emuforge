@@ -1,7 +1,15 @@
 /* A policy document (issue 535, design "Shared parts inside IAM's folder"): exactly as the emulator returned it, its
    line breaks and spaces kept. Inside it the text is free text of the area's one way of breaking (`value-text.css`),
    so a long line breaks rather than widening the page. The area's own element inside Cloudscape's `Box` of variant
-   `code`; it sets no colour, spacing or font. */
+   `code` keeps the line breaks. The no-document notice wraps within the portion of the Permissions table visible
+   after opening the document. Both rules style the area's own elements. */
 .aws-iam-policy-document {
   white-space: pre-wrap;
+}
+
+/* Cloudscape has no token for a share of the viewport. Half the viewport fits in the visible part of the Document
+   column at narrow widths, where the scrollable table may be wider than the viewport. */
+.aws-iam-permissions-document .aws-iam-policy-no-document {
+  display: block;
+  max-inline-size: 50vi;
 }
