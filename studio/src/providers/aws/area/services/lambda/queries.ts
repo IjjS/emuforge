@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
@@ -22,7 +22,6 @@ import {
   isFunctionNotFound,
   LambdaRequestError,
   listFunctions,
-  listRoles,
   readFunction,
   readFunctionLayers,
   UPDATE_FUNCTION_CODE,
@@ -38,7 +37,6 @@ import {
   type FunctionSummary,
   type InvokeAnswer,
   type LambdaFailure,
-  type Role,
 } from './api';
 
 // The TanStack Query hooks of the Lambda screens (issue 84, requirement R4.1, R4.4, R4.5, R4.9, R4.10, R5.1, R5.2,
@@ -568,86 +566,6 @@ export function useCreateFunction(endpoint: string | undefined) {
               failure: failureOf(error, 'CreateFunction'),
               createdRole: undefined,
             } satisfies CreateFailure),
-  };
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The roles of "Existing role"
-
-export interface RoleList {
-  /** The roles of the pages read, in the answers' order. */
-  roles: Role[];
-  /** The select's status, as Cloudscape's `statusType` takes it. */
-  status: 'pending' | 'loading' | 'finished' | 'error';
-  failure: LambdaFailure | undefined;
-  /** Cloudscape's `onLoadItems`: the first page when the select is first opened, then the next one. */
-  load: (firstPage: boolean) => void;
-  /** "Retry" after a failure: reads the page that failed again. */
-  retry: () => void;
-}
-
-/**
- * The IAM roles of the emulator behind the engine at `endpoint`, page by page, as the select asks for them (R6.2):
- * nothing until it is first opened, then the next page with the last answer's marker when the user reaches the end
- * of the options, until an answer is not truncated. Never every page at once.
- */
-export function useRoleList(endpoint: string | undefined): RoleList {
-  const [mount] = useState(() => (mounts += 1));
-  const [opened, setOpened] = useState(false);
-  const query = useInfiniteQuery({
-    queryKey: [...lambdaKey(endpoint), 'list-roles', mount],
-    queryFn: ({ pageParam, signal }) => {
-      if (endpoint === undefined) {
-        throw new Error('The engine endpoint is not known yet.');
-      }
-      return listRoles(endpoint, pageParam, signal);
-    },
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.nextMarker,
-    enabled: endpoint !== undefined && opened,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-  });
-  const { fetchNextPage, hasNextPage, isFetching, isError, refetch, data } = query;
-
-  const load = useCallback(
-    (firstPage: boolean) => {
-      if (!opened) {
-        setOpened(true);
-        return;
-      }
-      if (!firstPage && hasNextPage && !isFetching) {
-        void fetchNextPage();
-      }
-    },
-    [opened, hasNextPage, isFetching, fetchNextPage],
-  );
-
-  const retry = useCallback(() => {
-    if (query.isFetchNextPageError) {
-      void fetchNextPage();
-    } else {
-      void refetch();
-    }
-  }, [query.isFetchNextPageError, fetchNextPage, refetch]);
-
-  const roles = data?.pages.flatMap((page) => page.roles) ?? [];
-  const status = !opened
-    ? 'pending'
-    : isFetching
-      ? 'loading'
-      : isError
-        ? 'error'
-        : hasNextPage
-          ? 'pending'
-          : 'finished';
-  return {
-    roles,
-    status,
-    failure: isError ? failureOf(query.error, 'ListRoles') : undefined,
-    load,
-    retry,
   };
 }
 

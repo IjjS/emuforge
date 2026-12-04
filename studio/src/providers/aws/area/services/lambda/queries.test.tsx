@@ -11,7 +11,6 @@ import {
   useFunctionListing,
   useFunctionReading,
   useInvoke,
-  useRoleList,
   useUpdateFunctionCode,
   useUpdateFunctionConfiguration,
   type FunctionListingOptions,
@@ -591,59 +590,6 @@ describe('a function’s page', () => {
       expect(result.current.read).toEqual({ found: false });
     });
     expect(result.current.failure).toBeUndefined();
-  });
-});
-
-describe('the roles of "Existing role"', () => {
-  function rolesAnswer(roleNames: string[], marker?: string): Response {
-    const members = roleNames
-      .map(
-        (name) =>
-          `<member><Path>/</Path><RoleName>${name}</RoleName><Arn>arn:aws:iam::000000000000:role/${name}</Arn></member>`,
-      )
-      .join('');
-    return new Response(
-      `<ListRolesResponse><ListRolesResult><IsTruncated>${String(marker !== undefined)}</IsTruncated>${
-        marker === undefined ? '' : `<Marker>${marker}</Marker>`
-      }<Roles>${members}</Roles></ListRolesResult></ListRolesResponse>`,
-      { status: 200, headers: { 'content-type': 'text/xml' } },
-    );
-  }
-
-  it('reads nothing until the select is opened, then one page at a time as the end of the options is reached', async () => {
-    const { result } = renderHook(() => useRoleList(endpoint), { wrapper });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(engine.sent).toHaveLength(0);
-    expect(result.current.status).toBe('pending');
-
-    act(() => {
-      result.current.load(true);
-    });
-    const first = await engine.request(0);
-    expect(new URLSearchParams(first.body).has('Marker')).toBe(false);
-    expect(result.current.status).toBe('loading');
-    act(() => {
-      first.respond(rolesAnswer(['a', 'b'], 'm-1'));
-    });
-    await waitFor(() => {
-      expect(result.current.roles.map(({ name }) => name)).toEqual(['a', 'b']);
-    });
-    expect(result.current.status).toBe('pending');
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(engine.sent).toHaveLength(1);
-
-    act(() => {
-      result.current.load(false);
-    });
-    const second = await engine.request(1);
-    expect(new URLSearchParams(second.body).get('Marker')).toBe('m-1');
-    act(() => {
-      second.respond(rolesAnswer(['c']));
-    });
-    await waitFor(() => {
-      expect(result.current.status).toBe('finished');
-    });
-    expect(result.current.roles.map(({ name }) => name)).toEqual(['a', 'b', 'c']);
   });
 });
 

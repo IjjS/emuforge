@@ -16,7 +16,6 @@ import {
   lambdaClient,
   LambdaRequestError,
   listFunctions,
-  listRoles,
   readFunction,
   readFunctionLayers,
   updateFunctionCode,
@@ -203,10 +202,6 @@ function emulatorList(names: readonly string[], cap = Number.POSITIVE_INFINITY) 
   return { answer, issued };
 }
 
-function roleXml(name: string, path = '/service-role/'): string {
-  return `<member><Path>${path}</Path><RoleName>${name}</RoleName><RoleId>AROA${name.length}</RoleId><Arn>arn:aws:iam::000000000000:role${path}${name}</Arn><CreateDate>2026-11-17T02:22:16Z</CreateDate></member>`;
-}
-
 function createRoleAnswer(request: SentRequest): Response {
   const params = new URLSearchParams(request.body);
   const name = params.get('RoleName') ?? '';
@@ -317,7 +312,6 @@ describe('the clients', () => {
       expect(() => lambdaClient(refused)).toThrow(EndpointRefusedError);
       expect(() => iamClient(refused)).toThrow(EndpointRefusedError);
       await expect(listFunctions(refused, { pageSize: 25 }, signal())).rejects.toBeInstanceOf(EndpointRefusedError);
-      await expect(listRoles(refused, undefined, signal())).rejects.toBeInstanceOf(EndpointRefusedError);
       expect(engine.sent).toHaveLength(0);
       expect(engine.sessionRequests).toBe(0);
     },
@@ -373,11 +367,6 @@ describe('the clients', () => {
     expect(await failure(listFunctions(endpoint, { pageSize: 25 }, signal()))).toEqual({
       kind: 'emulator-did-not-answer',
       operation: 'ListFunctions',
-      message,
-    });
-    expect(await failure(listRoles(endpoint, undefined, signal()))).toEqual({
-      kind: 'emulator-did-not-answer',
-      operation: 'ListRoles',
       message,
     });
   });
@@ -790,40 +779,6 @@ describe('a function’s page', () => {
   });
 });
 
-describe('the roles', () => {
-  it('reads a page with one ListRoles, MaxItems 50 and the marker given, and keeps the Marker only when IsTruncated', async () => {
-    engine.answer = () =>
-      new Response(
-        `<ListRolesResponse><ListRolesResult><IsTruncated>true</IsTruncated><Marker>m-2</Marker><Roles>${roleXml('a-role')}${roleXml('top', '/')}</Roles></ListRolesResult></ListRolesResponse>`,
-        { status: 200, headers: XML_HEADERS },
-      );
-
-    const page = await listRoles(endpoint, 'm-1', signal());
-
-    expect(engine.operations()).toEqual(['ListRoles']);
-    const params = new URLSearchParams(engine.sent[0]?.body);
-    expect(params.get('MaxItems')).toBe('50');
-    expect(params.get('Marker')).toBe('m-1');
-    expect(page).toEqual({
-      roles: [
-        { name: 'a-role', arn: 'arn:aws:iam::000000000000:role/service-role/a-role', path: '/service-role/' },
-        { name: 'top', arn: 'arn:aws:iam::000000000000:role/top', path: '/' },
-      ],
-      nextMarker: 'm-2',
-    });
-
-    engine.answer = () =>
-      new Response(
-        `<ListRolesResponse><ListRolesResult><IsTruncated>false</IsTruncated><Marker>m-3</Marker><Roles>${roleXml('b')}</Roles></ListRolesResult></ListRolesResponse>`,
-        { status: 200, headers: XML_HEADERS },
-      );
-    const last = await listRoles(endpoint, undefined, signal());
-
-    expect(new URLSearchParams(engine.sent[1]?.body).has('Marker')).toBe(false);
-    expect(last).not.toHaveProperty('nextMarker');
-  });
-});
-
 describe('creating a function', () => {
   const ROLE_NAME = /^orders-role-[a-z0-9]{8}$/;
 
@@ -1132,19 +1087,19 @@ describe('a failure', () => {
     expect(engine.sent).toHaveLength(0);
   });
 
-  it.each([
-    ['GetFunction', () => readFunction(endpoint, 'f', signal())],
-    ['ListRoles', () => listRoles(endpoint, undefined, signal())],
-  ])('of %s names that operation', async (operation, call) => {
-    engine.answer = (request) =>
-      request.url.pathname === '/'
-        ? iamError(403, 'AccessDenied', 'refused')
-        : request.operation === 'GetFunction'
-          ? lambdaError(403, 'AccessDeniedException', 'refused')
-          : defaultAnswer(request);
+  it.each([['GetFunction', () => readFunction(endpoint, 'f', signal())]])(
+    'of %s names that operation',
+    async (operation, call) => {
+      engine.answer = (request) =>
+        request.url.pathname === '/'
+          ? iamError(403, 'AccessDenied', 'refused')
+          : request.operation === 'GetFunction'
+            ? lambdaError(403, 'AccessDeniedException', 'refused')
+            : defaultAnswer(request);
 
-    expect(await failure(call())).toEqual({ kind: 'access-denied', operation, message: 'refused' });
-  });
+      expect(await failure(call())).toEqual({ kind: 'access-denied', operation, message: 'refused' });
+    },
+  );
 
   it.each([
     ['501', () => iamError(501, 'NotImplemented', 'no'), { kind: 'not-implemented', operation: 'CreateRole' }],
@@ -1177,7 +1132,6 @@ describe('an aborted request', () => {
     const calls: ((s: AbortSignal) => Promise<unknown>)[] = [
       (s) => listFunctions(endpoint, { pageSize: 25 }, s),
       (s) => readFunction(endpoint, 'f', s),
-      (s) => listRoles(endpoint, undefined, s),
       (s) =>
         createFunction(
           endpoint,
