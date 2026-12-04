@@ -1146,10 +1146,11 @@ function getPolicyAnswer(arn: string, defaultVersion = 'v2'): Answer {
   );
 }
 
-function getPolicyVersionAnswer(version: string, document: string, isDefault: boolean): Answer {
+function getPolicyVersionAnswer(version: string, document: string | undefined, isDefault: boolean): Answer {
+  const documentElement = document === undefined ? '' : `<Document>${encodeURIComponent(document)}</Document>`;
   return ok(
     'GetPolicyVersion',
-    `<PolicyVersion><Document>${encodeURIComponent(document)}</Document><VersionId>${version}</VersionId><IsDefaultVersion>${String(isDefault)}</IsDefaultVersion><CreateDate>2026-11-17T09:05:03Z</CreateDate></PolicyVersion>`,
+    `<PolicyVersion>${documentElement}<VersionId>${version}</VersionId><IsDefaultVersion>${String(isDefault)}</IsDefaultVersion><CreateDate>2026-11-17T09:05:03Z</CreateDate></PolicyVersion>`,
   );
 }
 
@@ -1241,15 +1242,50 @@ describe('the calls of a role’s documents and permissions', () => {
   });
 
   it('reads a named version of a managed policy with GetPolicyVersion alone', async () => {
-    engine.handlers.GetPolicyVersion = () => getPolicyVersionAnswer('v1', DOC_A, false);
+    const document = '{"Resource":"arn:aws:s3:::bucket/key%20name"}';
+    engine.handlers.GetPolicyVersion = () => getPolicyVersionAnswer('v1', document, false);
 
     expect(await getPolicyDocument(endpoint, POLICY_ARN, 'v1', signal())).toEqual({
       kind: 'found',
-      text: DOC_A,
+      text: document,
       versionId: 'v1',
       isDefault: false,
     });
     expect(engine.actions()).toEqual(['GetPolicyVersion']);
+  });
+
+  it('returns no document for the default version when Document is absent', async () => {
+    engine.handlers.GetPolicy = () => getPolicyAnswer(POLICY_ARN, 'v3');
+    engine.handlers.GetPolicyVersion = () => getPolicyVersionAnswer('v3', undefined, true);
+
+    expect(await getPolicyDocument(endpoint, POLICY_ARN, undefined, signal())).toEqual({
+      kind: 'no-document',
+      versionId: 'v3',
+      isDefault: true,
+    });
+    expect(engine.of('GetPolicyVersion')[0]?.params.get('VersionId')).toBe('v3');
+  });
+
+  it('returns no document for a named non-default version when Document is absent', async () => {
+    engine.handlers.GetPolicyVersion = () => getPolicyVersionAnswer('v1', undefined, false);
+
+    expect(await getPolicyDocument(endpoint, POLICY_ARN, 'v1', signal())).toEqual({
+      kind: 'no-document',
+      versionId: 'v1',
+      isDefault: false,
+    });
+    expect(engine.actions()).toEqual(['GetPolicyVersion']);
+  });
+
+  it('keeps a present empty Document as found with empty text', async () => {
+    engine.handlers.GetPolicyVersion = () => getPolicyVersionAnswer('v1', '', false);
+
+    expect(await getPolicyDocument(endpoint, POLICY_ARN, 'v1', signal())).toEqual({
+      kind: 'found',
+      text: '',
+      versionId: 'v1',
+      isDefault: false,
+    });
   });
 
   it('is "not found" when GetPolicy or GetPolicyVersion answers NoSuchEntity', async () => {
