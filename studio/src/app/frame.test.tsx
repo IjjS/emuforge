@@ -13,6 +13,7 @@ import { BUNDLED_CATALOGUES } from '../i18n/bundled';
 import { STORAGE_KEY } from '../i18n/language';
 import { LanguageProvider } from '../i18n/language-provider';
 import { preloadArea } from '../test/area-preload';
+import { withDefaultLocale } from '../test/default-locale';
 import {
   advance,
   buildOnceToggle,
@@ -679,7 +680,7 @@ describe('the frame in each of the twelve languages (R5.2, R2.7)', () => {
   });
 });
 
-/** The own names of Studio's languages in the order of `Intl.Collator('und')` (requirement R3.3). */
+/** The own names of Studio's languages in the fixed menu order (issue 750, E1). */
 const OWN_NAMES_IN_ORDER = [
   'Deutsch',
   'English',
@@ -796,6 +797,16 @@ describe('the language control (R3)', () => {
       expect(item).toHaveAttribute('lang', tagOfName(item.textContent));
     }
   });
+
+  it('opened with a Korean default locale: "Browser language" first, then the twelve own names in fixed order', () =>
+    withDefaultLocale('ko-KR', async () => {
+      openFrame('/');
+      await openMenu();
+
+      const [first, ...languages] = menuOptions();
+      expect(first).toHaveAccessibleName('Browser language, English');
+      expect(languages.map((item) => item.textContent)).toEqual(OWN_NAMES_IN_ORDER);
+    }));
 
   it('opened in German: "Language" and "Browser language" are the German catalogue\'s', async () => {
     localStorage.setItem(STORAGE_KEY, 'de');
