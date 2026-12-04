@@ -12,7 +12,7 @@ import { readFailureState } from './failures';
 import { ReadFailure } from './states';
 
 // A policy document shown as text (issue 535, design "Shared parts inside IAM's folder"), in each state of its read:
-// loading, the text, not found, failed with a retry. Used by a role's two tabs and a policy's page. The text is the
+// loading, the text, no document, not found, failed with a retry. Used by a role's two tabs and a policy's page. The text is the
 // emulator's, untrusted, and is rendered as text only, character for character.
 
 /** What a failed read names (R10.1). */
@@ -79,6 +79,9 @@ export function PolicyDocument({ source, arn, connection }: PolicyDocumentProps)
   }
   if (query.read.kind === 'not-found') {
     return <NotFound arn={arn} />;
+  }
+  if (query.read.kind === 'no-document') {
+    return <Box variant="p">The emulator holds no document for this policy version.</Box>;
   }
   return <DocumentText text={query.read.text} />;
 }

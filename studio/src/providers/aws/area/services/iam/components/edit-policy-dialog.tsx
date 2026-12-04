@@ -47,10 +47,11 @@ export function EditPolicyDialog({ policy, connection, onSaved, onClose }: EditP
   // `start` is the text the dialog opened with, which "Discard what you entered?" compares against.
   const [text, setText] = useState<string>();
   const [start, setStart] = useState<string>();
-  const read = document.read?.kind === 'found' ? document.read : undefined;
-  if (text === undefined && read !== undefined && !document.loading) {
-    setText(read.text);
-    setStart(read.text);
+  const { read } = document;
+  if (text === undefined && read !== undefined && read.kind !== 'not-found' && !document.loading) {
+    const initialText = read.kind === 'found' ? read.text : '';
+    setText(initialText);
+    setStart(initialText);
   }
   const [checked, setChecked] = useState(false);
   const [failure, setFailure] = useState<FlashItem>();
