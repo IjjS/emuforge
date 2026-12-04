@@ -22,6 +22,7 @@ import {
   type LayerSummary,
   type LayerVersionDetail,
 } from '../layer-api';
+import { RUNTIMES } from '../runtimes';
 import { storedZip } from '../zip';
 import { LayersPage } from './layers-page';
 
@@ -520,7 +521,15 @@ it('offers optional compatibility fields and submits the chosen metadata', async
   expect(runtimes.findTokens()).toHaveLength(0);
   expect(architectures.findTokens()).toHaveLength(0);
   runtimes.openDropdown();
-  expect(runtimes.findDropdown().findOptions()).toHaveLength(46);
+  const runtimeOptions = runtimes.findDropdown().findOptions();
+  expect(runtimeOptions.map((option) => option.getElement().getAttribute('data-value'))).toEqual(
+    RUNTIMES.map(({ value }) => value),
+  );
+  for (const { value, hasStarterCode } of RUNTIMES) {
+    const description = required(runtimes.findDropdown().findOptionByValue(value)).findDescription();
+    if (hasStarterCode) expect(description?.getElement().textContent).toBe(value);
+    else expect(description).toBeNull();
+  }
   const python = required(runtimes.findDropdown().findOptionByValue('python3.13'));
   expect(python.findLabel().getElement()).toHaveTextContent('Python 3.13');
   expect(python.findDescription()?.getElement()).toHaveTextContent('python3.13');

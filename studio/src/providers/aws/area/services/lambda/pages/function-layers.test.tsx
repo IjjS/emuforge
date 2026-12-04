@@ -656,7 +656,9 @@ it('describes available layer versions, hides attached layers, and reads again o
       'Utilities · python3.13 · arm64',
     ),
   );
-  expect(versions.findDropdown().findOptionByValue(arn('tools', 2))?.getElement()).toHaveTextContent('x86_64');
+  expect(versions.findDropdown().findOptionByValue(arn('tools', 2))?.findDescription()?.getElement().textContent).toBe(
+    'x86_64',
+  );
   versions.selectOptionByValue(OLDER);
   expect(dialogSubmit(dialog)).toBeEnabled();
   await choose(dialog, 'Layer', 'alpha', 'alpha');
