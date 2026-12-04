@@ -7,7 +7,7 @@ import {
 } from '@aws-sdk/client-ecs';
 
 import type { TagRow } from '../../lib/tag-rows';
-import { count, sendEcs, text } from './api';
+import { count, sendEcs, tagRowsOf, text } from './api';
 import { definitionOf, type Definition } from './task-format';
 
 // The reads of a cluster's services (issue 575, design task 1): a page of S3's services table and one service for S4,
@@ -172,9 +172,8 @@ export function serviceOf(raw: SdkService): Service | undefined {
     if (publicIp !== undefined) network.assignPublicIp = publicIp;
     service.network = network;
   }
-  if (raw.tags !== undefined) {
-    service.tags = raw.tags.flatMap(({ key, value }) => (key === undefined ? [] : [{ key, value: value ?? '' }]));
-  }
+  const tags = tagRowsOf(raw.tags);
+  if (tags !== undefined) service.tags = tags;
   service.deployments = (raw.deployments ?? []).flatMap((deployment) => {
     const read = deploymentOf(deployment);
     return read === undefined ? [] : [read];

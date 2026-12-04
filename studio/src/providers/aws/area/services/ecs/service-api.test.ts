@@ -127,7 +127,9 @@ describe('a described service', () => {
       { key: 'environment', value: 'dev' },
       { key: 'owner', value: '' },
     ];
-    engine.handle = () => ({ services: [rawService('api', { tags })] });
+    engine.handle = () => ({
+      services: [rawService('api', { tags: [tags[0], { key: '', value: 'ignored' }, { key: 'owner' }] })],
+    });
     expect(await getService(endpoint, 'dev', 'api', signal())).toEqual({
       found: true,
       service: {
@@ -174,6 +176,16 @@ describe('a described service', () => {
     const read = await getService(endpoint, 'dev', 'api', signal());
     expect(read.found && read.service.network).toBeUndefined();
   });
+
+  it.each([{ tags: [] }, { tags: [{ key: '', value: 'ignored' }, { value: 'no key' }] }])(
+    'omits tags when the described service has no usable tag rows (%j)',
+    async ({ tags }) => {
+      engine.handle = () => ({ services: [rawService('api', { tags })] });
+      const read = await getService(endpoint, 'dev', 'api', signal());
+      expect(read.found).toBe(true);
+      expect(read.found && read.service).not.toHaveProperty('tags');
+    },
+  );
 });
 
 describe('one service', () => {
