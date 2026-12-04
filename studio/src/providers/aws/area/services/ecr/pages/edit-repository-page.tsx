@@ -149,10 +149,7 @@ function EditForm({ name, arn, endpoint, connection, initial }: EditFormProps) {
     if (repository.status === 'rejected') {
       setReading({ kind: 'failed', failure: failureOf(repository.reason, DESCRIBE_REPOSITORIES) });
     } else if (repository.value.kind === 'not-found') {
-      setReading({
-        kind: 'failed',
-        failure: { kind: 'other', operation: DESCRIBE_REPOSITORIES, code: 'Repository not found' },
-      });
+      queryClient.setQueryData(ECR_KEYS.repository(endpoint, name), repository.value);
     } else if (tags.status === 'rejected') {
       setReading({ kind: 'failed', failure: failureOf(tags.reason, LIST_REPOSITORY_TAGS) });
     } else {
