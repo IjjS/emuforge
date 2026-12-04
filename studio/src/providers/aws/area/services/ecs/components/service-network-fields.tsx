@@ -212,7 +212,7 @@ export function ServiceNetworkFields({
       >
         <ChoiceMultiselect
           multiselectRef={groupsRef}
-          source={markMissing(securityGroupChoices(endpoint, vpc), groups.missing)}
+          source={markMissing({ ...securityGroupChoices(endpoint, vpc), ready: !checkingSubnet }, groups.missing)}
           connection={connection}
           things="security groups"
           placeholder="Choose security groups"

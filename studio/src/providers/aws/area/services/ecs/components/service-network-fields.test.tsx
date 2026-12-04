@@ -208,7 +208,7 @@ it('shows a rejected group list only in its picker', async () => {
   await choose('Subnets', 'subnet-a1');
   pick('Security groups').openDropdown();
 
-  const words = 'DescribeSecurityGroups was refused: Group list denied';
+  const words = /DescribeSecurityGroups was refused: Group list denied/;
   expect(await within(field('Security groups')).findByText(words)).toBeVisible();
   expect(within(field('Subnets')).queryByText(words)).not.toBeInTheDocument();
 });
