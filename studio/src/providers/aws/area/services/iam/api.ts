@@ -822,9 +822,11 @@ function requestFailureOf(error: unknown): IamFailure {
 /** A document that was read: its text, percent-decoded once; or the emulator holds no such policy. */
 export type InlineDocumentRead = { kind: 'found'; text: string } | { kind: 'not-found' };
 
-/** A managed policy's document: its text, the version's id and whether it is the default; or no such policy. */
+/** A managed policy version with or without document text, or no such policy. */
 export type ManagedDocumentRead =
-  { kind: 'found'; text: string; versionId: string; isDefault: boolean } | { kind: 'not-found' };
+  | { kind: 'found'; text: string; versionId: string; isDefault: boolean }
+  | { kind: 'no-document'; versionId: string; isDefault: boolean }
+  | { kind: 'not-found' };
 
 /** `NoSuchEntity` as "not found"; any other failure rejects as it came. */
 async function orNotFound<T>(read: Promise<T>): Promise<T | { kind: 'not-found' }> {
@@ -889,12 +891,14 @@ export function getPolicyDocument(
           client.send(new GetPolicyVersionCommand({ PolicyArn: arn, VersionId: asked }), { abortSignal }),
         signal,
       );
-      return {
-        kind: 'found',
-        text: decodeDocument(output.PolicyVersion?.Document),
+      const versionDetails = {
         versionId: text(output.PolicyVersion?.VersionId) ?? asked,
         isDefault: output.PolicyVersion?.IsDefaultVersion === true,
       };
+      const document = output.PolicyVersion?.Document;
+      return document === undefined
+        ? { kind: 'no-document', ...versionDetails }
+        : { kind: 'found', text: decodeDocument(document), ...versionDetails };
     })(),
   );
 }
