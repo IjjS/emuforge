@@ -791,13 +791,16 @@ export async function policyVersionsDirect(caller: Caller, port: number, arn: st
   );
 }
 
-/** The document of version `versionId` of `arn` (a direct `GetPolicyVersion`), percent-decoded once. */
-export async function policyVersionTextDirect(
+/**
+ * The document of version `versionId` of `arn` as a direct `GetPolicyVersion` reports it, percent-decoded once;
+ * `null` when the answer holds no `Document` member (issue 749, C2). A `Document` that is there but empty is `''`.
+ */
+export async function policyVersionDocumentDirect(
   caller: Caller,
   port: number,
   arn: string,
   versionId: string,
-): Promise<string> {
+): Promise<string | null> {
   const result = await iamResult(
     caller,
     port,
@@ -805,7 +808,18 @@ export async function policyVersionTextDirect(
     { PolicyArn: arn, VersionId: versionId },
     `${arn} ${versionId}`,
   );
-  return decodedOnce(textAt(result, 'PolicyVersion', 'Document') ?? '');
+  const document = textAt(result, 'PolicyVersion', 'Document');
+  return document === null ? null : decodedOnce(document);
+}
+
+/** The document of version `versionId` of `arn` (a direct `GetPolicyVersion`), percent-decoded once. */
+export async function policyVersionTextDirect(
+  caller: Caller,
+  port: number,
+  arn: string,
+  versionId: string,
+): Promise<string> {
+  return (await policyVersionDocumentDirect(caller, port, arn, versionId)) ?? '';
 }
 
 /** The document of the default version of `arn`, percent-decoded once. */
