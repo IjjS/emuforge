@@ -37,6 +37,10 @@ Until this is fixed, a whole check that holds IAM's checks cannot pass, on this 
 - The run of the push of `88e2058c` on GitHub Actions, emulator 1.0.1029, step `integration`, the same three checks:
   https://github.com/IjjS/emuforge/actions/runs/47012744390 (failed steps' log: `.pm/run/ci-88e2058c7.log`). It
   selected every service (`.pm/bin/_pmlib.py` is shared by the services).
+- The run of the push of `3a7c48e0` on GitHub Actions, emulator 1.0.1036, failed on the same three checks:
+  https://github.com/IjjS/emuforge/actions/runs/47256419785.
+- The run of the push of `57e353a7` on GitHub Actions, emulator 1.0.1036, failed on the same three checks:
+  https://github.com/IjjS/emuforge/actions/runs/47256944667.
 
 ## Steps to Reproduce
 
