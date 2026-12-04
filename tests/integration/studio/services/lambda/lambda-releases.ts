@@ -126,7 +126,7 @@ export async function chooseTarget(page: Page, target: string, inDialog = false)
 }
 export async function createAlias(page: Page, version: string) {
   await inCollection(page, 'Aliases', headerAction).click();
-  await page.locator(dialog.findInput().findNativeInput().toSelector()).fill('live');
+  await page.getByRole('dialog').getByRole('textbox', { name: 'Alias name', exact: true }).fill('live');
   await chooseTarget(page, version, true);
   await submitDialog(page, 'Create alias');
 }
