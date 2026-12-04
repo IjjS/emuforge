@@ -226,7 +226,7 @@ it('shows loading, renders record fields literally and appends a continuation in
   expect(row).toHaveTextContent(partitionKey, { normalizeWhitespace: false });
   expect(row?.querySelector('b')).toBeNull();
   expect(screen.getByRole('table', { name: 'Shard records' })).toBeVisible();
-  expect(screen.getByRole('columnheader', { name: 'Data' })).toHaveStyle({ minWidth: '32ch' });
+  expect(screen.getByRole('columnheader', { name: 'Data' }).style.minWidth).toBe('32ch');
   for (const rowIndex of [1, 2]) {
     expect(table?.findBodyCell(rowIndex, 3)?.getElement()).toHaveTextContent(creationDateText(arrival));
   }
