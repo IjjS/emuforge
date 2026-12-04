@@ -3774,7 +3774,12 @@ describe('the function’s tags alongside changes', () => {
       }
       expect(await screen.findByText('General configuration of orders saved.')).toBeVisible();
       expect(await screen.findByText('Reread tag')).toBeVisible();
-      expect(await screen.findByText('256 MB')).toBeVisible();
+      expect(
+        await screen.findByText(
+          (_text, element) =>
+            element?.classList.contains('aws-area-value-fixed') === true && element.textContent === '256 MB',
+        ),
+      ).toBeVisible();
     },
   );
 
@@ -3813,6 +3818,11 @@ describe('the function’s tags alongside changes', () => {
     await openConfiguration();
     expect(await screen.findByText(/ListTags/)).toBeVisible();
     expect(screen.getByText('Not implemented by the emulator')).toBeVisible();
-    expect(await screen.findByText('128 MB')).toBeVisible();
+    expect(
+      await screen.findByText(
+        (_text, element) =>
+          element?.classList.contains('aws-area-value-fixed') === true && element.textContent === '128 MB',
+      ),
+    ).toBeVisible();
   });
 });

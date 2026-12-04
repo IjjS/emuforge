@@ -2,6 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -140,16 +141,18 @@ function renderTab(
   const change: FunctionChange<void> = { isPending: false, error: undefined, mutate: vi.fn(), reset: vi.fn() };
   const view = (shown: LambdaFunction, available: boolean) =>
     inArea(
-      <QueryClientProvider client={client}>
-        <ConfigurationTab
-          fn={shown}
-          name={shown.name}
-          connection={CONNECTION}
-          ready={available}
-          tags={tags}
-          urlChanges={{ create: change, remove: change, onDeleteSettled: vi.fn() }}
-        />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ConfigurationTab
+            fn={shown}
+            name={shown.name}
+            connection={CONNECTION}
+            ready={available}
+            tags={tags}
+            urlChanges={{ create: change, remove: change, onDeleteSettled: vi.fn() }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
   const result = render(view(fn, ready));
   return {
@@ -239,6 +242,7 @@ describe('the actions of "Configuration"', () => {
       'Environment variables',
       'Function URL',
       'Layers',
+      'Tags',
     ]);
     const create = screen.getByRole('button', { name: 'Create function URL' });
     ensureAfterEdits(create);
