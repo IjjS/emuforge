@@ -226,13 +226,13 @@ it('shows loading, renders record fields literally and appends a continuation in
   expect(row).toHaveTextContent(partitionKey, { normalizeWhitespace: false });
   expect(row?.querySelector('b')).toBeNull();
   expect(screen.getByRole('table', { name: 'Shard records' })).toBeVisible();
+  expect(screen.getByRole('columnheader', { name: 'Data' })).toHaveStyle({ minWidth: '32ch' });
   for (const rowIndex of [1, 2]) {
     expect(table?.findBodyCell(rowIndex, 3)?.getElement()).toHaveTextContent(creationDateText(arrival));
   }
   expect(table?.findBodyCell(1, 4)?.getElement()).toHaveTextContent('9');
   expect(table?.findBodyCell(2, 4)?.getElement()).toHaveTextContent('0');
   expect(table?.findBodyCell(2, 5)?.getElement()).toHaveTextContent('-');
-  expect(table?.findBodyCell(1, 5)?.getElement()).toHaveStyle({ minWidth: '32ch' });
   expect(screen.getByText('hello ✓')).toBeVisible();
 
   read.mockResolvedValueOnce(page([record('103')]));
