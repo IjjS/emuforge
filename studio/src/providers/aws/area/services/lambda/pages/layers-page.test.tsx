@@ -524,8 +524,18 @@ it('offers optional compatibility fields and submits the chosen metadata', async
   const python = required(runtimes.findDropdown().findOptionByValue('python3.13'));
   expect(python.findLabel().getElement()).toHaveTextContent('Python 3.13');
   expect(python.findDescription()?.getElement()).toHaveTextContent('python3.13');
+  const filter = required(runtimes.findFilteringInput());
+  expect(filter.findNativeInput().getElement()).toHaveAccessibleName('Find runtimes');
+  filter.setInputValue('Node.js 22.x');
+  expect(runtimes.findDropdown().findOptions()).toHaveLength(1);
+  expect(runtimes.findDropdown().findOptionByValue('nodejs22.x')).not.toBeNull();
+  filter.setInputValue('unknown runtime');
+  expect(runtimes.findDropdown().findOptions()).toHaveLength(0);
+  expect(runtimes.findDropdown().findFooterRegion()?.getElement()).toHaveTextContent('No runtimes match');
+  filter.setInputValue('python3.13');
+  expect(runtimes.findDropdown().findOptions()).toHaveLength(1);
   runtimes.selectOptionByValue('python3.13');
-  fireEvent.click(runtimes.findTrigger().getElement());
+  runtimes.closeDropdown();
   architectures.openDropdown();
   expect(architectures.findDropdown().findOptions()).toHaveLength(2);
   for (const architecture of ['arm64', 'x86_64']) {
@@ -562,4 +572,48 @@ it('shows compatibility metadata and a dash for missing values in the versions l
     expect(table('Versions').findRows()[0]?.getElement()).toHaveTextContent(/Utilities.*python3.13.*arm64/);
     expect(table('Versions').findRows()[1]?.getElement()).toHaveTextContent(/---$/);
   });
+});
+
+it('keeps the version and compatibility together in a narrow row and copies the full ARN', async () => {
+  const versionArn = arn('long_layer_name_for_compatibility_reading', 2);
+  const writeText = vi.fn<(value: string) => Promise<void>>().mockResolvedValue(undefined);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(width < 688px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  versions.mockResolvedValue({
+    items: [
+      {
+        version: 2,
+        arn: versionArn,
+        description: 'Utilities',
+        runtimes: ['python3.13', 'nodejs22.x'],
+        architectures: ['arm64', 'x86_64'],
+      },
+    ],
+    nextMarker: undefined,
+  });
+
+  renderPage();
+  await select('beta');
+  const cell = await waitFor(() => required(table('Versions').findBodyCell(1, 1)));
+  expect(table('Versions').findBodyCell(1, 2)).toBeNull();
+  expect(cell.getElement()).toHaveTextContent(/^2/);
+  const pairs = required(cell.findKeyValuePairs()).findItems();
+  expect(
+    pairs.map((pair) => [pair.findLabel()?.getElement().textContent, pair.findValue()?.getElement().textContent]),
+  ).toEqual([
+    ['Description', 'Utilities'],
+    ['Compatible runtimes', 'python3.13, nodejs22.x'],
+    ['Compatible architectures', 'arm64, x86_64'],
+  ]);
+  const copy = required(cell.findCopyToClipboard()).findCopyButton().getElement();
+  expect(copy).toHaveAccessibleName('Copy version ARN');
+  fireEvent.click(copy);
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(versionArn));
 });

@@ -279,6 +279,25 @@ describe('the dialog "Edit runtime settings"', () => {
     }
   });
 
+  it('filters runtimes by display name and identifier', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    const runtime = field(dialog, 'Runtime').findControl()?.findSelect();
+    runtime?.openDropdown();
+    const filter = runtime?.findFilteringInput();
+    expect(filter?.findNativeInput().getElement()).toHaveAccessibleName('Find runtimes');
+
+    filter?.setInputValue('Node.js 22.x');
+    expect(runtime?.findDropdown().findOptions()).toHaveLength(1);
+    expect(runtime?.findDropdown().findOptionByValue('nodejs22.x')).not.toBeNull();
+    filter?.setInputValue('python3.13');
+    expect(runtime?.findDropdown().findOptions()).toHaveLength(1);
+    expect(runtime?.findDropdown().findOptionByValue('python3.13')).not.toBeNull();
+    filter?.setInputValue('unknown runtime');
+    expect(runtime?.findDropdown().findOptions()).toHaveLength(0);
+    expect(runtime?.findDropdown().findFooterRegion()?.getElement()).toHaveTextContent('No runtimes match');
+  });
+
   it('keeps a runtime absent from the list selected and described', async () => {
     renderDialog({ fn: { ...ORDERS, runtime: 'custom-runtime' } });
     const dialog = await openDialog();

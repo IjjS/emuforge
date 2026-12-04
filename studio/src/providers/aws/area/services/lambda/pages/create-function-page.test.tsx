@@ -530,6 +530,22 @@ const ROLE_NAME = /^orders-role-[a-z0-9]{8}$/;
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('the form as it opens', () => {
+  it('filters runtimes by display name and identifier', async () => {
+    await openForm();
+    const runtime = selectOf('Runtime');
+    runtime.openDropdown();
+    const filter = runtime.findFilteringInput();
+    expect(filter?.findNativeInput().getElement()).toHaveAccessibleName('Find runtimes');
+
+    filter?.setInputValue('Node.js 22.x');
+    expect(optionTexts('Runtime')).toEqual([expect.stringContaining('nodejs22.x')]);
+    filter?.setInputValue('python3.13');
+    expect(optionTexts('Runtime')).toEqual([expect.stringContaining('Python 3.13')]);
+    filter?.setInputValue('unknown runtime');
+    expect(optionTexts('Runtime')).toEqual([]);
+    expect(dropdownStatus('Runtime')).toContain('No runtimes match');
+  });
+
   it('the h1, "Basic information" with its three fields as they start, "Permissions" with "Create default role" chosen, no "Existing role", the two buttons, nothing asked of IAM', async () => {
     await openForm();
 

@@ -1,15 +1,17 @@
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import FileUpload from '@cloudscape-design/components/file-upload';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Multiselect from '@cloudscape-design/components/multiselect';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import {
   bindAwsMutationAuthorization,
@@ -40,6 +42,17 @@ import { runtimeOptions } from '../runtimes';
 export const LAYERS_TITLE = 'Layers';
 const PUBLISH = 'Publish layer version';
 const UNAVAILABLE = 'Not implemented by the emulator';
+const NARROW_VIEWPORT = '(width < 688px)';
+
+function subscribeToNarrowViewport(onChange: () => void) {
+  const media = window.matchMedia?.(NARROW_VIEWPORT);
+  media?.addEventListener('change', onChange);
+  return () => media?.removeEventListener('change', onChange);
+}
+
+function isNarrowViewport() {
+  return window.matchMedia?.(NARROW_VIEWPORT).matches ?? false;
+}
 
 const LAYER_COLUMNS: TableProps.ColumnDefinition<LayerSummary>[] = [
   {
@@ -67,9 +80,7 @@ const ARCHITECTURES = (['x86_64', 'arm64'] as const).map((value) => ({
   description: `The function reports architecture ${value}.`,
 }));
 
-const VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersionDetail>[] = [
-  { id: 'version', header: 'Version', isRowHeader: true, cell: ({ version }) => String(version) },
-  { id: 'arn', header: 'Version ARN', cell: ({ arn }) => <ValueText kind="address" value={arn} /> },
+const COMPATIBILITY_COLUMNS = [
   {
     id: 'description',
     header: 'Description',
@@ -84,6 +95,36 @@ const VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersionDetail>[] = [
     id: 'architectures',
     header: 'Compatible architectures',
     cell: ({ architectures }) => <ValueText kind="text" value={architectures?.join(', ')} none="-" />,
+  },
+] satisfies TableProps.ColumnDefinition<LayerVersionDetail>[];
+
+const VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersionDetail>[] = [
+  { id: 'version', header: 'Version', isRowHeader: true, cell: ({ version }) => String(version) },
+  { id: 'arn', header: 'Version ARN', cell: ({ arn }) => <ValueText kind="address" value={arn} /> },
+  ...COMPATIBILITY_COLUMNS,
+];
+
+const NARROW_VERSION_COLUMNS: TableProps.ColumnDefinition<LayerVersionDetail>[] = [
+  {
+    id: 'version',
+    header: 'Version',
+    isRowHeader: true,
+    cell: (item) => (
+      <SpaceBetween size="xs">
+        <Box variant="strong">{item.version}</Box>
+        <KeyValuePairs
+          columns={1}
+          items={COMPATIBILITY_COLUMNS.map(({ header, cell }) => ({ label: header, value: cell(item) }))}
+        />
+        <CopyToClipboard
+          copyButtonText="Copy version ARN"
+          copySuccessText="Version ARN copied"
+          copyErrorText="Version ARN could not be copied"
+          textToCopy={item.arn}
+          popoverRenderWithPortal={false}
+        />
+      </SpaceBetween>
+    ),
   },
 ];
 
@@ -180,6 +221,7 @@ export function LayersPage({ connection }: { connection: AreaConnection }) {
 }
 
 function LayerWorkspace({ connection, scope }: { connection: AreaConnection; scope: string }) {
+  const narrow = useSyncExternalStore(subscribeToNarrowViewport, isNarrowViewport);
   const connected = connection.result?.kind === 'connected';
   const endpoint = connection.engineOrigin;
   const options = { endpoint, scope };
@@ -256,7 +298,7 @@ function LayerWorkspace({ connection, scope }: { connection: AreaConnection; sco
         <Table
           items={versions.items ?? []}
           trackBy="arn"
-          columnDefinitions={VERSION_COLUMNS}
+          columnDefinitions={narrow ? NARROW_VERSION_COLUMNS : VERSION_COLUMNS}
           wrapLines
           ariaLabels={{ tableLabel: 'Versions' }}
           loading={versions.loading}
@@ -423,6 +465,9 @@ function PublishDialog({
               selectedOptions={runtimes}
               disabled={busy}
               placeholder="Choose runtimes"
+              filteringType="auto"
+              filteringAriaLabel="Find runtimes"
+              noMatch="No runtimes match"
               deselectAriaLabel={({ label }) => `Remove ${label ?? ''}`}
               onChange={({ detail }) =>
                 setRuntimes(

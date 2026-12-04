@@ -545,6 +545,9 @@ export function CreateFunctionPage({ connection }: ScreenPageProps) {
                       selectedOption={runtime}
                       onChange={({ detail }) => handleRuntimeChange(detail.selectedOption)}
                       options={RUNTIME_OPTIONS}
+                      filteringType="auto"
+                      filteringAriaLabel="Find runtimes"
+                      noMatch="No runtimes match"
                     />
                   </FormField>
                   <FormField label={ARCHITECTURE}>
