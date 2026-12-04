@@ -16,11 +16,11 @@ import {
   LIST_LAYER_VERSIONS,
   PUBLISH_LAYER_VERSION,
   listLayers,
-  listLayerVersions,
+  listLayerVersionDetails,
   publishLayerVersion,
   type LayerPage,
   type LayerSummary,
-  type LayerVersion,
+  type LayerVersionDetail,
 } from '../layer-api';
 import { storedZip } from '../zip';
 import { LayersPage } from './layers-page';
@@ -28,12 +28,12 @@ import { LayersPage } from './layers-page';
 vi.mock('../layer-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../layer-api')>()),
   listLayers: vi.fn(),
-  listLayerVersions: vi.fn(),
+  listLayerVersionDetails: vi.fn(),
   publishLayerVersion: vi.fn(),
 }));
 
 const list = vi.mocked(listLayers);
-const versions = vi.mocked(listLayerVersions);
+const versions = vi.mocked(listLayerVersionDetails);
 const publish = vi.mocked(publishLayerVersion);
 const engineOrigin = 'http://127.0.0.1:9565';
 const layers: LayerPage<LayerSummary> = {
@@ -48,7 +48,7 @@ function arn(name: string, version: number) {
   return `arn:aws:lambda:us-east-1:000000000000:layer:${name}:${String(version)}`;
 }
 
-function versionsFor(name: string, version: number): LayerPage<LayerVersion> {
+function versionsFor(name: string, version: number): LayerPage<LayerVersionDetail> {
   return { items: [{ arn: arn(name, version), version }], nextMarker: undefined };
 }
 
@@ -218,7 +218,7 @@ it('shows loading before revealing the first publication action for an empty res
 });
 
 it('shows only beta versions when an earlier alpha request answers after the selection changed', async () => {
-  const alpha = holdRead<LayerVersion>();
+  const alpha = holdRead<LayerVersionDetail>();
   versions.mockReturnValueOnce(alpha.promise);
   renderPage();
 
@@ -246,7 +246,7 @@ it('requires both a layer name and a ZIP file', async () => {
 
 it('keeps the reported publication result after versions and then the listing refresh', async () => {
   const listing = holdRead<LayerSummary>();
-  const refreshedVersions = holdRead<LayerVersion>();
+  const refreshedVersions = holdRead<LayerVersionDetail>();
   list.mockResolvedValueOnce(layers).mockReturnValueOnce(listing.promise);
   versions.mockResolvedValueOnce(versionsFor('beta', 1)).mockReturnValueOnce(refreshedVersions.promise);
   renderPage();
@@ -292,7 +292,7 @@ it('keeps the republished layer when the first catalogue response arrives last',
 });
 
 it('keeps the republished version when its first version response arrives last', async () => {
-  const stale = holdRead<LayerVersion>();
+  const stale = holdRead<LayerVersionDetail>();
   list.mockResolvedValueOnce(layers).mockResolvedValueOnce(publishedLayers);
   versions.mockReturnValueOnce(stale.promise).mockResolvedValueOnce(versionsFor('beta', 2));
   renderPage();
@@ -501,4 +501,65 @@ it('remembers a version read 501 when returning to the layer within the same con
   await unavailableRead('Versions', LIST_LAYER_VERSIONS);
 
   expect(versions.mock.calls.map(([, name]) => name)).toEqual(['beta', 'alpha']);
+});
+
+it('offers optional compatibility fields and submits the chosen metadata', async () => {
+  renderPage();
+  const dialog = await openPublish();
+  const field = (label: string) =>
+    required(
+      dialog
+        .findContent()
+        .findAllFormFields()
+        .find((entry) => entry.findLabel()?.getElement().textContent === label),
+    );
+  const description = required(field('Description').findControl()?.findInput()).findNativeInput().getElement();
+  const runtimes = required(field('Compatible runtimes').findControl()?.findMultiselect());
+  const architectures = required(field('Compatible architectures').findControl()?.findMultiselect());
+  expect(description).toHaveValue('');
+  expect(runtimes.findTokens()).toHaveLength(0);
+  expect(architectures.findTokens()).toHaveLength(0);
+  runtimes.openDropdown();
+  expect(runtimes.findDropdown().findOptions()).toHaveLength(46);
+  expect(runtimes.findDropdown().findOptionByValue('python3.13')?.getElement()).toHaveTextContent(
+    'Python 3.13 python3.13',
+  );
+  runtimes.selectOptionByValue('python3.13');
+  fireEvent.click(runtimes.findTrigger().getElement());
+  architectures.openDropdown();
+  expect(architectures.findDropdown().findOptions()).toHaveLength(2);
+  for (const architecture of ['arm64', 'x86_64']) {
+    expect(architectures.findDropdown().findOptionByValue(architecture)?.getElement()).toHaveTextContent(
+      `The function reports architecture ${architecture}.`,
+    );
+  }
+  architectures.selectOptionByValue('arm64');
+  fireEvent.change(description, { target: { value: 'Utilities' } });
+  fireEvent.change(nameInput(dialog), { target: { value: 'beta' } });
+  chooseZip(dialog);
+  fireEvent.click(submitButton(dialog));
+
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(engineOrigin, 'beta', expect.any(Uint8Array), expect.any(AbortSignal), {
+      description: 'Utilities',
+      runtimes: ['python3.13'],
+      architectures: ['arm64'],
+    }),
+  );
+});
+
+it('shows compatibility metadata and a dash for missing values in the versions list', async () => {
+  versions.mockResolvedValue({
+    items: [
+      { version: 2, arn: arn('beta', 2), description: 'Utilities', runtimes: ['python3.13'], architectures: ['arm64'] },
+      { version: 1, arn: arn('beta', 1) },
+    ],
+    nextMarker: undefined,
+  });
+  renderPage();
+  await select('beta');
+  await waitFor(() => {
+    expect(table('Versions').findRows()[0]?.getElement()).toHaveTextContent(/Utilities.*python3.13.*arm64/);
+    expect(table('Versions').findRows()[1]?.getElement()).toHaveTextContent(/---$/);
+  });
 });

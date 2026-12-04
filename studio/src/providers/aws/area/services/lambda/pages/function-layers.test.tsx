@@ -1,6 +1,6 @@
 import createWrapper, { type ElementWrapper, type ModalWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -213,10 +213,10 @@ function cancelDialog(dialog: ModalWrapper) {
   fireEvent.click(dialogButton(dialog, 0, 'Cancel'));
 }
 
-type Picker = 'Layer name' | 'Version';
+type Picker = 'Layer' | 'Version';
 
 function picker(dialog: ModalWrapper, label: Picker) {
-  const field = required(dialog.findContent().findAllFormFields()[label === 'Layer name' ? 0 : 1], label);
+  const field = required(dialog.findContent().findAllFormFields()[label === 'Layer' ? 0 : 1], label);
   expect(field.findLabel()?.getElement()).toHaveTextContent(label);
   return required(field.findControl()?.findSelect(), `the ${label} selector`);
 }
@@ -225,12 +225,13 @@ async function choose(dialog: ModalWrapper, label: Picker, value: string, select
   const select = picker(dialog, label);
   const trigger = select.findTrigger().getElement();
   await waitFor(() => expect(trigger).toBeEnabled());
-  select.openDropdown();
+  if (trigger.getAttribute('aria-expanded') !== 'true') select.openDropdown();
+  await waitFor(() => required(select.findDropdown().findOptionByValue(value), value));
   select.selectOptionByValue(value);
   expect(trigger).toHaveTextContent(selectedLabel);
 }
 
-const chooseLayer = (dialog: ModalWrapper) => choose(dialog, 'Layer name', 'tools', 'tools');
+const chooseLayer = (dialog: ModalWrapper) => choose(dialog, 'Layer', 'tools', 'tools');
 const chooseVersion = (dialog: ModalWrapper) => choose(dialog, 'Version', OLDER, '1');
 
 async function chooseOlderVersion(dialog: ModalWrapper) {
@@ -238,10 +239,9 @@ async function chooseOlderVersion(dialog: ModalWrapper) {
   await chooseVersion(dialog);
 }
 
-async function nextPage(dialog: ModalWrapper, index: number, label: string) {
-  const pagination = await waitFor(() => required(dialog.findContent().findAllPaginations()[index], label));
-  expect(pagination.getElement()).toHaveAccessibleName(label);
-  fireEvent.click(pagination.findNextPageButton().getElement());
+async function nextPage(dialog: ModalWrapper, label: Picker) {
+  picker(dialog, label).openDropdown();
+  fireEvent.click(await within(dialog.getElement()).findByRole('button', { name: 'Load more' }));
 }
 
 function attachedArns() {
@@ -399,10 +399,10 @@ it('appends an older version from later pages and keeps the existing order', asy
   open();
   const dialog = await openAdd();
   expect(picker(dialog, 'Version').findTrigger().getElement()).toBeDisabled();
-  expect(picker(dialog, 'Version').findPlaceholder()?.getElement()).toHaveTextContent('Select a layer first');
-  await nextPage(dialog, 0, 'Layer name pages');
+  expect(picker(dialog, 'Version').findPlaceholder()?.getElement()).toHaveTextContent('Choose Layer first');
+  await nextPage(dialog, 'Layer');
   await chooseLayer(dialog);
-  await nextPage(dialog, 1, 'Version pages');
+  await nextPage(dialog, 'Version');
   await chooseVersion(dialog);
   fireEvent.click(dialogSubmit(dialog));
 
@@ -510,7 +510,7 @@ it('disables addition and removal while the function is updating', async () => {
 });
 
 describe.each([
-  { label: 'Layer name', resource: 'layers', operation: 'ListLayers', path: LAYERS, mock: 'layerAnswer' },
+  { label: 'Layer', resource: 'layers', operation: 'ListLayers', path: LAYERS, mock: 'layerAnswer' },
   {
     label: 'Version',
     resource: 'layer versions',
@@ -527,18 +527,16 @@ describe.each([
     open();
     const dialog = await openAdd();
     if (path === VERSIONS) await chooseLayer(dialog);
-
-    const retry = await expectReadFailure(
-      () => dialog.findContent(),
-      `Could not load ${resource}.`,
-      new RegExp(`${operation} returned InvalidParameterValueException`),
+    const select = picker(dialog, label);
+    select.openDropdown();
+    await within(dialog.getElement()).findByText(
+      new RegExp(`The ${resource} could not be loaded: InvalidParameterValueException`),
     );
-    expect(picker(dialog, label).findTrigger().getElement()).toBeDisabled();
     expect(dialogSubmit(dialog)).toBeDisabled();
     const other = path === LAYERS ? VERSIONS : LAYERS;
     const otherCount = engine.count(other);
-    fireEvent.click(retry);
-    await waitFor(() => expect(picker(dialog, label).findTrigger().getElement()).toBeEnabled());
+    fireEvent.click(within(dialog.getElement()).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(select.findDropdown().findOptions().length).toBeGreaterThan(0));
     expect(engine.count(path)).toBe(2);
     expect(engine.count(other)).toBe(otherCount);
     if (path === LAYERS) await chooseLayer(dialog);
@@ -546,32 +544,26 @@ describe.each([
     expect(dialogSubmit(dialog)).toBeEnabled();
   });
 
-  it('keeps the 501 notice and disabled controls when Configuration unmounts and reopens', async () => {
+  it('keeps the 501 notice and blocks submission when Configuration unmounts and reopens', async () => {
     engine[mock] = () => error(501, 'NotImplemented');
     open();
-    const dialog = await openAdd();
-    if (path === VERSIONS) await chooseLayer(dialog);
+    async function showRefusal() {
+      const dialog = await openAdd();
+      if (path === VERSIONS) await chooseLayer(dialog);
+      picker(dialog, label).openDropdown();
+      await within(dialog.getElement()).findByText(new RegExp(`Not implemented by the emulator.*for ${operation}`));
+      expect(dialogSubmit(dialog)).toBeDisabled();
+      return dialog;
+    }
 
-    const header = 'Not implemented by the emulator';
-    const message = new RegExp(`The emulator answered 501 Not Implemented for ${operation}\\.`);
-    const retry = await expectReadFailure(() => dialog.findContent(), header, message);
-    expect(picker(dialog, label).findTrigger().getElement()).toBeDisabled();
-    expect(dialogSubmit(dialog)).toBeDisabled();
+    const dialog = await showRefusal();
     const attempts = engine.count(path);
-    expect(retry).toBeDisabled();
-    fireEvent.click(retry);
-    fireEvent.click(dialogSubmit(dialog));
     cancelDialog(dialog);
     const tabs = required(page.findTabs(), 'function tabs');
     fireEvent.click(required(tabs.findTabLinkById('code'), 'the Code tab').getElement());
     await waitFor(() => expect(layersTable()).toBeUndefined());
     fireEvent.click(required(tabs.findTabLinkById('configuration'), 'the Configuration tab').getElement());
-    const reopened = await openAdd();
-    if (path === VERSIONS) await chooseLayer(reopened);
-    const reopenedRetry = await expectReadFailure(() => reopened.findContent(), header, message);
-    expect(picker(reopened, label).findTrigger().getElement()).toBeDisabled();
-    expect(dialogSubmit(reopened)).toBeDisabled();
-    expect(reopenedRetry).toBeDisabled();
+    await showRefusal();
     expect(engine.count(path)).toBe(attempts);
     expect(engine.updates).toEqual([]);
   });
@@ -621,4 +613,58 @@ it('keeps both mutation actions visible and disabled after an update 501', async
   expect(page.findModal()).toBeNull();
   expect(engine.count(CONFIG, 'PUT')).toBe(attempts);
   await expectAttached([FIRST]);
+});
+
+it('describes available layer versions, hides attached layers, and reads again on opening', async () => {
+  engine.attached = [FIRST];
+  const toolArn = OLDER.slice(0, OLDER.lastIndexOf(':'));
+  const tool = {
+    LayerName: 'tools',
+    LayerArn: toolArn,
+    LatestMatchingVersion: { Version: 2, Description: 'Tools for Python' },
+  };
+  const attached = { LayerName: 'zeta', LayerArn: FIRST.slice(0, FIRST.lastIndexOf(':')) };
+  engine.layerAnswer = () => Response.json({ Layers: [attached, tool, { LayerName: 'alpha' }] });
+  engine.versionsAnswer = () =>
+    Response.json({
+      LayerVersions: [
+        {
+          Version: 1,
+          LayerVersionArn: OLDER,
+          Description: 'Utilities',
+          CompatibleRuntimes: ['python3.13'],
+          CompatibleArchitectures: ['arm64'],
+        },
+        { Version: 2, LayerVersionArn: arn('tools', 2), CompatibleArchitectures: ['x86_64'] },
+      ],
+    });
+  open();
+  const dialog = await openAdd();
+  const layers = picker(dialog, 'Layer');
+  layers.openDropdown();
+  await waitFor(() =>
+    expect(layers.findDropdown().findOptionByValue(toolArn)?.getElement()).toHaveTextContent(
+      'Latest version 2 · Tools for Python',
+    ),
+  );
+  expect(layers.findDropdown().findOptions()).toHaveLength(2);
+  layers.selectOptionByValue(toolArn);
+  const versions = picker(dialog, 'Version');
+  versions.openDropdown();
+  await waitFor(() =>
+    expect(versions.findDropdown().findOptionByValue(OLDER)?.getElement()).toHaveTextContent(
+      'Utilities · python3.13 · arm64',
+    ),
+  );
+  expect(versions.findDropdown().findOptionByValue(arn('tools', 2))?.getElement()).toHaveTextContent('x86_64');
+  versions.selectOptionByValue(OLDER);
+  expect(dialogSubmit(dialog)).toBeEnabled();
+  await choose(dialog, 'Layer', 'alpha', 'alpha');
+  expect(dialogSubmit(dialog)).toBeDisabled();
+  expect(picker(dialog, 'Version').findPlaceholder()?.getElement()).toHaveTextContent('Choose a version');
+
+  engine.layerAnswer = () => Response.json({ Layers: [attached] });
+  layers.openDropdown();
+  await within(dialog.getElement()).findByText('No layers in the emulator that this function does not have');
+  expect(engine.count(LAYERS)).toBe(3);
 });
