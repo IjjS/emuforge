@@ -156,6 +156,38 @@ it('shows Cloudscape’s sticky Name divider when scrolling an overflowing table
   }
 });
 
+it.each([
+  { width: 390, items: first.items, hint: true },
+  { width: 1280, items: first.items, hint: false },
+  { width: 390, items: [], hint: false },
+])('shows the scroll hint only when rows overflow at width $width (hint: $hint)', async ({ width, items, hint }) => {
+  // jsdom does not measure the table's scroll pane.
+  const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? 850 : 0;
+  });
+  const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? width : 0;
+  });
+  try {
+    read.mockResolvedValueOnce({ items });
+    const { table } = renderPage();
+    await waitFor(() => expect(table.findLoadingText()).toBeNull());
+    expect(table.findRows()).toHaveLength(items.length);
+    const description = table.findHeaderSlot()?.findHeader()?.findDescription();
+    const name = hint ? 'Repositories. Scroll sideways for more columns.' : 'Repositories';
+    expect(screen.getByRole('table')).toHaveAccessibleName(name);
+    if (hint) {
+      expect(description?.getElement()).toBeVisible();
+      expect(description?.getElement()).toHaveTextContent('Scroll sideways for more columns.');
+    } else {
+      expect(description).toBeNull();
+    }
+  } finally {
+    scrollWidth.mockRestore();
+    clientWidth.mockRestore();
+  }
+});
+
 it('offers Create repository from an empty first page', async () => {
   read.mockResolvedValueOnce({ items: [] });
   const { table } = renderPage();
