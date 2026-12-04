@@ -2,6 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Page } from '@playwright/test';
 import { expect, startStack, type Ctx } from '../../support';
 import { directIam, directSqs, type DirectAnswer } from '../../support/aws-clients-general';
+import { formField, openSelect } from '../../support/form-choices';
 import { checkPrefix } from '../../support/service-screens';
 import { lambdaDirect, LambdaSeeded } from './lambda';
 import { functionPath } from './lambda-list';
@@ -95,7 +96,6 @@ export async function eventFixture(ctx: Ctx, tag: string, grant = true) {
 
 const table = createWrapper('[role="tabpanel"]').findTable();
 const modal = createWrapper().findModal();
-const dialog = createWrapper(modal.toSelector());
 export const action = (page: Page, name: string) =>
   page.getByRole('group', { name: 'Event source mapping actions' }).getByRole('button', { name, exact: true });
 
@@ -104,9 +104,15 @@ export async function openSources(page: Page, name: string) {
   await expect(action(page, 'Refresh')).toBeEnabled();
 }
 
+/** Adds the queue `arn` as an event source: the source type "SQS queue" by its value, then the queue by its value, the ARN. */
 export async function addSource(page: Page, arn: string) {
   await action(page, 'Add event source').click();
-  await page.locator(dialog.findInput().findNativeInput().toSelector()).fill(arn);
+  const scope = page.locator(modal.toSelector());
+  const type = await openSelect(formField(scope, 'Source type'));
+  await type.choose('sqs');
+  const queue = await openSelect(formField(scope, 'Queue'));
+  await queue.loadUntil(arn);
+  await queue.choose(arn);
   await submitDialog(page, 'Add event source');
   await expect(page.locator(modal.toSelector())).toBeHidden();
 }

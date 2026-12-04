@@ -107,3 +107,69 @@ test('studio.lambda-request-list-layer-versions-pages', async ({ ctx, studio }) 
     'no version is on both pages',
   ).toEqual([]);
 });
+
+// Issue 680 (test-criteria/lambda.md): what the publish form gives beside the file, and the two reads that show it.
+test('studio.lambda-request-publish-layer-with-compatibility', async ({ ctx, studio }) => {
+  const { port, prefix } = seeded(ctx, 'rq-compat');
+  const api = await layerApi(studio);
+  const direct = layers(ctx, port);
+  const name = direct.owned(`${prefix}-layer`);
+  const compatibility = {
+    description: 'Published with compatibility',
+    runtimes: ['python3.12', 'python3.13'],
+    architectures: ['arm64'],
+  };
+
+  const published = await api.publishLayerVersion(
+    studio.endpoint,
+    name,
+    new Uint8Array(layerZip('compatible')),
+    studio.signal,
+    compatibility,
+  );
+  expect(published, 'the result names the layer and its version').toEqual({ name, version: expect.any(Number) });
+
+  // What the emulator reports of the version, asked directly.
+  const reported = (await direct.allVersions(name)) as unknown as {
+    Version: number;
+    LayerVersionArn: string;
+    Description?: string;
+    CompatibleRuntimes?: string[];
+    CompatibleArchitectures?: string[];
+  }[];
+  expect(
+    reported.map((version) => ({
+      version: version.Version,
+      description: version.Description,
+      runtimes: version.CompatibleRuntimes,
+      architectures: version.CompatibleArchitectures,
+    })),
+    'the emulator reports the three values',
+  ).toEqual([{ version: published.version, ...compatibility }]);
+
+  expect(
+    (await api.listLayerVersionDetails(studio.endpoint, name, undefined, studio.signal)).items,
+    'the versions, as the versions list reads them',
+  ).toEqual(
+    reported.map((version) => ({
+      version: version.Version,
+      arn: version.LayerVersionArn,
+      description: version.Description,
+      runtimes: version.CompatibleRuntimes,
+      architectures: version.CompatibleArchitectures,
+    })),
+  );
+
+  let listed: { name: string; latestVersion: number | undefined; description?: string } | undefined;
+  let marker: string | undefined;
+  for (let pages = 0; pages < 100 && listed === undefined; pages++) {
+    const page = await api.listLayerDetails(studio.endpoint, marker, studio.signal);
+    listed = page.items.find((layer) => layer.name === name);
+    marker = page.nextMarker;
+    if (marker === undefined) break;
+  }
+  expect(
+    listed && { name: listed.name, latestVersion: listed.latestVersion, description: listed.description },
+    "the layers, as \"Add a layer\" reads them: the layer with its latest version's description",
+  ).toEqual({ name, latestVersion: published.version, description: reported[0]?.Description });
+});

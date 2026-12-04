@@ -6,6 +6,9 @@
 // alone of this file's checks: the form's requests are held by `lambda-functions.requests.spec.ts`, and what the
 // form does with their answers by Studio's unit tests.
 //
+// `studio.lambda-function-create-with-what-was-chosen` (issue 680, test-criteria/lambda.md): the same core scenario
+// through the fields the form chooses from the emulator: a role, a key, a subnet and a security group made outside.
+//
 // Other checks make functions and roles on the run's emulator at the same time, so every name here is under the
 // check's prefix `<p>`, and "nothing new in the emulator" compares the functions and roles a refused form could
 // have made: those under `<p>`, and roles whose name starts with "-role-" (what "Create default role" would name for
@@ -31,13 +34,25 @@ import {
 } from './services/lambda/lambda';
 import { applyFilter, expectNames, flashTexts, functionPath, openList } from './services/lambda/lambda-list';
 import {
+  allowEverything,
+  functionTagsDirect,
+  LambdaNetwork,
+  makeKey,
+  roleTrusting,
+} from './services/lambda/lambda-given';
+import {
   BEING_CREATED,
+  chooseExistingRole,
   createdFlash,
   createForm,
+  existingRoleField,
   fillForm,
+  fillOptional,
   openCreateForm,
   runtimeOf,
+  USE_ANOTHER_ROLE,
 } from './services/lambda/lambda-page';
+import { openSelect } from './support/form-choices';
 import { Lines } from './support/lines';
 import { checkPrefix, appeared, watchText } from './support/service-screens';
 
@@ -168,7 +183,7 @@ test('studio.lambda-function-create-appears-in-the-emulator', async ({ ctx, page
         const name = `${p}-${tag}`;
         const runtime = runtimeOf(label);
         await openCreateForm(page);
-        await fillForm(page, { name, runtime: label, architecture: 'arm64', role: roleName });
+        await fillForm(page, { name, runtime: label, architecture: 'arm64', role: { name: roleName, arn: roleArn } });
         await createAndOpen(page, name);
         made.push(name);
         await expectFlash(page, [createdFlash(name, null)], `the Flashbar "${createdFlash(name, null)}"`);
@@ -213,4 +228,77 @@ test('studio.lambda-function-create-appears-in-the-emulator', async ({ ctx, page
 
 // ---------------------------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------------------------
+test('studio.lambda-function-create-with-what-was-chosen', async ({ ctx, page }) => {
+  test.setTimeout(300_000);
+  const stack = await startStack(ctx);
+  const port = stack.emulatorPort;
+  const lines = new Lines(ctx);
+  const p = checkPrefix(ctx, 'lfc-chosen');
+  // Given, made outside. The network first: it goes after the function placed in it.
+  const network = await LambdaNetwork.make(ctx, port, p, 86);
+  const seeded = new LambdaSeeded(ctx, port, p);
+  const role = { name: `${p}-trusts-lambda`, arn: await seeded.role(`${p}-trusts-lambda`) };
+  await allowEverything(ctx, port, role.name);
+  const other = await roleTrusting(ctx, port, `${p}-trusts-ecs`, 'ecs-tasks.amazonaws.com');
+  const key = await makeKey(ctx, port);
+  const name = `${p}-fn`;
+
+  await lines.line(
+    'On Create function the developer chooses "Use another role" → the role that trusts Lambda is offered and the other role is not offered',
+    async () => {
+      await openCreateForm(page);
+      await createForm(page).radio(USE_ANOTHER_ROLE).check(ACTION);
+      const list = await openSelect(existingRoleField(page));
+      await list.readToEnd();
+      await list.expectOption(role.arn, role.name);
+      await list.expectNone(other);
+      await list.close();
+    },
+  );
+
+  await lines.line(
+    "The developer chooses that role, gives a description and a memory size, one variable, the key, the subnet and the group and one tag, and creates the function → Studio shows the function's page, and the emulator reports the function with that role, description, memory, variable, key, subnet and group (`GetFunctionConfiguration`) and the tag (`ListTags`)",
+    async () => {
+      await createForm(page).name.fill(name, ACTION);
+      await chooseExistingRole(page, role);
+      await fillOptional(page, {
+        description: 'Chosen from the emulator',
+        memory: '256',
+        variable: ['STAGE', 'check'],
+        key,
+        network: { subnet: network.subnetId, group: network.groupId },
+        tag: ['team', 'checks'],
+      });
+      await createAndOpen(page, name);
+      const c = await functionConfigurationDirect(ctx, port, name);
+      expect(c, `a direct GetFunctionConfiguration ${name}`).not.toBeNull();
+      if (c === null) return;
+      const vpc = c.VpcConfig as { SubnetIds?: string[]; SecurityGroupIds?: string[] } | undefined;
+      expect(
+        {
+          role: c.Role,
+          description: c.Description,
+          memory: c.MemorySize,
+          variables: c.Environment?.Variables,
+          key: c.KMSKeyArn,
+          subnets: vpc?.SubnetIds,
+          groups: vpc?.SecurityGroupIds,
+        },
+        `what ${name} was created with`,
+      ).toEqual({
+        role: role.arn,
+        description: 'Chosen from the emulator',
+        memory: 256,
+        variables: { STAGE: 'check' },
+        key,
+        subnets: [network.subnetId],
+        groups: [network.groupId],
+      });
+      expect(await functionTagsDirect(ctx, port, c.FunctionArn), `a direct ListTags of ${name}`).toEqual({
+        team: 'checks',
+      });
+    },
+  );
+
+  lines.end();
+});

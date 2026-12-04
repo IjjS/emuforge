@@ -4,6 +4,7 @@
 // Every value of the emulator's a check compares is read from the emulator in the run.
 
 import { expect, test } from './support/request-check';
+import { checkPrefix } from './support/service-screens';
 import {
   attachedPoliciesDirect,
   CHECK_ANSWER,
@@ -18,12 +19,20 @@ import {
   isGreeting,
   listFunctionsDirect,
   listFunctionsPage,
+  lambdaDirect,
   listRolesDirect,
-  listRolesPage,
   removeRoleDirect,
   settledFunction,
   storedZip,
 } from './services/lambda/lambda';
+import {
+  allowEverything,
+  functionTagsDirect,
+  LambdaNetwork,
+  makeKey,
+  roleTrusting,
+  tagFunctionDirect,
+} from './services/lambda/lambda-given';
 import {
   echoNode,
   echoPython,
@@ -33,6 +42,7 @@ import {
   monitorApi,
   NODE_HANDLER,
   NODE_RUNTIME,
+  optionsToEnd,
   PY_HANDLER,
   PY_RUNTIME,
   pyZip,
@@ -40,7 +50,7 @@ import {
   readSettled,
   refusalCode,
   refused,
-  rolePageSize,
+  roleSource,
   seeded,
   type Failure,
   type StudioCreatedRole,
@@ -208,52 +218,23 @@ test('studio.lambda-request-read-function-not-held', async ({ ctx, studio }) => 
   expect(read, 'readFunction of a name not held').toEqual({ found: false });
 });
 
-test('studio.lambda-request-list-roles', async ({ ctx, studio }) => {
-  const { port, prefix, seed } = seeded(ctx, 'rq-roles');
-  const api = await lambdaApi(studio);
-  const size = await rolePageSize(studio);
-  const service = `${prefix}-service`;
-  await seed.role(service, api.SERVICE_ROLE_PATH);
-  // Roles until a direct `ListRoles` of Studio's size says there are more.
-  let made = 0;
-  for (;;) {
-    const page = await listRolesPage(ctx, port, { maxItems: size });
-    if (page.isTruncated) break;
-    expect(made, `roles made before a direct ListRoles of ${String(size)} is truncated`).toBeLessThanOrEqual(size + 1);
-    const missing = Math.max(1, size + 1 - page.roles.length);
-    for (let index = 0; index < missing; index++) {
-      made += 1;
-      await seed.role(`${prefix}-role-${String(made).padStart(3, '0')}`);
-    }
-  }
+test('studio.lambda-request-role-choices-trusting-lambda', async ({ ctx, studio }) => {
+  const { port, prefix, seed } = seeded(ctx, 'rq-trust');
+  const trusting = `${prefix}-trusts-lambda`;
+  await seed.role(trusting);
+  const other = await roleTrusting(ctx, port, `${prefix}-trusts-ecs`, 'ecs-tasks.amazonaws.com');
+  const reported = await getRoleDirect(ctx, port, trusting);
+  expect(reported, `the emulator holds the role ${trusting}`).not.toBeNull();
 
-  const directFirst = await listRolesPage(ctx, port, { maxItems: size });
-  expect(directFirst.marker, 'the direct first page gives a marker').toBeTruthy();
-  const first = await api.listRoles(studio.endpoint, undefined, studio.signal);
-  expect(names(first.roles), 'the first page').toEqual(names(directFirst.roles));
-  expect(first.nextMarker, 'the first page gives a next marker').toBeTruthy();
-  const second = await api.listRoles(studio.endpoint, first.nextMarker, studio.signal);
-  const directSecond = await listRolesPage(ctx, port, { maxItems: size, marker: first.nextMarker });
-  expect(names(second.roles), 'the second page, with the marker the first gave').toEqual(names(directSecond.roles));
-  expect(second.roles.length, 'the second page holds a role').toBeGreaterThan(0);
-
-  const paths = new Map([...directFirst.roles, ...directSecond.roles].map((role) => [role.name, role.path]));
-  const listed = [...first.roles, ...second.roles];
-  for (const role of listed) expect(role.path ?? '', `the path of ${role.name}`).toBe(paths.get(role.name));
-  // The role under `/service-role/` is on one of the pages Studio read, or on a later one the emulator still holds.
-  const serviceRole = listed.find((role) => role.name === service);
-  if (serviceRole === undefined) {
-    let marker = second.nextMarker;
-    let found: { name: string; path?: string } | undefined;
-    for (let pages = 0; marker !== undefined && found === undefined && pages < 100; pages++) {
-      const next = await api.listRoles(studio.endpoint, marker, studio.signal);
-      found = next.roles.find((role) => role.name === service);
-      marker = next.nextMarker;
-    }
-    expect(found?.path, `the path of ${service}, on a later page`).toBe(api.SERVICE_ROLE_PATH);
-  } else {
-    expect(serviceRole.path, `the path of ${service}`).toBe(api.SERVICE_ROLE_PATH);
-  }
+  const options = await optionsToEnd(studio, await roleSource(studio, 'lambda.amazonaws.com'));
+  expect(
+    options.filter((option) => option.label === trusting).map((option) => option.value),
+    'the source holds the role that trusts Lambda, with the ARN the emulator reports',
+  ).toEqual([reported?.arn]);
+  expect(
+    options.map((option) => option.value),
+    'the source does not hold the role that trusts another service',
+  ).not.toContain(other);
 });
 
 test('studio.lambda-request-create-function-with-the-default-role', async ({ ctx, studio }) => {
@@ -625,4 +606,281 @@ test('studio.lambda-request-function-layers', async ({ ctx, studio }) => {
   expect(await api.readFunctionLayers(studio.endpoint, name, studio.signal), 'readFunctionLayers gives none').toEqual(
     [],
   );
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 680 (test-criteria/lambda.md): the members the create and modify forms now choose from the emulator.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** What a direct `GetFunctionConfiguration` reports of the members issue 680 added to the forms. */
+function placed(c: Awaited<ReturnType<typeof functionConfigurationDirect>>) {
+  const vpc = c?.VpcConfig as { SubnetIds?: string[]; SecurityGroupIds?: string[]; VpcId?: string } | undefined;
+  return {
+    role: c?.Role,
+    storage: (c?.EphemeralStorage as { Size?: number } | undefined)?.Size,
+    key: (c?.KMSKeyArn as string | undefined) ?? '',
+    subnets: vpc?.SubnetIds ?? [],
+    groups: vpc?.SecurityGroupIds ?? [],
+    vpc: vpc?.VpcId ?? '',
+  };
+}
+
+test('studio.lambda-request-create-function-with-optional-members', async ({ ctx, studio }) => {
+  // The network first: it goes after the functions placed in it.
+  const network = await LambdaNetwork.make(ctx, ctx.emulatorPort, checkPrefix(ctx, 'rq-optional'), 87);
+  const { port, prefix, seed } = seeded(ctx, 'rq-optional');
+  const api = await lambdaApi(studio);
+  const reads = await readings(studio);
+  const all = await seed.role(`${prefix}-all`);
+  await allowEverything(ctx, port, `${prefix}-all`);
+  const none = await seed.role(`${prefix}-none`);
+  const key = await makeKey(ctx, port);
+  const vpcConfig = { subnetIds: [network.subnetId], securityGroupIds: [network.groupId] };
+  const variables = [{ key: 'STAGE', value: 'check' }];
+  const tags = { team: 'checks', stage: 'local' };
+
+  // Every optional field filled, a runtime of the ten.
+  const name = `${prefix}-fn`;
+  const created = await api.createFunction(
+    studio.endpoint,
+    {
+      name,
+      runtime: NODE_RUNTIME,
+      architecture: 'x86_64',
+      role: { kind: 'existing', arn: all },
+      code: { kind: 'starter' },
+      description: 'Created with every optional member',
+      memory: 256,
+      ephemeralStorage: 1024,
+      variables,
+      kmsKeyArn: key,
+      vpcConfig,
+      tags,
+    },
+    studio.signal,
+  );
+  expect(created, 'the result names the function and no role').toEqual({ name });
+  const direct = await functionConfigurationDirect(ctx, port, name);
+  expect(direct, `the emulator holds the function ${name}`).not.toBeNull();
+  if (direct === null) return;
+  expect(
+    {
+      description: direct.Description,
+      memory: direct.MemorySize,
+      variables: direct.Environment?.Variables,
+      runtime: direct.Runtime,
+      ...placed(direct),
+    },
+    'the emulator reports each value sent',
+  ).toEqual({
+    description: 'Created with every optional member',
+    memory: 256,
+    variables: { STAGE: 'check' },
+    runtime: NODE_RUNTIME,
+    role: all,
+    storage: 1024,
+    key,
+    subnets: vpcConfig.subnetIds,
+    groups: vpcConfig.securityGroupIds,
+    vpc: network.vpcId,
+  });
+  expect(await functionTagsDirect(ctx, port, direct.FunctionArn), 'and the tags').toEqual(tags);
+  const read = await readSettled(studio, api, reads, name);
+  expect(
+    read.found && {
+      description: read.function.description,
+      memorySize: read.function.memorySize,
+      ephemeralStorage: read.function.ephemeralStorage,
+      environment: read.function.environment,
+      kmsKeyArn: read.function.kmsKeyArn,
+      subnetIds: read.function.subnetIds,
+      securityGroupIds: read.function.securityGroupIds,
+      vpcId: read.function.vpcId,
+      role: read.function.role,
+    },
+    'readFunction gives the function as the page reads it',
+  ).toEqual({
+    description: 'Created with every optional member',
+    memorySize: 256,
+    ephemeralStorage: 1024,
+    environment: variables,
+    kmsKeyArn: key,
+    subnetIds: vpcConfig.subnetIds,
+    securityGroupIds: vpcConfig.securityGroupIds,
+    vpcId: network.vpcId,
+    role: all,
+  });
+
+  // The same network with the role that may do nothing: refused, with the reason a direct call of it gives.
+  const refusedName = `${prefix}-refused`;
+  const own = checkCode(NODE_RUNTIME);
+  const directRefusal = await lambdaDirect(
+    ctx,
+    port,
+    'POST',
+    ['2015-03-31', 'functions'],
+    {},
+    {
+      FunctionName: refusedName,
+      Runtime: NODE_RUNTIME,
+      Role: none,
+      Handler: own.handler,
+      Code: { ZipFile: storedZip(own.file, own.text).toString('base64') },
+      VpcConfig: { SubnetIds: vpcConfig.subnetIds, SecurityGroupIds: vpcConfig.securityGroupIds },
+    },
+  );
+  const code = refusalCode(directRefusal, `a direct CreateFunction in the network with the role ${none}`);
+  const reason = 'error' in directRefusal ? null : directRefusal.message;
+  expect(reason, 'the direct refusal gives a reason').toBeTruthy();
+  const failed = await refused<{ failure: Failure }>(
+    'createFunction in the network with the role that may do nothing',
+    api.createFunction(
+      studio.endpoint,
+      {
+        name: refusedName,
+        runtime: NODE_RUNTIME,
+        architecture: 'x86_64',
+        role: { kind: 'existing', arn: none },
+        code: { kind: 'starter' },
+        vpcConfig,
+      },
+      studio.signal,
+    ),
+  );
+  expect(
+    { kind: failed.failure.kind, code: failed.failure.code, message: failed.failure.message },
+    'its failure, as the form reads it',
+  ).toEqual({ kind: 'other', code, message: reason });
+  expect((await getFunctionDirect(ctx, port, refusedName)).found, `the emulator holds ${refusedName}`).toBe(false);
+
+  // A runtime the form has no starter code for, with a ZIP file.
+  const outside = reads.RUNTIMES.find((runtime) => runtime.hasStarterCode === false);
+  expect(outside, 'Studio offers a runtime without starter code').toBeDefined();
+  if (outside === undefined) return;
+  const zipName = `${prefix}-zip`;
+  const zipped = await api.createFunction(
+    studio.endpoint,
+    {
+      name: zipName,
+      runtime: outside.value,
+      architecture: 'x86_64',
+      role: { kind: 'existing', arn: all },
+      code: { kind: 'zip', bytes: new Uint8Array(pyZip('def handler(event, context):\n    return event\n')), handler: PY_HANDLER },
+    },
+    studio.signal,
+  );
+  expect(zipped, 'the result names the function').toEqual({ name: zipName });
+  expect((await functionConfigurationDirect(ctx, port, zipName))?.Runtime, 'the emulator reports that runtime').toBe(
+    outside.value,
+  );
+});
+
+test('studio.lambda-request-update-function-role-network-and-key', async ({ ctx, studio }) => {
+  const network = await LambdaNetwork.make(ctx, ctx.emulatorPort, checkPrefix(ctx, 'rq-placed'), 88);
+  const { port, prefix, seed } = seeded(ctx, 'rq-placed');
+  const api = await lambdaApi(studio);
+  const reads = await readings(studio);
+  const name = `${prefix}-fn`;
+  const first = await seed.role(`${prefix}-first`);
+  await allowEverything(ctx, port, `${prefix}-first`);
+  const second = await seed.role(`${prefix}-second`);
+  await allowEverything(ctx, port, `${prefix}-second`);
+  const key = await makeKey(ctx, port);
+  await seed.function(name, { runtime: PY_RUNTIME, role: first });
+  const change = async (input: Parameters<typeof api.updateFunctionConfiguration>[2]) => {
+    const result = await api.updateFunctionConfiguration(studio.endpoint, name, input, studio.signal);
+    expect(result, 'updateFunctionConfiguration resolves with nothing').toBeUndefined();
+    return placed(await settledFunction(ctx, port, name, 'changed'));
+  };
+  /** What `readFunction` holds of the same members, in the shape of `placed`. */
+  const shown = async () => {
+    const read = await readSettled(studio, api, reads, name);
+    expect(read.found, `readFunction ${name}`).toBe(true);
+    if (!read.found) return null;
+    const fn = read.function;
+    return {
+      role: fn.role,
+      storage: fn.ephemeralStorage,
+      key: fn.kmsKeyArn ?? '',
+      subnets: fn.subnetIds ?? [],
+      groups: fn.securityGroupIds ?? [],
+      vpc: fn.vpcId ?? '',
+    };
+  };
+
+  // What "General configuration" saves for another role, a storage size and a network.
+  const vpcConfig = { subnetIds: [network.subnetId], securityGroupIds: [network.groupId] };
+  const general = await change({ role: second, ephemeralStorage: 1024, vpcConfig });
+  expect(general, 'the role, the size, the subnet and the group').toEqual({
+    role: second,
+    storage: 1024,
+    key: '',
+    subnets: vpcConfig.subnetIds,
+    groups: vpcConfig.securityGroupIds,
+    vpc: network.vpcId,
+  });
+  expect(await shown(), 'readFunction holds them').toEqual(general);
+
+  // The network emptied.
+  const emptied = await change({ vpcConfig: { subnetIds: [], securityGroupIds: [] } });
+  expect({ subnets: emptied.subnets, groups: emptied.groups }, 'no subnets and no groups').toEqual({
+    subnets: [],
+    groups: [],
+  });
+  expect(await shown(), 'readFunction holds none').toEqual(emptied);
+
+  // What "Environment variables" saves for a key, then for "Default key".
+  const variables = [{ key: 'STAGE', value: 'check' }];
+  const withKey = await change({ variables, kmsKeyArn: key });
+  expect(withKey.key, 'the key').toBe(key);
+  expect(await shown(), 'readFunction holds the key').toEqual(withKey);
+  const withoutKey = await change({ variables, kmsKeyArn: '' });
+  expect(withoutKey.key, 'then none').toBe('');
+  expect(await shown(), 'readFunction holds no key').toEqual(withoutKey);
+});
+
+test('studio.lambda-request-update-function-code-architecture', async ({ ctx, studio }) => {
+  const { port, prefix, seed } = seeded(ctx, 'rq-arch');
+  const api = await lambdaApi(studio);
+  const name = `${prefix}-fn`;
+  const before = await seed.function(name, {
+    runtime: PY_RUNTIME,
+    architecture: 'x86_64',
+    code: { zip: markerPython('before'), handler: PY_HANDLER },
+  });
+  expect(before.Architectures, 'the function is made on x86_64').toEqual(['x86_64']);
+
+  const result = await api.updateFunctionCode(
+    studio.endpoint,
+    name,
+    new Uint8Array(markerPython('after')),
+    studio.signal,
+    'arm64',
+  );
+  expect(result, 'updateFunctionCode resolves with nothing').toBeUndefined();
+  const direct = await settledFunction(ctx, port, name, 'changed');
+  expect(direct.Architectures, 'the emulator reports the architecture arm64').toEqual(['arm64']);
+  expect(direct.CodeSha256, 'and another SHA-256').not.toBe(before.CodeSha256);
+});
+
+test('studio.lambda-request-function-tags', async ({ ctx, studio }) => {
+  const { port, prefix, seed } = seeded(ctx, 'rq-tags');
+  const api = await lambdaApi(studio);
+  const tagged = await seed.function(`${prefix}-tagged`);
+  const bare = await seed.function(`${prefix}-bare`);
+  await tagFunctionDirect(ctx, port, tagged.FunctionArn, { team: 'checks', stage: 'local' });
+
+  // The emulator writes a map in an order of its own on each answer: both sides by key.
+  const byKey = (rows: { key: string; value: string }[]) => [...rows].sort((a, b) => (a.key < b.key ? -1 : 1));
+  const asRows = (tags: Record<string, string>) => byKey(Object.entries(tags).map(([key, value]) => ({ key, value })));
+  const reported = await functionTagsDirect(ctx, port, tagged.FunctionArn);
+  expect(reported, 'the emulator reports the two tags').toEqual({ team: 'checks', stage: 'local' });
+  expect(
+    byKey(await api.listFunctionTags(studio.endpoint, tagged.FunctionArn, studio.signal)),
+    'the rows the page shows, as the emulator reports them',
+  ).toEqual(asRows(reported));
+  expect(
+    await api.listFunctionTags(studio.endpoint, bare.FunctionArn, studio.signal),
+    'a function without tags',
+  ).toEqual(asRows(await functionTagsDirect(ctx, port, bare.FunctionArn)));
 });
