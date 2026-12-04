@@ -2,6 +2,7 @@ import Box from '@cloudscape-design/components/box';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
 import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useQuery } from '@tanstack/react-query';
 import { useState, type Ref } from 'react';
 
@@ -164,7 +165,7 @@ export function ServiceNetworkFields({
   };
 
   return (
-    <>
+    <SpaceBetween size="l">
       <FormField
         label="Subnets"
         description="After the first, only the subnets of its VPC are offered."
@@ -218,6 +219,6 @@ export function ServiceNetworkFields({
       >
         Assign public IP
       </Checkbox>
-    </>
+    </SpaceBetween>
   );
 }
