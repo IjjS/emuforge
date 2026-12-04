@@ -1,7 +1,8 @@
 // Step Functions' Edit state machine S4, in the built app in front of a real engine and emulator (test-criteria.md,
 // issue 86: task 4 and its failure).
 //
-// `studio.states-edit-definition-and-role`, `studio.states-edit-encryption`.
+// `studio.states-edit-definition-and-role`.
+// The file's other checks were moved to request checks and unit tests (issue 741).
 //
 // Each check names its roles, keys and machines with its own prefix `<p>` and deletes them when it ends
 // (`StatesSeeded`). Words, direct calls and readers: `services/states/states.ts`.
@@ -14,10 +15,7 @@ import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
 import {
   alertsIn,
-  AWS_OWNED_KEY,
-  chooseKey,
   chooseRole,
-  CUSTOMER_KEY,
   EDIT,
   editPath,
   expectFlash,
@@ -66,7 +64,7 @@ test('studio.states-edit-definition-and-role', async ({ ctx, page }) => {
     await openMachine(page, arn);
     await page.getByRole('main').getByRole('link', { name: EDIT, exact: true }).or(page.getByRole('main').getByRole('button', { name: EDIT, exact: true })).first().click(ACTION);
     await expect(page).toHaveURL(addressOf(editPath(arn)));
-    const stored = (await machineDirect(ctx, port, arn))?.definition;
+    const stored = (await machineDirect(ctx, port, arn)).definition;
     await expect(f.definition, 'the definition as stored').toHaveValue(stored ?? '', { timeout: 15_000 });
     await expect(selectShown(f.roleField), '`<p>-r1` chosen').toContainText(r1.name, { timeout: 15_000 });
   });
@@ -101,46 +99,10 @@ test('studio.states-edit-definition-and-role', async ({ ctx, page }) => {
       await expect(alert, "the emulator's reason").toContainText(required(refused.message, 'reason for UpdateStateMachine'));
       await expect(page).toHaveURL(addressOf(editPath(arn)));
       await expect(f.definition, 'the definition stays').toHaveValue('{}');
-      expect((await machineDirect(ctx, port, arn))?.definition, 'the definition, directly').toBe(changed);
+      expect((await machineDirect(ctx, port, arn)).definition, 'the definition, directly').toBe(changed);
     },
   );
 
   lines.end();
 });
 
-test('studio.states-edit-encryption', async ({ ctx, page }) => {
-  const stack = await startStack(ctx);
-  const port = stack.emulatorPort;
-  const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'sfnkey');
-  const seeded = new StatesSeeded(ctx, port, p);
-  const role = await seeded.plainRole(`${p}-role`);
-  const key = await seeded.key(`${p}-k`);
-  const name = `${p}-key`;
-  const arn = await seeded.machine(name, PASS_DEFINITION, role);
-  const f = formScreen(page);
-
-  await lines.line(
-    'Edit, choose "Customer managed KMS key" and the key, save → "State machine `<p>-key` saved."; the emulator reports the encryption `CUSTOMER_MANAGED_KMS_KEY` with the key\'s ARN, and the definition it had',
-    async () => {
-      await openEdit(page, arn, name);
-      await f.encryption(CUSTOMER_KEY).check(ACTION);
-      await chooseKey(page, key, `${p}-k`);
-      await saveAndReturn(page, arn, name);
-      const machine = await machineDirect(ctx, port, arn);
-      expect(machine?.encryptionConfiguration?.type, 'the encryption, directly').toBe('CUSTOMER_MANAGED_KMS_KEY');
-      expect(machine?.encryptionConfiguration?.kmsKeyId, "the key's ARN, directly").toBe(key);
-      expect(machine?.definition, 'the definition, directly').toBe(PASS_DEFINITION);
-      await expectValue(page, 'Encryption', CUSTOMER_KEY);
-    },
-  );
-
-  await lines.line('Edit, choose "AWS owned key", save → the emulator reports `AWS_OWNED_KEY`', async () => {
-    await openEdit(page, arn, name);
-    await f.encryption(AWS_OWNED_KEY).check(ACTION);
-    await saveAndReturn(page, arn, name);
-    expect((await machineDirect(ctx, port, arn))?.encryptionConfiguration?.type, 'the encryption, directly').toBe('AWS_OWNED_KEY');
-  });
-
-  lines.end();
-});
