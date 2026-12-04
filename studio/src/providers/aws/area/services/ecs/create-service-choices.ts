@@ -30,15 +30,7 @@ async function readFargateRevisions(
     const page = await listRevisionChoices(endpoint, family, next, signal);
     const items: RevisionChoice[] = [];
     for (const revision of page.items) {
-      let taskDefinition;
-      try {
-        taskDefinition = await describeRevision(endpoint, revision, signal);
-      } catch (error) {
-        signal.throwIfAborted();
-        if (!describeOptions) throw error;
-        items.push(revision);
-        continue;
-      }
+      const taskDefinition = await describeRevision(endpoint, revision, signal);
       if (
         taskDefinition?.status === 'ACTIVE' &&
         taskDefinition.networkMode === 'awsvpc' &&

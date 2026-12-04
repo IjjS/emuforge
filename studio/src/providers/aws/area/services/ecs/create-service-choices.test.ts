@@ -102,9 +102,9 @@ it('preserves a failed revision description as a failure of the page', async () 
   });
 });
 
-it('describes the eligible revisions and leaves a failed describe available without a description', async () => {
+it('describes each eligible revision and excludes an incompatible revision', async () => {
   engine(
-    { first: page(['web:9', 'web:8', 'web:7']) },
+    { first: page(['web:8', 'web:7']) },
     {
       'web:8': { cpu: '256', memory: '512' },
       'web:7': { compatibilities: ['EC2'] },
@@ -114,7 +114,20 @@ it('describes the eligible revisions and leaves a failed describe available with
   const source = fargateRevisionChoices(endpoint, 'web');
   const result = await source.read(endpoint, '', undefined, new AbortController().signal);
   expect(result.items.map(source.optionOf)).toEqual([
-    { value: 'web:9', label: 'web:9' },
     { value: 'web:8', label: 'web:8', description: '256 CPU units · 512 MB · awsvpc' },
   ]);
+});
+
+it('rejects the Fargate choice page when a revision could not be described', async () => {
+  engine({ first: page(['web:8', 'web:9']) });
+  const endpoint = 'http://127.0.0.1:9615';
+  const source = fargateRevisionChoices(endpoint, 'web');
+  await expect(source.read(endpoint, '', undefined, new AbortController().signal)).rejects.toMatchObject({
+    failure: {
+      kind: 'other',
+      operation: 'DescribeTaskDefinition',
+      code: 'ClientException',
+      message: 'Unable to describe task definition.',
+    },
+  });
 });
