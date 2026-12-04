@@ -3,8 +3,8 @@ import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
 import type { MultiselectProps } from '@cloudscape-design/components/multiselect';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useQuery } from '@tanstack/react-query';
-import { useState, type Ref } from 'react';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
 
 import { ChoiceMultiselect } from '../../../components/choice-multiselect';
 import { NOT_IN_LIST } from '../../../components/choice-select';
@@ -76,6 +76,46 @@ function subnetVpc(subnets: readonly SubnetChoice[]) {
   return subnets.find(({ vpcId }) => vpcId !== undefined)?.vpcId;
 }
 
+function useLookupRetryFocus(
+  succeeded: boolean,
+  pickerRef: RefObject<MultiselectProps.Ref | null>,
+  externalRef: Ref<MultiselectProps.Ref> | undefined,
+) {
+  const removedFocusedRetry = useRef(false);
+  const failureRef = useCallback((element: HTMLDivElement | null) => {
+    const retry = element?.querySelector('button');
+    if (!retry) return;
+    // ReadFailure uses Cloudscape's default submit button. This action only retries the lookup.
+    retry.type = 'button';
+    return () => {
+      // Check before removal, while the browser still knows whether Retry has focus.
+      removedFocusedRetry.current = document.activeElement === retry;
+    };
+  }, []);
+
+  useImperativeHandle(externalRef, () => ({ focus: () => pickerRef.current?.focus() }), [pickerRef]);
+  useLayoutEffect(() => {
+    if (succeeded && removedFocusedRetry.current && document.activeElement === document.body) {
+      pickerRef.current?.focus();
+    }
+    removedFocusedRetry.current = false;
+  });
+
+  return failureRef;
+}
+
+function useLookupRetry(query: Pick<UseQueryResult, 'error' | 'refetch'>) {
+  const [retryError, setRetryError] = useState<Error | null>(null);
+  const handleRetry = () => {
+    if (retryError !== null || query.error === null) return;
+    // The query clears its error during a retry with no cached data. Keep Retry in the tab order until it settles.
+    setRetryError(query.error);
+    void query.refetch().finally(() => setRetryError(null));
+  };
+
+  return { error: query.error ?? retryError, handleRetry };
+}
+
 interface ServiceNetworkFieldsProps {
   connection: AreaConnection;
   value: ServiceNetworkDraft;
@@ -117,6 +157,12 @@ export function ServiceNetworkFields({
   });
   const [restore, setRestore] = useState<SecurityGroupChoice[]>([]);
   const [pendingGroups, setPendingGroups] = useState<SecurityGroupChoice[]>([]);
+  const subnetPicker = useRef<MultiselectProps.Ref>(null);
+  const groupPicker = useRef<MultiselectProps.Ref>(null);
+  const subnetFailureRef = useLookupRetryFocus(initialSubnets.isSuccess, subnetPicker, subnetsRef);
+  const groupFailureRef = useLookupRetryFocus(initialGroups.isSuccess, groupPicker, groupsRef);
+  const subnetLookup = useLookupRetry(initialSubnets);
+  const groupLookup = useLookupRetry(initialGroups);
 
   const subnets = selectedChoices(value.subnets, starting?.subnets, initialSubnets.data);
   const groups = selectedChoices(value.groups, starting?.groups, initialGroups.data);
@@ -186,7 +232,7 @@ export function ServiceNetworkFields({
         errorText={subnetError}
       >
         <ChoiceMultiselect
-          multiselectRef={subnetsRef}
+          multiselectRef={subnetPicker}
           source={markMissing({ ...runSubnetChoices(endpoint, vpc), readAgainOnOpen: true }, subnets.missing)}
           connection={connection}
           things="subnets"
@@ -198,20 +244,26 @@ export function ServiceNetworkFields({
           onChange={handleSubnets}
         />
         <MissingChoices ids={subnets.missing} />
-        {initialSubnets.isError && (
-          <ReadFailure
-            state={readFailureState(failureOf(initialSubnets.error, allSubnets.operation), connection, 'subnets')}
-            onRetry={() => void initialSubnets.refetch()}
-          />
+        {subnetLookup.error !== null && (
+          <div ref={subnetFailureRef}>
+            <ReadFailure
+              state={readFailureState(failureOf(subnetLookup.error, allSubnets.operation), connection, 'subnets')}
+              onRetry={subnetLookup.handleRetry}
+            />
+          </div>
         )}
       </FormField>
       <FormField
         label="Security groups"
-        description="Only groups of the chosen subnets' VPC."
+        description={
+          subnets.selected.length > 0 && vpc === undefined
+            ? 'The VPC is unknown. Choose a listed subnet to narrow the security groups to its VPC.'
+            : "Only groups of the chosen subnets' VPC."
+        }
         errorText={value.groupError}
       >
         <ChoiceMultiselect
-          multiselectRef={groupsRef}
+          multiselectRef={groupPicker}
           source={markMissing({ ...securityGroupChoices(endpoint, vpc), ready: !checkingSubnet }, groups.missing)}
           connection={connection}
           things="security groups"
@@ -232,11 +284,13 @@ export function ServiceNetworkFields({
           }
         />
         <MissingChoices ids={groups.missing} />
-        {initialGroups.isError && (
-          <ReadFailure
-            state={readFailureState(failureOf(initialGroups.error, allGroups.operation), connection, 'security groups')}
-            onRetry={() => void initialGroups.refetch()}
-          />
+        {groupLookup.error !== null && (
+          <div ref={groupFailureRef}>
+            <ReadFailure
+              state={readFailureState(failureOf(groupLookup.error, allGroups.operation), connection, 'security groups')}
+              onRetry={groupLookup.handleRetry}
+            />
+          </div>
         )}
       </FormField>
       <Checkbox
