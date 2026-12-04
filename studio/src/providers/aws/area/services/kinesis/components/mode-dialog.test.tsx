@@ -67,10 +67,15 @@ async function open(mode: StreamMode = 'PROVISIONED') {
 
 it('describes both modes and enables Save only for the other mode', async () => {
   const { dialog, provisioned, onDemand, save } = await open();
-  expect(createWrapper(dialog).findRadioGroup()?.getElement()).toHaveTextContent('You set the number of shards.');
-  expect(createWrapper(dialog).findRadioGroup()?.getElement()).toHaveTextContent(
-    'The emulator sets the number of shards.',
-  );
+  const options = createWrapper(dialog).findRadioGroup()?.findButtons() ?? [];
+  expect(options).toHaveLength(2);
+  const provisionedOption = options.find((option) => option.findNativeInput().getElement() === provisioned);
+  const onDemandOption = options.find((option) => option.findNativeInput().getElement() === onDemand);
+  if (!provisionedOption || !onDemandOption) throw new Error('Missing mode option');
+  expect(within(provisionedOption.findLabel().getElement()).getByText('Provisioned')).toBeInTheDocument();
+  expect(provisionedOption.findDescription()?.getElement().textContent).toBe('You set the number of shards.');
+  expect(within(onDemandOption.findLabel().getElement()).getByText('On-demand')).toBeInTheDocument();
+  expect(onDemandOption.findDescription()?.getElement().textContent).toBe('The emulator sets the number of shards.');
   expect(provisioned).toBeChecked();
   expect(save).toBeDisabled();
   fireEvent.click(onDemand);

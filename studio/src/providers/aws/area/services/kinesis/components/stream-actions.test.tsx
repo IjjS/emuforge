@@ -335,6 +335,7 @@ it('flashes retention once when the stream arrives before the request reports su
   expect(dialog).toBeInTheDocument();
   await act(async () => resolve());
   expect(dialog).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: 'Edit retention' })).not.toBeInTheDocument();
   const message = 'Retention of orders set to 48 hours.';
   expect(flashesWithContent(message)).toHaveLength(1);
   expect(view.shown).toHaveBeenCalledOnce();
