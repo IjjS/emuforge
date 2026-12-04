@@ -38,6 +38,7 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
   const [failure, setFailure] = useState<RequestFailure>();
   const unavailable = !ready || endpoint === undefined || failure?.kind === 'not-implemented';
   const item = failure === undefined ? undefined : actionFailureItem(failure, OPERATION, endpoint);
+  const sizeRefused = failure?.kind === 'other' && failure.code === 'ValidationException';
 
   async function handlePut() {
     if (unavailable || inFlight.current) return;
@@ -91,7 +92,7 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
       }
     >
       <SpaceBetween size="m">
-        {item !== undefined && (
+        {item !== undefined && !sizeRefused && (
           <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
             {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
               <>{OPERATION} got no answer. </>
@@ -113,7 +114,11 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
             }}
           />
         </FormField>
-        <FormField label="Data" constraintText="Sent as UTF-8 text.">
+        <FormField
+          label="Data"
+          constraintText="Sent as UTF-8 text."
+          errorText={sizeRefused ? item?.content : undefined}
+        >
           <Textarea value={data} readOnly={pending} rows={5} onChange={({ detail }) => setData(detail.value)} />
         </FormField>
       </SpaceBetween>

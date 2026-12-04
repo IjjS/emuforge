@@ -48,12 +48,24 @@ function open() {
 }
 
 async function controls() {
-  const dialog = await screen.findByRole('dialog', { name: 'Put record' });
-  const modal = createWrapper().findModal();
-  const key = modal?.findContent().findInput()?.findNativeInput().getElement();
-  const data = modal?.findContent().findTextarea()?.findNativeTextarea().getElement();
-  if (!key || !data) throw new Error('Expected the partition key and data fields.');
-  return { dialog, key, data, submit: within(dialog).getByRole('button', { name: 'Put record' }) };
+  return waitFor(() => {
+    const modal = createWrapper().findModal();
+    expect(modal?.findHeader().getElement()).toHaveTextContent('Put record');
+    const [keyField, dataField] = modal?.findContent().findAllFormFields() ?? [];
+    const key = keyField?.findControl()?.findInput()?.findNativeInput().getElement();
+    const data = dataField?.findControl()?.findTextarea()?.findNativeTextarea().getElement();
+    const footer = modal?.findFooter()?.getElement();
+    if (!modal || !keyField || !dataField || !key || !data || !footer) throw new Error('Missing Put record controls.');
+    return {
+      modal,
+      footer,
+      keyField,
+      dataField,
+      key,
+      data,
+      submit: within(footer).getByRole('button', { name: 'Put record' }),
+    };
+  });
 }
 
 const change = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
@@ -71,12 +83,13 @@ it('opens with the labeled fields, constraints and empty values', async () => {
 
 it.each(['', 'k'.repeat(257)])('focuses the invalid partition key and sends nothing for %j', async (value) => {
   open();
-  const { key, submit } = await controls();
+  const { key, keyField, submit } = await controls();
   change(key, value);
   fireEvent.click(submit);
   expect(key).toHaveFocus();
   expect(key).toHaveAttribute('aria-invalid', 'true');
-  expect(screen.getAllByText('1 to 256 characters.')).toHaveLength(2);
+  expect(keyField.findError()?.getElement()).toHaveTextContent('1 to 256 characters.');
+  expect(keyField.findConstraint()?.getElement()).toHaveTextContent('1 to 256 characters.');
   expect(put).not.toHaveBeenCalled();
 });
 
@@ -112,17 +125,37 @@ it.each(['', 'first line\nsecond line'])(
 
 it.each([
   ['ProvisionedThroughputExceededException', 'Rate exceeded for shard shard-2.'],
-  ['ValidationException', 'Data is over the stream record size.'],
   ['ResourceNotFoundException', 'Stream orders not ACTIVE, instead in state DELETING.'],
 ])('keeps the contents and shows the %s refusal as returned', async (code, message) => {
   put.mockRejectedValueOnce(new RequestError({ kind: 'other', operation: 'PutRecord', code, message }));
   const { onPut } = open();
-  const { dialog, key, data, submit } = await controls();
+  const { modal, key, data, submit } = await controls();
   change(key, 'partition');
   change(data, 'first\nsecond');
-  fireEvent.click(submit);
-  expect(await within(dialog).findByText('PutRecord failed')).toBeVisible();
-  expect(createWrapper(dialog).findAlert()?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`);
+  await act(async () => {
+    fireEvent.click(submit);
+  });
+  expect(modal.findContent().findAlert()?.findHeader()?.getElement()).toHaveTextContent('PutRecord failed');
+  expect(modal.findContent().findAlert()?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`);
+  expect(key).toHaveValue('partition');
+  expect(data).toHaveValue('first\nsecond');
+  expect(onPut).not.toHaveBeenCalled();
+  expect(submit).toBeEnabled();
+});
+
+it('shows the size refusal at Data with the code and message as returned', async () => {
+  const code = 'ValidationException';
+  const message = 'Data is over the stream record size.';
+  put.mockRejectedValueOnce(new RequestError({ kind: 'other', operation: 'PutRecord', code, message }));
+  const { onPut } = open();
+  const { modal, key, dataField, data, submit } = await controls();
+  change(key, 'partition');
+  change(data, 'first\nsecond');
+  await act(async () => {
+    fireEvent.click(submit);
+  });
+  expect(dataField.findError()?.getElement()).toHaveTextContent(`${code}: ${message}`);
+  expect(modal.findContent().findAlert()).toBeNull();
   expect(key).toHaveValue('partition');
   expect(data).toHaveValue('first\nsecond');
   expect(onPut).not.toHaveBeenCalled();
@@ -132,11 +165,17 @@ it.each([
 it('shows a 501 on PutRecord and makes the operation unavailable', async () => {
   put.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'PutRecord' }));
   const { onPut, onUnavailable } = open();
-  const { dialog, key, submit } = await controls();
+  const { modal, key, submit } = await controls();
   change(key, 'partition');
-  fireEvent.click(submit);
-  expect(await within(dialog).findByText('Not implemented by the emulator')).toBeVisible();
-  expect(within(dialog).getByText(/501 Not Implemented for PutRecord/)).toBeVisible();
+  await act(async () => {
+    fireEvent.click(submit);
+  });
+  expect(modal.findContent().findAlert()?.findHeader()?.getElement()).toHaveTextContent(
+    'Not implemented by the emulator',
+  );
+  expect(modal.findContent().findAlert()?.findContent().getElement()).toHaveTextContent(
+    /501 Not Implemented for PutRecord/,
+  );
   expect(submit).toBeDisabled();
   expect(onPut).not.toHaveBeenCalled();
   expect(onUnavailable).toHaveBeenCalledTimes(1);
@@ -146,12 +185,15 @@ it.each(['Cancel', 'Escape', 'Close dialog'])(
   '%s dismisses without sending and reopening starts empty',
   async (method) => {
     open();
-    const { dialog, key, data } = await controls();
+    const { modal, footer, key, data } = await controls();
     change(key, 'partition');
     change(data, 'text');
     if (method === 'Escape') fireEvent.keyDown(key, { key: 'Escape', code: 'Escape', keyCode: 27 });
-    else fireEvent.click(within(dialog).getByRole('button', { name: method }));
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    else if (method === 'Close dialog') {
+      expect(modal.findDismissButton().getElement()).toHaveAccessibleName(method);
+      fireEvent.click(modal.findDismissButton().getElement());
+    } else fireEvent.click(within(footer).getByRole('button', { name: method }));
+    await waitFor(() => expect(modal.getElement()).not.toBeInTheDocument());
     expect(put).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Open put dialog' }));
     const reopened = await controls();

@@ -2,13 +2,10 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useRef } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
-import { AreaRootContext } from '../../../area-root';
 import { creationDateText } from '../../../components/format-date';
-import { PageFlashContext } from '../../../components/page-flash';
 import { putRecord, readRecords, startRead, type RecordsPage } from '../records-api';
 import { listShards } from '../stream-api';
 import { RecordsSection } from './records-section';
@@ -27,7 +24,6 @@ vi.mock('../stream-api', async (load) => ({
 const shards = vi.mocked(listShards);
 const start = vi.mocked(startRead);
 const read = vi.mocked(readRecords);
-const put = vi.mocked(putRecord);
 const connection = { engineOrigin: 'http://127.0.0.1:8300', result: undefined };
 const shard = (id: string, closed = false) => ({
   id,
@@ -54,31 +50,24 @@ beforeEach(() => {
   shards.mockReset().mockResolvedValue({ items: [shard('shard-1')] });
   start.mockReset().mockResolvedValue('initial');
   read.mockReset().mockResolvedValue(page());
-  put.mockReset().mockResolvedValue({ shardId: 'shard-7', sequenceNumber: '802' });
+  vi.mocked(putRecord).mockReset();
 });
 
 function open(status = 'ACTIVE') {
-  const flash = { show: vi.fn(), handOver: vi.fn() };
   const client = new QueryClient();
-  function Area({ status }: { status: string }) {
-    const root = useRef<HTMLDivElement>(null);
-    return (
-      <div ref={root}>
-        <AreaRootContext value={root}>
-          <PageFlashContext value={flash}>
-            <RecordsSection connection={connection} name="orders" status={status} />
-          </PageFlashContext>
-        </AreaRootContext>
-      </div>
-    );
-  }
   const tree = (nextStatus: string) => (
     <QueryClientProvider client={client}>
-      <Area status={nextStatus} />
+      <RecordsSection
+        connection={connection}
+        name="orders"
+        status={nextStatus}
+        putUnavailable={false}
+        onOpenPut={vi.fn()}
+      />
     </QueryClientProvider>
   );
   const { rerender } = render(tree(status));
-  return { flash, status: (next: string) => rerender(tree(next)) };
+  return { status: (next: string) => rerender(tree(next)) };
 }
 
 function select(index: 0 | 1) {
@@ -100,6 +89,21 @@ async function choose(index: 0 | 1, value: string) {
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const change = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 const autoSelect = () => waitFor(() => expect(selection(0)).toHaveTextContent('shard-1'));
+const recordCell = (row: number, column: number) =>
+  createWrapper().findTable()?.findBodyCell(row, column)?.getElement();
+
+function expectVisibleRecordCell(row: number, column: number, text: string) {
+  const cell = recordCell(row, column);
+  expect(cell).toBeVisible();
+  expect(cell?.textContent).toBe(text);
+}
+
+function fieldError(message: string) {
+  return createWrapper()
+    .findAllFormFields()
+    .map((field) => field.findError()?.getElement())
+    .find((error) => error?.textContent?.trim() === message);
+}
 
 it('offers all three described starts and reads only the first page of shards before a choice is opened', async () => {
   open();
@@ -121,7 +125,7 @@ it('offers all three described starts and reads only the first page of shards be
   expect(shards).toHaveBeenCalledExactlyOnceWith(connection.engineOrigin, 'orders', undefined, expect.any(AbortSignal));
   expect(start).not.toHaveBeenCalled();
   expect(read).not.toHaveBeenCalled();
-  expect(put).not.toHaveBeenCalled();
+  expect(putRecord).not.toHaveBeenCalled();
 });
 
 it('reads the shard choices on open and follows the token to additional open and closed shards', async () => {
@@ -155,7 +159,7 @@ it.each(['two shards', 'one with a token', 'pending', 'failed'])(
     expect(selection(0)).toHaveTextContent('Choose a shard');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     click('Read records');
-    expect(screen.getByText('Choose a shard.')).toBeVisible();
+    expect(fieldError('Choose a shard.')).toBeVisible();
     expect(start).not.toHaveBeenCalled();
   },
 );
@@ -183,18 +187,18 @@ it('requires a real local date and time before sending a timestamp start', async
   const date = screen.getByRole('textbox', { name: 'Date' });
   const time = screen.getByRole('textbox', { name: 'Time' });
   click('Read records');
-  expect(screen.getByText('Enter a date and a time.')).toBeVisible();
+  expect(fieldError('Enter a date and a time.')).toBeVisible();
   change(date, '2026-02-29');
   change(time, '03:04:05');
   click('Read records');
-  expect(screen.getByText('Enter a date and a time.')).toBeVisible();
+  expect(fieldError('Enter a date and a time.')).toBeVisible();
   change(date, '2026-02-28');
   change(time, '');
   click('Read records');
-  expect(screen.getByText('Enter a date and a time.')).toBeVisible();
+  expect(fieldError('Enter a date and a time.')).toBeVisible();
   change(time, '25:04:05');
   click('Read records');
-  expect(screen.getByText('Enter a date and a time.')).toBeVisible();
+  expect(fieldError('Enter a date and a time.')).toBeVisible();
   expect(start).not.toHaveBeenCalled();
   change(time, '03:04:05');
   click('Read records');
@@ -205,7 +209,7 @@ it('requires a real local date and time before sending a timestamp start', async
     { kind: 'time', timestamp: new Date(2026, 1, 28, 3, 4, 5) },
     expect.any(AbortSignal),
   );
-  expect(await screen.findByText('hello ✓')).toBeVisible();
+  await waitFor(() => expectVisibleRecordCell(1, 5, 'hello ✓'));
 });
 
 it('shows loading, renders record fields literally and appends a continuation in order', async () => {
@@ -226,18 +230,20 @@ it('shows loading, renders record fields literally and appends a continuation in
   expect(row).toHaveTextContent(partitionKey, { normalizeWhitespace: false });
   expect(row?.querySelector('b')).toBeNull();
   expect(screen.getByRole('table', { name: 'Shard records' })).toBeVisible();
-  expect(screen.getByRole('columnheader', { name: 'Data' }).style.minWidth).toBe('32ch');
+  const dataHeader = table?.findColumnHeaders()[4]?.getElement();
+  expect(dataHeader).toHaveTextContent('Data');
+  expect(dataHeader?.style.minWidth).toBe('32ch');
   for (const rowIndex of [1, 2]) {
     expect(table?.findBodyCell(rowIndex, 3)?.getElement()).toHaveTextContent(creationDateText(arrival));
   }
   expect(table?.findBodyCell(1, 4)?.getElement()).toHaveTextContent('9');
   expect(table?.findBodyCell(2, 4)?.getElement()).toHaveTextContent('0');
   expect(table?.findBodyCell(2, 5)?.getElement()).toHaveTextContent('-');
-  expect(screen.getByText('hello ✓')).toBeVisible();
+  expectVisibleRecordCell(1, 5, 'hello ✓');
 
   read.mockResolvedValueOnce(page([record('103')]));
   click('Read more');
-  expect(await screen.findByText('103')).toBeVisible();
+  await waitFor(() => expectVisibleRecordCell(3, 1, '103'));
   expect(table?.findRows()).toHaveLength(3);
   for (const [index, sequence] of ['101', '102', '103'].entries()) {
     expect(table?.findBodyCell(index + 1, 1)?.getElement()).toHaveTextContent(sequence);
@@ -280,7 +286,7 @@ it('keeps rows on a refusal and restarts at the same choice', async () => {
   open();
   await autoSelect();
   click('Read records');
-  expect(await screen.findByText('101')).toBeVisible();
+  await waitFor(() => expectVisibleRecordCell(1, 1, '101'));
   read.mockRejectedValueOnce(
     new RequestError({
       kind: 'other',
@@ -294,11 +300,11 @@ it('keeps rows on a refusal and restarts at the same choice', async () => {
   expect(createWrapper().findAlert()?.findContent().getElement()).toHaveTextContent(
     'InvalidArgumentException: Invalid ShardIterator.',
   );
-  expect(screen.getByText('101')).toBeVisible();
+  expectVisibleRecordCell(1, 1, '101');
   read.mockResolvedValueOnce(page([record('102')]));
   click('Start again');
-  expect(await screen.findByText('102')).toBeVisible();
-  expect(screen.queryByText('101')).not.toBeInTheDocument();
+  await waitFor(() => expectVisibleRecordCell(1, 1, '102'));
+  expect(createWrapper().findTable()?.getElement()).not.toHaveTextContent('101');
   expect(start).toHaveBeenLastCalledWith(
     connection.engineOrigin,
     'orders',
@@ -331,36 +337,18 @@ it.each(['shard', 'start', 'time'])(
       change(screen.getByRole('textbox', { name: 'Time' }), '01:02:03');
     }
     click('Read records');
-    expect(await screen.findByText('101')).toBeVisible();
+    await waitFor(() => expectVisibleRecordCell(1, 1, '101'));
     if (field === 'time') change(screen.getByRole('textbox', { name: 'Time' }), '02:02:03');
     if (field === 'start') await choose(1, 'new');
     if (field === 'shard') {
       shards.mockResolvedValueOnce({ items: [shard('shard-2')] });
       await choose(0, 'shard-2');
     }
-    expect(screen.queryByText('101')).not.toBeInTheDocument();
+    expect(recordCell(1, 1)).toBeUndefined();
     expect(start).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledTimes(1);
   },
 );
-
-it('puts a record, shows the result in the page flash and leaves the read alone', async () => {
-  const { flash } = open();
-  await autoSelect();
-  click('Read records');
-  expect(await screen.findByText('101')).toBeVisible();
-  click('Put record');
-  const dialog = await screen.findByRole('dialog', { name: 'Put record' });
-  change(within(dialog).getByRole('textbox', { name: 'Partition key' }), 'partition');
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Put record' }));
-  await waitFor(() => expect(dialog).not.toBeInTheDocument());
-  expect(flash.show).toHaveBeenCalledExactlyOnceWith([
-    { type: 'success', content: 'Record put in shard shard-7. Sequence number 802.' },
-  ]);
-  expect(screen.getByText('101')).toBeVisible();
-  expect(read).toHaveBeenCalledTimes(1);
-  expect(start).toHaveBeenCalledTimes(1);
-});
 
 it.each(['CREATING', 'DELETING'])('keeps records unavailable and sends no shard read while %s', async (initial) => {
   const view = open(initial);
