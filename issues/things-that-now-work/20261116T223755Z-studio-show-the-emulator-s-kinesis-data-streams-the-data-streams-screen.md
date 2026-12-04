@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: studio|kinesis|data-streams-list
-Issue-Check-Ids:
+Issue-Check-Ids: studio.kinesis-streams-made-outside-are-listed-and-read,studio.kinesis-create-stream,studio.kinesis-change-a-stream,studio.kinesis-delete-stream,studio.kinesis-read-and-put-records,studio.kinesis-request-list-streams,studio.kinesis-request-list-streams-next-page,studio.kinesis-request-read-stream,studio.kinesis-request-read-stream-on-demand,studio.kinesis-request-read-stream-not-held,studio.kinesis-request-read-stream-follows-a-create,studio.kinesis-request-list-shards,studio.kinesis-request-list-shards-next-page,studio.kinesis-request-list-stream-tags,studio.kinesis-request-create-stream-provisioned,studio.kinesis-request-create-stream-on-demand,studio.kinesis-request-create-stream-with-record-size-and-tags,studio.kinesis-request-create-stream-name-held,studio.kinesis-request-create-stream-over-the-shard-limit,studio.kinesis-request-delete-stream,studio.kinesis-request-delete-stream-with-consumers,studio.kinesis-request-increase-retention,studio.kinesis-request-decrease-retention,studio.kinesis-request-update-shard-count,studio.kinesis-request-update-stream-mode,studio.kinesis-request-add-stream-tags,studio.kinesis-request-remove-stream-tags,studio.kinesis-request-start-read-oldest,studio.kinesis-request-start-read-new-only,studio.kinesis-request-start-read-from-a-time,studio.kinesis-request-read-records-more,studio.kinesis-request-read-records-closed-shard,studio.kinesis-request-read-records-not-text,studio.kinesis-request-put-record,studio.kinesis-request-put-record-empty-data
 Issue-Commit: fe28fb4faecc4a824bf214f5b547ac759ca7f7aa
 
 # Show the emulator's Kinesis data streams: the Data streams screen
