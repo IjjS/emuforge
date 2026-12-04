@@ -14,6 +14,7 @@ export interface RoleChoice {
   name: string;
   arn: string;
   path?: string;
+  description?: string;
   /** `AssumeRolePolicyDocument` as the answer gave it (IAM may give it percent-encoded). */
   trustPolicy?: string;
 }
@@ -65,10 +66,12 @@ export async function readRolePage(
       ),
     signal,
   );
-  const roles = (output.Roles ?? []).map(({ RoleName, Arn, Path, AssumeRolePolicyDocument }) => {
+  const roles = (output.Roles ?? []).map(({ RoleName, Arn, Path, Description, AssumeRolePolicyDocument }) => {
     const role: RoleChoice = { name: RoleName ?? '', arn: Arn ?? '' };
     const path = text(Path);
     if (path !== undefined) role.path = path;
+    const description = text(Description);
+    if (description !== undefined) role.description = description;
     const trustPolicy = text(AssumeRolePolicyDocument);
     if (trustPolicy !== undefined) role.trustPolicy = trustPolicy;
     return role;
@@ -126,20 +129,31 @@ export function trustsService(policy: string | undefined, principal: string): bo
 
 /**
  * The roles as a field's choices, read again from the first page on every opening: a role is made in another tool
- * while a form is open. `describe` gives what the service shows of a role beside its name.
+ * while a form is open. `describe` gives what the service shows beside its name. With a principal, only roles
+ * that trust it are offered, and a page empty after narrowing is passed over.
  */
 export function roleChoices(
   endpoint: string | undefined,
   describe: (role: RoleChoice) => Omit<ChoiceOption, 'value' | 'label'> = () => ({}),
+  principal?: string,
 ): ChoiceSource<RoleChoice> {
   return {
-    key: ['aws', 'area', 'role-choices'],
+    key: principal === undefined ? ['aws', 'area', 'role-choices'] : ['aws', 'area', 'role-choices', principal],
     endpoint,
     operation: LIST_ROLES,
     readAgainOnOpen: true,
     read: async (at, _text, token, signal) => {
-      const page = await readRolePage(at, token, signal);
-      return page.nextMarker === undefined ? { items: page.roles } : { items: page.roles, next: page.nextMarker };
+      let next = token;
+      let items: RoleChoice[];
+      do {
+        const page = await readRolePage(at, next, signal);
+        items =
+          principal === undefined
+            ? page.roles
+            : page.roles.filter((role) => trustsService(role.trustPolicy, principal));
+        next = page.nextMarker;
+      } while (principal !== undefined && items.length === 0 && next !== undefined);
+      return next === undefined ? { items } : { items, next };
     },
     optionOf: (role) => ({ ...describe(role), value: role.arn, label: role.name }),
   };
