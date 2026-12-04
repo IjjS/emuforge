@@ -170,7 +170,7 @@ it.each([
   { kind: 'not-implemented' as const, operation: 'DescribeSubnets' },
 ])('shows a $kind starting subnet lookup in its field and still allows groups', async (failure) => {
   vi.mocked(subnets.listSubnetChoices).mockRejectedValue(new RequestError(failure));
-  open(serviceNetworkStart({ subnets: ['subnet-a1'] }));
+  open(serviceNetworkStart({ subnets: ['subnet-a1'], securityGroups: [] }));
 
   const words =
     failure.kind === 'access-denied'
