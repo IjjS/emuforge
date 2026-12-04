@@ -21,6 +21,7 @@ import {
   apisApi,
   directClients,
   everyPage,
+  functionChoices,
   lambdaApi,
   lambdaUri,
   methodCreateApi,
@@ -366,7 +367,8 @@ test('studio.apigateway-request-change-a-rest-api', async ({ ctx, studio }) => {
 test('studio.apigateway-request-create-methods', async ({ ctx, studio }) => {
   const d = directClients(ctx, ctx.emulatorPort);
   const { createMethod } = await methodCreateApi(studio);
-  const { readFunctions } = await lambdaApi(studio);
+  // The form's functions come from the area's shared source since issue 680; its read is what `readFunctions` was.
+  const source = (await functionChoices(studio)).lambdaFunctionChoices(studio.endpoint);
   const fn = await d.makeFunction('fn');
   const made = await d.rest.createRestApi({ name: `${d.prefix}-methods` });
   const id = made.id!;
@@ -383,9 +385,12 @@ test('studio.apigateway-request-create-methods', async ({ ctx, studio }) => {
   });
   expect(await policyStatements(d.lambda, fn.name), 'Given: a function with no policy').toEqual([]);
 
-  const functions = (await everyPage((marker) => readFunctions(studio.endpoint, marker, studio.signal))).flat().filter((listed) => listed.arn === fn.arn);
+  const functions = (await everyPage((marker) => source.read(studio.endpoint, undefined, marker, studio.signal)))
+    .flat()
+    .filter((listed) => listed.arn === fn.arn)
+    .map(({ name, arn }) => ({ name, arn }));
   const configuration = await d.lambda.getFunctionConfiguration({ FunctionName: fn.name });
-  expect(functions, 'readFunctions, every marker: the function once, with the name and ARN the emulator reports').toEqual([
+  expect(functions, "the function source's read, every marker: the function once, with the name and ARN the emulator reports').toEqual([
     { name: configuration.FunctionName, arn: configuration.FunctionArn },
   ]);
   const chosen = functions[0]!;

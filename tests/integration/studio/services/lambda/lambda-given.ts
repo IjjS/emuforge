@@ -8,7 +8,7 @@
 
 import { directEc2, directKms } from '../../support/aws-clients-general';
 import { EnvError, expect, type Ctx } from '../../support/check';
-import { iamDirect, lambdaDirect, shownDirect } from './lambda';
+import { iamDirect, lambdaTagsDirect, shownDirect } from './lambda';
 
 async function ec2(ctx: Ctx, port: number, action: string, params: Record<string, string>) {
   const answer = await directEc2(ctx, port, action, params);
@@ -134,14 +134,14 @@ export async function allowEverything(ctx: Ctx, port: number, name: string): Pro
 
 /** The tags a direct `ListTags` reports for the function `arn`. */
 export async function functionTagsDirect(ctx: Ctx, port: number, arn: string): Promise<Record<string, string>> {
-  const answer = await lambdaDirect(ctx, port, 'GET', ['2017-03-31', 'tags', arn]);
+  const answer = await lambdaTagsDirect(ctx, port, 'GET', arn);
   expect('error' in answer ? answer.error : answer.status, `direct ListTags ${arn}: ${shownDirect(answer)}`).toBe(200);
   return 'error' in answer ? {} : ((JSON.parse(answer.body) as { Tags?: Record<string, string> }).Tags ?? {});
 }
 
 /** A direct `TagResource` of the function `arn`; an `EnvError` when it is refused. */
 export async function tagFunctionDirect(ctx: Ctx, port: number, arn: string, tags: Record<string, string>) {
-  const answer = await lambdaDirect(ctx, port, 'POST', ['2017-03-31', 'tags', arn], {}, { Tags: tags });
+  const answer = await lambdaTagsDirect(ctx, port, 'POST', arn, { Tags: tags });
   ctx.log(`direct TagResource ${arn}: ${shownDirect(answer)}`);
   if ('error' in answer || answer.status >= 300) throw new EnvError(`direct TagResource ${arn}: ${shownDirect(answer)}`);
 }
