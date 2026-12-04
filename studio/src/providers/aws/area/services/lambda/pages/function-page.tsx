@@ -181,11 +181,7 @@ function FunctionTabs({
       href: functionTabHref(name, 'versions'),
       content: test.verified ? (
         <div ref={releaseViewRef}>
-          <VersionsTab
-            {...releases}
-            connection={connection}
-            ready={ready && !releases.versions.loading && !releases.aliases.loading}
-          />
+          <VersionsTab {...releases} connection={connection} ready={ready} />
         </div>
       ) : (
         <Container>

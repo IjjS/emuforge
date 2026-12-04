@@ -100,6 +100,7 @@ function CollectionFailure<T>({
 interface AliasDialogProps {
   dialog: AliasDialog;
   versions: readonly FunctionVersion[] | undefined;
+  loadingVersions: boolean;
   choices: ChoiceSource<FunctionVersion>;
   connection: AreaConnection;
   pending: boolean;
@@ -107,7 +108,16 @@ interface AliasDialogProps {
   onSubmit: (change: ReleaseChange, showInline: InlineReleaseRefusal) => Promise<void>;
 }
 
-function ManageAliasDialog({ dialog, versions, choices, connection, pending, onDismiss, onSubmit }: AliasDialogProps) {
+function ManageAliasDialog({
+  dialog,
+  versions,
+  loadingVersions,
+  choices,
+  connection,
+  pending,
+  onDismiss,
+  onSubmit,
+}: AliasDialogProps) {
   const { operation } = dialog;
   const creating = operation === 'CreateAlias';
   const deleting = operation === 'DeleteAlias';
@@ -248,6 +258,7 @@ function ManageAliasDialog({ dialog, versions, choices, connection, pending, onD
                   placeholder="Choose a published version"
                   triggerVariant="option"
                   value={selected}
+                  held={loadingVersions ? 'Loading published versions' : undefined}
                   onChange={(choice) => {
                     setChosenVersion(choice);
                     feedback.current.refusal = undefined;
@@ -290,11 +301,14 @@ export function VersionsTab({
     if (mutation.unsupported.has(operation)) {
       return `${operation}: Not implemented by the emulator`;
     }
-    if (!ready) {
+    if (!ready || aliases.loading) {
       return 'Wait until the function is ready.';
     }
-    if (operation === 'CreateAlias' && published.length === 0) {
+    if (operation === 'CreateAlias' && (versions.loading || published.length === 0)) {
       return aliasPrerequisite;
+    }
+    if (versions.loading && operation !== 'UpdateAlias') {
+      return 'Wait until the function is ready.';
     }
     return undefined;
   };
@@ -453,6 +467,7 @@ export function VersionsTab({
         <ManageAliasDialog
           dialog={dialog}
           versions={versions.items === undefined ? undefined : published}
+          loadingVersions={versions.loading}
           choices={versions.choices}
           connection={connection}
           pending={mutation.pending !== undefined}

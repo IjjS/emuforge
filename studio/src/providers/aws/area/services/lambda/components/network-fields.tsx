@@ -19,6 +19,7 @@ import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { listSubnetChoices, NETWORK_CHOICE_OPERATIONS, type SubnetChoice } from '../../../lib/ec2-network-choices';
 import { sameNetworkChoices } from '../configuration-form';
 import { useHeldChoices } from '../queries';
+import { HeldChoiceFailure } from './held-choice-failure';
 
 export interface LambdaNetwork {
   subnets: readonly SubnetChoice[];
@@ -111,6 +112,7 @@ export function NetworkFields({
   const [groupNoticeVpc, setGroupNoticeVpc] = useState<string>();
   const groupsBeforeRemovingSubnets = useRef<readonly SecurityGroupChoice[]>([]);
   const [checkedVpc, setCheckedVpc] = useState(vpcId);
+  const subnetsRef = useRef<MultiselectProps.Ref>(null);
   const groupsRef = useRef<MultiselectProps.Ref>(null);
   const startingSubnets = startingNetwork !== undefined && sameNetworkChoices(subnets, startingNetwork.subnets);
   const needsCheck = !startingSubnets && vpcId !== checkedVpc && vpcId !== undefined && securityGroups.length > 0;
@@ -189,11 +191,19 @@ export function NetworkFields({
           placeholder="Choose subnets"
           value={subnets}
           onChange={handleSubnets}
+          multiselectRef={subnetsRef}
         />
-        {heldSubnets.failure !== undefined && startingNetwork?.subnets.some((subnet) => subnets.includes(subnet)) && (
-          <ReadFailure
-            state={readFailureState(heldSubnets.failure, connection, 'subnets')}
+        {startingNetwork?.subnets.some((subnet) => subnets.includes(subnet)) && (
+          <HeldChoiceFailure
+            state={
+              heldSubnets.failure === undefined
+                ? undefined
+                : readFailureState(heldSubnets.failure, connection, 'subnets')
+            }
+            loading={heldSubnets.loading}
+            recovered={heldSubnets.items !== undefined}
             onRetry={heldSubnets.refresh}
+            pickerRef={subnetsRef}
           />
         )}
       </FormField>
@@ -213,13 +223,19 @@ export function NetworkFields({
           invalid={groupErrorText !== undefined}
           multiselectRef={groupsRef}
         />
-        {heldGroups.failure !== undefined &&
-          startingNetwork?.securityGroups.some((group) => securityGroups.includes(group)) && (
-            <ReadFailure
-              state={readFailureState(heldGroups.failure, connection, 'security groups')}
-              onRetry={heldGroups.refresh}
-            />
-          )}
+        {startingNetwork?.securityGroups.some((group) => securityGroups.includes(group)) && (
+          <HeldChoiceFailure
+            state={
+              heldGroups.failure === undefined
+                ? undefined
+                : readFailureState(heldGroups.failure, connection, 'security groups')
+            }
+            loading={heldGroups.loading}
+            recovered={heldGroups.items !== undefined}
+            onRetry={heldGroups.refresh}
+            pickerRef={groupsRef}
+          />
+        )}
       </FormField>
       {groupNoticeVpc !== undefined && groupNoticeVpc === vpcId && (
         <Box color="text-status-info" nativeAttributes={{ role: 'status' }}>
