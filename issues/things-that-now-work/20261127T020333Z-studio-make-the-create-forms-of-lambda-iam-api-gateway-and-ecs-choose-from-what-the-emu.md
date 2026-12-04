@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|create-forms.compute-and-access|choices-from-emulator
-Issue-Check-Ids:
+Issue-Check-Ids: studio.apigateway-create-rest-api-copied-and-tagged,studio.apigateway-request-create-apis-copied-and-tagged,studio.apigateway-request-create-a-v2-stage-described-and-tagged,studio.ecs-create-service-with-what-was-chosen,studio.ecs-request-create-a-cluster-with-tags,studio.ecs-request-revision-choices-described,studio.ecs-request-run-a-task-with-tags,studio.ecs-request-create-a-service-with-tags,studio.ecs-request-update-a-service-network,studio.iam-request-create-a-role-with-a-path,studio.iam-request-create-a-policy-with-path-and-tags,studio.lambda-function-create-with-what-was-chosen,studio.lambda-event-source-role-refused,studio.lambda-request-role-choices-trusting-lambda,studio.lambda-request-create-function-with-optional-members,studio.lambda-request-update-function-role-network-and-key,studio.lambda-request-update-function-code-architecture,studio.lambda-request-function-tags,studio.lambda-request-alias-description,studio.lambda-request-publish-layer-with-compatibility,studio.lambda-request-event-source-choices
 Issue-Commit: fab7ba7217133ac83b9d3844d380d1db51565c41
 
 # Make the create forms of Lambda, IAM, API Gateway and ECS choose from what the emulator holds
