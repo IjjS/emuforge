@@ -311,11 +311,11 @@ describe('"Update service"', () => {
   it('"Force a new deployment" is described by what it sends', async () => {
     open();
     const dialog = await screen.findByRole('dialog');
-    const checkbox = createWrapper(dialog).findCheckbox();
-    expect(text(checkbox?.findDescription()?.getElement())).toBe(
+    const checkbox = within(dialog).getByRole('checkbox', { name: 'Force a new deployment' });
+    expect(checkbox).toHaveAccessibleDescription(
       'Sends forceNewDeployment, so the service starts new tasks even when nothing else changes.',
     );
-    expect(within(dialog).getByRole('checkbox', { name: 'Force a new deployment' })).not.toBeChecked();
+    expect(checkbox).not.toBeChecked();
   });
 
   it("the Revision select is named once, by its field's label", async () => {

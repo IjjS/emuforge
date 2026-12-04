@@ -426,18 +426,6 @@ it('shows an unsupported family read in its own list and keeps revision locked',
   expect(calls('CreateService')).toHaveLength(0);
 });
 
-function requestMoreFamilies() {
-  const picker = field(FAMILY).findSelect();
-  if (!picker) throw new Error('Missing family picker');
-  picker.openDropdown();
-  const menu = picker.findDropdown().findOpenDropdown()?.getElement();
-  if (!menu) throw new Error('Missing open family menu');
-  const loadMore = createWrapper(menu).findButton()?.getElement();
-  if (!loadMore) throw new Error('Missing continuation button');
-  expect(loadMore).toHaveTextContent('Load more');
-  fireEvent.click(loadMore);
-}
-
 it('creates with the retained family and eligible revision after a family continuation 501', async () => {
   const operation = 'ListTaskDefinitionFamilies';
   emulator.mockImplementation((op, input) => {
@@ -448,7 +436,8 @@ it('creates with the retained family and eligible revision after a family contin
   });
   const { router } = open();
   await fill();
-  requestMoreFamilies();
+  field(FAMILY).findSelect()?.openDropdown();
+  fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
 
   expect(await screen.findByText(/501 Not Implemented for ListTaskDefinitionFamilies/)).toBeVisible();
   expectKept();
@@ -492,8 +481,10 @@ it('limits the service to 50 rows and explains why more rows are unavailable', a
   await screen.findByRole('textbox', { name: 'Service name' });
   const add = screen.getByRole('button', { name: 'Add tag' });
   for (let index = 0; index < 50; index += 1) fireEvent.click(add);
-  expect(add).toBeDisabled();
+  expect(add).toHaveAttribute('aria-disabled', 'true');
+  expect(add).toHaveAccessibleDescription('A service can have up to 50 tags.');
   expect(screen.getByText('A service can have up to 50 tags.')).toBeVisible();
+  fireEvent.click(add);
   expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
 });
 
