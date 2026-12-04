@@ -175,6 +175,9 @@ it('requires a real local date and time before sending a timestamp start', async
   change(time, '');
   click('Read records');
   expect(screen.getByText('Enter a date and a time.')).toBeVisible();
+  change(time, '25:04:05');
+  click('Read records');
+  expect(screen.getByText('Enter a date and a time.')).toBeVisible();
   expect(start).not.toHaveBeenCalled();
   change(time, '03:04:05');
   click('Read records');

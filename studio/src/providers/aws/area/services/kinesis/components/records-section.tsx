@@ -3,14 +3,13 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
-import DateInput from '@cloudscape-design/components/date-input';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
+import Input from '@cloudscape-design/components/input';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import TimeInput from '@cloudscape-design/components/time-input';
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 
@@ -263,8 +262,7 @@ export function RecordsSection({
                   constraintText="YYYY-MM-DD"
                   errorText={fieldError === 'date' ? TIME_ERROR : undefined}
                 >
-                  <DateInput
-                    format="iso"
+                  <Input
                     value={date}
                     onChange={({ detail }) => {
                       setDate(detail.value);
@@ -277,9 +275,7 @@ export function RecordsSection({
                   constraintText="HH:MM:SS (local time)"
                   errorText={fieldError === 'time' ? TIME_ERROR : undefined}
                 >
-                  <TimeInput
-                    format="hh:mm:ss"
-                    use24Hour
+                  <Input
                     value={time}
                     onChange={({ detail }) => {
                       setTime(detail.value);
