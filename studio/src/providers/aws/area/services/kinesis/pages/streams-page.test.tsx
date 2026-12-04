@@ -101,6 +101,38 @@ function table() {
   return found;
 }
 
+function streamLink(rowIndex: number) {
+  return table().findBodyCell(rowIndex, 2)?.findLink()?.getElement();
+}
+
+async function waitForStreamLink(rowIndex: number, name: string) {
+  return waitFor(() => {
+    const link = streamLink(rowIndex);
+    expect(link).toHaveAccessibleName(name);
+    return link;
+  });
+}
+
+function statusCell(rowIndex: number) {
+  return table().findBodyCell(rowIndex, 3);
+}
+
+function expectStatus(rowIndex: number, status: string) {
+  const indicator = statusCell(rowIndex)?.findStatusIndicator()?.getElement();
+  expect(indicator).toHaveTextContent(status);
+  expect(indicator).toBeVisible();
+}
+
+function expectNoStreams() {
+  const empty = table().findEmptySlot()?.getElement();
+  if (empty === undefined) throw new Error('Empty stream table is missing');
+  expect(within(empty).getByText('No streams')).toBeVisible();
+}
+
+function deleteFlash() {
+  return createWrapper().findFlashbar()?.findItemsByType('success')[0]?.findContent()?.getElement();
+}
+
 function action(name: string) {
   return within(table().getElement()).getByRole('button', { name });
 }
@@ -129,40 +161,42 @@ it('loads streams and shows their names, statuses, modes and dates in the order 
   open();
   expect(screen.getByText('Loading streams')).toBeVisible();
   await act(() => resolve({ items: [row('z-stream', 'ACTIVE', 'ON_DEMAND'), row('a-stream', 'UPDATING')] }));
-  const link = await screen.findByRole('link', { name: 'z-stream' });
+  const link = await waitForStreamLink(1, 'z-stream');
   expect(link).toHaveAttribute('href', '/aws/kinesis/streams/stream?name=z-stream');
   const rows = table().findRows() ?? [];
-  expect(rows.map((entry) => within(entry.getElement()).getByRole('link').textContent)).toEqual([
-    'z-stream',
-    'a-stream',
-  ]);
-  expect(rows[0]?.getElement()).toHaveTextContent('Active');
-  expect(rows[0]?.getElement()).toHaveTextContent('On-demand');
-  expect(rows[1]?.getElement()).toHaveTextContent('Updating');
-  expect(rows[1]?.getElement()).toHaveTextContent('Provisioned');
-  for (const entry of rows) expect(entry.getElement()).toHaveTextContent(creationDateText(createdAt));
+  expect(rows.map((_, index) => streamLink(index + 1)?.textContent)).toEqual(['z-stream', 'a-stream']);
+  expect(statusCell(1)?.getElement()).toHaveTextContent('Active');
+  expect(table().findBodyCell(1, 4)?.getElement()).toHaveTextContent('On-demand');
+  expect(statusCell(2)?.getElement()).toHaveTextContent('Updating');
+  expect(table().findBodyCell(2, 4)?.getElement()).toHaveTextContent('Provisioned');
+  for (const [index] of rows.entries()) {
+    expect(
+      table()
+        .findBodyCell(index + 1, 5)
+        ?.getElement(),
+    ).toHaveTextContent(creationDateText(createdAt));
+  }
   expect(screen.getByText(/These streams are in your local emulator/)).toBeVisible();
 });
 
 it('renders status indicator words whole and reserves space for their icons', async () => {
   list.mockResolvedValue({ items: [row('orders'), row('events', 'UPDATING')] });
   open();
-  for (const status of ['Active', 'Updating']) {
-    const word = await screen.findByText(status);
-    const cell = word.closest('td');
-    if (cell === null) throw new Error('Stream status cell is missing');
-    expect(cell).toHaveStyle({ minWidth: '128px' });
-    const indicator = createWrapper(cell).findStatusIndicator()?.getElement();
-    expect(indicator).toContainElement(word);
-    expect(word).toHaveClass('aws-area-value-whole');
+  for (const [index, status] of ['Active', 'Updating'].entries()) {
+    await waitFor(() => {
+      const cell = statusCell(index + 1);
+      expect(cell?.getElement()).toHaveStyle({ minWidth: '128px' });
+      const word = cell?.findStatusIndicator()?.findByClassName('aws-area-value-whole')?.getElement();
+      expect(word).toHaveTextContent(status);
+    });
   }
 });
 
 it('keeps ".." and "create" as the name parameter of each link', async () => {
   list.mockResolvedValueOnce({ items: [row('..'), row('create')] });
   open();
-  for (const name of ['..', 'create']) {
-    expect(await screen.findByRole('link', { name })).toHaveAttribute(
+  for (const [index, name] of ['..', 'create'].entries()) {
+    expect(await waitForStreamLink(index + 1, name)).toHaveAttribute(
       'href',
       `/aws/kinesis/streams/stream?name=${name}`,
     );
@@ -172,7 +206,7 @@ it('keeps ".." and "create" as the name parameter of each link', async () => {
 it('shows No streams on an empty first page and the create action leads to the create route', async () => {
   list.mockResolvedValueOnce({ items: [] });
   const router = open();
-  expect(await screen.findByText('No streams')).toBeVisible();
+  await waitFor(expectNoStreams);
   const empty = table().findEmptySlot()?.getElement();
   if (empty === undefined) throw new Error('Empty stream table is missing');
   fireEvent.click(within(empty).getByRole('link', { name: 'Create stream' }));
@@ -182,7 +216,7 @@ it('shows No streams on an empty first page and the create action leads to the c
 it('leads from the header to Create stream', async () => {
   list.mockResolvedValueOnce({ items: [row('orders')] });
   const router = open();
-  await screen.findByRole('link', { name: 'orders' });
+  await waitForStreamLink(1, 'orders');
   fireEvent.click(within(table().getElement()).getByRole('link', { name: 'Create stream' }));
   expect(router.state.location.pathname).toBe(createPath);
 });
@@ -230,21 +264,21 @@ it.each<ReadFailureCase>([
   open(connection);
   await waitFor(() => expect(within(table().getElement()).getByRole('alert')).toHaveTextContent(message));
   fireEvent.click(action('Try again'));
-  expect(await screen.findByRole('link', { name: 'recovered' })).toBeVisible();
+  expect(await waitForStreamLink(1, 'recovered')).toBeVisible();
   expect(list).toHaveBeenCalledTimes(2);
 });
 
 it('loads the next page with its token and shows the first page on Previous', async () => {
   list.mockResolvedValueOnce({ items: [row('first')], next: 'next' }).mockResolvedValueOnce({ items: [row('second')] });
   open();
-  await screen.findByRole('link', { name: 'first' });
+  await waitForStreamLink(1, 'first');
   const pagination = table().findPagination();
   expect(pagination?.findNextPageButton().getElement()).toBeEnabled();
   pagination?.findNextPageButton().click();
-  expect(await screen.findByRole('link', { name: 'second' })).toBeVisible();
+  expect(await waitForStreamLink(1, 'second')).toBeVisible();
   expect(list).toHaveBeenNthCalledWith(2, engineOrigin, 'next', expect.any(AbortSignal));
   pagination?.findPreviousPageButton().click();
-  expect(await screen.findByRole('link', { name: 'first' })).toBeVisible();
+  expect(await waitForStreamLink(1, 'first')).toBeVisible();
   expect(list).toHaveBeenCalledTimes(2);
 });
 
@@ -254,10 +288,10 @@ it('updates a creating stream and removes a deleted stream on the next read', as
     .mockResolvedValueOnce({ items: [row('new', 'CREATING'), row('old', 'DELETING')] })
     .mockResolvedValueOnce({ items: [row('new')] });
   open();
-  expect(await screen.findByText('Creating')).toBeVisible();
-  expect(screen.getByText('Deleting')).toBeVisible();
+  await waitFor(() => expectStatus(1, 'Creating'));
+  expectStatus(2, 'Deleting');
   await poll();
-  expect(await screen.findByText('Active')).toBeVisible();
+  await waitFor(() => expectStatus(1, 'Active'));
   expect(screen.queryByRole('link', { name: 'old' })).not.toBeInTheDocument();
 });
 
@@ -272,7 +306,7 @@ it.each([true, false])(
     expect(action('Delete')).toBeEnabled();
     fireEvent.click(action('Refresh'));
     if (stillExists) expect(await screen.findByRole('radio', { name: /Select orders$/ })).not.toBeChecked();
-    else expect(await screen.findByText('No streams')).toBeVisible();
+    else await waitFor(expectNoStreams);
     expect(action('Delete')).toBeDisabled();
     expect(list).toHaveBeenNthCalledWith(2, engineOrigin, undefined, expect.any(AbortSignal));
   },
@@ -295,13 +329,17 @@ it('closes the delete dialog, flashes the result, and resets to the first page a
     .mockResolvedValueOnce({ items: [row('orders')] })
     .mockResolvedValueOnce({ items: [row('new-first')] });
   open();
-  await screen.findByRole('link', { name: 'first' });
+  await waitForStreamLink(1, 'first');
   table().findPagination()?.findNextPageButton().click();
   await select('orders');
   await confirmSelected();
-  expect(await screen.findByText('Stream orders is being deleted.')).toBeVisible();
+  await waitFor(() => {
+    const flash = deleteFlash();
+    expect(flash).toHaveTextContent('Stream orders is being deleted.');
+    expect(flash).toBeVisible();
+  });
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(await screen.findByRole('link', { name: 'new-first' })).toBeVisible();
+  expect(await waitForStreamLink(1, 'new-first')).toBeVisible();
   expect(list).toHaveBeenNthCalledWith(3, engineOrigin, undefined, expect.any(AbortSignal));
   expect(action('Delete')).toBeDisabled();
 });
@@ -319,12 +357,19 @@ it('keeps the delete flash and newer rows when an older page read arrives late',
   await poll();
   expect(list).toHaveBeenCalledTimes(2);
   await confirmSelected();
-  expect(await screen.findByText('Deleting')).toBeVisible();
+  await waitFor(() => expectStatus(1, 'Deleting'));
   expect(list.mock.calls[1]?.[2].aborted).toBe(true);
   await poll();
-  expect(await screen.findByRole('link', { name: 'newer' })).toBeVisible();
+  expect(await waitForStreamLink(1, 'newer')).toBeVisible();
   await act(() => earlier.resolve({ items: [row('orders')] }));
-  expect(screen.getByText('Stream orders is being deleted.')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'newer' })).toBeVisible();
-  expect(screen.queryByRole('link', { name: 'orders' })).not.toBeInTheDocument();
+  const flash = deleteFlash();
+  expect(flash).toHaveTextContent('Stream orders is being deleted.');
+  expect(flash).toBeVisible();
+  expect(streamLink(1)).toHaveAccessibleName('newer');
+  expect(streamLink(1)).toBeVisible();
+  expect(
+    table()
+      .findRows()
+      .map((_, index) => streamLink(index + 1)?.textContent),
+  ).not.toContain('orders');
 });

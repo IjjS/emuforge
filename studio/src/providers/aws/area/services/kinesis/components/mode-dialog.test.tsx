@@ -24,6 +24,12 @@ beforeEach(() => {
   update.mockReset().mockResolvedValue(undefined);
 });
 
+function modeInput(value: StreamMode) {
+  const input = createWrapper().findModal()?.findContent().findRadioGroup()?.findInputByValue(value)?.getElement();
+  if (input === undefined) throw new Error(`Missing mode input ${value}`);
+  return input;
+}
+
 async function open(mode: StreamMode = 'PROVISIONED') {
   const saved = vi.fn();
   function Area() {
@@ -54,8 +60,8 @@ async function open(mode: StreamMode = 'PROVISIONED') {
     dialog,
     saved,
     save: within(dialog).getByRole('button', { name: 'Save' }),
-    provisioned: within(dialog).getByRole('radio', { name: 'Provisioned' }),
-    onDemand: within(dialog).getByRole('radio', { name: 'On-demand' }),
+    provisioned: modeInput('PROVISIONED'),
+    onDemand: modeInput('ON_DEMAND'),
   };
 }
 
@@ -77,8 +83,8 @@ it.each([
   { from: 'PROVISIONED', to: 'ON_DEMAND', label: 'On-demand' },
   { from: 'ON_DEMAND', to: 'PROVISIONED', label: 'Provisioned' },
 ] as const)('changes $from to $to with the ARN read and reports success', async ({ from, to, label }) => {
-  const { dialog, saved, save } = await open(from);
-  fireEvent.click(within(dialog).getByRole('radio', { name: label }));
+  const { saved, save } = await open(from);
+  fireEvent.click(modeInput(to));
   fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith(`The mode of orders is changing to ${label}.`));
   expect(update).toHaveBeenCalledExactlyOnceWith(endpoint, arn, to, expect.any(AbortSignal));
@@ -89,11 +95,14 @@ it.each(['ResourceInUseException', 'InvalidArgumentException'])(
   async (code) => {
     const message = 'The mode change was refused.';
     update.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code, message }));
-    const { dialog, onDemand, save, saved } = await open();
+    const { onDemand, save, saved } = await open();
     fireEvent.click(onDemand);
     fireEvent.click(save);
-    await within(dialog).findByText(`${operation} failed`);
-    expect(dialog).toHaveTextContent(`${code}: ${message}`);
+    await waitFor(() => {
+      const alert = createWrapper().findModal()?.findContent().findAlert();
+      expect(alert?.findHeader()?.getElement().textContent).toBe(`${operation} failed`);
+      expect(alert?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`);
+    });
     expect(onDemand).toBeChecked();
     expect(saved).not.toHaveBeenCalled();
   },
@@ -101,11 +110,14 @@ it.each(['ResourceInUseException', 'InvalidArgumentException'])(
 
 it('shows a 501 and leaves Save unavailable', async () => {
   update.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
-  const { dialog, onDemand, save, saved } = await open();
+  const { onDemand, save, saved } = await open();
   fireEvent.click(onDemand);
   fireEvent.click(save);
-  await within(dialog).findByText('Not implemented by the emulator');
-  expect(dialog).toHaveTextContent(operation);
+  await waitFor(() => {
+    const alert = createWrapper().findModal()?.findContent().findAlert();
+    expect(alert?.findHeader()?.getElement().textContent).toBe('Not implemented by the emulator');
+    expect(alert?.findContent().getElement()).toHaveTextContent(operation);
+  });
   expect(save).toBeDisabled();
   expect(saved).not.toHaveBeenCalled();
 });
@@ -124,8 +136,8 @@ it.each(['Cancel', 'Escape', 'Close dialog'])(
     } else fireEvent.click(within(dialog).getByRole('button', { name: via }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
-    const reopened = await screen.findByRole('dialog', { name: title });
-    expect(within(reopened).getByRole('radio', { name: 'Provisioned' })).toBeChecked();
+    await screen.findByRole('dialog', { name: title });
+    expect(modeInput('PROVISIONED')).toBeChecked();
     expect(update).not.toHaveBeenCalled();
   },
 );

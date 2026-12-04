@@ -79,7 +79,7 @@ function findField(label: string) {
 }
 
 function input(label: string): HTMLInputElement {
-  const control = findField(label)?.getElement().querySelector('input');
+  const control = findField(label)?.findControl()?.findInput()?.findNativeInput().getElement();
   if (!control) throw new Error(`Missing input for ${label}`);
   return control;
 }
