@@ -27,6 +27,7 @@ afterEach(() => vi.unstubAllGlobals());
 it.each(['hello ✓', 'a'.repeat(256)])('shows short text whole without a Show all control', (text) => {
   show(encode(text));
   expect(screen.getByText(text)).toBeVisible();
+  expect(screen.getByText(text)).toHaveClass('aws-area-value-text');
   expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
 });
 
@@ -42,6 +43,7 @@ it('renders markup and URLs as literal, noninteractive text', () => {
 it('shows binary data as base64 and labels its encoding', () => {
   show(Uint8Array.of(255, 254, 0, 128));
   expect(screen.getByText('//4AgA==')).toBeVisible();
+  expect(screen.getByText('//4AgA==')).toHaveClass('aws-area-value-name');
   expect(screen.getByText('Shown as base64: this data is not UTF-8 text.')).toBeVisible();
 });
 
@@ -58,6 +60,7 @@ it('reveals and copies the complete displayed value only when requested', async 
   await screen.findByRole('dialog', { name: 'Record data' });
   const modal = createWrapper().findModal();
   expect(modal?.findContent().getElement()).toHaveTextContent(whole, { normalizeWhitespace: false });
+  expect(modal?.findContent().getElement().querySelector('.aws-area-value-text')?.textContent).toBe(whole);
   fireEvent.click(screen.getByRole('button', { name: 'Copy data' }));
   await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(whole));
 });

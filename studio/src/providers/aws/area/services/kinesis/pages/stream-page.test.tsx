@@ -9,7 +9,7 @@ import { RequestError, type RequestFailure } from '../../../../../../lib/aws/req
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import AwsArea from '../../../index';
-import { READ_AGAIN_MS } from '../queries';
+import { KINESIS_KEY, READ_AGAIN_MS } from '../queries';
 import { putRecord, readRecords, startRead, type PutRecordResult } from '../records-api';
 import { listShards, listStreamTags } from '../stream-api';
 import { deleteStream, listStreams, readStream, type StreamRead } from '../streams-api';
@@ -60,6 +60,8 @@ const read = vi.mocked(readStream);
 const remove = vi.mocked(deleteStream);
 const shards = vi.mocked(listShards);
 const tags = vi.mocked(listStreamTags);
+const shardListingRead = vi.fn();
+const recordsFirstPageRead = vi.fn();
 const engineOrigin = 'http://127.0.0.1:8310';
 const emulator = { endpoint: 'https://127.0.0.1:9310', port: 9310 };
 const connected = { kind: 'connected', emulator, checkedAt: 0 } as const;
@@ -145,8 +147,15 @@ function open(path = `${streamPath}?name=orders`, result: AreaConnection['result
     );
   }
   const router = createMemoryRouter([{ path: '/aws/*', element: <Area /> }], { initialEntries: [path] });
+  const client = new QueryClient();
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.action.type !== 'fetch') return;
+    const part = event.query.queryKey[KINESIS_KEY.length];
+    if (part === 'shards') shardListingRead();
+    if (part === 'records-first-shard-page') recordsFirstPageRead();
+  });
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
@@ -219,6 +228,8 @@ it('loads the named stream, shows Details, Shards, Tags, Records and the streams
   await findShardRow();
   await findTagValue();
   expect(read).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', expect.any(AbortSignal));
+  expect(shardListingRead).toHaveBeenCalledTimes(1);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(1);
   expect(shards).toHaveBeenCalledTimes(2);
   for (const call of shards.mock.calls) {
     expect(call).toEqual([engineOrigin, 'orders', undefined, expect.any(AbortSignal)]);
@@ -294,6 +305,8 @@ it('polls a creating stream while reading tags and starts shards only when activ
   await act(() => summary.resolve(found()));
   expect(await screen.findByText('Active')).toBeVisible();
   await findShardRow();
+  expect(shardListingRead).toHaveBeenCalledTimes(1);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(1);
   expect(shards).toHaveBeenCalledTimes(2);
 });
 
@@ -311,6 +324,8 @@ it('reads shards and tags again once after an updating stream settles', async ()
   expect(readRecords).toHaveBeenCalledTimes(1);
   await poll();
   expect(read).toHaveBeenCalledTimes(2);
+  expect(shardListingRead).toHaveBeenCalledTimes(2);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(1);
   expect(shards).toHaveBeenCalledTimes(3);
   expect(tags).toHaveBeenCalledTimes(2);
 });
@@ -350,6 +365,8 @@ it('reads the summary, shards and tags again when refreshed', async () => {
   expectRecordNumber();
   await waitFor(() => {
     expect(read).toHaveBeenCalledTimes(2);
+    expect(shardListingRead).toHaveBeenCalledTimes(2);
+    expect(recordsFirstPageRead).toHaveBeenCalledTimes(1);
     expect(shards).toHaveBeenCalledTimes(3);
     expect(tags).toHaveBeenCalledTimes(2);
   });
