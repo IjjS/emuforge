@@ -14,10 +14,13 @@ import { useNavigate } from 'react-router';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
+import type { TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
 import { documentErrorText, POLICY_SKELETON } from '../document-text';
 import { POLICIES_PATH, policyPath } from '../format';
 import { failureOf, useCreatePolicy } from '../queries';
+import { PATH_CONSTRAINT, TAGS_MAX, checkIamTags, focusInvalidTag, pathMessage } from '../components/create-role-rules';
 import { DocumentEditor } from '../components/document-editor';
 import { actionFailureItem } from '../components/failures';
 
@@ -51,14 +54,17 @@ interface Values {
   name: string;
   description: string;
   document: string;
+  path: string;
+  tags: TagRow[];
 }
 
-const START: Values = { name: '', description: '', document: POLICY_SKELETON };
+const START: Values = { name: '', description: '', document: POLICY_SKELETON, path: '', tags: [] };
 
 interface Messages {
   name?: string;
   description?: string;
   document?: string;
+  path?: string;
 }
 
 function nameMessage(name: string): string | undefined {
@@ -74,17 +80,25 @@ function nameMessage(name: string): string | undefined {
 /** Each field's message, in the order of the checks. */
 function messagesOf(values: Values): Messages {
   const name = nameMessage(values.name);
+  const path = pathMessage(values.path);
   const description = values.description.length > DESCRIPTION_MAX ? MESSAGES.description : undefined;
   const document = documentErrorText(values.document);
   return {
     ...(name !== undefined && { name }),
+    ...(path !== undefined && { path }),
     ...(description !== undefined && { description }),
     ...(document !== undefined && { document }),
   };
 }
 
 function differsFromStart(values: Values): boolean {
-  return values.name !== START.name || values.description !== START.description || values.document !== START.document;
+  return (
+    values.name !== START.name ||
+    values.path !== START.path ||
+    values.description !== START.description ||
+    values.document !== START.document ||
+    values.tags.length > 0
+  );
 }
 
 /**
@@ -105,6 +119,7 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
   // Once "Create policy" was pressed, every field shows its message and follows what is typed.
   const [checked, setChecked] = useState(false);
   const messages = checked ? messagesOf(values) : {};
+  const tagValidation = checked ? checkIamTags(values.tags) : undefined;
   const [failure, setFailure] = useState<FlashItem>();
   const failureRef = useRef<AlertProps.Ref>(null);
   useEffect(() => {
@@ -114,6 +129,8 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
   }, [failure]);
 
   const nameRef = useRef<InputProps.Ref>(null);
+  const pathRef = useRef<InputProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
   const descriptionRef = useRef<TextareaProps.Ref>(null);
   const documentHolder = useRef<HTMLDivElement>(null);
 
@@ -132,12 +149,21 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
       nameRef.current?.focus();
       return;
     }
+    if (found.path !== undefined) {
+      pathRef.current?.focus();
+      return;
+    }
     if (found.description !== undefined) {
       descriptionRef.current?.focus();
       return;
     }
     if (found.document !== undefined) {
       documentHolder.current?.querySelector('textarea')?.focus();
+      return;
+    }
+    const tags = checkIamTags(values.tags);
+    if (tags.firstInvalid !== undefined) {
+      focusInvalidTag(tagsRef.current, tags);
       return;
     }
     setFailure(undefined);
@@ -147,6 +173,8 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
       {
         name,
         document: values.document,
+        ...(values.path !== '' && { path: values.path }),
+        ...(tags.tags.length > 0 && { tags: tags.tags }),
         ...(values.description !== '' && { description: values.description }),
       },
       {
@@ -155,7 +183,20 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
         },
         onError: (error) => {
           submitting.current = false;
-          setFailure(actionFailureItem(failureOf(error), 'Creating the policy', engineOrigin));
+          const reason = failureOf(error);
+          const item = actionFailureItem(reason, 'Creating the policy', engineOrigin);
+          setFailure(
+            reason.kind === 'other'
+              ? {
+                  ...item,
+                  content: (
+                    <>
+                      {reason.operation || 'CreatePolicy'}: {item.content}
+                    </>
+                  ),
+                }
+              : item,
+          );
         },
       },
     );
@@ -212,6 +253,17 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
                     }}
                   />
                 </FormField>
+                <FormField label="Path" constraintText={PATH_CONSTRAINT} errorText={messages.path}>
+                  <Input
+                    ref={pathRef}
+                    value={values.path}
+                    disabled={pending}
+                    invalid={messages.path !== undefined}
+                    onChange={({ detail }) => {
+                      change({ path: detail.value });
+                    }}
+                  />
+                </FormField>
                 <FormField
                   label={
                     <>
@@ -247,6 +299,16 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
                 />
               </div>
             </Container>
+            <TagsField
+              ref={tagsRef}
+              rows={values.tags}
+              onChange={(tags) => change({ tags })}
+              errors={tagValidation?.errors}
+              valueErrors={tagValidation?.valueErrors}
+              disabled={pending}
+              maxRows={TAGS_MAX}
+              maxRowsReason="A policy can have up to 50 tags."
+            />
             {failure !== undefined && (
               <Box>
                 <Alert ref={failureRef} type={failure.type} header={failure.header}>

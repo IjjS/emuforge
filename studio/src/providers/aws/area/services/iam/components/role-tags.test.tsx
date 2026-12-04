@@ -5,20 +5,21 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { EditorTag } from './create-role-rules';
+import type { TagsFieldRef } from '../../../components/tags-field';
+import type { TagRow } from '../../../lib/tag-rows';
 import { RoleTags } from './role-tags';
 
-// The "Add tags" container of step 3 of "Create role" at its limit of fifty tags, from forty-nine rows given to it
+// The "Tags" container of step 3 of "Create role" at its limit of fifty tags, from forty-nine rows given to it
 // and kept by a holder the way the wizard keeps them (test-criteria.md, issue 469, "Unit s1 —
 // iam/components/role-tags.test.tsx").
 
-function givenTags(count: number): EditorTag[] {
-  return Array.from({ length: count }, (_, at) => ({ key: `key${String(at + 1)}`, value: 'v', existing: false }));
+function givenTags(count: number): TagRow[] {
+  return Array.from({ length: count }, (_, at) => ({ key: `key${String(at + 1)}`, value: 'v' }));
 }
 
-function Holder({ tags }: { tags: EditorTag[] }) {
-  const [held, setHeld] = useState<readonly EditorTag[]>(tags);
-  const tagsRef = useRef<HTMLDivElement>(null);
+function Holder({ tags }: { tags: TagRow[] }) {
+  const [held, setHeld] = useState<readonly TagRow[]>(tags);
+  const tagsRef = useRef<TagsFieldRef>(null);
   return <RoleTags tags={held} onChange={setHeld} tagsRef={tagsRef} />;
 }
 
@@ -32,31 +33,33 @@ function given(count: number) {
 }
 
 function rows() {
-  const editor = createWrapper(document.body).findTagEditor();
+  const editor = createWrapper(document.body).findAttributeEditor();
   expect(editor).not.toBeNull();
   return (editor as NonNullable<typeof editor>).findRows();
 }
 
 function addNewTag() {
-  fireEvent.click(screen.getByRole('button', { name: 'Add new tag' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
 }
 
 afterEach(() => {
   cleanup();
 });
 
-describe('"Add tags" at the limit of fifty', () => {
-  it('forty-nine tags given, "Add new tag" → fifty rows', () => {
+describe('"Tags" at the limit of fifty', () => {
+  it('forty-nine tags given, "Add tag" → fifty rows', () => {
     given(49);
     expect(rows()).toHaveLength(49);
     addNewTag();
     expect(rows()).toHaveLength(50);
   });
 
-  it('forty-nine tags given, "Add new tag" twice → still fifty rows after the second press', () => {
+  it('forty-nine tags given, "Add tag" twice → still fifty rows after the second press', () => {
     given(49);
     addNewTag();
     expect(rows()).toHaveLength(50);
+    expect(screen.getByRole('button', { name: 'Add tag' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('A role can have up to 50 tags.')).toBeInTheDocument();
     addNewTag();
     expect(rows()).toHaveLength(50);
   });
