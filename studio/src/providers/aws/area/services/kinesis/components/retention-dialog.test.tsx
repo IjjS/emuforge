@@ -124,22 +124,28 @@ it.each(
 )('keeps $operation open on $code with the value entered', async ({ hours, next, request, operation, code }) => {
   const message = 'This retention change was refused.';
   request.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code, message }));
-  const { dialog, field, save, enter, saved } = await open(hours);
+  const { field, save, enter, saved } = await open(hours);
   enter(String(next));
   fireEvent.click(save);
-  await within(dialog).findByText(`${operation} failed`);
-  expect(dialog).toHaveTextContent(`${code}: ${message}`);
+  await waitFor(() => {
+    const alert = createWrapper().findModal()?.findContent().findAlert();
+    expect(alert?.findHeader()?.getElement().textContent).toBe(`${operation} failed`);
+    expect(alert?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`);
+  });
   expect(field).toHaveValue(String(next));
   expect(saved).not.toHaveBeenCalled();
 });
 
 it.each(commands)('disables Save after $operation answers 501', async ({ hours, next, request, operation }) => {
   request.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
-  const { dialog, save, enter, saved } = await open(hours);
+  const { save, enter, saved } = await open(hours);
   enter(String(next));
   fireEvent.click(save);
-  await within(dialog).findByText('Not implemented by the emulator');
-  expect(dialog).toHaveTextContent(operation);
+  await waitFor(() => {
+    const alert = createWrapper().findModal()?.findContent().findAlert();
+    expect(alert?.findHeader()?.getElement().textContent).toBe('Not implemented by the emulator');
+    expect(alert?.findContent().getElement()).toHaveTextContent(operation);
+  });
   expect(save).toBeDisabled();
   expect(saved).not.toHaveBeenCalled();
 });
