@@ -144,6 +144,20 @@ it('loads streams and shows their names, statuses, modes and dates in the order 
   expect(screen.getByText(/These streams are in your local emulator/)).toBeVisible();
 });
 
+it('renders status indicator words whole and reserves space for their icons', async () => {
+  list.mockResolvedValue({ items: [row('orders'), row('events', 'UPDATING')] });
+  open();
+  for (const status of ['Active', 'Updating']) {
+    const word = await screen.findByText(status);
+    const cell = word.closest('td');
+    if (cell === null) throw new Error('Stream status cell is missing');
+    expect(cell).toHaveStyle({ minWidth: '128px' });
+    const indicator = createWrapper(cell).findStatusIndicator()?.getElement();
+    expect(indicator).toContainElement(word);
+    expect(word).toHaveClass('aws-area-value-whole');
+  }
+});
+
 it('keeps ".." and "create" as the name parameter of each link', async () => {
   list.mockResolvedValueOnce({ items: [row('..'), row('create')] });
   open();
