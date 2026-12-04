@@ -45,8 +45,7 @@ export async function readRepository(endpoint: string, name: string, signal: Abo
   const output = await sendEcr(
     endpoint,
     DESCRIBE_REPOSITORIES,
-    (client, abortSignal) =>
-      client.send(new DescribeRepositoriesCommand({ repositoryNames: [name] }), { abortSignal }),
+    (client, abortSignal) => client.send(new DescribeRepositoriesCommand({ repositoryNames: [name] }), { abortSignal }),
     signal,
   ).catch((error: unknown) => {
     if (
