@@ -4,7 +4,7 @@ import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
 import { CopyValue } from '../../../components/copy-value';
@@ -21,6 +21,18 @@ import { DeleteV2StageDialog } from './delete-v2-stage-dialog';
 import { RequestReadFailure } from './request-read-failure';
 import { V2PartHeading } from './v2-details';
 
+const NARROW_VIEWPORT = '(width < 688px)';
+
+function subscribeToNarrowViewport(onChange: () => void) {
+  const media = window.matchMedia?.(NARROW_VIEWPORT);
+  media?.addEventListener('change', onChange);
+  return () => media?.removeEventListener('change', onChange);
+}
+
+function isNarrowViewport() {
+  return window.matchMedia?.(NARROW_VIEWPORT).matches ?? false;
+}
+
 interface V2StagesProps {
   api: GetApiResponse;
   stages: AppendedPages<Stage>;
@@ -29,6 +41,8 @@ interface V2StagesProps {
 
 export function V2Stages({ api, stages, connection }: V2StagesProps) {
   const isHttp = api.ProtocolType === 'HTTP';
+  const narrow = useSyncExternalStore(subscribeToNarrowViewport, isNarrowViewport);
+  const showDescriptionWithName = isHttp && narrow;
   const apiId = api.ApiId;
   const endpoint = connection.engineOrigin;
   const [selectedName, setSelectedName] = useState<string>();
@@ -103,7 +117,16 @@ export function V2Stages({ api, stages, connection }: V2StagesProps) {
       header: 'Name',
       isRowHeader: true,
       minWidth: '24ch',
-      cell: (stage) => <ValueText kind="name" value={stage.StageName} none="-" />,
+      cell: (stage) => (
+        <>
+          <ValueText kind="name" value={stage.StageName} none="-" />
+          {showDescriptionWithName && stage.Description && (
+            <Box variant="small" display="block">
+              <ValueText kind="text" value={stage.Description} />
+            </Box>
+          )}
+        </>
+      ),
     },
     {
       id: 'auto-deploy',
@@ -130,11 +153,13 @@ export function V2Stages({ api, stages, connection }: V2StagesProps) {
     });
   }
 
-  columns.push({
-    id: 'description',
-    header: 'Description',
-    cell: (stage) => <ValueText kind="text" value={stage.Description} none="-" />,
-  });
+  if (!showDescriptionWithName) {
+    columns.push({
+      id: 'description',
+      header: 'Description',
+      cell: (stage) => <ValueText kind="text" value={stage.Description} none="-" />,
+    });
+  }
 
   const failure =
     stages.failure === undefined ? null : (
