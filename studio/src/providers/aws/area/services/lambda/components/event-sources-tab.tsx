@@ -2,9 +2,9 @@ import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
-import Input from '@cloudscape-design/components/input';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
+import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
@@ -12,13 +12,16 @@ import { useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalSt
 
 import { AreaRootContext } from '../../../area-root';
 import { AreaModal } from '../../../components/area-modal';
+import { ChoiceSelect } from '../../../components/choice-select';
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
 import { useFollow } from '../../../components/use-follow';
+import type { ChoiceOption, ChoiceSource } from '../../../components/use-paged-choices';
 import { ValueText } from '../../../components/value-text';
-import type { EventSourceChange, EventSourceMapping } from '../event-source-api';
+import type { EventSourceChange, EventSourceMapping, StartingPosition } from '../event-source-api';
+import { functionQueueChoices, kinesisStreamChoices, tableStreamChoices } from '../event-source-choices';
 import type { useEventSources } from '../event-source-queries';
 import { NONE } from '../format';
 
@@ -65,41 +68,85 @@ function revealBelowStickyBreadcrumbs(button: HTMLButtonElement, area: HTMLEleme
   }
 }
 
-const ARN_HELP = 'Enter an SQS queue ARN, DynamoDB stream ARN, or Kinesis stream ARN.';
-const ARN = /^arn:[a-z0-9-]+:(sqs|dynamodb|kinesis):[a-z0-9-]+:\d{12}:(\S+)$/;
+const SOURCE_TYPES = [
+  { value: 'sqs', label: 'SQS queue', description: 'Lambda reads messages from the queue.' },
+  {
+    value: 'dynamodb',
+    label: 'DynamoDB stream',
+    description: 'Lambda reads the changes of a table whose stream is on.',
+  },
+  { value: 'kinesis', label: 'Kinesis stream', description: 'Lambda reads the records of a stream.' },
+] as const;
 
-function sourceType(value: string): 'queue' | 'stream' | undefined {
-  const [, service, resource] = ARN.exec(value) ?? [];
-  if (service === 'sqs' && /^[\w-]+(?:\.fifo)?$/.test(resource ?? '')) {
-    return 'queue';
-  }
-  if (
-    (service === 'dynamodb' && /^table\/[^/]+\/stream\/[^/]+$/.test(resource ?? '')) ||
-    (service === 'kinesis' && /^stream\/[^/]+$/.test(resource ?? ''))
-  ) {
-    return 'stream';
-  }
-  return undefined;
+type SourceType = (typeof SOURCE_TYPES)[number]['value'];
+
+const SOURCE_FIELDS = {
+  sqs: {
+    label: 'Queue',
+    things: 'queues',
+    none: 'No queues in the emulator that this function does not read',
+    choices: functionQueueChoices,
+  },
+  dynamodb: {
+    label: 'Table',
+    things: 'tables with a stream',
+    none: 'No tables with a stream in the emulator',
+    choices: tableStreamChoices,
+  },
+  kinesis: {
+    label: 'Stream',
+    things: 'Kinesis streams',
+    none: 'No Kinesis streams in the emulator',
+    choices: kinesisStreamChoices,
+  },
+};
+
+const STARTING_POSITIONS = [
+  { value: 'LATEST', label: 'Latest', description: 'Reads records that arrive after the mapping is made.' },
+  { value: 'TRIM_HORIZON', label: 'Trim horizon', description: 'Reads from the oldest record the stream holds.' },
+] as const;
+
+const LOCKED_SOURCE: ChoiceSource<ChoiceOption> = {
+  key: ['lambda', 'unselected-event-source-type'],
+  operation: 'Choose event source',
+  endpoint: undefined,
+  read: async () => ({ items: [] }),
+  optionOf: (option) => option,
+};
+
+export interface EventSourceDraft {
+  type: SourceType;
+  source: ChoiceOption;
+  startingPosition: StartingPosition;
 }
 
 function MappingDialog({
   dialog,
   name,
   pending,
-  initialArn,
+  initialDraft,
+  connection,
+  mappings,
   onDismiss,
   onSubmit,
 }: {
   dialog: Dialog;
   name: string;
   pending: boolean;
-  initialArn: string;
+  initialDraft: EventSourceDraft | undefined;
+  connection: AreaConnection;
+  mappings: readonly EventSourceMapping[];
   onDismiss: () => void;
-  onSubmit: (change: EventSourceChange) => void;
+  onSubmit: (change: EventSourceChange, draft?: EventSourceDraft) => void;
 }) {
-  const [arn, setArn] = useState(initialArn);
+  const [type, setType] = useState(initialDraft?.type);
+  const [source, setSource] = useState(initialDraft?.source);
+  const [startingPosition, setStartingPosition] = useState<StartingPosition>(
+    initialDraft?.startingPosition ?? 'LATEST',
+  );
   const [invalid, setInvalid] = useState(false);
-  const source = sourceType(arn.trim());
+  const field = type === undefined ? undefined : SOURCE_FIELDS[type];
+  const sourceLabel = field?.label ?? 'Source';
   const deleting = dialog.kind === 'delete';
   const action = deleting ? 'Delete' : 'Add event source';
 
@@ -109,14 +156,17 @@ function MappingDialog({
     }
     if (dialog.kind === 'delete') {
       onSubmit({ operation: 'DeleteEventSourceMapping', mapping: dialog.mapping });
-    } else if (source === undefined) {
+    } else if (source === undefined || type === undefined) {
       setInvalid(true);
     } else {
-      onSubmit({
-        operation: 'CreateEventSourceMapping',
-        sourceArn: arn.trim(),
-        ...(source === 'stream' ? { startingPosition: 'LATEST' } : {}),
-      });
+      onSubmit(
+        {
+          operation: 'CreateEventSourceMapping',
+          sourceArn: source.value,
+          ...(type === 'sqs' ? {} : { startingPosition }),
+        },
+        { type, source, startingPosition },
+      );
     }
   }
 
@@ -147,32 +197,61 @@ function MappingDialog({
           <ValueText kind="name" value={name} />? The function and event source will remain available.
         </Box>
       ) : (
-        <SpaceBetween size="m">
-          <FormField
-            label="Event source ARN"
-            description={ARN_HELP}
-            errorText={invalid ? 'Use a supported event source ARN.' : undefined}
-          >
-            <Input
-              value={arn}
-              readOnly={pending}
-              onChange={({ detail }) => {
-                setArn(detail.value);
-                setInvalid(false);
-              }}
-              onKeyDown={({ detail }) => {
-                if (detail.key === 'Enter') {
-                  handleSubmit();
-                }
-              }}
-            />
-          </FormField>
-          {source === 'stream' && (
-            <FormField label="Starting position">
-              <ValueText kind="fixed" value="LATEST" />
+        <fieldset disabled={pending} style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>
+          <SpaceBetween size="m">
+            <FormField
+              label="Source type"
+              errorText={invalid && type === undefined ? 'Choose a source type.' : undefined}
+            >
+              <Select
+                options={SOURCE_TYPES}
+                selectedOption={SOURCE_TYPES.find(({ value }) => value === type) ?? null}
+                placeholder="Choose a source type"
+                onChange={({ detail }) => {
+                  const next = SOURCE_TYPES.find(({ value }) => value === detail.selectedOption.value)?.value;
+                  if (next !== type) {
+                    setType(next);
+                    setSource(undefined);
+                    setStartingPosition('LATEST');
+                    setInvalid(false);
+                  }
+                }}
+              />
             </FormField>
-          )}
-        </SpaceBetween>
+            <FormField
+              label={sourceLabel}
+              description="The function's role must allow reading the source, or the emulator refuses the mapping."
+              errorText={invalid && type !== undefined ? `Choose a ${sourceLabel.toLowerCase()}.` : undefined}
+            >
+              <ChoiceSelect
+                key={type}
+                connection={connection}
+                source={field?.choices(connection.engineOrigin, mappings) ?? LOCKED_SOURCE}
+                things={field?.things ?? 'sources'}
+                none={field?.none}
+                lockedBy={type === undefined ? 'Source type' : undefined}
+                placeholder={`Choose a ${sourceLabel.toLowerCase()}`}
+                value={source}
+                onChange={(choice) => {
+                  setSource(choice);
+                  setInvalid(false);
+                }}
+              />
+            </FormField>
+            {type !== undefined && type !== 'sqs' && (
+              <FormField label="Starting position">
+                <Select
+                  options={STARTING_POSITIONS}
+                  selectedOption={STARTING_POSITIONS.find(({ value }) => value === startingPosition) ?? null}
+                  onChange={({ detail }) => {
+                    const position = STARTING_POSITIONS.find(({ value }) => value === detail.selectedOption.value);
+                    if (position) setStartingPosition(position.value);
+                  }}
+                />
+              </FormField>
+            )}
+          </SpaceBetween>
+        </fieldset>
       )}
     </AreaModal>
   );
@@ -245,15 +324,15 @@ export function EventSourcesTab({
   sources,
   connection,
   ready,
-  createArn,
-  onCreateArnChange,
+  createDraft,
+  onCreateDraftChange,
 }: {
   name: string;
   sources: Sources;
   connection: AreaConnection;
   ready: boolean;
-  createArn: string;
-  onCreateArnChange: (arn: string) => void;
+  createDraft: EventSourceDraft | undefined;
+  onCreateDraftChange: (draft: EventSourceDraft | undefined) => void;
 }) {
   const flash = usePageFlash();
   const area = useContext(AreaRootContext);
@@ -328,7 +407,7 @@ export function EventSourcesTab({
     }
   }
 
-  async function handleSubmit(change: EventSourceChange) {
+  async function handleSubmit(change: EventSourceChange, draft?: EventSourceDraft) {
     const result = await sources.submit(change, () => {
       if (change.operation !== 'UpdateEventSourceMapping') {
         return;
@@ -349,7 +428,7 @@ export function EventSourcesTab({
     // An accepted deletion can remove the opener's selection when the refreshed list arrives.
     closeDialog(change.operation === 'DeleteEventSourceMapping' && failure === undefined);
     if (change.operation === 'CreateEventSourceMapping') {
-      onCreateArnChange(failure !== undefined && failure.kind !== 'not-implemented' ? change.sourceArn : '');
+      onCreateDraftChange(failure !== undefined && failure.kind !== 'not-implemented' ? draft : undefined);
     }
     if (failure !== undefined) {
       const item = actionFailureItem(failure, failure.operation, connection.engineOrigin);
@@ -485,14 +564,16 @@ export function EventSourcesTab({
           dialog={dialog}
           name={name}
           pending={sources.pending !== undefined}
-          initialArn={createArn}
+          initialDraft={createDraft}
+          connection={connection}
+          mappings={sources.items}
           onDismiss={() => {
             if (dialog.kind === 'add') {
-              onCreateArnChange('');
+              onCreateDraftChange(undefined);
             }
             closeDialog();
           }}
-          onSubmit={(change) => void handleSubmit(change)}
+          onSubmit={(change, draft) => void handleSubmit(change, draft)}
         />
       )}
     </SpaceBetween>

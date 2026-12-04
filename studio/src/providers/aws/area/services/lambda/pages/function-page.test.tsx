@@ -290,6 +290,11 @@ class FakeEngine {
       const answer = await this.answerMonitoring(sent);
       return new Response(answer.body, { status: answer.status, headers: answer.headers ?? {} });
     }
+    if (operation === 'ListStreams') {
+      return Response.json({
+        StreamSummaries: [{ StreamName: 'orders', StreamARN: 'arn:aws:kinesis:us-east-1:000000000000:stream/orders' }],
+      });
+    }
     const sent = { method: request.method, url };
     this.aws.push(sent);
     if (url.pathname.startsWith(TAGS_PATH)) {
@@ -1624,7 +1629,7 @@ describe('Event sources', () => {
     }
   });
 
-  it('keeps the refused ARN across tabs and clears it when the function or target changes', async () => {
+  it('keeps the refused event source draft across tabs and clears it when the function or target changes', async () => {
     engine.functions = [ORDERS, { ...ORDERS, name: 'other' }];
     engine.answerEventSources = ({ method }) =>
       method === 'POST' ? errorAnswer(400, 'InvalidParameterValueException', 'Mapping was refused.') : empty;
@@ -1634,20 +1639,26 @@ describe('Event sources', () => {
       const add = await waitFor(() => mappingAction('Add event source'));
       fireEvent.click(add);
       const dialog = await mappingDialog('Add event source');
-      const field = required(dialog.findContent().findFormField());
-      expect(field.findLabel()?.getElement()).toHaveTextContent('Event source ARN');
-      const input = required(field.findControl()?.findInput()).findNativeInput().getElement();
+      const select = (index: number) =>
+        required(dialog.findContent().findAllFormFields()[index]?.findControl()?.findSelect());
       const buttons = required(dialog.findFooter()).findAllButtons();
       const cancel = required(buttons[0]).getElement();
       const submit = required(buttons[1]).getElement();
       expect(cancel).toHaveAccessibleName('Cancel');
       expect(submit).toHaveAccessibleName('Add event source');
-      return { input, cancel, submit };
+      return { select, cancel, submit };
     }
 
     async function refuseCreate() {
-      const { input, submit } = await openAddDialog();
-      fireEvent.change(input, { target: { value: source } });
+      const { select, submit } = await openAddDialog();
+      select(0).openDropdown();
+      select(0).selectOptionByValue('kinesis');
+      select(1).openDropdown();
+      const stream = 'arn:aws:kinesis:us-east-1:000000000000:stream/orders';
+      await waitFor(() => required(select(1).findDropdown().findOptionByValue(stream)));
+      select(1).selectOptionByValue(stream);
+      select(2).openDropdown();
+      select(2).selectOptionByValue('TRIM_HORIZON');
       fireEvent.click(submit);
       await waitFor(() => expect(PAGE.findModal()).toBeNull());
       expect(flashTexts()).toContainEqual(expect.stringContaining('Mapping was refused.'));
@@ -1658,20 +1669,22 @@ describe('Event sources', () => {
     await waitFor(() => expect(activeTab()).toBe('Code'));
     fireEvent.click(tabLink('event-sources'));
     const retry = await openAddDialog();
-    expect(retry.input).toHaveValue(source);
+    expect(retry.select(0).findTrigger().getElement()).toHaveTextContent('Kinesis stream');
+    expect(retry.select(1).findTrigger().getElement()).toHaveTextContent('orders');
+    expect(retry.select(2).findTrigger().getElement()).toHaveTextContent('Trim horizon');
     fireEvent.click(retry.submit);
     await waitFor(() => expect(PAGE.findModal()).toBeNull());
 
     await act(() => router.navigate(`${pagePath('other')}?tab=event-sources`));
     const other = await openAddDialog();
-    expect(other.input).toHaveValue('');
+    expect(other.select(1).findTrigger().getElement()).toBeDisabled();
     fireEvent.click(other.cancel);
     await refuseCreate();
 
     connection.targetGeneration += 1;
     connection.set(connectedResult());
     const newTarget = await openAddDialog();
-    expect(newTarget.input).toHaveValue('');
+    expect(newTarget.select(1).findTrigger().getElement()).toBeDisabled();
   });
 
   it('P2: keeps the refreshed empty list and page flash after an older read answers', async () => {
