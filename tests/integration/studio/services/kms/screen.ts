@@ -25,7 +25,7 @@ export const keyLink = (page: Page, id: string) =>
   tableSlot(page, 'Customer managed keys', table.findRows().toSelector()).getByRole('link', { name: id, exact: true });
 export const empty = (page: Page) => tableSlot(page, 'Customer managed keys', table.findEmptySlot().toSelector());
 
-/** Snapshot without auto-wait so the next comparison can fetch a fresh emulator result. */
+/** Snapshot without auto-wait: the caller polls it against the list it read from the emulator. */
 export async function rotationHistoryView(page: Page) {
   const slot = (selector: string) => tableSlot(page, 'Rotation history', selector);
   const count = await slot(table.findRows().toSelector()).count();
