@@ -65,6 +65,7 @@ const TABLE_ROWS = inside(wrapper.findTable().findRows());
 const TABLE_HEADERS = inside(wrapper.findTable().findColumnHeaders());
 const TABLE_EMPTY = inside(wrapper.findTable().findEmptySlot());
 const NEXT_PAGE = rel(wrapper.findPagination().findNextPageButton());
+const CURRENT_PAGE = rel(wrapper.findPagination().findCurrentPage());
 const HEADER_TEXT = rel(wrapper.findHeader().findHeadingText());
 const MODAL = rel(wrapper.findModal());
 const MODAL_HEADER = inside(wrapper.findModal().findHeader());
@@ -95,8 +96,9 @@ export async function open(page: Page, path: string, h1: string): Promise<void> 
 export type Row = Record<string, string>;
 
 /**
- * The data rows of the Cloudscape table `table` as shown; a column whose heading has no text is left out (the
- * selection column's heading is its group's label, so a check reads the columns it names, `columnsOf`). A cell is read as drawn, its lines joined by one space, so the tags of an image read "v1 latest".
+ * The data rows of the Cloudscape table `table` as shown; a column whose heading has no text is left out. The
+ * selection column's heading holds its group's label and is read like any other; a check names its columns with
+ * `columnsOf`. A cell is read as drawn, its lines joined by one space, so the tags of an image read "v1 latest".
  */
 export async function rowsOf(table: Locator): Promise<Row[]> {
   return table.evaluate(
@@ -178,9 +180,11 @@ export async function findRepositoryRow(page: Page, name: string): Promise<Row> 
   throw new Error(`"Repositories" shows no row named ${name} from the page it was on to its last`);
 }
 
-/** On S1, from the page shown to the last: the pages gone through, none of which shows a row of `name`. */
+/** On S1, on every page from its first to its last: no row of `name`. The list must be on its first page. */
 export async function expectNoRepositoryRow(page: Page, name: string): Promise<void> {
   const table = repositoriesTable(page);
+  await settledRows(table, 'the repositories table');
+  await expect(page.getByRole('main').locator(CURRENT_PAGE), 'the list is on its first page').toHaveText('1');
   for (let i = 0; i < MOST_PAGES; i++) {
     const rows = await settledRows(table, 'the repositories table');
     expect(

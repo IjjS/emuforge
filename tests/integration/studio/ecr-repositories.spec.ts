@@ -284,13 +284,17 @@ test('studio.ecr-delete-image', async ({ ctx, page }) => {
   const images = tableOf(main, 'Images');
 
   await open(page, repositoryPath(name), name);
+  const pushed = await g.images(name);
+  expect(pushed.map((image) => image.imageDigest).sort(), 'the emulator reports the two images pushed').toEqual(
+    [both, kept].sort(),
+  );
   await expectRows(
     images,
-    [
-      { Tags: bothTags, Digest: both },
-      { Tags: 'c', Digest: kept },
-    ],
-    'a row with the tags a and b and a row with the tag c',
+    pushed.map((image) => ({
+      Tags: image.imageDigest === both ? bothTags : 'c',
+      Digest: String(image.imageDigest),
+    })),
+    'a row with the tags a and b and a row with the tag c, in the order the emulator reports them',
   );
 
   await selectRow(images, 'Digest', both);
