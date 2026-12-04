@@ -580,8 +580,11 @@ it.each([
 });
 
 it('keeps Kinesis choices when the earlier queue read arrives late', async () => {
-  const queues = Promise.withResolvers<Response>();
-  const listQueues = vi.fn(() => queues.promise);
+  let resolveQueues!: (response: Response) => void;
+  const queues = new Promise<Response>((resolve) => {
+    resolveQueues = resolve;
+  });
+  const listQueues = vi.fn(() => queues);
   choices = (operation, body) => (operation === 'ListQueues' ? listQueues() : choiceAnswer(operation, body));
   open();
   const { dialog } = await add();
@@ -592,7 +595,7 @@ it('keeps Kinesis choices when the earlier queue read arrives late', async () =>
   const streams = selectOf(dialog, 'Stream');
   streams.openDropdown();
   await waitFor(() => required(streams.findDropdown().findOptionByValue(STREAM_ARN)));
-  await act(async () => queues.resolve(choiceAnswer('ListQueues', {})));
+  await act(async () => resolveQueues(choiceAnswer('ListQueues', {})));
   expect(streams.findDropdown().findOptionByValue(STREAM_ARN)).not.toBeNull();
   expect(streams.findDropdown().findOptionByValue(SOURCE_ARN)).toBeNull();
 });
