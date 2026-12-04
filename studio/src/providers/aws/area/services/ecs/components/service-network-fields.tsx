@@ -83,6 +83,7 @@ interface ServiceNetworkFieldsProps {
   starting?: ServiceNetworkDraft;
   subnetError?: string | undefined;
   subnetsRef?: Ref<MultiselectProps.Ref>;
+  groupsRef?: Ref<MultiselectProps.Ref>;
 }
 
 export function ServiceNetworkFields({
@@ -92,6 +93,7 @@ export function ServiceNetworkFields({
   starting,
   subnetError,
   subnetsRef,
+  groupsRef,
 }: ServiceNetworkFieldsProps) {
   const endpoint = connection.engineOrigin;
   const subnetIds = starting?.subnets.map(({ id }) => id) ?? [];
@@ -209,6 +211,7 @@ export function ServiceNetworkFields({
         errorText={value.groupError}
       >
         <ChoiceMultiselect
+          multiselectRef={groupsRef}
           source={markMissing(securityGroupChoices(endpoint, vpc), groups.missing)}
           connection={connection}
           things="security groups"
