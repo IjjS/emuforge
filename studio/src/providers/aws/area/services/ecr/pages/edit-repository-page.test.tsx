@@ -453,6 +453,22 @@ it('keeps the form and save failure when the reread fails, then allows save afte
   expect(failure).toHaveTextContent('Not saved: scan on push.');
 });
 
+it('replaces the form and save failure when the reread finds no repository', async () => {
+  describe.mockResolvedValueOnce(described).mockRejectedValueOnce(refusal('RepositoryNotFoundException', 'Absent.'));
+  update.mockRejectedValueOnce(refusal('InvalidParameterException', 'Update refused.'));
+  await openForm();
+
+  fireEvent.click(scanToggle());
+  click('Save changes');
+
+  expect(await screen.findByRole('heading', { name: 'Repository not found' })).toBeInTheDocument();
+  expect(describe).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('checkbox', { name: 'Scan on push' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+});
+
 it('keeps Save changes visible and unavailable when mutability answers 501, then saves scan on push after resetting mutability', async () => {
   update.mockRejectedValueOnce(refusal('NotImplemented', 'Refused.', 501));
   await openForm();
