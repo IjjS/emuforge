@@ -1,7 +1,8 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
@@ -21,7 +22,7 @@ vi.mock('../../../components/security-group-choices', async (original) => {
     readSecurityGroupsById: vi.fn(),
     securityGroupChoices: (endpoint: string | undefined, vpc: string | undefined) => ({
       ...real.securityGroupChoices(endpoint, vpc),
-      read: async () => ({ items: listedGroups.filter((group) => group.vpcId === vpc) }),
+      read: () => readGroupList(vpc),
     }),
   };
 });
@@ -36,6 +37,7 @@ const listedGroups = [
   { id: 'sg-a', vpcId: 'vpc-a' },
   { id: 'sg-b', vpcId: 'vpc-b' },
 ];
+const readGroupList = vi.fn<(vpc: string | undefined) => Promise<{ items: typeof listedGroups }>>();
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -45,6 +47,9 @@ beforeEach(() => {
   vi.mocked(groups.readSecurityGroupsById).mockImplementation(async (_at, ids) =>
     listedGroups.filter(({ id }) => ids.includes(id)),
   );
+  readGroupList.mockImplementation(async (vpc) => ({
+    items: listedGroups.filter((group) => vpc === undefined || group.vpcId === vpc),
+  }));
 });
 
 function open(starting?: ServiceNetworkDraft) {
@@ -62,16 +67,23 @@ function open(starting?: ServiceNetworkDraft) {
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
-      <Fields />
+      <MemoryRouter>
+        <Fields />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-function pick(label: string) {
+function field(label: string) {
   const field = createWrapper(document.body)
     .findAllFormFields()
     .find((candidate) => candidate.findLabel()?.getElement().textContent === label);
-  const select = field && createWrapper(field.getElement()).findMultiselect();
+  if (!field) throw new Error(`Missing ${label} field`);
+  return field.getElement();
+}
+
+function pick(label: string) {
+  const select = createWrapper(field(label)).findMultiselect();
   if (!select) throw new Error(`Missing ${label} picker`);
   return select;
 }
@@ -133,6 +145,72 @@ it('keeps only selected groups in the newly chosen VPC after replacing the first
       .map((token) => token.findLabel().getElement().textContent),
   ).toEqual(['sg-b']);
   expect(screen.getByText('Choose security groups for vpc-b')).toBeVisible();
+});
+
+it('allows groups with an unlisted starting subnet and narrows them when a subnet with a VPC is added', async () => {
+  open(serviceNetworkStart({ subnets: ['subnet-missing'], securityGroups: ['sg-a'] }));
+  expect(await within(field('Subnets')).findByText("subnet-missing · Not in the emulator's list")).toBeVisible();
+
+  const picker = pick('Security groups');
+  expect(picker.findTrigger().getElement()).toBeEnabled();
+  picker.openDropdown();
+  await waitFor(() => expect(picker.findDropdown().findOptionByValue('sg-b')).not.toBeNull());
+  picker.closeDropdown();
+
+  await choose('Subnets', 'subnet-b1');
+  expect(picker.findTokens()).toHaveLength(0);
+  expect(within(field('Security groups')).getByText('Choose security groups for vpc-b')).toBeVisible();
+  picker.openDropdown();
+  await waitFor(() => expect(picker.findDropdown().findOptionByValue('sg-b')).not.toBeNull());
+  expect(picker.findDropdown().findOptionByValue('sg-a')).toBeNull();
+});
+
+it.each([
+  { kind: 'access-denied' as const, operation: 'DescribeSubnets', message: 'Starting subnet read denied' },
+  { kind: 'not-implemented' as const, operation: 'DescribeSubnets' },
+])('shows a $kind starting subnet lookup in its field and still allows groups', async (failure) => {
+  vi.mocked(subnets.listSubnetChoices).mockRejectedValue(new RequestError(failure));
+  open(serviceNetworkStart({ subnets: ['subnet-a1'] }));
+
+  const words =
+    failure.kind === 'access-denied'
+      ? /DescribeSubnets was refused: Starting subnet read denied/
+      : /501 Not Implemented for DescribeSubnets/;
+  expect(await within(field('Subnets')).findByText(words)).toBeVisible();
+  expect(within(field('Security groups')).queryByText(words)).not.toBeInTheDocument();
+  expect(pick('Security groups').findTrigger().getElement()).toBeEnabled();
+  expect(pick('Subnets').findTokens()[0]?.findLabel().getElement()).toHaveTextContent('subnet-a1');
+  expect(within(field('Subnets')).queryByText(/Not in the emulator's list/)).not.toBeInTheDocument();
+});
+
+it('shows a rejected starting group lookup only in the security groups field and keeps the group selected', async () => {
+  vi.mocked(groups.readSecurityGroupsById).mockRejectedValue(
+    new RequestError({
+      kind: 'access-denied',
+      operation: 'DescribeSecurityGroups',
+      message: 'Starting group read denied',
+    }),
+  );
+  open(serviceNetworkStart({ subnets: ['subnet-a1'], securityGroups: ['sg-a'] }));
+
+  const words = 'DescribeSecurityGroups was refused: Starting group read denied';
+  expect(await within(field('Security groups')).findByText(words)).toBeVisible();
+  expect(within(field('Subnets')).queryByText(words)).not.toBeInTheDocument();
+  expect(pick('Security groups').findTokens()[0]?.findLabel().getElement()).toHaveTextContent('sg-a');
+  expect(within(field('Security groups')).queryByText(/Not in the emulator's list/)).not.toBeInTheDocument();
+});
+
+it('shows a rejected group list only in its picker', async () => {
+  readGroupList.mockRejectedValue(
+    new RequestError({ kind: 'access-denied', operation: 'DescribeSecurityGroups', message: 'Group list denied' }),
+  );
+  open();
+  await choose('Subnets', 'subnet-a1');
+  pick('Security groups').openDropdown();
+
+  const words = 'DescribeSecurityGroups was refused: Group list denied';
+  expect(await within(field('Security groups')).findByText(words)).toBeVisible();
+  expect(within(field('Subnets')).queryByText(words)).not.toBeInTheDocument();
 });
 
 it.each([
