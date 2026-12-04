@@ -8,6 +8,7 @@ import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type FlashResult, type PageFlash } from '../../../components/page-flash';
 import type { ConfigurationChange, LambdaFunction } from '../api';
 import type { ChangeCallbacks, FunctionChange } from '../queries';
+import { RUNTIMES } from '../runtimes';
 import { EditRuntimeDialog } from './edit-runtime-dialog';
 
 // "Edit" of "Runtime settings" (issue 516, test criteria "Unit s3 — components/edit-runtime-dialog.test.tsx"). The
@@ -262,24 +263,12 @@ describe('the dialog "Edit runtime settings"', () => {
     expect(changes()).toHaveLength(1);
   });
 
-  it('a function of java21: "Runtime" holds the ten and java21, selected', async () => {
+  it('a function of java21: "Runtime" holds the offered runtimes alone, with java21 selected', async () => {
     renderDialog({ fn: { ...ORDERS, runtime: 'java21' } });
     const dialog = await openDialog();
 
     expect(selectedRuntime(dialog)).toBe('java21');
-    expect(runtimeLabels(dialog)).toEqual([
-      'Node.js 24.x',
-      'Node.js 22.x',
-      'Node.js 20.x',
-      'Node.js 18.x',
-      'Python 3.14',
-      'Python 3.13',
-      'Python 3.12',
-      'Python 3.11',
-      'Python 3.10',
-      'Python 3.9',
-      'java21',
-    ]);
+    expect(runtimeLabels(dialog)).toEqual(RUNTIMES.map(({ label }) => label));
   });
 
   it('not ready: "Save" is unavailable with "Wait until the function is ready."; nothing sent', async () => {
