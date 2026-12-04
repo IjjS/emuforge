@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -134,6 +135,7 @@ beforeEach(() => {
   shown = [];
   endpoint = engineEndpoint(++port);
   unavailableOperation = undefined;
+  beforeRead = undefined;
   answerGroups = (vpc) => groupPage(vpc === 'vpc-b' ? ['sg-b'] : ['sg-a']);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
@@ -143,6 +145,8 @@ beforeEach(() => {
     const vpc = filterValue(params, 'vpc-id');
     const operation = params.get('Action');
     if (operation === unavailableOperation) return new Response(null, { status: 501 });
+    const response = beforeRead?.(operation);
+    if (response !== undefined) await response;
     switch (operation) {
       case 'ListRoles':
         return rolePage();
@@ -164,6 +168,7 @@ beforeEach(() => {
 
 let port = 9860;
 let unavailableOperation: string | undefined;
+let beforeRead: ((operation: string | null) => Promise<void> | undefined) | undefined;
 let answerGroups: (vpc: string | undefined) => Response | Promise<Response>;
 const roleArn = (name: string) => `arn:aws:iam::000000000000:role/${name}`;
 
@@ -489,6 +494,46 @@ describe('storage, role and network', () => {
     ).toBeVisible();
     expect(within(control).getByRole('button', { name: 'Retry' })).toBeVisible();
     expect(within(control).queryByText("Not in the emulator's list")).toBeNull();
+  });
+
+  it.each(
+    (
+      [
+        ['ListRoles', 'Execution role'],
+        ['DescribeSubnets', 'Subnets'],
+        ['DescribeSecurityGroups', 'Security groups'],
+      ] as const
+    ).flatMap(([operation, label]) => [true, false].map((keepFocus) => ({ operation, label, keepFocus }))),
+  )('recovers $label after Retry (Retry keeps focus: $keepFocus)', async ({ operation, label, keepFocus }) => {
+    unavailableOperation = operation;
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    const retry = await within(field(dialog, label).getElement()).findByRole('button', { name: 'Retry' });
+    const picker = label === 'Execution role' ? executionRole(dialog) : networkPicker(dialog, label);
+    const trigger = picker.findTrigger().getElement();
+    let release: () => void = () => undefined;
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.fn(() => response);
+    beforeRead = (action) => (action === operation ? read() : undefined);
+    unavailableOperation = undefined;
+
+    const user = userEvent.setup();
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    expect(retry).toHaveFocus();
+    if (!keepFocus) await user.tab();
+    const expectedFocus = keepFocus ? trigger : document.activeElement;
+    if (!keepFocus) {
+      expect(retry).not.toHaveFocus();
+      expect(expectedFocus).not.toBe(document.body);
+    }
+
+    release();
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(expectedFocus).toHaveFocus();
   });
 
   it('sends both lists when a subnet is added', async () => {

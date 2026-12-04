@@ -4,18 +4,20 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
+import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useEffect, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
-import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
+import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import { checkVariableRows, NOT_READY, variablesOf, type VariableRow } from '../configuration-form';
 import { useHeldChoices, useUpdateFunctionConfiguration } from '../queries';
 import type { EditDialogProps } from './edit-runtime-dialog';
+import { HeldChoiceFailure } from './held-choice-failure';
 
 // "Edit" of "Environment variables" on the tab "Configuration" (issue 516, design "Task 5"): rows of "Key" and
 // "Value", added, changed and removed, sent as the whole map in one `UpdateFunctionConfiguration`; `{}` when no row is
@@ -51,6 +53,7 @@ export function EditVariablesDialog({
   const [keyErrors, setKeyErrors] = useState<(string | undefined)[]>([]);
   const [failure, setFailure] = useState<FlashItem>();
   const failureRef = useRef<AlertProps.Ref>(null);
+  const pickerRef = useRef<SelectProps.Ref>(null);
   const keyRefs = useRef<(InputProps.Ref | null)[]>([]);
   const flash = usePageFlash();
   const update = useUpdateFunctionConfiguration(engineOrigin, name);
@@ -189,11 +192,19 @@ export function EditVariablesDialog({
             triggerVariant={missing ? 'option' : undefined}
             value={selected}
             onChange={setKey}
+            selectRef={pickerRef}
           />
-          {isHeld && heldKeys.failure !== undefined && (
-            <ReadFailure
-              state={readFailureState(heldKeys.failure, connection, 'encryption key')}
+          {isHeld && (
+            <HeldChoiceFailure
+              state={
+                heldKeys.failure === undefined
+                  ? undefined
+                  : readFailureState(heldKeys.failure, connection, 'encryption key')
+              }
+              loading={heldKeys.loading}
+              recovered={heldKeys.items !== undefined}
               onRetry={heldKeys.refresh}
+              pickerRef={pickerRef}
             />
           )}
         </FormField>

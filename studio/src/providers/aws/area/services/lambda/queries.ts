@@ -481,6 +481,7 @@ export function useHeldChoices<T>(source: ChoiceSource<T>, values: readonly stri
   });
   return {
     items: query.data,
+    loading: query.isFetching,
     failure: query.isError ? requestFailure(source.operation, query.error) : undefined,
     refresh: () => void query.refetch(),
   };

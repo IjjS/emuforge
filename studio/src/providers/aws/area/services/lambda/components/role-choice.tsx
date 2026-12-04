@@ -1,12 +1,13 @@
 import FormField from '@cloudscape-design/components/form-field';
 import type { SelectProps } from '@cloudscape-design/components/select';
-import type { Ref } from 'react';
+import { useImperativeHandle, useRef, type Ref } from 'react';
 
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { ReadFailure, readFailureState } from '../../../components/failure-states';
+import { readFailureState } from '../../../components/failure-states';
 import { roleChoices, type RoleChoice } from '../../../components/role-choices';
 import { useHeldChoices } from '../queries';
+import { HeldChoiceFailure } from './held-choice-failure';
 
 interface LambdaRoleChoiceProps {
   connection: AreaConnection;
@@ -33,6 +34,8 @@ export function LambdaRoleChoice({
     'lambda.amazonaws.com',
   );
 
+  const pickerRef = useRef<SelectProps.Ref>(null);
+  useImperativeHandle(selectRef, () => ({ focus: () => pickerRef.current?.focus() }), []);
   const held = useHeldChoices(source, heldArn === undefined ? [] : [heldArn]);
   const isHeld = heldArn !== undefined && value?.arn === heldArn;
   const missing = isHeld && held.items !== undefined && !held.items.has(heldArn);
@@ -61,10 +64,16 @@ export function LambdaRoleChoice({
         triggerVariant={missing ? 'option' : undefined}
         onChange={onChange}
         invalid={errorText !== undefined}
-        selectRef={selectRef}
+        selectRef={pickerRef}
       />
-      {isHeld && held.failure !== undefined && (
-        <ReadFailure state={readFailureState(held.failure, connection, 'roles')} onRetry={held.refresh} />
+      {isHeld && (
+        <HeldChoiceFailure
+          state={held.failure === undefined ? undefined : readFailureState(held.failure, connection, 'roles')}
+          loading={held.loading}
+          recovered={held.items !== undefined}
+          onRetry={held.refresh}
+          pickerRef={pickerRef}
+        />
       )}
     </FormField>
   );

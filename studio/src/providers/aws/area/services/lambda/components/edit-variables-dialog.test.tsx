@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,6 +136,7 @@ beforeEach(() => {
   endpoint = engineEndpoint(++port);
   keyState = 'Enabled';
   keysUnavailable = false;
+  beforeListKeys = undefined;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
     if (new URL(request.url).pathname === '/__emuforge/session')
@@ -142,6 +144,8 @@ beforeEach(() => {
     const operation = request.headers.get('x-amz-target')?.split('.').at(-1);
     if (operation === 'ListAliases') return Response.json({ Aliases: [] });
     if (operation === 'ListKeys') {
+      const response = beforeListKeys?.();
+      if (response !== undefined) await response;
       return keysUnavailable
         ? new Response(null, { status: 501 })
         : Response.json({ Keys: [{ KeyId: 'starting' }, { KeyId: 'replacement' }] });
@@ -164,6 +168,7 @@ beforeEach(() => {
 let port = 9845;
 let keyState: 'Enabled' | 'Disabled';
 let keysUnavailable: boolean;
+let beforeListKeys: (() => Promise<void>) | undefined;
 const keyArn = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
 
 afterEach(() => vi.unstubAllGlobals());
@@ -470,6 +475,37 @@ describe('the variables’ encryption key', () => {
     expect(field.getByRole('button', { name: 'Retry' })).toBeVisible();
     expect(keyPicker(dialog).findTrigger().getElement()).toHaveTextContent(keyArn('starting'));
     expect(field.queryByText("Not in the emulator's list")).toBeNull();
+  });
+
+  it.each([true, false])('recovers the encryption key after Retry (Retry keeps focus: %s)', async (keepFocus) => {
+    keysUnavailable = true;
+    renderDialog({ fn: { ...ORDERS, kmsKeyArn: keyArn('starting') } });
+    const dialog = await openDialog();
+    const retry = await within(keyField(dialog).getElement()).findByRole('button', { name: 'Retry' });
+    const trigger = keyPicker(dialog).findTrigger().getElement();
+    let release: () => void = () => undefined;
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    beforeListKeys = vi.fn(() => response);
+    keysUnavailable = false;
+
+    const user = userEvent.setup();
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(beforeListKeys).toHaveBeenCalledTimes(1));
+    expect(retry).toHaveFocus();
+    if (!keepFocus) await user.tab();
+    const expectedFocus = keepFocus ? trigger : document.activeElement;
+    if (!keepFocus) {
+      expect(retry).not.toHaveFocus();
+      expect(expectedFocus).not.toBe(document.body);
+    }
+
+    release();
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(expectedFocus).toHaveFocus();
+    expect(trigger).toHaveTextContent(/^starting$/);
   });
 
   it('holds a disabled key as missing, without sending it', async () => {
