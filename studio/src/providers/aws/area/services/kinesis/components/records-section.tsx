@@ -45,11 +45,13 @@ const COLUMNS: TableProps.ColumnDefinition<ShardRecord>[] = [
     id: 'sequence',
     header: 'Sequence number',
     isRowHeader: true,
+    minWidth: '24ch',
     cell: ({ sequenceNumber }) => <ValueText kind="name" value={sequenceNumber} none="-" />,
   },
   {
     id: 'partitionKey',
     header: 'Partition key',
+    minWidth: '24ch',
     cell: ({ partitionKey }) => <ValueText kind="name" value={partitionKey} none="-" />,
   },
   {
@@ -61,9 +63,10 @@ const COLUMNS: TableProps.ColumnDefinition<ShardRecord>[] = [
   { id: 'data', header: 'Data', width: '35%', cell: ({ data }) => <RecordDataView bytes={data} /> },
 ];
 
-function readingStart(kind: RecordStart['kind'], date: string, time: string): RecordStart | undefined {
+function readingStart(kind: RecordStart['kind'], date: string, time: string): RecordStart | 'date' | 'time' {
   if (kind !== 'time') return { kind };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}:\d{2}$/.test(time)) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'date';
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) return 'time';
 
   const timestamp = new Date(`${date}T${time}`);
   const pad = (value: number, width = 2) => String(value).padStart(width, '0');
@@ -71,7 +74,8 @@ function readingStart(kind: RecordStart['kind'], date: string, time: string): Re
     '-',
   );
   const localTime = [pad(timestamp.getHours()), pad(timestamp.getMinutes()), pad(timestamp.getSeconds())].join(':');
-  if (localDate !== date || localTime !== time) return undefined;
+  if (localDate !== date) return 'date';
+  if (localTime !== time) return 'time';
   return { kind, timestamp };
 }
 
@@ -150,7 +154,7 @@ export function RecordsSection({
   const [start, setStart] = useState<(typeof STARTS)[number]>(STARTS[0]);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
-  const [fieldError, setFieldError] = useState<'shard' | 'time'>();
+  const [fieldError, setFieldError] = useState<'shard' | 'date' | 'time'>();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [putUnavailable, setPutUnavailable] = useState(false);
   const firstPage = useQuery({
@@ -178,8 +182,8 @@ export function RecordsSection({
       return;
     }
     const from = readingStart(start.value, date, time);
-    if (from === undefined) {
-      setFieldError('time');
+    if (typeof from === 'string') {
+      setFieldError(from);
       return;
     }
     setFieldError(undefined);
@@ -257,7 +261,7 @@ export function RecordsSection({
                 <FormField
                   label="Date"
                   constraintText="YYYY-MM-DD"
-                  errorText={fieldError === 'time' ? TIME_ERROR : undefined}
+                  errorText={fieldError === 'date' ? TIME_ERROR : undefined}
                 >
                   <DateInput
                     format="iso"
@@ -268,9 +272,12 @@ export function RecordsSection({
                     }}
                   />
                 </FormField>
-                <FormField label="Time" constraintText="HH:MM:SS (local time)">
+                <FormField
+                  label="Time"
+                  constraintText="HH:MM:SS (local time)"
+                  errorText={fieldError === 'time' ? TIME_ERROR : undefined}
+                >
                   <TimeInput
-                    invalid={fieldError === 'time'}
                     format="hh:mm:ss"
                     use24Hour
                     value={time}

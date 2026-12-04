@@ -1,4 +1,4 @@
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import createWrapper, { ButtonWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -15,7 +15,9 @@ vi.mock('../records-api', async (load) => ({
 const put = vi.mocked(putRecord);
 const connection = { engineOrigin: 'http://127.0.0.1:8300', result: undefined };
 
-beforeEach(() => put.mockReset());
+beforeEach(() => {
+  put.mockReset();
+});
 
 function open() {
   const onPut = vi.fn();
@@ -47,7 +49,7 @@ function open() {
 
 async function controls() {
   const dialog = await screen.findByRole('dialog', { name: 'Put record' });
-  const modal = createWrapper(dialog).findModal();
+  const modal = createWrapper().findModal();
   const key = modal?.findContent().findInput()?.findNativeInput().getElement();
   const data = modal?.findContent().findTextarea()?.findNativeTextarea().getElement();
   if (!key || !data) throw new Error('Expected the partition key and data fields.');
@@ -92,7 +94,7 @@ it.each(['', 'first line\nsecond line'])(
     change(key, 'partition');
     change(data, value);
     fireEvent.click(submit);
-    expect(createWrapper(submit).findButton()?.findLoadingIndicator()).not.toBeNull();
+    expect(new ButtonWrapper(submit).findLoadingIndicator()).not.toBeNull();
     fireEvent.click(submit);
     fireEvent.keyDown(key, { key: 'Enter', code: 'Enter' });
     expect(put).toHaveBeenCalledExactlyOnceWith(

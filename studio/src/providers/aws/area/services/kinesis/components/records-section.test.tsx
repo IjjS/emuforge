@@ -116,7 +116,7 @@ it('offers all three described starts and reads only the first page of shards be
     ['Oldest record', 'Reads from the first record the shard holds.'],
     ['New records only', 'Reads records put after this read starts.'],
     ['From a time', 'Reads records that arrived at or after the time.'],
-  ]) {
+  ] as const) {
     expect(within(dropdown).getByText(label)).toBeVisible();
     expect(within(dropdown).getByText(detail)).toBeVisible();
   }
@@ -127,9 +127,6 @@ it('offers all three described starts and reads only the first page of shards be
 });
 
 it('reads the shard choices on open and follows the token to additional open and closed shards', async () => {
-  shards
-    .mockResolvedValue({ items: [shard('shard-1')], next: 'shard-token' })
-    .mockResolvedValueOnce({ items: [shard('shard-1')], next: 'shard-token' });
   shards.mockImplementation(async (_at, _name, token) =>
     token === undefined ? { items: [shard('shard-1')], next: 'shard-token' } : { items: [shard('shard-2', true)] },
   );
@@ -222,14 +219,10 @@ it('shows loading, renders record fields literally and appends a continuation in
   read.mockResolvedValueOnce(page([record('103')]));
   click('Read more');
   expect(await screen.findByText('103')).toBeVisible();
-  expect(
-    table
-      ?.findRows()
-      .map(
-        (item) =>
-          item.find('[role="rowheader"]')?.getElement().textContent ?? item.getElement().firstElementChild?.textContent,
-      ),
-  ).toEqual(['101', '102', '103']);
+  expect(table?.findRows()).toHaveLength(3);
+  for (const [index, sequence] of ['101', '102', '103'].entries()) {
+    expect(table?.findBodyCell(index + 1, 1)?.getElement()).toHaveTextContent(sequence);
+  }
   expect(read).toHaveBeenLastCalledWith(connection.engineOrigin, 'next', expect.any(AbortSignal));
 });
 
