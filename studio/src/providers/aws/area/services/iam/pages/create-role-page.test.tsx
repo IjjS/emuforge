@@ -1134,6 +1134,24 @@ describe('step 3, "Name, review, and create"', () => {
     expect(engine.changes()).toEqual([]);
   });
 
+  it.each([
+    ['an aws: key', 'aws:team', 'studio', 1, 'A key cannot begin with “aws:”.'],
+    ['a key of 129 characters', 'k'.repeat(129), 'studio', 1, 'A key can have up to 128 characters.'],
+    ['a value of 257 characters', 'team', 'v'.repeat(257), 2, 'A value can have up to 256 characters.'],
+  ])('shows the row error for %s and sends no create request', async (_case, key, value, column, message) => {
+    await openWizard();
+    await toStep3();
+    type('Role name', 'tagged');
+    addTag(key, value);
+    press('Create role');
+
+    await waitFor(() => {
+      const error = PAGE.findAttributeEditor()?.findRow(1)?.findField(column)?.findError();
+      expect(error?.getElement()).toHaveTextContent(message);
+    });
+    expect(engine.changes()).toEqual([]);
+  });
+
   it('opened at `?step=3`, a valid name, "Create role": no request; step 1 at `?step=1` with "Enter a service principal." and focus on it', async () => {
     const { router } = await openWizard(`${CREATE_PATH}?step=3`, 3);
     type('Role name', 'skipped');
