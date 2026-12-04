@@ -169,7 +169,9 @@ it('allows groups with an unlisted starting subnet and narrows them when a subne
   picker.closeDropdown();
 
   await choose('Subnets', 'subnet-b1');
-  expect(picker.findTrigger().getElement()).toHaveAccessibleDescription("Only groups of the chosen subnets' VPC.");
+  expect(picker.findTrigger().getElement()).toHaveAccessibleDescription(
+    "Choose security groups for vpc-b Only groups of the chosen subnets' VPC.",
+  );
   expect(picker.findTokens()).toHaveLength(0);
   expect(within(field('Security groups')).getByText('Choose security groups for vpc-b')).toBeVisible();
   picker.openDropdown();
