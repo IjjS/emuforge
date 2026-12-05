@@ -283,8 +283,9 @@ function contentTargetProblems(target: Element | null, name: string, firstStop: 
   if (next === undefined) {
     problems.push('no Tab stop follows it');
   } else {
-    if (next.textContent !== firstStop) {
-      problems.push(`the first Tab stop after it is "${String(next.textContent)}", not "${firstStop}"`);
+    const name = next instanceof HTMLInputElement ? next.getAttribute('aria-label') : next.textContent;
+    if (name !== firstStop) {
+      problems.push(`the first Tab stop after it is "${String(name)}", not "${firstStop}"`);
     }
     if (target !== h1 && !target.contains(next)) {
       problems.push('it does not hold the first content stop');
@@ -471,7 +472,7 @@ describe('the AWS area', () => {
       fireEvent.click(link as HTMLElement);
     });
 
-    await expectFocusOnTarget('Amazon API Gateway', 'REST APIs');
+    await expectFocusOnTarget('Amazon API Gateway', 'Find a resource kind');
   });
 
   it.each(['/aws', S3_PATH, '/aws/does-not-exist'])(
