@@ -23,7 +23,7 @@ it.each([
 ])('reports deregistration success as "$message"', ({ values, message }) => {
   const items = show(deregisterFlash({ deregistered: values, failures: [] }, ENGINE));
   expect(items).toHaveLength(1);
-  expect(items[0]?.findContent().getElement()).toHaveTextContent(message);
+  expect(items[0]?.findContent()?.getElement()).toHaveTextContent(message);
 });
 
 it.each([
@@ -32,7 +32,7 @@ it.each([
 ])('reports deletion success as "$message"', ({ values, message }) => {
   const items = show(deleteFlash({ deleted: values, failures: [] }, ENGINE));
   expect(items).toHaveLength(1);
-  expect(items[0]?.findContent().getElement()).toHaveTextContent(message);
+  expect(items[0]?.findContent()?.getElement()).toHaveTextContent(message);
 });
 
 it('shows the successful deletes before the failed revision and displays markup as text', () => {
@@ -41,9 +41,9 @@ it('shows the successful deletes before the failed revision and displays markup 
   const items = show(result);
   expect(result.map(({ type }) => type)).toEqual(['success', 'error']);
   expect(items).toHaveLength(2);
-  expect(items[0]?.findContent().getElement()).toHaveTextContent('2 revisions deleted.');
+  expect(items[0]?.findContent()?.getElement()).toHaveTextContent('2 revisions deleted.');
   expect(items[1]?.findHeader()?.getElement()).toHaveTextContent('Revision web:4 could not be deleted.');
-  const content = items[1]?.findContent().getElement();
+  const content = items[1]?.findContent()?.getElement();
   expect(content).toHaveTextContent(reason);
   expect(content?.querySelector('strong')).toBeNull();
 });
@@ -62,7 +62,7 @@ it('shows a line for each per-entry delete failure', () => {
     ),
   );
   expect(item?.findHeader()?.getElement()).toHaveTextContent('2 revisions could not be deleted.');
-  expect(Array.from(item?.findContent().getElement().children ?? [], (line) => line.textContent)).toEqual([
+  expect(Array.from(item?.findContent()?.getElement().children ?? [], (line) => line.textContent)).toEqual([
     'web:4: Still active.',
     'web:5: MISSING',
   ]);
@@ -71,7 +71,7 @@ it('shows a line for each per-entry delete failure', () => {
 it('preserves the code and message of a single deregister refusal', () => {
   const [item] = show(deregisterFlash({ deregistered: [], failures: [{ value: 'web:3', failure: other }] }, ENGINE));
   expect(item?.findHeader()?.getElement()).toHaveTextContent('Revision web:3 could not be deregistered.');
-  expect(item?.findContent().getElement()).toHaveTextContent('ClientException: Unable to describe.');
+  expect(item?.findContent()?.getElement()).toHaveTextContent('ClientException: Unable to describe.');
 });
 
 it.each<{ failure: RequestFailure; header: string; content?: string }>([
@@ -84,7 +84,7 @@ it.each<{ failure: RequestFailure; header: string; content?: string }>([
 ])('uses the area failure item for a single $failure.kind', ({ failure, header, content }) => {
   const [item] = show(deregisterFlash({ deregistered: [], failures: [{ value: 'web:3', failure }] }, ENGINE));
   expect(item?.findHeader()?.getElement()).toHaveTextContent(header);
-  if (content !== undefined) expect(item?.findContent().getElement()).toHaveTextContent(content);
+  if (content !== undefined) expect(item?.findContent()?.getElement()).toHaveTextContent(content);
 });
 
 it('uses one line per deregister request failure', () => {
@@ -101,7 +101,7 @@ it('uses one line per deregister request failure', () => {
   const items = show(result);
   expect(items).toHaveLength(1);
   expect(items[0]?.findHeader()?.getElement()).toHaveTextContent('2 revisions could not be deregistered.');
-  expect(Array.from(items[0]?.findContent().getElement().children ?? [], (line) => line.textContent)).toEqual([
+  expect(Array.from(items[0]?.findContent()?.getElement().children ?? [], (line) => line.textContent)).toEqual([
     'web:3: ClientException: Unable to describe.',
     'web:2: The EmuForge engine did not answer',
   ]);
@@ -110,7 +110,7 @@ it('uses one line per deregister request failure', () => {
 it('reports a refused batch delete on one line per requested revision', () => {
   const [item] = show(deleteFailureFlash(['web:2', 'web:1'], { ...other, operation: 'DeleteTaskDefinitions' }, ENGINE));
   expect(item?.findHeader()?.getElement()).toHaveTextContent('2 revisions could not be deleted.');
-  expect(Array.from(item?.findContent().getElement().children ?? [], (line) => line.textContent)).toEqual([
+  expect(Array.from(item?.findContent()?.getElement().children ?? [], (line) => line.textContent)).toEqual([
     'web:2: ClientException: Unable to describe.',
     'web:1: ClientException: Unable to describe.',
   ]);

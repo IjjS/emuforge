@@ -57,9 +57,9 @@ describe('the keys of the task definition reads', () => {
     vi.mocked(api.listFamilies).mockImplementation((_at, _prefix, token) =>
       Promise.resolve(token === undefined ? { items: ['web'], nextToken: 'fam-tok' } : { items: ['worker'] }),
     );
-    const inactive: FamilyStatus = 'INACTIVE';
+    const initialProps: { status: FamilyStatus } = { status: 'INACTIVE' };
     const listing = renderHook(({ status }: { status: FamilyStatus }) => useFamilyListing(ENDPOINT, 'we', status), {
-      initialProps: { status: inactive },
+      initialProps,
       wrapper,
     });
     await waitFor(() => {

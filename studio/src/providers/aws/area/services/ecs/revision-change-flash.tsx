@@ -1,4 +1,3 @@
-/* eslint-disable react-refresh/only-export-components -- the flash builders supply the text and markup of this action */
 import type { ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../lib/aws/request';
