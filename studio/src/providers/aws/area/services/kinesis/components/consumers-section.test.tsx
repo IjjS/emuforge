@@ -158,8 +158,8 @@ it('shows each consumer with its link, status and registration date', async () =
   expect(registered).toHaveAccessibleName('Registered');
   expect(table.getByText('Active')).toBeVisible();
   expect(table.getByText('Creating')).toBeVisible();
-  expect(table.getByText(creationDateText(first.registeredAt))).toBeVisible();
-  expect(table.getByText(creationDateText(second.registeredAt))).toBeVisible();
+  expect(table.getByRole('cell', { name: creationDateText(first.registeredAt) })).toBeVisible();
+  expect(table.getByRole('cell', { name: creationDateText(second.registeredAt) })).toBeVisible();
 });
 
 it('shows an unknown status as the emulator sent it', async () => {
