@@ -21,7 +21,7 @@ import { PageResourcesContext } from '../../../components/page-resources';
 import { useAreaFlash } from '../../../components/use-area-flash';
 import { LifecyclePolicyPage } from '../pages/lifecycle-policy-page';
 import { RepositoryPolicyPage } from '../pages/repository-policy-page';
-import { lifecyclePolicyPath, repositoryPath, repositoryPolicyPath } from '../paths';
+import { lifecyclePolicyPath, REPOSITORIES_PATH, repositoryPath, repositoryPolicyPath } from '../paths';
 import { EXAMPLE_LIFECYCLE_POLICY, EXAMPLE_REPOSITORY_POLICY } from '../policy-text';
 
 vi.mock('../../../../../../lib/aws/client-factory', () => ({ createAwsClient: vi.fn() }));
@@ -197,9 +197,23 @@ describe.each(policyPages)('the $kind policy editor', (policy) => {
     const url = condition === 'absent' ? path(name).split('?')[0] : path(condition === 'ill-formed' ? 'Bad' : name);
     open(url);
     expect(await screen.findByRole('heading', { name: 'Repository not found' })).toBeInTheDocument();
+    const list = screen.getByRole('link', { name: 'Go to Repositories' });
+    expect(list).toHaveAttribute('href', REPOSITORIES_PATH);
+    fireEvent.click(list);
+    expect(screen.getByLabelText('Address')).toHaveTextContent(REPOSITORIES_PATH);
     expect(describeRepository).toHaveBeenCalledTimes(condition === 'not held' ? 1 : 0);
     expect(readPolicy).not.toHaveBeenCalled();
     expect(send.mock.calls.some(([command]) => command instanceof GetLifecyclePolicyPreviewCommand)).toBe(false);
+  });
+
+  it('shows the repository name below the editor heading even while loading', () => {
+    open();
+    const title = kind === 'repository' ? 'Edit repository policy' : 'Edit lifecycle policy';
+    const heading = screen.getByRole('heading', { level: 1, name: title });
+    const repository = screen.getByText(name);
+    expect(heading.compareDocumentPosition(repository) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(repository).toHaveClass('aws-area-value-name');
+    expect(screen.getByText('Loading repository')).toBeInTheDocument();
   });
 
   it.each(['repository', 'policy'].flatMap((read) => failures.map((failure) => ({ read, ...failure }))))(

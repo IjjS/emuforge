@@ -3,6 +3,7 @@ import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Form from '@cloudscape-design/components/form';
 import Header from '@cloudscape-design/components/header';
+import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import type { TextareaProps } from '@cloudscape-design/components/textarea';
@@ -16,10 +17,11 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { GET_LIFECYCLE_POLICY, PUT_LIFECYCLE_POLICY, START_LIFECYCLE_POLICY_PREVIEW } from '../lifecycle-api';
-import { isRepositoryName, repositoryName, repositoryPath } from '../paths';
+import { isRepositoryName, REPOSITORIES_PATH, repositoryName, repositoryPath } from '../paths';
 import { GET_REPOSITORY_POLICY, SET_REPOSITORY_POLICY } from '../policy-api';
 import {
   useLifecyclePolicy,
@@ -84,6 +86,8 @@ export function PolicyDocumentPage({ kind, connection }: { kind: PolicyKind; con
 function PolicyEditor({ kind, connection, name }: { kind: PolicyKind; connection: AreaConnection; name: string }) {
   const endpoint = connection.engineOrigin;
   const policy = POLICIES[kind];
+  const follow = useFollow();
+  const validName = isRepositoryName(name);
   const repository = useRepository(endpoint, name);
   const found = repository.data?.kind === 'found';
   const [initial, setInitial] = useState<string>();
@@ -101,10 +105,15 @@ function PolicyEditor({ kind, connection, name }: { kind: PolicyKind; connection
   }
 
   let content;
-  if (!isRepositoryName(name) || repository.data?.kind === 'not-found') {
+  if (!validName || repository.data?.kind === 'not-found') {
     content = (
       <Container>
-        <Box variant="h2">Repository not found</Box>
+        <SpaceBetween size="xs">
+          <Box variant="h2">Repository not found</Box>
+          <Link href={REPOSITORIES_PATH} onFollow={follow}>
+            Go to Repositories
+          </Link>
+        </SpaceBetween>
       </Container>
     );
   } else if (repository.isError || read.isError) {
@@ -139,7 +148,9 @@ function PolicyEditor({ kind, connection, name }: { kind: PolicyKind; connection
 
   return (
     <SpaceBetween size="l">
-      <Header variant="h1">{policy.title}</Header>
+      <Header variant="h1" description={validName ? <ValueText kind="name" value={name} /> : undefined}>
+        {policy.title}
+      </Header>
       {content}
       {kind === 'lifecycle' && found && (
         <LifecyclePreview
@@ -184,6 +195,7 @@ function PolicyDocumentForm({
   const [unsupported, setUnsupported] = useState<Record<Action, boolean>>({ save: false, preview: false });
   const inFlight = useRef(false);
   const exampleDescription = useId();
+  const previewDescription = useId();
   const textarea = useRef<TextareaProps.Ref>(null);
   const cancel = useRef<ButtonProps.Ref>(null);
   const restoreCancelFocus = useRef(false);
@@ -286,6 +298,7 @@ function PolicyDocumentForm({
               {kind === 'lifecycle' && (
                 <Button
                   formAction="none"
+                  ariaDescribedby={previewDescription}
                   loading={pending === 'preview'}
                   loadingText="Starting preview"
                   disabled={busy || unsupported.preview}
@@ -340,7 +353,7 @@ function PolicyDocumentForm({
                   </Box>
                 </SpaceBetween>
               )}
-              {kind === 'repository' && (
+              {kind === 'repository' ? (
                 <Toggle
                   checked={force}
                   disabled={busy}
@@ -349,6 +362,10 @@ function PolicyDocumentForm({
                 >
                   Allow a policy that blocks later changes
                 </Toggle>
+              ) : (
+                <Box variant="small" id={previewDescription}>
+                  Preview evaluates the document in this field.
+                </Box>
               )}
             </SpaceBetween>
           </Container>
