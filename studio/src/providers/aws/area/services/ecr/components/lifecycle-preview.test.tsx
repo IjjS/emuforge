@@ -1,8 +1,4 @@
-import {
-  GetLifecyclePolicyPreviewCommand,
-  type ECRClient,
-  type GetLifecyclePolicyPreviewCommandOutput,
-} from '@aws-sdk/client-ecr';
+import type { ECRClient, GetLifecyclePolicyPreviewCommand } from '@aws-sdk/client-ecr';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -18,8 +14,7 @@ import { LifecyclePreview } from './lifecycle-preview';
 
 vi.mock('../../../../../../lib/aws/client-factory', () => ({ createAwsClient: vi.fn() }));
 
-const send =
-  vi.fn<(command: GetLifecyclePolicyPreviewCommand) => Promise<Partial<GetLifecyclePolicyPreviewCommandOutput>>>();
+const send = vi.fn<(command: GetLifecyclePolicyPreviewCommand) => Promise<object>>();
 const endpoint = 'http://127.0.0.1:8313';
 const name = 'team/app';
 const operation = 'GetLifecyclePolicyPreview';
@@ -214,9 +209,10 @@ it('shows completed preview rows, summary, and folded text with its lossless lay
   const text = wrapper.findExpandableSection();
   if (!text) throw new Error('Expected previewed text');
   expect(text.findHeader().getElement()).toHaveTextContent('Previewed text');
-  expect(text.findContent().getElement()).not.toBeVisible();
-  text.findHeader().click();
-  expect(text.findContent().getElement()).toBeVisible();
+  expect(text.findExpandedContent()).toBeNull();
+  expect(container.querySelector('pre')).toBeNull();
+  text.findExpandButton().click();
+  expect(text.findExpandedContent()?.getElement()).toBeVisible();
   expect(container.querySelector('pre')?.textContent).toBe('{\n  "rules": []\n}');
 });
 
@@ -225,7 +221,7 @@ it.each([
   ['FAILED', 'Failed'],
   ['PAUSED', 'PAUSED'],
 ])('renders the %s status', async (status, label) => {
-  send.mockResolvedValueOnce({ status } as Partial<GetLifecyclePolicyPreviewCommandOutput>);
+  send.mockResolvedValueOnce({ status });
   mount();
   expect(await screen.findByText(label)).toBeInTheDocument();
   expect(screen.queryByText('Preview in progress')).toBeNull();
@@ -253,7 +249,7 @@ it('uses the page tokens for Next, Previous and Refresh, then returns to page on
   await screen.findByText('sha256:first');
   pagination().findNextPageButton().click();
   await screen.findByText('sha256:second');
-  expect(pagination().findNextPageButton().getElement()).toBeDisabled();
+  expect(pagination().findNextPageButton().isDisabled()).toBe(true);
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(send.mock.calls.at(-1)?.[0].input).toStrictEqual({
@@ -274,7 +270,7 @@ it('uses the page tokens for Next, Previous and Refresh, then returns to page on
     maxResults: 25,
     filter: { tagStatus: 'TAGGED' },
   });
-  expect(pagination().findPreviousPageButton().getElement()).toBeDisabled();
+  expect(pagination().findPreviousPageButton().isDisabled()).toBe(true);
 });
 
 it('drops the earlier tokens on a start and keeps the tagged choice', async () => {
@@ -301,8 +297,8 @@ it('drops the earlier tokens on a start and keeps the tagged choice', async () =
     { repositoryName: name, maxResults: 25, filter: { tagStatus: 'TAGGED' } },
   ]);
   expect(wrapper.findSelect()?.findTrigger().getElement()).toHaveTextContent('Tagged');
-  expect(pagination().findPreviousPageButton().getElement()).toBeDisabled();
-  expect(pagination().findNextPageButton().getElement()).toBeDisabled();
+  expect(pagination().findPreviousPageButton().isDisabled()).toBe(true);
+  expect(pagination().findNextPageButton().isDisabled()).toBe(true);
   expect(pagination().findPageNumbers()).toHaveLength(1);
 });
 
@@ -326,7 +322,7 @@ it('renders markup from the emulator as literal text and preserves the original 
   });
   const { wrapper, container } = mount();
   expect(await screen.findAllByText(markup)).toHaveLength(2);
-  wrapper.findExpandableSection()?.findHeader().click();
+  wrapper.findExpandableSection()?.findExpandButton().click();
   expect(container.querySelector('pre')?.textContent).toBe(text);
   expect(container.querySelector('b')).toBeNull();
 });
