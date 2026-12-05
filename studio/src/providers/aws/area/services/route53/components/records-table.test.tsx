@@ -75,6 +75,7 @@ function open(overrides: Partial<TokenListing<RecordRow>> = {}, result?: AreaCon
 it('shows the returned order, literal name and values on separate lines, and renders markup as text', () => {
   const { table } = open();
   expect(table.findColumnHeaders().map((column) => column.getElement().textContent?.trim())).toEqual([
+    'Record selection',
     'Name',
     'Type',
     'Routing',

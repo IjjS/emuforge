@@ -164,7 +164,7 @@ it('reads all three parts together, then shows the zone with its help and notice
   expect(readZone).toHaveBeenCalledExactlyOnceWith({ Id: id });
   expect(readRecords).toHaveBeenCalledExactlyOnceWith({ HostedZoneId: id, MaxItems: 100 });
   expect(readTags).toHaveBeenCalledExactlyOnceWith({ ResourceType: 'hostedzone', ResourceId: id });
-  expect(resources).toHaveBeenCalledWith('hosted zones');
+  expect(resources).toHaveBeenCalledWith({ word: 'hosted zones' });
 
   await act(() => pending.resolve(zone()));
   expect(await screen.findByRole('heading', { level: 1, name })).toBeVisible();
