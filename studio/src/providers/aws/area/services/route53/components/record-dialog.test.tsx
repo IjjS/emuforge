@@ -1,0 +1,264 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useRef, useState } from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
+import { AreaRootContext } from '../../../area-root';
+import { CHANGE_RECORDS, changeRecord } from '../record-changes-api';
+import { recordTypeOptions } from '../record-types';
+import type { RecordRow } from '../records-api';
+import { RecordDialog } from './record-dialog';
+
+vi.mock('../record-changes-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../record-changes-api')>()),
+  changeRecord: vi.fn(),
+}));
+
+const endpoint = 'http://127.0.0.1:8322';
+const zoneId = 'Z0123456789ABCD';
+const zoneName = 'example.test.';
+const row: RecordRow = {
+  name: 'www.example.test.',
+  type: 'TXT',
+  ttl: 60,
+  values: ['"first"', '"second"'],
+  alias: undefined,
+  routing: { kind: 'Simple' },
+  healthCheckId: 'check-1',
+  set: {
+    Name: 'www.example.test.',
+    Type: 'TXT',
+    TTL: 60,
+    ResourceRecords: [{ Value: '"first"' }, { Value: '"second"' }],
+    HealthCheckId: 'check-1',
+  },
+};
+
+const request = vi.mocked(changeRecord);
+beforeEach(() => {
+  request.mockReset().mockResolvedValue({ kind: 'changed' });
+});
+
+function open(record?: RecordRow) {
+  const onChanged = vi.fn();
+  const onDismiss = vi.fn();
+  function Area() {
+    const root = useRef<HTMLDivElement>(null);
+    const [visible, setVisible] = useState(true);
+    return (
+      <AreaRootContext.Provider value={root}>
+        <div ref={root}>
+          <button onClick={() => setVisible(true)}>Open</button>
+          {visible && (
+            <RecordDialog
+              endpoint={endpoint}
+              zoneId={zoneId}
+              zoneName={zoneName}
+              {...(record === undefined ? {} : { row: record })}
+              onChanged={(name, type) => {
+                onChanged(name, type);
+                setVisible(false);
+              }}
+              onDismiss={() => {
+                onDismiss();
+                setVisible(false);
+              }}
+            />
+          )}
+        </div>
+      </AreaRootContext.Provider>
+    );
+  }
+  render(<Area />);
+  return { onChanged, onDismiss };
+}
+
+async function controls(editing = false) {
+  const title = editing ? 'Edit record' : 'Create record';
+  const element = await screen.findByRole('dialog', { name: title });
+  const dialog = within(element);
+  return {
+    dialog,
+    name: dialog.queryByRole('textbox', { name: 'Record name' }),
+    ttl: dialog.getByRole('spinbutton', { name: 'TTL (seconds)' }),
+    value: dialog.getByRole('textbox', { name: 'Value' }),
+    submit: dialog.getByRole('button', { name: editing ? 'Save' : title }),
+    cancel: dialog.getByRole('button', { name: 'Cancel' }),
+    close: dialog.getByRole('button', { name: 'Close dialog' }),
+  };
+}
+
+function type(field: HTMLElement, value: string) {
+  fireEvent.change(field, { target: { value } });
+}
+
+it('opens the create form with its labels, defaults, constraints and all described type choices', async () => {
+  open();
+  const { dialog, name, ttl, value, cancel, submit } = await controls();
+  expect(name).toHaveValue('');
+  expect(name).toHaveAccessibleDescription(/Leave empty for the zone's own name./);
+  expect(name).toHaveAccessibleDescription(/Each label between dots has 1 to 63 characters./);
+  expect(dialog.getByText(zoneName)).toBeVisible();
+  expect(ttl).toHaveValue(300);
+  expect(ttl).toHaveAccessibleDescription('0 to 2147483647.');
+  expect(value).toHaveValue('');
+  expect(value).toHaveAccessibleDescription('One value per line.');
+  expect(cancel).toBeEnabled();
+  expect(submit).toBeEnabled();
+  const type = dialog.getByRole('button', { name: /Type/ });
+  expect(type).toHaveTextContent(/^A$/);
+  fireEvent.click(type);
+  expect(await dialog.findAllByRole('option')).toHaveLength(17);
+  for (const option of recordTypeOptions) {
+    expect(dialog.getByText(option.description)).toBeVisible();
+  }
+});
+
+it('shows the empty value error and focuses Value without sending', async () => {
+  open();
+  const { dialog, submit, value } = await controls();
+  fireEvent.click(submit);
+  expect(dialog.getByText('Enter at least one value.')).toBeVisible();
+  expect(value).toHaveAccessibleDescription(/Enter at least one value./);
+  expect(value).toHaveFocus();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('shows all invalid fields and focuses the first failing field', async () => {
+  open();
+  const { name, ttl, value, submit } = await controls();
+  if (!name) throw new Error('Missing record name field');
+  type(name, 'a..b');
+  type(ttl, '1.5');
+  fireEvent.click(submit);
+  expect(name).toHaveAccessibleDescription(/A label is empty or longer than 63 characters./);
+  expect(ttl).toHaveAccessibleDescription(/Enter a whole number from 0 to 2147483647./);
+  expect(value).toHaveAccessibleDescription(/Enter at least one value./);
+  expect(name).toHaveFocus();
+
+  type(name, '');
+  fireEvent.click(submit);
+  expect(ttl).toHaveFocus();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('sends one CREATE, shows pending, then reports the exact sent identity', async () => {
+  let finish: (result: Awaited<ReturnType<typeof changeRecord>>) => void = () => undefined;
+  request.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const { onChanged } = open();
+  const { name, value, submit } = await controls();
+  if (!name) throw new Error('Missing record name field');
+  type(name, 'WWW');
+  type(value, ' 192.0.2.1\n\n 192.0.2.2 ');
+  fireEvent.click(submit);
+  expect(submit).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(submit);
+  expect(request).toHaveBeenCalledExactlyOnceWith(
+    endpoint,
+    zoneId,
+    'CREATE',
+    {
+      Name: 'WWW.example.test.',
+      Type: 'A',
+      TTL: 300,
+      ResourceRecords: [{ Value: '192.0.2.1' }, { Value: '192.0.2.2' }],
+    },
+    expect.any(AbortSignal),
+  );
+  await act(async () => finish({ kind: 'changed' }));
+  expect(onChanged).toHaveBeenCalledExactlyOnceWith('WWW.example.test.', 'A');
+});
+
+it('shows the read identity fixed and submits only the edit set', async () => {
+  const { onChanged } = open(row);
+  const { dialog, name, ttl, value, submit } = await controls(true);
+  expect(name).toBeNull();
+  expect(dialog.getByText(row.name)).toBeVisible();
+  expect(dialog.getByText(row.type)).toBeVisible();
+  expect(dialog.queryByRole('button', { name: /Type/ })).toBeNull();
+  expect(ttl).toHaveValue(60);
+  expect(value).toHaveValue('"first"\n"second"');
+  type(ttl, '90');
+  type(value, '"changed"');
+  await act(async () => fireEvent.click(submit));
+  expect(request).toHaveBeenCalledExactlyOnceWith(
+    endpoint,
+    zoneId,
+    'UPSERT',
+    {
+      Name: row.set.Name,
+      Type: row.set.Type,
+      TTL: 90,
+      ResourceRecords: [{ Value: '"changed"' }],
+      HealthCheckId: row.set.HealthCheckId,
+    },
+    expect.any(AbortSignal),
+  );
+  expect(onChanged).toHaveBeenCalledExactlyOnceWith(row.name, row.type);
+});
+
+it('keeps the draft and renders a batch refusal as field text until Value changes', async () => {
+  const message = 'Refused <mark>192.0.2.999</mark>';
+  request.mockResolvedValueOnce({
+    kind: 'batch-refused',
+    failure: { kind: 'other', operation: CHANGE_RECORDS, code: 'InvalidChangeBatch', message },
+  });
+  const { onChanged } = open();
+  const { dialog, value, submit } = await controls();
+  type(value, '192.0.2.999');
+  fireEvent.click(submit);
+  expect(await dialog.findByText(message)).toBeVisible();
+  expect(dialog.queryByText('192.0.2.999', { selector: 'mark' })).toBeNull();
+  expect(value).toHaveAccessibleDescription(message + ' One value per line.');
+  expect(value).toHaveValue('192.0.2.999');
+  expect(onChanged).not.toHaveBeenCalled();
+  type(value, '192.0.2.1');
+  expect(dialog.queryByText(message)).toBeNull();
+});
+
+const failures: [RequestFailure, string, string?][] = [
+  [
+    { kind: 'other', operation: CHANGE_RECORDS, code: 'InvalidInput', message: 'The record was refused' },
+    'InvalidInput',
+    'The record was refused',
+  ],
+  [{ kind: 'engine-did-not-answer', operation: CHANGE_RECORDS }, 'did not answer'],
+  [
+    { kind: 'emulator-did-not-answer', operation: CHANGE_RECORDS, message: 'Timed out' },
+    'The emulator did not answer',
+    'Timed out',
+  ],
+  [{ kind: 'not-implemented', operation: CHANGE_RECORDS }, 'Not implemented by the emulator'],
+];
+
+it.each(failures)('shows the $kind failure inside the open dialog', async (failure, text, message) => {
+  request.mockRejectedValueOnce(new RequestError(failure));
+  const { onChanged } = open();
+  const { dialog, value, submit } = await controls();
+  type(value, '192.0.2.1');
+  fireEvent.click(submit);
+  const alert = await dialog.findByRole('alert');
+  expect(alert).toHaveTextContent(CHANGE_RECORDS);
+  expect(alert).toHaveTextContent(text);
+  if (message !== undefined) expect(alert).toHaveTextContent(message);
+  if (failure.kind === 'not-implemented') expect(submit).toBeDisabled();
+  expect(value).toHaveValue('192.0.2.1');
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
+it.each(['cancel', 'escape', 'close'] as const)('dismisses via %s and reopens with a clean draft', async (via) => {
+  const { onDismiss } = open();
+  const { value, cancel, close } = await controls();
+  type(value, '192.0.2.1');
+  if (via === 'escape') fireEvent.keyDown(value, { key: 'Escape', code: 'Escape', keyCode: 27 });
+  else fireEvent.click(via === 'cancel' ? cancel : close);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(onDismiss).toHaveBeenCalledTimes(1);
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  expect((await controls()).value).toHaveValue('');
+});
