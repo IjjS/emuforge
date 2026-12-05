@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -78,6 +79,7 @@ async function controls(editing = false) {
   const element = await screen.findByRole('dialog', { name: title });
   const dialog = within(element);
   return {
+    element,
     dialog,
     name: dialog.queryByRole('textbox', { name: 'Record name' }),
     ttl: dialog.getByRole('spinbutton', { name: 'TTL (seconds)' }),
@@ -94,7 +96,7 @@ function type(field: HTMLElement, value: string) {
 
 it('opens the create form with its labels, defaults, constraints and all described type choices', async () => {
   open();
-  const { dialog, name, ttl, value, cancel, submit } = await controls();
+  const { element, dialog, name, ttl, value, cancel, submit } = await controls();
   expect(name).toHaveValue('');
   expect(name).toHaveAccessibleDescription(/Leave empty for the zone's own name./);
   expect(name).toHaveAccessibleDescription(/Each label between dots has 1 to 63 characters./);
@@ -105,12 +107,14 @@ it('opens the create form with its labels, defaults, constraints and all describ
   expect(value).toHaveAccessibleDescription('One value per line.');
   expect(cancel).toBeEnabled();
   expect(submit).toBeEnabled();
-  const type = dialog.getByRole('button', { name: /Type/ });
-  expect(type).toHaveTextContent(/^A$/);
-  fireEvent.click(type);
-  expect(await dialog.findAllByRole('option')).toHaveLength(17);
-  for (const option of recordTypeOptions) {
-    expect(dialog.getByText(option.description)).toBeVisible();
+  const select = createWrapper(element).findSelect();
+  if (!select) throw new Error('Missing record type choice');
+  expect(select.findTrigger().getElement()).toHaveTextContent(/^A$/);
+  act(() => select.openDropdown());
+  const dropdown = select.findDropdown();
+  expect(dropdown.findOptions()).toHaveLength(17);
+  for (const { value, description } of recordTypeOptions) {
+    expect(dropdown.findOptionByValue(value)?.findDescription()?.getElement()).toHaveTextContent(description);
   }
 });
 
