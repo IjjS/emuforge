@@ -47,7 +47,9 @@ export function TagsTable({
           <ZoneReadFailure failure={failure} connection={connection} resource="tags" onRetry={onRetry} />
         ) : (
           <Box textAlign="center" color="inherit">
-            <Box variant="strong" color="inherit">No tags</Box>
+            <Box variant="strong" color="inherit">
+              No tags
+            </Box>
             <Box color="inherit">This hosted zone has no tags.</Box>
           </Box>
         )

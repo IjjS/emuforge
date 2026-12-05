@@ -7,6 +7,7 @@ interface ZoneActionsProps {
   onChanged: () => void;
 }
 
-export function ZoneActions(_props: ZoneActionsProps) {
+export function ZoneActions(props: ZoneActionsProps) {
+  void props;
   return null;
 }

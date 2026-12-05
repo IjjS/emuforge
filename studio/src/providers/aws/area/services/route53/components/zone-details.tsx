@@ -7,6 +7,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { Fragment } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { CopyValue } from '../../../components/copy-value';
@@ -25,9 +26,10 @@ function NameServers({ servers }: { servers: readonly string[] }) {
       variant="inline"
       textToCopy={servers.join('\n')}
       textToDisplay={servers.map((server, index) => (
-        <div key={index}>
+        <Fragment key={index}>
+          {index > 0 && <br />}
           <ValueText kind="address" value={server} />
-        </div>
+        </Fragment>
       ))}
       copyButtonAriaLabel="Copy Name servers"
       copySuccessText="Name servers copied"
@@ -61,8 +63,7 @@ export function ZoneDetails({ zone }: { zone: HostedZoneDetails }) {
                       ? '-'
                       : zone.vpcs.map(({ id, region }, index) => (
                           <div key={index}>
-                            <ValueText kind="name" value={id} none="-" />{' '}
-                            <ValueText kind="fixed" value={region} />
+                            <ValueText kind="name" value={id} none="-" /> <ValueText kind="fixed" value={region} />
                           </div>
                         )),
                 },

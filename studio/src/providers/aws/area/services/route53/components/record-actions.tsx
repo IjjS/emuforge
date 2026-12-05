@@ -9,6 +9,7 @@ interface RecordActionsProps {
   onChanged: () => void;
 }
 
-export function RecordActions(_props: RecordActionsProps) {
+export function RecordActions(props: RecordActionsProps) {
+  void props;
   return null;
 }

@@ -1,8 +1,4 @@
-import {
-  ListResourceRecordSetsCommand,
-  type ResourceRecordSet,
-  type RRType,
-} from '@aws-sdk/client-route-53';
+import { ListResourceRecordSetsCommand, type ResourceRecordSet, type RRType } from '@aws-sdk/client-route-53';
 
 import { sendRequest } from '../../../../../lib/aws/request';
 import type { TokenPage } from '../../components/use-token-listing';
@@ -59,10 +55,10 @@ function routingOf(set: ResourceRecordSet): Routing {
       value: [location, Bias === undefined ? '' : `bias ${String(Bias)}`].filter(Boolean).join(', '),
     };
   }
-  if (set.CidrRoutingConfig?.LocationName !== undefined) {
-    return { identifier, kind: 'CIDR', value: set.CidrRoutingConfig.LocationName };
+  if (set.CidrRoutingConfig !== undefined) {
+    const value = set.CidrRoutingConfig.LocationName;
+    return { identifier, kind: 'CIDR', ...(value === undefined ? {} : { value }) };
   }
-  if (set.CidrRoutingConfig !== undefined) return { identifier, kind: 'CIDR' };
   return { identifier };
 }
 

@@ -8,6 +8,7 @@ interface TagsActionsProps {
   onChanged: () => void;
 }
 
-export function TagsActions(_props: TagsActionsProps) {
+export function TagsActions(props: TagsActionsProps) {
+  void props;
   return null;
 }

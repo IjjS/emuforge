@@ -99,12 +99,7 @@ export function RecordsTable({
       loadingText="Loading records"
       empty={
         failure !== undefined ? (
-          <ZoneReadFailure
-            failure={failure}
-            connection={connection}
-            resource="records"
-            onRetry={listing.refresh}
-          />
+          <ZoneReadFailure failure={failure} connection={connection} resource="records" onRetry={listing.refresh} />
         ) : listing.pastEnd ? (
           <Box textAlign="center" variant="strong" color="inherit">
             No more records
