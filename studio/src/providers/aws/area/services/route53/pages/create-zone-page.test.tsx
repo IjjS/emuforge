@@ -33,8 +33,14 @@ const listVpcs = vi.fn<(command: DescribeVpcsCommand) => Promise<unknown>>();
 beforeEach(() => {
   create.mockReset().mockResolvedValue(CREATED);
   listVpcs.mockReset().mockResolvedValue(VPCS);
-  vi.spyOn(Route53Client.prototype as { send: typeof create }, 'send').mockImplementation(create);
-  vi.spyOn(EC2Client.prototype as { send: typeof listVpcs }, 'send').mockImplementation(listVpcs);
+  vi.spyOn(
+    Route53Client.prototype as { send: (command: CreateHostedZoneCommand) => Promise<unknown> },
+    'send',
+  ).mockImplementation(create);
+  vi.spyOn(
+    EC2Client.prototype as { send: (command: DescribeVpcsCommand) => Promise<unknown> },
+    'send',
+  ).mockImplementation(listVpcs);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -61,7 +67,7 @@ function open() {
               }}
             >
               <div ref={root}>
-                <CreateZonePage connection={{ result: undefined, engineOrigin: ENGINE }} />
+                <CreateZonePage params={{}} connection={{ result: undefined, engineOrigin: ENGINE }} />
               </div>
             </PageFlashContext.Provider>
           </PageHelpContext.Provider>
@@ -244,34 +250,56 @@ it('focuses Comment before VPC when both are invalid, then focuses VPC after fix
 });
 
 it('sends one public request, keeps focus while pending, and hands over success with the answer’s name', async () => {
-  const reply = Promise.withResolvers<typeof CREATED>();
-  create.mockReturnValueOnce(reply.promise);
+  let markDispatched!: () => void;
+  let resolveReply!: (value: typeof CREATED) => void;
+  const dispatched = new Promise<void>((resolve) => {
+    markDispatched = resolve;
+  });
+  const reply = new Promise<typeof CREATED>((resolve) => {
+    resolveReply = resolve;
+  });
+  create.mockImplementationOnce(() => {
+    markDispatched();
+    return reply;
+  });
   const { router, handOver } = open();
   typeName();
   const button = submit();
+  const form = required(button.closest('form'));
   button.focus();
-  fireEvent.click(button);
-  expect(
-    createWrapper(button.closest('form') ?? document.body)
+  await act(async () => {
+    fireEvent.click(button);
+    await dispatched;
+  });
+  const submitControl = required(
+    createWrapper(form)
       .findAllButtons()
-      .some((item) => item.getElement() === button && item.findLoadingIndicator() !== null),
-  ).toBe(true);
-  expect(button).toHaveFocus();
-  fireEvent.click(button);
-  fireEvent.submit(required(button.closest('form')));
-  await waitFor(() => expect(create).toHaveBeenCalledOnce());
-  const command = create.mock.calls[0]?.[0];
-  expect(command).toBeInstanceOf(CreateHostedZoneCommand);
-  expect(command?.input).toStrictEqual({ Name: 'Example.test', CallerReference: expect.any(String) as string });
-  expect(handOver).not.toHaveBeenCalled();
-  await act(() => reply.resolve(CREATED));
+      .find((item) => item.getElement() === button),
+  );
+  expect(submitControl.findLoadingIndicator() !== null).toBe(true);
+  expect(document.activeElement === button).toBe(true);
+
+  await act(async () => {
+    fireEvent.click(button);
+    fireEvent.submit(form);
+  });
+  expect(create.mock.calls.length).toBe(1);
+  const [command] = required(create.mock.calls[0]);
+  expect(command instanceof CreateHostedZoneCommand).toBe(true);
+  expect(command.input).toStrictEqual({ Name: 'Example.test', CallerReference: expect.any(String) as string });
+  expect(handOver.mock.calls.length).toBe(0);
+
+  await act(async () => {
+    resolveReply(CREATED);
+    await reply;
+  });
   expect(router.state.location.pathname).toBe(CREATED_PATH);
-  expect(handOver).toHaveBeenCalledOnce();
-  expect(handOver.mock.calls[0]?.[0]).toBe(CREATED_PATH);
-  const item = required(handOver.mock.calls[0]?.[1][0]);
+  expect(handOver.mock.calls.length).toBe(1);
+  const [destination, [item]] = required(handOver.mock.calls[0]);
+  expect(destination).toBe(CREATED_PATH);
   expect(item.type).toBe('success');
-  render(<p>{item.content}</p>);
-  expect(screen.getByText(/^Hosted zone/).textContent).toBe('Hosted zone example.test. created.');
+  const flash = render(<p>{item.content}</p>);
+  expect(flash.container.textContent).toBe('Hosted zone example.test. created.');
 });
 
 it('sends the chosen VPC for a valid private zone', async () => {
