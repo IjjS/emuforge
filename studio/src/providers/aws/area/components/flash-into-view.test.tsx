@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CheckResult } from '../../../../lib/engine/engine-client';
 import AwsArea from '../index';
 import type { AreaScreen } from '../screens';
+import { MOBILE_BAR_SELECTOR } from './area-flash';
 import { AreaModal } from './area-modal';
 import type { AreaConnection } from './emulator-line';
 import { usePageFlash, type FlashResult } from './page-flash';
@@ -165,7 +166,7 @@ function open({ narrow = false } = {}) {
   vi.spyOn(screen.getByRole('banner'), 'getBoundingClientRect').mockReturnValue(bounds(0, BAR_BOTTOM));
   const wrapper = createWrapper(view.container);
   if (narrow) {
-    const toolbar = wrapper.findAppLayout()?.findBreadcrumbs()?.getElement().closest('section');
+    const toolbar = wrapper.findAppLayout()?.getElement().querySelector(MOBILE_BAR_SELECTOR);
     expect(toolbar).toContainElement(screen.getByRole('button', { name: 'Open navigation' }));
     vi.spyOn(toolbar as HTMLElement, 'getBoundingClientRect').mockReturnValue(bounds(BAR_BOTTOM, TOOLBAR_BOTTOM));
   }
