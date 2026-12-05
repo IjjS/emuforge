@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|no-screen-example|last-service
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/services-collect.test.ts studio-unit:src/providers/aws/area/screens.test.ts studio.home-providers-line-counts-services-with-a-screen
 Issue-Commit: 4af58c43b7ac249b11925a5e5cbf66424c4e869e
 
 # Settle what the no-screen checks rest on once every listed service has a screen

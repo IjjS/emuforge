@@ -86,7 +86,6 @@ describe('the providers list', () => {
       AWS_SERVICES.map((service) => ({
         label: service.label,
         path: `/aws${service.route}`,
-        hasScreen: service.hasScreen,
       })),
     );
   });

@@ -97,7 +97,7 @@ emulator's answers and the API models, independently of the AWS console's naviga
    collects these files at build time. Each group gives its name when needed, its optional `subService` (name and
    path), and its `entries` (label, path, `listedBy`, and any `listedInside` and `shownIn`). The file requires a
    `screens.ts` and takes the place of the screen's hand-written navigation items. A folder without an
-   `entries.ts` keeps its existing navigation, including a service with no screens. Beside `ENTRIES` the file
+   `entries.ts` keeps its existing navigation. Beside `ENTRIES` the file
    exports `INTRODUCTION`, the service's one sentence for its landing page (issue 699); a new service's issue writes
    it and registers its list at the list's own path only.
 

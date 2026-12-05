@@ -9,7 +9,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 
-import { expect, NO_SCREEN_SERVICE, startStack, test } from './support';
+import { expect, startStack, test } from './support';
 import { connectedAt, expectLine } from './support/aws-area';
 import {
   awaitTarget,
@@ -48,7 +48,7 @@ import { INDEX_FIRST_LINK } from './support/home';
 import { Lines } from './support/lines';
 
 const AWS = 'Amazon Web Services';
-const SERVICE = NO_SCREEN_SERVICE.label;
+const SERVICE = 'Amazon Simple Storage Service';
 const GO_HOME = 'Go to Home';
 const NOT_FOUND = 'Page not found';
 const SKIP = 'Skip to content';
@@ -70,11 +70,14 @@ interface PageOf {
 }
 
 const HOME: PageOf = { path: '/', h1: 'Home', firstStop: 'Refresh', home: true };
-// The first link of "Services" is computed from the checkout (issue 494, `decisions.md`, PM decisions): the index lists
-// the services that have a Studio screen first.
+// The first link of "Services" is computed from the checkout (issue 494, `decisions.md`, PM decisions): the index's
+// first link is the first service in label order.
 const INDEX: PageOf = { path: '/aws', h1: AWS, firstStop: INDEX_FIRST_LINK };
-const SERVICE_PAGE: PageOf = { path: NO_SCREEN_SERVICE.path, h1: SERVICE, firstStop: GO_HOME };
-const SERVICE_BELOW: PageOf = { path: NO_SCREEN_SERVICE.below, h1: SERVICE, firstStop: GO_HOME };
+// `/aws/s3` is S3's landing page, whose `h1` is the service's label and whose first content stop is its first part,
+// "General purpose buckets".
+const SERVICE_PAGE: PageOf = { path: '/aws/s3', h1: SERVICE, firstStop: 'General purpose buckets' };
+// A path below S3's route that no S3 screen or entry matches: S3's part page, whose first content stop is "Go to S3".
+const S3_PART: PageOf = { path: '/aws/s3/no-such-part', h1: 'No screen yet', firstStop: 'Go to S3' };
 // Issue 699: `/aws/dynamodb` is DynamoDB's landing page, whose `h1` is the service's label and whose first content
 // stop is its first part, "Tables": the page reads nothing and has no local-emulator notice.
 const DYNAMODB: PageOf = { path: '/aws/dynamodb', h1: 'Amazon DynamoDB', firstStop: 'Tables' };
@@ -198,7 +201,7 @@ test('studio.skip-link-reaches-page-content', async ({ ctx, page }) => {
 
   for (const p of [SERVICE_PAGE, AREA_NOT_FOUND]) {
     await lines.line(
-      `Fresh load of \`${p.path}\`, Tab, Enter → focus is on the content target named "${p.h1}", it draws no focus ring, the address is unchanged; the next Tab reaches "Go to Home" (regression)`,
+      `Fresh load of \`${p.path}\`, Tab, Enter → focus is on the content target named "${p.h1}", it draws no focus ring, the address is unchanged; the next Tab reaches "${p.firstStop}" (regression)`,
       async () => {
         await skipOn(page, p);
         await expectSkipped(p);
@@ -234,13 +237,13 @@ test('studio.skip-link-reaches-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/route53`, Tab, Enter → focus is on the content target named "Amazon Route 53"; the next Tab reaches "Go to Home" — 390 wide',
+    'Fresh load of `/aws/s3`, Tab, Enter → focus is on the content target named "Amazon Simple Storage Service"; the next Tab reaches "General purpose buckets" — 390 wide',
     async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       try {
         await skipOn(page, SERVICE_PAGE);
         await expectTarget(page, SERVICE_PAGE.h1, SERVICE_PAGE.firstStop);
-        await expectNextContentStop(page, GO_HOME);
+        await expectNextContentStop(page, SERVICE_PAGE.firstStop);
       } finally {
         await page.setViewportSize({ width: 1280, height: 800 });
       }
@@ -248,7 +251,7 @@ test('studio.skip-link-reaches-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/route53`, Tab, click "Skip to content" → focus is on the content target named "Amazon Route 53" and the address is unchanged',
+    'Fresh load of `/aws/s3`, Tab, click "Skip to content" → focus is on the content target named "Amazon Simple Storage Service" and the address is unchanged',
     async () => {
       await openFresh(page, SERVICE_PAGE);
       await tabToSkip(page);
@@ -418,11 +421,11 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/route53`, focus the frame\'s "EmuForge Studio", Enter → the address is `/`, focus is on the content target named "Home"',
+    'Fresh load of `/aws/s3`, focus the frame\'s "EmuForge Studio", Enter → the address is `/`, focus is on the content target named "Home"',
     async () => {
       await openFresh(page, SERVICE_PAGE);
       await follow(page, f.wordmark);
-      expectArrived(await arrive('/aws/route53 → "EmuForge Studio"', HOME), false);
+      expectArrived(await arrive('/aws/s3 → "EmuForge Studio"', HOME), false);
     },
   );
 
@@ -445,7 +448,7 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    '(changed, issue 84) Fresh load of `/aws`, focus "Amazon Route 53" in the side navigation, Enter → the address is `/aws/route53`, focus is on the content target named "Amazon Route 53", and the next Tab reaches "Go to Home" (regression)',
+    '(changed, issue 84) Fresh load of `/aws`, focus "Amazon Simple Storage Service" in the side navigation, Enter → the address is `/aws/s3`, focus is on the content target named "Amazon Simple Storage Service", and the next Tab reaches "General purpose buckets" (regression)',
     async () => {
       await openFresh(page, INDEX);
       await follow(page, sideNavigationLink(page, SERVICE_PAGE.h1));
@@ -454,19 +457,19 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    '(changed, issue 45) Fresh load of `/aws/route53`, focus "AWS" in the breadcrumbs, Enter → the address is `/aws`, focus is on the content target named "Amazon Web Services"',
+    '(changed, issue 45) Fresh load of `/aws/s3`, focus "AWS" in the breadcrumbs, Enter → the address is `/aws`, focus is on the content target named "Amazon Web Services"',
     async () => {
       await openFresh(page, SERVICE_PAGE);
       await follow(page, breadcrumbLink(page, 'AWS'));
-      expectArrived(await arrive('/aws/route53 → "AWS" in the breadcrumbs', INDEX), false);
+      expectArrived(await arrive('/aws/s3 → "AWS" in the breadcrumbs', INDEX), false);
     },
   );
 
   await lines.line(
-    'Fresh load of `/aws/route53` and of `/aws/does-not-exist`, focus "Go to Home", Enter → the address is `/`, focus is on the content target named "Home"',
+    'Fresh load of `/aws/s3/no-such-part` and of `/aws/does-not-exist`, focus "Go to Home", Enter → the address is `/`, focus is on the content target named "Home"',
     async () => {
       const found: string[] = [];
-      for (const from of [SERVICE_PAGE, AREA_NOT_FOUND]) {
+      for (const from of [S3_PART, AREA_NOT_FOUND]) {
         await openFresh(page, from);
         await follow(page, goToHome(page));
         const a = await arrive(`${from.path} → "Go to Home"`, HOME);
@@ -494,24 +497,6 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Fresh load of `/aws/route53/hosted-zones`, focus "Amazon Route 53" in the side navigation, Enter → the address is `/aws/route53` and focus is on the content target named "Amazon Route 53"; press Back → the address is `/aws/route53/hosted-zones` and focus is on the content target named "Amazon Route 53"',
-    async () => {
-      await openFresh(page, SERVICE_BELOW);
-      await follow(page, sideNavigationLink(page, SERVICE));
-      const there = await arrive('/aws/route53/hosted-zones → "Amazon Route 53" in the side navigation', SERVICE_PAGE);
-      await page.goBack();
-      const back = await arrive('/aws/route53 → Back', SERVICE_BELOW);
-      expect(
-        [
-          ...there.target.problems.map((p) => `to /aws/route53: ${p}`),
-          ...back.target.problems.map((p) => `Back: ${p}`),
-        ],
-        'focus is on the content target named "Amazon Route 53" both times',
-      ).toEqual([]);
-    },
-  );
-
-  await lines.line(
     'Fresh load of `/aws`, focus the frame\'s "AWS", Enter → the address is still `/aws` and focus stays on "AWS"',
     async () => {
       await openFresh(page, INDEX);
@@ -527,7 +512,7 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
 
   // The route changes above, each read once its page was shown; a line that did not get to its route change is
   // missing here, and the count says so.
-  const CHANGES = 16;
+  const CHANGES = 14;
 
   const fresh = new Map<string, { title: string; marks: (string | null)[]; live: string[] }>();
   async function freshOf(p: PageOf) {
@@ -598,7 +583,7 @@ test('studio.focus-moves-change-nothing-on-screen', async ({ ctx, page }) => {
   }
 
   await lines.line(
-    'Fresh load of each of `/`, `/aws`, `/aws/route53`, `/aws/does-not-exist` and `/does-not-exist`, Tab, Enter on "Skip to content" → the page\'s `h1`, its first content stop and the frame\'s bar are at the same place as before the Enter, and no element draws an outline; on a page of the area the "before" places are read once the emulator line shows "Connected at `<endpoint>`" (changed, issue 45)',
+    'Fresh load of each of `/`, `/aws`, `/aws/s3`, `/aws/does-not-exist` and `/does-not-exist`, Tab, Enter on "Skip to content" → the page\'s `h1`, its first content stop and the frame\'s bar are at the same place as before the Enter, and no element draws an outline; on a page of the area the "before" places are read once the emulator line shows "Connected at `<endpoint>`" (changed, issue 45)',
     async () => {
       const found: string[] = [];
       for (const p of FIVE) {
@@ -618,7 +603,7 @@ test('studio.focus-moves-change-nothing-on-screen', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Each of those five pages reached by a route change: `/` by the frame\'s "Home" from a fresh `/aws`; `/aws` by the frame\'s "AWS" from a fresh `/`; `/aws/route53` by "Amazon Route 53" in the side navigation from a fresh `/aws`; `/aws/does-not-exist` by Back after a fresh `/aws/does-not-exist` and "AWS" in its breadcrumbs (changed, issue 45); `/does-not-exist` by Back after a fresh `/does-not-exist` and "Go to Home" → the page\'s `h1`, its first content stop and the frame\'s bar are at the same place as on a fresh load of the same path, and no element draws an outline; on a page of the area the places are read, on the fresh load and after the route change alike, once the emulator line shows "Connected at `<endpoint>`" (changed, issue 45)',
+    'Each of those five pages reached by a route change: `/` by the frame\'s "Home" from a fresh `/aws`; `/aws` by the frame\'s "AWS" from a fresh `/`; `/aws/s3` by "Amazon Simple Storage Service" in the side navigation from a fresh `/aws`; `/aws/does-not-exist` by Back after a fresh `/aws/does-not-exist` and "AWS" in its breadcrumbs (changed, issue 45); `/does-not-exist` by Back after a fresh `/does-not-exist` and "Go to Home" → the page\'s `h1`, its first content stop and the frame\'s bar are at the same place as on a fresh load of the same path, and no element draws an outline; on a page of the area the places are read, on the fresh load and after the route change alike, once the emulator line shows "Connected at `<endpoint>`" (changed, issue 45)',
     async () => {
       const routes: { to: PageOf; how: string; go: () => Promise<void> }[] = [
         {
@@ -639,7 +624,7 @@ test('studio.focus-moves-change-nothing-on-screen', async ({ ctx, page }) => {
         },
         {
           to: SERVICE_PAGE,
-          how: '"Amazon Route 53" in the side navigation from a fresh /aws',
+          how: '"Amazon Simple Storage Service" in the side navigation from a fresh /aws',
           go: async () => {
             await openFresh(page, INDEX);
             await follow(page, sideNavigationLink(page, SERVICE));
@@ -713,7 +698,7 @@ test('studio.first-load-keeps-focus-at-document-start', async ({ ctx, page }) =>
   }
 
   await lines.line(
-    "Fresh load of `/`, `/aws`, `/aws/route53`, `/aws/does-not-exist` and `/does-not-exist` → once the page's `h1` is visible and the document title is the page's, focus is on the document's `body`, and the first Tab reaches \"Skip to content\"",
+    "Fresh load of `/`, `/aws`, `/aws/s3`, `/aws/does-not-exist` and `/does-not-exist` → once the page's `h1` is visible and the document title is the page's, focus is on the document's `body`, and the first Tab reaches \"Skip to content\"",
     async () => {
       const found: string[] = [];
       for (const p of FIVE) {

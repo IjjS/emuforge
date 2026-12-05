@@ -1,12 +1,12 @@
 // Studio's AWS SDK clients (`studio/src/lib/aws/client-factory.ts`) from a page at the built Studio's origin, through
-// the engine started for that origin (test-criteria.md, issue 13, Flow sections). The page opens `/aws/route53` (issue
-// 16's route, R9.3), the "no screen yet" page; its only engine requests are the AWS area's emulator line's (issue 45),
-// which `EngineRequests` leaves out, so every engine request counted is the factory's. The factory runs bundled for
+// the engine started for that origin (test-criteria.md, issue 13, Flow sections). The page opens `/aws/does-not-exist`,
+// the AWS area's "Page not found"; its only engine requests are the AWS area's emulator line's (issue 45), which
+// `EngineRequests` leaves out, so every engine request counted is the factory's. The factory runs bundled for
 // the browser against Studio's installed SDK (`support/aws-clients.ts`).
 
 import type { BrowserContext, Page } from '@playwright/test';
 
-import { expect, NO_SCREEN_SERVICE, startStack, test, type Ctx } from './support';
+import { expect, startStack, test, type Ctx } from './support';
 import {
   awsRequests,
   bucketNames,
@@ -22,6 +22,9 @@ import {
   type Outcome,
   type StateMachineEntry,
 } from './support/aws-clients';
+
+/** The AWS area's "Page not found", the page that hosts the clients: it reads nothing of the emulator. */
+const AREA_PAGE = '/aws/does-not-exist';
 
 /** Every resource name of this run starts with this. */
 function runPrefix(ctx: Ctx): string {
@@ -44,7 +47,7 @@ function answered(answer: DirectAnswer, status: number, what: string): string {
 }
 
 /**
- * Opens `/aws/route53` with the page's requests recorded, loads the factory's clients and asserts the precondition: the
+ * Opens `/aws/does-not-exist` with the page's requests recorded, loads the factory's clients and asserts the precondition: the
  * page has made no engine request other than the emulator line's (changed, issue 45 PM decision: the area's line asks
  * for the session and the health on its own, R4.4; `EngineRequests` leaves those out).
  */
@@ -57,9 +60,9 @@ async function openWithClients(
   enginePort: number,
 ): Promise<{ clients: PageClients; requests: EngineRequests }> {
   const requests = await EngineRequests.attach(ctx, context, page, engineOrigin);
-  await page.goto(NO_SCREEN_SERVICE.path);
+  await page.goto(AREA_PAGE);
   expect(new URL(page.url()).origin, 'the page origin').toBe(studioOrigin);
-  expect(new URL(page.url()).pathname, 'the page path').toBe(NO_SCREEN_SERVICE.path);
+  expect(new URL(page.url()).pathname, 'the page path').toBe(AREA_PAGE);
   const clients = await PageClients.load(ctx, page, enginePort, requests);
   const before = await requests.all();
   ctx.log(`engine requests before the first command: ${describe(before)}`);

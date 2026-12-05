@@ -38,6 +38,13 @@ const screen: AreaScreen = {
   Page: () => null,
 };
 
+it.each(['/aws/s3', '/aws/s3/no-such-part'])(
+  'with no registered screens of S3, %s is the area’s "Page not found"',
+  (path) => {
+    expect(areaPage(path)).toEqual({ kind: 'not-found' });
+  },
+);
+
 describe('entry pages and screen precedence (issue 650, R5)', () => {
   beforeEach(() => {
     registry.entries.splice(0, registry.entries.length, { service, groups });

@@ -79,12 +79,8 @@
   "copy.failed": "Command not copied",
   "providers.title": "Providers",
   "providers.services": {
-    "one": "{count}\u00a0service · no Studio screen yet",
-    "other": "{count}\u00a0services · no Studio screen yet"
-  },
-  "providers.servicesWithScreens": {
-    "one": "{count}\u00a0service · {screens} with a Studio screen",
-    "other": "{count}\u00a0services · {screens} with a Studio screen"
+    "one": "{count}\u00a0service",
+    "other": "{count}\u00a0services"
   },
   "notFound.title": "Page not found",
   "notFound.statement": "Studio has no page at {path}.",

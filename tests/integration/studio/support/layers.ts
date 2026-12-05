@@ -5,9 +5,11 @@
 // Words, as `test-criteria.md` defines them:
 //
 // - "A Cloudscape class": a class whose name starts with `awsui`.
-// - "The area's root": the element that holds the AWS area's Cloudscape tree. Found from the elements that carry a
-//   Cloudscape component class (`awsui_…`): their lowest common ancestor, or, when that ancestor is itself a Cloudscape
-//   component, the element that holds it; above a bare wrapper Cloudscape renders around its tree (an element with no
+// - "The area's root": the element that holds the AWS area's Cloudscape tree and the area's own elements beside it
+//   (issue 771: a landing page's "No screen yet" marks are drawn into the area beside the tree). Found from the
+//   elements that carry a Cloudscape component class (`awsui_…`) or a class of the area's own (one starting
+//   `aws-area`): their lowest common ancestor, or, when that ancestor is itself a Cloudscape component, the element
+//   that holds it; above a bare wrapper Cloudscape renders around its tree (an element with no
 //   attribute, its parent's only child), the element that holds that wrapper. Studio's own layer is every element
 //   outside the root: `html`, `body`, the frame and every ancestor of the root; on a page without the area, every
 //   element.
@@ -459,8 +461,8 @@ function installProbe(): void {
 
   /** The area's root: see the head of this file. */
   const findRoot = (): Element | null => {
-    const tree = [...document.querySelectorAll('[class*="awsui_"]')].filter((el) =>
-      [...el.classList].some((c) => c.startsWith('awsui_')),
+    const tree = [...document.querySelectorAll('[class*="awsui_"], [class*="aws-area"]')].filter((el) =>
+      [...el.classList].some((c) => c.startsWith('awsui_') || c.startsWith('aws-area')),
     );
     if (tree.length === 0) return null;
     let common: Element | null = tree[0];
