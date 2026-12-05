@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -285,9 +285,8 @@ it('uses the fresh active stream status to place an in-use refusal at the name',
   expect(formField()?.findError()).toBeNull();
 
   await act(() => freshRead.resolve(foundStream()));
-  await waitFor(() =>
-    expect(formField()?.findError()?.getElement()).toHaveTextContent('ResourceInUseException: Cannot register.'),
-  );
+  await screen.findByText('ResourceInUseException: Cannot register.');
+  expect(formField()?.findError()?.getElement()).toHaveTextContent('ResourceInUseException: Cannot register.');
   expect(nameField()).toHaveFocus();
   expect(router.state.location.search).toBe('?stream=orders');
   enter(nameField(), 'app-2');
