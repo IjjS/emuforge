@@ -4,6 +4,7 @@ import {
   type LifecyclePolicyRuleAction,
 } from '@aws-sdk/client-ecr';
 
+import { classify, type Classified } from './classify';
 import { sendEcr } from './client';
 import type { ImageChoice } from './images-api';
 import { policyNotFound } from './policy-api';
@@ -15,7 +16,6 @@ const TAG_STATUS = { tagged: 'TAGGED', untagged: 'UNTAGGED' } as const;
 const STATUSES = ['IN_PROGRESS', 'COMPLETE', 'EXPIRED', 'FAILED'] as const;
 const STORAGE_CLASSES = ['STANDARD', 'ARCHIVE'] as const;
 
-type Classified<T, Given> = { kind: 'known'; value: T } | { kind: 'given'; value: Given };
 export type PreviewStatus = Classified<(typeof STATUSES)[number], string | undefined>;
 export type PreviewStorageClass = Classified<(typeof STORAGE_CLASSES)[number], string | undefined>;
 export type PreviewAction = Classified<
@@ -44,14 +44,6 @@ export interface LifecyclePreviewResult {
   rows: PreviewRow[];
   summary: PreviewSummary | undefined;
   next: string | undefined;
-}
-
-function classify<T extends string>(
-  values: readonly T[],
-  value: string | undefined,
-): Classified<T, string | undefined> {
-  const known = values.find((candidate) => candidate === value);
-  return known === undefined ? { kind: 'given', value } : { kind: 'known', value: known };
 }
 
 export function previewStatus(value: string | undefined): PreviewStatus {
