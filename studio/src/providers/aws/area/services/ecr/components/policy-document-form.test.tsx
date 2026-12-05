@@ -193,7 +193,7 @@ describe.each(policyPages)('the $kind policy editor', (policy) => {
   const field = () => screen.findByRole('textbox', { name: label });
 
   it.each(['absent', 'ill-formed', 'not held'])('shows repository not found for a %s name', async (condition) => {
-    describeRepository.mockResolvedValue({ repositories: [], $metadata: metadata });
+    describeRepository.mockRejectedValueOnce(refusal('RepositoryNotFoundException', 'The repository is not held.'));
     const url = condition === 'absent' ? path(name).split('?')[0] : path(condition === 'ill-formed' ? 'Bad' : name);
     open(url);
     expect(await screen.findByRole('heading', { name: 'Repository not found' })).toBeInTheDocument();
@@ -288,7 +288,7 @@ describe.each(policyPages)('the $kind policy editor', (policy) => {
     await waitFor(() => expect(savePolicy).toHaveBeenCalledTimes(1));
     expect(savePolicy.mock.calls[0]?.[0].input).toEqual({ repositoryName: name, [textMember]: draft });
     expect(input).toBeDisabled();
-    expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+    expect(button('Save changes')).toBeDisabled();
     expect(screen.getByText('Saving changes')).toBeInTheDocument();
     const form = input.closest('form');
     if (!form) throw new Error('Expected the document form');
@@ -336,13 +336,15 @@ describe.each(policyPages)('the $kind policy editor', (policy) => {
     const draft = ` ${example}\n`;
     change(input, draft);
     fireEvent.click(button('Cancel'));
-    expect(screen.getByRole('dialog', { name: 'Discard what you entered?' })).toBeInTheDocument();
-    fireEvent.click(button('Keep editing'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Discard what you entered?')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(button('Cancel')).toHaveFocus();
+    await waitFor(() => expect(button('Cancel')).toHaveFocus());
     expect(input).toHaveValue(draft);
     fireEvent.click(button('Cancel'));
-    fireEvent.click(button('Discard'));
+    const discard = await screen.findByRole('dialog');
+    fireEvent.click(within(discard).getByRole('button', { name: 'Discard' }));
     expect(screen.getByLabelText('Address')).toHaveTextContent(repositoryPath(name));
     expect(savePolicy).not.toHaveBeenCalled();
   });

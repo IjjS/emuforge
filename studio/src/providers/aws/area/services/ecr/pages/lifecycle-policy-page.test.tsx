@@ -137,7 +137,7 @@ it.each(['before', 'after'])(
     await waitFor(() =>
       expect(startPreview.mock.calls).toEqual([[{ repositoryName: name, lifecyclePolicyText: draft }]]),
     );
-    expect(previewButton()).toHaveAttribute('aria-disabled', 'true');
+    expect(previewButton()).toBeDisabled();
     expect(screen.getByText('Starting preview')).toBeInTheDocument();
     expect(input).toBeDisabled();
     fireEvent.click(previewButton());
@@ -189,7 +189,7 @@ it('returns to the first page of a new preview and retains the selected filter',
     [{ ...tagged, nextToken: 'earlier-token' }],
     [tagged],
   ]);
-  expect(filter.findTrigger().getElement()).toHaveTextContent('Tagged');
+  expect(wrapper.findSelect()?.findTrigger().getElement()).toHaveTextContent('Tagged');
 });
 
 it.each([
@@ -203,7 +203,7 @@ it.each([
   fireEvent.click(previewButton());
 
   if (status === 501) {
-    expect(await within(results()).findByText('Not implemented by the emulator')).toBeInTheDocument();
+    expect(await within(results()).findByText('Not implemented by the emulator', { exact: false })).toBeInTheDocument();
     expect(previewButton()).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
   } else {

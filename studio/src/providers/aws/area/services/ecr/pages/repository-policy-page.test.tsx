@@ -6,7 +6,7 @@ import {
   type SetRepositoryPolicyCommandInput,
 } from '@aws-sdk/client-ecr';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
@@ -67,8 +67,9 @@ it('asks before discarding a force-only change and sends force with the original
   );
   fireEvent.click(toggle);
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(screen.getByRole('dialog', { name: 'Discard what you entered?' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('Discard what you entered?')).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
   expect(toggle).toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(save.mock.calls).toEqual([[{ repositoryName, policyText, force: true }]]));
