@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -158,7 +158,18 @@ function formField() {
 }
 
 function button(name = TITLE) {
-  return screen.getByRole('button', { name, exact: true });
+  return screen.getByRole('button', { name });
+}
+
+async function formFailure() {
+  const heading = await screen.findByText('RegisterStreamConsumer failed');
+  const form = heading.closest('form');
+  if (form === null) throw new Error('Missing registration form');
+  const alert = createWrapper(form)
+    .findAllAlerts()
+    .find((item) => item.getElement().contains(heading));
+  if (alert === undefined) throw new Error('Missing registration failure alert');
+  return alert.getElement();
 }
 
 function editor() {
@@ -224,7 +235,7 @@ it('focuses a refused tag key and does not send the request', async () => {
 it('makes adding a 51st row unavailable and shows the limit at the tag field', async () => {
   await openForm();
   for (let row = 1; row <= 50; row += 1) addTag(row, `tag-${row}`);
-  expect(button('Add tag')).toBeDisabled();
+  expect(button('Add tag')).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(button('Add tag'));
   expect(editor().findRows()).toHaveLength(50);
   expect(screen.getByText('You can add up to 50 tags.')).toBeVisible();
@@ -274,8 +285,9 @@ it('uses the fresh active stream status to place an in-use refusal at the name',
   expect(formField()?.findError()).toBeNull();
 
   await act(() => freshRead.resolve(foundStream()));
-  await screen.findByText('ResourceInUseException: Cannot register.');
-  expect(formField()?.findError()?.getElement()).toHaveTextContent('ResourceInUseException: Cannot register.');
+  await waitFor(() =>
+    expect(formField()?.findError()?.getElement()).toHaveTextContent('ResourceInUseException: Cannot register.'),
+  );
   expect(nameField()).toHaveFocus();
   expect(router.state.location.search).toBe('?stream=orders');
   enter(nameField(), 'app-2');
@@ -292,7 +304,7 @@ it('uses the fresh updating stream status to place an in-use refusal at the form
   expect(
     await screen.findByText('Consumers can be registered only while the stream is active. It is Updating.'),
   ).toBeVisible();
-  expect(await screen.findByText('ResourceInUseException: Cannot register.')).toBeVisible();
+  expect(await formFailure()).toHaveTextContent('ResourceInUseException: Cannot register.');
   expect(formField()?.findError()).toBeNull();
   expect(button()).toBeDisabled();
 });
@@ -310,7 +322,8 @@ it('shows a limit refusal at the form above the buttons', async () => {
   enter(nameField(), 'app-1');
   fireEvent.click(button());
 
-  const error = await screen.findByText('LimitExceededException: Consumer limit reached.');
+  const error = await formFailure();
+  expect(error).toHaveTextContent('LimitExceededException: Consumer limit reached.');
   expect(error.closest('form')).toContainElement(button());
   expect(error.compareDocumentPosition(button()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(formField()?.findError()).toBeNull();
@@ -337,10 +350,9 @@ it('shows the stream loading state, then a missing stream with a link back to St
 
   await act(() => initialRead.resolve({ found: false }));
   const notFound = await screen.findByText('Stream not found');
-  expect(within(notFound.closest('form')!).getByRole('link', { name: 'Streams' })).toHaveAttribute(
-    'href',
-    '/aws/kinesis/streams',
-  );
+  const form = notFound.closest('form');
+  if (form === null) throw new Error('Missing registration form');
+  expect(within(form).getByRole('link', { name: 'Streams' })).toHaveAttribute('href', '/aws/kinesis/streams');
   expect(register).not.toHaveBeenCalled();
 });
 
@@ -380,7 +392,7 @@ it('keeps edits on request and leaves without registering after discard', async 
 
   fireEvent.click(button('Cancel'));
   const nextDialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
-  await act(async () => fireEvent.click(within(nextDialog).getByRole('button', { name: 'Discard', exact: true })));
+  await act(async () => fireEvent.click(within(nextDialog).getByRole('button', { name: 'Discard' })));
   expect(router.state.location.pathname + router.state.location.search).toBe(STREAM_URL);
   expect(register).not.toHaveBeenCalled();
 });

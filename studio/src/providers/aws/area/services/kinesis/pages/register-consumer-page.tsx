@@ -68,13 +68,15 @@ function RegisterConsumerView({ connection, stream }: { connection: AreaConnecti
       ? readFailureState(failure, connection, 'consumer').first
       : undefined;
 
-  useEffect(() => {
-    if (recheck === undefined || streamRead.loading) return;
-    const message = refusalMessage(recheck);
-    if (active && message !== undefined) setNameRefusal(message);
-    else setFailure(recheck);
+  if (recheck !== undefined && !streamRead.loading) {
+    if (active && recheck.kind === 'other') {
+      const message = refusalMessage(recheck);
+      setNameRefusal(message === undefined ? recheck.code : `${recheck.code}: ${message}`);
+    } else {
+      setFailure(recheck);
+    }
     setRecheck(undefined);
-  }, [active, recheck, streamRead.loading]);
+  }
 
   useEffect(() => {
     if (nameRefusal !== undefined) nameInput.current?.focus();
