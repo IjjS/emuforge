@@ -300,6 +300,17 @@ test('studio.aws-area-emulator-line-follows-emulator-stop-and-start', async ({ c
   await markPage(page);
 
   await lines.line(
+    'Stop that emulator while the page stays open → without a reload the line reads "Not started on port `<port>`" and shows the link "Connection status"; the `h1` "Amazon Simple Storage Service" is still shown',
+    async () => {
+      await emulator.stop();
+      await expectLine(page, notStartedOn(emulator.port));
+      await expect(link, `the line's "${CONNECTION_STATUS}" link`).toBeVisible();
+      await expect(heading(page, S3.h1)).toBeVisible();
+      expect(await stillSamePage(page), 'the document was not reloaded').toBe(true);
+    },
+  );
+
+  await lines.line(
     'Start an emulator on the same port again → without a reload the line reads "Connected at `<endpoint>`" again and "Connection status" is gone',
     async () => {
       await emulator.startAgain();
