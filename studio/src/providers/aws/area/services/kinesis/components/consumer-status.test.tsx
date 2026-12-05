@@ -10,9 +10,10 @@ it.each([
   ['DELETING', 'Deleting', 'in-progress'],
 ])('shows %s as %s with a %s indicator', (status, text, type) => {
   const { container } = render(<ConsumerStatus status={status} />);
-  const indicator = createWrapper(container).findStatusIndicator()?.getElement();
-  expect(indicator).toHaveTextContent(text);
-  expect(indicator?.className).toMatch(new RegExp(`\\bawsui_status-${type}_`));
+  const indicator = createWrapper(container).findStatusIndicator();
+  const word = indicator?.findByClassName('aws-area-value-whole')?.getElement();
+  expect(word).toHaveTextContent(text);
+  expect(indicator?.getElement().className).toMatch(new RegExp(`\\bawsui_status-${type}_`));
 });
 
 it.each([
