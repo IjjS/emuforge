@@ -9,6 +9,5 @@ it('gives the label "Amazon Cognito Identity Provider" and the crumb "Cognito"',
     label: 'Amazon Cognito Identity Provider',
     crumb: 'Cognito',
     route: '/cognito',
-    hasScreen: true,
   });
 });

@@ -6,17 +6,17 @@ import { describe, expect, it } from 'vitest';
 import type { Service } from '../../services';
 import { NoScreenPage, type NoScreenPart } from './no-screen-page';
 
-// The area's "no screen yet" page, in both forms (issue 57, requirements R4.5 to R4.7 and R5), rendered alone inside a
+// The area's "no screen yet" page for a part (issue 57, requirements R4.5 to R4.7), rendered alone inside a
 // router with Studio's Home at `/` and the first screen's address as another route.
 
-const DYNAMODB: Service = { label: 'Amazon DynamoDB', crumb: 'DynamoDB', route: '/dynamodb', hasScreen: false };
+const DYNAMODB: Service = { label: 'Amazon DynamoDB', crumb: 'DynamoDB', route: '/dynamodb' };
 const STATEMENT = 'Studio has no screen for this part of Amazon DynamoDB yet.';
 const OLD_SENTENCE = 'Studio has no screen for Amazon DynamoDB yet.';
 const SENTENCE = 'Opening this page changed nothing in your local emulator.';
 const FIRST = { title: 'Things', href: '/aws/dynamodb' };
 
-/** The page for `part` (or the page of a service without a screen when none is given) inside a router. */
-function open(part?: NoScreenPart) {
+/** The page for `part` inside a router. */
+function open(part: NoScreenPart) {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio's Home</p> },
@@ -178,17 +178,5 @@ describe('the "no screen yet" page below a service that has screens (issue 57, R
 
     expect(container).toHaveTextContent(STATEMENT);
     expect(container).not.toHaveTextContent(OLD_SENTENCE);
-  });
-});
-
-describe('the "no screen yet" page of a service without a screen (R5)', () => {
-  it('the h1 is the label, the sentence that Studio has no screen for it, one action "Go to Home", and no "Path"', () => {
-    const { container } = open();
-
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Amazon DynamoDB');
-    expect(container).toHaveTextContent(OLD_SENTENCE);
-    expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Go to Home']);
-    expect(pathLabel(container)).toBeUndefined();
-    expect(container).not.toHaveTextContent(SENTENCE);
   });
 });

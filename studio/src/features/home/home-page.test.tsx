@@ -38,12 +38,11 @@ function providerLine(region: HTMLElement): HTMLElement {
   );
 }
 
-/** `total` services of a test provider, the first `withScreen` of them with a Studio screen. */
-function testServices(total: number, withScreen: number): ProviderService[] {
+/** `total` services of a test provider. */
+function testServices(total: number): ProviderService[] {
   return Array.from({ length: total }, (_, index) => ({
     label: `Service ${String(index + 1).padStart(4, '0')}`,
     path: `/test/s${String(index + 1)}`,
-    hasScreen: index < withScreen,
   }));
 }
 
@@ -331,20 +330,16 @@ describe('Home: content', () => {
     }
   });
 
-  it('lists one provider: "Amazon Web Services" to /aws, "<number> services · <number> with a Studio screen", both numbers from the providers list, every service link (regression, issue 494)', async () => {
+  it('lists one provider: "Amazon Web Services" to /aws, "<number> services" from the providers list, every service link (regression, issue 494)', async () => {
     const aws = present(PROVIDERS[0], 'the AWS entry');
     const count = aws.services.length;
-    const screens = aws.services.filter(({ hasScreen }) => hasScreen).length;
-    expect(screens).toBeGreaterThan(0);
     await openHome(connected());
     const providers = screen.getByRole('region', { name: 'Providers (1)' });
     const entry = within(providers).getByRole('link', { name: 'Amazon Web Services' });
     expect(entry).toHaveAttribute('href', '/aws');
     // As written in the page: U+00A0 between the count and its unit (issue 32, R4.1).
-    expect(providerLine(providers).textContent).toBe(
-      `${String(count)}\u00a0services · ${String(screens)} with a Studio screen`,
-    );
-    expect(providers).not.toHaveTextContent('no Studio screen yet');
+    expect(providerLine(providers).textContent).toBe(`${String(count)}\u00a0services`);
+    expect(providers).not.toHaveTextContent('Studio screen');
     const links = within(providers)
       .getAllByRole('link')
       .filter((link) => link !== entry)
@@ -367,23 +362,23 @@ describe('Home: content', () => {
   });
 });
 
-describe("Home's providers line counts the services that have a Studio screen (issue 494, R2)", () => {
-  it.each<[string, number, number, string]>([
-    ['three services of which one has a screen', 3, 1, '3\u00a0services · 1 with a Studio screen'],
-    ['one service that has a screen', 1, 1, '1\u00a0service · 1 with a Studio screen'],
-    ['two services of which none has a screen', 2, 0, '2\u00a0services · no Studio screen yet'],
-  ])('a provider of %s → "%s"', (_what, total, withScreen, line) => {
-    const region = renderProvider(testServices(total, withScreen));
+describe("Home's providers line", () => {
+  it.each([
+    [1, '1\u00a0service'],
+    [19, '19\u00a0services'],
+  ])('a provider of %d services → "%s"', (total, line) => {
+    const region = renderProvider(testServices(total));
     expect(providerLine(region).textContent).toBe(line);
+    expect(region).not.toHaveTextContent('Studio screen');
   });
 
-  it('a provider of 1,234 services of which 1,000 have a screen, in German → both numbers as German writes them', () => {
-    const region = renderProvider(testServices(1234, 1000), 'de');
-    expect(providerLine(region).textContent).toBe('1.234\u00a0Dienste · 1.000 mit Studio-Ansicht');
+  it('a provider of 1,234 services, in German → the count as German writes it', () => {
+    const region = renderProvider(testServices(1234), 'de');
+    expect(providerLine(region).textContent).toBe('1.234\u00a0Dienste');
   });
 
-  it('every service link is still listed, each to its path, whether or not it has a screen', () => {
-    const services = testServices(5, 2);
+  it('every service link is still listed, each to its path', () => {
+    const services = testServices(5);
     const region = renderProvider(services);
     const links = within(region)
       .getAllByRole('link')

@@ -30,7 +30,6 @@ import {
   unmarkedText,
   type FakeAnswer,
 } from '../../test/home-test-kit';
-import { NO_SCREEN_SERVICE } from '../../test/no-screen';
 
 await preloadArea(AWS_PROVIDER.loadArea);
 
@@ -202,18 +201,18 @@ describe('Home and the frame with a marked test catalogue: no text written in a 
   });
 
   it('the frame on an AWS area page: every text of Studio outside the area is marked or kept as it is', async () => {
-    renderApp(NO_SCREEN_SERVICE.path, languageStore(MARKED_TAG));
+    renderApp('/aws/s3', languageStore(MARKED_TAG));
     await vi.waitFor(async () => {
       await advance();
-      expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN_SERVICE.label })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Amazon Simple Storage Service' })).toBeInTheDocument();
     }, AREA_WAIT);
     const studio = screen.getByRole('navigation', { name: `${MARK_OPEN}Studio${MARK_CLOSE}` });
     expect(within(studio).getByRole('link', { name: 'AWS' })).toBeInTheDocument();
-    expect(document.title).toBe(`${NO_SCREEN_SERVICE.label} | EmuForge Studio`);
+    expect(document.title).toBe(`Amazon Simple Storage Service | EmuForge Studio`);
     expect(unmarkedText()).toEqual([]);
   });
 
-  it.each(['/', '/does-not-exist', NO_SCREEN_SERVICE.path])(
+  it.each(['/', '/does-not-exist', '/aws/s3'])(
     'the frame on %s with the language menu open: every text of Studio outside the area is marked or kept as it is',
     async (path) => {
       renderApp(path, languageStore(MARKED_TAG));

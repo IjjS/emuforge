@@ -21,7 +21,6 @@ import type { ServiceEntries } from './entries';
 import AwsArea from './index';
 import type { AreaScreen, ScreenPageProps } from './screens';
 import { AREA_ROOT_CLASS } from './styles/root-class';
-import { NO_SCREEN_SENTENCE, NO_SCREEN_SERVICE } from '../../../test/no-screen';
 import { serviceLinks } from '../../../test/service-files';
 
 /**
@@ -43,7 +42,7 @@ vi.mock('./pages/no-screen-page', async (importOriginal) => {
   };
 });
 
-/** The area's screens as a case registers them; empty, as on `main`, unless a case adds one. */
+/** The area's screens and entries, as registered by each case. */
 const registry = vi.hoisted(() => ({ screens: [] as unknown[], entries: [] as ServiceEntries[] }));
 
 vi.mock('./screens', () => ({ SCREENS: registry.screens }));
@@ -52,10 +51,34 @@ vi.mock('./entries', async (importOriginal) => ({
   ENTRIES: registry.entries,
 }));
 
-const { SCREENS: realScreens } = await preloadArea(() => vi.importActual<typeof import('./screens')>('./screens'));
+const [{ SCREENS: realScreens }, { ENTRIES: realEntries }] = await preloadArea(() =>
+  Promise.all([
+    vi.importActual<typeof import('./screens')>('./screens'),
+    vi.importActual<typeof import('./entries')>('./entries'),
+  ]),
+);
+
+/** Register one service's screens and entries from the real build. */
+function registerService(route: string): void {
+  registry.screens.push(...realScreens.filter(({ service }) => service === route));
+  registry.entries.push(...realEntries.filter(({ service }) => service === route));
+}
 
 const AWS = 'Amazon Web Services';
-const NO_SCREEN = NO_SCREEN_SERVICE.label;
+const S3_PATH = '/aws/s3';
+const S3_TITLE = 'Amazon Simple Storage Service';
+const S3_PART_PATH = '/aws/s3/no-such-part';
+const S3_NAVIGATION_LINKS = [
+  ['General purpose buckets', '/aws/s3/buckets'],
+  ['Bucket analytics configurations', '/aws/s3/bucket-analytics-configurations'],
+  ['Bucket intelligent tiering configurations', '/aws/s3/bucket-intelligent-tiering-configurations'],
+  ['Bucket inventory configurations', '/aws/s3/bucket-inventory-configurations'],
+  ['Bucket metrics configurations', '/aws/s3/bucket-metrics-configurations'],
+  ['Directory buckets', '/aws/s3/directory-buckets'],
+  ['Multipart uploads', '/aws/s3/multipart-uploads'],
+  ['Object versions', '/aws/s3/object-versions'],
+  ['Objects', '/aws/s3/objects'],
+];
 /** The `h1` and title of the "no screen yet" page below a service that has screens (issue 57, requirement R4.2). */
 const NO_SCREEN_PART = 'No screen yet';
 
@@ -284,6 +307,8 @@ async function expectFocusOnTarget(name: string, firstStop: string) {
 }
 
 afterEach(() => {
+  registry.screens.length = 0;
+  registry.entries.length = 0;
   vi.unstubAllGlobals();
 });
 
@@ -321,6 +346,8 @@ function cloudscapeElements(): Element[] {
 }
 
 describe('the AWS area', () => {
+  beforeEach(() => registerService('/s3'));
+
   it('on /aws: the side navigation header and the services in label order, crumbs EmuForge (to /) then AWS, nothing active', () => {
     const { wrapper } = open('/aws');
     const navigation = wrapper.findSideNavigation();
@@ -342,21 +369,6 @@ describe('the AWS area', () => {
     expect(titles.at(-1)).toBe(AWS);
   });
 
-  it('on /aws/route53/hosted-zones: crumbs EmuForge (to /), AWS (to /aws), then Route 53, the current page, the service active', () => {
-    const { wrapper } = open(NO_SCREEN_SERVICE.below);
-
-    expect(breadcrumbs(wrapper)).toEqual([
-      ['EmuForge', '/'],
-      ['AWS', '/aws'],
-      [NO_SCREEN_SERVICE.crumb, null],
-    ]);
-    const active = wrapper.findSideNavigation()?.findActiveLink()?.getElement();
-    expect(active).toHaveTextContent(NO_SCREEN);
-    expect(active).toHaveAttribute('href', NO_SCREEN_SERVICE.path);
-    expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN })).toBeInTheDocument();
-    expect(titles.at(-1)).toBe(NO_SCREEN);
-  });
-
   it('on /aws/does-not-exist: crumbs EmuForge, AWS, then Page not found, nothing active', () => {
     const { wrapper } = open('/aws/does-not-exist');
 
@@ -366,28 +378,8 @@ describe('the AWS area', () => {
     expect(titles.at(-1)).toBe('Page not found');
   });
 
-  it('moves to a service chosen in the side navigation without loading the page', () => {
-    const { wrapper, router } = open('/aws');
-    const service = wrapper.findSideNavigation()?.findLinkByHref(NO_SCREEN_SERVICE.path)?.getElement();
-    expect(service).toBeDefined();
-
-    let followed = true;
-    act(() => {
-      followed = fireEvent.click(service as HTMLElement);
-    });
-
-    // A click whose default is prevented: the router moved, the browser did not load the address.
-    expect(followed).toBe(false);
-    expect(router.state.location.pathname).toBe(NO_SCREEN_SERVICE.path);
-    expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN })).toBeInTheDocument();
-    expect(wrapper.findSideNavigation()?.findActiveLink()?.getElement()).toHaveAttribute(
-      'href',
-      NO_SCREEN_SERVICE.path,
-    );
-  });
-
   it('has no tools panel and no toggle for one', () => {
-    const { wrapper } = open(NO_SCREEN_SERVICE.path);
+    const { wrapper } = open('/aws');
     const layout = wrapper.findAppLayout();
 
     expect(layout).not.toBeNull();
@@ -398,7 +390,7 @@ describe('the AWS area', () => {
 
   it("carries Cloudscape's dark mode on the area's root only, following the scheme while open", async () => {
     scheme.dark = true;
-    const { container } = open(NO_SCREEN_SERVICE.path);
+    const { container } = open('/aws');
     const root = areaRoot(container);
 
     expect(root).toHaveClass('awsui-dark-mode');
@@ -420,7 +412,7 @@ describe('the AWS area', () => {
 
   it('leaves no Cloudscape class in the document after leaving the area for /', async () => {
     scheme.dark = true;
-    const { router } = open(NO_SCREEN_SERVICE.path);
+    const { router } = open('/aws');
     expect(cloudscapeElements().length).toBeGreaterThan(0);
 
     await act(() => router.navigate('/'));
@@ -433,7 +425,7 @@ describe('the AWS area', () => {
 
   it.each([
     ['/aws', AWS, 'Amazon API Gateway'],
-    [NO_SCREEN_SERVICE.path, NO_SCREEN, 'Go to Home'],
+    [S3_PATH, S3_TITLE, 'General purpose buckets'],
     ['/aws/does-not-exist', 'Page not found', 'Go to Home'],
   ])('on %s: names a content target named "%s", past its navigation, not its main', (path, name, firstStop) => {
     open(path);
@@ -446,22 +438,8 @@ describe('the AWS area', () => {
     expect(contentTargetProblems(document.activeElement, name, firstStop)).toEqual([]);
   });
 
-  it(`on /aws, ${NO_SCREEN} chosen in the side navigation: focus on the content target named ${NO_SCREEN}`, async () => {
-    const { wrapper } = open('/aws');
-    const service = wrapper.findSideNavigation()?.findLinkByHref(NO_SCREEN_SERVICE.path)?.getElement();
-    expect(service).toBeDefined();
-
-    act(() => {
-      (service as HTMLElement).focus();
-      fireEvent.click(service as HTMLElement);
-    });
-
-    await expectFocusOnTarget(NO_SCREEN, 'Go to Home');
-    expect(wrapper.findSideNavigation()?.findActiveLink()?.getElement()).toHaveTextContent(NO_SCREEN);
-  });
-
-  it('on /aws/route53, AWS chosen in the breadcrumbs: /aws and focus on the content target named Amazon Web Services', async () => {
-    const { wrapper, router } = open(NO_SCREEN_SERVICE.path);
+  it('on /aws/does-not-exist, AWS chosen in the breadcrumbs: /aws and focus on the content target named Amazon Web Services', async () => {
+    const { wrapper, router } = open('/aws/does-not-exist');
     const crumb = wrapper
       .findBreadcrumbGroup()
       ?.findBreadcrumbLinks()
@@ -480,6 +458,7 @@ describe('the AWS area', () => {
   });
 
   it('on /aws, Amazon API Gateway chosen in Services: focus on the content target named Amazon API Gateway', async () => {
+    registerService('/apigateway');
     open('/aws');
     const main = screen.getByRole('main');
     const link = within(main)
@@ -492,24 +471,10 @@ describe('the AWS area', () => {
       fireEvent.click(link as HTMLElement);
     });
 
-    await expectFocusOnTarget('Amazon API Gateway', 'Go to Home');
+    await expectFocusOnTarget('Amazon API Gateway', 'REST APIs');
   });
 
-  it('on /aws/route53/hosted-zones, the service chosen in the side navigation: /aws/route53 and focus on its content target', async () => {
-    const { wrapper, router } = open(NO_SCREEN_SERVICE.below);
-    const service = wrapper.findSideNavigation()?.findLinkByHref(NO_SCREEN_SERVICE.path)?.getElement();
-    expect(service).toBeDefined();
-
-    act(() => {
-      (service as HTMLElement).focus();
-      fireEvent.click(service as HTMLElement);
-    });
-
-    expect(router.state.location.pathname).toBe(NO_SCREEN_SERVICE.path);
-    await expectFocusOnTarget(NO_SCREEN, 'Go to Home');
-  });
-
-  it.each(['/aws', NO_SCREEN_SERVICE.path, '/aws/does-not-exist'])(
+  it.each(['/aws', S3_PATH, '/aws/does-not-exist'])(
     'on %s, a first render: focus is on the body and stays there once the area has rendered',
     async (path) => {
       open(path);
@@ -527,7 +492,7 @@ describe('the AWS area', () => {
 
 const PAGES: [string, string, string][] = [
   ['/aws', AWS, 'AWS'],
-  [NO_SCREEN_SERVICE.path, NO_SCREEN, NO_SCREEN_SERVICE.crumb],
+  [S3_PATH, S3_TITLE, 'S3'],
   ['/aws/does-not-exist', 'Page not found', 'Page not found'],
 ];
 
@@ -559,6 +524,7 @@ describe('the AWS area from EmuForge (issue 45)', () => {
   let fetchSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    registerService('/s3');
     // The area asks nothing itself: what it shows of the connection is what Studio hands it.
     fetchSpy = vi.fn(() => Promise.reject(new TypeError('no network in this test')));
     vi.stubGlobal('fetch', fetchSpy);
@@ -580,18 +546,20 @@ describe('the AWS area from EmuForge (issue 45)', () => {
   });
 
   it.each(PAGES)(
-    'on %s: no crumb reads Amazon Web Services; the h1 is still "%s" and the side navigation header Amazon Web Services',
+    'on %s: no crumb reads Amazon Web Services; the h1 is still "%s" and the side navigation header names the area or service',
     (path, h1) => {
       const { wrapper } = open(path);
 
       expect(breadcrumbs(wrapper).map(([text]) => text)).not.toContain(AWS);
       expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(h1);
-      expect(wrapper.findSideNavigation()?.findHeaderLink()?.getElement()).toHaveTextContent(AWS);
+      expect(wrapper.findSideNavigation()?.findHeaderLink()?.getElement()).toHaveTextContent(
+        path === S3_PATH ? 'Amazon S3' : AWS,
+      );
     },
   );
 
-  it('on /aws/route53, EmuForge chosen in the crumbs: the path is /, without a reload of the document', () => {
-    const { wrapper, router } = open(NO_SCREEN_SERVICE.path);
+  it('on /aws/does-not-exist, EmuForge chosen in the crumbs: the path is /, without a reload of the document', () => {
+    const { wrapper, router } = open('/aws/does-not-exist');
     const crumb = crumbLink(wrapper, 'EmuForge');
     expect(crumb).toHaveAttribute('href', '/');
 
@@ -606,7 +574,7 @@ describe('the AWS area from EmuForge (issue 45)', () => {
     expect(screen.getByText("Studio's Home")).toBeInTheDocument();
   });
 
-  it('after a connected answer on /aws, Route 53 then AWS: each page reads "Connected at <endpoint>" at once, nothing said, nothing asked', async () => {
+  it('after a connected answer on /aws, S3 then AWS: each page reads "Connected at <endpoint>" at once, nothing said, nothing asked', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     try {
       connection.value = { result: undefined, engineOrigin: ENGINE_ORIGIN };
@@ -623,11 +591,9 @@ describe('the AWS area from EmuForge (issue 45)', () => {
       observer.observe(document.body, { subtree: true, childList: true, characterData: true });
 
       act(() => {
-        fireEvent.click(
-          wrapper.findSideNavigation()?.findLinkByHref(NO_SCREEN_SERVICE.path)?.getElement() as HTMLElement,
-        );
+        fireEvent.click(wrapper.findSideNavigation()?.findLinkByHref(S3_PATH)?.getElement() as HTMLElement);
       });
-      expect(router.state.location.pathname).toBe(NO_SCREEN_SERVICE.path);
+      expect(router.state.location.pathname).toBe(S3_PATH);
       expect(lineStatus()).toBe('Connected at https://127.0.0.1:9411');
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_000);
@@ -672,7 +638,7 @@ describe('the AWS area from EmuForge (issue 45)', () => {
     },
   );
 
-  it('on /aws, connected, with no screen registered: the description under the h1; "Services", the number of services, "No service has a Studio screen yet." and the links in one list, as on main', () => {
+  it('on /aws, connected: the description under the h1; "Services", the number of services and the links in one list', () => {
     const { wrapper } = open('/aws');
 
     const header = wrapper.findContentLayout()?.findHeader()?.findHeader();
@@ -684,50 +650,24 @@ describe('the AWS area from EmuForge (issue 45)', () => {
     const services = container?.findHeader()?.findHeader();
     expect(services?.findHeadingText().getElement()).toHaveTextContent('Services');
     expect(services?.findCounter()?.getElement()).toHaveTextContent(`(${String(SERVICES.length)})`);
-    expect(services?.findDescription()?.getElement()).toHaveTextContent('No service has a Studio screen yet.');
     const links = within(container?.findContent().getElement() as HTMLElement)
       .getAllByRole('link')
       .map((link) => [link.textContent, link.getAttribute('href')]);
     expect(links).toEqual(SERVICES);
   });
 
-  it('on /aws with the real build\'s registry: the description of "Services" is the registry\'s sentence, not "No service has a Studio screen yet."; the emulator line, and neither the notice nor "About the local emulator" (issue 61, R4, R6)', () => {
-    registry.screens.push(...realScreens);
-    try {
-      const registered = new Set(realScreens.map(({ service }) => service));
-      const routes = SERVICES.map(([, path]) => path.replace(/^\/aws/, ''));
-      const screens = routes.filter((route) => registered.has(route)).length;
-      expect(screens).toBeGreaterThan(0);
-      const count = String(SERVICES.length);
-      const expected =
-        screens === SERVICES.length
-          ? 'Every service has a Studio screen.'
-          : screens === 1
-            ? `1 of ${count} services has a Studio screen.`
-            : `${String(screens)} of ${count} services have a Studio screen.`;
-
-      const { wrapper } = open('/aws');
-      const container = wrapper.findContentLayout()?.findContent()?.findContainer();
-      const description = container?.findHeader()?.findHeader()?.findDescription()?.getElement();
-      expect(description).toHaveTextContent(expected);
-      expect(description).not.toHaveTextContent('No service has a Studio screen yet.');
-      expect(screen.queryByText('No service has a Studio screen yet.')).toBeNull();
-      expect(emulatorLine()).toBeInTheDocument();
-      expect(screen.queryByText(/^These .+ are in your local emulator$/)).toBeNull();
-      expect(screen.queryByRole('button', { name: 'About the local emulator' })).toBeNull();
-    } finally {
-      registry.screens.length = 0;
-    }
+  it('on /aws: the emulator line, and neither the notice nor "About the local emulator" (issue 61, R6)', () => {
+    open('/aws');
+    expect(emulatorLine()).toBeInTheDocument();
+    expect(screen.queryByText(/^These .+ are in your local emulator$/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'About the local emulator' })).toBeNull();
   });
 
-  it.each([
-    [NO_SCREEN_SERVICE.path, NO_SCREEN_SENTENCE],
-    ['/aws/does-not-exist', 'Studio has no page at /aws/does-not-exist.'],
-  ])('on %s: "%s" with "Go to Home", as on main', (path, statement) => {
-    open(path);
+  it('on /aws/does-not-exist: the missing path with "Go to Home"', () => {
+    open('/aws/does-not-exist');
     const main = screen.getByRole('main');
 
-    expect(main).toHaveTextContent(statement);
+    expect(main).toHaveTextContent('Studio has no page at /aws/does-not-exist.');
     expect(within(main).getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
   });
 });
@@ -766,6 +706,7 @@ describe('the local-emulator notice in the AWS area (issue 45, R5)', () => {
 
   beforeEach(async () => {
     resources = null;
+    registerService('/s3');
     await freshLoad();
   });
 
@@ -790,7 +731,7 @@ describe('the local-emulator notice in the AWS area (issue 45, R5)', () => {
 
   it('a page that names its resources "buckets", connected: the line ending with the (i) control, the notice, the h1', () => {
     resources = { word: 'buckets' };
-    open(NO_SCREEN_SERVICE.path);
+    open(S3_PART_PATH);
     act(() => {
       focusContent?.();
     });
@@ -806,12 +747,12 @@ describe('the local-emulator notice in the AWS area (issue 45, R5)', () => {
     expect(target).toContainElement(region);
     expect(follows(emulatorLine(), region)).toBe(true);
     expect(follows(region, heading)).toBe(true);
-    expect(target).toHaveAccessibleName(NO_SCREEN);
+    expect(target).toHaveAccessibleName(NO_SCREEN_PART);
   });
 
   it('a page that shows resources and names no word: "These resources are in your local emulator"', () => {
     resources = {};
-    open(NO_SCREEN_SERVICE.path);
+    open(S3_PART_PATH);
 
     expect(within(notice() as HTMLElement).getByText('These resources are in your local emulator')).toBeInTheDocument();
     expect(about()).toHaveAttribute('aria-expanded', 'true');
@@ -819,27 +760,27 @@ describe('the local-emulator notice in the AWS area (issue 45, R5)', () => {
 
   it('the notice closed on one page: still closed on another page that shows resources, the (i) control collapsed', async () => {
     resources = { word: 'buckets' };
-    const { router } = open(NO_SCREEN_SERVICE.path);
+    const { router } = open(S3_PART_PATH);
     closeNotice();
     expect(notice()).toBeNull();
 
-    await act(() => router.navigate(NO_SCREEN_SERVICE.below));
+    await act(() => router.navigate(S3_PART_PATH + '/deeper'));
 
-    expect(router.state.location.pathname).toBe(NO_SCREEN_SERVICE.below);
-    expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(S3_PART_PATH + '/deeper');
+    expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN_PART })).toBeInTheDocument();
     expect(notice()).toBeNull();
     expect(about()).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('the notice closed, then the area rendered again as after a reload of the document: the notice is open', async () => {
     resources = { word: 'buckets' };
-    const first = open(NO_SCREEN_SERVICE.path);
+    const first = open(S3_PART_PATH);
     closeNotice();
     expect(notice()).toBeNull();
     first.unmount();
 
     await freshLoad();
-    open(NO_SCREEN_SERVICE.path);
+    open(S3_PART_PATH);
 
     expect(notice()).not.toBeNull();
     expect(about()).toHaveAttribute('aria-expanded', 'true');
@@ -866,6 +807,8 @@ function browserIn(tag: string): () => void {
 }
 
 describe('the AWS area in a document of another language (R7.2, R7.3)', () => {
+  beforeEach(() => registerService('/s3'));
+
   let restoreBrowser: (() => void) | null = null;
 
   afterEach(() => {
@@ -876,7 +819,7 @@ describe('the AWS area in a document of another language (R7.2, R7.3)', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['/aws', NO_SCREEN_SERVICE.path, '/aws/does-not-exist'])(
+  it.each(['/aws', S3_PATH, '/aws/does-not-exist'])(
     'on %s with <html lang="ko">: the area\'s root carries lang="en"',
     (path) => {
       document.documentElement.lang = 'ko';
@@ -891,7 +834,7 @@ describe('the AWS area in a document of another language (R7.2, R7.3)', () => {
     document.documentElement.lang = 'ko';
     restoreBrowser = browserIn('ko-KR');
     extra.calendar = true;
-    const { wrapper } = open(NO_SCREEN_SERVICE.path);
+    const { wrapper } = open(S3_PART_PATH);
 
     const calendar = wrapper.findCalendar();
     expect(calendar).not.toBeNull();
@@ -1173,17 +1116,19 @@ describe('a console screen in the AWS area (issue 56, R5)', () => {
     expect(titles.at(-1)).toBe(NO_SCREEN_PART);
   });
 
-  it.each(['/aws', NO_SCREEN_SERVICE.path, '/aws/does-not-exist'])(
-    'on %s: the services list as navigation and no help toggle, as before',
-    (path) => {
-      const { wrapper } = open(path);
+  it.each([
+    ['/aws', AWS, SERVICES],
+    [S3_PATH, 'Amazon S3', S3_NAVIGATION_LINKS],
+    ['/aws/does-not-exist', AWS, SERVICES],
+  ] as const)('on %s: its side navigation and no help toggle, as before', (path, header, links) => {
+    registerService('/s3');
+    const { wrapper } = open(path);
 
-      expect(wrapper.findSideNavigation()?.findHeaderLink()?.getElement()).toHaveTextContent(AWS);
-      expect(navigationLinks(wrapper)).toEqual(SERVICES);
-      expect(wrapper.findAppLayout()?.findToolsToggle()).toBeNull();
-      expect(screen.queryByRole('button', { name: /help panel/i })).toBeNull();
-    },
-  );
+    expect(wrapper.findSideNavigation()?.findHeaderLink()?.getElement()).toHaveTextContent(header);
+    expect(navigationLinks(wrapper)).toEqual(links);
+    expect(wrapper.findAppLayout()?.findToolsToggle()).toBeNull();
+    expect(screen.queryByRole('button', { name: /help panel/i })).toBeNull();
+  });
 
   it.each([
     ['/aws/dynamodb/things', '/aws/dynamodb/other-things', NO_SCREEN_PART, 'Go to Things'],
@@ -2366,27 +2311,6 @@ describe('the "no screen yet" page for a part of a service that has screens (iss
     },
   );
 
-  it.each([NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.below])(
-    "with screens of DynamoDB only, on %s of a service without a screen: today's page in every part",
-    (path) => {
-      register(THINGS, WIDGETS);
-      const { wrapper } = open(path);
-
-      expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN })).toBeInTheDocument();
-      expect(screen.getByRole('main')).toHaveTextContent(NO_SCREEN_SENTENCE);
-      expect(wrapper.findSideNavigation()?.findHeaderLink()?.getElement()).toHaveTextContent(AWS);
-      expect(sideLinks(wrapper)).toEqual(SERVICES);
-      expect(activeLink(wrapper)).toHaveAttribute('href', NO_SCREEN_SERVICE.path);
-      expect(breadcrumbs(wrapper)).toEqual([
-        ['EmuForge', '/'],
-        ['AWS', '/aws'],
-        [NO_SCREEN_SERVICE.crumb, null],
-      ]);
-      expect(actions()).toEqual([['Go to Home', '/']]);
-      expect(screen.queryByText('Path', { exact: true })).toBeNull();
-    },
-  );
-
   it.each([
     ['/aws', AWS],
     ['/aws/does-not-exist', 'Page not found'],
@@ -2675,11 +2599,12 @@ describe('a change of target (issue 486, R3)', () => {
 
   it.each([
     ["the area's index", '/aws'],
-    ['a service with no screen', NO_SCREEN_SERVICE.path],
+    ['the S3 landing page', S3_PATH],
     ['the area\'s "Page not found"', '/aws/does-not-exist'],
   ])(
     "on %s, which shows no flash: the line's live region announces the change of target alone, once",
     (_name, path) => {
+      registerService('/s3');
       const { wrapper } = open(path);
       expect(liveRegionText()).toBe('');
 

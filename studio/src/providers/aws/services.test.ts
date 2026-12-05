@@ -1,10 +1,19 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
-import { compareLabels, readServiceFolders, serviceListFaults, type ServiceFolder } from '../../test/service-files';
+import {
+  compareLabels,
+  readServiceFolders,
+  SERVICES_DIR,
+  serviceListFaults,
+  type ServiceFolder,
+} from '../../test/service-files';
 import { type Service, SERVICES } from './services';
 
-// The nineteen services of today (requirement R3.3 of issue 45; R13.5 of issue 386): each one's route, label and
-// crumb. A floor, not the list: a service lost or renamed fails, a twentieth passes.
+// The eighteen services of today (requirement R3.3 of issue 45; R13.5 of issue 386): each one's route, label and
+// crumb. A floor, not the list: a service lost or renamed fails, a nineteenth passes.
 const SERVICE_NAMES: [string, string, string][] = [
   ['/apigateway', 'Amazon API Gateway', 'API Gateway'],
   ['/cloudwatch', 'Amazon CloudWatch', 'CloudWatch'],
@@ -14,7 +23,6 @@ const SERVICE_NAMES: [string, string, string][] = [
   ['/ecr', 'Amazon Elastic Container Registry', 'ECR'],
   ['/events', 'Amazon EventBridge', 'EventBridge'],
   ['/kinesis', 'Amazon Kinesis', 'Kinesis'],
-  ['/route53', 'Amazon Route 53', 'Route 53'],
   ['/sns', 'Amazon Simple Notification Service', 'SNS'],
   ['/sqs', 'Amazon Simple Queue Service', 'SQS'],
   ['/s3', 'Amazon Simple Storage Service', 'S3'],
@@ -62,18 +70,17 @@ describe('the AWS services', () => {
     expect(labels).toEqual([...labels].sort(compareLabels));
   });
 
-  it("the real list: each of the nineteen services of today is in it with today's label, crumb and route", () => {
+  it("the real list: each of the eighteen services of today is in it with today's label, crumb and route", () => {
     expect(missingFromFloor(SERVICES)).toEqual([]);
   });
 
-  it('the floor: a list with a twentieth passes; one that lacks or renames one of the nineteen fails', () => {
-    const twentieth: Service = {
-      label: 'Amazon Twentieth',
-      crumb: 'Twentieth',
-      route: '/twentieth',
-      hasScreen: false,
+  it('the floor: a list with a nineteenth passes; one that lacks or renames one of the eighteen fails', () => {
+    const nineteenth: Service = {
+      label: 'Amazon Nineteenth',
+      crumb: 'Nineteenth',
+      route: '/nineteenth',
     };
-    expect(missingFromFloor([...SERVICES, twentieth])).toEqual([]);
+    expect(missingFromFloor([...SERVICES, nineteenth])).toEqual([]);
     expect(missingFromFloor(SERVICES.filter(({ route }) => route !== '/sqs'))).toEqual([
       '/sqs Amazon Simple Queue Service SQS',
     ]);
@@ -87,10 +94,10 @@ describe('the AWS services', () => {
     ).toEqual(['/ec2 Amazon Elastic Compute Cloud EC2']);
   });
 
-  it('the real list: at least one service has a Studio screen and at least one has none, and every one says which (issue 494)', () => {
-    expect(SERVICES.every(({ hasScreen }) => typeof hasScreen === 'boolean')).toBe(true);
-    expect(SERVICES.some(({ hasScreen }) => hasScreen)).toBe(true);
-    expect(SERVICES.some(({ hasScreen }) => !hasScreen)).toBe(true);
+  it("the real list: every listed service's folder holds a screens.ts", () => {
+    for (const { route } of SERVICES) {
+      expect(existsSync(path.join(SERVICES_DIR, route.slice(1), 'screens.ts')), route).toBe(true);
+    }
   });
 
   it('the rules: folders that keep every rule → accepted', () => {
