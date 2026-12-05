@@ -174,7 +174,9 @@ async function openDeregister() {
 
 async function editTags() {
   await screen.findByRole('cell', { name: 'orders-team' });
-  fireEvent.click(screen.getByRole('button', { name: 'Manage tags' }));
+  const actions = createWrapper().findTable()?.findHeaderSlot()?.findHeader()?.findActions()?.getElement();
+  if (actions === undefined) throw new Error('Missing Tags table header actions');
+  fireEvent.click(within(actions).getByRole('button', { name: 'Manage tags' }));
   const dialog = await screen.findByRole('dialog', { name: 'Manage tags' });
   const editor = createWrapper(dialog).findAttributeEditor();
   if (editor === null) throw new Error('Missing tag rows');
