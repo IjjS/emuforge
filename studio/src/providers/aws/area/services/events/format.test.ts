@@ -4,6 +4,7 @@ import {
   busFromParams,
   busPath,
   createRulePath,
+  editRulePath,
   isBusName,
   ruleFromParams,
   rulePath,
@@ -26,6 +27,11 @@ it('keeps both dot names in an address and decodes the matched parameters', () =
   expect(new URL(rulePath('.', '..'), 'http://127.0.0.1').pathname).toBe('/aws/events/rules/rule/*./*..');
   expect(busFromParams({ bus: '*.' })).toBe('.');
   expect(ruleFromParams({ rule: '*..' })).toBe('..');
+});
+
+it('writes the edit rule path using the same name segments as the rule path', () => {
+  expect(editRulePath('orders', 'route')).toBe('/aws/events/rules/rule/orders/route/edit');
+  expect(editRulePath('.', '..')).toBe('/aws/events/rules/rule/*./*../edit');
 });
 
 it('shows the three rule states and an absent state', () => {

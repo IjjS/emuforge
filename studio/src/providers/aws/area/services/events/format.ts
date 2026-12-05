@@ -10,10 +10,12 @@ export const EVENT_BUS_PATH = `${EVENT_BUSES_PATH}/bus/{bus}`;
 export const RULES_PATH = `${EVENTS_PATH}/rules`;
 export const CREATE_RULE_PATH = `${RULES_PATH}/create`;
 export const RULE_PATH = `${RULES_PATH}/rule/{bus}/{rule}`;
+export const EDIT_RULE_PATH = `${RULE_PATH}/edit`;
 export const SEND_EVENTS_PATH = `${EVENTS_PATH}/send-events`;
 
 export const EVENT_BUSES_TITLE = 'Event buses';
 export const CREATE_EVENT_BUS_TITLE = 'Create event bus';
+export const EDIT_RULE_TITLE = 'Edit rule';
 
 export function busPath(bus: string): string {
   return `${EVENT_BUSES_PATH}/bus/${nameSegment(bus)}`;
@@ -21,6 +23,10 @@ export function busPath(bus: string): string {
 
 export function rulePath(bus: string, rule: string): string {
   return `${RULES_PATH}/rule/${nameSegment(bus)}/${nameSegment(rule)}`;
+}
+
+export function editRulePath(bus: string, rule: string): string {
+  return `${rulePath(bus, rule)}/edit`;
 }
 
 function withBus(path: string, bus?: string): string {
