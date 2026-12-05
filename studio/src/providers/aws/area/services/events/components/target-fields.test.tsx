@@ -1,14 +1,23 @@
+import type { Target } from '@aws-sdk/client-eventbridge';
+import { SQSClient } from '@aws-sdk/client-sqs';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, waitFor } from '@testing-library/react';
-import { useState } from 'react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { createRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
-import { buildTarget, emptyTarget, validateTarget, type TargetDraft } from '../target-form';
+import {
+  buildTarget,
+  emptyTarget,
+  targetDraftFrom,
+  validateTarget,
+  type TargetDraft,
+  type TargetErrors,
+} from '../target-form';
 import { getTargetQueueArn, listTargetLogGroups, listTargetQueues, listTargetTopics } from '../target-sources';
-import { TargetFields } from './target-fields';
+import { TargetFields, type TargetFieldsRef } from './target-fields';
 
 vi.mock('../target-sources', async (original) => {
   const sources = await original<typeof import('../target-sources')>();
@@ -45,12 +54,27 @@ beforeEach(() => {
   arnRead.mockReset().mockResolvedValue('arn:queue');
 });
 
-function open() {
-  let draft: TargetDraft = { ...emptyTarget(), id: 'delivery' };
+function open({
+  target,
+  initial = target ? targetDraftFrom(target) : { ...emptyTarget(), id: 'delivery' },
+  errors,
+}: { initial?: TargetDraft; target?: Target; errors?: TargetErrors } = {}) {
+  const ref = createRef<TargetFieldsRef>();
+  let draft = initial;
   function Form() {
     const [value, setValue] = useState(draft);
     draft = value;
-    return <TargetFields connection={connection} draft={value} onChange={setValue} />;
+    return (
+      <TargetFields
+        connection={connection}
+        mode={target ? 'edit' : 'new'}
+        {...(target && { target })}
+        ref={ref}
+        draft={value}
+        onChange={setValue}
+        errors={errors}
+      />
+    );
   }
   const { container } = render(
     <QueryClientProvider client={new QueryClient()}>
@@ -77,7 +101,17 @@ function open() {
     await waitFor(() => expect(current.findDropdown().findOptionByValue(value)).not.toBeNull());
     act(() => current.selectOptionByValue(value));
   }
-  return { page, field, select, choose, draft: () => draft };
+  function fieldNamed(label: string) {
+    const found = page.findAllFormFields().find((item) => item.findLabel()?.getElement().textContent === label);
+    if (!found) throw new Error(`Expected the ${label} field`);
+    return found;
+  }
+  function selectNamed(label: string) {
+    const found = fieldNamed(label).findControl()?.findSelect();
+    if (!found) throw new Error(`Expected the ${label} select`);
+    return found;
+  }
+  return { page, field, select, choose, fieldNamed, selectNamed, ref, draft: () => draft };
 }
 
 it('shows the ID constraint and describes the only three kinds in the choice', () => {
@@ -131,10 +165,12 @@ it('describes each input choice and opens the corresponding field', async () => 
   expect(select.findDropdown().findOptionByValue('path')?.getElement()).toHaveTextContent('such as $.detail.');
   act(() => select.selectOptionByValue('constant'));
   const json = form.field(3, 'JSON text');
+  expect(json.findConstraint()?.getElement()).toHaveTextContent('Up to 8192 characters.');
   expect(json.findControl()?.findTextarea()?.getElement()).toBeVisible();
   await form.choose(2, 'What the target receives', 'path');
   expect(form.page.findTextarea()).toBeNull();
   const path = form.field(3, 'JSON path');
+  expect(path.findConstraint()?.getElement()).toHaveTextContent('Up to 256 characters.');
   expect(path.findControl()?.findInput()?.getElement()).toBeVisible();
 });
 
@@ -277,4 +313,177 @@ it('shows a GetQueueAttributes 501 at the queue and keeps the selected row unsen
   );
   expect(form.page.getElement()).toHaveTextContent('GetQueueAttributes');
   expect(buildTarget(form.draft())).toBeUndefined();
+});
+
+it('offers transformed input and lets the developer add and remove named path rows', () => {
+  const form = open();
+  const select = form.selectNamed('What the target receives');
+  act(() => select.openDropdown());
+  const dropdown = select.findDropdown();
+  expect(dropdown.findOptions()).toHaveLength(4);
+  expect(dropdown.findOptions()[3]?.getElement()).toHaveTextContent(
+    'TransformedText built from a template, with values of the event put in its placeholders.',
+  );
+  act(() => select.selectOptionByValue('transformed'));
+  const paths = form.fieldNamed('Input paths');
+  expect(paths.findConstraint()?.getElement()).toHaveTextContent('Up to 100. A path starts with $.');
+  const editor = paths.findControl()?.findAttributeEditor();
+  expect(editor?.findRows()).toHaveLength(0);
+  act(() => editor?.findAddButton().click());
+  const row = editor?.findRows()[0];
+  expect(row?.findField(1)?.findLabel()?.getElement()).toHaveTextContent('Name');
+  expect(row?.findField(2)?.findLabel()?.getElement()).toHaveTextContent('JSON path');
+  expect(form.draft().paths).toEqual([{ key: 0, name: '', path: '' }]);
+  act(() => row?.findRemoveButton()?.click());
+  expect(editor?.findRows()).toHaveLength(0);
+  const template = form.fieldNamed('Input template');
+  expect(template.findConstraint()?.getElement()).toHaveTextContent('1 to 8192 characters.');
+  expect(template.findDescription()?.getElement()).toHaveTextContent('angle brackets');
+});
+
+it('disables adding a path when there are 100 rows', () => {
+  const form = open({
+    initial: {
+      ...emptyTarget(),
+      inputKind: 'transformed',
+      paths: Array.from({ length: 100 }, (_, key) => ({ key, name: String(key), path: '$' })),
+    },
+  });
+  expect(form.page.findAttributeEditor()?.findAddButton().getElement()).toBeDisabled();
+});
+
+const standardArn = 'arn:aws:sqs:us-east-1:123456789012:failed';
+const fifoArn = 'arn:aws:sqs:us-east-1:123456789012:failed.fifo';
+
+function mockQueueChoices() {
+  let list!: (answer: unknown) => void;
+  const send = vi
+    .spyOn(SQSClient.prototype, 'send')
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          list = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({ Attributes: { QueueArn: standardArn } } as never)
+    .mockResolvedValueOnce({ Attributes: { QueueArn: fifoArn, FifoQueue: 'true' } } as never);
+  return { send, answer: () => list({ QueueUrls: [queueB.value, queueA.value] }) };
+}
+
+it('opens collapsed and offers standard dead-letter queues, optional retries and a role', async () => {
+  const { send, answer } = mockQueueChoices();
+  const form = open();
+  const delivery = form.page.findExpandableSection();
+  expect(delivery?.findExpandedContent()).toBeNull();
+  act(() => delivery?.findHeader().click());
+  const queue = form.selectNamed('Dead-letter queue');
+  expect(queue.findTrigger().getElement()).toHaveTextContent('NoneThe target has no dead-letter queue.');
+  act(() => queue.openDropdown());
+  await waitFor(() => expect(queue.findDropdown().getElement()).toHaveTextContent('Loading queues'));
+  await act(async () => answer());
+  await waitFor(() =>
+    expect(queue.findDropdown().findOptionByValue(standardArn)?.getElement()).toHaveTextContent(`failed${standardArn}`),
+  );
+  expect(queue.findDropdown().findOptionByValue(fifoArn)).toBeNull();
+  act(() => queue.selectOptionByValue(standardArn));
+  expect(form.fieldNamed('Dead-letter queue').findDescription()?.getElement()).toHaveTextContent(
+    'Events the emulator cannot deliver to the target are sent to this queue, with the reason in its message attributes.',
+  );
+  const attempts = form.fieldNamed('Maximum retry attempts');
+  expect(attempts.findConstraint()?.getElement()).toHaveTextContent('Optional. 0 to 185.');
+  expect(attempts.findDescription()?.getElement()).toHaveTextContent('What it does with them was not observed.');
+  expect(form.fieldNamed('Maximum event age (seconds)').findConstraint()?.getElement()).toHaveTextContent(
+    'Optional. 60 to 86400.',
+  );
+  expect(form.selectNamed('Role').findTrigger().getElement()).toHaveTextContent('NoneThe target has no role.');
+  send.mockRestore();
+});
+
+it.each([standardArn, fifoArn])('shows held queue %s and identifies a queue outside the list', async (arn) => {
+  const { send, answer } = mockQueueChoices();
+  const form = open({
+    target: {
+      Id: 'delivery',
+      Arn: arn,
+      DeadLetterConfig: { Arn: arn },
+      ...(arn === fifoArn && {
+        SqsParameters: { MessageGroupId: 'orders' },
+      }),
+    },
+  });
+  expect(screen.getByText('Target ID')).toBeVisible();
+  expect(screen.getByText('delivery')).toBeVisible();
+  expect(screen.getByText('ARN')).toBeVisible();
+  expect(screen.queryByText('Target kind')).toBeNull();
+  expect(screen.queryByText('Queue', { exact: true })).toBeNull();
+  const group = screen.queryByRole('textbox', { name: 'Message group ID' });
+  if (arn === fifoArn) expect(group).toBeRequired();
+  else expect(group).toBeNull();
+  expect(form.page.findExpandableSection()?.findExpandedContent()).not.toBeNull();
+  const select = form.selectNamed('Dead-letter queue');
+  const trigger = select.findTrigger().getElement();
+  expect(trigger).toHaveTextContent(arn === fifoArn ? 'failed.fifo' : 'failed');
+  act(() => select.openDropdown());
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await act(async () => answer());
+  await waitFor(() => expect(select.findDropdown().findOptionByValue(standardArn)).not.toBeNull());
+  if (arn === fifoArn) {
+    expect(trigger).toHaveTextContent("Not in the emulator's list");
+    expect(select.findDropdown().findOptionByValue(fifoArn)).toBeNull();
+  } else {
+    expect(trigger).toHaveTextContent(standardArn);
+    expect(trigger).not.toHaveTextContent("Not in the emulator's list");
+  }
+  send.mockRestore();
+});
+
+it.each([{ RetryPolicy: { MaximumRetryAttempts: 0 } }, { RoleArn: 'arn:aws:iam::123456789012:role/deliver' }])(
+  'expands delivery settings for a held %j',
+  (settings) => {
+    const form = open({ target: { Id: 'delivery', Arn: standardArn, ...settings } });
+    expect(form.page.findExpandableSection()?.findExpandedContent()).not.toBeNull();
+  },
+);
+
+it('shows field and row errors and can focus each added control, including a collapsed setting', () => {
+  const initial = {
+    ...emptyTarget(),
+    inputKind: 'transformed',
+    retryAttempts: '186',
+    eventAge: '1',
+    paths: [
+      { key: 0, name: 'n', path: 'detail.n' },
+      { key: 1, name: '', path: '$' },
+    ],
+  } as const;
+  const draft: TargetDraft = { ...initial, paths: [...initial.paths] };
+  const form = open({ initial: draft, errors: validateTarget(draft) });
+  const editor = form.page.findAttributeEditor();
+  const firstPath = editor?.findRows()[0]?.findField(2);
+  expect(firstPath?.findError()?.getElement()).toHaveTextContent('Enter a path that starts with $.');
+  expect(editor?.findRows()[1]?.findField(1)?.findError()?.getElement()).toHaveTextContent('Enter a name.');
+  act(() => form.ref.current?.focus('paths'));
+  expect(firstPath?.findControl()?.findInput()?.findNativeInput().getElement()).toHaveFocus();
+  expect(form.fieldNamed('Input template').findError()?.getElement()).toHaveTextContent(
+    'Enter a template of 1 to 8192 characters.',
+  );
+  act(() => form.ref.current?.focus('template'));
+  expect(screen.getByRole('textbox', { name: 'Input template' })).toHaveFocus();
+  act(() => form.ref.current?.focus('retryAttempts'));
+  expect(screen.getByRole('textbox', { name: 'Maximum retry attempts' })).toHaveFocus();
+  expect(form.fieldNamed('Maximum retry attempts').findError()?.getElement()).toHaveTextContent(
+    'Enter a whole number from 0 to 185.',
+  );
+  act(() => form.ref.current?.focus('eventAge'));
+  expect(screen.getByRole('textbox', { name: 'Maximum event age (seconds)' })).toHaveFocus();
+  expect(form.fieldNamed('Maximum event age (seconds)').findError()?.getElement()).toHaveTextContent(
+    'Enter a whole number from 60 to 86400.',
+  );
+  for (const [field, label] of [
+    ['deadLetter', 'Dead-letter queue'],
+    ['role', 'Role'],
+  ] as const) {
+    act(() => form.ref.current?.focus(field));
+    expect(form.selectNamed(label).findTrigger().getElement()).toHaveFocus();
+  }
 });
