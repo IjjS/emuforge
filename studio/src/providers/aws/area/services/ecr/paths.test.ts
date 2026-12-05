@@ -1,10 +1,19 @@
 import { expect, it } from 'vitest';
 
-import { editRepositoryPath, isRepositoryName, repositoryName, repositoryPath } from './paths';
+import {
+  editRepositoryPath,
+  isRepositoryName,
+  lifecyclePolicyPath,
+  repositoryName,
+  repositoryPath,
+  repositoryPolicyPath,
+} from './paths';
 
 it.each([
   [repositoryPath, '/aws/ecr/repositories/detail?name=team%2Fapp'],
   [editRepositoryPath, '/aws/ecr/repositories/edit?name=team%2Fapp'],
+  [repositoryPolicyPath, '/aws/ecr/repositories/policy?name=team%2Fapp'],
+  [lifecyclePolicyPath, '/aws/ecr/repositories/lifecycle-policy?name=team%2Fapp'],
 ])('encodes and decodes a repository name in the query of %s', (path, expected) => {
   const address = new URL(path('team/app'), 'http://127.0.0.1');
   expect(address.pathname + address.search).toBe(expected);
