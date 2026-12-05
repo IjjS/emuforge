@@ -455,9 +455,11 @@ describe('revision actions', () => {
 
     await confirmChange('Deregister');
 
-    await waitFor(() => expect(flashTexts()).toEqual([
-      'Revision web:3 could not be deregistered. ClientException: Unable to describe task definition.',
-    ]));
+    await waitFor(() =>
+      expect(flashTexts()).toEqual([
+        'Revision web:3 could not be deregistered. ClientException: Unable to describe task definition.',
+      ]),
+    );
     expect(router.state.location.pathname).toBe(CHANGE_PATH);
     expect(summary()['Status']).toBe('Active');
     expect(screen.getByRole('button', { name: 'Deregister' })).toBeEnabled();
@@ -516,7 +518,8 @@ describe('revision actions', () => {
 
   it('shows the reason of a per-revision deletion failure and stays on the revision', async () => {
     vi.mocked(api.getRevision).mockResolvedValue(changeRevision({ status: 'INACTIVE' }));
-    const reason = 'The specified task definition is still in ACTIVE status. Please deregister the target and try again.';
+    const reason =
+      'The specified task definition is still in ACTIVE status. Please deregister the target and try again.';
     vi.mocked(changes.deleteRevisions).mockResolvedValue({ deleted: [], failures: [{ value: 'web:3', reason }] });
     const router = open(CHANGE_PATH);
 
@@ -541,9 +544,11 @@ describe('revision actions', () => {
 
     await confirmChange('Delete');
 
-    await waitFor(() => expect(flashTexts()).toEqual([
-      'Revision web:3 could not be deleted. ClientException: Unable to delete task definition.',
-    ]));
+    await waitFor(() =>
+      expect(flashTexts()).toEqual([
+        'Revision web:3 could not be deleted. ClientException: Unable to delete task definition.',
+      ]),
+    );
     expect(router.state.location.pathname).toBe(CHANGE_PATH);
     expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
   });
