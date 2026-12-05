@@ -2,6 +2,8 @@ import { PutTargetsCommand, type PutTargetsResultEntry, type Target } from '@aws
 
 import { RequestError } from '../../../../../lib/aws/request';
 import { sendEvents } from './clients';
+import { listRuleTargets } from './rule-api';
+import { editTargetInput, type TargetDraft } from './target-form';
 
 export const PUT_TARGETS = 'PutTargets';
 
@@ -33,4 +35,18 @@ export async function putRuleTargets(
   if (answer.FailedEntryCount || answer.FailedEntries?.length) {
     throw new PutTargetsError(answer.FailedEntries ?? []);
   }
+}
+
+export async function saveTarget(
+  endpoint: string,
+  bus: string,
+  rule: string,
+  draft: TargetDraft,
+  signal: AbortSignal,
+): Promise<{ kind: 'saved' } | { kind: 'gone' }> {
+  const targets = await listRuleTargets(endpoint, bus, rule, signal);
+  const read = targets.find(({ Id }) => Id === draft.id);
+  if (read === undefined) return { kind: 'gone' };
+  await putRuleTargets(endpoint, bus, rule, [editTargetInput(draft, read)], signal);
+  return { kind: 'saved' };
 }
