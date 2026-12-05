@@ -1,15 +1,12 @@
 import type { ECRClient } from '@aws-sdk/client-ecr';
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { createAwsClient } from '../../../../../../lib/aws/client-factory';
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
-import type { FlashItem } from '../../../components/page-flash';
 import { lifecyclePolicyPath } from '../paths';
 import { LifecyclePolicySection } from './lifecycle-policy-section';
 
@@ -30,37 +27,21 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function mount(result?: AreaConnection['result']) {
-  const onDelete = vi.fn();
-  const onStarted = vi.fn();
-  function Section() {
-    const [flash, setFlash] = useState<FlashItem>();
-    return (
-      <>
-        <div aria-label="Page flash">
-          {flash?.header} {flash?.content}
-        </div>
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
         <LifecyclePolicySection
           connection={{ engineOrigin: endpoint, result }}
           name={name}
           deleteUnavailable={false}
-          onDelete={onDelete}
-          onPreviewStarted={() => {
-            onStarted();
-            setFlash({ type: 'success', content: `Preview of ${name} started.` });
-          }}
-          onPreviewFailed={setFlash}
+          onDelete={vi.fn()}
+          onStartPreview={vi.fn()}
+          previewPending={false}
+          previewUnavailable={false}
         />
-      </>
-    );
-  }
-  const view = render(
-    <MemoryRouter>
-      <QueryClientProvider client={new QueryClient()}>
-        <Section />
       </QueryClientProvider>
     </MemoryRouter>,
   );
-  return { ...view, onDelete, onStarted };
 }
 
 it('shows loading and the absent policy state, with Edit available', async () => {
@@ -139,71 +120,4 @@ it.each([true, false])('copies the original text and gives the clipboard result 
     await screen.findByText(success ? 'Lifecycle policy copied' : 'Lifecycle policy could not be copied'),
   ).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
-});
-
-it('starts the stored policy preview once while pending and reports success', async () => {
-  let resolveRequest!: (answer: object) => void;
-  const request = new Promise<object>((resolve) => {
-    resolveRequest = resolve;
-  });
-  send.mockResolvedValueOnce({ lifecyclePolicyText: text }).mockReturnValueOnce(request);
-  const { container, onStarted } = mount();
-  await screen.findByRole('button', { name: 'Copy lifecycle policy' });
-  const preview = screen.getByRole('button', { name: 'Preview lifecycle policy' });
-  fireEvent.click(preview);
-  fireEvent.click(preview);
-  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-  expect(send.mock.calls[1]?.[0]).toMatchObject({ input: { repositoryName: name } });
-  expect(send.mock.calls[1]?.[0].input).toEqual({ repositoryName: name });
-  expect(
-    createWrapper(container)
-      .findButton('[aria-label="Preview lifecycle policy"]')
-      ?.findLoadingIndicator()
-      ?.getElement(),
-  ).toBeInTheDocument();
-  await act(async () => resolveRequest({ status: 'IN_PROGRESS' }));
-  expect(screen.getByLabelText('Page flash')).toHaveTextContent('Preview of team/app started.');
-  expect(onStarted).toHaveBeenCalledOnce();
-});
-
-it.each(['LifecyclePolicyPreviewInProgressException', 'LifecyclePolicyNotFoundException'])(
-  'reports a refused start (%s) without reporting it started',
-  async (code) => {
-    send.mockResolvedValueOnce({ lifecyclePolicyText: text }).mockRejectedValueOnce(
-      new RequestError({
-        kind: 'other',
-        operation: 'StartLifecyclePolicyPreview',
-        code,
-        message: 'The emulator refused the start',
-      }),
-    );
-    const { onStarted } = mount();
-    await screen.findByRole('button', { name: 'Copy lifecycle policy' });
-    fireEvent.click(screen.getByRole('button', { name: 'Preview lifecycle policy' }));
-    expect(await screen.findByText(code)).toBeInTheDocument();
-    expect(screen.getByLabelText('Page flash')).toHaveTextContent('StartLifecyclePolicyPreview failed');
-    expect(screen.getByLabelText('Page flash')).toHaveTextContent('The emulator refused the start');
-    expect(onStarted).not.toHaveBeenCalled();
-    expect(send).toHaveBeenCalledTimes(2);
-  },
-);
-
-it('shows 501 and leaves the preview action visible and unavailable', async () => {
-  send.mockResolvedValueOnce({ lifecyclePolicyText: text }).mockRejectedValueOnce(
-    new RequestError({
-      kind: 'not-implemented',
-      operation: 'StartLifecyclePolicyPreview',
-    }),
-  );
-  const { onStarted } = mount();
-  await screen.findByRole('button', { name: 'Copy lifecycle policy' });
-  const preview = screen.getByRole('button', { name: 'Preview lifecycle policy' });
-  fireEvent.click(preview);
-  await waitFor(() => expect(screen.getByLabelText('Page flash')).toHaveTextContent('Not implemented by the emulator'));
-  expect(screen.getByLabelText('Page flash')).toHaveTextContent('StartLifecyclePolicyPreview');
-  expect(preview).toHaveAttribute('aria-disabled', 'true');
-  expect(preview).toHaveAccessibleDescription('StartLifecyclePolicyPreview is not implemented by the emulator.');
-  fireEvent.click(preview);
-  expect(send).toHaveBeenCalledTimes(2);
-  expect(onStarted).not.toHaveBeenCalled();
 });

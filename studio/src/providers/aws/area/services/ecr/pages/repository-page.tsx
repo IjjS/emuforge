@@ -6,11 +6,11 @@ import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { EmptyPage } from '../../../components/empty-page';
-import { ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
+import { actionFailureItem, ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
@@ -26,7 +26,9 @@ import { RepositoryDetails, RepositoryTags } from '../components/repository-deta
 import { RepositoryPolicySection } from '../components/repository-policy-section';
 import { useImagesListing } from '../image-queries';
 import type { ImageChoice } from '../images-api';
+import { START_LIFECYCLE_POLICY_PREVIEW } from '../lifecycle-api';
 import { editRepositoryPath, isRepositoryName, REPOSITORIES_PATH, repositoryName } from '../paths';
+import { useStartLifecyclePolicyPreview } from '../policy-queries';
 import { ECR_KEYS, useRepository, useRepositoryTags } from '../queries';
 import { DESCRIBE_REPOSITORIES, LIST_REPOSITORY_TAGS } from '../repositories-api';
 
@@ -56,6 +58,9 @@ function RepositoryView({ name, connection }: ConnectionProps & { name: string }
   const [policyToDelete, setPolicyToDelete] = useState<PolicyKind>();
   const [unavailablePolicyDeletes, setUnavailablePolicyDeletes] = useState<Partial<Record<PolicyKind, boolean>>>({});
   const [started, setStarted] = useState(0);
+  const [previewUnavailable, setPreviewUnavailable] = useState(false);
+  const previewStarting = useRef(false);
+  const startPreview = useStartLifecyclePolicyPreview(endpoint, name);
   const read = useRepository(endpoint, name);
   const repository = !read.isError && read.data?.kind === 'found' ? read.data.repository : undefined;
   const arn = repository?.repositoryArn;
@@ -143,6 +148,23 @@ function RepositoryView({ name, connection }: ConnectionProps & { name: string }
     setStarted((current) => current + 1);
   }
 
+  function handleStartPreview() {
+    if (previewStarting.current || previewUnavailable) return;
+    previewStarting.current = true;
+    startPreview.mutate(undefined, {
+      onSuccess: () => {
+        previewStarting.current = false;
+        handlePreviewStarted();
+      },
+      onError: (error) => {
+        previewStarting.current = false;
+        const failure = failureOf(error, START_LIFECYCLE_POLICY_PREVIEW);
+        if (failure.kind === 'not-implemented') setPreviewUnavailable(true);
+        flash.show([actionFailureItem(failure, START_LIFECYCLE_POLICY_PREVIEW, endpoint)]);
+      },
+    });
+  }
+
   if (read.data?.kind === 'not-found' && !read.isError) return <RepositoryNotFound />;
 
   return (
@@ -209,8 +231,9 @@ function RepositoryView({ name, connection }: ConnectionProps & { name: string }
             name={name}
             deleteUnavailable={unavailablePolicyDeletes.lifecycle === true}
             onDelete={() => setPolicyToDelete('lifecycle')}
-            onPreviewStarted={handlePreviewStarted}
-            onPreviewFailed={(item) => flash.show([item])}
+            onStartPreview={handleStartPreview}
+            previewPending={startPreview.isPending}
+            previewUnavailable={previewUnavailable}
           />
           <LifecyclePreview endpoint={endpoint} connection={connection} name={name} started={started} />
         </SpaceBetween>
