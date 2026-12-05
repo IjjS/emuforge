@@ -88,10 +88,17 @@ it('rejects an already-aborted request without sending', async () => {
 
 it('rejects a pending request on abort', async () => {
   const controller = new AbortController();
-  send.mockImplementation(() => {
-    controller.abort();
-    return Promise.resolve({ HostedZone: { Id: '/hostedzone/Z2', Name: 'example.test.' } });
+  let markDispatched!: () => void;
+  const dispatched = new Promise<void>((resolve) => {
+    markDispatched = resolve;
   });
-  await expect(createHostedZone(ENDPOINT, input, controller.signal)).rejects.toBe(controller.signal.reason);
+  send.mockImplementationOnce(() => {
+    markDispatched();
+    return new Promise(() => undefined);
+  });
+  const pending = createHostedZone(ENDPOINT, input, controller.signal);
+  await dispatched;
+  controller.abort();
+  await expect(pending).rejects.toBe(controller.signal.reason);
   expect(send).toHaveBeenCalledTimes(1);
 });
