@@ -1,9 +1,8 @@
-import Box from '@cloudscape-design/components/box';
-import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import Alert from '@cloudscape-design/components/alert';
 import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
-import { ConfirmDialog } from '../../../components/confirm-dialog';
+import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
 import { actionFailureItem } from '../../../components/failure-states';
 import { NameText } from '../../../components/name-text';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -23,10 +22,18 @@ export function DeleteRecordDialog({ endpoint, zoneId, row, onChanged, onDismiss
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
-  const feedback = failure && actionFailureItem(failure, CHANGE_RECORDS, endpoint);
+  const unavailable = failure?.kind === 'not-implemented';
+  const item = failure && actionFailureItem(failure, CHANGE_RECORDS, endpoint);
+  const feedback = item && (
+    <div role="alert">
+      <Alert type={item.type} header={item.header}>
+        {item.content}
+      </Alert>
+    </div>
+  );
 
   async function handleConfirm() {
-    if (inFlight.current || failure?.kind === 'not-implemented') return;
+    if (inFlight.current || unavailable) return;
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
@@ -45,7 +52,7 @@ export function DeleteRecordDialog({ endpoint, zoneId, row, onChanged, onDismiss
   }
 
   return (
-    <ConfirmDialog
+    <ConfirmNameDialog
       visible
       header="Delete record?"
       body={
@@ -59,19 +66,14 @@ export function DeleteRecordDialog({ endpoint, zoneId, row, onChanged, onDismiss
             </>
           )}{' '}
           is removed from this hosted zone in your local emulator. This cannot be undone.
-          {feedback && (
-            <Box variant="span" display="block" margin={{ top: 's' }}>
-              <span role="alert">
-                <StatusIndicator type={feedback.type === 'info' ? 'info' : 'error'}>{feedback.header}</StatusIndicator>
-                {feedback.content !== undefined && <> {feedback.content}</>}
-              </span>
-            </Box>
-          )}
         </>
       }
-      word="delete"
+      name="delete"
+      label="To confirm, type “delete” in the field."
       action="Delete"
       pending={pending}
+      unavailable={unavailable ? feedback : undefined}
+      feedback={unavailable ? undefined : feedback}
       onConfirm={() => void handleConfirm()}
       onDismiss={() => {
         if (!inFlight.current) onDismiss();

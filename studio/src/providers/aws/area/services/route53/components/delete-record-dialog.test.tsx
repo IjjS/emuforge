@@ -146,12 +146,14 @@ it.each(['InvalidChangeBatch', 'NoSuchHostedZone'])(
 it('shows a 501 with the operation and prevents a second request', async () => {
   request.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: CHANGE_RECORDS }));
   const { onChanged } = open();
-  const { dialog, field, submit } = await controls();
+  const { dialog, field, submit, cancel } = await controls();
   type(field);
   fireEvent.click(submit);
   const alert = await dialog.findByRole('alert');
   expect(alert).toHaveTextContent('Not implemented by the emulator');
   expect(alert).toHaveTextContent(CHANGE_RECORDS);
+  expect(submit).toBeDisabled();
+  expect(cancel).toBeEnabled();
   fireEvent.click(submit);
   expect(request).toHaveBeenCalledTimes(1);
   expect(onChanged).not.toHaveBeenCalled();
