@@ -83,16 +83,10 @@
   "copy.failed": "Nie skopiowano polecenia",
   "providers.title": "Dostawcy",
   "providers.services": {
-    "one": "{count}\u00a0usługa · jeszcze bez ekranu w Studio",
-    "few": "{count}\u00a0usługi · jeszcze bez ekranu w Studio",
-    "many": "{count}\u00a0usług · jeszcze bez ekranu w Studio",
-    "other": "{count}\u00a0usługi · jeszcze bez ekranu w Studio"
-  },
-  "providers.servicesWithScreens": {
-    "one": "{count}\u00a0usługa · {screens} z ekranem w Studio",
-    "few": "{count}\u00a0usługi · {screens} z ekranem w Studio",
-    "many": "{count}\u00a0usług · {screens} z ekranem w Studio",
-    "other": "{count}\u00a0usługi · {screens} z ekranem w Studio"
+    "one": "{count}\u00a0usługa",
+    "few": "{count}\u00a0usługi",
+    "many": "{count}\u00a0usług",
+    "other": "{count}\u00a0usługi"
   },
   "notFound.title": "Nie znaleziono strony",
   "notFound.statement": "Studio nie ma strony pod adresem {path}.",

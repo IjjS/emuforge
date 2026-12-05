@@ -7,14 +7,10 @@ import { useLanguage } from '../../i18n/language-context';
 import { ArrowIcon } from '../../ui/icons';
 import { Panel, Section } from '../../ui/section';
 
-/**
- * One provider: its name linking to its area, how many services it has and how many of them have a Studio screen
- * (issue 494), and each service's link.
- */
+/** One provider: a link to its area, its service count, and a link to each service. */
 function ProviderEntry({ provider }: { provider: Provider }) {
-  const { plural, formatNumber } = useLanguage();
+  const { plural } = useLanguage();
   const count = provider.services.length;
-  const screens = provider.services.filter((service) => service.hasScreen).length;
   return (
     <Panel className="st-provider">
       <div className="st-provider-head">
@@ -22,11 +18,7 @@ function ProviderEntry({ provider }: { provider: Provider }) {
           {provider.name}
           <ArrowIcon />
         </Link>
-        <p>
-          {screens > 0
-            ? plural('providers.servicesWithScreens', count, { screens: formatNumber(screens) })
-            : plural('providers.services', count)}
-        </p>
+        <p>{plural('providers.services', count)}</p>
       </div>
       <ul className="st-services">
         {provider.services.map((service) => (

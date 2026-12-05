@@ -83,16 +83,10 @@
   "copy.failed": "Команда не скопирована",
   "providers.title": "Поставщики",
   "providers.services": {
-    "one": "{count}\u00a0сервис · экрана в Studio пока нет",
-    "few": "{count}\u00a0сервиса · экрана в Studio пока нет",
-    "many": "{count}\u00a0сервисов · экрана в Studio пока нет",
-    "other": "{count}\u00a0сервиса · экрана в Studio пока нет"
-  },
-  "providers.servicesWithScreens": {
-    "one": "{count}\u00a0сервис · {screens} с экраном в Studio",
-    "few": "{count}\u00a0сервиса · {screens} с экраном в Studio",
-    "many": "{count}\u00a0сервисов · {screens} с экраном в Studio",
-    "other": "{count}\u00a0сервиса · {screens} с экраном в Studio"
+    "one": "{count}\u00a0сервис",
+    "few": "{count}\u00a0сервиса",
+    "many": "{count}\u00a0сервисов",
+    "other": "{count}\u00a0сервиса"
   },
   "notFound.title": "Страница не найдена",
   "notFound.statement": "В Studio нет страницы {path}.",
