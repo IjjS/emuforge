@@ -8,6 +8,7 @@ import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useCallback, useState } from 'react';
+import { useLocation } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
@@ -58,7 +59,12 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
   const handleFollow = useFollow();
   const flash = usePageFlash();
   const [announcement, announce] = useAnnouncer();
-  const [status, setStatus] = useState<RevisionStatus>('ACTIVE');
+  const { state }: { state: unknown } = useLocation();
+  const [status, setStatus] = useState<RevisionStatus>(() =>
+    state !== null && typeof state === 'object' && 'revisionStatus' in state && state.revisionStatus === 'INACTIVE'
+      ? 'INACTIVE'
+      : 'ACTIVE',
+  );
   const [selected, setSelected] = useState<RevisionRow[]>([]);
   const [confirmation, setConfirmation] = useState<{ action: 'Deregister' | 'Delete'; revisions: string[] }>();
   const endpoint = connection.engineOrigin;

@@ -270,6 +270,26 @@ describe('the task definitions list', () => {
     expect(within(header).getByRole('link', { name: 'Register task definition' })).toBeInTheDocument();
   });
 
+  it('carries the inactive status in router state when following a family link', async () => {
+    answer({ '|': { items: ['web'] } }, { '|': { items: ['retired-worker'] } });
+    vi.mocked(api.listRevisions).mockResolvedValue({ items: [] });
+    const router = open(PATH);
+    await expectRows(['web']);
+    chooseInactive();
+    await expectRows(['retired-worker']);
+    const link = screen.getByRole('link', { name: 'retired-worker' });
+    const familyPath = '/aws/ecs/task-definitions/family/retired-worker';
+    expect(link).toHaveAttribute('href', familyPath);
+    fireEvent.click(link);
+    await waitFor(() => {
+      expect(router.state.location).toMatchObject({
+        pathname: familyPath,
+        search: '',
+        state: { revisionStatus: 'INACTIVE' },
+      });
+    });
+  });
+
   it('names inactive families in the no-match state and clears the prefix in the same status', async () => {
     answer({ '|': { items: ['web'] } }, { '|': { items: ['web-old'] } });
     open(PATH);

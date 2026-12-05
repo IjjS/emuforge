@@ -1,13 +1,14 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
-import Link from '@cloudscape-design/components/link';
+import Link, { type LinkProps } from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import TextFilter from '@cloudscape-design/components/text-filter';
 import { useCallback, useState } from 'react';
+import { useNavigate } from 'react-router';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { readFailureState, ReadFailure, useAnnouncer, type ReadFailureState } from '../../../components/failure-states';
@@ -68,6 +69,7 @@ function counterText(rows: number, openEnd: boolean): string {
 export function DefinitionListPage({ connection }: { connection: AreaConnection }) {
   useShowsResources(TASK_DEFINITIONS_WORD);
   const handleFollow = useFollow();
+  const navigate = useNavigate();
   const [announcement, announce] = useAnnouncer();
   const [prefixText, setPrefixText] = useState('');
   const [prefix, setPrefix] = useState('');
@@ -112,6 +114,13 @@ export function DefinitionListPage({ connection }: { connection: AreaConnection 
     setPrefix('');
   };
 
+  const handleInactiveFamilyFollow: NonNullable<LinkProps['onFollow']> = (event) => {
+    const { href } = event.detail;
+    if (href === undefined) return;
+    event.preventDefault();
+    void navigate(href, { state: { revisionStatus: 'INACTIVE' } });
+  };
+
   const columns: TableProps.ColumnDefinition<string>[] = [
     {
       id: 'family',
@@ -119,7 +128,7 @@ export function DefinitionListPage({ connection }: { connection: AreaConnection 
       isRowHeader: true,
       minWidth: NAME_MIN_WIDTH,
       cell: (family) => (
-        <Link href={familyHref(family)} onFollow={handleFollow}>
+        <Link href={familyHref(family)} onFollow={inactive ? handleInactiveFamilyFollow : handleFollow}>
           <ValueText kind="name" value={family} />
         </Link>
       ),
