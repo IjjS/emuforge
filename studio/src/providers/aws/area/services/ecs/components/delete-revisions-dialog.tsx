@@ -63,7 +63,9 @@ function Dialog({
       }
       body={
         <>
-          {single ? 'The revision is' : 'The revisions are'} deleted from the local emulator. This cannot be undone.
+          {single
+            ? 'The revision is marked for deletion in the local emulator: it leaves every list, and its revision page still shows it as Delete in progress. This cannot be undone.'
+            : 'The revisions are marked for deletion in the local emulator: they leave every list, and their revision pages still show them as Delete in progress. This cannot be undone.'}
           {!single && (
             <Box variant="span" display="block" margin={{ top: 's' }}>
               <span role="list">

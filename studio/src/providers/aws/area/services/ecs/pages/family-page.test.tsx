@@ -503,7 +503,7 @@ describe('revision selection and actions', () => {
       ['web:2', 'web:1'],
       expect.any(AbortSignal),
     );
-    expectFlash('success', 'Revision web:2 deleted.');
+    expectFlash('success', 'Deletion of revision web:2 requested.');
     expectFlash('error', 'Revision web:1 could not be deleted.', reason);
     expect(checkbox(1)).not.toBeChecked();
   });
@@ -578,7 +578,7 @@ describe('revision selection and actions', () => {
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expectFlash('success', '2 revisions deleted.');
+      expectFlash('success', 'Deletion of 2 revisions requested.');
       const state = screen.getByRole('heading', { name: 'No revisions of web' });
       const bar = PAGE.findFlashbar()?.getElement();
       expect(bar?.compareDocumentPosition(state)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);

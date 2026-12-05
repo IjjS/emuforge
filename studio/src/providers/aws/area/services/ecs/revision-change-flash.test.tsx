@@ -27,8 +27,8 @@ it.each([
 });
 
 it.each([
-  { values: ['web:3'], message: 'Revision web:3 deleted.' },
-  { values: ['web:3', 'web:2'], message: '2 revisions deleted.' },
+  { values: ['web:3'], message: 'Deletion of revision web:3 requested.' },
+  { values: ['web:3', 'web:2'], message: 'Deletion of 2 revisions requested.' },
 ])('reports deletion success as "$message"', ({ values, message }) => {
   const items = show(deleteFlash({ deleted: values, failures: [] }, ENGINE));
   expect(items).toHaveLength(1);
@@ -41,7 +41,7 @@ it('shows the successful deletes before the failed revision and displays markup 
   const items = show(result);
   expect(result.map(({ type }) => type)).toEqual(['success', 'error']);
   expect(items).toHaveLength(2);
-  expect(items[0]?.findContent()?.getElement()).toHaveTextContent('2 revisions deleted.');
+  expect(items[0]?.findContent()?.getElement()).toHaveTextContent('Deletion of 2 revisions requested.');
   expect(items[1]?.findHeader()?.getElement()).toHaveTextContent('Revision web:4 could not be deleted.');
   const content = items[1]?.findContent()?.getElement();
   expect(content).toHaveTextContent(reason);
