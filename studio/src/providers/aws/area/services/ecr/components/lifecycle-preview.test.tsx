@@ -180,6 +180,7 @@ it('shows completed preview rows, summary, and folded text with its lossless lay
   });
   const { wrapper } = mount();
   expect(await screen.findByText('Complete')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Last preview run' })).toBeInTheDocument();
   for (const line of [
     'Images that would expire: 2',
     'Images that would move to Archive: 3',
@@ -238,6 +239,65 @@ it.each(['tagged', 'untagged'] as const)('distinguishes empty all images from em
   expect(wrapper.findSelect()?.findTrigger().getElement()).toHaveTextContent(
     choice === 'tagged' ? 'Tagged' : 'Untagged',
   );
+});
+
+it.each([
+  { width: 390, rows: [{ imageDigest: 'sha256:first' }], hint: true },
+  { width: 1280, rows: [{ imageDigest: 'sha256:first' }], hint: false },
+  { width: 390, rows: [], hint: false },
+])('shows the overflow cue only when rows overflow at width $width (hint: $hint)', async ({ width, rows, hint }) => {
+  // jsdom does not measure the scroll pane.
+  const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? 781 : 0;
+  });
+  const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? width : 0;
+  });
+  try {
+    send.mockResolvedValueOnce({ status: 'COMPLETE', previewResults: rows });
+    mount();
+    const cue = 'Scroll sideways for more columns.';
+    const table = await screen.findByRole('table', {
+      name: hint ? `Lifecycle policy preview. ${cue}` : 'Lifecycle policy preview',
+    });
+    expect(table).toBeInTheDocument();
+    if (hint) {
+      expect(screen.getByText(cue)).toBeVisible();
+    } else {
+      expect(screen.queryByText(cue)).toBeNull();
+    }
+  } finally {
+    scrollWidth.mockRestore();
+    clientWidth.mockRestore();
+  }
+});
+
+it('keeps the table and focused filter mounted while a new choice loads', async () => {
+  let resolve!: (answer: object) => void;
+  const filtered = new Promise<object>((done) => {
+    resolve = done;
+  });
+  send
+    .mockResolvedValueOnce({ status: 'COMPLETE', previewResults: [{ imageDigest: 'sha256:first' }] })
+    .mockReturnValueOnce(filtered);
+  const { wrapper, choose } = mount();
+  await screen.findByText('sha256:first');
+  const table = wrapper.findTable()?.getElement();
+  const trigger = wrapper.findSelect()?.findTrigger().getElement();
+  if (!table || !(trigger instanceof HTMLElement)) throw new Error('Expected the preview table and tag status filter');
+  trigger.focus();
+  choose('untagged');
+
+  expect(wrapper.findTable()?.getElement()).toBe(table);
+  expect(wrapper.findSelect()?.findTrigger().getElement()).toBe(trigger);
+  expect(trigger).toHaveFocus();
+  expect(wrapper.findTable()?.findLoadingText()?.getElement()).toHaveTextContent('Loading preview');
+  expect(screen.queryByText('sha256:first')).toBeNull();
+
+  resolve({ status: 'COMPLETE', previewResults: [{ imageDigest: 'sha256:untagged' }] });
+  await screen.findByText('sha256:untagged');
+  expect(wrapper.findTable()?.getElement()).toBe(table);
+  expect(trigger).toHaveFocus();
 });
 
 it('uses the page tokens for Next, Previous and Refresh, then returns to page one on a filter change', async () => {
