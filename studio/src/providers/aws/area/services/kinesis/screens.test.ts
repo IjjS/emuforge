@@ -2,12 +2,13 @@ import { expect, it } from 'vitest';
 
 import { registryFaults } from '../../screens';
 import { NAVIGATION, SCREENS } from './screens';
+import { CONSUMER_SCREENS } from './screens/consumer';
 import { CREATE_SCREENS } from './screens/create';
 import { STREAM_SCREENS } from './screens/stream';
 import { STREAMS_SCREENS } from './screens/streams';
 
-it('joins the three screen lists in order', () => {
-  expect(SCREENS).toEqual([...STREAMS_SCREENS, ...CREATE_SCREENS, ...STREAM_SCREENS]);
+it('joins the four screen lists in order', () => {
+  expect(SCREENS).toEqual([...STREAMS_SCREENS, ...CREATE_SCREENS, ...STREAM_SCREENS, ...CONSUMER_SCREENS]);
 });
 
 it('registers Streams at its entry path with Streams current', () => {

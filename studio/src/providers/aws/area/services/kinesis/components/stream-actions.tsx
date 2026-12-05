@@ -9,6 +9,7 @@ import type { Tag } from '../../../components/tags';
 import { isActive, isOnDemand } from '../format';
 import type { StreamTagsState } from '../stream-queries';
 import type { StreamDetails } from '../streams-api';
+import { addStreamTags, removeStreamTags, UPDATE_OPERATIONS } from '../update-api';
 import { DeleteStreamDialog } from './delete-stream-dialog';
 import { ManageTagsDialog } from './manage-tags-dialog';
 import { ModeDialog } from './mode-dialog';
@@ -130,8 +131,12 @@ export function StreamActions({
       {openDialog?.kind === 'tags' && (
         <ManageTagsDialog
           {...dialogProps}
-          {...openDialog}
+          initialTags={openDialog.initialTags}
           state={tags}
+          removeTags={(at, keys, signal) => removeStreamTags(at, openDialog.name, keys, signal)}
+          putTags={(at, changes, signal) => addStreamTags(at, openDialog.name, changes, signal)}
+          operations={{ remove: UPDATE_OPERATIONS.removeStreamTags, put: UPDATE_OPERATIONS.addStreamTags }}
+          savedMessage={`Tags of ${openDialog.name} saved.`}
           onPartialSave={(message) => {
             flash.show([{ type: 'error', content: message, announcedInDialog: true }]);
             refreshTags();
