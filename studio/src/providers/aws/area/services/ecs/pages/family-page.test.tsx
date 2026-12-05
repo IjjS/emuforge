@@ -2,7 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, useSyncExternalStore } from 'react';
-import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
+import { createMemoryRouter, RouterProvider, useLocation, type InitialEntry } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
@@ -93,13 +93,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path: string, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+function open(entry: InitialEntry, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
       { path: '/aws/*', element: <AreaWithStudioProps /> },
     ],
-    { initialEntries: [path] },
+    { initialEntries: [entry] },
   );
   render(
     <QueryClientProvider client={client}>
@@ -221,6 +221,16 @@ describe("a family's page", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/aws/ecs/task-definitions/family/web/revision/3');
     });
+  });
+
+  it('starts with inactive revisions when opened from the inactive families list', async () => {
+    answer({ 'INACTIVE|': { items: [row(1)] } });
+    open({ pathname: PATH, state: { revisionStatus: 'INACTIVE' } });
+    await expectRows(['web:1']);
+    expect(pageCalls().map((call) => call.slice(1, 4))).toEqual([['web', 'INACTIVE', undefined]]);
+    const select = table().findFilterSlot()?.findSelect();
+    expect(select?.findTrigger().getElement()).toHaveTextContent('Inactive');
+    expect(action('Delete')).toBeInTheDocument();
   });
 
   it('"Inactive" chosen by value → read with status INACTIVE; empty → "No inactive revisions"', async () => {
