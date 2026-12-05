@@ -9,6 +9,7 @@ import { RequestError, type RequestFailure } from '../../../../../../lib/aws/req
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import AwsArea from '../../../index';
+import { deregisterConsumer, listConsumers } from '../consumer-api';
 import { KINESIS_KEY, READ_AGAIN_MS } from '../queries';
 import { putRecord, readRecords, startRead, type PutRecordResult } from '../records-api';
 import { listShards, listStreamTags } from '../stream-api';
@@ -19,6 +20,11 @@ vi.mock('../streams-api', async (load) => ({
   deleteStream: vi.fn(),
   listStreams: vi.fn(),
   readStream: vi.fn(),
+}));
+vi.mock('../consumer-api', async (load) => ({
+  ...(await load<typeof import('../consumer-api')>()),
+  listConsumers: vi.fn(),
+  deregisterConsumer: vi.fn(),
 }));
 vi.mock('../records-api', async (load) => ({
   ...(await load<typeof import('../records-api')>()),
@@ -53,6 +59,26 @@ vi.mock('../screens/create', () => ({
         );
       },
     },
+    {
+      paths: ['/aws/kinesis/streams/stream/consumer-result'],
+      title: 'Consumer',
+      crumbs: [{ text: 'Consumer' }],
+      navigation: { header: { text: 'Kinesis', href: '/aws/kinesis' }, activeHref: '/aws/kinesis/streams' },
+      Page: function ConsumerResult() {
+        const flash = usePageFlash();
+        return (
+          <button
+            onClick={() =>
+              flash.handOver('/aws/kinesis/streams/stream?name=orders', [
+                { type: 'success', content: 'Consumer report-worker deregistered.' },
+              ])
+            }
+          >
+            Finish deregistering
+          </button>
+        );
+      },
+    },
   ],
 }));
 
@@ -75,21 +101,28 @@ const notStarted = {
 const operation = 'DescribeStreamSummary';
 const listPath = '/aws/kinesis/streams';
 const streamPath = `${listPath}/stream`;
+const streamArn = 'arn:aws:kinesis:us-east-1:000000000000:stream/orders';
+const consumer = {
+  name: 'report-worker',
+  arn: `${streamArn}/consumer/report-worker:1234`,
+  status: 'ACTIVE',
+  registeredAt: undefined,
+};
 
-function found(status = 'ACTIVE', name = 'orders'): StreamRead {
+function found(status = 'ACTIVE', name = 'orders', consumerCount = 0): StreamRead {
   return {
     found: true,
     stream: {
       name,
       status,
-      arn: undefined,
+      arn: streamArn,
       mode: 'PROVISIONED',
       createdAt: undefined,
       openShardCount: 1,
       retentionHours: 24,
       encryptionType: 'NONE',
       keyId: undefined,
-      consumerCount: 0,
+      consumerCount,
       maxRecordSizeInKiB: undefined,
       shardLevelMetrics: undefined,
     },
@@ -114,6 +147,8 @@ beforeEach(() => {
   }));
   read.mockResolvedValue(found());
   remove.mockResolvedValue(undefined);
+  vi.mocked(listConsumers).mockResolvedValue({ items: [] });
+  vi.mocked(deregisterConsumer).mockResolvedValue(undefined);
   vi.mocked(listStreams).mockResolvedValue({ items: [] });
   shards.mockResolvedValue({
     items: [{ id: 'orders-shard', startHashKey: '0', endHashKey: '99', parentId: undefined, closed: false }],
@@ -507,4 +542,70 @@ it('keeps the stream page when PutRecord is refused with ResourceNotFoundExcepti
   expect(screen.queryByText('Stream not found')).not.toBeInTheDocument();
   expect(screen.getByText('Active')).toBeInTheDocument();
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('shows Consumers immediately after Shards with the rows of the stream ARN', async () => {
+  vi.mocked(listConsumers).mockResolvedValueOnce({ items: [consumer] });
+  open();
+  expect(await screen.findByRole('link', { name: consumer.name })).toBeVisible();
+  const sections = screen.getAllByRole('heading', { level: 2 });
+  const shardsIndex = sections.findIndex((heading) => heading.textContent === 'Shards');
+  expect(shardsIndex).toBeGreaterThanOrEqual(0);
+  expect(sections[shardsIndex + 1]).toHaveTextContent('Consumers');
+  expect(listConsumers).toHaveBeenCalledExactlyOnceWith(engineOrigin, streamArn, undefined, expect.any(AbortSignal));
+  expect(screen.getByText('These streams are in your local emulator')).toBeVisible();
+});
+
+it('starts the first consumers read after the summary poll finds the stream active', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  read.mockResolvedValueOnce(found('CREATING'));
+  vi.mocked(listConsumers).mockResolvedValueOnce({ items: [consumer] });
+  open();
+  expect(await screen.findByText('Consumers are read once the stream is active.')).toBeVisible();
+  expect(listConsumers).not.toHaveBeenCalled();
+  await poll();
+  expect(await screen.findByRole('link', { name: consumer.name })).toBeVisible();
+  expect(listConsumers).toHaveBeenCalledExactlyOnceWith(engineOrigin, streamArn, undefined, expect.any(AbortSignal));
+});
+
+it('reads the summary, shards, tags and consumers together on Refresh', async () => {
+  vi.mocked(listConsumers).mockResolvedValueOnce({ items: [consumer] });
+  open();
+  await findShardRow();
+  await findTagValue();
+  expect(await screen.findByRole('link', { name: consumer.name })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByText('No consumers')).toBeVisible();
+  await waitFor(() => {
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shardListingRead).toHaveBeenCalledTimes(2);
+    expect(tags).toHaveBeenCalledTimes(2);
+    expect(listConsumers).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('updates the stream details count after a consumer is deregistered', async () => {
+  read.mockResolvedValueOnce(found('ACTIVE', 'orders', 1));
+  vi.mocked(listConsumers).mockResolvedValueOnce({ items: [consumer] });
+  open();
+  await screen.findByRole('link', { name: consumer.name });
+  const details = createWrapper()
+    .findAllKeyValuePairs()
+    .flatMap((group) => group.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === 'Consumers');
+  expect(details?.findValue()?.getElement()).toHaveTextContent(/^1$/);
+
+  fireEvent.click(screen.getByRole('radio', { name: `Select ${consumer.name}` }));
+  fireEvent.click(screen.getByRole('button', { name: 'Deregister' }));
+  const dialog = await screen.findByRole('dialog', { name: `Deregister consumer ${consumer.name}?` });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Deregister' }));
+  await findFlash(`Consumer ${consumer.name} deregistered.`);
+  await waitFor(() => expect(details?.findValue()?.getElement()).toHaveTextContent(/^0$/));
+});
+
+it('shows the handed-over consumer deregistration flash on the stream page', async () => {
+  open(`${streamPath}/consumer-result`);
+  fireEvent.click(screen.getByRole('button', { name: 'Finish deregistering' }));
+  await findFlash('Consumer report-worker deregistered.');
+  expect(await screen.findByRole('heading', { name: 'orders', level: 1 })).toBeVisible();
 });
