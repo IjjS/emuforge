@@ -2,7 +2,7 @@ import type { ECRClient } from '@aws-sdk/client-ecr';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useContext, useRef } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -108,9 +108,10 @@ function renderPage(path = repositoryPath(name), result: AreaConnection['result'
   function Area() {
     const root = useRef<HTMLDivElement>(null);
     const { pathname, search } = useLocation();
-    const visit = useRef({ pathname, count: 0 });
-    if (visit.current.pathname !== pathname) visit.current = { pathname, count: visit.current.count + 1 };
-    const flash = useAreaFlash(pathname, visit.current.count, true);
+    const [visit, setVisit] = useState({ pathname, count: 0 });
+    const visitCount = visit.count + Number(visit.pathname !== pathname);
+    if (visit.pathname !== pathname) setVisit({ pathname, count: visitCount });
+    const flash = useAreaFlash(pathname, visitCount, true);
     return (
       <AreaRootContext.Provider value={root}>
         <div ref={root}>
@@ -279,12 +280,21 @@ it.each([
   expect(await screen.findByText('development')).toBeInTheDocument();
 });
 
+function goToNextPage(tableName: string) {
+  const table = createWrapper()
+    .findAllTables()
+    .find((wrapper) => wrapper.find(`table[aria-label="${tableName}"]`));
+  const next = table?.findPagination()?.findNextPageButton()?.getElement();
+  if (next === undefined) throw new Error(`Expected Next page for ${tableName}`);
+  fireEvent.click(next);
+}
+
 it('refreshes the repository, tags and currently shown image page', async () => {
   const second = { ...image, imageDigest: 'sha256:second' };
   readImages.mockResolvedValueOnce({ items: [image], next: 'second' }).mockResolvedValue({ items: [second] });
   renderPage();
   await screen.findByText(digest);
-  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  goToNextPage('Images');
   await screen.findByText(second.imageDigest);
   const header = createWrapper().findContentLayout()?.findHeader()?.getElement();
   if (header === undefined) throw new Error('Expected the repository page header');
@@ -365,8 +375,8 @@ it('keeps a failed repository policy read separate from the other reads', async 
 it('refreshes both policies and the current preview page from the repository header', async () => {
   responses.set('GetLifecyclePolicyPreviewCommand', () => ({ ...firstPreview, nextToken: 'next' }));
   renderPage();
-  const preview = within(await screen.findByRole('table', { name: 'Lifecycle policy preview' }));
-  fireEvent.click(preview.getByRole('button', { name: 'Next page' }));
+  await screen.findByText('sha256:preview-first');
+  goToNextPage('Lifecycle policy preview');
   await waitFor(() => expect(inputs('GetLifecyclePolicyPreview')).toHaveLength(2));
   await screen.findByText('sha256:preview-first');
   const header = createWrapper().findContentLayout()?.findHeader()?.getElement();
@@ -393,7 +403,7 @@ const policyKinds = [
 async function confirmPolicyDelete(kind: 'repository' | 'lifecycle') {
   await screen.findByRole('button', { name: `Copy ${kind} policy` });
   fireEvent.click(screen.getByRole('button', { name: `Delete ${kind} policy` }));
-  const dialog = within(screen.getByRole('dialog', { name: `Delete the ${kind} policy of ${name}?` }));
+  const dialog = within(await screen.findByRole('dialog', { name: `Delete the ${kind} policy of ${name}?` }));
   fireEvent.change(dialog.getByRole('textbox', { name: 'To confirm, type delete.' }), { target: { value: 'delete' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
 }
@@ -492,8 +502,8 @@ it('reads the new preview without the previous preview token when starting on pa
   });
   responses.set('StartLifecyclePolicyPreviewCommand', () => ({ status: 'IN_PROGRESS' }));
   renderPage();
-  const preview = within(await screen.findByRole('table', { name: 'Lifecycle policy preview' }));
-  fireEvent.click(preview.getByRole('button', { name: 'Next page' }));
+  await screen.findByText('sha256:preview-first');
+  goToNextPage('Lifecycle policy preview');
   await screen.findByText('sha256:preview-2');
   fireEvent.click(screen.getByRole('button', { name: 'Preview lifecycle policy' }));
   expect(await screen.findByText('sha256:preview-3')).toBeInTheDocument();

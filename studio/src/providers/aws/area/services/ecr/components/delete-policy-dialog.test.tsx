@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.mocked(createAwsClient).mockReturnValue({ send } as unknown as ECRClient);
 });
 
-function mount(kind: PolicyKind) {
+async function mount(kind: PolicyKind) {
   const deleted = vi.fn();
   const dismissed = vi.fn();
   const unavailable = vi.fn();
@@ -59,7 +59,7 @@ function mount(kind: PolicyKind) {
       <Area />
     </QueryClientProvider>,
   );
-  const dialog = screen.getByRole('dialog', { name: `Delete the ${kind} policy of ${name}?` });
+  const dialog = await screen.findByRole('dialog', { name: `Delete the ${kind} policy of ${name}?` });
   const action = within(dialog).getByRole('button', { name: 'Delete' });
   const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
   const field = within(dialog).getByRole('textbox', { name: 'To confirm, type delete.' });
@@ -71,8 +71,8 @@ function mount(kind: PolicyKind) {
   return { container, dialog, field, action, cancel, type, confirm, deleted, dismissed, unavailable };
 }
 
-it('requires the exact word delete to confirm repository policy removal', () => {
-  const { dialog, action, type } = mount('repository');
+it('requires the exact word delete to confirm repository policy removal', async () => {
+  const { dialog, action, type } = await mount('repository');
   expect(dialog).toHaveTextContent('The repository policy is removed from your local emulator. This cannot be undone.');
   expect(action).toBeDisabled();
   for (const value of ['Delete', 'delete ']) {
@@ -84,8 +84,8 @@ it('requires the exact word delete to confirm repository policy removal', () => 
   expect(send).not.toHaveBeenCalled();
 });
 
-it('explains that deleting the lifecycle policy keeps the last preview', () => {
-  const { dialog } = mount('lifecycle');
+it('explains that deleting the lifecycle policy keeps the last preview', async () => {
+  const { dialog } = await mount('lifecycle');
   expect(dialog).toHaveTextContent(
     'The lifecycle policy is removed from your local emulator. The last preview stays until a new one runs. This cannot be undone.',
   );
@@ -100,7 +100,7 @@ it.each([
     resolveRequest = resolve;
   });
   send.mockReturnValueOnce(request);
-  const { confirm, dialog, field, action, cancel, container, deleted, dismissed } = mount(kind);
+  const { confirm, dialog, field, action, cancel, container, deleted, dismissed } = await mount(kind);
   confirm();
   await waitFor(() => expect(send).toHaveBeenCalledOnce());
   expect(send.mock.calls[0]?.[0]).toBeInstanceOf(Command);
@@ -126,7 +126,7 @@ it.each([
   ['lifecycle', 'DeleteLifecyclePolicy', 'AccessDeniedException', 'Request forbidden'],
 ] as const)('keeps the refused %s delete in the dialog', async (kind, operation, code, message) => {
   send.mockRejectedValueOnce({ name: code, message, $metadata: { httpStatusCode: 400 } });
-  const { confirm, dialog, deleted, unavailable } = mount(kind);
+  const { confirm, dialog, deleted, unavailable } = await mount(kind);
   confirm();
   const feedback = await within(dialog).findByRole('alert');
   expect(feedback).toHaveTextContent(operation);
@@ -142,7 +142,7 @@ it.each([
   ['lifecycle', 'DeleteLifecyclePolicy'],
 ] as const)('closes the %s dialog and reports 501 to its caller', async (kind, operation) => {
   send.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
-  const { confirm, dialog, deleted, unavailable } = mount(kind);
+  const { confirm, dialog, deleted, unavailable } = await mount(kind);
   confirm();
   await waitFor(() =>
     expect(unavailable).toHaveBeenCalledExactlyOnceWith({
