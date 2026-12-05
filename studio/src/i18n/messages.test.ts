@@ -27,7 +27,7 @@ const CATALOGUES: Catalogues = catalogueSet([
   parseCatalogue('en', {
     '@name': 'English',
     [STATEMENT]: 'Studio has no page at {path}.',
-    [SERVICES]: { one: '{count} service · no Studio screen yet', other: '{count} services · no Studio screen yet' },
+    [SERVICES]: { one: '{count} service', other: '{count} services' },
     'only.english': 'Only in English',
     'empty.here': 'English, since the other is empty',
   }),
@@ -116,7 +116,7 @@ describe('counted messages', () => {
         const category = rules.select(count);
         const expected =
           tag === 'en'
-            ? `${String(count)} ${category === 'one' ? 'service' : 'services'} · no Studio screen yet`
+            ? `${String(count)} ${category === 'one' ? 'service' : 'services'}`
             : `${String(count)} ${tag}-${category}`;
         expect(plural(SERVICES, count), `${tag} ${String(count)}`).toBe(expected);
       }
@@ -145,32 +145,32 @@ describe('a counted message with U+00A0 after the count (issue 32, R4.1)', () =>
     parseCatalogue('en', {
       '@name': 'English',
       [SERVICES]: {
-        one: '{count}\u00a0service · no Studio screen yet',
-        other: '{count}\u00a0services · no Studio screen yet',
+        one: '{count}\u00a0service',
+        other: '{count}\u00a0services',
       },
     }),
     parseCatalogue('de', {
       '@name': 'Deutsch',
       [SERVICES]: {
-        one: '{count}\u00a0Dienst · noch keine Studio-Ansicht',
-        other: '{count}\u00a0Dienste · noch keine Studio-Ansicht',
+        one: '{count}\u00a0Dienst',
+        other: '{count}\u00a0Dienste',
       },
     }),
   ]);
 
   it.each([
-    ['en', 19, 'services · no Studio screen yet'],
-    ['en', 12345, 'services · no Studio screen yet'],
-    ['de', 5, 'Dienste · noch keine Studio-Ansicht'],
-    ['de', 12345, 'Dienste · noch keine Studio-Ansicht'],
+    ['en', 19, 'services'],
+    ['en', 12345, 'services'],
+    ['de', 5, 'Dienste'],
+    ['de', 12345, 'Dienste'],
   ])(
     '%s, count %d → the formatted count, then U+00A0, then the unit, no ordinary space between them',
     (tag, count, rest) => {
       const formatted = formatNumber(tag, count);
       const text = messagesFor<string>(JOINED, tag).plural(SERVICES, count);
       expect(text).toBe(`${formatted}\u00a0${rest}`);
-      // The count, the no-break space and the unit up to the next space: no ordinary space among them.
-      expect(text.slice(0, formatted.length + 1 + rest.indexOf(' '))).not.toContain(' ');
+      // The count, the no-break space and the unit: no ordinary space among them.
+      expect(text.slice(0, formatted.length + 1 + rest.length)).not.toContain(' ');
     },
   );
 });
@@ -178,18 +178,9 @@ describe('a counted message with U+00A0 after the count (issue 32, R4.1)', () =>
 describe("Home's providers line in Studio's English catalogue (issue 494, R2)", () => {
   const { plural } = messagesFor(BUNDLED_CATALOGUES, 'en');
 
-  it('providers.servicesWithScreens, counts 1 and 19 with 4 screens → the services, then how many have a Studio screen, a no-break space after the first number', () => {
-    expect(plural('providers.servicesWithScreens', 1, { screens: '4' })).toBe(
-      '1\u00a0service · 4 with a Studio screen',
-    );
-    expect(plural('providers.servicesWithScreens', 19, { screens: '4' })).toBe(
-      '19\u00a0services · 4 with a Studio screen',
-    );
-  });
-
-  it('providers.services → reads as before', () => {
-    expect(plural('providers.services', 1)).toBe('1\u00a0service · no Studio screen yet');
-    expect(plural('providers.services', 19)).toBe('19\u00a0services · no Studio screen yet');
+  it('providers.services → 1 and 19 with a no-break space before the unit', () => {
+    expect(plural('providers.services', 1)).toBe('1\u00a0service');
+    expect(plural('providers.services', 19)).toBe('19\u00a0services');
   });
 });
 
@@ -197,7 +188,7 @@ describe('a catalogue that lacks a text', () => {
   it('a message missing from the current catalogue → the English text; never the key, never an empty text', () => {
     expect(messagesFor<string>(CATALOGUES, 'ko').t('only.english')).toBe('Only in English');
     expect(messagesFor<string>(CATALOGUES, 'fr').t('empty.here')).toBe('English, since the other is empty');
-    expect(messagesFor<string>(CATALOGUES, 'ko').plural(SERVICES, 2)).toBe('2 services · no Studio screen yet');
+    expect(messagesFor<string>(CATALOGUES, 'ko').plural(SERVICES, 2)).toBe('2 services');
   });
 
   it("a plural category the runtime asks for that the catalogue lacks → the language's other form, not English", () => {

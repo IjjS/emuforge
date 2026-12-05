@@ -115,8 +115,8 @@ function screenName(folder: string, screen: ServiceScreen): string {
 
 /**
  * What breaks the registry's rules (R3.4) among `folders`, one sentence per fault, naming the folder, the path or
- * the screen: a folder for which `hasServiceFile` is false; a folder whose `screens.ts` registers no screen (issue
- * 494: a service has a Studio screen exactly when its folder holds a `screens.ts`); a path not `/aws/<folder>` or below it, or not well
+ * the screen: a screen folder for which `hasServiceFile` is false; a folder in `serviceFolders` with no `screens.ts`;
+ * a folder whose `screens.ts` registers no screen; a path not `/aws/<folder>` or below it, or not well
  * formed (R4.1); a screen without a path, or whose crumbs, written or returned by its function for sample values,
  * are none (R4.6); two paths, of one screen or of two, that match the same addresses (R4.3); a `leadsTo` pattern not
  * well formed, not below `/aws/<folder>`, or whose parameters are not exactly those of the screen's first path (issue
@@ -125,9 +125,14 @@ function screenName(folder: string, screen: ServiceScreen): string {
 export function registryFaults(
   folders: readonly ScreenFolder[],
   hasServiceFile: (folder: string) => boolean,
+  serviceFolders: readonly string[] = [],
 ): string[] {
   const faults: string[] = [];
   const paths: string[] = [];
+  const foldersWithScreens = new Set(folders.map(({ folder }) => folder));
+  for (const folder of serviceFolders) {
+    if (!foldersWithScreens.has(folder)) faults.push(`${folder}: a folder with a service.json holds no screens.ts`);
+  }
   for (const { folder, screens } of folders) {
     if (!hasServiceFile(folder)) faults.push(`${folder}: a folder with a screens.ts holds no service.json`);
     if (screens.length === 0) faults.push(`${folder}: a screens.ts registers at least one screen`);
@@ -196,6 +201,6 @@ export const SCREEN_FOLDERS: readonly ScreenFolder[] = screenFolders(
 
 /**
  * The area's `console` screens, each service's from its own folder. A path that no screen matches shows the area's
- * own page for it, as before: the index, the "no screen yet" page of its service, or the area's "Page not found".
+ * own page for it: the index, a landing, entry or part page, or the area's "Page not found".
  */
 export const SCREENS: readonly AreaScreen[] = collectScreens(SCREEN_FOLDERS);

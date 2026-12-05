@@ -89,12 +89,8 @@
   "copy.failed": "Befehl nicht kopiert",
   "providers.title": "Anbieter",
   "providers.services": {
-    "one": "{count}\u00a0Dienst · noch keine Studio-Ansicht",
-    "other": "{count}\u00a0Dienste · noch keine Studio-Ansicht"
-  },
-  "providers.servicesWithScreens": {
-    "one": "{count}\u00a0Dienst · {screens} mit Studio-Ansicht",
-    "other": "{count}\u00a0Dienste · {screens} mit Studio-Ansicht"
+    "one": "{count}\u00a0Dienst",
+    "other": "{count}\u00a0Dienste"
   },
   "notFound.title": "Seite nicht gefunden",
   "notFound.statement": "Studio hat keine Seite unter {path}.",

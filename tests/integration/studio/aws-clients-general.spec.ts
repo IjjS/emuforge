@@ -1,14 +1,14 @@
 // Clients of any service made by the factory's general function (`studio/src/lib/aws/client-factory.ts`) from a page at
 // the built Studio's origin, through the engine started for that origin (test-criteria.md, issue 386, the two Flow
-// sections; requirement R6.6, R6.7). Checks of no service: the page opens `/aws/route53`, the "no screen yet" page, as
-// the checks of `aws-clients.spec.ts` do; its only engine requests are the AWS area's emulator line's, which
-// `EngineRequests` leaves out of its counts. The general function runs bundled for the browser against Studio's
+// sections; requirement R6.6, R6.7). Checks of no service: the page opens `/aws/does-not-exist`, the AWS area's "Page
+// not found", as the checks of `aws-clients.spec.ts` do; its only engine requests are the AWS area's emulator line's,
+// which `EngineRequests` leaves out of its counts. The general function runs bundled for the browser against Studio's
 // installed SDK (`support/aws-clients-general.ts`).
 
 import { createHash, createHmac } from 'node:crypto';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import { expect, NO_SCREEN_SERVICE, startStack, test, waitFor, type Ctx } from './support';
+import { expect, startStack, test, waitFor, type Ctx } from './support';
 import { connectedAt, expectLine } from './support/aws-area';
 import { awsRequests, describe, EngineRequests, type EngineRequest, type Outcome } from './support/aws-clients';
 import {
@@ -25,6 +25,9 @@ import {
   type DirectAnswer,
   type RestApiEntry,
 } from './support/aws-clients-general';
+
+/** The AWS area's "Page not found", the page that hosts the clients: it reads nothing of the emulator. */
+const AREA_PAGE = '/aws/does-not-exist';
 
 /** How long a table may take to read `ACTIVE`, and a deleted resource to leave a direct list. */
 const STATE_BOUND_MS = 30_000;
@@ -94,7 +97,7 @@ async function directQueueUrls(ctx: Ctx, port: number, prefix: string): Promise<
 }
 
 /**
- * Opens `/aws/route53` with the page's requests recorded (the engine's, and the origin of every request), makes the
+ * Opens `/aws/does-not-exist` with the page's requests recorded (the engine's, and the origin of every request), makes the
  * general function's clients and asserts the precondition: the page has made no engine request of the clients yet.
  */
 async function openWithClients(
@@ -107,9 +110,9 @@ async function openWithClients(
 ): Promise<{ clients: GeneralClients; requests: EngineRequests; hosts: PageHosts }> {
   const hosts = PageHosts.attach(context);
   const requests = await EngineRequests.attach(ctx, context, page, engineOrigin);
-  await page.goto(NO_SCREEN_SERVICE.path);
+  await page.goto(AREA_PAGE);
   expect(new URL(page.url()).origin, 'the page origin').toBe(studioOrigin);
-  expect(new URL(page.url()).pathname, 'the page path').toBe(NO_SCREEN_SERVICE.path);
+  expect(new URL(page.url()).pathname, 'the page path').toBe(AREA_PAGE);
   const clients = await GeneralClients.load(ctx, page, enginePort, requests);
   const before = await requests.all();
   ctx.log(`engine requests before the first command: ${describe(before)}`);

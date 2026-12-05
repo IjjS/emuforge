@@ -3,8 +3,7 @@
 // the measures of the path's layout. Used by `aws-no-screen-part.spec.ts` and by the rewritten lines of
 // `lambda-function-list.spec.ts` and `iam-role-screens.spec.ts`.
 //
-// - The words are the requirement's (R4.2, R4.5, R4.7), English, word for word. The page of a service without any
-//   screen keeps its own words and is read by `expectNoScreenYet` of `frame.ts`, which this file leaves as it is.
+// - The words are the requirement's (R4.2, R4.5, R4.7), English, word for word.
 // - The path is read as Cloudscape writes code text, a `code` element, the first after the label "Path" (Cloudscape's
 //   key label) inside the page's `main` (R4.5). Its lines are read from the boxes the browser draws each character
 //   in, so a line break is where the drawing breaks, whatever the markup.

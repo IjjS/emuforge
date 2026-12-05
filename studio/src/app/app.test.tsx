@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AWS_PROVIDER } from '../providers/aws/provider';
 import { preloadArea } from '../test/area-preload';
 import { advance, connected, FakeEngine, present, row } from '../test/home-test-kit';
-import { NO_SCREEN_SENTENCE, NO_SCREEN_SERVICE } from '../test/no-screen';
 import type { Provider, ProviderAreaProps } from './provider-list';
 
 const AREA_WAIT = { timeout: 5000, interval: 20 };
@@ -64,7 +63,7 @@ const TEST_PROVIDER: Provider = {
   name: 'Test Cloud',
   shortName: 'Test',
   segment: 'test',
-  services: [{ label: 'Test Service', path: '/test/svc', hasScreen: false }],
+  services: [{ label: 'Test Service', path: '/test/svc' }],
   loadArea: () => Promise.resolve({ default: TestArea }),
 };
 
@@ -115,19 +114,18 @@ describe('Studio with a second provider in the list', () => {
     expect(within(studio).getByRole('link', { name: 'Test' })).toHaveAttribute('aria-current', 'true');
 
     act(() => {
-      window.history.pushState(null, '', NO_SCREEN_SERVICE.path);
+      window.history.pushState(null, '', '/aws/s3');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     await vi.waitFor(async () => {
       await advance();
-      expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN_SERVICE.label })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Amazon Simple Storage Service' })).toBeInTheDocument();
     }, AREA_WAIT);
-    expect(screen.getByText(NO_SCREEN_SENTENCE)).toBeInTheDocument();
   });
 });
 
 describe('Studio in the browser', () => {
-  it('stores nothing in localStorage, sessionStorage, cookies or IndexedDB across Home, /aws, /aws/route53 and not found', async () => {
+  it('stores nothing in localStorage, sessionStorage, cookies or IndexedDB across Home, /aws, /aws/s3 and not found', async () => {
     render(<App />);
     await advance();
     expect(row('Engine').status).toBe('Connected');
@@ -138,8 +136,8 @@ describe('Studio in the browser', () => {
     const service = await vi.waitFor(async () => {
       await advance();
       return present(
-        screen.queryAllByRole('link', { name: NO_SCREEN_SERVICE.label })[0],
-        `a link to ${NO_SCREEN_SERVICE.label} in the AWS area`,
+        screen.queryAllByRole('link', { name: 'Amazon Simple Storage Service' })[0],
+        `a link to Amazon Simple Storage Service in the AWS area`,
       );
     }, AREA_WAIT);
     expect(window.location.pathname).toBe('/aws');
@@ -147,8 +145,8 @@ describe('Studio in the browser', () => {
 
     fireEvent.click(service);
     await advance();
-    expect(window.location.pathname).toBe(NO_SCREEN_SERVICE.path);
-    expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN_SERVICE.label })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/aws/s3');
+    expect(screen.getByRole('heading', { level: 1, name: 'Amazon Simple Storage Service' })).toBeInTheDocument();
 
     act(() => {
       window.history.pushState(null, '', '/does-not-exist');

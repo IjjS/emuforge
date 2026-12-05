@@ -121,56 +121,45 @@ const SERVICES_DIR = path.resolve(__dirname, '../../../../studio/src/providers/a
 /** The order of the services list (issue 386, requirement R13.2): by label, English, ignoring case. */
 const compareLabels = new Intl.Collator('en', { sensitivity: 'base' }).compare;
 
-/**
- * The service labels (requirement R5.2, R9.2), in label order, as the AWS area and Home's "Providers" list them: the
- * `label` of each folder's `service.json` under `SERVICES_DIR`, read at run time when this file loads, sorted by
- * `compareLabels` (issue 386, R13.5). A folder without a `service.json` gives no label.
- */
-export const SERVICE_LABELS: string[] = fs
-  .readdirSync(SERVICES_DIR, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(SERVICES_DIR, entry.name, 'service.json')))
-  .map((entry) => {
-    const file = JSON.parse(fs.readFileSync(path.join(SERVICES_DIR, entry.name, 'service.json'), 'utf8')) as {
-      label?: unknown;
-    };
-    return typeof file.label === 'string' ? file.label : '';
-  })
-  .sort(compareLabels);
-
-/** A service as the checkout under test holds it: its label, and whether its folder holds a `screens.ts`. */
+/** A service as the checkout under test holds it. */
 export interface ServiceOnDisk {
   label: string;
-  /** The service's folder holds a `screens.ts`: it has a Studio screen (issue 494, requirement R1). */
-  hasScreen: boolean;
 }
 
 /**
- * Every service of `SERVICES_DIR` in label order, each with whether its folder holds a `screens.ts`, read at run time
- * when this file loads (issues 494 and 61, test-criteria.md: "the folders with a screen" is computed, never
- * written). No check holds the names or the number of the services that have a screen.
+ * Every service of `SERVICES_DIR` in label order, read at run time when this file loads: each folder that holds a
+ * `service.json` and a `screens.ts`, as Studio lists its services (issue 771, requirement R1). No check holds the names
+ * or the number of the services.
  */
 export const SERVICES_ON_DISK: ServiceOnDisk[] = fs
   .readdirSync(SERVICES_DIR, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(SERVICES_DIR, entry.name, 'service.json')))
+  .filter(
+    (entry) =>
+      entry.isDirectory() &&
+      fs.existsSync(path.join(SERVICES_DIR, entry.name, 'service.json')) &&
+      fs.existsSync(path.join(SERVICES_DIR, entry.name, 'screens.ts')),
+  )
   .map((entry) => {
     const file = JSON.parse(fs.readFileSync(path.join(SERVICES_DIR, entry.name, 'service.json'), 'utf8')) as {
       label?: unknown;
     };
-    return {
-      label: typeof file.label === 'string' ? file.label : '',
-      hasScreen: fs.existsSync(path.join(SERVICES_DIR, entry.name, 'screens.ts')),
-    };
+    return { label: typeof file.label === 'string' ? file.label : '' };
   })
   .sort((a, b) => compareLabels(a.label, b.label));
 
 /**
- * The first link of "Services" on the AWS area's index (`/aws`), the first Tab stop of the page's content: the area
- * lists the services that have a Studio screen first, in label order, then the others (issue 61, R5), and one list in
- * label order when none or every one has a screen. Computed from `SERVICES_ON_DISK` (issue 494, `decisions.md`, PM
- * decisions: the checks that name this link take it from the page's own source, never a written name).
+ * The service labels (requirement R5.2, R9.2), in label order, as the AWS area and Home's "Providers" list them: the
+ * labels of `SERVICES_ON_DISK` (issue 386, R13.5; issue 771, R1).
  */
-export const INDEX_FIRST_LINK: string =
-  (SERVICES_ON_DISK.find((service) => service.hasScreen) ?? SERVICES_ON_DISK[0])?.label ?? '';
+export const SERVICE_LABELS: string[] = SERVICES_ON_DISK.map((service) => service.label);
+
+/**
+ * The first link of "Services" on the AWS area's index (`/aws`), the first Tab stop of the page's content: the area
+ * lists its services in one list in label order (issue 771, R4), so it is the first of `SERVICES_ON_DISK` (issue 494,
+ * `decisions.md`, PM decisions: the checks that name this link take it from the page's own source, never a written
+ * name).
+ */
+export const INDEX_FIRST_LINK: string = SERVICES_ON_DISK[0]?.label ?? '';
 
 /** The lines of the start command for `port` (requirement 3.3), trimmed. */
 export function startCommandLines(port: number): string[] {

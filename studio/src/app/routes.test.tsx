@@ -1,46 +1,21 @@
-/// <reference types="node" />
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AWS_PROVIDER } from '../providers/aws/provider';
-import { SERVICES as AWS_SERVICES } from '../providers/aws/services';
 import { preloadArea } from '../test/area-preload';
 import { FakeEngine } from '../test/home-test-kit';
-import { NO_SCREEN_SERVICE } from '../test/no-screen';
-import { serviceLinks, SERVICES_DIR } from '../test/service-files';
+import { serviceLinks } from '../test/service-files';
 import { Providers } from './providers';
 import { routes } from './routes';
 
 await preloadArea(AWS_PROVIDER.loadArea);
 
 const AWS = 'Amazon Web Services';
-const NO_SCREEN = NO_SCREEN_SERVICE.label;
-/** A path two segments below the route of the service without a screen. */
-const BELOW = `${NO_SCREEN_SERVICE.below}/my-stream`;
-
 // The services as their folders give them (providers/aws/area/services/*/service.json), in the order of issue 386's
 // requirement R13.2, each under /aws.
 const SERVICES = serviceLinks();
-
-/** Whether the folder of the service at `servicePath` (`/aws/<folder>`) holds a `screens.ts`. */
-function hasScreensFile(servicePath: string): boolean {
-  return existsSync(join(SERVICES_DIR, servicePath.replace(/^\/aws\//, ''), 'screens.ts'));
-}
-
-/**
- * The services whose route has a screen of its own, from Studio's own record of it (`hasScreen`, issue 494: the
- * service's folder holds a `screens.ts`), so a service's first screen changes nothing here.
- */
-const WITH_SCREEN: readonly string[] = AWS_SERVICES.filter((service) => service.hasScreen).map(
-  (service) => service.label,
-);
-
-/** Every other service. */
-const WITHOUT_SCREEN = SERVICES.filter(([label]) => !WITH_SCREEN.includes(label));
 
 let fetchSpy: ReturnType<typeof vi.fn>;
 
@@ -108,13 +83,6 @@ async function expectNoScreenPart(label: string, path: string) {
   await waitFor(() => {
     expect(document.title).toBe('No screen yet | EmuForge Studio');
   });
-}
-
-async function expectNoScreenYet(label: string) {
-  const h1 = await heading(label);
-  expect(inCloudscape(h1)).toBe(true);
-  expect(main()).toHaveTextContent(`Studio has no screen for ${label} yet.`);
-  expect(within(main()).getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
 }
 
 /**
@@ -192,7 +160,7 @@ describe('routes', () => {
     });
   });
 
-  it('opens /aws as the AWS area index: "Services" (the number of services), the sentence for the registry as it is, and the services grouped by whether their folder holds a screens.ts, each group in label order (regression, issue 61)', async () => {
+  it('opens /aws as the AWS area index: "Services" (the number of services), and one list of services in label order (regression, issue 61)', async () => {
     open('/aws');
 
     expect(inCloudscape(await heading(AWS))).toBe(true);
@@ -201,58 +169,10 @@ describe('routes', () => {
     const header = container?.findHeader()?.getElement();
     expect(header).toHaveTextContent('Services');
     expect(header).toHaveTextContent(`(${String(SERVICES.length)})`);
-    // The folders that hold a screens.ts are the registry's (screens.test.ts holds the two readings equal).
-    const withScreen = SERVICES.filter(([, href]) => hasScreensFile(href));
-    const without = SERVICES.filter(([, href]) => !hasScreensFile(href));
-    expect(withScreen.length).toBeGreaterThan(0);
-    expect(without.length).toBeGreaterThan(0);
-    const count = String(SERVICES.length);
-    expect(header).toHaveTextContent(
-      withScreen.length === 1
-        ? `1 of ${count} services has a Studio screen.`
-        : `${String(withScreen.length)} of ${count} services have a Studio screen.`,
-    );
-    expect(header).not.toHaveTextContent('No service has a Studio screen yet.');
     const content = container?.findContent().getElement() as HTMLElement;
-    const linksIn = (name: string) =>
-      within(within(content).getByRole('region', { name }))
-        .getAllByRole('link')
-        .map((link) => [link.textContent, link.getAttribute('href')]);
-    expect(linksIn(`With a Studio screen (${String(withScreen.length)})`)).toEqual(withScreen);
-    expect(linksIn(`No Studio screen yet (${String(without.length)})`)).toEqual(without);
-    expect(within(content).getAllByRole('link')).toHaveLength(SERVICES.length);
-  });
-
-  it(`opens ${NO_SCREEN_SERVICE.path} as the "no screen yet" page of ${NO_SCREEN}, asking the engine only for its connection status`, async () => {
-    const engine = new FakeEngine();
-    vi.stubGlobal('fetch', engine.fetch);
-    open(NO_SCREEN_SERVICE.path);
-
-    await expectNoScreenYet(NO_SCREEN);
-    // The area asks when it opens (requirement R4.4); the page is shown by now.
-    await waitFor(
-      () => {
-        expect(engine.healths.length).toBeGreaterThan(0);
-      },
-      { timeout: 2_000 },
-    );
-    const otherEngineCalls = engine.requests
-      .filter((request) => request.origin.startsWith('http://127.0.0.1:'))
-      .filter((request) => request.path !== '/__emuforge/session' && request.path !== '/__emuforge/health')
-      .map((request) => request.url);
-    expect(otherEngineCalls).toEqual([]);
-  });
-
-  it(`opens a path below a service, ${BELOW}, as the same "no screen yet" page`, async () => {
-    open(BELOW);
-
-    await expectNoScreenYet(NO_SCREEN);
-  });
-
-  it.each(WITHOUT_SCREEN)('opens the route of %s, %s, as its "no screen yet" page', async (label, path) => {
-    open(path);
-
-    await expectNoScreenYet(label);
+    const links = within(content).getAllByRole('link');
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual(SERVICES);
+    expect(within(content).queryAllByRole('heading', { level: 3 })).toEqual([]);
   });
 
   it('opens /aws/iam as the landing page of AWS Identity and Access Management, not the role list', async () => {
@@ -276,11 +196,6 @@ describe('routes', () => {
 
     expect(inCloudscape(await heading(title))).toBe(true);
     expect(main()).not.toHaveTextContent('Studio has no screen for AWS Identity and Access Management yet.');
-  });
-
-  it('leaves AWS Identity and Access Management out of the services opened as a "no screen yet" page, and keeps every other', () => {
-    expect(WITHOUT_SCREEN.map(([label]) => label)).not.toContain('AWS Identity and Access Management');
-    expect(WITHOUT_SCREEN).toHaveLength(SERVICES.length - WITH_SCREEN.length);
   });
 
   // Issue 57 (test-criteria.md, "Unit — app/routes.test.tsx", rewritten): a path below a service that has screens,
@@ -672,16 +587,6 @@ describe('routes', () => {
     expect(inCloudscape(await heading('Amazon Simple Storage Service'))).toBe(true);
   });
 
-  it('opens /aws/route53: the document title "Amazon Route 53 | EmuForge Studio" and the sentence that Studio has no screen for it, as before', async () => {
-    open('/aws/route53');
-
-    await heading('Amazon Route 53');
-    expect(main()).toHaveTextContent('Studio has no screen for Amazon Route 53 yet.');
-    await waitFor(() => {
-      expect(document.title).toBe('Amazon Route 53 | EmuForge Studio');
-    });
-  });
-
   it('opens /aws/does-not-exist/today as the AWS area’s "Page not found", with the path as text', async () => {
     open('/aws/does-not-exist/today');
 
@@ -717,8 +622,8 @@ describe('routes', () => {
     ['/', 'Home'],
     ['/connections', 'Connections'],
     ['/aws', AWS],
-    [NO_SCREEN_SERVICE.path, NO_SCREEN],
-    [BELOW, NO_SCREEN],
+    ['/aws/s3', 'Amazon Simple Storage Service'],
+    ['/aws/s3/no-such-part', 'No screen yet'],
     ['/aws/does-not-exist/today', 'Page not found'],
     ['/s3', 'Page not found'],
     ['/dynamodb/tables', 'Page not found'],

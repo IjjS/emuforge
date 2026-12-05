@@ -1,10 +1,6 @@
-// The AWS services Studio will cover: the AWS area's navigation and Home's list, not data read from the emulator. A
-// service's entry lives in its own folder of the area, `area/services/<route>/service.json` (its label, the service's
-// `serviceFullName` from the AWS CLI service model, verbatim, and its crumb); its route is the folder's name. This file
-// collects every such file at build time, as data only (issue 386, R13), and sorts them by label, so a service is
-// added, and its first screen built, inside its own folder with no change here. Whether a service has a Studio screen
-// is whether its folder holds a `screens.ts` (issue 494): only the paths of those files are read, none is loaded, so
-// nothing of the area comes with this data; the area's registry refuses a `screens.ts` that registers no screen.
+// The AWS services listed in Studio's AWS area and on Home. Each service's label and crumb come from
+// `area/services/<route>/service.json`, and its route comes from the folder name. A service is listed once its
+// folder holds a `screens.ts`. Only the paths of those files are read, so this data does not load the area.
 
 export interface Service {
   label: string;
@@ -15,8 +11,6 @@ export interface Service {
   crumb: string;
   /** The service's route inside the AWS area, `/<name>`; every path below it belongs to the service too. */
   route: string;
-  /** Whether the service has a Studio screen: its folder holds a `screens.ts`, which registers at least one. */
-  hasScreen: boolean;
 }
 
 /** A service's `service.json`, by the path the file pattern gives it (`./area/services/<folder>/service.json`). */
@@ -30,16 +24,15 @@ function folderOf(file: string): string {
 const compareLabels = new Intl.Collator('en', { sensitivity: 'base' }).compare;
 
 /**
- * The services `files` give, each with its file's label and crumb, its folder's route, and whether its folder is one
- * of those `screenFiles` name (`./area/services/<folder>/screens.ts`), sorted by label. A path of `screenFiles` whose
- * folder `files` has no entry for adds no service.
+ * The services whose folders have both a `service.json` in `files` and a `screens.ts` path in `screenFiles`,
+ * each with its label, crumb and route, sorted by label.
  */
 export function collectServices(files: ServiceFiles, screenFiles: readonly string[]): Service[] {
   const withScreens = new Set(screenFiles.map(folderOf));
   return Object.entries(files)
-    .map(([file, { label, crumb }]) => {
+    .flatMap(([file, { label, crumb }]) => {
       const folder = folderOf(file);
-      return { label, crumb, route: `/${folder}`, hasScreen: withScreens.has(folder) };
+      return withScreens.has(folder) ? [{ label, crumb, route: `/${folder}` }] : [];
     })
     .sort((a, b) => compareLabels(a.label, b.label));
 }

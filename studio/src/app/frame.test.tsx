@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
@@ -29,8 +29,7 @@ import {
   row,
   textNotFrom,
 } from '../test/home-test-kit';
-import { NO_SCREEN_SERVICE } from '../test/no-screen';
-import { serviceLinks, SERVICES_DIR } from '../test/service-files';
+import { serviceLinks } from '../test/service-files';
 import { Frame, ProviderPage } from './frame';
 import type { ProviderAreaProps } from './provider-list';
 import { Providers } from './providers';
@@ -45,6 +44,15 @@ vi.mock('../providers/aws/provider', async (importOriginal) => {
 });
 
 const AREA_WAIT_MS = 5000;
+const S3_PATH = '/aws/s3';
+const S3_TITLE = 'Amazon Simple Storage Service';
+
+/** The AWS area page the language cases open, and its English title. */
+const AREA_PATH = '/aws/does-not-exist';
+const AREA_TITLE = 'Page not found';
+
+/** The first link of "Services" on /aws, in label order. */
+const FIRST_INDEX_LINK = present(serviceLinks()[0], 'the first service on the index')[0];
 
 // Fresh routes keep the already evaluated area pending until the focus case releases it.
 let releaseArea: () => void = () => undefined;
@@ -65,18 +73,6 @@ vi.doMock('./provider-list', async (importOriginal) => {
 });
 const [fresh, freshProviders] = await preloadArea(() => Promise.all([import('./routes'), import('./providers')]));
 vi.doUnmock('./provider-list');
-
-/**
- * The first link of "Services" on /aws: the first, in label order, of the services whose folder holds a `screens.ts`,
- * which the index lists first (issue 61, R5); computed from the folders, never written as a name.
- */
-const FIRST_INDEX_LINK = (() => {
-  const first = serviceLinks().find(([, href]) =>
-    existsSync(path.join(SERVICES_DIR, href.replace(/^\/aws\//, ''), 'screens.ts')),
-  );
-  if (first === undefined) throw new Error('No service folder holds a screens.ts.');
-  return first[0];
-})();
 
 beforeEach(() => {
   // No network in these tests: Home's check fails at once, and nothing reaches an engine.
@@ -372,16 +368,13 @@ describe('Studio’s frame', () => {
     expect(home).not.toHaveAttribute('aria-current');
   });
 
-  it.each([NO_SCREEN_SERVICE.path, '/aws/does-not-exist'])(
-    'on %s: AWS is marked as current (true), Home is not',
-    (path) => {
-      openFrame(path);
-      const { home, aws } = frameLinks();
+  it.each(['/aws/s3', '/aws/does-not-exist'])('on %s: AWS is marked as current (true), Home is not', (path) => {
+    openFrame(path);
+    const { home, aws } = frameLinks();
 
-      expect(aws).toHaveAttribute('aria-current', 'true');
-      expect(home).not.toHaveAttribute('aria-current');
-    },
-  );
+    expect(aws).toHaveAttribute('aria-current', 'true');
+    expect(home).not.toHaveAttribute('aria-current');
+  });
 
   it.each(['/does-not-exist', '/s3'])('on %s: no link of the frame is marked', (path) => {
     openFrame(path);
@@ -392,7 +385,7 @@ describe('Studio’s frame', () => {
     }
   });
 
-  it.each(['/', '/aws', NO_SCREEN_SERVICE.path, '/aws/does-not-exist', '/does-not-exist', '/s3'])(
+  it.each(['/', '/aws', '/aws/s3', '/aws/does-not-exist', '/does-not-exist', '/s3'])(
     'on %s: no element of the frame has a Cloudscape class',
     async (path) => {
       openStudio(path);
@@ -413,7 +406,7 @@ describe('Studio’s frame', () => {
     ['/does-not-exist', 'Page not found | EmuForge Studio'],
     ['/connections', 'Connections | EmuForge Studio'],
     ['/aws', 'Amazon Web Services | EmuForge Studio'],
-    [NO_SCREEN_SERVICE.below, `${NO_SCREEN_SERVICE.label} | EmuForge Studio`],
+    ['/aws/s3/no-such-part', 'No screen yet | EmuForge Studio'],
   ])('on %s: the document title is "%s"', async (path, title) => {
     document.title = 'not set by Studio';
     openStudio(path);
@@ -535,7 +528,7 @@ describe('"Skip to content" and a route change', () => {
   it.each([
     ['/', 'Home', 'button', 'Refresh'],
     ['/aws', 'Amazon Web Services', 'link', FIRST_INDEX_LINK],
-    [NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label, 'link', 'Go to Home'],
+    [AREA_PATH, AREA_TITLE, 'link', 'Go to Home'],
   ])('on a first load of %s: focus stays on the body once the page shows its h1', async (path, name, role, first) => {
     openStudio(path);
 
@@ -567,10 +560,6 @@ function openStudioIn(path: string, tag: string) {
   return { ...result, router };
 }
 
-/** The AWS area page the language cases open, and its English title. */
-const AREA_PATH = NO_SCREEN_SERVICE.path;
-const AREA_TITLE = NO_SCREEN_SERVICE.label;
-
 describe('the frame in each of the twelve languages (R5.2, R2.7)', () => {
   afterEach(() => {
     localStorage.clear();
@@ -579,7 +568,7 @@ describe('the frame in each of the twelve languages (R5.2, R2.7)', () => {
   });
 
   it.each([...BUNDLED_CATALOGUES.byTag.keys()])(
-    "%s: from / to /does-not-exist the route change announces the catalogue's page title; to /aws/route53, the area's",
+    "%s: from / to /does-not-exist the route change announces the catalogue's page title; to /aws/does-not-exist, the area's",
     async (tag) => {
       // The engine answers connected, so the AWS area's emulator line adds no Tab stop (issue 45, R4.8).
       vi.stubGlobal('fetch', new FakeEngine().fetch);
@@ -611,10 +600,10 @@ describe('the frame in each of the twelve languages (R5.2, R2.7)', () => {
     });
     expect(document.title).not.toBe('Page not found | EmuForge Studio');
 
-    await act(() => router.navigate(AREA_PATH));
+    await act(() => router.navigate(S3_PATH));
     await waitFor(
       () => {
-        expect(document.title).toBe(`${AREA_TITLE} | EmuForge Studio`);
+        expect(document.title).toBe(`${S3_TITLE} | EmuForge Studio`);
       },
       { timeout: AREA_WAIT_MS },
     );
@@ -743,12 +732,12 @@ describe('the language control (R3)', () => {
     document.documentElement.lang = 'en';
   });
 
-  it.each(['/', '/does-not-exist', AREA_PATH])(
+  it.each(['/', '/does-not-exist', S3_PATH])(
     'on %s: the banner holds the control, after the navigation "Studio"',
     async (path) => {
       openStudio(path);
       if (path.startsWith('/aws')) {
-        await screen.findByRole('heading', { level: 1, name: AREA_TITLE }, { timeout: AREA_WAIT_MS });
+        await screen.findByRole('heading', { level: 1, name: S3_TITLE }, { timeout: AREA_WAIT_MS });
       }
       const { banner, nav } = frameLinks();
       const control = languageControl();
@@ -1385,7 +1374,7 @@ describe('the tile in the wordmark link (issue #36, R6)', () => {
     expect(follows(tile, screen.getByText('EmuForge'))).toBe(true);
   });
 
-  it.each(['/', '/does-not-exist', '/aws', NO_SCREEN_SERVICE.below])(
+  it.each(['/', '/does-not-exist', '/aws', '/aws/s3/no-such-part'])(
     'on %s: the banner holds exactly one tile, inside the wordmark link, and no other image',
     async (path) => {
       openStudio(path);
@@ -1498,9 +1487,9 @@ describe("the AWS area's connection, as the frame checks it (issue 45, R4.4)", (
     expect(lineStatus()).toBe('Connected at https://127.0.0.1:9411');
   });
 
-  it('on /aws/route53, more than 5 seconds after an answer: a new request, and the line shows its answer', async () => {
+  it('on /aws/s3, more than 5 seconds after an answer: a new request, and the line shows its answer', async () => {
     engine.healthAnswers = [connected(9411), emulatorDown('not_started', 9411)];
-    await openArea(NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+    await openArea(S3_PATH, S3_TITLE);
     await advance();
     expect(lineStatus()).toBe('Connected at https://127.0.0.1:9411');
     expect(engine.healths).toHaveLength(1);
@@ -1517,9 +1506,9 @@ describe("the AWS area's connection, as the frame checks it (issue 45, R4.4)", (
     await advance();
     expect(lineStatus()).toBe('Connected at https://127.0.0.1:9411');
 
-    await act(() => router.navigate(NO_SCREEN_SERVICE.path));
+    await act(() => router.navigate(AREA_PATH));
     await advance(2_000);
-    expect(screen.getByRole('heading', { level: 1, name: NO_SCREEN_SERVICE.label })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: AREA_TITLE })).toBeInTheDocument();
     expect(lineStatus()).toBe('Connected at https://127.0.0.1:9411');
     await act(() => router.navigate('/aws'));
     await advance(2_900);
@@ -1532,7 +1521,7 @@ describe("the AWS area's connection, as the frame checks it (issue 45, R4.4)", (
 
   it('a later check in flight after a connected answer: the line still reads "Connected at <endpoint>"', async () => {
     engine.healthAnswers = [connected(9411), { hang: true }];
-    await openArea(NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+    await openArea(S3_PATH, S3_TITLE);
     await advance();
 
     await advance(5_000);
@@ -1543,7 +1532,7 @@ describe("the AWS area's connection, as the frame checks it (issue 45, R4.4)", (
 
   it('Home chosen in the frame: no further request for the area; Home asks for itself and shows "Checking" until it answers', async () => {
     engine.healthAnswers = [connected(9411)];
-    await openArea(NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+    await openArea(S3_PATH, S3_TITLE);
     await advance();
     expect(lineStatus()).toBe('Connected at https://127.0.0.1:9411');
     const areaChecks = engine.healths.length;

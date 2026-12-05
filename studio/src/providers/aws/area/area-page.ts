@@ -23,7 +23,6 @@ export type AreaPage =
   | { kind: 'screen'; service: Service; screen: AreaScreen; params: ScreenParams; navigation: ScreenNavigation }
   | EntryAreaPage
   | LandingAreaPage
-  | { kind: 'service'; service: Service }
   | {
       /** A path below a service that has screens, which no screen matches (issue 57, requirement R4). */
       kind: 'part';
@@ -103,9 +102,8 @@ function partNavigation(
  * introduction, its landing page (issue 699, R2.1); at a path a screen of the service matches, that
  * screen, the one with a literal segment first where two patterns differ (issue 386, R4.2, R4.3), with its
  * parameters' values decoded once (R4.4); the area's "Page not found" when such a value is not valid
- * percent-encoding; an entry's page at its exact path when no screen matches (issue 650, R5); below a service that has screens, at every other path at or below its route, the "no screen yet"
- * page for that part of it, with the screen the path is below (issue 57, R4); below a service without any screen,
- * its "no screen yet" page at its route and every path below it (R5); the area's "Page not found" for any other path.
+ * percent-encoding; an entry's page at its exact path when no screen matches (issue 650, R5); for any other path of
+ * a service with registered screens, the part's "no screen yet" page (issue 57, R4); otherwise "Page not found".
  */
 export function areaPage(pathname: string): AreaPage {
   if (pathname !== AWS_PATH && !pathname.startsWith(`${AWS_PATH}/`)) {
@@ -124,7 +122,10 @@ export function areaPage(pathname: string): AreaPage {
   const introduction = serviceEntries?.introduction;
   const route = servicePath(service);
   const screens = SCREENS.filter((screen) => screen.service === service.route);
-  const landing = introduction !== undefined && groups !== undefined && screens.length > 0;
+  if (screens.length === 0) {
+    return { kind: 'not-found' };
+  }
+  const landing = introduction !== undefined && groups !== undefined;
   // Issue 699, R2.1: the route of a service with an introduction is its landing page, whatever screen is registered
   // there (a fault `entryFaults` names).
   if (landing && pathname === route) {
@@ -151,9 +152,6 @@ export function areaPage(pathname: string): AreaPage {
       params,
       navigation: entryNavigation(screen.navigation, groups, SCREENS, service.route),
     };
-  }
-  if (screens.length === 0) {
-    return { kind: 'service', service };
   }
   // The screen whose navigation a page below the service shows when no screen is above it: in a service with a
   // landing page, the first registered screen, as the landing page's (issue 699); else the first screen (issue 57).
@@ -209,7 +207,6 @@ export function areaPageTitle(page: AreaPage, query: URLSearchParams = new URLSe
     case 'entry':
       return page.label;
     case 'landing':
-    case 'service':
       return page.service.label;
     case 'part':
       return NO_SCREEN_PART_TITLE;

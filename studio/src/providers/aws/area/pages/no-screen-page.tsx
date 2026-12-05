@@ -10,7 +10,6 @@ import { Fragment } from 'react';
 
 import type { Service } from '../../services';
 import { NO_SCREEN_PART_TITLE } from '../area-page';
-import { EmptyPage } from '../components/empty-page';
 import { useFollow } from '../components/use-follow';
 
 /** A path below a service that has screens, which no screen matches (issue 57, requirement R4). */
@@ -23,8 +22,7 @@ export interface NoScreenPart {
 
 interface NoScreenPageProps {
   service: Service;
-  /** Given below a service that has screens: the page for this part of it. Absent below a service without any. */
-  part?: NoScreenPart | undefined;
+  part: NoScreenPart;
 }
 
 /**
@@ -71,8 +69,8 @@ function RequestedPath({ path }: { path: string }) {
   );
 }
 
-/** R4.5: the statement, the path under its label, the sentence, then "Go to {title}" and "Go to Home" (R4.7). */
-function PartPage({ service, part }: { service: Service; part: NoScreenPart }) {
+/** The area's "no screen yet" page for an unmatched path below a service with screens (issue 57, R4). */
+export function NoScreenPage({ service, part }: NoScreenPageProps) {
   const handleFollow = useFollow();
   return (
     <ContentLayout header={<Header variant="h1">{NO_SCREEN_PART_TITLE}</Header>}>
@@ -104,16 +102,4 @@ function PartPage({ service, part }: { service: Service; part: NoScreenPart }) {
       </Container>
     </ContentLayout>
   );
-}
-
-/**
- * The area's "no screen yet" page. Calls nothing. Below a service without any screen, at `/aws/<service>` and every
- * path below it: the service's label and that Studio has no screen for it (R5). Below a service that has screens, at a
- * path no screen matches: the page for this part of the service (R4).
- */
-export function NoScreenPage({ service, part }: NoScreenPageProps) {
-  if (part !== undefined) {
-    return <PartPage service={service} part={part} />;
-  }
-  return <EmptyPage title={service.label}>{`Studio has no screen for ${service.label} yet.`}</EmptyPage>;
 }

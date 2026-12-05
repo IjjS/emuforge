@@ -15,7 +15,7 @@
 //   may hang at the end of a line.
 // - "A counted message": one of the three messages Home shows with a count. Each is found in the English catalogue by
 //   the English text `test-criteria.md` quotes ("Last checked … Checked every 5 seconds.", "Studio checks again every
-//   5 seconds; …", "19 services · …"), white space of any kind compared as one space; in another language it is the
+//   5 seconds; …", "19 services"), white space of any kind compared as one space; in another language it is the
 //   form that language's catalogue gives for the count Studio shows, chosen as Studio chooses it (the language's
 //   plural category of the count, else its `other` form), with the count formatted as a number of the language. It
 //   is found on the page by that text, any other placeholder standing for any text. No message key is named and no
@@ -89,8 +89,8 @@ const COUNTED: readonly { name: string; english: RegExp; count: number; states: 
     states: ['emulator stopped', 'engine unreachable'],
   },
   {
-    name: 'a provider\'s "19 services · …"',
-    english: /^\{count\} services? · /,
+    name: 'a provider\'s "19 services"',
+    english: /^\{count\} services?$/,
     count: SERVICE_LABELS.length,
     states: ['connected', 'emulator stopped', 'engine unreachable'],
   },

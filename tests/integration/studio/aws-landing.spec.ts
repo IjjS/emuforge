@@ -18,7 +18,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Page } from '@playwright/test';
 
-import { expect, NO_SCREEN_SERVICE, startStack, test } from './support';
+import { expect, startStack, test } from './support';
 import { ABOUT_CONTROL, connectedAt, crumbLink, emulatorLine, expectLine, noticeParts } from './support/aws-area';
 import { directSqs, shown } from './support/aws-clients-general';
 import {
@@ -47,15 +47,7 @@ import {
 } from './support/aws-landing';
 import type { Ctx } from './support/check';
 import { expectTarget } from './support/focus';
-import {
-  ACTION,
-  addressOf,
-  expectHome,
-  expectNoScreenYet,
-  heading,
-  providersSection,
-  SIDE_NAVIGATION,
-} from './support/frame';
+import { ACTION, addressOf, expectHome, heading, providersSection, SIDE_NAVIGATION } from './support/frame';
 import { markPage, stillSamePage } from './support/home';
 import { Lines } from './support/lines';
 import { action, actions, crumbTrail, goTo } from './support/no-screen-part';
@@ -324,21 +316,6 @@ test('studio.aws-landing-every-declared-service-has-its-parts', async ({ ctx, pa
         }
       }
       expect(problems, "the parts of each service against the inventory's links").toEqual([]);
-    },
-  );
-
-  await lines.line(
-    'Open `/aws/route53` (a service without screens) → its "no screen yet" page as before: the `h1` "Amazon Route 53", "Studio has no screen for Amazon Route 53 yet.", no "Resource kinds"',
-    async () => {
-      expect(NO_SCREEN_SERVICE, 'the service without screens the line names').toEqual(
-        expect.objectContaining({ label: 'Amazon Route 53', path: '/aws/route53' }),
-      );
-      await page.goto(NO_SCREEN_SERVICE.path);
-      await expectNoScreenYet(page, NO_SCREEN_SERVICE.label, NO_SCREEN_SERVICE.path);
-      await expect(
-        page.getByRole('heading', { name: RESOURCE_KINDS, exact: true }),
-        `no "${RESOURCE_KINDS}"`,
-      ).toHaveCount(0);
     },
   );
 
