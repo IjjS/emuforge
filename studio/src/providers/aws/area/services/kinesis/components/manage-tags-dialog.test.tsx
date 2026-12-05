@@ -6,6 +6,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { RequestError } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
 import type { Tag } from '../../../components/tags';
+import { CONSUMER_OPERATIONS, tagConsumer, untagConsumer } from '../consumer-api';
 import type { StreamTagsState } from '../stream-queries';
 import { addStreamTags, removeStreamTags, UPDATE_OPERATIONS } from '../update-api';
 import { ManageTagsDialog } from './manage-tags-dialog';
@@ -16,11 +17,32 @@ vi.mock('../update-api', async (load) => ({
   removeStreamTags: vi.fn(),
 }));
 
+vi.mock('../consumer-api', async (load) => ({
+  ...(await load<typeof import('../consumer-api')>()),
+  tagConsumer: vi.fn(),
+  untagConsumer: vi.fn(),
+}));
+
 const add = vi.mocked(addStreamTags);
 const remove = vi.mocked(removeStreamTags);
 const endpoint = 'http://127.0.0.1:8310';
 const name = 'orders';
 const title = 'Manage tags';
+const consumerArn = 'arn:aws:kinesis:us-east-1:000000000000:stream/orders/consumer/app-1:1780000000';
+const streamRequests = {
+  removeTags: (at: string, keys: string[], signal: AbortSignal) => removeStreamTags(at, name, keys, signal),
+  putTags: (at: string, changes: Record<string, string>, signal: AbortSignal) =>
+    addStreamTags(at, name, changes, signal),
+  operations: { remove: UPDATE_OPERATIONS.removeStreamTags, put: UPDATE_OPERATIONS.addStreamTags },
+  savedMessage: `Tags of ${name} saved.`,
+};
+const consumerRequests = {
+  removeTags: (at: string, keys: string[], signal: AbortSignal) => untagConsumer(at, consumerArn, keys, signal),
+  putTags: (at: string, changes: Record<string, string>, signal: AbortSignal) =>
+    tagConsumer(at, consumerArn, changes, signal),
+  operations: { remove: CONSUMER_OPERATIONS.untagConsumer, put: CONSUMER_OPERATIONS.tagConsumer },
+  savedMessage: 'Tags of consumer app-1 saved.',
+};
 const initial = [
   { key: 'a', value: '1' },
   { key: 'b', value: '2' },
@@ -29,9 +51,17 @@ const initial = [
 beforeEach(() => {
   add.mockReset().mockResolvedValue(undefined);
   remove.mockReset().mockResolvedValue(undefined);
+  vi.mocked(tagConsumer).mockReset().mockResolvedValue(undefined);
+  vi.mocked(untagConsumer).mockReset().mockResolvedValue(undefined);
 });
 
-async function open(initialTags: Tag[] = initial) {
+async function open(
+  initialTags: Tag[] = initial,
+  requests: Pick<
+    Parameters<typeof ManageTagsDialog>[0],
+    'removeTags' | 'putTags' | 'operations' | 'savedMessage'
+  > = streamRequests,
+) {
   const saved = vi.fn();
   const partial = vi.fn();
   function Area({ state }: { state: StreamTagsState }) {
@@ -44,7 +74,7 @@ async function open(initialTags: Tag[] = initial) {
           {visible && (
             <ManageTagsDialog
               endpoint={endpoint}
-              name={name}
+              {...requests}
               initialTags={initialTags}
               state={state}
               onSaved={saved}
@@ -272,3 +302,26 @@ it.each(['Cancel', 'Escape', 'Close dialog'])(
     expect(remove).not.toHaveBeenCalled();
   },
 );
+
+it('saves through the consumer requests and uses the caller’s saved message', async () => {
+  const { enter, dropRow, save, saved } = await open(initial, consumerRequests);
+  enter(1, 2, 'changed');
+  dropRow(2);
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith('Tags of consumer app-1 saved.'));
+  expect(untagConsumer).toHaveBeenCalledExactlyOnceWith(endpoint, consumerArn, ['b'], expect.any(AbortSignal));
+  expect(tagConsumer).toHaveBeenCalledExactlyOnceWith(endpoint, consumerArn, { a: 'changed' }, expect.any(AbortSignal));
+});
+
+it.each(['remove', 'put'] as const)('shows the consumer operation when its %s request is refused', async (change) => {
+  const operation = consumerRequests.operations[change];
+  const request = change === 'remove' ? untagConsumer : tagConsumer;
+  vi.mocked(request).mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
+  const { dialog, enter, dropRow, save, saved } = await open(initial, consumerRequests);
+  if (change === 'remove') dropRow(2);
+  else enter(1, 2, 'changed');
+  fireEvent.click(save);
+  expect(await within(dialog).findByText('Not implemented by the emulator')).toBeVisible();
+  expect(dialog).toHaveTextContent(operation);
+  expect(saved).not.toHaveBeenCalled();
+});

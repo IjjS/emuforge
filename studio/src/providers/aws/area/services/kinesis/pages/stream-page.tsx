@@ -14,12 +14,14 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { ConsumersSection } from '../components/consumers-section';
 import { PutRecordDialog } from '../components/put-record-dialog';
 import { RecordsSection } from '../components/records-section';
 import { ShardsTable } from '../components/shards-table';
 import { StreamActions } from '../components/stream-actions';
 import { StreamDetails, StreamReadFailure } from '../components/stream-details';
 import { TagsTable } from '../components/tags-table';
+import { useConsumerListing } from '../consumer-queries';
 import { isInBetween, isReady } from '../format';
 import { STREAMS_PATH, streamName } from '../paths';
 import { useStream } from '../queries';
@@ -49,9 +51,15 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const [tagGeneration, setTagGeneration] = useState(0);
   const [previousStatus, setPreviousStatus] = useState(stream?.status);
   const status = stream?.status;
-  const [lastStream, setLastStream] = useState(stream);
-  if (!reading.loading && lastStream !== stream) setLastStream(stream);
-  const recordsStream = reading.loading ? lastStream : stream;
+  const [lastRead, setLastRead] = useState(reading.value);
+  if (!reading.loading && lastRead !== reading.value) setLastRead(reading.value);
+  // Keep the Consumers section mounted while refreshing the count after a deregistration.
+  const [keepSummary, setKeepSummary] = useState(false);
+  if (!reading.loading && keepSummary) setKeepSummary(false);
+  const recordsRead = reading.loading ? lastRead : reading.value;
+  const displayedRead = keepSummary ? recordsRead : reading.value;
+  const recordsStream = recordsRead?.found === true ? recordsRead.stream : undefined;
+  const displayedStream = displayedRead?.found === true ? displayedRead.stream : undefined;
   const [putOpen, setPutOpen] = useState(false);
   const [putUnavailable, setPutUnavailable] = useState(false);
 
@@ -64,8 +72,9 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     }
   }
 
-  const shards = useShardListing(endpoint, name, reading.value, shardGeneration);
-  const tags = useStreamTags(endpoint, name, reading.value, tagGeneration);
+  const shards = useShardListing(endpoint, name, displayedRead, shardGeneration);
+  const tags = useStreamTags(endpoint, name, displayedRead, tagGeneration);
+  const consumers = useConsumerListing(endpoint, name, recordsStream?.arn, isReady(recordsStream?.status), 0);
   const flash = usePageFlash();
 
   function refreshTags() {
@@ -76,6 +85,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     reading.refresh();
     setShardGeneration((current) => current + 1);
     refreshTags();
+    consumers.refresh();
   }
 
   let content;
@@ -85,7 +95,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
         <StreamReadFailure failure={reading.failure} connection={connection} resource="stream" onRetry={refresh} />
       </Container>
     );
-  } else if (reading.loading) {
+  } else if (reading.loading && displayedStream === undefined) {
     content = (
       <Container>
         <Box textAlign="center">
@@ -93,13 +103,25 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
         </Box>
       </Container>
     );
-  } else if (stream === undefined) {
+  } else if (displayedStream === undefined) {
     content = <NotFound />;
   } else {
     content = (
       <SpaceBetween size="l">
-        <StreamDetails stream={stream} />
-        <ShardsTable connection={connection} ready={isReady(status)} listing={shards} />
+        <StreamDetails stream={displayedStream} />
+        <ShardsTable connection={connection} ready={isReady(displayedStream.status)} listing={shards} />
+        <ConsumersSection
+          connection={connection}
+          streamName={name}
+          status={displayedStream.status}
+          listing={consumers}
+          onDeregistered={(consumer) => {
+            flash.show([{ type: 'success', content: `Consumer ${consumer} deregistered.` }]);
+            setKeepSummary(true);
+            consumers.refresh();
+            reading.refresh();
+          }}
+        />
         <TagsTable connection={connection} state={tags} onRetry={refreshTags} />
       </SpaceBetween>
     );
