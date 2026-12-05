@@ -628,5 +628,5 @@ it('jumps from the consumer count to the Consumers section on keyboard activatio
   await user.keyboard('{Enter}');
 
   expect(heading).toHaveFocus();
-  expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' });
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'center', behavior: 'instant' });
 });
