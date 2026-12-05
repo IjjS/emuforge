@@ -58,6 +58,9 @@ it('shows one ordered list with a service count regardless of the screen registr
   expect(within(container).getByRole('heading', { level: 2 })).toHaveTextContent('Services');
   expect(counter?.trim()).toBe('(3)');
   expect(linksOf(container)).toEqual(asLinks(SERVICES));
+  const list = within(container).getByRole('list', { name: 'Services' });
+  expect(within(container).getAllByRole('list')).toEqual([list]);
+  expect(within(list).getAllByRole('listitem').map(linksOf)).toEqual(asLinks(SERVICES).map((link) => [link]));
   expect(within(container).queryAllByRole('heading', { level: 3 })).toEqual([]);
   expect(within(container).queryAllByRole('region')).toEqual([]);
   expect(container).not.toHaveTextContent(/Studio screen/i);
