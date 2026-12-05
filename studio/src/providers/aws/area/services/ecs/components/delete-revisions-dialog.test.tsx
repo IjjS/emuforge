@@ -12,7 +12,6 @@ import { DeleteRevisionsDialog } from './delete-revisions-dialog';
 vi.mock('../definition-change-api', () => ({ deregisterRevision: vi.fn(), deleteRevisions: vi.fn() }));
 
 const ENGINE = 'http://127.0.0.1:8311';
-const BODY = 'deleted from the local emulator. This cannot be undone.';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -65,7 +64,9 @@ function type(field: HTMLElement, value: string) {
 it('asks to delete one revision and requires the exact word delete', async () => {
   const { dialog, modal, field, confirm } = await open();
   expect(dialog).toHaveAccessibleName('Delete revision web:3?');
-  expect(modal.findContent().getElement()).toHaveTextContent(`The revision is ${BODY}`);
+  expect(modal.findContent().getElement()).toHaveTextContent(
+    'The revision is marked for deletion in the local emulator: it leaves every list, and its revision page still shows it as Delete in progress. This cannot be undone.',
+  );
   expect(field).toHaveAccessibleName('To confirm, type “delete” in the field.');
   expect(confirm).toBeDisabled();
   for (const value of ['delet', 'Delete', ' delete', 'delete ']) {
@@ -79,7 +80,9 @@ it('asks to delete one revision and requires the exact word delete', async () =>
 it('names the count and lists both selected revisions', async () => {
   const { dialog, modal } = await open(['web:3', 'web:2']);
   expect(dialog).toHaveAccessibleName('Delete 2 revisions?');
-  expect(modal.findContent().getElement()).toHaveTextContent(`The revisions are ${BODY}`);
+  expect(modal.findContent().getElement()).toHaveTextContent(
+    'The revisions are marked for deletion in the local emulator: they leave every list, and their revision pages still show them as Delete in progress. This cannot be undone.',
+  );
   expect(
     within(dialog)
       .getAllByRole('listitem')

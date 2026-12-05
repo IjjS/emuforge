@@ -79,15 +79,19 @@ function resultOf(
     if (error === undefined) throw new Error('A revision change flash requires an outcome.');
     return [error];
   }
+  const deleting = change.past === 'deleted';
   const success: FlashItem = {
     type: 'success',
     content:
       rest.length === 0 ? (
         <>
-          Revision <NameText name={first} /> {change.past}.
+          {deleting ? 'Deletion of revision' : 'Revision'} <NameText name={first} />{' '}
+          {deleting ? 'requested.' : 'deregistered.'}
         </>
+      ) : deleting ? (
+        `Deletion of ${changed.length} revisions requested.`
       ) : (
-        `${changed.length} revisions ${change.past}.`
+        `${changed.length} revisions deregistered.`
       ),
   };
   return error === undefined ? [success] : [success, error];

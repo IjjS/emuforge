@@ -483,7 +483,7 @@ describe('revision actions', () => {
 
     await confirmChange('Delete');
 
-    await waitFor(() => expect(flashTexts()).toEqual([`Revision ${value} deleted.`]));
+    await waitFor(() => expect(flashTexts()).toEqual([`Deletion of revision ${value} requested.`]));
     expect(changes.deleteRevisions).toHaveBeenCalledWith(ENGINE, [value], expect.any(AbortSignal));
     expect(router.state.location.pathname).toBe(familyPath);
   });
@@ -501,7 +501,7 @@ describe('revision actions', () => {
     expect(summary()['Status']).toBe('Delete in progress');
     await act(async () => answer.resolve(DELETE_SUCCESS));
 
-    await waitFor(() => expect(flashTexts()).toEqual(['Revision web:3 deleted.']));
+    await waitFor(() => expect(flashTexts()).toEqual(['Deletion of revision web:3 requested.']));
     expect(router.state.location.pathname).toBe(FAMILY_PATH);
   });
 
