@@ -13,7 +13,6 @@ export const AWS_PROVIDER: Provider = {
   services: SERVICES.map((service) => ({
     label: service.label,
     path: servicePath(service),
-    hasScreen: service.hasScreen,
   })),
   loadArea: () => import('./area'),
 };

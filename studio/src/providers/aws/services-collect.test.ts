@@ -36,12 +36,12 @@ describe('the AWS services, collected from their folders', () => {
         './area/services/sqs/service.json': { label: 'Amazon Simple Queue Service', crumb: 'SQS' },
         './area/services/rds/service.json': { label: 'Amazon Relational Database Service', crumb: 'RDS' },
       },
-      [],
+      ['./area/services/rds/screens.ts', './area/services/sqs/screens.ts'],
     );
 
     expect(services).toEqual([
-      { label: 'Amazon Relational Database Service', crumb: 'RDS', route: '/rds', hasScreen: false },
-      { label: 'Amazon Simple Queue Service', crumb: 'SQS', route: '/sqs', hasScreen: false },
+      { label: 'Amazon Relational Database Service', crumb: 'RDS', route: '/rds' },
+      { label: 'Amazon Simple Queue Service', crumb: 'SQS', route: '/sqs' },
     ]);
   });
 
@@ -52,44 +52,35 @@ describe('the AWS services, collected from their folders', () => {
         './area/services/a/service.json': { label: 'Amazon alpha', crumb: 'Alpha' },
         './area/services/c/service.json': { label: 'AWS Gamma', crumb: 'Gamma' },
       },
-      [],
+      ['./area/services/a/screens.ts', './area/services/b/screens.ts', './area/services/c/screens.ts'],
     );
 
     expect(services.map(({ route }) => route)).toEqual(['/a', '/b', '/c']);
   });
 
-  it('the collection, given service files for three folders and screens.ts paths for one of them → that one service has a screen and the other two have none, in label order (issue 494)', () => {
-    const services = collectServices(THREE, ['./area/services/beta/screens.ts']);
-
-    expect(services.map(({ route, hasScreen }) => [route, hasScreen])).toEqual([
-      ['/alpha', false],
-      ['/beta', true],
-      ['/gamma', false],
+  it('given three service files and two screens.ts paths → only the matching services, in label order', () => {
+    expect(collectServices(THREE, ['./area/services/gamma/screens.ts', './area/services/beta/screens.ts'])).toEqual([
+      { label: 'Amazon Beta', crumb: 'Beta', route: '/beta' },
+      { label: 'Amazon Gamma', crumb: 'Gamma', route: '/gamma' },
     ]);
   });
 
-  it('the collection, given no screens.ts path at all → no service has a screen (issue 494)', () => {
-    expect(collectServices(THREE, []).map(({ hasScreen }) => hasScreen)).toEqual([false, false, false]);
+  it('the collection, given no screens.ts path at all → an empty list', () => {
+    expect(collectServices(THREE, [])).toEqual([]);
   });
 
   it('the collection, given a screens.ts path of a folder that has no service.json → it adds no service (issue 494)', () => {
     const services = collectServices(THREE, ['./area/services/delta/screens.ts', './area/services/gamma/screens.ts']);
 
-    expect(services.map(({ route, hasScreen }) => [route, hasScreen])).toEqual([
-      ['/alpha', false],
-      ['/beta', false],
-      ['/gamma', true],
-    ]);
+    expect(services).toEqual([{ label: 'Amazon Gamma', crumb: 'Gamma', route: '/gamma' }]);
   });
 
-  it('the real list: exactly one entry per service.json file under services/, each with a screen exactly when its folder holds a screens.ts, and services.ts writes out no label, crumb or route', () => {
-    const files = readServiceFiles();
-
-    expect(SERVICES.map(({ label, crumb, route }) => ({ label, crumb, route }))).toEqual(files);
-    expect(SERVICES.map(({ route, hasScreen }) => [route, hasScreen])).toEqual(
-      files.map(({ route }) => [route, existsSync(path.join(SERVICES_DIR, route.slice(1), 'screens.ts'))]),
+  it('the real list: exactly one entry per folder with both files, and services.ts writes out no label, crumb or route', () => {
+    const files = readServiceFiles().filter(({ route }) =>
+      existsSync(path.join(SERVICES_DIR, route.slice(1), 'screens.ts')),
     );
 
+    expect(SERVICES).toEqual(files);
     const literals = stringLiterals(readFileSync(SERVICES_SOURCE, 'utf8'));
     const written = files.flatMap(({ label, crumb, route }) =>
       [label, crumb, route].filter((value) => literals.some((literal) => literal.includes(value))),
