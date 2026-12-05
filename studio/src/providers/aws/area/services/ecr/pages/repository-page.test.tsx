@@ -478,6 +478,46 @@ it.each(['immediate', 'after flash'])('keeps the start flash with a preview read
   expect(inputs('GetLifecyclePolicyPreview')).toEqual([firstPreviewInput, firstPreviewInput]);
 });
 
+it('keeps a pending start through a failed repository refresh and reads the first preview page on retry', async () => {
+  const reply = deferredReply();
+  responses.set('StartLifecyclePolicyPreviewCommand', () => reply.promise);
+  renderPage();
+  await screen.findByText('sha256:preview-first');
+  await screen.findByRole('button', { name: 'Copy lifecycle policy' });
+  const preview = screen.getByRole('button', { name: 'Preview lifecycle policy' });
+  fireEvent.click(preview);
+  fireEvent.click(preview);
+  await waitFor(() =>
+    expect(
+      createWrapper().findButton('[aria-label="Preview lifecycle policy"]')?.findLoadingIndicator()?.getElement(),
+    ).toBeInTheDocument(),
+  );
+  expect(inputs('StartLifecyclePolicyPreview')).toEqual([{ repositoryName: name }]);
+
+  read.mockRejectedValueOnce(
+    new RequestError({ kind: 'other', operation: 'DescribeRepositories', code: 'RepositoryRefreshFailed' }),
+  );
+  const header = createWrapper().findContentLayout()?.findHeader()?.getElement();
+  if (header === undefined) throw new Error('Expected the repository page header');
+  fireEvent.click(within(header).getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByText('RepositoryRefreshFailed')).toBeInTheDocument();
+  expect(preview).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Lifecycle policy preview' })).not.toBeInTheDocument();
+
+  await act(async () => reply.resolve({ status: 'IN_PROGRESS' }));
+  await waitFor(() => expect(screen.getByLabelText('Page flash')).toHaveTextContent(`Preview of ${name} started.`));
+  expect(inputs('GetLifecyclePolicyPreview')).toEqual([firstPreviewInput, firstPreviewInput]);
+
+  responses.set('GetLifecyclePolicyPreviewCommand', () => ({
+    status: 'COMPLETE',
+    previewResults: [{ imageDigest: 'sha256:preview-after-retry' }],
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('sha256:preview-after-retry')).toBeInTheDocument();
+  expect(inputs('GetLifecyclePolicyPreview')).toEqual([firstPreviewInput, firstPreviewInput, firstPreviewInput]);
+  expect(screen.getByLabelText('Page flash')).toHaveTextContent(`Preview of ${name} started.`);
+});
+
 it.each(['LifecyclePolicyPreviewInProgressException', 'LifecyclePolicyNotFoundException'])(
   'keeps the displayed preview without rereading after a refused start (%s)',
   async (code) => {
@@ -488,10 +528,30 @@ it.each(['LifecyclePolicyPreviewInProgressException', 'LifecyclePolicyNotFoundEx
     await screen.findByText('sha256:preview-first');
     fireEvent.click(screen.getByRole('button', { name: 'Preview lifecycle policy' }));
     await waitFor(() => expect(screen.getByLabelText('Page flash')).toHaveTextContent(code));
+    expect(screen.getByLabelText('Page flash')).toHaveTextContent('StartLifecyclePolicyPreview failed');
+    expect(screen.getByLabelText('Page flash')).toHaveTextContent('Try later');
     expect(screen.getByText('sha256:preview-first')).toBeInTheDocument();
     expect(inputs('GetLifecyclePolicyPreview')).toEqual([firstPreviewInput]);
   },
 );
+
+it('shows 501 and leaves the preview action visible and unavailable', async () => {
+  responses.set('StartLifecyclePolicyPreviewCommand', () => {
+    throw new RequestError({ kind: 'not-implemented', operation: 'StartLifecyclePolicyPreview' });
+  });
+  renderPage();
+  await screen.findByText('sha256:preview-first');
+  await screen.findByRole('button', { name: 'Copy lifecycle policy' });
+  const preview = screen.getByRole('button', { name: 'Preview lifecycle policy' });
+  fireEvent.click(preview);
+  await waitFor(() => expect(screen.getByLabelText('Page flash')).toHaveTextContent('Not implemented by the emulator'));
+  expect(screen.getByLabelText('Page flash')).toHaveTextContent('StartLifecyclePolicyPreview');
+  expect(preview).toHaveAttribute('aria-disabled', 'true');
+  expect(preview).toHaveAccessibleDescription('StartLifecyclePolicyPreview is not implemented by the emulator.');
+  fireEvent.click(preview);
+  expect(inputs('StartLifecyclePolicyPreview')).toEqual([{ repositoryName: name }]);
+  expect(inputs('GetLifecyclePolicyPreview')).toEqual([firstPreviewInput]);
+});
 
 it('reads the new preview without the previous preview token when starting on page 2', async () => {
   let previewPage = 0;
