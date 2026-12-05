@@ -366,7 +366,8 @@ function flashTexts() {
   return (PAGE.findFlashbar()?.findItems() ?? []).map((item) =>
     [item.findHeader(), item.findContent()]
       .flatMap((part) => (part === null ? [] : [text(part.getElement())]))
-      .join(' '),
+      .join(' ')
+      .trim(),
   );
 }
 
