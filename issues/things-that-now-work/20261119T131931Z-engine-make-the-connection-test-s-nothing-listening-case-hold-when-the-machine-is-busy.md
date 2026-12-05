@@ -4,7 +4,7 @@ Issue-Module: engine
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: engine|core.check-test-nothing-listening|flaky
-Issue-Check-Ids:
+Issue-Check-Ids: engine-test
 Issue-Commit: 8606125d83a14e5f4e24c05f67d13f735ad01da3
 
 # Make the connection test's nothing-listening case hold when the machine is busy

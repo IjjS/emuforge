@@ -5,7 +5,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use emuforge_core::check::{CREDENTIALS_BODY, credentials_request, test, test_over};
@@ -20,6 +20,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tempfile::TempDir;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio::net::TcpListener;
+use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 
 /// The stand-in emulator key of the prepare vectors and of `vectors/sts-get-caller-identity.txt`.
@@ -300,7 +301,19 @@ async fn test_with_nothing_listening_fails_at_connection_refused() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     let (_home, emulator) = home_for(addr.port(), &certificate());
+
+    // Keep Tokio from auto-advancing to the deadline while the kernel reports the refusal.
+    let (release_clock, wait_for_release) = mpsc::channel::<()>();
+    let hold_clock = tokio::task::spawn_blocking(move || {
+        let _ = wait_for_release.recv();
+    });
+    let started = Instant::now();
     let report = test(&emulator, PROBE_DEADLINE, now()).await;
+    let elapsed = started.elapsed();
+    drop(release_clock);
+    hold_clock.await.unwrap();
+
+    assert_eq!(elapsed, Duration::ZERO);
     assert_eq!(
         outcomes(&report),
         failed_at(Step::Connection, Reason::ConnectionRefused)
