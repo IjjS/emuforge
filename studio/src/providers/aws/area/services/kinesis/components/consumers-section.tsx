@@ -17,7 +17,7 @@ import { isActive, isReady } from '../format';
 import { consumerPath, registerConsumerPath } from '../paths';
 import { ConsumerStatus } from './consumer-status';
 import { DeregisterConsumerDialog } from './deregister-consumer-dialog';
-import { StreamReadFailure } from './stream-details';
+import { CONSUMERS_SECTION_ID, StreamReadFailure } from './stream-details';
 
 interface ConsumersSectionProps {
   connection: AreaConnection;
@@ -25,6 +25,14 @@ interface ConsumersSectionProps {
   status: string | undefined;
   listing: TokenListing<ConsumerRow>;
   onDeregistered: (name: string) => void;
+}
+
+// Cloudscape's Header creates the h2 without forwarding focus or fragment attributes to it.
+function setConsumersHeading(title: HTMLSpanElement | null) {
+  const heading = title?.closest('h2');
+  if (heading == null) return;
+  heading.id = CONSUMERS_SECTION_ID;
+  heading.tabIndex = -1;
 }
 
 const REGISTER_UNAVAILABLE = 'Consumers can be registered only while the stream is active.';
@@ -59,7 +67,7 @@ export function ConsumersSection({ connection, streamName, status, listing, onDe
         </Link>
       ),
     },
-    { id: 'status', header: 'Status', cell: ({ status }) => <ConsumerStatus status={status} /> },
+    { id: 'status', header: 'Status', minWidth: 128, cell: ({ status }) => <ConsumerStatus status={status} /> },
     {
       id: 'registered',
       header: 'Registered',
@@ -106,7 +114,7 @@ export function ConsumersSection({ connection, streamName, status, listing, onDe
               </SpaceBetween>
             }
           >
-            Consumers
+            <span ref={setConsumersHeading}>Consumers</span>
           </Header>
         }
         items={items ?? []}

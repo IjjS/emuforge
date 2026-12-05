@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -608,4 +609,24 @@ it('shows the handed-over consumer deregistration flash on the stream page', asy
   fireEvent.click(screen.getByRole('button', { name: 'Finish deregistering' }));
   await findFlash('Consumer report-worker deregistered.');
   expect(await screen.findByRole('heading', { name: 'orders', level: 1 })).toBeVisible();
+});
+
+it('jumps from the consumer count to the Consumers section on keyboard activation', async () => {
+  const user = userEvent.setup();
+  read.mockResolvedValueOnce(found('ACTIVE', 'orders', 2));
+  open();
+  const count = await screen.findByRole('link', { name: 'View Consumers section (2)' });
+  expect(count).toHaveTextContent(/^2$/);
+
+  const heading = screen.getByRole('heading', { level: 2, name: /^Consumers/ });
+  expect(heading).toBeVisible();
+  expect(count).toHaveAttribute('href', `#${heading.id}`);
+  const scroll = vi.fn();
+  Object.defineProperty(heading, 'scrollIntoView', { value: scroll });
+
+  count.focus();
+  await user.keyboard('{Enter}');
+
+  expect(heading).toHaveFocus();
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' });
 });
