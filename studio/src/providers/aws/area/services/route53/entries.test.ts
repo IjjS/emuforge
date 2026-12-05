@@ -53,6 +53,9 @@ it('declares the supported resource kinds in their order, with each parent when 
         path: `/aws/route53/${segment}`,
         listedBy,
         ...(parent === undefined ? {} : { listedInside: `/aws/route53/${parent}` }),
+        ...(segment === 'resource-record-sets'
+          ? { shownIn: { entry: '/aws/route53/hosted-zones', place: "a hosted zone's page, under Records" } }
+          : {}),
       };
     });
   expect(ENTRIES.map(({ entries }) => entries)).toStrictEqual([
