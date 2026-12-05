@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|kinesis|stream-consumers
-Issue-Check-Ids:
+Issue-Check-Ids: studio.kinesis-consumers-made-outside-are-listed-and-read studio.kinesis-register-consumer studio.kinesis-deregister-consumer studio.kinesis-change-consumer-tags studio.kinesis-request-list-consumers studio.kinesis-request-list-consumers-next-page studio.kinesis-request-read-consumer studio.kinesis-request-read-consumer-not-held studio.kinesis-request-register-consumer studio.kinesis-request-register-consumer-without-tags studio.kinesis-request-register-consumer-name-held studio.kinesis-request-deregister-consumer studio.kinesis-request-deregister-consumer-registered-again studio.kinesis-request-list-consumer-tags studio.kinesis-request-tag-consumer studio.kinesis-request-untag-consumer
 Issue-Commit: 4af58c43b7ac249b11925a5e5cbf66424c4e869e
 
 # Show a Kinesis stream's consumers: list, register, read, deregister
