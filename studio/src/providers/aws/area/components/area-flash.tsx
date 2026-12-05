@@ -8,8 +8,11 @@ import type { HeldResult } from './use-area-flash';
 /** The name of an item's dismiss control (issue 386, R5.4). */
 const DISMISS_NAME = 'Dismiss';
 
-/** AppLayout marks its mobile bar only when it renders one. The class suffix varies with the Cloudscape build. */
-const MOBILE_BAR_SELECTOR = '[class*="awsui_mobile-bar_"]';
+/**
+ * Every AppLayout variant applies this test-utils class to its mobile bar. The suffix varies by Cloudscape build,
+ * and the narrow cases in flash-into-view.test.tsx guard the selector.
+ */
+export const MOBILE_BAR_SELECTOR = '[class*="awsui_mobile-bar_"]';
 
 /** The flash's own text for Cloudscape: the list's name and each type's icon. */
 const FLASHBAR_STRINGS: FlashbarProps.I18nStrings = {
