@@ -377,7 +377,12 @@ export function AreaLayout({
                       <EmulatorLineAndNotice connection={connection} resources={resources} />
                     </TargetChangeFlashContext>
                     {flash.shown !== null && (
-                      <AreaFlash result={flash.shown} onDismiss={flash.dismiss} onAnnounce={flash.announce} />
+                      <AreaFlash
+                        result={flash.shown}
+                        headerSelector={headerSelector}
+                        onDismiss={flash.dismiss}
+                        onAnnounce={flash.announce}
+                      />
                     )}
                     <div ref={pageBox}>
                       <PageResourcesContext value={setResources}>
