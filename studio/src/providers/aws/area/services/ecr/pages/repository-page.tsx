@@ -5,24 +5,29 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { EmptyPage } from '../../../components/empty-page';
 import { ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
-import { usePageFlash } from '../../../components/page-flash';
+import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { DeletePolicyDialog, type PolicyKind } from '../components/delete-policy-dialog';
 import { DeleteRepositoryDialog } from '../components/delete-repository-dialog';
 import { ImagesTable } from '../components/images-table';
+import { LifecyclePolicySection } from '../components/lifecycle-policy-section';
+import { LifecyclePreview } from '../components/lifecycle-preview';
 import { RepositoryDetails, RepositoryTags } from '../components/repository-details';
+import { RepositoryPolicySection } from '../components/repository-policy-section';
 import { useImagesListing } from '../image-queries';
 import type { ImageChoice } from '../images-api';
 import { editRepositoryPath, isRepositoryName, REPOSITORIES_PATH, repositoryName } from '../paths';
-import { useRepository, useRepositoryTags } from '../queries';
+import { ECR_KEYS, useRepository, useRepositoryTags } from '../queries';
 import { DESCRIBE_REPOSITORIES, LIST_REPOSITORY_TAGS } from '../repositories-api';
 
 type ConnectionProps = Pick<ScreenPageProps, 'connection'>;
@@ -41,12 +46,16 @@ function RepositoryNotFound() {
 
 function RepositoryView({ name, connection }: ConnectionProps & { name: string }) {
   const endpoint = connection.engineOrigin;
+  const queryClient = useQueryClient();
   const flash = usePageFlash();
   const handleFollow = useFollow();
   const [announcement, announce] = useAnnouncer();
   const [choice, setChoice] = useState<ImageChoice>('all');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteUnavailable, setDeleteUnavailable] = useState(false);
+  const [policyToDelete, setPolicyToDelete] = useState<PolicyKind>();
+  const [unavailablePolicyDeletes, setUnavailablePolicyDeletes] = useState<Partial<Record<PolicyKind, boolean>>>({});
+  const [started, setStarted] = useState(0);
   const read = useRepository(endpoint, name);
   const repository = !read.isError && read.data?.kind === 'found' ? read.data.repository : undefined;
   const arn = repository?.repositoryArn;
@@ -69,6 +78,14 @@ function RepositoryView({ name, connection }: ConnectionProps & { name: string }
     void read.refetch();
     if (arn !== undefined) void tags.refetch();
     images.refresh();
+    if (repository === undefined) return;
+    void queryClient.refetchQueries({ type: 'active', queryKey: ECR_KEYS.repositoryPolicy(endpoint, name) });
+    void queryClient.refetchQueries({ type: 'active', queryKey: ECR_KEYS.lifecyclePolicy(endpoint, name) });
+    // Refresh the current preview page and filter, which are owned by LifecyclePreview.
+    void queryClient.refetchQueries({
+      type: 'active',
+      queryKey: ECR_KEYS.lifecyclePreview(endpoint, name, started, 'all', undefined).slice(0, 5),
+    });
   }
 
   function handleChoiceChange(next: ImageChoice) {
@@ -89,6 +106,41 @@ function RepositoryView({ name, connection }: ConnectionProps & { name: string }
         ),
       },
     ]);
+  }
+
+  function handlePolicyDeleted(kind: PolicyKind) {
+    setPolicyToDelete(undefined);
+    flash.show([
+      {
+        type: 'success',
+        content: (
+          <>
+            {kind === 'repository' ? 'Repository' : 'Lifecycle'} policy of <ValueText kind="name" value={name} />{' '}
+            deleted.
+          </>
+        ),
+      },
+    ]);
+  }
+
+  function handlePolicyDeleteUnavailable(kind: PolicyKind, item: FlashItem) {
+    setPolicyToDelete(undefined);
+    setUnavailablePolicyDeletes((current) => ({ ...current, [kind]: true }));
+    flash.show([item]);
+  }
+
+  function handlePreviewStarted() {
+    flash.show([
+      {
+        type: 'success',
+        content: (
+          <>
+            Preview of <ValueText kind="name" value={name} /> started.
+          </>
+        ),
+      },
+    ]);
+    setStarted((current) => current + 1);
   }
 
   if (read.data?.kind === 'not-found' && !read.isError) return <RepositoryNotFound />;
@@ -146,6 +198,21 @@ function RepositoryView({ name, connection }: ConnectionProps & { name: string }
             choice={choice}
             onChoiceChange={handleChoiceChange}
           />
+          <RepositoryPolicySection
+            connection={connection}
+            name={name}
+            deleteUnavailable={unavailablePolicyDeletes.repository === true}
+            onDelete={() => setPolicyToDelete('repository')}
+          />
+          <LifecyclePolicySection
+            connection={connection}
+            name={name}
+            deleteUnavailable={unavailablePolicyDeletes.lifecycle === true}
+            onDelete={() => setPolicyToDelete('lifecycle')}
+            onPreviewStarted={handlePreviewStarted}
+            onPreviewFailed={(item) => flash.show([item])}
+          />
+          <LifecyclePreview endpoint={endpoint} connection={connection} name={name} started={started} />
         </SpaceBetween>
       )}
       {endpoint !== undefined && deleteOpen && (
@@ -155,6 +222,16 @@ function RepositoryView({ name, connection }: ConnectionProps & { name: string }
           onDeleted={handleDeleted}
           onDismiss={() => setDeleteOpen(false)}
           onUnavailable={() => setDeleteUnavailable(true)}
+        />
+      )}
+      {endpoint !== undefined && policyToDelete !== undefined && (
+        <DeletePolicyDialog
+          endpoint={endpoint}
+          name={name}
+          kind={policyToDelete}
+          onDeleted={() => handlePolicyDeleted(policyToDelete)}
+          onDismiss={() => setPolicyToDelete(undefined)}
+          onUnavailable={(item) => handlePolicyDeleteUnavailable(policyToDelete, item)}
         />
       )}
       {announcement}
