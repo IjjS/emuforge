@@ -168,13 +168,13 @@ function expectDisabledReason(button: HTMLElement, reason: string) {
 }
 
 async function openDeregister() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Deregister', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Deregister' }));
   return screen.findByRole('dialog', { name: 'Deregister consumer app-1?' });
 }
 
 async function editTags() {
   await screen.findByRole('cell', { name: 'orders-team' });
-  fireEvent.click(screen.getByRole('button', { name: 'Manage tags', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage tags' }));
   const dialog = await screen.findByRole('dialog', { name: 'Manage tags' });
   const editor = createWrapper(dialog).findAttributeEditor();
   if (editor === null) throw new Error('Missing tag rows');
@@ -196,7 +196,7 @@ async function editTags() {
 }
 
 function save(dialog: HTMLElement) {
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Save', exact: true }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 }
 
 it('loads the stream, consumer, and tags in order and shows the details and notice', async () => {
@@ -222,14 +222,22 @@ it('loads the stream, consumer, and tags in order and shows the details and noti
   expect(screen.getByRole('heading', { level: 1, name: 'app-1' })).toBeVisible();
   expect(screen.getByRole('heading', { level: 2, name: 'Details' })).toBeVisible();
   expect(screen.getByText('ARN', { exact: true })).toBeVisible();
-  expect(screen.getByText(CONSUMER_ARN)).toBeVisible();
+  expect(
+    screen.getByText((_, element) => element?.textContent === CONSUMER_ARN, { selector: '.aws-area-value' }),
+  ).toBeVisible();
   expect(screen.getByRole('button', { name: 'Copy ARN' })).toBeVisible();
   expect(screen.getByText('Status', { exact: true })).toBeVisible();
   expect(screen.getByText('Active', { exact: true })).toBeVisible();
   expect(screen.getByText('Registered', { exact: true })).toBeVisible();
-  expect(screen.getByText(creationDateText(REGISTERED))).toBeVisible();
+  expect(
+    screen.getByText((_, element) => element?.textContent === creationDateText(REGISTERED), {
+      selector: '.aws-area-value',
+    }),
+  ).toBeVisible();
   expect(screen.getByText('Stream', { exact: true })).toBeVisible();
-  expect(within(screen.getByRole('main')).getByRole('link', { name: 'orders' })).toHaveAttribute('href', STREAM_PATH);
+  expect(
+    within(screen.getByRole('region', { name: /^(app-1|Consumer)$/ })).getByRole('link', { name: 'orders' }),
+  ).toHaveAttribute('href', STREAM_PATH);
   expect(screen.getByRole('heading', { name: 'Tags' })).toBeVisible();
   expect(screen.getByText(/These consumers are in your local emulator/)).toBeVisible();
 });
@@ -244,10 +252,9 @@ it('shows Stream not found with a way back to Streams', async () => {
   vi.mocked(readStream).mockResolvedValueOnce(NOT_FOUND);
   open();
   expect(await screen.findByText('Stream not found')).toBeVisible();
-  expect(within(screen.getByRole('main')).getByRole('link', { name: 'Streams' })).toHaveAttribute(
-    'href',
-    '/aws/kinesis/streams',
-  );
+  expect(
+    within(screen.getByRole('region', { name: /^(app-1|Consumer)$/ })).getByRole('link', { name: 'Streams' }),
+  ).toHaveAttribute('href', '/aws/kinesis/streams');
   expect(readConsumer).not.toHaveBeenCalled();
 });
 
@@ -255,7 +262,9 @@ it.each([true, false])('shows Consumer not found with a way back to the stream (
   vi.mocked(readConsumer).mockResolvedValueOnce(NOT_FOUND);
   open(invalid ? CONSUMER_PATH.replace('app-1', 'app%2F1') : CONSUMER_PATH);
   expect(await screen.findByText('Consumer not found')).toBeVisible();
-  expect(within(screen.getByRole('main')).getByRole('link', { name: 'orders' })).toHaveAttribute('href', STREAM_PATH);
+  expect(
+    within(screen.getByRole('region', { name: /^(app-1|Consumer)$/ })).getByRole('link', { name: 'orders' }),
+  ).toHaveAttribute('href', STREAM_PATH);
   expect(readConsumer).toHaveBeenCalledTimes(invalid ? 0 : 1);
   expect(listConsumerTags).not.toHaveBeenCalled();
 });
@@ -339,7 +348,7 @@ it('hands a successful deregistration to the stream and leaves consumer reads al
   vi.mocked(readConsumer).mockResolvedValueOnce(foundConsumer()).mockResolvedValue(NOT_FOUND);
   const { router } = open();
   const dialog = await openDeregister();
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Deregister', exact: true }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Deregister' }));
   await waitFor(() => expect(flashItems(DEREGISTERED)).toHaveLength(1));
   expect(deregisterConsumer).toHaveBeenCalledExactlyOnceWith(ENDPOINT, CONSUMER_ARN, expect.any(AbortSignal));
   expect(readConsumer).toHaveBeenCalledOnce();
@@ -348,22 +357,22 @@ it('hands a successful deregistration to the stream and leaves consumer reads al
 
 it('keeps deregistering when a creating consumer is reported missing while the request is pending', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  const pending = deferred<void>();
+  const pending = deferred<undefined>();
   vi.mocked(deregisterConsumer).mockReturnValueOnce(pending.promise);
   vi.mocked(readConsumer).mockResolvedValueOnce(foundConsumer('CREATING')).mockResolvedValueOnce(NOT_FOUND);
   const { router } = open();
   const dialog = await openDeregister();
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Deregister', exact: true }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Deregister' }));
   await poll();
   expect(await screen.findByText('Consumer not found')).toBeVisible();
   expect(screen.getByRole('dialog', { name: 'Deregister consumer app-1?' })).toBe(dialog);
-  await act(() => pending.resolve());
+  await act(() => pending.resolve(undefined));
   await waitFor(() => expect(flashItems(DEREGISTERED)).toHaveLength(1));
   expect(router.state.location.pathname + router.state.location.search).toBe(STREAM_PATH);
 });
 
 it.each(['before', 'after'])('preserves the saved result with a tags read arriving %s the result', async (order) => {
-  const write = deferred<void>();
+  const write = deferred<undefined>();
   const reread = deferred<Tag[]>();
   vi.mocked(tagConsumer).mockReturnValueOnce(write.promise);
   vi.mocked(listConsumerTags).mockResolvedValueOnce(INITIAL_TAGS);
@@ -380,7 +389,7 @@ it.each(['before', 'after'])('preserves the saved result with a tags read arrivi
     { stage: 'prod', region: 'local' },
     expect.any(AbortSignal),
   );
-  expect(untagConsumer).toHaveBeenCalledBefore(tagConsumer);
+  expect(untagConsumer).toHaveBeenCalledBefore(vi.mocked(tagConsumer));
 
   if (order === 'before') {
     await act(async () => {
@@ -391,7 +400,7 @@ it.each(['before', 'after'])('preserves the saved result with a tags read arrivi
     expect(await screen.findByRole('cell', { name: 'prod' })).toBeVisible();
     expect(flashItems(SAVED)).toHaveLength(0);
   }
-  await act(() => write.resolve());
+  await act(() => write.resolve(undefined));
   await waitFor(() => expect(flashItems(SAVED)).toHaveLength(1));
   expect(dialog).not.toBeInTheDocument();
   if (order === 'after') {
