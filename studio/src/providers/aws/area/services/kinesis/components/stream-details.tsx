@@ -63,7 +63,8 @@ export function StreamDetails({ stream }: { stream: Stream }) {
                       if (heading === null) return;
                       event.preventDefault();
                       heading.focus({ preventScroll: true });
-                      heading.scrollIntoView({ block: 'start' });
+                      // Center the heading so the sticky breadcrumbs cannot cover the focused target.
+                      heading.scrollIntoView({ block: 'center', behavior: 'instant' });
                     }}
                   >
                     {fixed(consumerCount)}
