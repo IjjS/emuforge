@@ -47,26 +47,35 @@ vi.mock('../screens/create', () => ({
       Page: function Create() {
         const flash = usePageFlash();
         return (
-          <>
-            <button
-              onClick={() =>
-                flash.handOver('/aws/kinesis/streams/stream?name=orders', [
-                  { type: 'success', content: 'Stream orders is being created.' },
-                ])
-              }
-            >
-              Finish creating
-            </button>
-            <button
-              onClick={() =>
-                flash.handOver('/aws/kinesis/streams/stream?name=orders', [
-                  { type: 'success', content: 'Consumer report-worker deregistered.' },
-                ])
-              }
-            >
-              Finish deregistering
-            </button>
-          </>
+          <button
+            onClick={() =>
+              flash.handOver('/aws/kinesis/streams/stream?name=orders', [
+                { type: 'success', content: 'Stream orders is being created.' },
+              ])
+            }
+          >
+            Finish creating
+          </button>
+        );
+      },
+    },
+    {
+      paths: ['/aws/kinesis/streams/stream/consumer-result'],
+      title: 'Consumer',
+      crumbs: [{ text: 'Consumer' }],
+      navigation: { header: { text: 'Kinesis', href: '/aws/kinesis' }, activeHref: '/aws/kinesis/streams' },
+      Page: function ConsumerResult() {
+        const flash = usePageFlash();
+        return (
+          <button
+            onClick={() =>
+              flash.handOver('/aws/kinesis/streams/stream?name=orders', [
+                { type: 'success', content: 'Consumer report-worker deregistered.' },
+              ])
+            }
+          >
+            Finish deregistering
+          </button>
         );
       },
     },
@@ -595,7 +604,7 @@ it('updates the stream details count after a consumer is deregistered', async ()
 });
 
 it('shows the handed-over consumer deregistration flash on the stream page', async () => {
-  open(`${listPath}/create`);
+  open(`${streamPath}/consumer-result`);
   fireEvent.click(screen.getByRole('button', { name: 'Finish deregistering' }));
   await findFlash('Consumer report-worker deregistered.');
   expect(await screen.findByRole('heading', { name: 'orders', level: 1 })).toBeVisible();
