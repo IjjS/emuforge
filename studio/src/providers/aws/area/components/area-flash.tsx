@@ -29,7 +29,8 @@ const TYPE_NAMES: Record<FlashType, string> = {
 
 interface AreaFlashProps {
   result: HeldResult;
-  headerSelector: string;
+  /** The area's frame header, present when the flash is rendered by the area layout. */
+  headerSelector?: string;
   onDismiss: (key: string) => void;
   /** Called once per result with what the status announcer says of its items that are not errors. */
   onAnnounce: (id: number, text: string) => void;
@@ -66,7 +67,7 @@ export function AreaFlash({ result, headerSelector, onDismiss, onAnnounce }: Are
   useLayoutEffect(() => {
     const area = areaRoot.current;
     const flash = region.current;
-    if (area === null || flash === null || positionedResult.current === id) {
+    if (area === null || flash === null || headerSelector === undefined || positionedResult.current === id) {
       return;
     }
 

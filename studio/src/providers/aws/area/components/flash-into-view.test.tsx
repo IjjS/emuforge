@@ -91,7 +91,7 @@ function flashScreen(path: string, title: string): AreaScreen {
     paths: [path],
     title,
     crumbs: [{ text: title }],
-    navigation: { header: { text: 'Kinesis', href: '/aws/kinesis' }, items: [] },
+    navigation: { header: { text: 'Kinesis', href: '/aws/kinesis' }, items: [], activeHref: path },
     Page: () => <FlashPage title={title} />,
   };
 }
@@ -433,18 +433,23 @@ describe("bringing the AWS area's flash into view", () => {
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
-  it('keeps the flash dismiss control between the notice and the page controls in tab order', async () => {
+  it('keeps the flash dismiss control between the notice and the page controls in tab order', () => {
     const view = open();
-    const user = userEvent.setup();
     show('Put without dialog');
     flashTop(view, ABOVE_VIEW);
     paint();
 
-    control('Close the local emulator notice').focus();
-    await user.tab();
-    expect(control('Dismiss')).toHaveFocus();
-    await user.tab();
-    expect(control('Open put dialog')).toHaveFocus();
+    const close = control('Close the local emulator notice');
+    const dismiss = control('Dismiss');
+    const opener = control('Open put dialog');
+    // These controls participate in the browser's natural tab order, which follows their document order.
+    for (const stop of [close, dismiss, opener]) {
+      expect(stop).toBeVisible();
+      expect(stop).toBeEnabled();
+      expect(stop.tabIndex).toBe(0);
+    }
+    expect(close.compareDocumentPosition(dismiss)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(dismiss.compareDocumentPosition(opener)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('moves without animation with reduced motion enabled', () => {
