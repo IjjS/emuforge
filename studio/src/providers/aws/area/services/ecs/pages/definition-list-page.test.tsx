@@ -224,7 +224,7 @@ describe('the task definitions list', () => {
     answer(
       {
         '|': { items: ['web'] },
-        'we|': { items: ['web'], nextToken: 'active-next' },
+        'we|': { items: ['we-first'], nextToken: 'active-next' },
         'we|active-next': { items: ['west'] },
       },
       { 'we|': { items: ['web-old'], nextToken: 'inactive-next' }, 'we|inactive-next': { items: ['web-older'] } },
@@ -232,10 +232,8 @@ describe('the task definitions list', () => {
     open(PATH);
     await expectRows(['web']);
     fireEvent.change(filterInput(), { target: { value: 'we' } });
-    const nextPage = () => screen.getByRole('button', { name: 'Next page', exact: true });
-    await waitFor(() => {
-      expect(nextPage()).toBeEnabled();
-    });
+    await expectRows(['we-first']);
+    const nextPage = () => screen.getByRole('button', { name: 'Next page' });
     fireEvent.click(nextPage());
     await expectRows(['west']);
 

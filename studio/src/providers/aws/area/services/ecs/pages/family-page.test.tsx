@@ -179,13 +179,13 @@ function checkbox(index: number) {
 }
 
 function action(name: 'Deregister' | 'Delete') {
-  return within(table().getElement()).getByRole('button', { name, exact: true });
+  return within(table().getElement()).getByRole('button', { name });
 }
 
 async function confirmDeregister() {
   fireEvent.click(action('Deregister'));
   const dialog = await screen.findByRole('dialog', { name: 'Deregister 2 revisions?' });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Deregister', exact: true }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Deregister' }));
 }
 
 async function confirmDelete() {
@@ -194,7 +194,7 @@ async function confirmDelete() {
   fireEvent.change(within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.' }), {
     target: { value: 'delete' },
   });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete', exact: true }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
   return dialog;
 }
 
@@ -375,7 +375,7 @@ describe('revision selection and actions', () => {
     await expectRows(['web:12']);
     chooseStatus('INACTIVE');
     await expectRows(inactive.map(({ value }) => value));
-    expect(screen.queryByRole('button', { name: 'Deregister', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deregister' })).not.toBeInTheDocument();
     const button = action('Delete');
     expect(button).toHaveAccessibleDescription('Choose one or more revisions.');
     for (let index = 1; index <= 10; index += 1) {
@@ -570,7 +570,7 @@ describe('revision selection and actions', () => {
       await client.invalidateQueries({ queryKey: ECS_KEYS.familyRevisions('web') });
     });
     await screen.findByRole('heading', { name: 'No revisions of web' });
-    expect(screen.queryByRole('heading', { name: 'Revisions', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Revisions' })).not.toBeInTheDocument();
     expect(dialog).toBeInTheDocument();
     await act(async () => {
       finishDelete({ deleted: ['web:2', 'web:1'], failures: [] });
