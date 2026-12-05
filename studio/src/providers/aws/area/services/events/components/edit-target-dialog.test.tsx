@@ -4,6 +4,7 @@ import {
   PutTargetsCommand,
   type Target,
 } from '@aws-sdk/client-eventbridge';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
@@ -78,9 +79,13 @@ async function open(read = target, operationUnavailable = false) {
 }
 
 it('opens with the transformed target and its held delivery settings', async () => {
-  const { form } = await open();
+  const { dialog, form } = await open();
   expect(form.getByText('delivery')).toBeVisible();
-  expect(form.getByText('ARN').parentElement).toHaveTextContent(target.Arn ?? '');
+  const arn = createWrapper(dialog)
+    .findKeyValuePairs()
+    ?.findItems()
+    .find((item) => item.findLabel()?.getElement().textContent === 'ARN');
+  expect(arn?.findValue()?.getElement()).toHaveTextContent(target.Arn ?? '');
   expect(form.getByRole('textbox', { name: 'Message group ID' })).toHaveValue('orders');
   expect(form.getByRole('textbox', { name: 'Input template' })).toHaveValue('{"n": <n>}');
   expect(form.getByRole('textbox', { name: 'JSON path' })).toHaveValue('$.detail.n');
