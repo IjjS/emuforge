@@ -31,7 +31,8 @@ from _pmstate import entries
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 KINDS = ("claude", "codex")
-EFFORT_BY_ROLE = {"plan": "high", "rev": "high", "crit": "high", "analyst": "high",
+ANALYST_DEFAULT = {"model": MODEL_IDS["sonnet"], "effort": "high"}
+EFFORT_BY_ROLE = {"plan": "high", "rev": "high", "crit": "high", "analyst": ANALYST_DEFAULT["effort"],
                   "harness-engineer": "high", "worker": "medium"}
 
 
@@ -54,13 +55,15 @@ def last_opened(name):
 
 def kind_and_model(a, before):
     """The kind and model id a pane is started with (issue 557): --kind, else the kind it had, else claude; --model,
-    else the model it had when the kind is the one it had, else Opus for claude and none for codex."""
+    else its model under the same kind, else the Claude role default or no model for Codex."""
     kind = a.kind or (before.get("kind") if before.get("kind") in KINDS else None) or "claude"
     if a.model:
         return kind, MODEL_IDS.get(a.model, a.model)
     if before.get("model") and before.get("kind") == kind:
         return kind, before["model"]
-    return kind, (MODEL_IDS["opus"] if kind == "claude" else None)
+    if kind != "claude":
+        return kind, None
+    return kind, ANALYST_DEFAULT["model"] if a.role == "analyst" else MODEL_IDS["opus"]
 
 
 def effort_of(a, before):
@@ -111,12 +114,13 @@ def launch(entry, task, event):
     if effort:
         command += ["--effort", effort] if kind == "claude" else ["-c", f'model_reasoning_effort="{effort}"']
     name = terminal_name(entry["name"])
+    started = now()
     result = hc("run", "--bg", "--outlive-parent", "--name", name, "--cwd", entry["cwd"],
                 *label_args(terminal_labels(entry)), "--", *command, task)
     address = result["address"]
     with PANES_HISTORY.open("a") as f:
         row = {k: entry.get(k) for k in ("name", "issue", "kind", "model", "effort")}
-        f.write(json.dumps(dict(row, started=now(), event=event)) + "\n")
+        f.write(json.dumps(dict(row, started=started, event=event)) + "\n")
     log(f"pane {event} {entry['name']} {address} {kind} {model} effort={effort} cwd={entry['cwd']}")
     print(f"{entry['name']} {address} kind={kind} model={model} effort={effort}", flush=True)
     return address
@@ -144,13 +148,15 @@ def start_result(entry, address, task, wait):
             hc("wait", address, "--timeout", str(wait), check=False, timeout=wait + 5)
             result = hc("get", address)
             status = (result.get("status") or {}).get("state")
+            message = result.get("first_message") or {}
             if result.get("state") != "live":
                 sys.exit(f"{entry['name']} exited at startup. Inspect with hc read {address}")
             if message.get("sent") is False and status in ("idle", "done"):
                 hc("send", address, task)
                 return
-    if status in (None, "blocked", "error") or message.get("sent") is False:
-        why = (result.get("status") or {}).get("msg") or message.get("reason") or "blocked at startup"
+    if status in ("blocked", "error") or message.get("sent") is False:
+        why = ((result.get("status") or {}).get("msg") or message.get("reason")
+               or (f"{status} at startup" if status in ("blocked", "error") else "first message was not sent"))
         sys.exit(f"{entry['name']}: {why}. Inspect with hc read {address}")
 
 

@@ -1,56 +1,186 @@
 #!/usr/bin/env -S python3 -I
-"""Sum tokens and estimated cost for an issue from the Claude transcripts of its panes.
+"""Sum token use and estimated Claude cost for an issue from its local pane transcripts.
 
-  pm-cost <issue> [--write] [--session UUID]...     use archived Claude mappings in .pm/run/panes-history.jsonl
-                                                    or an explicitly named PM transcript with --session.
+  pm-cost <issue> [--write] [--session UUID]...     use pane starts in .pm/run/panes-history.jsonl
+                                                    or an explicitly named Claude PM transcript with --session.
                                                     A pane name with several sessions (a rev pane per review round, a
                                                     reset) is shown once per session, numbered: i551-rev#1, i551-rev#2
-  pm-cost --all-since YYYY-MM-DD                     every transcript of this project since that day (weekly trend)
+  pm-cost --all-since YYYY-MM-DD                     every Claude transcript of this project since that day (weekly trend)
 
 Prices ($/MTok): Opus 5.5 4/20, cache read 0.20, cache write 5; Fable 5.1 10/50/0.25/12.5; Sonnet 5.5 2/10/0.20/2.5.
-Codex panes have no transcript here and are not counted. A PM session that ran N issues (pm.json session_issues) is
-counted at 1/N per issue, shown as "pm (1/N)".
+Codex tokens are counted with no price estimate. A PM session that ran N issues (pm.json session_issues)
+is counted at 1/N per issue, shown as "pm (1/N)".
 """
 import argparse
 import datetime as dt
 import glob
 import json
 import os
+import re
 import sys
+from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pmlib import PANES_HISTORY, PMINFO, ROOT, issue_dir, load, now, save
 
 PRICE = {"claude-opus-5-5": (4, 20, 0.20, 5.0), "claude-fable-5-1": (10, 50, 0.25, 12.5), "claude-sonnet-5-5": (2, 10, 0.20, 2.5), "claude-haiku-5-5": (1, 5, 0.10, 1.25)}
 PROJ = os.path.expanduser("~/.claude/projects")
+CODEX = os.path.expanduser(os.environ.get("CODEX_HOME", "~/.codex"))
+CLAUDE_PROJECT = re.sub(r"[^a-zA-Z0-9-]", "-", str(ROOT))
+LAUNCH_TASK = re.compile(rf"^Read {re.escape(str(ROOT))}/\.agents/skills/pm-[^\n]*?\. Your pane name is ([a-z0-9-]+)\.")
 
 
 def session_files(uuid):
     return glob.glob(os.path.join(PROJ, f"*{ROOT.name}*", f"{uuid}.jsonl"))
 
 
+def record_time(row, key):
+    try:
+        return dt.datetime.fromisoformat(row[key].replace("Z", "+00:00")).timestamp()
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+
+
+def json_rows(path, *markers):
+    with open(path, errors="replace") as stream:
+        for line in stream:
+            if markers and not any(marker in line for marker in markers):
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict):
+                yield row
+
+
+def transcript_files(kind):
+    if kind == "claude":
+        yield from glob.iglob(os.path.join(PROJ, f"{CLAUDE_PROJECT}*", "*.jsonl"))
+    elif kind == "codex":
+        yield from glob.iglob(os.path.join(CODEX, "sessions", "*", "*", "*", "rollout-*.jsonl"))
+        yield from glob.iglob(os.path.join(CODEX, "archived_sessions", "rollout-*.jsonl"))
+
+
+def transcript_task(path, kind):
+    """Find the harness launch task in user input, using the checkout named in the task."""
+    for row in json_rows(path, "Your pane name is "):
+        if kind == "claude" and row.get("type") == "user":
+            content = (row.get("message") or {}).get("content")
+        elif kind == "codex" and row.get("type") == "response_item":
+            message = row.get("payload") or {}
+            if message.get("type") != "message" or message.get("role") != "user":
+                continue
+            content = message.get("content")
+        else:
+            continue
+        if isinstance(content, str):
+            texts = [content]
+        else:
+            texts = [block.get("text") for block in content or () if isinstance(block, dict)]
+        for value in texts:
+            if isinstance(value, str) and (match := LAUNCH_TASK.match(value)):
+                return match[1], record_time(row, "timestamp")
+    return None, None
+
+
+def pane_sessions(issue):
+    """(name, kind, session ID, transcript, model) in pane launch order."""
+    try:
+        history = [row for row in json_rows(PANES_HISTORY) if str(row.get("issue")) == issue and row.get("name")]
+    except FileNotFoundError:
+        return []
+    launches = {}
+    matches = {}
+    for index, row in enumerate(history):
+        kind = row.get("kind") or "claude"
+        if session := row.get("session"):
+            if kind == "claude" and (files := session_files(session)):
+                matches[index] = (session, files[0])
+        elif (started := record_time(row, "started")) is not None:
+            launches.setdefault(kind, {}).setdefault(row["name"], []).append((started, index))
+
+    for kind, names in launches.items():
+        earliest = min(stamp for starts in names.values() for stamp, _ in starts)
+        candidates = {}
+        for path in transcript_files(kind):
+            session = os.path.basename(path)[:-6]
+            if kind == "codex":
+                session = session[-36:]  # rollout filenames end in the session UUID
+            if session in candidates:
+                continue
+            try:
+                if os.path.getmtime(path) < earliest - 1:
+                    continue
+                name, stamp = transcript_task(path, kind)
+            except OSError:
+                continue
+            if name in names and stamp is not None:
+                candidates[session] = (stamp, name, path)
+        for session, (stamp, name, path) in sorted(candidates.items(), key=lambda item: item[1][0]):
+            # Old hc rows were timestamped after launching. Allow one second for that boundary.
+            for started, index in reversed(names[name]):
+                if started <= stamp + 1:
+                    matches.setdefault(index, (session, path))
+                    break
+
+    sessions = {}
+    for index, (session, path) in sorted(matches.items()):
+        row = history[index]
+        sessions[session] = (row["name"], row.get("kind") or "claude", session, path, row.get("model"))
+    return list(sessions.values())
+
+
+def summarize_codex(path, model):
+    s = dict(calls=0, out=0, cr=0, cw=0, inp=0, cost=None, ctx_max=0, images=0, models={})
+    previous = None
+    for row in json_rows(path, '"token_count"', '"turn_context"'):
+        payload = row.get("payload") or {}
+        if row.get("type") == "turn_context":
+            model = payload.get("model") or model
+        if row.get("type") != "event_msg" or payload.get("type") != "token_count":
+            continue
+        info = payload.get("info") or {}
+        total = info.get("total_token_usage")
+        usage = info.get("last_token_usage")
+        if not usage or not total or total == previous:
+            continue
+        previous = total
+        inp = usage.get("input_tokens", 0)
+        cached = usage.get("cached_input_tokens", 0)
+        s["calls"] += 1
+        s["inp"] += inp - cached
+        s["out"] += usage.get("output_tokens", 0)
+        s["cr"] += cached
+        s["cw"] += usage.get("cache_write_input_tokens", 0)
+        s["ctx_max"] = max(s["ctx_max"], inp)
+        key = model or "?"
+        s["models"][key] = s["models"].get(key, 0) + 1
+    return s
+
+
 def summarize(path, since=None):
     s = dict(calls=0, out=0, cr=0, cw=0, inp=0, cost=0.0, ctx_max=0, images=0, models={})
-    for line in open(path, errors="replace"):
-        if '"usage"' not in line and '"image"' not in line:
-            continue
-        try:
-            o = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    seen = set()
+    for o in json_rows(path, '"usage"', '"image"'):
         if since and o.get("timestamp", "") < since:
             continue
         m = o.get("message") or {}
         if o.get("type") == "assistant":
-            u = m.get("usage") or {}
+            u = m.get("usage")
+            response = m.get("id")
+            if not u or (response and response in seen):
+                continue
+            if response:
+                seen.add(response)
             model = m.get("model") or "?"
             p = PRICE.get(model, PRICE["claude-opus-5-5"])
             s["calls"] += 1; s["models"][model] = s["models"].get(model, 0) + 1
             inp, out, cr, cw = u.get("input_tokens", 0), u.get("output_tokens", 0), u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0)
             s["inp"] += inp; s["out"] += out; s["cr"] += cr; s["cw"] += cw; s["ctx_max"] = max(s["ctx_max"], inp + cr + cw)
             s["cost"] += (inp * p[0] + out * p[1] + cr * p[2] + cw * p[3]) / 1e6
-        elif o.get("type") == "user" and '"image"' in line:
-            s["images"] += line.count('"type": "image"') + line.count('"type":"image"')
+        elif o.get("type") == "user" and isinstance(m.get("content"), list):
+            s["images"] += sum(block.get("type") == "image" for block in m["content"] if isinstance(block, dict))
     return s
 
 
@@ -70,44 +200,37 @@ def main():
     else:
         if not a.issue:
             sys.exit("issue required")
-        sessions = {}
-        if os.path.exists(PANES_HISTORY):
-            for line in open(PANES_HISTORY):
-                try:
-                    e = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if str(e.get("issue")) == str(a.issue) and e.get("session"):
-                    sessions[e["session"]] = e["name"]
-        # a name with more than one session (a rev opened for each review round, issue 557; a pane reset) is
-        # numbered in the order its sessions began: i551-rev#1, i551-rev#2
-        count = {}
-        for name in sessions.values():
-            count[name] = count.get(name, 0) + 1
-        seen = {}
-        for uuid, name in list(sessions.items()):
+        sessions = [entry for entry in pane_sessions(a.issue) if entry[2] not in a.session]
+        count = Counter(entry[0] for entry in sessions)
+        seen = Counter()
+        for name, kind, session, path, model in sessions:
             if count[name] > 1:
-                seen[name] = seen.get(name, 0) + 1
-                sessions[uuid] = f"{name}#{seen[name]}"
-        for u in a.session:
-            sessions[u] = "pm"
+                seen[name] += 1
+                name = f"{name}#{seen[name]}"
+            s = summarize_codex(path, model) if kind == "codex" else summarize(path)
+            rows.append(dict(name=name, session=session, **s))
         # Historical PM sessions are shared equally across the issues recorded for them.
         session_issues = load(PMINFO, {}).get("session_issues", {})
-        for uuid, name in sessions.items():
-            for f in session_files(uuid):
+        for session in dict.fromkeys(a.session):
+            issues = session_issues.get(session) or [a.issue]
+            n = len(issues) if a.issue in issues else 1
+            name = f"pm (1/{n})" if n > 1 else "pm"
+            for f in session_files(session):
                 s = summarize(f)
-                if name == "pm":
-                    issues = session_issues.get(uuid) or [str(a.issue)]
-                    n = max(1, len(issues)) if str(a.issue) in issues else 1
-                    if n > 1:
-                        s["cost"] = s["cost"] / n
-                        name = f"pm (1/{n})"
-                rows.append(dict(name=name, session=uuid, **s))
+                s["cost"] /= n
+                rows.append(dict(name=name, session=session, **s))
     tot = dict(calls=sum(r["calls"] for r in rows), out=sum(r["out"] for r in rows), cr=sum(r["cr"] for r in rows), cw=sum(r["cw"] for r in rows),
-               cost=round(sum(r["cost"] for r in rows), 2), images=sum(r["images"] for r in rows), panes=len(rows))
-    print(f"panes={tot['panes']} calls={tot['calls']:,} out={tot['out'] / 1e6:.2f}M cache_read={tot['cr'] / 1e9:.2f}B cache_write={tot['cw'] / 1e6:.0f}M images={tot['images']} est=${tot['cost']:,.0f}")
-    for r in sorted(rows, key=lambda r: -r["cost"]):
-        print(f"  {r['name']:18} calls={r['calls']:5} ctx_max={r['ctx_max']:>8,} out={r['out'] / 1e6:5.2f}M img={r['images']:4} ${r['cost']:6,.1f}")
+               cost=round(sum(r["cost"] for r in rows if r["cost"] is not None), 2),
+               images=sum(r["images"] for r in rows), panes=len(rows))
+    estimate = f"${tot['cost']:,.0f}"
+    unpriced = sum(r["cost"] is None for r in rows)
+    if unpriced:
+        tot["unpriced_panes"] = unpriced
+        estimate = "unpriced" if unpriced == len(rows) else f"{estimate} (Claude only, Codex unpriced)"
+    print(f"panes={tot['panes']} calls={tot['calls']:,} out={tot['out'] / 1e6:.2f}M cache_read={tot['cr'] / 1e9:.2f}B cache_write={tot['cw'] / 1e6:.0f}M images={tot['images']} est={estimate}")
+    for r in sorted(rows, key=lambda r: -(r["cost"] or 0)):
+        price = "unpriced" if r["cost"] is None else f"${r['cost']:6,.1f}"
+        print(f"  {r['name']:18} calls={r['calls']:5} ctx_max={r['ctx_max']:>8,} out={r['out'] / 1e6:5.2f}M img={r['images']:4} {price}")
     if a.write and a.issue:
         save(issue_dir(a.issue) / "cost.json", dict(at=now(), total=tot, panes=rows))
         print(f"written {issue_dir(a.issue) / 'cost.json'}")
