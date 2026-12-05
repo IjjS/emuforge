@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { createRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
 import {
@@ -53,6 +53,8 @@ beforeEach(() => {
   logs.mockReset().mockResolvedValue({ items: [group] });
   arnRead.mockReset().mockResolvedValue('arn:queue');
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 function open({
   target,
@@ -349,7 +351,10 @@ it('disables adding a path when there are 100 rows', () => {
       paths: Array.from({ length: 100 }, (_, key) => ({ key, name: String(key), path: '$' })),
     },
   });
-  expect(form.page.findAttributeEditor()?.findAddButton().getElement()).toBeDisabled();
+  const editor = form.page.findAttributeEditor();
+  expect(editor?.findAddButton().getElement()).toHaveAttribute('aria-disabled', 'true');
+  act(() => editor?.findAddButton().click());
+  expect(form.draft().paths).toHaveLength(100);
 });
 
 const standardArn = 'arn:aws:sqs:us-east-1:123456789012:failed';
@@ -379,7 +384,10 @@ it('opens collapsed and offers standard dead-letter queues, optional retries and
   const queue = form.selectNamed('Dead-letter queue');
   expect(queue.findTrigger().getElement()).toHaveTextContent('NoneThe target has no dead-letter queue.');
   act(() => queue.openDropdown());
-  await waitFor(() => expect(queue.findDropdown().getElement()).toHaveTextContent('Loading queues'));
+  await waitFor(() => {
+    expect(send).toHaveBeenCalledOnce();
+    expect(queue.findDropdown().getElement()).toHaveTextContent('Loading queues');
+  });
   await act(async () => answer());
   await waitFor(() =>
     expect(queue.findDropdown().findOptionByValue(standardArn)?.getElement()).toHaveTextContent(`failed${standardArn}`),
@@ -396,7 +404,6 @@ it('opens collapsed and offers standard dead-letter queues, optional retries and
     'Optional. 60 to 86400.',
   );
   expect(form.selectNamed('Role').findTrigger().getElement()).toHaveTextContent('NoneThe target has no role.');
-  send.mockRestore();
 });
 
 it.each([standardArn, fifoArn])('shows held queue %s and identifies a queue outside the list', async (arn) => {
@@ -434,7 +441,6 @@ it.each([standardArn, fifoArn])('shows held queue %s and identifies a queue outs
     expect(trigger).toHaveTextContent(standardArn);
     expect(trigger).not.toHaveTextContent("Not in the emulator's list");
   }
-  send.mockRestore();
 });
 
 it.each([{ RetryPolicy: { MaximumRetryAttempts: 0 } }, { RoleArn: 'arn:aws:iam::123456789012:role/deliver' }])(

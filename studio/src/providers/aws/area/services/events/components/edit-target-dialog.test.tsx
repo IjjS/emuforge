@@ -80,7 +80,7 @@ async function open(read = target, operationUnavailable = false) {
 it('opens with the transformed target and its held delivery settings', async () => {
   const { form } = await open();
   expect(form.getByText('delivery')).toBeVisible();
-  expect(form.getByText(target.Arn ?? '')).toBeVisible();
+  expect(form.getByText('ARN').parentElement).toHaveTextContent(target.Arn ?? '');
   expect(form.getByRole('textbox', { name: 'Message group ID' })).toHaveValue('orders');
   expect(form.getByRole('textbox', { name: 'Input template' })).toHaveValue('{"n": <n>}');
   expect(form.getByRole('textbox', { name: 'JSON path' })).toHaveValue('$.detail.n');
@@ -139,7 +139,7 @@ it('rereads then writes one whole target, preserving focus and preventing dismis
         }),
     )
     .mockResolvedValueOnce({ FailedEntryCount: 0 } as never);
-  const { dialog, form, changeTemplate, save, cancel, onDismiss, onSaved } = await open();
+  const { form, changeTemplate, save, cancel, onDismiss, onSaved } = await open();
   changeTemplate(template);
   save.focus();
   fireEvent.click(save);
@@ -148,7 +148,7 @@ it('rereads then writes one whole target, preserving focus and preventing dismis
   expect(cancel).toBeDisabled();
   expect(form.getByRole('textbox', { name: 'Input template' })).toBeDisabled();
   fireEvent.click(cancel);
-  fireEvent.keyDown(dialog, { key: 'Escape' });
+  fireEvent.keyDown(save, { key: 'Escape', keyCode: 27 });
   expect(onDismiss).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0]?.[0]).toBeInstanceOf(ListTargetsByRuleCommand);
@@ -196,7 +196,8 @@ it('keeps the emulator’s code and reason for a refused placeholder', async () 
   fireEvent.click(save);
   const refusal = await form.findByText(/InputTemplate for target delivery contains invalid placeholder next/);
   expect(refusal).toBeVisible();
-  expect(form.getByText(/PutTargets.*ValidationException/)).toBeVisible();
+  expect(form.getByText('PutTargets failed', { exact: true })).toBeVisible();
+  expect(form.getByText('ValidationException', { exact: true })).toBeVisible();
   expect(onSaved).not.toHaveBeenCalled();
 });
 
@@ -221,9 +222,9 @@ it('starts with Save unavailable when PutTargets is already unavailable', async 
 });
 
 it.each(['Cancel', 'Escape'])('lets %s close an idle dialog', async (action) => {
-  const { cancel, dialog, onDismiss } = await open();
+  const { cancel, save, onDismiss } = await open();
   if (action === 'Cancel') fireEvent.click(cancel);
-  else fireEvent.keyDown(dialog, { key: 'Escape' });
+  else fireEvent.keyDown(save, { key: 'Escape', keyCode: 27 });
   expect(onDismiss).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog')).toBeNull();
 });

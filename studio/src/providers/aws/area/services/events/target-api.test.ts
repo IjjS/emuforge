@@ -87,6 +87,7 @@ it('keeps the failed entry reason when the edit write is refused', async () => {
 it('reports a failed read with its operation and sends nothing', async () => {
   const send = vi.spyOn(EventBridgeClient.prototype, 'send').mockRejectedValueOnce({
     name: 'ValidationException',
+    $fault: 'client',
     message: 'Read refused',
     $metadata: { httpStatusCode: 400 },
   });
