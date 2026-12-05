@@ -94,6 +94,9 @@ test('studio.ecs-request-delete-revisions', async ({ ctx, studio }) => {
   const deleted = await described(ctx, port, first);
   expect(api.statusText(deleted.status as string), 'and describes it as delete in progress').toBe('Delete in progress');
 
+  const deleteRequestedAt = instantOf(deleted.deleteRequestedAt);
+  expect(deleteRequestedAt, 'the emulator reports a delete request time').toBeDefined();
+
   const read = await api.getRevision(studio.endpoint, family, numberOf(first), studio.signal);
   if (!read.found) throw new Error(`getRevision of ${first}: not found`);
   expect(
@@ -103,8 +106,7 @@ test('studio.ecs-request-delete-revisions', async ({ ctx, studio }) => {
       action: api.revisionAction(read.revision.status),
     },
     'getRevision then: found, "Delete in progress", requested at the instant the emulator reports, no action',
-  ).toEqual({ status: 'Delete in progress', deleteRequestedAt: instantOf(deleted.deleteRequestedAt), action: undefined });
-  expect(instantOf(deleted.deleteRequestedAt), 'the emulator reports a delete request time').toBeDefined();
+  ).toEqual({ status: 'Delete in progress', deleteRequestedAt, action: undefined });
 
   const outcome = await api.deleteRevisions(studio.endpoint, [second, third, notHeld], studio.signal);
   expect(outcome.deleted, `deleteRevisions with ${second}, ${third} and ${notHeld}: ${second} alone deleted`).toEqual([second]);
@@ -131,7 +133,8 @@ test('studio.ecs-request-inactive-families', async ({ ctx, studio }) => {
   const { port, prefix, seed } = seeded(ctx, 'rq-inactive');
   const api = await ecsApi(studio);
   const inactive: string[] = [];
-  for (let index = 0; index < 26; index++) {
+  // One past a full page of Studio's (26 at a page of 25), so the gone family below makes the second page hold two.
+  for (let index = 0; index <= api.DEFINITIONS_PAGE_SIZE; index++) {
     const family = `${prefix}-f${padded(index)}`;
     await seed.deregister(await seed.definition(family));
     inactive.push(family);
@@ -155,7 +158,7 @@ test('studio.ecs-request-inactive-families', async ({ ctx, studio }) => {
   expect(page2.nextToken, 'with that token: no token').toBeUndefined();
   expect(
     sorted([...page1.items, ...page2.items]),
-    'together: the 27 families without an active revision once each, not the family with one',
+    'together: the families without an active revision once each, not the family with one',
   ).toEqual(sorted(inactive));
 
   expect(
