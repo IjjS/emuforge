@@ -61,6 +61,7 @@ function RegisterConsumerView({ connection, stream }: { connection: AreaConnecti
   const tagsInput = useRef<TagsFieldRef>(null);
   const { nameError, tags, tagLimit } = checkConsumerForm(form);
   const pending = registering || recheck !== undefined;
+  const showForm = parent !== undefined || pending;
   const unavailable = failure?.kind === 'not-implemented';
   const feedback = failure && actionFailureItem(failure, REGISTER, engineOrigin);
   const emulatorStatus =
@@ -189,7 +190,7 @@ function RegisterConsumerView({ connection, stream }: { connection: AreaConnecti
         <Form
           header={heading}
           actions={
-            (parent !== undefined || pending) && (
+            showForm && (
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
                   variant="link"
@@ -229,44 +230,44 @@ function RegisterConsumerView({ connection, stream }: { connection: AreaConnecti
             {parent !== undefined && active && parent.arn === undefined && (
               <Alert type="error">The stream ARN was not returned.</Alert>
             )}
-            {(parent !== undefined || pending) && (
-              <>
-                <Container header={<Header variant="h2">Consumer</Header>}>
-                  <FormField
-                    label="Consumer name"
-                    constraintText={CONSUMER_NAME_RULE}
-                    errorText={nameRefusal ?? (tried && nameError)}
-                  >
-                    <Input
-                      ref={nameInput}
-                      value={form.name}
-                      ariaRequired
-                      readOnly={pending}
-                      autoComplete={false}
-                      spellcheck={false}
-                      onChange={({ detail }) => {
-                        if (inFlight.current || pending) return;
-                        setNameRefusal(undefined);
-                        setForm((current) => ({ ...current, name: detail.value }));
-                      }}
-                    />
-                  </FormField>
-                </Container>
-                <TagsField
-                  ref={tagsInput}
-                  rows={form.tags}
-                  onChange={(rows) => {
-                    if (!inFlight.current && !pending) setForm((current) => ({ ...current, tags: rows }));
-                  }}
-                  errors={tried ? tags.errors : undefined}
-                  valueErrors={tried ? tags.valueErrors : undefined}
-                  maxRows={MAX_TAGS}
-                  maxRowsReason={TAG_LIMIT_MESSAGE}
-                  disabled={pending}
-                />
-                {tried && tagLimit !== undefined && <Alert type="error">{tagLimit}</Alert>}
-              </>
+            {showForm && (
+              <Container header={<Header variant="h2">Consumer</Header>}>
+                <FormField
+                  label="Consumer name"
+                  constraintText={CONSUMER_NAME_RULE}
+                  errorText={nameRefusal ?? (tried && nameError)}
+                >
+                  <Input
+                    ref={nameInput}
+                    value={form.name}
+                    ariaRequired
+                    readOnly={pending}
+                    autoComplete={false}
+                    spellcheck={false}
+                    onChange={({ detail }) => {
+                      if (inFlight.current || pending) return;
+                      setNameRefusal(undefined);
+                      setForm((current) => ({ ...current, name: detail.value }));
+                    }}
+                  />
+                </FormField>
+              </Container>
             )}
+            {showForm && (
+              <TagsField
+                ref={tagsInput}
+                rows={form.tags}
+                onChange={(rows) => {
+                  if (!inFlight.current && !pending) setForm((current) => ({ ...current, tags: rows }));
+                }}
+                errors={tried ? tags.errors : undefined}
+                valueErrors={tried ? tags.valueErrors : undefined}
+                maxRows={MAX_TAGS}
+                maxRowsReason={TAG_LIMIT_MESSAGE}
+                disabled={pending}
+              />
+            )}
+            {showForm && tried && tagLimit !== undefined && <Alert type="error">{tagLimit}</Alert>}
             {failureAlert}
           </SpaceBetween>
         </Form>
