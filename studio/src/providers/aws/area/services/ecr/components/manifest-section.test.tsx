@@ -49,7 +49,8 @@ it('shows a long line whole in a scroll pane with missing values marked', async 
   send.mockResolvedValue({ images: [{ imageManifest: line }] });
   open();
   const pane = await screen.findByRole('region', { name: 'Manifest text' });
-  expect(pane).toHaveStyle({ overflow: 'auto', 'max-height': '20em' });
+  expect(pane).toHaveStyle({ overflow: 'auto' });
+  expect(pane.style.maxHeight).toBe('20em');
   expect(pane.querySelector('pre')?.textContent).toBe(line);
   expect(screen.getAllByText('-')).toHaveLength(2);
 });
