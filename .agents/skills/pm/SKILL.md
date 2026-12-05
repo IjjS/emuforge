@@ -135,8 +135,10 @@ On `EVENT ready i<id>-plan ISSUE READY feat/<id> report=…`:
 2. Look the change over (`git diff main...feat/<id> --stat`, and what you choose to read). At your own discretion
    look for a further critical fault; file only that, with `pm-issue new --source finder` and its evidence.
 3. `pm-merge <id>` asks for the whole check's record on the head of `feat/<id>` and the passing review records.
-   For the split order, these are the newest `impl` and `tests` records, with the tests-stage exception in
-   the [integration tests reference](../pm-plan/references/integration-tests.md#omit-the-stage). Issues already briefed before issue 619 keep the single final `impl` gate.
+   The issue file must be closed on that branch. For the split order, it asks for the newest `impl` and
+   `tests` records, with the tests-stage exception in the [integration tests reference](../pm-plan/references/integration-tests.md#omit-the-stage).
+   If the branch changes only `tests/integration/` and `issues/` against its merge base with main, the tests
+   review alone is required and the merge records why. Issues already briefed before issue 619 keep the single final `impl` gate.
    It merges when git merges `feat/<id>` into `main` with no
    conflict, however far `main` moved since the whole check: the output then says `behind main`, and the run on
    GitHub Actions checks the merged result. When git stops on a conflict, nothing is merged: tell the plan in one
