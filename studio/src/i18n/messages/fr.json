@@ -1,6 +1,6 @@
 {
   "@name": "Français",
-  "@sameAsEnglish": ["frame.nav"],
+  "@sameAsEnglish": ["frame.nav", "providers.services"],
   "frame.skip": "Aller au contenu",
   "frame.nav": "Studio",
   "frame.home": "Accueil",
