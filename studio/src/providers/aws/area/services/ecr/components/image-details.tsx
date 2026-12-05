@@ -1,9 +1,9 @@
 import Container from '@cloudscape-design/components/container';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 
-import { CopyValue } from '../../../components/copy-value';
 import { creationDateText } from '../../../components/format-date';
 import { ValueText } from '../../../components/value-text';
 import type { ImageRow } from '../image-api';
@@ -15,7 +15,22 @@ export function ImageDetails({ image }: { image: ImageRow }) {
       <KeyValuePairs
         columns={3}
         items={[
-          { label: 'Digest', value: <CopyValue label="Digest" value={image.imageDigest} kind="name" none="-" /> },
+          {
+            label: 'Digest',
+            value: image.imageDigest ? (
+              <CopyToClipboard
+                variant="inline"
+                textToCopy={image.imageDigest}
+                textToDisplay={<ValueText kind="name" value={image.imageDigest} />}
+                copyButtonAriaLabel="Copy digest"
+                copySuccessText="Digest copied"
+                copyErrorText="Digest could not be copied"
+                popoverRenderWithPortal={false}
+              />
+            ) : (
+              '-'
+            ),
+          },
           {
             label: 'Tags',
             value: (

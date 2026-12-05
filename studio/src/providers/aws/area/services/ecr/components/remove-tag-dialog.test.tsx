@@ -90,7 +90,9 @@ it.each(['Cancel', 'Escape', 'Close dialog'])(
     const { opener, confirm } = openDialog(false);
     const dialog = await screen.findByRole('dialog');
     if (control === 'Escape') {
-      fireEvent.keyDown(dialog, { key: 'Escape', keyCode: 27 });
+      const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+      cancel.focus();
+      fireEvent.keyDown(cancel, { key: 'Escape', code: 'Escape', keyCode: 27 });
     } else {
       fireEvent.click(within(dialog).getByRole('button', { name: control }));
     }

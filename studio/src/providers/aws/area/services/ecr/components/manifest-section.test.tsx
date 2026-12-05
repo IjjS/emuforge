@@ -49,7 +49,7 @@ it('shows a long line whole in a scroll pane with missing values marked', async 
   send.mockResolvedValue({ images: [{ imageManifest: line }] });
   open();
   const pane = await screen.findByRole('region', { name: 'Manifest text' });
-  expect(pane).toHaveStyle({ overflow: 'auto', maxHeight: '20em' });
+  expect(pane).toHaveStyle({ overflow: 'auto', 'max-height': '20em' });
   expect(pane.querySelector('pre')?.textContent).toBe(line);
   expect(screen.getAllByText('-')).toHaveLength(2);
 });
@@ -78,26 +78,31 @@ it.each([
   ['engine unreachable', new TypeError('Failed to fetch'), undefined, 'did not answer'],
   [
     'emulator not started',
-    { name: 'EmulatorUnavailable', $metadata: { httpStatusCode: 502 } },
+    { name: 'EmulatorUnavailable', $fault: 'client', $metadata: { httpStatusCode: 502 } },
     'not_started',
     'Not started on port',
   ],
   [
     'emulator unreachable',
-    { name: 'EmulatorUnavailable', $metadata: { httpStatusCode: 502 } },
+    { name: 'EmulatorUnavailable', $fault: 'client', $metadata: { httpStatusCode: 502 } },
     'connect_error',
     'Not answering at',
   ],
   ['unimplemented', { $metadata: { httpStatusCode: 501 } }, undefined, 'for BatchGetImage'],
   [
     'denied',
-    { name: 'AccessDeniedException', $metadata: { httpStatusCode: 403 }, message: 'Manifest access refused' },
+    {
+      name: 'AccessDeniedException',
+      $fault: 'client',
+      $metadata: { httpStatusCode: 403 },
+      message: 'Manifest access refused',
+    },
     undefined,
     'Manifest access refused',
   ],
   [
     'refused',
-    { name: 'ServerException', $metadata: { httpStatusCode: 500 }, message: 'Manifest read refused' },
+    { name: 'ServerException', $fault: 'client', $metadata: { httpStatusCode: 500 }, message: 'Manifest read refused' },
     undefined,
     'Manifest read refused',
   ],

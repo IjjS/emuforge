@@ -26,10 +26,11 @@ const emulator = { endpoint: 'https://127.0.0.1:9330', port: 9330 };
 const send = vi.fn<(command: { input: object }) => Promise<object>>();
 const imageId = { imageDigest: digest };
 const manifest = { images: [{ imageManifest: '{}' }] };
-const notFound = { name: 'ImageNotFoundException', $metadata: { httpStatusCode: 400 } };
+const notFound = { name: 'ImageNotFoundException', $fault: 'client', $metadata: { httpStatusCode: 400 } };
 const unavailable = { $metadata: { httpStatusCode: 501 } };
 const denied = {
   name: 'AccessDeniedException',
+  $fault: 'client',
   $metadata: { httpStatusCode: 403 },
   message: 'The engine refused access',
 };
@@ -193,7 +194,7 @@ it.each([
   ['ImageNotFoundException', 'Image not found', 'Go to repository', repositoryPath(name)],
   ['RepositoryNotFoundException', 'Repository not found', 'Go to Repositories', '/aws/ecr/repositories'],
 ])('shows %s without requesting a section', async (code, title, link, href) => {
-  readImage.mockRejectedValueOnce({ name: code, $metadata: { httpStatusCode: 400 } });
+  readImage.mockRejectedValueOnce({ name: code, $fault: 'client', $metadata: { httpStatusCode: 400 } });
   open();
   expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: link })).toHaveAttribute('href', href);
@@ -204,13 +205,13 @@ it.each([
   ['engine unreachable', new TypeError('Failed to fetch'), undefined, 'did not answer'],
   [
     'emulator not started',
-    { name: 'EmulatorUnavailable', $metadata: { httpStatusCode: 502 } },
+    { name: 'EmulatorUnavailable', $fault: 'client', $metadata: { httpStatusCode: 502 } },
     'not_started',
     'Not started on port',
   ],
   [
     'emulator unreachable',
-    { name: 'EmulatorUnavailable', $metadata: { httpStatusCode: 502 } },
+    { name: 'EmulatorUnavailable', $fault: 'client', $metadata: { httpStatusCode: 502 } },
     'connect_error',
     'Not answering at',
   ],
@@ -218,7 +219,7 @@ it.each([
   ['denied', denied, undefined, 'The engine refused access'],
   [
     'refused',
-    { name: 'ServerException', $metadata: { httpStatusCode: 500 }, message: 'Image read refused' },
+    { name: 'ServerException', $fault: 'client', $metadata: { httpStatusCode: 500 }, message: 'Image read refused' },
     undefined,
     'Image read refused',
   ],
@@ -241,6 +242,7 @@ it.each([
 it('isolates a manifest failure and refreshes the image and manifest together', async () => {
   readManifest.mockRejectedValueOnce({
     name: 'ServerException',
+    $fault: 'client',
     $metadata: { httpStatusCode: 500 },
     message: 'Bad manifest',
   });
@@ -391,14 +393,14 @@ it.each([
   [
     'delete',
     'BatchDeleteImage',
-    { name: 'EmulatorTimeout', $metadata: { httpStatusCode: 504 }, message: 'Emulator timed out' },
+    { name: 'EmulatorTimeout', $fault: 'client', $metadata: { httpStatusCode: 504 }, message: 'Emulator timed out' },
     'Emulator timed out',
     false,
   ],
   [
     'delete',
     'BatchDeleteImage',
-    { name: 'ServerException', $metadata: { httpStatusCode: 500 }, message: 'Other refusal' },
+    { name: 'ServerException', $fault: 'client', $metadata: { httpStatusCode: 500 }, message: 'Other refusal' },
     'Other refusal',
     false,
   ],
