@@ -7,6 +7,7 @@ import {
   getRevision,
   listFamilies,
   listRevisions,
+  type FamilyStatus,
   type RevisionRead,
   type RevisionRow,
   type RevisionStatus,
@@ -17,14 +18,18 @@ import { ECS_KEYS, type EcsRead } from './queries';
 // reads them again by those roots. Every read is a request of its own on every mount, "Refresh" and "Retry", under a
 // key that holds every filter and token; a read no longer wanted is aborted, and its late answer changes nothing shown.
 
-/** S7: the active families, a page at a time on the API's tokens; a changed prefix starts from page 1. */
-export function useFamilyListing(endpoint: string | undefined, prefix: string): TokenListing<string> {
+/** S7: families of one status, a page at a time; a changed status or prefix starts from page 1. */
+export function useFamilyListing(
+  endpoint: string | undefined,
+  prefix: string,
+  status: FamilyStatus = 'ACTIVE',
+): TokenListing<string> {
   return useTokenListing({
-    key: ECS_KEYS.families(prefix),
+    key: ECS_KEYS.families(status, prefix),
     endpoint,
     operation: DEFINITION_OPERATIONS.listTaskDefinitionFamilies,
     read: async (at, token, signal) => {
-      const page = await listFamilies(at, prefix, token, signal);
+      const page = await listFamilies(at, prefix, token, signal, status);
       return page.nextToken === undefined ? { items: page.items } : { items: page.items, next: page.nextToken };
     },
   });

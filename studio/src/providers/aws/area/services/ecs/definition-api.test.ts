@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../lib/aws/client-factory';
 import { RequestError } from '../../../../../lib/aws/request';
-import { getRevision, listFamilies, listRevisions } from './definition-api';
+import { getRevision, listFamilies, listRevisions, revisionAction } from './definition-api';
 
 // The test plays the engine behind the page's `fetch`: its session route, and ECS's JSON 1.1 (`POST /`, the
 // operation in `X-Amz-Target`), as the emulator answers it.
@@ -66,6 +66,15 @@ describe('a page of families', () => {
     answer = () => ok({ families: ['web'] });
     expect(await listFamilies(endpoint, 'we', undefined, signal())).toEqual({ items: ['web'] });
     expect(sent[1]?.body).toEqual({ status: 'ACTIVE', maxResults: 25, familyPrefix: 'we' });
+  });
+
+  it('passes the inactive status, prefix and token, omitting an empty prefix', async () => {
+    await listFamilies(endpoint, 'we', 'tok-1', signal(), 'INACTIVE');
+    await listFamilies(endpoint, '', undefined, signal(), 'INACTIVE');
+    expect(sent.map(({ body }) => body)).toEqual([
+      { status: 'INACTIVE', familyPrefix: 'we', maxResults: 25, nextToken: 'tok-1' },
+      { status: 'INACTIVE', maxResults: 25 },
+    ]);
   });
 });
 
@@ -154,6 +163,30 @@ describe('one revision', () => {
     expect(raw.family).toBe('web');
   });
 
+  it('reads the deregistration and deletion timestamps as dates', async () => {
+    answer = () => ok({ taskDefinition: { deregisteredAt: 1795000000, deleteRequestedAt: 1795000010 } });
+    await expect(getRevision(endpoint, 'web', 2, signal())).resolves.toMatchObject({
+      found: true,
+      revision: {
+        deregisteredAt: new Date(1795000000 * 1000),
+        deleteRequestedAt: new Date(1795000010 * 1000),
+      },
+    });
+  });
+
+  it.each([{}, { deregisteredAt: 1e16, deleteRequestedAt: -1e16 }])(
+    'omits absent or invalid dates (%j)',
+    async (dates) => {
+      answer = () => ok({ taskDefinition: dates });
+      const read = await getRevision(endpoint, 'web', 2, signal());
+      expect(read.found).toBe(true);
+      if (read.found) {
+        expect(read.revision).not.toHaveProperty('deregisteredAt');
+        expect(read.revision).not.toHaveProperty('deleteRequestedAt');
+      }
+    },
+  );
+
   it('ClientException "Unable to describe task definition." is not found; another refusal is the failure', async () => {
     answer = () => refusal('ClientException', 'Unable to describe task definition.');
     expect(await getRevision(endpoint, 'web', 9, signal())).toEqual({ found: false });
@@ -170,5 +203,17 @@ describe('one revision', () => {
       code: 'ClientException',
       message: 'Something else went wrong.',
     });
+  });
+});
+
+describe('revisionAction', () => {
+  it.each([
+    ['ACTIVE', 'deregister'],
+    ['INACTIVE', 'delete'],
+    ['DELETE_IN_PROGRESS', undefined],
+    ['', undefined],
+    ['UNKNOWN', undefined],
+  ])('maps %j to %j', (status, action) => {
+    expect(revisionAction(status)).toBe(action);
   });
 });
