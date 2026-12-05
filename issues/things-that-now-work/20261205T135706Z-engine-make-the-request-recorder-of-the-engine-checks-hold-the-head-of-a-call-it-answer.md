@@ -4,7 +4,7 @@ Issue-Module: engine
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: engine|integration.request-recorder|records-no-head
-Issue-Check-Ids: engine.relay-no-secret-in-output
+Issue-Check-Ids: engine.relay-no-secret-in-output,engine.relay-stays-on-loopback,engine.relay-s3-signed-chunk-above-cap-ends-cleanly,engine.relay-early-answer-matches-direct
 Issue-Commit: a388ad74a31387f18065e38d788f8969e321716c
 
 # Make the request recorder of the engine checks hold the head of a call it answered
