@@ -483,7 +483,7 @@ describe('revision actions', () => {
 
     await confirmChange('Delete');
 
-    await waitFor(() => expect(flashTexts()).toEqual([`Revision ${value} deleted.`]));
+    await waitFor(() => expect(flashTexts()).toEqual([`Deletion of revision ${value} requested.`]));
     expect(changes.deleteRevisions).toHaveBeenCalledWith(ENGINE, [value], expect.any(AbortSignal));
     expect(router.state.location.pathname).toBe(familyPath);
   });
