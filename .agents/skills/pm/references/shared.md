@@ -201,5 +201,6 @@ events table: the `pm`'s in the PM skill (Events), a plan's in its [events refer
 
 ## Model and kind
 
-Whatever you were started as: Opus unless the owner names another model for the session, at the effort `pm-pane`
-gave you (`--effort`, else your role's: `high`, a worker `medium`). These rules and the reporting lines are the same for every agent kind.
+The default Claude model is Opus, with Sonnet 5.5 for the analyst. The default effort is `high`, with
+`medium` for a worker. The PM can specify a model and effort at launch. These rules and the reporting lines
+are the same for every agent kind.
