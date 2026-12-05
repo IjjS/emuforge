@@ -136,8 +136,11 @@ function ConsumerView({ connection, stream, name }: { connection: AreaConnection
     content = (
       <SpaceBetween size="l">
         <ConsumerDetails consumer={consumer} stream={stream} />
-        <SpaceBetween size="xs">
-          <Box textAlign="right">
+        <TagsTable
+          connection={connection}
+          state={tags}
+          onRetry={refreshTags}
+          headerActions={
             <Button
               disabled={tagReason !== undefined}
               disabledReason={tagReason}
@@ -147,9 +150,8 @@ function ConsumerView({ connection, stream, name }: { connection: AreaConnection
             >
               Manage tags
             </Button>
-          </Box>
-          <TagsTable connection={connection} state={tags} onRetry={refreshTags} />
-        </SpaceBetween>
+          }
+        />
       </SpaceBetween>
     );
   }

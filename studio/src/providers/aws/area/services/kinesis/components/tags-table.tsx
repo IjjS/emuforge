@@ -1,6 +1,7 @@
 import Box from '@cloudscape-design/components/box';
 import Header from '@cloudscape-design/components/header';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
+import type { ReactNode } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { Tag } from '../../../components/tags';
@@ -29,14 +30,20 @@ export function TagsTable({
   connection,
   state,
   onRetry,
+  headerActions,
 }: {
   connection: AreaConnection;
   state: StreamTagsState;
   onRetry: () => void;
+  headerActions?: ReactNode;
 }) {
   return (
     <Table
-      header={<Header variant="h2">Tags</Header>}
+      header={
+        <Header variant="h2" actions={headerActions}>
+          Tags
+        </Header>
+      }
       items={state.kind === 'ready' ? state.tags : []}
       trackBy="key"
       columnDefinitions={columns}
