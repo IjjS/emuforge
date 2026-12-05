@@ -10,7 +10,6 @@ import { useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { readFailureState } from '../../../components/failure-states';
-import { NameText } from '../../../components/name-text';
 import { usePageFlash } from '../../../components/page-flash';
 import { usePageHelp } from '../../../components/page-help';
 import { useShowsResources } from '../../../components/page-resources';
@@ -50,7 +49,7 @@ export function ZonesPage({ connection }: { connection: AreaConnection }) {
         type: 'success',
         content: (
           <>
-            Hosted zone <NameText name={name} /> deleted.
+            Hosted zone <ValueText kind="name" value={name} /> deleted.
           </>
         ),
       },
@@ -66,7 +65,7 @@ export function ZonesPage({ connection }: { connection: AreaConnection }) {
       minWidth: '18ch',
       cell: ({ id, name }) => (
         <Link href={zonePath(id)} onFollow={follow}>
-          <NameText name={name} />
+          <ValueText kind="name" value={name} />
         </Link>
       ),
     },

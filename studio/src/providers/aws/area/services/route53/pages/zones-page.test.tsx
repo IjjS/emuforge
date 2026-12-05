@@ -103,7 +103,7 @@ function tableLink(row: number) {
 }
 
 function tableAction(name: string) {
-  return within(table().getElement()).getByRole('button', { name, exact: true });
+  return within(table().getElement()).getByRole('button', { name });
 }
 
 function emptyState() {
@@ -113,14 +113,14 @@ function emptyState() {
 }
 
 function select(name = 'Select orders.test. (Z2)') {
-  fireEvent.click(screen.getByRole('radio', { name, exact: true }));
+  fireEvent.click(screen.getByRole('radio', { name }));
 }
 
 async function openDelete() {
-  await screen.findByRole('link', { name: 'orders.test.', exact: true });
+  await screen.findByRole('link', { name: 'orders.test.' });
   select();
   fireEvent.click(tableAction('Delete'));
-  return within(await screen.findByRole('dialog', { name: 'Delete hosted zone?', exact: true }));
+  return within(await screen.findByRole('dialog', { name: 'Delete hosted zone?' }));
 }
 
 interface ListedPage {
@@ -191,7 +191,7 @@ it('offers Create hosted zone in the first empty page', async () => {
   const { router } = open();
   await screen.findByText('No hosted zones', { exact: true });
   expect(emptyState().getByText('The emulator holds no hosted zones.', { exact: true })).toBeVisible();
-  fireEvent.click(emptyState().getByRole('link', { name: 'Create hosted zone', exact: true }));
+  fireEvent.click(emptyState().getByRole('link', { name: 'Create hosted zone' }));
   expect(router.state.location.pathname).toBe(createPath);
 });
 
@@ -199,10 +199,10 @@ it('marks an empty further page as the end and keeps Create in the header', asyn
   list.mockResolvedValueOnce({ HostedZones: [first], IsTruncated: true, NextMarker: 'next' });
   list.mockResolvedValueOnce({ HostedZones: [] });
   open();
-  await screen.findByRole('link', { name: first.Name, exact: true });
+  await screen.findByRole('link', { name: first.Name });
   fireEvent.click(tableAction('Next page'));
   await screen.findByText('No more hosted zones', { exact: true });
-  expect(emptyState().queryByRole('link', { name: 'Create hosted zone', exact: true })).toBeNull();
+  expect(emptyState().queryByRole('link', { name: 'Create hosted zone' })).toBeNull();
 });
 
 const operation = 'ListHostedZones';
@@ -257,14 +257,14 @@ it.each(failures)('shows the $label read state', async ({ failure, connection, t
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent(text);
   if (detail !== undefined) expect(alert).toHaveTextContent(detail);
-  expect(emptyState().getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+  expect(emptyState().getByRole('button', { name: 'Try again' })).toBeVisible();
 });
 
 it('retries a failed read and shows a subsequent successful page', async () => {
   list.mockRejectedValueOnce(new RequestError(engineDown));
   open();
-  fireEvent.click(await screen.findByRole('button', { name: 'Try again', exact: true }));
-  expect(await screen.findByRole('link', { name: first.Name, exact: true })).toBeVisible();
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('link', { name: first.Name })).toBeVisible();
   expect(list).toHaveBeenCalledTimes(2);
 });
 
@@ -272,11 +272,11 @@ it('uses the marker on Next and reads the first page again on Previous', async (
   list.mockResolvedValueOnce({ HostedZones: [first], IsTruncated: true, NextMarker: 'next' });
   list.mockResolvedValueOnce({ HostedZones: [second] });
   open();
-  await screen.findByRole('link', { name: first.Name, exact: true });
+  await screen.findByRole('link', { name: first.Name });
   fireEvent.click(tableAction('Next page'));
-  await screen.findByRole('link', { name: second.Name, exact: true });
+  await screen.findByRole('link', { name: second.Name });
   fireEvent.click(tableAction('Previous page'));
-  await screen.findByRole('link', { name: first.Name, exact: true });
+  await screen.findByRole('link', { name: first.Name });
   expect(list.mock.calls.map(([input]) => input)).toStrictEqual([
     { MaxItems: 100 },
     { MaxItems: 100, Marker: 'next' },
@@ -286,7 +286,7 @@ it('uses the marker on Next and reads the first page again on Previous', async (
 
 it('enables Delete only with a selected zone', async () => {
   open();
-  await screen.findByRole('link', { name: first.Name, exact: true });
+  await screen.findByRole('link', { name: first.Name });
   expect(tableAction('Delete')).toBeDisabled();
   select();
   expect(tableAction('Delete')).toBeEnabled();
@@ -294,7 +294,7 @@ it('enables Delete only with a selected zone', async () => {
 
 it('leads from the header to Create hosted zone', () => {
   const { router } = open();
-  fireEvent.click(screen.getByRole('link', { name: 'Create hosted zone', exact: true }));
+  fireEvent.click(screen.getByRole('link', { name: 'Create hosted zone' }));
   expect(router.state.location.pathname).toBe(createPath);
 });
 
@@ -303,9 +303,9 @@ it.each([false, true])('refreshes the shown page and clears selection when the z
   list.mockResolvedValueOnce({ HostedZones: [first] });
   list.mockResolvedValueOnce({ HostedZones: vanished ? [] : [first] });
   open();
-  await screen.findByRole('link', { name: second.Name, exact: true });
+  await screen.findByRole('link', { name: second.Name });
   fireEvent.click(tableAction('Next page'));
-  await screen.findByRole('link', { name: first.Name, exact: true });
+  await screen.findByRole('link', { name: first.Name });
   select();
   expect(tableAction('Delete')).toBeEnabled();
   fireEvent.click(tableAction('Refresh'));
@@ -313,7 +313,7 @@ it.each([false, true])('refreshes the shown page and clears selection when the z
     expect(list).toHaveBeenNthCalledWith(3, { MaxItems: 100, Marker: 'next' }, expect.any(AbortSignal)),
   );
   if (vanished) await screen.findByText('No more hosted zones', { exact: true });
-  else await screen.findByRole('link', { name: first.Name, exact: true });
+  else await screen.findByRole('link', { name: first.Name });
   expect(tableAction('Delete')).toBeDisabled();
   expect(screen.queryByRole('radio', { checked: true })).toBeNull();
 });
@@ -324,14 +324,14 @@ it('opens Delete for the selected ID and name, announces success, and rereads wi
   const { flash } = open();
   const dialog = await openDelete();
   expect(dialog.getByText(/is removed from your local emulator/)).toHaveTextContent('orders.test. (Z2) is removed');
-  const input = dialog.getByRole('textbox', { name: "To confirm, type the hosted zone's name.", exact: true });
+  const input = dialog.getByRole('textbox', { name: "To confirm, type the hosted zone's name." });
   fireEvent.change(input, { target: { value: first.Name } });
-  const button = dialog.getByRole('button', { name: 'Delete', exact: true });
+  const button = dialog.getByRole('button', { name: 'Delete' });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(await screen.findByRole('link', { name: second.Name, exact: true })).toBeVisible();
-  expect(screen.queryByRole('link', { name: first.Name, exact: true })).toBeNull();
+  expect(await screen.findByRole('link', { name: second.Name })).toBeVisible();
+  expect(screen.queryByRole('link', { name: first.Name })).toBeNull();
   expect(flash).toHaveBeenCalledOnce();
   const result = flash.mock.calls[0]?.[0] as [{ content: React.ReactNode }];
   const message = render(<>{result[0].content}</>);
@@ -357,10 +357,10 @@ it('keeps the post-delete result when an earlier list read answers afterwards', 
     });
   });
   expect(list).toHaveBeenCalledTimes(2);
-  fireEvent.change(dialog.getByRole('textbox', { name: "To confirm, type the hosted zone's name.", exact: true }), {
+  fireEvent.change(dialog.getByRole('textbox', { name: "To confirm, type the hosted zone's name." }), {
     target: { value: first.Name },
   });
-  const button = dialog.getByRole('button', { name: 'Delete', exact: true });
+  const button = dialog.getByRole('button', { name: 'Delete' });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -378,7 +378,7 @@ it('rereads and clears selection when a gone zone dialog is closed', async () =>
   open();
   const dialog = await openDelete();
   await dialog.findByText('This hosted zone is no longer in the emulator.', { exact: true });
-  fireEvent.click(dialog.getByRole('button', { name: 'Cancel', exact: true }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(tableLink(1)).toHaveTextContent(second.Name));
   expect(list).toHaveBeenCalledTimes(2);
   expect(tableAction('Delete')).toBeDisabled();

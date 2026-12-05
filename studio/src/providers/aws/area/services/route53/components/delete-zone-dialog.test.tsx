@@ -82,12 +82,12 @@ function open() {
 }
 
 async function controls() {
-  const element = await screen.findByRole('dialog', { name: 'Delete hosted zone?', exact: true });
+  const element = await screen.findByRole('dialog', { name: 'Delete hosted zone?' });
   const dialog = within(element);
-  const field = dialog.getByRole('textbox', { name: label, exact: true });
-  const action = dialog.getByRole('button', { name: 'Delete', exact: true });
-  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
-  const close = dialog.getByRole('button', { name: 'Close dialog', exact: true });
+  const field = dialog.getByRole('textbox', { name: label });
+  const action = dialog.getByRole('button', { name: 'Delete' });
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  const close = dialog.getByRole('button', { name: 'Close dialog' });
   return { field, action, cancel, close, dialog };
 }
 
@@ -152,7 +152,12 @@ it('sends just one delete while the operation is pending and reports its success
   );
   const { onDeleted } = open();
   const { action, field } = await confirm();
-  expect(createWrapper(action).findButton()?.findLoadingIndicator()?.getElement()).toBeVisible();
+  const actionWrapper = createWrapper()
+    .findModal()
+    ?.findFooter()
+    ?.findAllButtons()
+    .find((button) => button.getElement() === action);
+  expect(actionWrapper?.findLoadingIndicator()?.getElement()).toBeVisible();
   fireEvent.click(action);
   fireEvent.keyDown(field, { key: 'Enter', code: 'Enter' });
   expect(remove).toHaveBeenCalledExactlyOnceWith({ Id: id });
@@ -194,9 +199,12 @@ it('shows the read failure and allows retrying the read before deleting', async 
   open();
   const { action, field, dialog } = await controls();
   type(field);
-  expect(await dialog.findByRole('alert')).toHaveTextContent('InvalidInput: Unable to read the zone.');
+  await waitFor(() => {
+    const alert = createWrapper().findModal()?.findContent().findAlert();
+    expect(alert?.findContent()?.getElement()).toHaveTextContent('InvalidInput: Unable to read the zone.');
+  });
   expect(action).toBeDisabled();
-  fireEvent.click(dialog.getByRole('button', { name: 'Try again', exact: true }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(action).toBeEnabled());
   expect(read).toHaveBeenCalledTimes(2);
 });
@@ -204,10 +212,12 @@ it('shows the read failure and allows retrying the read before deleting', async 
 it('keeps the dialog open with the entered text after another delete refusal', async () => {
   remove.mockRejectedValueOnce(refusal('InvalidInput', 400, 'Unable to delete the zone.'));
   const { onDeleted } = open();
-  const { action, field, dialog } = await confirm();
-  const alert = await dialog.findByRole('alert');
-  expect(alert).toHaveTextContent('DeleteHostedZone failed');
-  expect(alert).toHaveTextContent('InvalidInput: Unable to delete the zone.');
+  const { action, field } = await confirm();
+  await waitFor(() => {
+    const alert = createWrapper().findModal()?.findContent().findAlert();
+    expect(alert?.findHeader()?.getElement()).toHaveTextContent('DeleteHostedZone failed');
+    expect(alert?.findContent()?.getElement()).toHaveTextContent('InvalidInput: Unable to delete the zone.');
+  });
   expect(field).toHaveValue(name);
   expect(action).toBeEnabled();
   expect(onDeleted).not.toHaveBeenCalled();
@@ -236,7 +246,7 @@ it.each(['cancel', 'escape', 'close'] as const)(
     expect(onGone).not.toHaveBeenCalled();
     expect(onDeleted).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Open dialog', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open dialog' }));
     const reopened = await controls();
     expect(reopened.field).toHaveValue('');
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));

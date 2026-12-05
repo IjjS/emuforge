@@ -9,7 +9,6 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, readFailureState } from '../../../components/failure-states';
-import { NameText } from '../../../components/name-text';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
@@ -122,8 +121,8 @@ export function DeleteZoneDialog({ id, name, connection, onDeleted, onGone, onDi
       header="Delete hosted zone?"
       body={
         <>
-          <NameText name={name} /> (<ValueText kind="name" value={id} />) is removed from your local emulator. This
-          cannot be undone.
+          <ValueText kind="name" value={name} /> (<ValueText kind="name" value={id} />) is removed from your local
+          emulator. This cannot be undone.
         </>
       }
       label="To confirm, type the hosted zone's name."
