@@ -122,9 +122,10 @@ function zoneType(type: 'Public' | 'Private') {
 }
 
 async function chooseVpc(id = 'vpc-1') {
-  fireEvent.click(vpcTrigger());
-  await waitFor(() => expect(option(id)).toBeInTheDocument());
-  fireEvent.click(required(option(id)));
+  const select = vpcSelect();
+  fireEvent.mouseDown(select.findTrigger().getElement());
+  await waitFor(() => expect(option(id) !== undefined, id).toBe(true));
+  select.selectOptionByValue(id);
 }
 
 const nameInput = () => screen.getByRole('textbox', { name: 'Name' });
@@ -133,6 +134,7 @@ const submit = () => screen.getByRole('button', { name: 'Create hosted zone' });
 const cancel = () => screen.getByRole('button', { name: 'Cancel' });
 const typeName = (value = 'Example.test') => fireEvent.change(nameInput(), { target: { value } });
 const errorOf = (label: string) => field(label).findError()?.getElement();
+const fieldIsFocused = (element: HTMLElement) => element.ownerDocument.activeElement === element;
 const constraintOf = (label: string) => field(label).findConstraint()?.getElement();
 
 function refuse(failure: RequestFailure) {
@@ -171,13 +173,15 @@ it('reads VPCs each time the Private choice is opened and discards the choice on
   zoneType('Private');
   expect(vpcTrigger()).toBeEnabled();
   expect(listVpcs).not.toHaveBeenCalled();
-  fireEvent.click(vpcTrigger());
-  await waitFor(() => expect(option('vpc-1')).toHaveTextContent('Internal'));
-  expect(option('vpc-1')).toHaveTextContent('10.0.0.0/16');
-  expect(option('vpc-1')).toHaveTextContent('Default VPC');
-  expect(option('vpc-2')).toHaveTextContent(/^vpc-2$/);
+  fireEvent.mouseDown(vpcTrigger());
+  await waitFor(() => expect(option('vpc-1')?.textContent).toContain('Internal'));
+  expect(option('vpc-1')?.textContent).toContain('10.0.0.0/16');
+  expect(option('vpc-1')?.textContent).toContain('Default VPC');
+  expect(option('vpc-2')?.textContent).toBe('vpc-2');
   expect(listVpcs.mock.calls[0]?.[0]).toBeInstanceOf(DescribeVpcsCommand);
-  await act(() => fireEvent.click(vpcTrigger()));
+  await act(async () => {
+    fireEvent.mouseDown(vpcTrigger());
+  });
   await chooseVpc();
   expect(listVpcs).toHaveBeenCalledTimes(2);
   expect(vpcTrigger()).toHaveTextContent('vpc-1');
@@ -192,7 +196,7 @@ it('shows the empty list for a Private zone without any available VPCs', async (
   listVpcs.mockResolvedValueOnce({ Vpcs: [] });
   open();
   zoneType('Private');
-  fireEvent.click(vpcTrigger());
+  fireEvent.mouseDown(vpcTrigger());
   expect(await screen.findByText('No VPCs in the emulator')).toBeInTheDocument();
 });
 
@@ -208,10 +212,10 @@ it('shows a failed VPC read with Retry, then shows the retried result', async ()
   open();
   zoneType('Private');
   const select = vpcSelect();
-  fireEvent.click(select.findTrigger().getElement());
+  fireEvent.mouseDown(select.findTrigger().getElement());
   expect(await screen.findByText(/The VPCs could not be loaded: InvalidInput: VPC read refused/)).toBeInTheDocument();
   fireEvent.click(required(select.findErrorRecoveryButton()).getElement());
-  await waitFor(() => expect(option('vpc-1')).toBeInTheDocument());
+  await waitFor(() => expect(option('vpc-1')?.textContent).toContain('vpc-1'));
   expect(listVpcs).toHaveBeenCalledTimes(2);
 });
 
@@ -226,7 +230,7 @@ it.each([
   fireEvent.change(commentInput(), { target: { value: 'x'.repeat(257) } });
   fireEvent.click(submit());
   expect(errorOf('Name')).toHaveTextContent(message);
-  expect(nameInput()).toHaveFocus();
+  expect(fieldIsFocused(nameInput()), 'nameInput has focus').toBe(true);
   expect(constraintOf('Name')).toHaveTextContent(NAME_RULE);
   expect(create).not.toHaveBeenCalled();
   expect(listVpcs).not.toHaveBeenCalled();
@@ -239,38 +243,29 @@ it('focuses Comment before VPC when both are invalid, then focuses VPC after fix
   fireEvent.change(commentInput(), { target: { value: 'x'.repeat(257) } });
   fireEvent.click(submit());
   expect(errorOf('Comment')).toHaveTextContent('The comment is longer than 256 characters.');
-  expect(commentInput()).toHaveFocus();
+  expect(fieldIsFocused(commentInput()), 'commentInput has focus').toBe(true);
   expect(constraintOf('Comment')).toHaveTextContent(COMMENT_RULE);
   fireEvent.change(commentInput(), { target: { value: 'c' } });
   fireEvent.click(submit());
   expect(errorOf('VPC')).toHaveTextContent('Choose a VPC.');
-  expect(vpcTrigger()).toHaveFocus();
+  expect(fieldIsFocused(vpcTrigger()), 'vpcTrigger has focus').toBe(true);
   expect(create).not.toHaveBeenCalled();
   expect(listVpcs).not.toHaveBeenCalled();
 });
 
 it('sends one public request, keeps focus while pending, and hands over success with the answer’s name', async () => {
-  let markDispatched!: () => void;
   let resolveReply!: (value: typeof CREATED) => void;
-  const dispatched = new Promise<void>((resolve) => {
-    markDispatched = resolve;
-  });
   const reply = new Promise<typeof CREATED>((resolve) => {
     resolveReply = resolve;
   });
-  create.mockImplementationOnce(() => {
-    markDispatched();
-    return reply;
-  });
+  create.mockReturnValueOnce(reply);
   const { router, handOver } = open();
   typeName();
   const button = submit();
   const form = required(button.closest('form'));
   button.focus();
-  await act(async () => {
-    fireEvent.click(button);
-    await dispatched;
-  });
+  fireEvent.click(button);
+  await waitFor(() => expect(create.mock.calls.length).toBe(1));
   const submitControl = required(
     createWrapper(form)
       .findAllButtons()
@@ -323,13 +318,13 @@ it('keeps and focuses a refused Name, renders the message as text, and clears it
   typeName();
   fireEvent.click(submit());
   await waitFor(() => expect(errorOf('Name')).toHaveTextContent(message));
-  expect(errorOf('Name')?.querySelector('b')).toBeNull();
-  expect(nameInput()).toHaveFocus();
+  expect(errorOf('Name')?.querySelector('b') === null, 'refusal is text').toBe(true);
+  expect(fieldIsFocused(nameInput()), 'nameInput has focus').toBe(true);
   expect(nameInput()).toHaveValue('Example.test');
   expect(handOver).not.toHaveBeenCalled();
   expect(router.state.location.pathname).toBe(CREATE_PATH);
   typeName('different.test');
-  expect(errorOf('Name')).toBeUndefined();
+  expect(errorOf('Name')?.textContent).toBeUndefined();
 });
 
 it('keeps and focuses a refused VPC, and clears its message when the choice is edited', async () => {
@@ -340,12 +335,12 @@ it('keeps and focuses a refused VPC, and clears its message when the choice is e
   await chooseVpc();
   fireEvent.click(submit());
   await waitFor(() => expect(errorOf('VPC')).toHaveTextContent('VPC has gone'));
-  expect(vpcTrigger()).toHaveFocus();
+  expect(fieldIsFocused(vpcTrigger()), 'vpcTrigger has focus').toBe(true);
   expect(vpcTrigger()).toHaveTextContent('vpc-1');
   expect(nameInput()).toHaveValue('Example.test');
   expect(handOver).not.toHaveBeenCalled();
   await chooseVpc('vpc-2');
-  expect(errorOf('VPC')).toBeUndefined();
+  expect(errorOf('VPC')?.textContent).toBeUndefined();
 });
 
 function alert() {
@@ -405,7 +400,7 @@ it('keeps a changed form on Keep editing and leaves on Discard', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
   expect(router.state.location.pathname).toBe(CREATE_PATH);
   expect(nameInput()).toHaveValue('Example.test');
-  await waitFor(() => expect(cancel()).toHaveFocus());
+  await waitFor(() => expect(fieldIsFocused(cancel()), 'cancel has focus').toBe(true));
   fireEvent.click(cancel());
   const again = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
   fireEvent.click(within(again).getByRole('button', { name: 'Discard' }));
