@@ -178,7 +178,7 @@ it('shows completed preview rows, summary, and folded text with its lossless lay
       ],
     },
   });
-  const { wrapper, container } = mount();
+  const { wrapper } = mount();
   expect(await screen.findByText('Complete')).toBeInTheDocument();
   for (const line of [
     'Images that would expire: 2',
@@ -209,11 +209,12 @@ it('shows completed preview rows, summary, and folded text with its lossless lay
   const text = wrapper.findExpandableSection();
   if (!text) throw new Error('Expected previewed text');
   expect(text.findHeader().getElement()).toHaveTextContent('Previewed text');
+  const toggle = text.findExpandButton();
+  expect(toggle.getElement()).toHaveAttribute('aria-expanded', 'false');
   expect(text.findExpandedContent()).toBeNull();
-  expect(container.querySelector('pre')).toBeNull();
-  text.findExpandButton().click();
-  expect(text.findExpandedContent()?.getElement()).toBeVisible();
-  expect(container.querySelector('pre')?.textContent).toBe('{\n  "rules": []\n}');
+  toggle.click();
+  expect(toggle.getElement()).toHaveAttribute('aria-expanded', 'true');
+  expect(text.findExpandedContent()?.find('pre')?.getElement().textContent).toBe('{\n  "rules": []\n}');
 });
 
 it.each([
