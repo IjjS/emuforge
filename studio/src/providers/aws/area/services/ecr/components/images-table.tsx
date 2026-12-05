@@ -1,6 +1,7 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
+import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -11,10 +12,12 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
 import { usePageFlash } from '../../../components/page-flash';
+import { useFollow } from '../../../components/use-follow';
 import { usePageSignal, type TokenListing } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { imageSizeText, imageStatusText, imageTagsText } from '../image-format';
 import type { ImageChoice, RepositoryImage } from '../images-api';
+import { imagePath } from '../paths';
 import { DeleteImageDialog } from './delete-image-dialog';
 
 const TITLE = 'Images';
@@ -26,47 +29,59 @@ const CHOICES = {
   untagged: { value: 'untagged', label: 'Untagged' },
 } as const;
 
-const columns: TableProps.ColumnDefinition<RepositoryImage>[] = [
-  {
-    id: 'tags',
-    header: 'Tags',
-    minWidth: '24ch',
-    cell: ({ imageTags }) => (
-      <SpaceBetween size="xxxs">
-        {imageTagsText(imageTags).map((tag, index) => (
-          <ValueText kind="name" value={tag} key={index} />
-        ))}
-      </SpaceBetween>
-    ),
-  },
-  {
-    id: 'digest',
-    header: 'Digest',
-    isRowHeader: true,
-    minWidth: '24ch',
-    cell: ({ imageDigest }) => <ValueText kind="name" value={imageDigest} none="-" />,
-  },
-  {
-    id: 'pushed',
-    header: 'Pushed',
-    cell: ({ imagePushedAt }) => <ValueText kind="fixed" value={creationDateText(imagePushedAt)} />,
-  },
-  {
-    id: 'size',
-    header: 'Size',
-    cell: ({ imageSizeInBytes }) => <ValueText kind="fixed" value={imageSizeText(imageSizeInBytes)} />,
-  },
-  {
-    id: 'media',
-    header: 'Media type',
-    cell: ({ imageManifestMediaType }) => <ValueText kind="name" value={imageManifestMediaType} none="-" />,
-  },
-  {
-    id: 'status',
-    header: 'Status',
-    cell: ({ imageStatus }) => <ValueText kind="fixed" value={imageStatusText(imageStatus)} />,
-  },
-];
+function imageColumns(
+  name: string,
+  handleFollow: ReturnType<typeof useFollow>,
+): TableProps.ColumnDefinition<RepositoryImage>[] {
+  return [
+    {
+      id: 'tags',
+      header: 'Tags',
+      minWidth: '24ch',
+      cell: ({ imageTags }) => (
+        <SpaceBetween size="xxxs">
+          {imageTagsText(imageTags).map((tag, index) => (
+            <ValueText kind="name" value={tag} key={index} />
+          ))}
+        </SpaceBetween>
+      ),
+    },
+    {
+      id: 'digest',
+      header: 'Digest',
+      isRowHeader: true,
+      minWidth: '24ch',
+      cell: ({ imageDigest }) =>
+        imageDigest === undefined ? (
+          '-'
+        ) : (
+          <Link href={imagePath(name, imageDigest)} onFollow={handleFollow}>
+            <ValueText kind="name" value={imageDigest} />
+          </Link>
+        ),
+    },
+    {
+      id: 'pushed',
+      header: 'Pushed',
+      cell: ({ imagePushedAt }) => <ValueText kind="fixed" value={creationDateText(imagePushedAt)} />,
+    },
+    {
+      id: 'size',
+      header: 'Size',
+      cell: ({ imageSizeInBytes }) => <ValueText kind="fixed" value={imageSizeText(imageSizeInBytes)} />,
+    },
+    {
+      id: 'media',
+      header: 'Media type',
+      cell: ({ imageManifestMediaType }) => <ValueText kind="name" value={imageManifestMediaType} none="-" />,
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: ({ imageStatus }) => <ValueText kind="fixed" value={imageStatusText(imageStatus)} />,
+    },
+  ];
+}
 
 interface ImagesTableProps {
   connection: AreaConnection;
@@ -79,6 +94,7 @@ interface ImagesTableProps {
 export function ImagesTable({ connection, name, listing, choice, onChoiceChange }: ImagesTableProps) {
   const endpoint = connection.engineOrigin;
   const flash = usePageFlash();
+  const handleFollow = useFollow();
   const pageSignal = usePageSignal();
   const tableSection = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
@@ -145,7 +161,7 @@ export function ImagesTable({ connection, name, listing, choice, onChoiceChange 
     <div ref={tableSection}>
       <Table
         items={listing.items ?? []}
-        columnDefinitions={columns}
+        columnDefinitions={imageColumns(name, handleFollow)}
         stickyColumns={{ first: 1 }}
         wrapLines
         selectionType="single"
