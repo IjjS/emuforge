@@ -73,8 +73,8 @@ and clean. When main is already an ancestor it says so and changes nothing. On a
 issue branch as it was and names the conflicting paths. The plan follows the conflict steps in lead.md.
 The issue branch into main. Merged with --no-ff in the main checkout. Refuses unless: the main checkout is on main
 and clean; the issue's worktree is on feat/<issue> and clean; the branch of every registered unit of the issue is
-an ancestor of feat/<issue>; the review rule below holds; the issue's worktree's last pm-check run
-(the whole check) passed on the head of feat/<issue> and covers every module the branch's paths against main call
+an ancestor of feat/<issue>; the issue file is closed on feat/<issue>; the review rule below holds; the issue's
+worktree's last pm-check run (the whole check) passed on the head of feat/<issue> and covers every module the branch's paths against main call
 for, a "deferred" step covering nothing. What main gained is judged as for a unit into main: a clean merge goes in,
 behind or not. On a conflict main is left as it was, and the output gives the plan's next step. After the merge
 it removes the emulator port folders of the issue's worktree and of every unit's, and names the units and the
@@ -84,9 +84,11 @@ is feat/<its issue>, and `pm-merge <its issue> --take-main`; a unit into main an
 pm's. Every other pane is refused.
 The lead of the issue, the mark `lead` that pm-brief writes into .pm/issue-<n>/brief.json, changes the review rule:
 `plan`: a unit goes into feat/<issue> on its fast check. For an issue marked `review_order: split`, feat/<issue>
-goes into main only when the newest file for each of `impl` and `tests` says verdict: pass. The `tests` stage
-may be omitted when the confirmed test-criteria.md has an `Integration review: omitted - <reason>` line, the
-branch has no changes under tests/integration/ against its merge base with main, and there is no `tests` round.
+goes into main only when the newest file for each of `impl` and `tests` says verdict: pass. If the changes
+against its merge base with main are confined to tests/integration/ and issues/, only a passing `tests`
+review is required. For a branch with product changes, the `tests` stage may be omitted when the confirmed
+test-criteria.md has an `Integration review: omitted - <reason>` line, the branch has no integration changes
+against its merge base with main, and there is no `tests` round.
 A plan-led issue begun before issue 619 still needs only its newest `impl` review to pass.
 Rounds (issue 557): wherever a review file is asked (a plan-led issue branch into main, a unit under the per-unit
 rule), every stage of rev's review files, review-<stage>-r<k>.md grouped by <stage>, must hold r1 to its highest
@@ -355,23 +357,31 @@ def split_reviews(issue):
 
 def open_issue_files(issue, ref):
     """The files under issues/things-that-do-not-work/ that hold `Issue-Id: <issue>` at ref."""
-    r = git("grep", "-l", "-E", f"^Issue-Id: {int(issue)}$", ref, "--", "issues/things-that-do-not-work/")
+    r = run_git(ROOT, "grep", "-l", "-E", f"^Issue-Id: {int(issue)}$", ref, "--", "issues/things-that-do-not-work/")
+    if r.returncode not in (0, 1):
+        raise Unreadable(f"git grep exited {r.returncode}")
     return [ln.split(":", 1)[1] for ln in r.stdout.splitlines() if ":" in ln]
 
 
-def close_problems(issue, unit, branch, head):
-    """A harness-engineer's last part must close its issue on its branch (issue 504); [] for any other merge."""
-    if lead(issue) != "harness-engineer":
-        return []
-    parts = load(PM / f"issue-{issue}" / "brief.json", {}).get("parts") or {}
-    if parts.get(unit) == "not-last":
-        return []
-    found = open_issue_files(issue, head)
+def close_problems(issue, branch, head, unit=None):
+    """An issue branch or a harness-engineer's last part must close its issue before merging into main."""
+    if unit is not None:
+        if lead(issue) != "harness-engineer":
+            return []
+        parts = load(PM / f"issue-{issue}" / "brief.json", {}).get("parts") or {}
+        if parts.get(unit) == "not-last":
+            return []
+    try:
+        found = open_issue_files(issue, head)
+    except Unreadable as e:
+        return [f"cannot check whether issue #{issue} is open on {branch}: {e}"]
     if not found:
         return []
-    return [f"the issue's file is still open on {branch}: {found[0]}; this part closes the issue: on the branch run "
-            f"pm-issue close {issue} --checks \"<ids>\" --in <its worktree>, commit, pm-check, then rerun (a part that "
-            f"does not close it: pm-brief harness-engineer {issue} {unit} --not-last)"]
+    instruction = (f"on the branch run pm-issue close {issue} --checks \"<ids>\" --in <its worktree>, "
+                   "commit, pm-check, then rerun")
+    if unit is not None:
+        instruction += f" (a part that does not close it: pm-brief harness-engineer {issue} {unit} --not-last)"
+    return [f"the issue's file is still open on {branch}: {found[0]}; {instruction}"]
 
 
 def unit_review(issue, unit):
@@ -385,25 +395,37 @@ def unit_review(issue, unit):
     return found, (reviewed.name if reviewed else None)
 
 
-def tests_review_omitted(folder, head):
-    """A reason in the criteria can excuse the tests review if the branch changes no integration path."""
+def tests_review_omitted(folder):
+    """Whether the confirmed criteria give a reason to omit the tests review."""
     try:
         criteria = (folder / "test-criteria.md").read_text()
-        if not re.search(r"^Integration review: omitted - [ \t]*\S", criteria, re.M):
-            return False
-        base = merge_base(ROOT, head, "refs/heads/main")
-        return not any(path == "tests/integration" or path.startswith("tests/integration/")
-                       for path in between(ROOT, base, head))
-    except (OSError, UnicodeError, Unreadable):
+    except (OSError, UnicodeError):
         return False
+    return bool(re.search(r"^Integration review: omitted - [ \t]*\S", criteria, re.M))
 
 
 def whole_review(issue, head):
     """The review records for a plan-led issue branch and any problems with them."""
     folder = PM / f"issue-{issue}"
-    stages = ("impl", "tests") if split_reviews(issue) else ("impl",)
-    judged = []
+    stages = ("impl",)
+    omission = ""
+    can_omit_tests = False
     problems = round_gaps(issue)
+    if split_reviews(issue):
+        try:
+            base = merge_base(ROOT, head, "refs/heads/main")
+            changed = between(ROOT, base, head)
+        except Unreadable as e:
+            return [*problems, f"cannot determine the review stages: {e}"], "", ""
+        integration = {path for path in changed if path == "tests/integration" or path.startswith("tests/integration/")}
+        has_product = any(path not in integration and path != "issues" and not path.startswith("issues/")
+                          for path in changed)
+        stages = ("impl", "tests") if has_product else ("tests",)
+        if has_product:
+            can_omit_tests = not integration
+        else:
+            omission = "impl omitted: no product changes against the merge base with main"
+    judged = [omission] if omission else []
     for stage in stages:
         rounds = {}
         for path in folder.glob(f"review-{stage}-r*.md"):
@@ -411,7 +433,7 @@ def whole_review(issue, head):
             if match and match[1] == stage:
                 rounds[int(match[2])] = path
         if not rounds:
-            if stage == "tests" and tests_review_omitted(folder, head):
+            if stage == "tests" and can_omit_tests and tests_review_omitted(folder):
                 judged.append("tests omitted per test-criteria.md")
             else:
                 problems.append(f"no review-{stage}-r<k>.md; the {stage} review is required")
@@ -420,7 +442,7 @@ def whole_review(issue, head):
         judged.append(latest.name)
         if not re.search(r"^verdict:\s*pass\s*$", latest.read_text(errors="replace")[:400], re.M):
             problems.append(f"{latest.name} is not verdict: pass")
-    return problems, ", ".join(judged)
+    return problems, ", ".join(judged), omission
 
 
 def record_problems(last, head):
@@ -608,7 +630,7 @@ def into_main(a, wts, wt):
     found, reviewed = unit_review(a.issue, a.unit)
     problems += found
     if head:
-        problems += close_problems(a.issue, a.unit, branch, head)
+        problems += close_problems(a.issue, branch, head, unit=a.unit)
     told = None
     if a.dry_run and head:
         more, told = predict(branch, unit_remedy(a.issue, branch))
@@ -717,6 +739,7 @@ def into_main_whole(a, wts):
         head = tip(branch)
     except Unreadable as e:
         sys.exit(f"cannot merge:\n- {branch} cannot be read: {e}")
+    problems += close_problems(a.issue, branch, head)
     mine = units(wts, a.issue)
     try:
         out = [w["branch"] for w in mine if not ancestor(w["branch"], head)]
@@ -733,8 +756,9 @@ def into_main_whole(a, wts):
         more, note, count = judge(branch, head, last, "main")
         problems += more
     judged = None
+    omission = ""
     if lead(a.issue) == "plan":
-        more, judged = whole_review(a.issue, head)
+        more, judged, omission = whole_review(a.issue, head)
         problems += more
     else:
         for w in mine:
@@ -754,7 +778,8 @@ def into_main_whole(a, wts):
         print(f"ok to merge {branch} ({head[:9]}) into main")
         return
     new = merge(ROOT, branch, f"merge: #{a.issue} ({branch})", "main", whole_remedy(a.issue))
-    log(f"merge {a.issue} {branch} -> main {new[:9]}{behind_log(count)}")
+    review_note = f" ({omission})" if omission else ""
+    log(f"merge {a.issue} {branch} -> main {new[:9]}{review_note}{behind_log(count)}")
     names = ", ".join(w["unit"] for w in mine) or "none"
     reviewed = f"; reviewed: {judged}" if lead(a.issue) else ""
     print(f"merged {branch} into main at {new[:9]} (units: {names}; whole check: {record}{reviewed})")

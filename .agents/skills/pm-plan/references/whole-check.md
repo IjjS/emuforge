@@ -3,8 +3,10 @@
 An issue whose `brief.json` has no `plan_context` keeps the workflow it began with: no `reset requirement`,
 no `reset tests-service`, and whole re-review rounds, unless its `decisions.md` says otherwise.
 
-After the reviews pass, or after `impl` passes for an issue with the tests stage omitted, run
-`pm-check emuforge-<id>`. Finish adopted review fixes and issue-file commits first. The resulting
+After the required reviews pass, finish any adopted fixes. If the issue file is still open, run
+`pm-issue close <id> --checks "<ids>" --in emuforge-<id>` with the checks that cover the fix and commit the
+move on `feat/<id>`. This applies to an issue with or without units. Run `pm-check emuforge-<id>` after
+all issue-file commits. The resulting
 `output/checks/last.json` must pass on the branch's final head. The focused records show what the named IDs did
 on their submitted integration changes. In the whole
 check the integration step of the issue branch runs every check of no service and the checks of the
