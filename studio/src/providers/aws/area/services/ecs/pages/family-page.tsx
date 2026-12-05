@@ -9,13 +9,19 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useCallback, useState } from 'react';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
+import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { DeleteRevisionsDialog } from '../components/delete-revisions-dialog';
+import { DeregisterRevisionsDialog } from '../components/deregister-revisions-dialog';
 import { NotFound } from '../components/not-found';
 import type { RevisionRow, RevisionStatus } from '../definition-api';
+import type { DeleteOutcome } from '../definition-change-api';
+import type { DeregisterOutcome } from '../definition-change-queries';
 import { useNewestRevision, useRevisionListing, type NewestRevision } from '../definition-queries';
 import {
   registerHref,
@@ -24,6 +30,7 @@ import {
   TASK_DEFINITIONS_TITLE,
   TASK_DEFINITIONS_WORD,
 } from '../format';
+import { deleteFailureFlash, deleteFlash, deregisterFlash } from '../revision-change-flash';
 
 // A family, S8 (issue 575, design task 4): its revisions of one status, the newest first, a page of
 // `ListTaskDefinitions` at a time on the API's own tokens. "Register new revision" leads from the newest active
@@ -32,6 +39,7 @@ import {
 // (`maxResults` 1) only when the shown one is empty.
 
 const NO_ACTIVE_REASON = 'The family has no active revision.';
+const DELETE_LIMIT = 10;
 
 const STATUS_OPTIONS: readonly SelectProps.Option[] = [
   { value: 'ACTIVE', label: 'Active' },
@@ -48,8 +56,11 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
   useShowsResources(TASK_DEFINITIONS_WORD);
   const family = params['family'] ?? '';
   const handleFollow = useFollow();
+  const flash = usePageFlash();
   const [announcement, announce] = useAnnouncer();
   const [status, setStatus] = useState<RevisionStatus>('ACTIVE');
+  const [selected, setSelected] = useState<RevisionRow[]>([]);
+  const [confirmation, setConfirmation] = useState<{ action: 'Deregister' | 'Delete'; revisions: string[] }>();
   const endpoint = connection.engineOrigin;
 
   const listing = useRevisionListing(endpoint, family, status);
@@ -77,10 +88,46 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
   const refreshNewest = newestActive.refresh;
   const refreshOther = otherInactive.refresh;
   const readAgain = useCallback(() => {
+    setSelected([]);
     refreshListing();
     refreshNewest();
     refreshOther();
   }, [refreshListing, refreshNewest, refreshOther]);
+
+  const action = status === 'ACTIVE' ? 'Deregister' : 'Delete';
+  const selectedValues = new Set(selected.map((row) => row.value));
+  const chosen = (items ?? []).filter((row) => selectedValues.has(row.value));
+  let disabledReason: string | undefined;
+  if (chosen.length === 0) {
+    disabledReason = 'Choose one or more revisions.';
+  } else if (action === 'Delete' && chosen.length > DELETE_LIMIT) {
+    disabledReason = 'Choose at most 10 revisions to delete at once.';
+  }
+
+  const handleOpen = () => {
+    if (disabledReason === undefined && confirmation === undefined) {
+      setConfirmation({ action, revisions: chosen.map((row) => row.value) });
+    }
+  };
+  const handleDismiss = () => {
+    setConfirmation(undefined);
+  };
+  const handleDeregistered = (outcome: DeregisterOutcome) => {
+    flash.show(deregisterFlash(outcome, endpoint));
+    handleDismiss();
+    readAgain();
+  };
+  const handleDeleted = (outcome: DeleteOutcome) => {
+    flash.show(deleteFlash(outcome, endpoint));
+    handleDismiss();
+    readAgain();
+  };
+  const handleDeleteFailed = (failure: RequestFailure) => {
+    if (confirmation?.action !== 'Delete') return;
+    flash.show(deleteFailureFlash(confirmation.revisions, failure, endpoint));
+    handleDismiss();
+    readAgain();
+  };
 
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'revisions');
   const otherFailure =
@@ -126,7 +173,7 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
 
   let empty = null;
   if (failureState !== undefined) {
-    empty = <ReadFailure state={failureState} onRetry={refreshListing} />;
+    empty = <ReadFailure state={failureState} onRetry={readAgain} />;
   } else if (otherFailure !== undefined) {
     empty = <ReadFailure state={otherFailure} onRetry={other.refresh} />;
   } else if (items !== undefined && items.length === 0) {
@@ -142,8 +189,8 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
 
   const content = notFound ? (
     <NotFound
-      heading={`No family named ${family}`}
-      statement="The local emulator has no task definition of this family."
+      heading={`No revisions of ${family}`}
+      statement="The local emulator lists no active or inactive revision of this family."
       link={{ text: TASK_DEFINITIONS_TITLE, href: TASK_DEFINITIONS_PATH }}
     />
   ) : (
@@ -151,6 +198,16 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
       variant="container"
       items={items ?? []}
       trackBy="value"
+      selectionType="multi"
+      selectedItems={chosen}
+      onSelectionChange={({ detail }) => {
+        setSelected(detail.selectedItems);
+      }}
+      ariaLabels={{
+        selectionGroupLabel: 'Revision selection',
+        allItemsSelectionLabel: () => 'All revisions on this page',
+        itemSelectionLabel: (_, row) => row.value,
+      }}
       columnDefinitions={columns}
       wrapLines
       loading={failureState === undefined && (items === undefined || (shownEmpty && other.loading))}
@@ -165,14 +222,30 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
             options={STATUS_OPTIONS}
             onChange={({ detail }) => {
               const value = detail.selectedOption.value;
-              if (value === 'ACTIVE' || value === 'INACTIVE') {
+              if ((value === 'ACTIVE' || value === 'INACTIVE') && value !== status) {
                 setStatus(value);
+                setSelected([]);
               }
             }}
           />
         </SpaceBetween>
       }
-      header={<Header variant="h2">Revisions</Header>}
+      header={
+        <Header
+          variant="h2"
+          actions={
+            <Button
+              disabled={disabledReason !== undefined || confirmation !== undefined}
+              {...(disabledReason === undefined ? {} : { disabledReason })}
+              onClick={handleOpen}
+            >
+              {action}
+            </Button>
+          }
+        >
+          Revisions
+        </Header>
+      }
       pagination={
         <Pagination
           currentPageIndex={currentPage}
@@ -185,6 +258,7 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
             pageLabel: (page) => `Page ${String(page)} of revisions`,
           }}
           onChange={({ detail }) => {
+            setSelected([]);
             goToPage(detail.currentPageIndex);
           }}
         />
@@ -219,6 +293,19 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
       >
         {content}
       </ContentLayout>
+      <DeregisterRevisionsDialog
+        revisions={confirmation?.action === 'Deregister' ? confirmation.revisions : undefined}
+        connection={connection}
+        onAnswered={handleDeregistered}
+        onDismiss={handleDismiss}
+      />
+      <DeleteRevisionsDialog
+        revisions={confirmation?.action === 'Delete' ? confirmation.revisions : undefined}
+        connection={connection}
+        onDeleted={handleDeleted}
+        onFailed={handleDeleteFailed}
+        onDismiss={handleDismiss}
+      />
       {announcement}
     </>
   );

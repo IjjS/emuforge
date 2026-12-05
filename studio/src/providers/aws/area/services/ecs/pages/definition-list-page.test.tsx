@@ -109,10 +109,13 @@ function open(path: string) {
 // ---------------------------------------------------------------------------------------------------------------
 // Families and readers.
 
-/** `listFamilies` answering each request from `pages`, by its prefix and its token (`''` for none). */
-function answer(pages: Record<string, api.DefinitionPage<string>>) {
-  vi.mocked(api.listFamilies).mockImplementation((_endpoint, prefix, token) =>
-    Promise.resolve(pages[`${prefix}|${token ?? ''}`] ?? { items: [] }),
+/** Each status answers by its prefix and token, with an empty string for either when absent. */
+function answer(
+  active: Record<string, api.DefinitionPage<string>>,
+  inactive: Record<string, api.DefinitionPage<string>> = {},
+) {
+  vi.mocked(api.listFamilies).mockImplementation((_endpoint, prefix, token, _signal, status) =>
+    Promise.resolve((status === 'INACTIVE' ? inactive : active)[`${prefix}|${token ?? ''}`] ?? { items: [] }),
   );
 }
 
@@ -140,6 +143,21 @@ const counter = () => text(table().findHeaderSlot()?.findHeader()?.findCounter()
 const slot = () => table().findEmptySlot()?.getElement() as HTMLElement;
 const PATH = '/aws/ecs/task-definitions';
 
+function statusSelect() {
+  const select = table().findFilterSlot()?.findSelect();
+  if (select == null) throw new Error('Expected a status select');
+  return select;
+}
+
+function chooseInactive() {
+  statusSelect().openDropdown();
+  statusSelect().selectOptionByValue('INACTIVE');
+}
+
+function filterInput() {
+  return screen.getByRole<HTMLInputElement>('searchbox', { name: 'Family name starts with' });
+}
+
 async function settled() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -153,6 +171,9 @@ describe('the task definitions list', () => {
     answer({ '|': { items: ['web', 'worker'] } });
     const router = open(PATH);
     await expectRows(['web', 'worker']);
+    expect(statusSelect().findInlineLabel()?.getElement()).toHaveTextContent('Status');
+    expect(statusSelect().findTrigger().getElement()).toHaveTextContent('Active');
+    expect(api.listFamilies).toHaveBeenCalledExactlyOnceWith(ENGINE, '', undefined, expect.any(AbortSignal), 'ACTIVE');
     expect(counter()).toBe('(2)');
     expect(screen.getByRole('heading', { level: 1, name: /Task definitions/ })).toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'web' });
@@ -197,6 +218,73 @@ describe('the task definitions list', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/aws/ecs/task-definitions/register');
     });
+  });
+
+  it('switches from page two to the first inactive page, keeping the prefix', async () => {
+    answer(
+      {
+        '|': { items: ['web'] },
+        'we|': { items: ['we-first'], nextToken: 'active-next' },
+        'we|active-next': { items: ['west'] },
+      },
+      { 'we|': { items: ['web-old'], nextToken: 'inactive-next' }, 'we|inactive-next': { items: ['web-older'] } },
+    );
+    open(PATH);
+    await expectRows(['web']);
+    fireEvent.change(filterInput(), { target: { value: 'we' } });
+    await expectRows(['we-first']);
+    const nextPage = () => screen.getByRole('button', { name: 'Next page' });
+    fireEvent.click(nextPage());
+    await expectRows(['west']);
+
+    chooseInactive();
+    await expectRows(['web-old']);
+    expect(filterInput()).toHaveValue('we');
+    expect(api.listFamilies).toHaveBeenLastCalledWith(ENGINE, 'we', undefined, expect.any(AbortSignal), 'INACTIVE');
+    expect(screen.getByRole('link', { name: 'web-old' })).toHaveAttribute(
+      'href',
+      '/aws/ecs/task-definitions/family/web-old',
+    );
+    fireEvent.click(nextPage());
+    await expectRows(['web-older']);
+    expect(api.listFamilies).toHaveBeenLastCalledWith(
+      ENGINE,
+      'we',
+      'inactive-next',
+      expect.any(AbortSignal),
+      'INACTIVE',
+    );
+  });
+
+  it('explains the empty inactive list and offers registration only in the header', async () => {
+    answer({});
+    open(PATH);
+    await screen.findByText('No task definitions');
+    chooseInactive();
+    expect(await screen.findByText('No inactive families')).toBeInTheDocument();
+    expect(
+      within(slot()).getByText('A family is listed here when none of its revisions is active.'),
+    ).toBeInTheDocument();
+    expect(within(slot()).queryByText('Register task definition')).not.toBeInTheDocument();
+    const header = table().findHeaderSlot()?.getElement() as HTMLElement;
+    expect(within(header).getByRole('link', { name: 'Register task definition' })).toBeInTheDocument();
+  });
+
+  it('names inactive families in the no-match state and clears the prefix in the same status', async () => {
+    answer({ '|': { items: ['web'] } }, { '|': { items: ['web-old'] } });
+    open(PATH);
+    await expectRows(['web']);
+    chooseInactive();
+    await expectRows(['web-old']);
+    fireEvent.change(filterInput(), { target: { value: 'zz' } });
+    await screen.findByText('No families match');
+    expect(text(slot())).toContain("No inactive family's name starts with zz.");
+    expect(api.listFamilies).toHaveBeenLastCalledWith(ENGINE, 'zz', undefined, expect.any(AbortSignal), 'INACTIVE');
+    fireEvent.click(within(slot()).getByRole('button', { name: 'Clear filter' }));
+    await expectRows(['web-old']);
+    expect(filterInput()).toHaveValue('');
+    expect(statusSelect().findTrigger().getElement()).toHaveTextContent('Inactive');
+    expect(api.listFamilies).toHaveBeenLastCalledWith(ENGINE, '', undefined, expect.any(AbortSignal), 'INACTIVE');
   });
 
   it('a failed read → the area\'s failure state with a retry; the page names "task definitions" to the frame', async () => {

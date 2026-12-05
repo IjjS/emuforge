@@ -3,6 +3,7 @@ import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
+import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import TextFilter from '@cloudscape-design/components/text-filter';
@@ -14,14 +15,19 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import type { TokenListing } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
+import type { FamilyStatus } from '../definition-api';
 import { useFamilyListing } from '../definition-queries';
 import { familyHref, REGISTER_PATH, REGISTER_TITLE, TASK_DEFINITIONS_TITLE, TASK_DEFINITIONS_WORD } from '../format';
 
-// The task definitions, S7 (issue 575, design task 4): the active families, a page of `ListTaskDefinitionFamilies`
+// The task definitions, S7 (issue 575, design task 4): families of one status, a page of `ListTaskDefinitionFamilies`
 // at a time on the API's own tokens, in the API's order. The filter is the API's `familyPrefix`, sent once the text
 // has settled.
 
 const FILTER_LABEL = 'Family name starts with';
+const STATUS_OPTIONS: readonly SelectProps.Option[] = [
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'INACTIVE', label: 'Inactive' },
+];
 
 /** A name keeps room for 24 characters (`aws-area.md`, entry 4): 28ch is those 24 and the cell's padding on each side. */
 const NAME_MIN_WIDTH = '28ch';
@@ -65,8 +71,10 @@ export function DefinitionListPage({ connection }: { connection: AreaConnection 
   const [announcement, announce] = useAnnouncer();
   const [prefixText, setPrefixText] = useState('');
   const [prefix, setPrefix] = useState('');
+  const [status, setStatus] = useState<FamilyStatus>('ACTIVE');
+  const inactive = status === 'INACTIVE';
 
-  const listing = useFamilyListing(connection.engineOrigin, prefix);
+  const listing = useFamilyListing(connection.engineOrigin, prefix, status);
   const { items, refresh, currentPage, goToPage } = listing;
   const state = bodyState(listing, connection, prefix !== '');
   const loaded = items !== undefined;
@@ -124,17 +132,21 @@ export function DefinitionListPage({ connection }: { connection: AreaConnection 
       <Box textAlign="center" color="inherit">
         <SpaceBetween size="xxs">
           <Box variant="strong" color="inherit">
-            No task definitions
+            {inactive ? 'No inactive families' : 'No task definitions'}
           </Box>
           <Box variant="p" color="inherit">
-            Register one, or make one with the AWS CLI or an IaC tool pointed at the local emulator.
+            {inactive
+              ? 'A family is listed here when none of its revisions is active.'
+              : 'Register one, or make one with the AWS CLI or an IaC tool pointed at the local emulator.'}
           </Box>
         </SpaceBetween>
-        <Box margin={{ top: 's' }}>
-          <Button href={REGISTER_PATH} onFollow={handleFollow}>
-            {REGISTER_TITLE}
-          </Button>
-        </Box>
+        {!inactive && (
+          <Box margin={{ top: 's' }}>
+            <Button href={REGISTER_PATH} onFollow={handleFollow}>
+              {REGISTER_TITLE}
+            </Button>
+          </Box>
+        )}
       </Box>
     );
   } else if (state.kind === 'no-match') {
@@ -145,7 +157,8 @@ export function DefinitionListPage({ connection }: { connection: AreaConnection 
             No families match
           </Box>
           <Box variant="p" color="inherit">
-            No active family&apos;s name starts with <ValueText kind="name" value={prefix} />.
+            No {inactive ? 'inactive' : 'active'} family&apos;s name starts with{' '}
+            <ValueText kind="name" value={prefix} />.
           </Box>
         </SpaceBetween>
         <Box margin={{ top: 's' }}>
@@ -177,20 +190,33 @@ export function DefinitionListPage({ connection }: { connection: AreaConnection 
         loadingText="Loading task definitions"
         empty={empty}
         filter={
-          <TextFilter
-            filteringText={prefixText}
-            filteringPlaceholder={FILTER_LABEL}
-            filteringAriaLabel={FILTER_LABEL}
-            filteringClearAriaLabel="Clear the family name filter"
-            onChange={({ detail }) => {
-              setPrefixText(detail.filteringText);
-            }}
-            onDelayedChange={({ detail }) => {
-              if (detail.filteringText !== prefix) {
-                setPrefix(detail.filteringText);
-              }
-            }}
-          />
+          <SpaceBetween direction="horizontal" size="xs">
+            <TextFilter
+              filteringText={prefixText}
+              filteringPlaceholder={FILTER_LABEL}
+              filteringAriaLabel={FILTER_LABEL}
+              filteringClearAriaLabel="Clear the family name filter"
+              onChange={({ detail }) => {
+                setPrefixText(detail.filteringText);
+              }}
+              onDelayedChange={({ detail }) => {
+                if (detail.filteringText !== prefix) {
+                  setPrefix(detail.filteringText);
+                }
+              }}
+            />
+            <Select
+              inlineLabelText="Status"
+              selectedOption={STATUS_OPTIONS.find((option) => option.value === status) ?? null}
+              options={STATUS_OPTIONS}
+              onChange={({ detail }) => {
+                const value = detail.selectedOption.value;
+                if (value === 'ACTIVE' || value === 'INACTIVE') {
+                  setStatus(value);
+                }
+              }}
+            />
+          </SpaceBetween>
         }
         header={
           <Header
