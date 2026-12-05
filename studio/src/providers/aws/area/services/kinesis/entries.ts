@@ -12,6 +12,7 @@ export const ENTRIES: readonly EntryGroup[] = [
         path: `${KINESIS_PATH}/stream-consumers`,
         listedBy: 'ListStreamConsumers',
         listedInside: STREAMS_PATH,
+        shownIn: { entry: STREAMS_PATH, place: "a stream's Consumers section" },
       },
     ],
   },
