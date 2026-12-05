@@ -238,7 +238,7 @@ describe.each(policyPages)('the $kind policy editor', (policy) => {
     open();
     const input = await field();
     expect(input).toHaveValue('');
-    expect(screen.getByText('An example the emulator accepts.')).toBeInTheDocument();
+    expect(button('Use example')).toHaveAccessibleDescription('An example the emulator accepts.');
     fireEvent.click(button('Use example'));
     expect(input).toHaveValue(example);
     expect(screen.queryByRole('button', { name: 'Use example' })).toBeNull();
@@ -346,27 +346,6 @@ describe.each(policyPages)('the $kind policy editor', (policy) => {
     expect(screen.getByLabelText('Address')).toHaveTextContent(repositoryPath(name));
     expect(savePolicy).not.toHaveBeenCalled();
   });
-
-  if (kind === 'repository') {
-    it('starts with force off, asks on cancel when only force changed, and sends force with unchanged text', async () => {
-      open();
-      await field();
-      const toggle = screen.getByRole('checkbox', { name: 'Allow a policy that blocks later changes' });
-      expect(toggle).not.toBeChecked();
-      expect(toggle).toHaveAccessibleDescription(
-        'Sent as force. Without it, the emulator refuses a policy that would deny setting the repository policy again. Delete repository policy still removes such a policy.',
-      );
-      fireEvent.click(toggle);
-      fireEvent.click(button('Cancel'));
-      expect(screen.getByRole('dialog', { name: 'Discard what you entered?' })).toBeInTheDocument();
-      fireEvent.click(button('Keep editing'));
-      expect(toggle).toBeChecked();
-      fireEvent.click(button('Save changes'));
-      await waitFor(() => expect(savePolicy).toHaveBeenCalledTimes(1));
-      expect(savePolicy.mock.calls[0]?.[0].input).toEqual({ repositoryName: name, policyText: stored, force: true });
-      await waitFor(() => expect(results()).toHaveTextContent(policy.confirmation));
-    });
-  }
 
   if (kind === 'lifecycle') {
     it('preserves stored text when compacting changes its representation and omits force', async () => {

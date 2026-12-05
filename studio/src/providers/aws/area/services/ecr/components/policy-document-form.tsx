@@ -7,7 +7,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import type { TextareaProps } from '@cloudscape-design/components/textarea';
 import Toggle from '@cloudscape-design/components/toggle';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
@@ -183,6 +183,7 @@ function PolicyDocumentForm({
   const [pending, setPending] = useState<Action>();
   const [unsupported, setUnsupported] = useState<Record<Action, boolean>>({ save: false, preview: false });
   const inFlight = useRef(false);
+  const exampleDescription = useId();
   const textarea = useRef<TextareaProps.Ref>(null);
   const cancel = useRef<ButtonProps.Ref>(null);
   const restoreCancelFocus = useRef(false);
@@ -326,10 +327,17 @@ function PolicyDocumentForm({
               />
               {text === '' && (
                 <SpaceBetween size="xxs">
-                  <Button formAction="none" onClick={() => setText(policy.example)} disabled={busy}>
+                  <Button
+                    formAction="none"
+                    onClick={() => setText(policy.example)}
+                    disabled={busy}
+                    ariaDescribedby={exampleDescription}
+                  >
                     Use example
                   </Button>
-                  <Box variant="small">An example the emulator accepts.</Box>
+                  <Box variant="small" id={exampleDescription}>
+                    An example the emulator accepts.
+                  </Box>
                 </SpaceBetween>
               )}
               {kind === 'repository' && (
