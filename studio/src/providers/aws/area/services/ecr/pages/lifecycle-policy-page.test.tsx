@@ -114,6 +114,7 @@ it('reads the prior preview after the repository is found, without the draft not
 it('focuses the document and reports validation before starting a preview', async () => {
   open();
   const input = await field();
+  expect(previewButton()).toHaveAccessibleDescription('Preview evaluates the document in this field.');
   change(input, '{}');
   fireEvent.click(previewButton());
   expect(screen.getByText('The text is shorter than 100 characters.')).toBeInTheDocument();
