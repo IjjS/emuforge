@@ -546,11 +546,13 @@ it('cancels an unchanged form directly to the chosen bus’s Rules', async () =>
   expectUnsent();
 });
 
-it.each(['field', 'choice', 'row'] as const)('asks before discarding a changed %s', async (change) => {
+it.each(['field', 'choice', 'row', 'role', 'tag'] as const)('asks before discarding a changed %s', async (change) => {
   const page = open();
   if (change === 'field') page.enter('description', 'Routes orders');
   if (change === 'choice') fireEvent.click(page.radio('DISABLED'));
   if (change === 'row') fireEvent.click(page.addTarget());
+  if (change === 'role') await page.choose('role', roleArn);
+  if (change === 'tag') addTag('team', 'orders');
   page.cancel();
   async function answerDialog(index: number, name: string) {
     const button = await waitForRender(() => {
@@ -565,6 +567,8 @@ it.each(['field', 'choice', 'row'] as const)('asks before discarding a changed %
   if (change === 'field') expect(page.textbox('description')).toHaveValue('Routes orders');
   if (change === 'choice') expect(page.radio('DISABLED')).toBeChecked();
   if (change === 'row') expect(page.textbox('targetId')).toBeVisible();
+  if (change === 'role') expect(page.select('role').findTrigger().getElement()).toHaveTextContent('orders-router');
+  if (change === 'tag') expect(tagInput('Key', 0)).toHaveValue('team');
   page.cancel();
   await answerDialog(1, 'Discard');
   expect(page.fixture?.getElement()).toHaveTextContent(/^\/aws\/events\/rules\?bus=default$/);
@@ -645,21 +649,12 @@ it('prevents adding a 51st tag and focuses the first invalid key on submit', () 
   page.fill();
   const add = screen.getByRole('button', { name: 'Add tag' });
   for (let row = 0; row < 50; row += 1) fireEvent.click(add);
-  expect(add).toBeDisabled();
+  expect(add).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(add);
   expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
   expect(screen.getByText('You can add up to 50 tags.')).toBeVisible();
   page.submit();
   expect(tagInput('Key', 0)).toHaveFocus();
-  expectUnsent();
-});
-
-it.each(['role', 'tag'] as const)('asks before discarding a chosen %s', async (change) => {
-  const page = open();
-  if (change === 'role') await page.choose('role', roleArn);
-  else fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
-  page.cancel();
-  expect(screen.getByRole('heading', { name: 'Discard what you entered?' })).toBeVisible();
   expectUnsent();
 });
 
