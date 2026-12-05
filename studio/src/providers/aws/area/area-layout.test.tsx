@@ -18,6 +18,7 @@ import { usePageFlash, type FlashResult } from './components/page-flash';
 import { usePageHelp } from './components/page-help';
 import { useShowsResources } from './components/page-resources';
 import type { ServiceEntries } from './entries';
+import { entryLinks } from './entry-navigation';
 import AwsArea from './index';
 import type { AreaScreen, ScreenPageProps } from './screens';
 import { AREA_ROOT_CLASS } from './styles/root-class';
@@ -68,17 +69,11 @@ const AWS = 'Amazon Web Services';
 const S3_PATH = '/aws/s3';
 const S3_TITLE = 'Amazon Simple Storage Service';
 const S3_PART_PATH = '/aws/s3/no-such-part';
-const S3_NAVIGATION_LINKS = [
-  ['General purpose buckets', '/aws/s3/buckets'],
-  ['Bucket analytics configurations', '/aws/s3/bucket-analytics-configurations'],
-  ['Bucket intelligent tiering configurations', '/aws/s3/bucket-intelligent-tiering-configurations'],
-  ['Bucket inventory configurations', '/aws/s3/bucket-inventory-configurations'],
-  ['Bucket metrics configurations', '/aws/s3/bucket-metrics-configurations'],
-  ['Directory buckets', '/aws/s3/directory-buckets'],
-  ['Multipart uploads', '/aws/s3/multipart-uploads'],
-  ['Object versions', '/aws/s3/object-versions'],
-  ['Objects', '/aws/s3/objects'],
-];
+const s3Entries = realEntries.find(({ service }) => service === '/s3');
+if (s3Entries === undefined) throw new Error('S3 has no registered entries.');
+const S3_NAVIGATION_LINKS = s3Entries.groups
+  .flatMap(({ entries }) => entryLinks(entries, realScreens, s3Entries.service))
+  .map(({ text, href }) => [text, href]);
 /** The `h1` and title of the "no screen yet" page below a service that has screens (issue 57, requirement R4.2). */
 const NO_SCREEN_PART = 'No screen yet';
 
