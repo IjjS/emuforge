@@ -121,6 +121,17 @@ function consumerTable() {
   return within(screen.getByRole('table', { name: 'Consumers' }));
 }
 
+function consumerTableWrapper() {
+  const table = createWrapper()
+    .findAllTables()
+    .find(
+      (candidate) =>
+        candidate.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === 'Consumers',
+    );
+  if (table === undefined) throw new Error('Consumers table is missing');
+  return table;
+}
+
 function consumerLink(name: string) {
   return screen.findByRole('link', { name });
 }
@@ -136,14 +147,15 @@ it('shows each consumer with its link, status and registration date', async () =
     'href',
     `${streamPath}/consumer?stream=orders&name=${second.name}`,
   );
-  expect(screen.getByRole('heading', { name: 'Consumers (2)' })).toBeVisible();
+  const header = consumerTableWrapper().findHeaderSlot()?.findHeader();
+  expect(header?.findHeadingText().getElement()).toBeVisible();
+  expect(header?.findCounter()?.getElement()).toHaveTextContent(/^\(2\)$/);
   const table = consumerTable();
-  expect(
-    table
-      .getAllByRole('columnheader')
-      .map((header) => header.textContent?.trim())
-      .filter(Boolean),
-  ).toEqual(['Name', 'Status', 'Registered']);
+  const [selection, name, status, registered] = table.getAllByRole('columnheader');
+  expect(selection).toHaveAccessibleName('Consumer selection');
+  expect(name).toHaveAccessibleName('Name');
+  expect(status).toHaveAccessibleName('Status');
+  expect(registered).toHaveAccessibleName('Registered');
   expect(table.getByText('Active')).toBeVisible();
   expect(table.getByText('Creating')).toBeVisible();
   expect(table.getByText(creationDateText(first.registeredAt))).toBeVisible();
@@ -161,11 +173,8 @@ it('reads the next page with the token and the same stream ARN', async () => {
   open();
   expect(await consumerLink(first.name)).toBeVisible();
   expect(list).toHaveBeenNthCalledWith(1, engineOrigin, streamArn, undefined, expect.any(AbortSignal));
-  const pagination = createWrapper()
-    .findAllTables()
-    .find((table) => table.findHeaderSlot()?.getElement().textContent?.includes('Consumers'))
-    ?.findPagination();
-  if (pagination === null || pagination === undefined) throw new Error('Consumers pagination is missing');
+  const pagination = consumerTableWrapper().findPagination();
+  if (pagination === null) throw new Error('Consumers pagination is missing');
   pagination.findNextPageButton().click();
   expect(await consumerLink(second.name)).toBeVisible();
   expect(screen.queryByRole('link', { name: first.name })).not.toBeInTheDocument();
