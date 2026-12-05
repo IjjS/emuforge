@@ -1,5 +1,5 @@
 import type { EntryGroup, ResourceEntry } from '../../entries';
-import { ROUTE53_PATH } from './paths';
+import { ROUTE53_PATH, ZONES_PATH } from './paths';
 
 export const INTRODUCTION = 'Hosted zones and the DNS records they hold.';
 
@@ -21,7 +21,10 @@ export const ENTRIES: readonly EntryGroup[] = [
       entry('CIDR collections', 'cidr-collections', 'ListCidrCollections'),
       entry('Health checks', 'health-checks', 'ListHealthChecks'),
       entry('Query logging configs', 'query-logging-configs', 'ListQueryLoggingConfigs'),
-      entry('Resource record sets', 'resource-record-sets', 'ListResourceRecordSets', 'hosted-zones'),
+      {
+        ...entry('Resource record sets', 'resource-record-sets', 'ListResourceRecordSets', 'hosted-zones'),
+        shownIn: { entry: ZONES_PATH, place: "a hosted zone's page, under Records" },
+      },
       entry('Reusable delegation sets', 'reusable-delegation-sets', 'ListReusableDelegationSets'),
       entry('Traffic policies', 'traffic-policies', 'ListTrafficPolicies'),
       entry('Traffic policy instances', 'traffic-policy-instances', 'ListTrafficPolicyInstances'),
