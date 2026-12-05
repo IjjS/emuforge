@@ -1,11 +1,15 @@
 import Flashbar, { type FlashbarProps } from '@cloudscape-design/components/flashbar';
-import { useLayoutEffect, useRef } from 'react';
+import { useContext, useLayoutEffect, useRef } from 'react';
 
+import { AreaRootContext, holdsModal } from '../area-root';
 import type { FlashType } from './page-flash';
 import type { HeldResult } from './use-area-flash';
 
 /** The name of an item's dismiss control (issue 386, R5.4). */
 const DISMISS_NAME = 'Dismiss';
+
+/** AppLayout marks its mobile bar only when it renders one. The class suffix varies with the Cloudscape build. */
+const MOBILE_BAR_SELECTOR = '[class*="awsui_mobile-bar_"]';
 
 /** The flash's own text for Cloudscape: the list's name and each type's icon. */
 const FLASHBAR_STRINGS: FlashbarProps.I18nStrings = {
@@ -25,6 +29,7 @@ const TYPE_NAMES: Record<FlashType, string> = {
 
 interface AreaFlashProps {
   result: HeldResult;
+  headerSelector: string;
   onDismiss: (key: string) => void;
   /** Called once per result with what the status announcer says of its items that are not errors. */
   onAnnounce: (id: number, text: string) => void;
@@ -38,8 +43,10 @@ interface AreaFlashProps {
  * which Cloudscape appends to the document's `body`, outside the area's root. Header and content are rendered as the
  * page gave them, so text is text.
  */
-export function AreaFlash({ result, onDismiss, onAnnounce }: AreaFlashProps) {
+export function AreaFlash({ result, headerSelector, onDismiss, onAnnounce }: AreaFlashProps) {
   const region = useRef<HTMLDivElement>(null);
+  const areaRoot = useContext(AreaRootContext);
+  const positionedResult = useRef<number | undefined>(undefined);
   const { id } = result;
   // Once, when the result is first shown: each item that is not an error, as it was rendered (R5.4).
   useLayoutEffect(() => {
@@ -55,6 +62,52 @@ export function AreaFlash({ result, onDismiss, onAnnounce }: AreaFlashProps) {
     onAnnounce(id, said.join(' '));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- announced once per result, not again on a dismissal
   }, [id]);
+
+  useLayoutEffect(() => {
+    const area = areaRoot.current;
+    const flash = region.current;
+    if (area === null || flash === null || positionedResult.current === id) {
+      return;
+    }
+
+    let frame: number | undefined;
+    const schedule = () => {
+      if (frame !== undefined || holdsModal(area)) {
+        return;
+      }
+      // Read layout after the commit's focus effects, including Cloudscape's return to the dialog opener.
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (holdsModal(area)) {
+          return;
+        }
+        observer.disconnect();
+        positionedResult.current = id;
+        const header = document.querySelector(headerSelector);
+        const toolbar = area.querySelector(MOBILE_BAR_SELECTOR);
+        const visibleTop = Math.max(
+          0,
+          header?.getBoundingClientRect().bottom ?? 0,
+          toolbar?.getBoundingClientRect().bottom ?? 0,
+        );
+        const flashTop = flash.getBoundingClientRect().top;
+        if (flashTop < visibleTop || flashTop >= window.innerHeight) {
+          // Complete the move before the user continues from the restored focus.
+          window.scrollBy({ top: flashTop - visibleTop, behavior: 'instant' });
+        }
+      });
+    };
+    // Modals are portaled directly under the area. A pending result can be shown while one is still open.
+    const observer = new MutationObserver(schedule);
+    observer.observe(area, { childList: true });
+    schedule();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+      }
+    };
+  }, [areaRoot, headerSelector, id]);
 
   const items = result.items.map(({ key, item }): FlashbarProps.MessageDefinition => ({
     id: key,
