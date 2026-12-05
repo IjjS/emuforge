@@ -18,12 +18,14 @@ import { isActive, isInBetween, modeText, statusText } from '../format';
 import { encryptionDetails, recordSizeText, retentionText, shardMetricsText } from '../stream-format';
 import type { StreamDetails as Stream } from '../streams-api';
 
+export const CONSUMERS_SECTION_ID = 'kinesis-consumers';
+
 function fixed(value: string | number | undefined) {
   return <ValueText kind="fixed" value={value?.toString()} none="-" />;
 }
 
 export function StreamDetails({ stream }: { stream: Stream }) {
-  const { status } = stream;
+  const { status, consumerCount } = stream;
   const encryption = encryptionDetails(stream.encryptionType, stream.keyId);
   return (
     <Container header={<Header variant="h2">Details</Header>}>
@@ -47,7 +49,27 @@ export function StreamDetails({ stream }: { stream: Stream }) {
             { label: 'Open shards', value: fixed(stream.openShardCount) },
             { label: 'Retention', value: fixed(retentionText(stream.retentionHours)) },
             { label: 'Created', value: fixed(creationDateText(stream.createdAt)) },
-            { label: 'Consumers', value: fixed(stream.consumerCount) },
+            {
+              label: 'Consumers',
+              value:
+                consumerCount === undefined ? (
+                  fixed(consumerCount)
+                ) : (
+                  <Link
+                    href={`#${CONSUMERS_SECTION_ID}`}
+                    ariaLabel={`View Consumers section (${String(consumerCount)})`}
+                    onFollow={(event) => {
+                      const section = document.getElementById(CONSUMERS_SECTION_ID);
+                      if (section === null) return;
+                      event.preventDefault();
+                      section.focus({ preventScroll: true });
+                      section.scrollIntoView({ block: 'start' });
+                    }}
+                  >
+                    {fixed(consumerCount)}
+                  </Link>
+                ),
+            },
             { label: 'Largest record size', value: fixed(recordSizeText(stream.maxRecordSizeInKiB)) },
             { label: 'Shard-level metrics', value: fixed(shardMetricsText(stream.shardLevelMetrics)) },
             {
