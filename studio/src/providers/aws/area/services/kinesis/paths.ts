@@ -14,3 +14,20 @@ export function streamName(query: URLSearchParams): string {
 export function isStreamName(name: string): boolean {
   return name.length >= 1 && name.length <= 128 && !/[^a-zA-Z0-9_.-]/.test(name);
 }
+
+export const CONSUMER_PATH = `${STREAM_PATH}/consumer`;
+export const REGISTER_CONSUMER_PATH = `${STREAM_PATH}/register-consumer`;
+
+export function consumerPath(stream: string, name: string): string {
+  return `${CONSUMER_PATH}?${new URLSearchParams({ stream, name }).toString()}`;
+}
+
+export function registerConsumerPath(stream: string): string {
+  return `${REGISTER_CONSUMER_PATH}?${new URLSearchParams({ stream }).toString()}`;
+}
+
+export function consumerAddress(query: URLSearchParams): { stream: string; name: string } {
+  return { stream: query.get('stream') ?? '', name: query.get('name') ?? '' };
+}
+
+export const isConsumerName = isStreamName;
