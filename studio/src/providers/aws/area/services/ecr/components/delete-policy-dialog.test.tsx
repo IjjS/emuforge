@@ -125,7 +125,7 @@ it.each([
   ['repository', 'DeleteRepositoryPolicy', 'RepositoryPolicyNotFoundException', 'Policy already absent'],
   ['lifecycle', 'DeleteLifecyclePolicy', 'AccessDeniedException', 'Request forbidden'],
 ] as const)('keeps the refused %s delete in the dialog', async (kind, operation, code, message) => {
-  send.mockRejectedValueOnce({ name: code, message, $metadata: { httpStatusCode: 400 } });
+  send.mockRejectedValueOnce({ name: code, message, $fault: 'client', $metadata: { httpStatusCode: 400 } });
   const { confirm, dialog, deleted, unavailable } = await mount(kind);
   confirm();
   const feedback = await within(dialog).findByRole('alert');
