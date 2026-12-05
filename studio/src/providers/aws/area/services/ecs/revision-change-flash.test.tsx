@@ -1,10 +1,10 @@
 import Flashbar from '@cloudscape-design/components/flashbar';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { render } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import type { RequestFailure } from '../../../../../lib/aws/request';
-import type { FlashResult } from '../../components/page-flash';
+import type { FlashItem } from '../../components/page-flash';
 import { deleteFailureFlash, deleteFlash, deregisterFlash } from './revision-change-flash';
 
 const ENGINE = 'http://127.0.0.1:8311';
@@ -12,7 +12,7 @@ const OPERATION = 'DeregisterTaskDefinition';
 const other = { kind: 'other', operation: OPERATION, code: 'ClientException', message: 'Unable to describe.' } as const;
 const engine = { kind: 'engine-did-not-answer', operation: OPERATION } as const;
 
-function show(result: FlashResult) {
+function show(result: readonly FlashItem[]) {
   const { container } = render(<Flashbar items={[...result]} />);
   return createWrapper(container).findFlashbar()?.findItems() ?? [];
 }
@@ -66,6 +66,32 @@ it('shows a line for each per-entry delete failure', () => {
     'web:4: Still active.',
     'web:5: MISSING',
   ]);
+});
+
+it('returns no flash for an empty delete outcome', () => {
+  expect(deleteFlash({ deleted: [], failures: [] }, ENGINE)).toEqual([]);
+});
+
+it('shows both failure lines without a duplicate React key when the API supplied no ARN for either entry', () => {
+  const errors = vi.spyOn(console, 'error');
+  const [item] = show(
+    deleteFlash(
+      {
+        deleted: [],
+        failures: [
+          { value: '-', reason: 'Still active.' },
+          { value: '-', reason: 'MISSING' },
+        ],
+      },
+      ENGINE,
+    ),
+  );
+
+  expect(Array.from(item?.findContent()?.getElement().children ?? [], (line) => line.textContent)).toEqual([
+    '-: Still active.',
+    '-: MISSING',
+  ]);
+  expect(errors.mock.calls.some(([message]) => String(message).includes('same key'))).toBe(false);
 });
 
 it('preserves the code and message of a single deregister refusal', () => {
