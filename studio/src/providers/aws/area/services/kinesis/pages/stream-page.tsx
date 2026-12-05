@@ -53,7 +53,12 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const status = stream?.status;
   const [lastRead, setLastRead] = useState(reading.value);
   if (!reading.loading && lastRead !== reading.value) setLastRead(reading.value);
-  const displayedRead = reading.loading ? lastRead : reading.value;
+  // Keep the Consumers section mounted while refreshing the count after a deregistration.
+  const [keepSummary, setKeepSummary] = useState(false);
+  if (!reading.loading && keepSummary) setKeepSummary(false);
+  const recordsRead = reading.loading ? lastRead : reading.value;
+  const displayedRead = keepSummary ? recordsRead : reading.value;
+  const recordsStream = recordsRead?.found === true ? recordsRead.stream : undefined;
   const displayedStream = displayedRead?.found === true ? displayedRead.stream : undefined;
   const [putOpen, setPutOpen] = useState(false);
   const [putUnavailable, setPutUnavailable] = useState(false);
@@ -69,7 +74,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
 
   const shards = useShardListing(endpoint, name, displayedRead, shardGeneration);
   const tags = useStreamTags(endpoint, name, displayedRead, tagGeneration);
-  const consumers = useConsumerListing(endpoint, name, displayedStream?.arn, isReady(displayedStream?.status), 0);
+  const consumers = useConsumerListing(endpoint, name, recordsStream?.arn, isReady(recordsStream?.status), 0);
   const flash = usePageFlash();
 
   function refreshTags() {
@@ -112,6 +117,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
           listing={consumers}
           onDeregistered={(consumer) => {
             flash.show([{ type: 'success', content: `Consumer ${consumer} deregistered.` }]);
+            setKeepSummary(true);
             consumers.refresh();
             reading.refresh();
           }}
@@ -146,11 +152,11 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     >
       <SpaceBetween size="l">
         {content}
-        {displayedStream !== undefined && (
+        {recordsStream !== undefined && (
           <RecordsSection
             connection={connection}
-            name={displayedStream.name}
-            status={displayedStream.status}
+            name={recordsStream.name}
+            status={recordsStream.status}
             putUnavailable={putUnavailable}
             onOpenPut={() => setPutOpen(true)}
           />
@@ -160,7 +166,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
         <PutRecordDialog
           connection={connection}
           name={name}
-          ready={displayedStream !== undefined && isReady(displayedStream.status)}
+          ready={recordsStream !== undefined && isReady(recordsStream.status)}
           onPut={(message) => {
             setPutOpen(false);
             flash.show([{ type: 'success', content: message }]);

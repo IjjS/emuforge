@@ -544,7 +544,7 @@ it('shows Consumers immediately after Shards with the rows of the stream ARN', a
   expect(shardsIndex).toBeGreaterThanOrEqual(0);
   expect(sections[shardsIndex + 1]).toHaveTextContent('Consumers');
   expect(listConsumers).toHaveBeenCalledExactlyOnceWith(engineOrigin, streamArn, undefined, expect.any(AbortSignal));
-  expect(screen.getByText('These streams are in your local emulator.')).toBeVisible();
+  expect(screen.getByText('These streams are in your local emulator')).toBeVisible();
 });
 
 it('starts the first consumers read after the summary poll finds the stream active', async () => {

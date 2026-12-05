@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
@@ -100,7 +101,7 @@ function open() {
                 {item.content}
               </div>
             ))}
-            <StreamPage connection={connection} />
+            <StreamPage connection={connection} params={{}} />
           </PageFlashContext>
         </AreaRootContext>
       </div>
@@ -160,9 +161,12 @@ it('reads the next page with the token and the same stream ARN', async () => {
   open();
   expect(await consumerLink(first.name)).toBeVisible();
   expect(list).toHaveBeenNthCalledWith(1, engineOrigin, streamArn, undefined, expect.any(AbortSignal));
-  const section = screen.getByRole('heading', { name: 'Consumers (1)' }).closest('header');
-  if (section === null) throw new Error('Consumers header is missing');
-  fireEvent.click(within(section).getByRole('button', { name: 'Next page' }));
+  const pagination = createWrapper()
+    .findAllTables()
+    .find((table) => table.findHeaderSlot()?.getElement().textContent?.includes('Consumers'))
+    ?.findPagination();
+  if (pagination === null || pagination === undefined) throw new Error('Consumers pagination is missing');
+  pagination.findNextPageButton().click();
   expect(await consumerLink(second.name)).toBeVisible();
   expect(screen.queryByRole('link', { name: first.name })).not.toBeInTheDocument();
   expect(list).toHaveBeenNthCalledWith(2, engineOrigin, streamArn, 'next-token', expect.any(AbortSignal));
