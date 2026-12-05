@@ -18,7 +18,10 @@ const send =
 
 beforeEach(() => {
   send.mockReset();
-  vi.spyOn(Route53Client.prototype as { send: typeof send }, 'send').mockImplementation(send);
+  vi.spyOn(
+    Route53Client.prototype as { send: (...args: Parameters<typeof send>) => ReturnType<typeof send> },
+    'send',
+  ).mockImplementation(send);
 });
 afterEach(() => vi.restoreAllMocks());
 

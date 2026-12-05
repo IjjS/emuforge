@@ -133,7 +133,7 @@ function hold<T>() {
 }
 
 function click(name: string) {
-  fireEvent.click(screen.getByRole('button', { name, exact: true }));
+  fireEvent.click(screen.getByRole('button', { name }));
 }
 
 function select(label = 'first') {
@@ -142,7 +142,7 @@ function select(label = 'first') {
 
 function noParts() {
   for (const label of ['Details', 'Records', 'Tags']) {
-    expect(screen.queryByRole('heading', { name: label, exact: true })).toBeNull();
+    expect(screen.queryByRole('heading', { name: label })).toBeNull();
   }
 }
 
@@ -169,7 +169,7 @@ it('reads all three parts together, then shows the zone with its help and notice
   await act(() => pending.resolve(zone()));
   expect(await screen.findByRole('heading', { level: 1, name })).toBeVisible();
   for (const label of ['Details', 'Records', 'Tags']) {
-    expect(screen.getByRole('heading', { level: 2, name: label, exact: true })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: label })).toBeVisible();
   }
   fireEvent.click(screen.getByText('Info', { exact: true }));
   expect(help).toHaveBeenCalledOnce();

@@ -30,7 +30,7 @@ function open(overrides: Partial<ComponentProps<typeof TagsTable>> = {}) {
         ]}
         loading={false}
         failure={undefined}
-        connection={{ engineOrigin: origin }}
+        connection={{ engineOrigin: origin, result: undefined }}
         onRetry={retry}
         actions={null}
         {...overrides}

@@ -39,8 +39,8 @@ it('shows the public zone and copies the ID and the complete list of name server
     expect(values.get(label)?.getElement()).toHaveTextContent(text ?? '');
   }
 
-  const servers = values.get('Name servers')?.findCopyToClipboard()?.findDisplayedText().getElement();
-  expect([...((servers?.children ?? []) as HTMLCollection)].map((element) => element.textContent)).toEqual([
+  const servers = values.get('Name servers')?.findCopyToClipboard()?.findDisplayedText()?.getElement();
+  expect(Array.from(servers?.children ?? [], (element) => element.textContent)).toEqual([
     'ns-1.example.test.',
     '',
     'ns-2.example.test.',
