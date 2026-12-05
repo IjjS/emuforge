@@ -77,10 +77,7 @@
   "copy.failed": "Chưa sao chép được lệnh",
   "providers.title": "Nhà cung cấp",
   "providers.services": {
-    "other": "{count}\u00a0dịch vụ · chưa có màn hình Studio"
-  },
-  "providers.servicesWithScreens": {
-    "other": "{count}\u00a0dịch vụ · {screens} có màn hình Studio"
+    "other": "{count}\u00a0dịch vụ"
   },
   "notFound.title": "Không tìm thấy trang",
   "notFound.statement": "Studio không có trang nào tại {path}.",

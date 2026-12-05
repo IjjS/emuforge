@@ -10,7 +10,7 @@ import { entryLinks } from '../entry-navigation';
 import type { AreaScreen } from '../screens';
 import { EntryPage } from './entry-page';
 
-const service: Service = { route: '/example', label: 'Amazon Example', crumb: 'Example', hasScreen: true };
+const service: Service = { route: '/example', label: 'Amazon Example', crumb: 'Example' };
 const route = '/aws/example';
 const accounts = { label: 'Accounts', path: `${route}/accounts`, listedBy: 'ListAccounts' };
 const reports = { label: 'Reports', path: `${route}/reports`, listedBy: 'ListReports' };

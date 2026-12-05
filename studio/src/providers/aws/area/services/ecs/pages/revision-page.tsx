@@ -10,18 +10,25 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useCallback, useState } from 'react';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { CopyValue } from '../../../components/copy-value';
 import { readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
+import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { DeleteRevisionsDialog } from '../components/delete-revisions-dialog';
+import { DeregisterRevisionsDialog } from '../components/deregister-revisions-dialog';
 import { NotFound } from '../components/not-found';
-import type { Revision, RevisionContainer } from '../definition-api';
+import { revisionAction, type Revision, type RevisionContainer } from '../definition-api';
+import type { DeleteOutcome } from '../definition-change-api';
+import type { DeregisterOutcome } from '../definition-change-queries';
 import { commandText, essentialText, portsText, revisionJson } from '../definition-format';
 import { useRevision } from '../definition-queries';
 import { familyHref, NONE, registerHref, statusText, TASK_DEFINITIONS_WORD } from '../format';
+import { deleteFailureFlash, deleteFlash, deregisterFlash, hasRevisionFlash } from '../revision-change-flash';
 
 // A revision, S9 (issue 575, design task 4): one `DescribeTaskDefinition` of `family:revision`, its summary, its
 // containers and its JSON as the emulator answered it. A revision the emulator cannot describe is the not-found
@@ -70,6 +77,14 @@ function Summary({ revision }: { revision: Revision }) {
           {
             label: 'Registered at',
             value: <ValueText kind="fixed" value={creationDateText(revision.registeredAt)} />,
+          },
+          {
+            label: 'Deregistered at',
+            value: <ValueText kind="fixed" value={creationDateText(revision.deregisteredAt)} />,
+          },
+          {
+            label: 'Delete requested at',
+            value: <ValueText kind="fixed" value={creationDateText(revision.deleteRequestedAt)} />,
           },
         ]}
       />
@@ -173,16 +188,45 @@ export function RevisionPage({ connection, params }: ScreenPageProps) {
   const revisionText = params['revision'] ?? '';
   const number = /^\d+$/.test(revisionText) ? Number(revisionText) : Number.NaN;
   const handleFollow = useFollow();
+  const flash = usePageFlash();
   const [announcement, announce] = useAnnouncer();
+  const [dialog, setDialog] = useState<ReturnType<typeof revisionAction>>();
   const reading = useRevision(connection.engineOrigin, family, number);
   const { value: read, failure, refresh } = reading;
   const revision = read?.found === true ? read.revision : undefined;
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'task definition');
   const title = `${family}:${revisionText}`;
+  const target = `${family}:${number}`;
+  const action = revision === undefined || failureState !== undefined ? undefined : revisionAction(revision.status);
 
   const handleRefresh = useCallback(() => {
     refresh();
   }, [refresh]);
+
+  const handleDismiss = () => setDialog(undefined);
+
+  const handleDeregistered = (outcome: DeregisterOutcome) => {
+    handleDismiss();
+    const result = deregisterFlash(outcome, connection.engineOrigin);
+    if (hasRevisionFlash(result)) flash.show(result);
+  };
+
+  const handleDeleted = (outcome: DeleteOutcome) => {
+    handleDismiss();
+    const result = deleteFlash(outcome, connection.engineOrigin);
+    if (!hasRevisionFlash(result)) return;
+    if (outcome.deleted.includes(target)) {
+      flash.handOver(familyHref(family), result);
+    } else {
+      flash.show(result);
+    }
+  };
+
+  const handleDeleteFailed = (requestFailure: RequestFailure) => {
+    handleDismiss();
+    const result = deleteFailureFlash([target], requestFailure, connection.engineOrigin);
+    if (hasRevisionFlash(result)) flash.show(result);
+  };
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
   const failureLine = failureState?.firstText;
@@ -250,6 +294,11 @@ export function RevisionPage({ connection, params }: ScreenPageProps) {
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Button iconName="refresh" ariaLabel="Refresh" onClick={handleRefresh} />
+                {action !== undefined && (
+                  <Button disabled={dialog !== undefined} onClick={() => setDialog(action)}>
+                    {action === 'deregister' ? 'Deregister' : 'Delete'}
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   href={registerHref({ family, revision: revisionText })}
@@ -266,6 +315,19 @@ export function RevisionPage({ connection, params }: ScreenPageProps) {
       >
         {content}
       </ContentLayout>
+      <DeregisterRevisionsDialog
+        revisions={dialog === 'deregister' ? [target] : undefined}
+        connection={connection}
+        onAnswered={handleDeregistered}
+        onDismiss={handleDismiss}
+      />
+      <DeleteRevisionsDialog
+        revisions={dialog === 'delete' ? [target] : undefined}
+        connection={connection}
+        onDeleted={handleDeleted}
+        onFailed={handleDeleteFailed}
+        onDismiss={handleDismiss}
+      />
       {announcement}
     </>
   );

@@ -1,6 +1,6 @@
 {
   "@name": "Français",
-  "@sameAsEnglish": ["frame.nav"],
+  "@sameAsEnglish": ["frame.nav", "providers.services"],
   "frame.skip": "Aller au contenu",
   "frame.nav": "Studio",
   "frame.home": "Accueil",
@@ -81,14 +81,9 @@
   "copy.failed": "Commande non copiée",
   "providers.title": "Fournisseurs",
   "providers.services": {
-    "one": "{count}\u00a0service · pas encore d’écran Studio",
-    "many": "{count}\u00a0de\u00a0services · pas encore d’écran Studio",
-    "other": "{count}\u00a0services · pas encore d’écran Studio"
-  },
-  "providers.servicesWithScreens": {
-    "one": "{count}\u00a0service · {screens} avec un écran Studio",
-    "many": "{count}\u00a0de\u00a0services · {screens} avec un écran Studio",
-    "other": "{count}\u00a0services · {screens} avec un écran Studio"
+    "one": "{count}\u00a0service",
+    "many": "{count}\u00a0de\u00a0services",
+    "other": "{count}\u00a0services"
   },
   "notFound.title": "Page introuvable",
   "notFound.statement": "Studio n’a aucune page à {path}.",

@@ -4,7 +4,7 @@ Issue-Module: harness
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: harness|split-plan-workflow|first-day-faults
-Issue-Check-Ids:
+Issue-Check-Ids: none (harness issue, no kept guard shows it)
 Issue-Commit: 5a412b16ee941b866f1c7aeed42dda7036e2176e
 
 # Fix the harness faults the first day of the split plan workflow showed

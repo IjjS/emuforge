@@ -117,7 +117,6 @@ function breadcrumbs(page: AreaPage, pathname: string, query: URLSearchParams): 
         { text: page.label, href: pathname },
       ];
     case 'landing':
-    case 'service':
       return [...AREA_CRUMBS, { text: page.service.crumb, href: servicePath(page.service) }];
     case 'part': {
       // Issue 57, R4.3: the crumbs of the screen above the path, every one a link (the last to the address the
@@ -141,7 +140,7 @@ function breadcrumbs(page: AreaPage, pathname: string, query: URLSearchParams): 
 
 /**
  * The side navigation: a screen's own (R5.1); below a service that has screens, the one the page chose (issue 57,
- * R4.4), its landing page's included (issue 699, R2.5); else the area's header and services with the page's service active.
+ * R4.4), its landing page's included (issue 699, R2.5); else the area's header and services with no current link.
  */
 function navigation(page: AreaPage): SideNavigationProps {
   if (page.kind === 'screen' || page.kind === 'part' || page.kind === 'entry' || page.kind === 'landing') {
@@ -150,7 +149,7 @@ function navigation(page: AreaPage): SideNavigationProps {
   return {
     header: { text: AWS_NAME, href: AWS_PATH },
     items: NAVIGATION_ITEMS,
-    activeHref: page.kind === 'service' ? servicePath(page.service) : '',
+    activeHref: '',
   };
 }
 
@@ -164,8 +163,6 @@ function PageContent({ page, pathname, connection }: { page: AreaPage; pathname:
       return <EntryPage page={page} />;
     case 'landing':
       return <LandingPage page={page} />;
-    case 'service':
-      return <NoScreenPage service={page.service} />;
     case 'part':
       return (
         <NoScreenPage

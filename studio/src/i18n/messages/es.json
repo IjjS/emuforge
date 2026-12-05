@@ -81,14 +81,9 @@
   "copy.failed": "Comando no copiado",
   "providers.title": "Proveedores",
   "providers.services": {
-    "one": "{count}\u00a0servicio · aún sin pantalla en Studio",
-    "many": "{count}\u00a0de\u00a0servicios · aún sin pantalla en Studio",
-    "other": "{count}\u00a0servicios · aún sin pantalla en Studio"
-  },
-  "providers.servicesWithScreens": {
-    "one": "{count}\u00a0servicio · {screens} con pantalla en Studio",
-    "many": "{count}\u00a0de\u00a0servicios · {screens} con pantalla en Studio",
-    "other": "{count}\u00a0servicios · {screens} con pantalla en Studio"
+    "one": "{count}\u00a0servicio",
+    "many": "{count}\u00a0de\u00a0servicios",
+    "other": "{count}\u00a0servicios"
   },
   "notFound.title": "Página no encontrada",
   "notFound.statement": "Studio no tiene ninguna página en {path}.",

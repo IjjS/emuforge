@@ -517,6 +517,9 @@ export function revisionPath(family: string, revision: number | string): string 
 export const CLUSTERS_H1 = 'Clusters';
 export const CREATE_CLUSTER = 'Create cluster';
 export const DELETE = 'Delete';
+export const DEREGISTER = 'Deregister';
+/** The heading of a family's table of revisions (S8). */
+export const REVISIONS = 'Revisions';
 export const RUN_TASK = 'Run task';
 export const STOP_TASK = 'Stop task';
 export const UPDATE_SERVICE = 'Update service';

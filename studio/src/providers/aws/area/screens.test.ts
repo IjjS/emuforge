@@ -1,28 +1,13 @@
-/// <reference types="node" />
-import { existsSync } from 'node:fs';
-import path from 'node:path';
-
 import { describe, expect, it, vi } from 'vitest';
 
 import { preloadArea } from '../../../test/area-preload';
-import { readServiceFolders, SERVICES_DIR } from '../../../test/service-files';
+import { readServiceFolders } from '../../../test/service-files';
 import { SERVICES } from '../services';
 import type { ScreenCrumbs, ServiceScreen } from './screens';
 
 const { collectScreens, registryFaults, SCREEN_FOLDERS, SCREENS, screenFolders } = await preloadArea(
   () => import('./screens'),
 );
-
-const emptyScreens = collectScreens(screenFolders({ './services/sqs/screens.ts': { SCREENS: [] } }));
-
-vi.resetModules();
-vi.doMock('./screens', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./screens')>()),
-  SCREENS: emptyScreens,
-}));
-const { areaPage } = await preloadArea(() => import('./area-page'));
-vi.doUnmock('./screens');
-vi.resetModules();
 
 // The registry collected from every `services/*/screens.ts`, and its rules (issue 386, requirement R3.1 to R3.4,
 // R3.6). The folders on disk are read with `node:fs`, apart from the product's collection.
@@ -59,9 +44,9 @@ function faultsOf(folder: string, ...screens: ServiceScreen[]): string[] {
 }
 
 describe('the registry of the AWS area', () => {
-  it('the real registry: every folder with a screens.ts holds a service.json; every path is under its folder and well formed; every screen gives a crumb; no two paths match the same addresses', () => {
+  it('the real registry: the same folders hold service.json and screens.ts; every path is under its folder and well formed; every screen gives a crumb; no two paths match the same addresses', () => {
     expect(SCREEN_FOLDERS.length).toBeGreaterThan(0);
-    expect(registryFaults(SCREEN_FOLDERS, hasServiceFile)).toEqual([]);
+    expect(registryFaults(SCREEN_FOLDERS, hasServiceFile, [...WITH_SERVICE_FILE])).toEqual([]);
   });
 
   it('the real registry: the S3 bucket list for the folder s3, at /aws/s3/buckets only, titled "Buckets" with the one crumb "Buckets"', () => {
@@ -74,19 +59,6 @@ describe('the registry of the AWS area', () => {
       title: 'Buckets',
       crumbs: [{ text: 'Buckets' }],
     });
-  });
-
-  it('the real registry: a service folder that holds only service.json gives no screen', () => {
-    const withoutScreens = [...WITH_SERVICE_FILE].filter(
-      (folder) => !existsSync(path.join(SERVICES_DIR, folder, 'screens.ts')),
-    );
-    expect(withoutScreens.length).toBeGreaterThan(0);
-    for (const folder of withoutScreens) {
-      expect(SCREENS.filter(({ service }) => service === `/${folder}`)).toEqual([]);
-    }
-    for (const { service } of SCREENS) {
-      expect(existsSync(path.join(SERVICES_DIR, service.slice(1), 'screens.ts'))).toBe(true);
-    }
   });
 
   it('the rules: a screen of the folder sqs with a path under /aws/s3 → refused, naming the path', () => {
@@ -154,20 +126,23 @@ describe('the registry of the AWS area', () => {
     expect(faults[0]).toMatch(/^empty: /);
   });
 
-  it('the real build: the services marked as having a screen are exactly the services the registry holds a screen of (issue 494)', () => {
-    const marked = SERVICES.filter(({ hasScreen }) => hasScreen).map(({ route }) => route);
-    const registered = SERVICES.filter(({ route }) => SCREENS.some(({ service }) => service === route)).map(
-      ({ route }) => route,
+  it('the rules: a service.json in a folder without screens.ts → refused, naming the folder', () => {
+    const serviceFolders = ['x', 'missing'];
+    const faults = registryFaults(
+      [{ folder: 'x', screens: [screenAt(['/aws/x'])] }],
+      (folder) => serviceFolders.includes(folder),
+      serviceFolders,
     );
-    expect(marked.length).toBeGreaterThan(0);
-    expect(marked).toEqual(registered);
+    expect(faults).toEqual(['missing: a folder with a service.json holds no screens.ts']);
   });
 
-  it('a service folder whose screens.ts gives an empty list → no screen; its route shows the "no screen yet" page', () => {
-    expect(emptyScreens).toEqual([]);
-
-    for (const address of ['/aws/sqs', '/aws/sqs/queues']) {
-      expect(areaPage(address)).toMatchObject({ kind: 'service', service: { route: '/sqs' } });
+  it('the real registry: every listed service has at least one registered screen', () => {
+    expect(SERVICES.length).toBeGreaterThan(0);
+    for (const { route } of SERVICES) {
+      expect(
+        SCREENS.some(({ service }) => service === route),
+        route,
+      ).toBe(true);
     }
   });
 
@@ -204,7 +179,7 @@ describe('the registry of the AWS area', () => {
     for (const service of ['/s3', '/lambda', '/iam']) {
       expect(SCREENS.some((screen) => screen.service === service)).toBe(true);
     }
-    expect(registryFaults(SCREEN_FOLDERS, hasServiceFile)).toEqual([]);
+    expect(registryFaults(SCREEN_FOLDERS, hasServiceFile, [...WITH_SERVICE_FILE])).toEqual([]);
   });
 
   it("the collection: a folder's screens carry the folder's route as their service", () => {

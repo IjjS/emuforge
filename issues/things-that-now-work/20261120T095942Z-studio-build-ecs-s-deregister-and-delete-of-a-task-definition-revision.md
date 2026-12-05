@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|ecs.deregister-task-definition|task
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ecs-deregister-and-delete-a-revision studio.ecs-request-deregister-a-revision studio.ecs-request-delete-revisions studio.ecs-request-inactive-families
 Issue-Commit: ed00e3ee1f63bf394dd7f507baf0d93aa6e36224
 
 # Build ECS's deregister and delete of a task definition revision
