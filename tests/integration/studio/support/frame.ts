@@ -122,17 +122,6 @@ export async function expectInAwsArea(page: Page, name: string): Promise<void> {
 }
 
 /**
- * The AWS area's "no screen yet" page for a service (requirement R5.4): the address is `path`, inside the AWS area
- * the header is the service label, the statement that Studio has no screen for it yet, and a "Go to Home" link.
- */
-export async function expectNoScreenYet(page: Page, label: string, path: string): Promise<void> {
-  await expect(page).toHaveURL(addressOf(path));
-  await expectInAwsArea(page, label);
-  await expect(page.getByRole('main')).toContainText(`Studio has no screen for ${label} yet.`);
-  await expect(page.getByRole('link', { name: 'Go to Home', exact: true })).toBeVisible();
-}
-
-/**
  * Studio's own "Page not found" (requirement R4.3) for a page opened directly: the address is `path`, the header
  * "Page not found" and the path as text, a "Go to Home" link, and no provider area on the page: no element carries
  * a Cloudscape class.

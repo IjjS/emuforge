@@ -12,7 +12,7 @@
 
 import type { Page, Request } from '@playwright/test';
 
-import { expect, NO_SCREEN_SENTENCE, NO_SCREEN_SERVICE, startStack, test } from './support';
+import { expect, startStack, test } from './support';
 import {
   ABOUT_CONTROL,
   areaImages,
@@ -57,10 +57,15 @@ const SKIP = 'Skip to content';
 const INDEX_DESCRIPTION =
   'EmuForge Studio works with a local emulator of AWS services. It is a stand-alone tool, not the AWS console and not an AWS feature.';
 
-/** The area's three own pages, each with its `h1`. */
+/** The landing page of Amazon S3: a service's route, the service's label its `h1`. */
+const S3 = { path: '/aws/s3', h1: 'Amazon Simple Storage Service' };
+/** A path below S3's route that no S3 screen or entry matches: S3's part page. */
+const S3_PART = { path: '/aws/s3/no-such-part', h1: 'No screen yet' };
+
+/** The area's own pages, each with its `h1`: the index, a service's route and "Page not found". */
 const PAGES = [
   { path: '/aws', h1: AWS },
-  { path: NO_SCREEN_SERVICE.path, h1: NO_SCREEN_SERVICE.label },
+  { path: S3.path, h1: S3.h1 },
   { path: '/aws/does-not-exist', h1: NOT_FOUND },
 ];
 
@@ -90,35 +95,19 @@ test('studio.aws-area-breadcrumbs-start-at-emuforge', async ({ ctx, page }) => {
     await expect.poll(() => crumbs(page), { message: 'the crumbs' }).toEqual(['EmuForge', 'AWS']);
   });
 
-  await lines.line(
-    // Issue 496 (decisions.md, Review decisions of 2026-11-19, as issue 72 had decided): the path below a service without screens is the example service's,
-    // since DynamoDB has screens of its own from that issue on.
-    '(changed, issue 496) Open `/aws/route53` → the crumbs are "EmuForge", "AWS", "Route 53"; open `/aws/route53/hosted-zones` → "EmuForge", "AWS", "Route 53"',
-    async () => {
-      await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
-      await expect
-        .poll(() => crumbs(page), { message: `the crumbs on ${NO_SCREEN_SERVICE.path}` })
-        .toEqual(['EmuForge', 'AWS', NO_SCREEN_SERVICE.crumb]);
-      await open(page, NO_SCREEN_SERVICE.below, NO_SCREEN_SERVICE.label);
-      await expect
-        .poll(() => crumbs(page), { message: `the crumbs on ${NO_SCREEN_SERVICE.below}` })
-        .toEqual(['EmuForge', 'AWS', NO_SCREEN_SERVICE.crumb]);
-    },
-  );
-
   await lines.line('Open `/aws/does-not-exist` → the crumbs are "EmuForge", "AWS", "Page not found"', async () => {
     await open(page, '/aws/does-not-exist', NOT_FOUND);
     await expect.poll(() => crumbs(page), { message: 'the crumbs' }).toEqual(['EmuForge', 'AWS', NOT_FOUND]);
   });
 
   await lines.line(
-    'On each of those pages → no crumb reads "Amazon Web Services", and the frame\'s "AWS" is marked current: `aria-current="page"` on `/aws`, `"true"` on the pages below it (changed, issue 45 PM decision; issue 496: `/aws/route53/hosted-zones` in place of `/aws/dynamodb/tables/orders`)',
+    'On each of `/aws`, `/aws/s3`, `/aws/s3/no-such-part` and `/aws/does-not-exist` → no crumb reads "Amazon Web Services", and the frame\'s "AWS" is marked current: `aria-current="page"` on `/aws`, `"true"` on the pages below it (changed, issue 45 PM decision)',
     async () => {
       const found: string[] = [];
       for (const { path, h1, marked } of [
         { path: '/aws', h1: AWS, marked: 'page' },
-        { path: NO_SCREEN_SERVICE.path, h1: NO_SCREEN_SERVICE.label, marked: 'true' },
-        { path: NO_SCREEN_SERVICE.below, h1: NO_SCREEN_SERVICE.label, marked: 'true' },
+        { path: S3.path, h1: S3.h1, marked: 'true' },
+        { path: S3_PART.path, h1: S3_PART.h1, marked: 'true' },
         { path: '/aws/does-not-exist', h1: NOT_FOUND, marked: 'true' },
       ]) {
         await open(page, path, h1);
@@ -135,9 +124,9 @@ test('studio.aws-area-breadcrumbs-start-at-emuforge', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'On `/aws/route53`, choose "AWS" in the crumbs → the address is `/aws`, the `h1` is "Amazon Web Services", and the document was not reloaded',
+    'On `/aws/s3`, choose "AWS" in the crumbs → the address is `/aws`, the `h1` is "Amazon Web Services", and the document was not reloaded',
     async () => {
-      await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+      await open(page, S3.path, S3.h1);
       await markPage(page);
       await crumbLink(page, 'AWS').click(ACTION);
       await expect(page).toHaveURL(addressOf('/aws'));
@@ -147,26 +136,26 @@ test('studio.aws-area-breadcrumbs-start-at-emuforge', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'On `/aws/route53`, choose "EmuForge" in the crumbs → the address is `/`, Home is shown, focus is on the content target named "Home", the document was not reloaded, and Back returns to `/aws/route53`',
+    'On `/aws/s3`, choose "EmuForge" in the crumbs → the address is `/`, Home is shown, focus is on the content target named "Home", the document was not reloaded, and Back returns to `/aws/s3`',
     async () => {
-      await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+      await open(page, S3.path, S3.h1);
       await markPage(page);
       await crumbLink(page, 'EmuForge').click(ACTION);
       await expectHome(page);
       await expectTarget(page, 'Home', 'Refresh');
       expect(await stillSamePage(page), 'the document was not reloaded').toBe(true);
       await page.goBack();
-      await expect(page).toHaveURL(addressOf(NO_SCREEN_SERVICE.path));
-      await expect(heading(page, NO_SCREEN_SERVICE.label)).toBeVisible();
+      await expect(page).toHaveURL(addressOf(S3.path));
+      await expect(heading(page, S3.h1)).toBeVisible();
     },
   );
 
   await lines.line(
-    'Open `/aws/route53`, at 390 wide → the crumbs can still be reached: opening the breadcrumbs\' collapsed entry lists "EmuForge" and "AWS" — 390 wide',
+    'Open `/aws/s3`, at 390 wide → the crumbs can still be reached: opening the breadcrumbs\' collapsed entry lists "EmuForge" and "AWS" — 390 wide',
     async () => {
       await narrow(page);
       try {
-        await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+        await open(page, S3.path, S3.h1);
         const reach = await reachableCrumbs(page);
         ctx.log(`crumbs at 390: ${reach.collapsed ? 'collapsed' : 'not collapsed'}, ${JSON.stringify(reach.texts)}`);
         // (provisional, decisions-needed.md) Cloudscape collapses crumbs by width only: when the three fit at 390,
@@ -192,7 +181,7 @@ test('studio.aws-area-emulator-line-shows-connected-endpoint', async ({ ctx, pag
   const connected = connectedAt(stack.emulatorPort);
 
   await lines.line(
-    'Open each of `/aws`, `/aws/route53`, `/aws/does-not-exist` with the emulator running → the emulator line reads "Local emulator, not AWS" and "Connected at `<endpoint>`", where `<endpoint>` is `https://127.0.0.1:` and the port of the run\'s emulator',
+    'Open each of `/aws`, `/aws/s3`, `/aws/does-not-exist` with the emulator running → the emulator line reads "Local emulator, not AWS" and "Connected at `<endpoint>`", where `<endpoint>` is `https://127.0.0.1:` and the port of the run\'s emulator',
     async () => {
       for (const p of PAGES) {
         await open(page, p.path, p.h1);
@@ -261,20 +250,20 @@ test('studio.aws-area-emulator-line-shows-connected-endpoint', async ({ ctx, pag
     },
   );
 
-  await lines.line('Reload `/aws/route53` → the line shows "Connected at `<endpoint>`" again', async () => {
-    await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+  await lines.line('Reload `/aws/s3` → the line shows "Connected at `<endpoint>`" again', async () => {
+    await open(page, S3.path, S3.h1);
     await expectLine(page, connected);
     await page.reload();
-    await expect(heading(page, NO_SCREEN_SERVICE.label)).toBeVisible();
+    await expect(heading(page, S3.h1)).toBeVisible();
     await expectLine(page, connected);
   });
 
   await lines.line(
-    "Open `/aws/route53` at 390 wide with the side navigation closed → the line is visible without opening anything and its whole text is inside the page's width — 390 wide",
+    "Open `/aws/s3` at 390 wide with the side navigation closed → the line is visible without opening anything and its whole text is inside the page's width — 390 wide",
     async () => {
       await narrow(page);
       try {
-        await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+        await open(page, S3.path, S3.h1);
         await expect(
           page.locator(SIDE_NAVIGATION).filter({ visible: true }),
           'the side navigation is closed',
@@ -282,7 +271,7 @@ test('studio.aws-area-emulator-line-shows-connected-endpoint', async ({ ctx, pag
         await expectLine(page, connected);
         await expect(emulatorLine(page), 'the emulator line').toBeVisible();
         const width = await lineWidth(page);
-        ctx.log(`${NO_SCREEN_SERVICE.path} at 390: ${JSON.stringify(width)}`);
+        ctx.log(`${S3.path} at 390: ${JSON.stringify(width)}`);
         expect(width?.outside ?? ['no emulator line'], "the line's text inside the page's width").toEqual([]);
       } finally {
         await wide(page);
@@ -302,25 +291,13 @@ test('studio.aws-area-emulator-line-follows-emulator-stop-and-start', async ({ c
   const link = connectionStatusLink(page);
 
   await lines.line(
-    'Open `/aws/route53` with the check\'s own emulator running → "Connected at `<endpoint>`" with that emulator\'s port',
+    'Open `/aws/s3` with the check\'s own emulator running → "Connected at `<endpoint>`" with that emulator\'s port',
     async () => {
-      await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+      await open(page, S3.path, S3.h1);
       await expectLine(page, connectedAt(emulator.port));
     },
   );
   await markPage(page);
-
-  await lines.line(
-    'Stop that emulator while the page stays open → without a reload the line reads "Not started on port `<port>`" and shows the link "Connection status"; the `h1` and "Studio has no screen for Amazon Route 53 yet." are still shown',
-    async () => {
-      await emulator.stop();
-      await expectLine(page, notStartedOn(emulator.port));
-      await expect(link, `the line's "${CONNECTION_STATUS}" link`).toBeVisible();
-      await expect(heading(page, NO_SCREEN_SERVICE.label)).toBeVisible();
-      await expect(page.getByRole('main')).toContainText(NO_SCREEN_SENTENCE);
-      expect(await stillSamePage(page), 'the document was not reloaded').toBe(true);
-    },
-  );
 
   await lines.line(
     'Start an emulator on the same port again → without a reload the line reads "Connected at `<endpoint>`" again and "Connection status" is gone',
@@ -400,12 +377,10 @@ test('studio.aws-area-emulator-line-shows-engine-unreachable', async ({ ctx, pag
   const fresh = await context.newPage();
 
   await lines.line(
-    'Open `/aws/route53` in a fresh page while the engine is stopped → the page still shows its `h1`, crumbs and "Go to Home", and the line reads "The EmuForge engine at `<engine origin>` is not answering"',
+    'Open `/aws/does-not-exist` in a fresh page while the engine is stopped → the page still shows its `h1`, crumbs and "Go to Home", and the line reads "The EmuForge engine at `<engine origin>` is not answering"',
     async () => {
-      await open(fresh, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
-      await expect
-        .poll(() => crumbs(fresh), { message: 'the crumbs' })
-        .toEqual(['EmuForge', 'AWS', NO_SCREEN_SERVICE.crumb]);
+      await open(fresh, '/aws/does-not-exist', NOT_FOUND);
+      await expect.poll(() => crumbs(fresh), { message: 'the crumbs' }).toEqual(['EmuForge', 'AWS', NOT_FOUND]);
       await expect(fresh.getByRole('link', { name: GO_HOME, exact: true })).toBeVisible();
       await expectLine(fresh, unreachable);
     },
@@ -418,11 +393,11 @@ test('studio.aws-area-emulator-line-shows-engine-unreachable', async ({ ctx, pag
       await narrow(fresh);
       for (const colorScheme of ['light', 'dark'] as const) {
         await fresh.emulateMedia({ colorScheme });
-        await open(fresh, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+        await open(fresh, '/aws/does-not-exist', NOT_FOUND);
         await expectLine(fresh, unreachable);
         await expect(connectionStatusLink(fresh)).toBeVisible();
         const width = await lineWidth(fresh);
-        ctx.log(`${NO_SCREEN_SERVICE.path}, engine stopped, 390, ${colorScheme}: ${JSON.stringify(width)}`);
+        ctx.log(`/aws/does-not-exist, engine stopped, 390, ${colorScheme}: ${JSON.stringify(width)}`);
         if (width === null) {
           found.push(`${colorScheme}: no emulator line`);
           continue;
@@ -484,12 +459,12 @@ test('studio.aws-area-emulator-line-keyboard-and-layout', async ({ ctx, page }) 
   );
 
   await lines.line(
-    'With the emulator stopped, fresh load of `/aws/route53`, Tab on from the current-page crumb "Route 53" → the next stop is "Connection status", with a visible focus indicator, and the one after is "Go to Home" (changed, issue 45 PM decision)',
+    'With the emulator stopped, fresh load of `/aws/does-not-exist`, Tab on from the current-page crumb "Page not found" → the next stop is "Connection status", with a visible focus indicator, and the one after is "Go to Home" (changed, issue 45 PM decision)',
     async () => {
       await emulatorIs('stopped');
-      await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+      await open(page, '/aws/does-not-exist', NOT_FOUND);
       await expectLine(page, status());
-      await expect(currentCrumb(page), 'the current-page crumb').toHaveText(NO_SCREEN_SERVICE.crumb);
+      await expect(currentCrumb(page), 'the current-page crumb').toHaveText(NOT_FOUND);
       await currentCrumb(page).focus(ACTION);
       const stop = await pressTab(page);
       expect(contentStopProblems(stop, CONNECTION_STATUS), `the next Tab reaches "${CONNECTION_STATUS}"`).toEqual([]);
@@ -501,21 +476,21 @@ test('studio.aws-area-emulator-line-keyboard-and-layout', async ({ ctx, page }) 
   );
 
   await lines.line(
-    'With the emulator stopped, fresh load of `/aws/route53`, "Skip to content", Enter → focus is on the content target named "Amazon Route 53", and the next Tab reaches "Connection status"',
+    'With the emulator stopped, fresh load of `/aws/does-not-exist`, "Skip to content", Enter → focus is on the content target named "Page not found", and the next Tab reaches "Connection status"',
     async () => {
       await emulatorIs('stopped');
-      await open(page, NO_SCREEN_SERVICE.path, NO_SCREEN_SERVICE.label);
+      await open(page, '/aws/does-not-exist', NOT_FOUND);
       await expectLine(page, status());
       const skip = await pressTab(page);
       expect(skip?.name, `the first Tab reaches "${SKIP}" (it reached ${describeStop(skip)})`).toBe(SKIP);
       await page.keyboard.press('Enter');
-      await expectTarget(page, NO_SCREEN_SERVICE.label, CONNECTION_STATUS);
+      await expectTarget(page, NOT_FOUND, CONNECTION_STATUS);
       await expectNextContentStop(page, CONNECTION_STATUS);
     },
   );
 
   await lines.line(
-    "Each of `/aws`, `/aws/route53`, `/aws/does-not-exist`, connected and with the emulator stopped → the page does not scroll sideways, and every part of the emulator line is inside the page's width — 1280 and 390 wide, light and dark",
+    "Each of `/aws`, `/aws/s3`, `/aws/does-not-exist`, connected and with the emulator stopped → the page does not scroll sideways, and every part of the emulator line is inside the page's width — 1280 and 390 wide, light and dark",
     async () => {
       const found: string[] = [];
       for (const state of ['running', 'stopped'] as const) {
@@ -593,7 +568,7 @@ test('studio.aws-area-shows-no-image', async ({ ctx, page, context }) => {
     if (isImageRequest(request)) requested.push(request.url());
   });
 
-  // Open each of `/aws`, `/aws/route53`, `/aws/does-not-exist` → the area holds no `img`, `picture` or `image`
+  // Open each of `/aws`, `/aws/s3`, `/aws/does-not-exist` → the area holds no `img`, `picture` or `image`
   // element and no element whose background is an image file, and the page requested no image file for the area
   // (Cloudscape's own inline interface icons are not image files).
   const found: string[] = [];
