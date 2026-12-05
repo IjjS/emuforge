@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|ecr|repository-policy-lifecycle
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ecr-repository-policy-made-outside-is-read-changed-and-deleted studio.ecr-lifecycle-policy-made-outside-is-read-and-previewed studio.ecr-edit-and-preview-lifecycle-policy studio.ecr-request-read-repository-policy studio.ecr-request-read-repository-policy-none studio.ecr-request-set-repository-policy studio.ecr-request-set-repository-policy-with-force studio.ecr-request-set-repository-policy-denied studio.ecr-request-delete-repository-policy studio.ecr-request-read-lifecycle-policy studio.ecr-request-read-lifecycle-policy-none studio.ecr-request-put-lifecycle-policy studio.ecr-request-delete-lifecycle-policy studio.ecr-request-start-preview-of-stored-policy studio.ecr-request-start-preview-of-text studio.ecr-request-read-preview-none studio.ecr-request-read-preview-running studio.ecr-request-read-preview-expire studio.ecr-request-read-preview-transition studio.ecr-request-read-preview-next-page studio.ecr-request-read-preview-by-tag-status
 Issue-Commit: 76c0d6b1ac1d2c6fb755461d9564969f9899e9a0
 
 # Add to the ECR screens: a repository's policy and its lifecycle policy, with the preview
