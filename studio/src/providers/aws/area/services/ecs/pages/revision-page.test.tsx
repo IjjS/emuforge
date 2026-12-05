@@ -407,9 +407,10 @@ describe('revision actions', () => {
     );
     open(CHANGE_PATH);
 
-    expect(await screen.findByText('Delete in progress')).toBeInTheDocument();
+    expect(await screen.findByText('Task definition details')).toBeInTheDocument();
     expectNoChangeActions();
     expect(summary()).toMatchObject({
+      Status: 'Delete in progress',
       'Deregistered at': creationDateText(DEREGISTERED_AT),
       'Delete requested at': creationDateText(DELETE_REQUESTED_AT),
     });
