@@ -36,9 +36,23 @@ const secondArn = `${STREAM_ARN}/consumer/app-2:1795385873`;
 const secondConsumer = { ...consumer, ConsumerName: 'app-2', ConsumerARN: secondArn, ConsumerStatus: 'ACTIVE' };
 const secondRow = { ...row, name: 'app-2', arn: secondArn, status: 'ACTIVE' };
 
+type CommandClass =
+  | typeof ListStreamConsumersCommand
+  | typeof DescribeStreamConsumerCommand
+  | typeof RegisterStreamConsumerCommand
+  | typeof DeregisterStreamConsumerCommand
+  | typeof ListTagsForResourceCommand
+  | typeof TagResourceCommand
+  | typeof UntagResourceCommand;
+
 const signal = () => new AbortController().signal;
 const mockSend = () =>
-  vi.spyOn(KinesisClient.prototype as { send: (command: { input: unknown }) => Promise<unknown> }, 'send');
+  vi.spyOn(
+    KinesisClient.prototype as {
+      send: (command: InstanceType<CommandClass>, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+    },
+    'send',
+  );
 let send: ReturnType<typeof mockSend>;
 
 beforeEach(() => {
@@ -46,16 +60,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-function sent(
-  command:
-    | typeof ListStreamConsumersCommand
-    | typeof DescribeStreamConsumerCommand
-    | typeof RegisterStreamConsumerCommand
-    | typeof DeregisterStreamConsumerCommand
-    | typeof ListTagsForResourceCommand
-    | typeof TagResourceCommand
-    | typeof UntagResourceCommand,
-) {
+function sent(command: CommandClass) {
   expect(send).toHaveBeenCalledTimes(1);
   const actual = send.mock.calls[0]?.[0];
   expect(actual).toBeInstanceOf(command);
