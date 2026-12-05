@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { RequestError } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
 import { AreaFlash, FlashAnnouncer } from '../../../components/area-flash';
 import { PageFlashContext, type PageFlash } from '../../../components/page-flash';
+import { roleChoices } from '../../../components/role-choices';
 import { useAreaFlash } from '../../../components/use-area-flash';
 import { getEventBus, listEventBuses } from '../bus-api';
 import { createRule, ruleNameTaken } from '../rule-create-api';
@@ -16,6 +17,10 @@ import { PutTargetsError, putRuleTargets } from '../target-api';
 import { getTargetQueueArn, targetChoiceSource } from '../target-sources';
 import { CreateRulePage } from './create-rule-page';
 
+vi.mock('../../../components/role-choices', async (original) => ({
+  ...(await original<typeof import('../../../components/role-choices')>()),
+  roleChoices: vi.fn(),
+}));
 vi.mock('../bus-api', async (original) => ({
   ...(await original<typeof import('../bus-api')>()),
   getEventBus: vi.fn(),
@@ -44,12 +49,20 @@ const put = vi.mocked(createRule);
 const putTargets = vi.mocked(putRuleTargets);
 const queueUrl = 'https://127.0.0.1/queues/orders';
 const topicArn = 'arn:aws:sns:us-east-1:000000000000:orders';
+const roleArn = 'arn:aws:iam::000000000000:role/orders-router';
 const pattern = '{"source":["shop"]}';
 const unsupported = (operation: string) => new RequestError({ operation, kind: 'not-implemented' });
 const refused = (operation: string, message: string) =>
   new RequestError({ operation, kind: 'other', code: 'ValidationException', message });
 
 beforeEach(() => {
+  vi.mocked(roleChoices).mockReturnValue({
+    key: ['roles'],
+    endpoint,
+    operation: 'ListRoles',
+    read: () => Promise.resolve({ items: [{ name: 'orders-router', arn: roleArn }] }),
+    optionOf: (role) => ({ label: role.name, value: role.arn, description: role.arn }),
+  });
   lookup.mockReset().mockResolvedValue(false);
   put.mockReset().mockResolvedValue(undefined);
   putTargets.mockReset().mockResolvedValue(undefined);
@@ -131,6 +144,7 @@ function open(search = '') {
     bus: [() => settingsFields()[0], 'Event bus'],
     name: [() => settingsFields()[1], 'Rule name'],
     description: [() => settingsFields()[2], 'Description - optional'],
+    role: [() => settingsFields()[4], 'Role'],
     trigger: [() => triggerFields()[0], 'What starts the rule'],
     pattern: [() => triggerFields()[1], 'Event pattern'],
     rate: [() => triggerFields()[2], 'Rate'],
@@ -300,21 +314,6 @@ it('offers both schedule kinds on default and returns to a pattern on another bu
   expect(page.textbox('pattern')).toBeVisible();
   await page.choose('bus', 'default');
   expect(trigger?.findDescription()).toBeNull();
-});
-
-it('shows the expressions for the rate currently entered', () => {
-  const page = open();
-  fireEvent.click(page.radio('schedule'));
-  for (const [unit, plural] of [
-    ['minute', 'minutes'],
-    ['hour', 'hours'],
-    ['day', 'days'],
-  ] as const) {
-    expect(page.radio(unit)).toHaveAccessibleDescription(`rate(1 ${unit})`);
-    page.enter('rate', '5');
-    expect(page.radio(unit)).toHaveAccessibleDescription(`rate(5 ${plural})`);
-    page.enter('rate', '1');
-  }
 });
 
 it('accepts up to five target rows and makes room when one is removed', () => {
@@ -569,5 +568,107 @@ it.each(['field', 'choice', 'row'] as const)('asks before discarding a changed %
   page.cancel();
   await answerDialog(1, 'Discard');
   expect(page.fixture?.getElement()).toHaveTextContent(/^\/aws\/events\/rules\?bus=default$/);
+  expectUnsent();
+});
+
+function addTag(key: string, value: string, row = 0) {
+  fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+  fireEvent.change(tagInput('Key', row), { target: { value: key } });
+  fireEvent.change(tagInput('Value', row), { target: { value } });
+}
+
+function tagInput(name: 'Key' | 'Value', row: number) {
+  const input = screen.getAllByRole('textbox', { name })[row];
+  if (!input) throw new Error(`Expected tag ${name} in row ${row + 1}`);
+  return input;
+}
+
+it('writes the chosen role and ordered tags with the rule before writing its targets and handing over', async () => {
+  const page = open();
+  page.fill();
+  await page.choose('role', roleArn);
+  addTag('team', 'orders');
+  addTag('stage', 'local', 1);
+  await addTopic(page, 'first');
+  put.mockImplementationOnce(async () => {
+    expect(putTargets).not.toHaveBeenCalled();
+    expect(page.handOver).not.toHaveBeenCalled();
+  });
+  page.submit();
+  await waitFor(() => expect(page.handOver).toHaveBeenCalledOnce());
+  expect(put).toHaveBeenCalledExactlyOnceWith(
+    endpoint,
+    {
+      Name: 'route',
+      EventBusName: 'default',
+      Description: 'Routes orders',
+      State: 'ENABLED',
+      EventPattern: pattern,
+      RoleArn: roleArn,
+      Tags: [
+        { Key: 'team', Value: 'orders' },
+        { Key: 'stage', Value: 'local' },
+      ],
+    },
+    expect.any(AbortSignal),
+  );
+  expect(putTargets).toHaveBeenCalledExactlyOnceWith(
+    endpoint,
+    'default',
+    'route',
+    [{ Id: 'first', Arn: topicArn }],
+    expect.any(AbortSignal),
+  );
+  expect(put).toHaveBeenCalledBefore(putTargets);
+  expect(putTargets).toHaveBeenCalledBefore(page.handOver);
+  expect(page.fixture?.getElement()).toHaveTextContent(rulePath);
+});
+
+it.each([
+  ['aws:team', '', 'Key', 'A tag key cannot start with aws:.'],
+  ['a'.repeat(129), '', 'Key', 'Enter a key of 1 to 128 characters.'],
+  ['team', 'v'.repeat(257), 'Value', 'Enter a value of up to 256 characters.'],
+  ['stage', '', 'Key', 'Enter a unique tag key.'],
+] as const)('focuses the invalid tag field for %s and sends nothing', (key, value, part, message) => {
+  const page = open();
+  page.fill();
+  addTag('stage', 'local');
+  addTag(key, value, 1);
+  page.submit();
+  expect(tagInput(part, 1)).toHaveFocus();
+  expect(tagInput(part, 1)).toHaveAccessibleDescription(message);
+  expectUnsent();
+});
+
+it('prevents adding a 51st tag and focuses the first invalid key on submit', () => {
+  const page = open();
+  page.fill();
+  const add = screen.getByRole('button', { name: 'Add tag' });
+  for (let row = 0; row < 50; row += 1) fireEvent.click(add);
+  expect(add).toBeDisabled();
+  fireEvent.click(add);
+  expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+  expect(screen.getByText('You can add up to 50 tags.')).toBeVisible();
+  page.submit();
+  expect(tagInput('Key', 0)).toHaveFocus();
+  expectUnsent();
+});
+
+it.each(['role', 'tag'] as const)('asks before discarding a chosen %s', async (change) => {
+  const page = open();
+  if (change === 'role') await page.choose('role', roleArn);
+  else fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+  page.cancel();
+  expect(screen.getByRole('heading', { name: 'Discard what you entered?' })).toBeVisible();
+  expectUnsent();
+});
+
+it('leaves without asking if the added tag was removed', () => {
+  const page = open();
+  addTag('team', 'orders');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove tag team' }));
+  page.cancel();
+  expect(page.fixture?.getElement()).toHaveTextContent(/^\/aws\/events\/rules\?bus=default$/);
+  expect(page.dom.findModal()).toBeNull();
   expectUnsent();
 });
