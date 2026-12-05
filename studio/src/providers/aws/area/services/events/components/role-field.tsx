@@ -36,7 +36,6 @@ export function RoleField({
           source={source}
           connection={connection}
           things="roles"
-          ariaLabel="Role"
           triggerVariant="option"
           fixed="None"
           fixedDescription={noneDescription}

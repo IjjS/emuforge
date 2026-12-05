@@ -1,7 +1,7 @@
 import { IAMClient, ListRolesCommand, type ListRolesCommandOutput } from '@aws-sdk/client-iam';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -78,15 +78,15 @@ it('opens from None, reads roles on each opening, and returns the role or None w
   expect(send.mock.calls[0]?.[0].input).toStrictEqual({ MaxItems: ROLE_PAGE_SIZE });
   answer(roles);
   await waitFor(() => expect(dropdown.findOptionByValue(arn)?.getElement()).toHaveTextContent(`outside-studio${arn}`));
-  select.selectOptionByValue(arn);
+  act(() => select.selectOptionByValue(arn));
   expect(change).toHaveBeenLastCalledWith({ name: 'outside-studio', arn });
 
   select.openDropdown();
   await waitFor(() => {
     expect(send).toHaveBeenCalledTimes(2);
-    expect(dropdown.findOptionByValue(arn)).not.toBeNull();
+    expect(select.findDropdown().findOptionByValue(arn)).not.toBeNull();
   });
-  select.selectOptionByValue('');
+  act(() => select.selectOptionByValue(''));
   expect(change).toHaveBeenLastCalledWith(undefined);
   expect(trigger).toHaveAccessibleName(`Role None ${noneDescription}`);
 });
