@@ -18,6 +18,8 @@ export const DEFINITION_OPERATIONS = {
   listTaskDefinitionFamilies: 'ListTaskDefinitionFamilies',
   listTaskDefinitions: 'ListTaskDefinitions',
   describeTaskDefinition: 'DescribeTaskDefinition',
+  deregisterTaskDefinition: 'DeregisterTaskDefinition',
+  deleteTaskDefinitions: 'DeleteTaskDefinitions',
 } as const;
 
 /** How many families or revisions one page of S7 and S8 asks for. */
@@ -25,6 +27,18 @@ export const DEFINITIONS_PAGE_SIZE = 25;
 
 /** A revision's status, as `ListTaskDefinitions` takes it. */
 export type RevisionStatus = 'ACTIVE' | 'INACTIVE';
+export type FamilyStatus = RevisionStatus;
+
+export function revisionAction(status: string): 'deregister' | 'delete' | undefined {
+  switch (status) {
+    case 'ACTIVE':
+      return 'deregister';
+    case 'INACTIVE':
+      return 'delete';
+    default:
+      return undefined;
+  }
+}
 
 /** The code and message the emulator answers for a revision it cannot describe. */
 const NOT_FOUND_CODE = 'ClientException';
@@ -37,7 +51,7 @@ export interface DefinitionPage<T> {
 }
 
 /**
- * S7's page: `ListTaskDefinitionFamilies` with `status` `ACTIVE`, `maxResults` 25, the token, and `familyPrefix` only
+ * S7's page: `ListTaskDefinitionFamilies` with `status` (active by default), `maxResults` 25, the token, and `familyPrefix` only
  * when a text is given.
  */
 export async function listFamilies(
@@ -45,6 +59,7 @@ export async function listFamilies(
   prefix: string,
   token: string | undefined,
   signal: AbortSignal,
+  status: FamilyStatus = 'ACTIVE',
 ): Promise<DefinitionPage<string>> {
   const output = await sendEcs(
     endpoint,
@@ -52,7 +67,7 @@ export async function listFamilies(
     (client, abortSignal) =>
       client.send(
         new ListTaskDefinitionFamiliesCommand({
-          status: 'ACTIVE',
+          status,
           maxResults: DEFINITIONS_PAGE_SIZE,
           ...(prefix === '' ? {} : { familyPrefix: prefix }),
           ...(token === undefined ? {} : { nextToken: token }),
@@ -138,6 +153,8 @@ export interface Revision {
   executionRoleArn?: string;
   taskRoleArn?: string;
   registeredAt?: Date;
+  deregisteredAt?: Date;
+  deleteRequestedAt?: Date;
   containers: RevisionContainer[];
   /** The answer's `taskDefinition`, as the emulator gave it, for S9's JSON. */
   answer: TaskDefinition;
@@ -200,8 +217,11 @@ function revisionOfAnswer(raw: TaskDefinition, family: string, revision: number)
   if (execution !== undefined) read.executionRoleArn = execution;
   const task = text(raw.taskRoleArn);
   if (task !== undefined) read.taskRoleArn = task;
-  if (raw.registeredAt instanceof Date && !Number.isNaN(raw.registeredAt.getTime())) {
-    read.registeredAt = raw.registeredAt;
+  for (const field of ['registeredAt', 'deregisteredAt', 'deleteRequestedAt'] as const) {
+    const date = raw[field];
+    if (date instanceof Date && !Number.isNaN(date.getTime())) {
+      read[field] = date;
+    }
   }
   return read;
 }

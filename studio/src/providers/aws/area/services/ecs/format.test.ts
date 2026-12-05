@@ -81,6 +81,7 @@ describe('the status words', () => {
     expect(statusText('STOPPED')).toBe('Stopped');
     expect(statusText('DRAINING')).toBe('Draining');
     expect(statusText('INACTIVE')).toBe('Inactive');
+    expect(statusText('DELETE_IN_PROGRESS')).toBe('Delete in progress');
     expect(statusText('COMPLETED')).toBe('Completed');
     expect(statusText('DEACTIVATING')).toBe('DEACTIVATING');
     expect(statusText('toString')).toBe('toString');

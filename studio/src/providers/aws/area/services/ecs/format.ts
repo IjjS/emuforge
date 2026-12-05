@@ -181,6 +181,7 @@ const STATUS_WORDS: Readonly<Record<string, string>> = {
   ACTIVE: 'Active',
   DRAINING: 'Draining',
   INACTIVE: 'Inactive',
+  DELETE_IN_PROGRESS: 'Delete in progress',
   IN_PROGRESS: 'In progress',
   COMPLETED: 'Completed',
 };

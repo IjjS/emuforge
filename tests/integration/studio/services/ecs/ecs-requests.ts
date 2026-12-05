@@ -63,6 +63,8 @@ export interface StudioRevision {
   memory?: string;
   executionRoleArn?: string;
   taskRoleArn?: string;
+  deregisteredAt?: Date;
+  deleteRequestedAt?: Date;
   containers: StudioRevisionContainer[];
   /** The revision as the SDK gave it: what `registerMembersOf` reads. */
   answer: object;
@@ -132,6 +134,7 @@ export interface Api {
     prefix: string,
     token: string | undefined,
     s: AbortSignal,
+    status?: 'ACTIVE' | 'INACTIVE',
   ): Promise<{ items: string[]; nextToken?: string }>;
   listRevisions(
     e: string,
@@ -142,6 +145,13 @@ export interface Api {
     maxResults?: number,
   ): Promise<{ items: StudioRevisionRow[]; nextToken?: string }>;
   getRevision(e: string, family: string, revision: number, s: AbortSignal): Promise<Read<'revision', StudioRevision>>;
+  revisionAction(status: string): 'deregister' | 'delete' | undefined;
+  deregisterRevision(e: string, family: string, revision: number, s: AbortSignal): Promise<void>;
+  deleteRevisions(
+    e: string,
+    values: readonly string[],
+    s: AbortSignal,
+  ): Promise<{ deleted: string[]; failures: { value: string; reason: string }[] }>;
   registerTaskDefinition(
     e: string,
     input: Record<string, unknown>,
@@ -250,6 +260,7 @@ export interface Api {
 const MODULES = [
   'api',
   'definition-api',
+  'definition-change-api',
   'register-api',
   'register-form',
   'definition-choices',
@@ -281,6 +292,7 @@ export const STATUS_WORDS = [
   'Active',
   'Draining',
   'Inactive',
+  'Delete in progress',
   'In progress',
   'Completed',
 ];
@@ -464,4 +476,41 @@ export async function readBetween<D, S>(
   });
   if (settled === undefined) throw new EnvError(`${what}: the emulator's answer kept changing`);
   return settled;
+}
+
+/** A failure of Studio's, as a request function rejects with it (`RequestError`'s `failure`). */
+export interface StudioFailure {
+  kind: string;
+  operation: string;
+  code?: string;
+  message?: string;
+}
+
+/** The failure `call` rejects with; the check's failure when it resolves or rejects with no failure of Studio's. */
+export async function failureOf(what: string, call: Promise<unknown>): Promise<StudioFailure> {
+  let caught: unknown;
+  let resolved = false;
+  try {
+    await call;
+    resolved = true;
+  } catch (error) {
+    caught = error;
+  }
+  if (resolved) throw new Error(`${what}: the request was not refused`);
+  const failure = (caught as { failure?: StudioFailure } | undefined)?.failure;
+  if (failure === undefined) throw new Error(`${what}: the call did not reject with a failure of Studio's`);
+  return failure;
+}
+
+/**
+ * The instant of a time member of a direct answer (ECS's JSON gives seconds since the epoch), as the SDK reads it
+ * into a `Date`; `undefined` when the answer has none.
+ */
+export function instantOf(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.round(value * 1000);
+  if (typeof value === 'string' && value !== '') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
 }

@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, useSyncExternalStore } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,8 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestError } from '../../../../../../lib/aws/request';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { creationDateText } from '../../../components/format-date';
 import AwsArea from '../../../index';
 import * as api from '../definition-api';
+import * as changes from '../definition-change-api';
+import { ECS_KEYS } from '../queries';
 
 // S9 rendered inside the area's layout, with the calls of `definition-api.ts` answered by the case
 // (`definition-api.test.ts` proves the calls against a fake engine).
@@ -18,9 +21,9 @@ vi.mock('../definition-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../definition-api')>();
   return { ...real, listFamilies: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() };
 });
+vi.mock('../definition-change-api', () => ({ deregisterRevision: vi.fn(), deleteRevisions: vi.fn() }));
 
-// TanStack Query hands its notifications to React on a 0 ms timer; here it notifies in a microtask, so `settled()`
-// below comes after every notification by order alone.
+// Deliver TanStack Query notifications in a microtask so `act` can flush the re-read without waiting on a timer.
 notifyManager.setScheduler((callback) => queueMicrotask(callback));
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -87,7 +90,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path: string) {
+function open(path: string, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
@@ -95,7 +98,6 @@ function open(path: string) {
     ],
     { initialEntries: [path] },
   );
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
@@ -187,6 +189,8 @@ describe("a revision's page", () => {
       'Execution role',
       'Task role',
       'Registered at',
+      'Deregistered at',
+      'Delete requested at',
     ]);
     expect(values).toMatchObject({
       ARN: ARN,
@@ -197,6 +201,8 @@ describe("a revision's page", () => {
       Memory: '512',
       'Execution role': 'arn:aws:iam::000000000000:role/exec',
       'Task role': 'arn:aws:iam::000000000000:role/task',
+      'Deregistered at': '-',
+      'Delete requested at': '-',
     });
     expect(values['Registered at']).toMatch(/2026/);
     expect(screen.getByRole('button', { name: 'Copy ARN' })).toBeInTheDocument();
@@ -210,6 +216,10 @@ describe("a revision's page", () => {
       (element) => element.textContent === JSON.stringify(revision().answer, null, 2),
     );
     expect(json).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deregister' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Register new revision' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
   });
 
   it('a revision without roles, CPU or memory → each "-"', async () => {
@@ -253,6 +263,7 @@ describe("a revision's page", () => {
     vi.mocked(api.getRevision).mockResolvedValue({ found: false });
     const router = open(PATH);
     expect(await screen.findByText('No revision web:2')).toBeInTheDocument();
+    expectNoChangeActions();
     expect(screen.getByText('The local emulator has no such task definition.')).toBeInTheDocument();
     const state = screen.getByText('No revision web:2').parentElement?.parentElement as HTMLElement;
     const link = within(state).getByRole('link', { name: 'web' });
@@ -269,6 +280,7 @@ describe("a revision's page", () => {
     );
     open(PATH);
     expect(await screen.findByText(/broke/)).toBeInTheDocument();
+    expectNoChangeActions();
     vi.mocked(api.getRevision).mockResolvedValue({ found: true, revision: revision() });
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Task definition details')).toBeInTheDocument();
@@ -317,5 +329,233 @@ describe("a revision's page", () => {
     vi.mocked(api.getRevision).mockResolvedValue({ found: true, revision: revision() });
     open(PATH);
     expect(await screen.findByText('These task definitions are in your local emulator')).toBeInTheDocument();
+  });
+});
+
+const FAMILY_PATH = '/aws/ecs/task-definitions/family/web';
+const CHANGE_PATH = `${FAMILY_PATH}/revision/3`;
+const DEREGISTERED_AT = new Date('2026-11-20T05:20:04.000Z');
+const DELETE_REQUESTED_AT = new Date('2026-11-20T05:31:05.000Z');
+const DELETE_SUCCESS: changes.DeleteOutcome = { deleted: ['web:3'], failures: [] };
+
+function changeRevision(fields: Partial<api.Revision> = {}): api.RevisionRead {
+  const arn = 'arn:aws:ecs:us-east-1:000000000000:task-definition/web:3';
+  return {
+    found: true,
+    revision: revision({ revision: 3, arn, answer: { family: 'web', revision: 3, taskDefinitionArn: arn }, ...fields }),
+  };
+}
+
+function expectNoChangeActions() {
+  expect(screen.queryByRole('button', { name: 'Deregister' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+}
+
+async function confirmChange(action: 'Deregister' | 'Delete') {
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  const dialog = within(await screen.findByRole('dialog'));
+  if (action === 'Delete') {
+    fireEvent.change(dialog.getByRole('textbox', { name: 'To confirm, type “delete” in the field.' }), {
+      target: { value: 'delete' },
+    });
+  }
+  fireEvent.click(dialog.getByRole('button', { name: action }));
+}
+
+function flashTexts() {
+  return (PAGE.findFlashbar()?.findItems() ?? []).map((item) =>
+    [item.findHeader(), item.findContent()]
+      .flatMap((part) => (part === null ? [] : [text(part.getElement())]))
+      .join(' ')
+      .trim(),
+  );
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe('revision actions', () => {
+  beforeEach(() => {
+    vi.mocked(api.listRevisions).mockResolvedValue({ items: [] });
+  });
+
+  it('offers Delete for an inactive revision and shows its deregistration date', async () => {
+    vi.mocked(api.getRevision).mockResolvedValue(
+      changeRevision({ status: 'INACTIVE', deregisteredAt: DEREGISTERED_AT }),
+    );
+    open(CHANGE_PATH);
+
+    expect(await screen.findByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deregister' })).not.toBeInTheDocument();
+    expect(summary()).toMatchObject({
+      'Deregistered at': creationDateText(DEREGISTERED_AT),
+      'Delete requested at': '-',
+    });
+  });
+
+  it('shows a revision whose deletion is in progress, with both dates and no change actions', async () => {
+    vi.mocked(api.getRevision).mockResolvedValue(
+      changeRevision({
+        status: 'DELETE_IN_PROGRESS',
+        deregisteredAt: DEREGISTERED_AT,
+        deleteRequestedAt: DELETE_REQUESTED_AT,
+      }),
+    );
+    open(CHANGE_PATH);
+
+    expect(await screen.findByText('Task definition details')).toBeInTheDocument();
+    expectNoChangeActions();
+    expect(summary()).toMatchObject({
+      Status: 'Delete in progress',
+      'Deregistered at': creationDateText(DEREGISTERED_AT),
+      'Delete requested at': creationDateText(DELETE_REQUESTED_AT),
+    });
+    expect(screen.getByRole('heading', { name: 'Containers' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'JSON' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Register new revision' })).toBeInTheDocument();
+  });
+
+  it('offers neither action while loading', async () => {
+    const answer = deferred<api.RevisionRead>();
+    vi.mocked(api.getRevision).mockReturnValue(answer.promise);
+    open(CHANGE_PATH);
+
+    expect(await screen.findByText('Loading task definition')).toBeInTheDocument();
+    expectNoChangeActions();
+    await act(async () => answer.resolve(changeRevision()));
+  });
+
+  it('deregisters the revision of the address and updates the action from the subsequent read', async () => {
+    const reread = deferred<api.RevisionRead>();
+    vi.mocked(api.getRevision).mockResolvedValueOnce(changeRevision()).mockReturnValue(reread.promise);
+    vi.mocked(changes.deregisterRevision).mockResolvedValue(undefined);
+    open(CHANGE_PATH);
+
+    await confirmChange('Deregister');
+
+    await waitFor(() => expect(flashTexts()).toEqual(['Revision web:3 deregistered.']));
+    expect(changes.deregisterRevision).toHaveBeenCalledWith(ENGINE, 'web', 3, expect.any(AbortSignal));
+    expect(api.getRevision).toHaveBeenCalledTimes(2);
+    expect(summary()['Status']).toBe('Active');
+    await act(async () => reread.resolve(changeRevision({ status: 'INACTIVE', deregisteredAt: DEREGISTERED_AT })));
+    expect(await screen.findByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(summary()['Status']).toBe('Inactive');
+  });
+
+  it('shows the refused deregistration and keeps the active revision on the page', async () => {
+    vi.mocked(api.getRevision).mockResolvedValue(changeRevision());
+    vi.mocked(changes.deregisterRevision).mockRejectedValue(
+      new RequestError({
+        kind: 'other',
+        operation: 'DeregisterTaskDefinition',
+        code: 'ClientException',
+        message: 'Unable to describe task definition.',
+      }),
+    );
+    const router = open(CHANGE_PATH);
+
+    await confirmChange('Deregister');
+
+    await waitFor(() =>
+      expect(flashTexts()).toEqual([
+        'Revision web:3 could not be deregistered. ClientException: Unable to describe task definition.',
+      ]),
+    );
+    expect(router.state.location.pathname).toBe(CHANGE_PATH);
+    expect(summary()['Status']).toBe('Active');
+    expect(screen.getByRole('button', { name: 'Deregister' })).toBeEnabled();
+  });
+
+  it.each([
+    { family: 'web', segment: 'web' },
+    { family: 'web api', segment: 'web%20api' },
+  ])('deletes one revision of "$family" and hands its flash to the family', async ({ family, segment }) => {
+    const value = `${family}:3`;
+    const familyPath = `/aws/ecs/task-definitions/family/${segment}`;
+    vi.mocked(api.getRevision).mockResolvedValue(changeRevision({ family, status: 'INACTIVE' }));
+    vi.mocked(changes.deleteRevisions).mockResolvedValue({ deleted: [value], failures: [] });
+    const router = open(`${familyPath}/revision/3`);
+
+    await confirmChange('Delete');
+
+    await waitFor(() => expect(flashTexts()).toEqual([`Deletion of revision ${value} requested.`]));
+    expect(changes.deleteRevisions).toHaveBeenCalledWith(ENGINE, [value], expect.any(AbortSignal));
+    expect(router.state.location.pathname).toBe(familyPath);
+  });
+
+  it('hands over the deletion flash when the re-read has already removed the Delete action', async () => {
+    const answer = deferred<changes.DeleteOutcome>();
+    vi.mocked(api.getRevision).mockResolvedValueOnce(changeRevision({ status: 'INACTIVE' }));
+    vi.mocked(changes.deleteRevisions).mockReturnValue(answer.promise);
+    const client = new QueryClient();
+    const router = open(CHANGE_PATH, client);
+    await confirmChange('Delete');
+
+    vi.mocked(api.getRevision).mockResolvedValue(changeRevision({ status: 'DELETE_IN_PROGRESS' }));
+    await act(async () => client.refetchQueries({ queryKey: ECS_KEYS.revision('web', 3) }));
+    expect(summary()['Status']).toBe('Delete in progress');
+    await act(async () => answer.resolve(DELETE_SUCCESS));
+
+    await waitFor(() => expect(flashTexts()).toEqual(['Deletion of revision web:3 requested.']));
+    expect(router.state.location.pathname).toBe(FAMILY_PATH);
+  });
+
+  it('shows the deregistration flash when the re-read has already replaced the Deregister action', async () => {
+    const answer = deferred<undefined>();
+    vi.mocked(api.getRevision).mockResolvedValueOnce(changeRevision());
+    vi.mocked(changes.deregisterRevision).mockReturnValue(answer.promise);
+    const client = new QueryClient();
+    open(CHANGE_PATH, client);
+    await confirmChange('Deregister');
+
+    vi.mocked(api.getRevision).mockResolvedValue(changeRevision({ status: 'INACTIVE' }));
+    await act(async () => client.refetchQueries({ queryKey: ECS_KEYS.revision('web', 3) }));
+    expect(summary()['Status']).toBe('Inactive');
+    await act(async () => answer.resolve(undefined));
+
+    await waitFor(() => expect(flashTexts()).toEqual(['Revision web:3 deregistered.']));
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+  });
+
+  it('shows the reason of a per-revision deletion failure and stays on the revision', async () => {
+    vi.mocked(api.getRevision).mockResolvedValue(changeRevision({ status: 'INACTIVE' }));
+    const reason =
+      'The specified task definition is still in ACTIVE status. Please deregister the target and try again.';
+    vi.mocked(changes.deleteRevisions).mockResolvedValue({ deleted: [], failures: [{ value: 'web:3', reason }] });
+    const router = open(CHANGE_PATH);
+
+    await confirmChange('Delete');
+
+    await waitFor(() => expect(flashTexts()).toEqual([`Revision web:3 could not be deleted. ${reason}`]));
+    expect(router.state.location.pathname).toBe(CHANGE_PATH);
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+  });
+
+  it('shows the refused delete request and stays on the revision', async () => {
+    vi.mocked(api.getRevision).mockResolvedValue(changeRevision({ status: 'INACTIVE' }));
+    vi.mocked(changes.deleteRevisions).mockRejectedValue(
+      new RequestError({
+        kind: 'other',
+        operation: 'DeleteTaskDefinitions',
+        code: 'ClientException',
+        message: 'Unable to delete task definition.',
+      }),
+    );
+    const router = open(CHANGE_PATH);
+
+    await confirmChange('Delete');
+
+    await waitFor(() =>
+      expect(flashTexts()).toEqual([
+        'Revision web:3 could not be deleted. ClientException: Unable to delete task definition.',
+      ]),
+    );
+    expect(router.state.location.pathname).toBe(CHANGE_PATH);
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
   });
 });
