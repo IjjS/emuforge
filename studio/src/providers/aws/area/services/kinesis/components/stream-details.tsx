@@ -59,11 +59,11 @@ export function StreamDetails({ stream }: { stream: Stream }) {
                     href={`#${CONSUMERS_SECTION_ID}`}
                     ariaLabel={`View Consumers section (${String(consumerCount)})`}
                     onFollow={(event) => {
-                      const section = document.getElementById(CONSUMERS_SECTION_ID);
-                      if (section === null) return;
+                      const heading = document.getElementById(CONSUMERS_SECTION_ID);
+                      if (heading === null) return;
                       event.preventDefault();
-                      section.focus({ preventScroll: true });
-                      section.scrollIntoView({ block: 'start' });
+                      heading.focus({ preventScroll: true });
+                      heading.scrollIntoView({ block: 'start' });
                     }}
                   >
                     {fixed(consumerCount)}

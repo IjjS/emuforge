@@ -27,6 +27,14 @@ interface ConsumersSectionProps {
   onDeregistered: (name: string) => void;
 }
 
+// Cloudscape's Header creates the h2 without forwarding focus or fragment attributes to it.
+function setConsumersHeading(title: HTMLSpanElement | null) {
+  const heading = title?.closest('h2');
+  if (heading == null) return;
+  heading.id = CONSUMERS_SECTION_ID;
+  heading.tabIndex = -1;
+}
+
 const REGISTER_UNAVAILABLE = 'Consumers can be registered only while the stream is active.';
 
 export function ConsumersSection({ connection, streamName, status, listing, onDeregistered }: ConsumersSectionProps) {
@@ -92,59 +100,57 @@ export function ConsumersSection({ connection, streamName, status, listing, onDe
 
   return (
     <>
-      <section id={CONSUMERS_SECTION_ID} tabIndex={-1} aria-labelledby="kinesis-consumers-heading">
-        <Table
-          header={
-            <Header
-              variant="h2"
-              counter={items === undefined ? undefined : `(${String(items.length)})`}
-              actions={
-                <SpaceBetween direction="horizontal" size="xs">
-                  <Button disabled={selected === undefined} onClick={() => setConfirming(selected)}>
-                    Deregister
-                  </Button>
-                  {register}
-                </SpaceBetween>
-              }
-            >
-              <span id="kinesis-consumers-heading">Consumers</span>
-            </Header>
-          }
-          items={items ?? []}
-          trackBy="arn"
-          selectionType="single"
-          selectedItems={selected === undefined ? [] : [selected]}
-          onSelectionChange={({ detail }) => setSelectedArn(detail.selectedItems[0]?.arn)}
-          ariaLabels={{
-            tableLabel: 'Consumers',
-            selectionGroupLabel: 'Consumer selection',
-            itemSelectionLabel: (_, { name }) => `Select ${name}`,
-          }}
-          columnDefinitions={columns}
-          wrapLines
-          loading={ready && listing.loading}
-          loadingText="Loading consumers"
-          empty={empty}
-          pagination={
-            ready && (
-              <Pagination
-                currentPageIndex={listing.currentPage}
-                pagesCount={listing.pagesCount}
-                openEnd={listing.openEnd}
-                onChange={({ detail }) => {
-                  setSelectedArn(undefined);
-                  listing.goToPage(detail.currentPageIndex);
-                }}
-                ariaLabels={{
-                  nextPageLabel: 'Next page',
-                  previousPageLabel: 'Previous page',
-                  pageLabel: (page) => `Page ${String(page)}`,
-                }}
-              />
-            )
-          }
-        />
-      </section>
+      <Table
+        header={
+          <Header
+            variant="h2"
+            counter={items === undefined ? undefined : `(${String(items.length)})`}
+            actions={
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button disabled={selected === undefined} onClick={() => setConfirming(selected)}>
+                  Deregister
+                </Button>
+                {register}
+              </SpaceBetween>
+            }
+          >
+            <span ref={setConsumersHeading}>Consumers</span>
+          </Header>
+        }
+        items={items ?? []}
+        trackBy="arn"
+        selectionType="single"
+        selectedItems={selected === undefined ? [] : [selected]}
+        onSelectionChange={({ detail }) => setSelectedArn(detail.selectedItems[0]?.arn)}
+        ariaLabels={{
+          tableLabel: 'Consumers',
+          selectionGroupLabel: 'Consumer selection',
+          itemSelectionLabel: (_, { name }) => `Select ${name}`,
+        }}
+        columnDefinitions={columns}
+        wrapLines
+        loading={ready && listing.loading}
+        loadingText="Loading consumers"
+        empty={empty}
+        pagination={
+          ready && (
+            <Pagination
+              currentPageIndex={listing.currentPage}
+              pagesCount={listing.pagesCount}
+              openEnd={listing.openEnd}
+              onChange={({ detail }) => {
+                setSelectedArn(undefined);
+                listing.goToPage(detail.currentPageIndex);
+              }}
+              ariaLabels={{
+                nextPageLabel: 'Next page',
+                previousPageLabel: 'Previous page',
+                pageLabel: (page) => `Page ${String(page)}`,
+              }}
+            />
+          )
+        }
+      />
       {confirming !== undefined && (
         <DeregisterConsumerDialog
           streamName={streamName}

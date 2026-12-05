@@ -618,15 +618,15 @@ it('jumps from the consumer count to the Consumers section on keyboard activatio
   const count = await screen.findByRole('link', { name: 'View Consumers section (2)' });
   expect(count).toHaveTextContent(/^2$/);
 
-  const section = screen.getByRole('region', { name: 'Consumers' });
-  expect(within(section).getByRole('heading', { level: 2, name: /^Consumers/ })).toBeVisible();
-  expect(count).toHaveAttribute('href', `#${section.id}`);
+  const heading = screen.getByRole('heading', { level: 2, name: /^Consumers/ });
+  expect(heading).toBeVisible();
+  expect(count).toHaveAttribute('href', `#${heading.id}`);
   const scroll = vi.fn();
-  Object.defineProperty(section, 'scrollIntoView', { value: scroll });
+  Object.defineProperty(heading, 'scrollIntoView', { value: scroll });
 
   count.focus();
   await user.keyboard('{Enter}');
 
-  expect(section).toHaveFocus();
+  expect(heading).toHaveFocus();
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' });
 });
