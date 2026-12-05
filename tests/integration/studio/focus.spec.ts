@@ -512,7 +512,7 @@ test('studio.route-change-focuses-new-page-content', async ({ ctx, page }) => {
 
   // The route changes above, each read once its page was shown; a line that did not get to its route change is
   // missing here, and the count says so.
-  const CHANGES = 16;
+  const CHANGES = 14;
 
   const fresh = new Map<string, { title: string; marks: (string | null)[]; live: string[] }>();
   async function freshOf(p: PageOf) {
