@@ -40,6 +40,10 @@ When every unit is merged, take local main with `pm-merge <id> --take-main` befo
 Studio screen changes, the last `final` must clear `pm-critique check <id>` before the round. If taking main
 changed a screen under review, critique it again.
 
+Under the split review order, go straight to [integration tests](integration-tests.md) when the issue has no
+product changes. At merge time, `pm-merge` confirms that the issue branch changes only paths under
+`tests/integration/` and `issues/` against its merge base with main. The tests review must pass.
+
 Open `REVIEW impl r1 <implementation diff> <fast-check records>` (A review round). Give rev the issue branch's
 product and unit-test changes against its merge base with main, and the fast-check records of the units as
 merged. Have the owning workers fix findings on their branches, pass their fast checks and merge again. If a fix

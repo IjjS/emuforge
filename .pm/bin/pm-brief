@@ -33,9 +33,9 @@ briefs/README.md. Everything that can be looked up is looked up:
   inputs, conventions                      from the unit's side (its first letter: e, s)
 Who may run it: the pm, and a plan for its own issue (`worker`, `crit`, `rev`, `analyst`, `show`); `plan` and
 `harness-engineer` are the pm's. Every other pane is refused all but `show`.
-A studio issue has no screen grade (issue 478 removed it with the structure score): its design stage is `design.md`
-and its crit brief is written when the plan has a screen to critique. The command fails, and writes nothing, when a placeholder is left unfilled or a value it needs is
-missing. Pass the written file to `pm-pane new … --brief <file>`.
+A Studio issue uses `design.md` when its workflow calls for a design stage. Its crit brief is written when the
+plan has a screen to critique. The command fails, and writes nothing, when a placeholder is left unfilled or
+a value it needs is missing. Pass the written file to `pm-pane new … --brief <file>`.
 """
 import argparse
 import os
@@ -120,6 +120,18 @@ def mark_lead(n, who):
         save(issue_dir(n) / "brief.json", {**memo, "lead": who})
 
 
+def design_step(module, kind):
+    side = MODULE_DIR[module]
+    if kind == "bug" and side == "studio":
+        return "Skip design per studio/references/workflow.md. Submit `test-criteria.md` and `breakdown.md` for REVIEW plan-set r1."
+    conditions = {
+        ("engine", "bug"): "Only if the fix moves a responsibility between crates: ",
+        ("engine", "gap"): "Only if a public type or the request path changes: ",
+        ("studio", "gap"): "Only if a flow or screen changes: ",
+    }
+    return conditions.get((side, kind), "") + DESIGN_STEP[side]
+
+
 def cmd_plan(a):
     guard(f"pm-brief plan {a.issue}")
     v = issue(a.issue)
@@ -132,7 +144,7 @@ def cmd_plan(a):
         memo["review_order"] = "split"
         memo["plan_context"] = "split"
     common = dict(v, root=str(ROOT))
-    plan = dict(common, precedents=precedents(a.precedent), design_step=DESIGN_STEP["studio" if v["module"] == "studio" else "engine"],
+    plan = dict(common, precedents=precedents(a.precedent), design_step=design_step(v["module"], v["kind"]),
                 plan_refs=f"AGENTS.md, issues/README.md, tests/integration/AGENTS.md, {refs}")
     texts = [("plan", fill((BRIEFS / "plan.md").read_text(), plan)), ("rev", rev_text(v))]
     save(metadata, {**memo, "lead": "plan"})

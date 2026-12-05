@@ -12,12 +12,16 @@ change it.
 
 ## Close
 
+The issue file must already be closed on `feat/<id>` before the [whole check](whole-check.md), including
+when the issue has no units. `pm-merge` checks the issue branch's committed file.
+
 Write `.pm/issue-<id>/report.md`:
 
 - the tasks built;
 - the scenarios, which became integration tests, which were left out and why;
 - the record `feat/<id>` passed on, with its path;
-- the review rounds, including `impl` and `tests` or the reason the tests stage was omitted;
+- the review rounds and the reason for any omitted stage, including the absence of product changes when
+  only the tests review was required;
 - the critique's findings: the P0, P1 and P2 fixed, each P2 the `pm` let stand with its decision, and the P3 with
   what became of each;
 - every issue you filed, with the severity you gave it and one line of reason;
