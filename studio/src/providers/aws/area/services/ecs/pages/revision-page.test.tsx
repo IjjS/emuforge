@@ -500,7 +500,7 @@ describe('revision actions', () => {
   });
 
   it('shows the deregistration flash when the re-read has already replaced the Deregister action', async () => {
-    const answer = deferred<void>();
+    const answer = deferred<undefined>();
     vi.mocked(api.getRevision).mockResolvedValueOnce(changeRevision());
     vi.mocked(changes.deregisterRevision).mockReturnValue(answer.promise);
     const client = new QueryClient();
@@ -510,7 +510,7 @@ describe('revision actions', () => {
     vi.mocked(api.getRevision).mockResolvedValue(changeRevision({ status: 'INACTIVE' }));
     await act(async () => client.refetchQueries({ queryKey: ECS_KEYS.revision('web', 3) }));
     expect(summary()['Status']).toBe('Inactive');
-    await act(async () => answer.resolve());
+    await act(async () => answer.resolve(undefined));
 
     await waitFor(() => expect(flashTexts()).toEqual(['Revision web:3 deregistered.']));
     expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
