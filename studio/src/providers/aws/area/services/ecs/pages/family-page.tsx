@@ -31,7 +31,7 @@ import {
   TASK_DEFINITIONS_TITLE,
   TASK_DEFINITIONS_WORD,
 } from '../format';
-import { deleteFailureFlash, deleteFlash, deregisterFlash } from '../revision-change-flash';
+import { deleteFailureFlash, deleteFlash, deregisterFlash, hasRevisionFlash } from '../revision-change-flash';
 
 // A family, S8 (issue 575, design task 4): its revisions of one status, the newest first, a page of
 // `ListTaskDefinitions` at a time on the API's own tokens. "Register new revision" leads from the newest active
@@ -119,18 +119,21 @@ export function FamilyPage({ connection, params }: ScreenPageProps) {
     setConfirmation(undefined);
   };
   const handleDeregistered = (outcome: DeregisterOutcome) => {
-    flash.show(deregisterFlash(outcome, endpoint));
+    const result = deregisterFlash(outcome, endpoint);
+    if (hasRevisionFlash(result)) flash.show(result);
     handleDismiss();
     readAgain();
   };
   const handleDeleted = (outcome: DeleteOutcome) => {
-    flash.show(deleteFlash(outcome, endpoint));
+    const result = deleteFlash(outcome, endpoint);
+    if (hasRevisionFlash(result)) flash.show(result);
     handleDismiss();
     readAgain();
   };
   const handleDeleteFailed = (failure: RequestFailure) => {
     if (confirmation?.action !== 'Delete') return;
-    flash.show(deleteFailureFlash(confirmation.revisions, failure, endpoint));
+    const result = deleteFailureFlash(confirmation.revisions, failure, endpoint);
+    if (hasRevisionFlash(result)) flash.show(result);
     handleDismiss();
     readAgain();
   };

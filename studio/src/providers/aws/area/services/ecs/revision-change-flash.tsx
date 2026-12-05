@@ -9,6 +9,7 @@ import type { DeleteOutcome } from './definition-change-api';
 import type { DeregisterOutcome } from './definition-change-queries';
 
 type RevisionFailure = { value: string } & ({ reason: string } | { failure: RequestFailure });
+type RevisionFlashResult = FlashResult | readonly [];
 type Change = { past: 'deregistered' | 'deleted'; doing: 'Deregistering' | 'Deleting' };
 
 function failureSentence(failure: RequestFailure): string {
@@ -58,8 +59,8 @@ function errorItem(
   return {
     type: 'error',
     header: `${failures.length} revisions could not be ${change.past}.`,
-    content: failures.map((entry) => (
-      <div key={entry.value}>
+    content: failures.map((entry, index) => (
+      <div key={`${index}:${entry.value}`}>
         <NameText name={entry.value} />:{' '}
         <ValueText kind="text" value={'reason' in entry ? entry.reason : failureSentence(entry.failure)} />
       </div>
@@ -72,12 +73,11 @@ function resultOf(
   failures: readonly RevisionFailure[],
   change: Change,
   engineOrigin: string | undefined,
-): FlashResult {
+): RevisionFlashResult {
   const error = errorItem(failures, change, engineOrigin);
   const [first, ...rest] = changed;
   if (first === undefined) {
-    if (error === undefined) throw new Error('A revision change flash requires an outcome.');
-    return [error];
+    return error === undefined ? [] : [error];
   }
   const deleting = change.past === 'deleted';
   const success: FlashItem = {
@@ -100,11 +100,15 @@ function resultOf(
 const DEREGISTER = { past: 'deregistered', doing: 'Deregistering' } as const;
 const DELETE = { past: 'deleted', doing: 'Deleting' } as const;
 
-export function deregisterFlash(outcome: DeregisterOutcome, engineOrigin: string | undefined): FlashResult {
+export function hasRevisionFlash(result: RevisionFlashResult): result is FlashResult {
+  return result.length > 0;
+}
+
+export function deregisterFlash(outcome: DeregisterOutcome, engineOrigin: string | undefined): RevisionFlashResult {
   return resultOf(outcome.deregistered, outcome.failures, DEREGISTER, engineOrigin);
 }
 
-export function deleteFlash(outcome: DeleteOutcome, engineOrigin: string | undefined): FlashResult {
+export function deleteFlash(outcome: DeleteOutcome, engineOrigin: string | undefined): RevisionFlashResult {
   return resultOf(outcome.deleted, outcome.failures, DELETE, engineOrigin);
 }
 
@@ -112,7 +116,7 @@ export function deleteFailureFlash(
   values: readonly string[],
   failure: RequestFailure,
   engineOrigin: string | undefined,
-): FlashResult {
+): RevisionFlashResult {
   return resultOf(
     [],
     values.map((value) => ({ value, failure })),

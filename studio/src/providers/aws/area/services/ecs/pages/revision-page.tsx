@@ -28,7 +28,7 @@ import type { DeregisterOutcome } from '../definition-change-queries';
 import { commandText, essentialText, portsText, revisionJson } from '../definition-format';
 import { useRevision } from '../definition-queries';
 import { familyHref, NONE, registerHref, statusText, TASK_DEFINITIONS_WORD } from '../format';
-import { deleteFailureFlash, deleteFlash, deregisterFlash } from '../revision-change-flash';
+import { deleteFailureFlash, deleteFlash, deregisterFlash, hasRevisionFlash } from '../revision-change-flash';
 
 // A revision, S9 (issue 575, design task 4): one `DescribeTaskDefinition` of `family:revision`, its summary, its
 // containers and its JSON as the emulator answered it. A revision the emulator cannot describe is the not-found
@@ -207,12 +207,14 @@ export function RevisionPage({ connection, params }: ScreenPageProps) {
 
   const handleDeregistered = (outcome: DeregisterOutcome) => {
     handleDismiss();
-    flash.show(deregisterFlash(outcome, connection.engineOrigin));
+    const result = deregisterFlash(outcome, connection.engineOrigin);
+    if (hasRevisionFlash(result)) flash.show(result);
   };
 
   const handleDeleted = (outcome: DeleteOutcome) => {
     handleDismiss();
     const result = deleteFlash(outcome, connection.engineOrigin);
+    if (!hasRevisionFlash(result)) return;
     if (outcome.deleted.includes(target)) {
       flash.handOver(familyHref(family), result);
     } else {
@@ -222,7 +224,8 @@ export function RevisionPage({ connection, params }: ScreenPageProps) {
 
   const handleDeleteFailed = (requestFailure: RequestFailure) => {
     handleDismiss();
-    flash.show(deleteFailureFlash([target], requestFailure, connection.engineOrigin));
+    const result = deleteFailureFlash([target], requestFailure, connection.engineOrigin);
+    if (hasRevisionFlash(result)) flash.show(result);
   };
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
