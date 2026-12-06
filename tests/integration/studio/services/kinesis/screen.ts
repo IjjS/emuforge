@@ -17,6 +17,10 @@ export const STREAMS_PATH = '/aws/kinesis/streams';
 /** The address of a stream's page S3: the name is a query value. */
 export const streamPath = (name: string) => `${STREAMS_PATH}/stream?${new URLSearchParams({ name }).toString()}`;
 
+/** The address of a consumer's page S4 (issue 766): the stream's name and the consumer's name are query values. */
+export const consumerPath = (stream: string, name: string) =>
+  `${STREAMS_PATH}/stream/consumer?${new URLSearchParams({ stream, name }).toString()}`;
+
 /** How long the screen is waited for to follow the emulator (a stream becoming active, a list read again). */
 export const FOLLOW_BOUND_MS = 60_000;
 
@@ -43,6 +47,21 @@ export function tableTitled(page: Page, title: string): Locator {
 /** "Create stream" among the actions of S1's header (an empty list offers a second one below). */
 export function createLink(page: Page): Locator {
   return page.locator(table.findHeaderSlot().toSelector()).getByRole('link', { name: 'Create stream', exact: true });
+}
+
+/** A link among the actions of the header of a table (one titled by `tableTitled`), by its accessible name. */
+export function headerLink(root: Locator, name: string): Locator {
+  return root.locator(below(table.findHeaderSlot())).getByRole('link', { name, exact: true });
+}
+
+/** The counter of the header of a table (one titled by `tableTitled`), as drawn. */
+export function headerCounter(root: Locator): Locator {
+  return root.locator(below(table.findHeaderSlot().findHeader().findCounter()));
+}
+
+/** A link among the page's details (its key-value pairs), by its accessible name. */
+export function detailsLink(page: Page, name: string): Locator {
+  return page.locator(ui.findKeyValuePairs().toSelector()).getByRole('link', { name, exact: true });
 }
 
 /** The table of the records read, which has no header: found by its label. */

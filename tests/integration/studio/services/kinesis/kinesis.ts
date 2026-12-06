@@ -9,6 +9,9 @@
 //   from a direct `ListStreams` over its pages, so no code of a refusal is held here.
 // - The cleanup deletes, with their consumers, the streams of the check's names that a direct `ListStreams` still
 //   gives, and waits until it gives none of them.
+// - A stream's consumers (issue 766): `consumer` registers one directly and waits, by direct reads, until the emulator
+//   reports it `ACTIVE`; `consumerAt`, `consumerNamed`, `consumersOf` and `consumerTags` are what the emulator reports.
+//   Whether the emulator refuses a request, and with which code, is read by `codeOf` from a direct call in the run.
 
 import { Agent } from 'node:https';
 import { readFileSync } from 'node:fs';
@@ -16,6 +19,8 @@ import path from 'node:path';
 
 import {
   Kinesis,
+  type Consumer,
+  type ConsumerDescription,
   type CreateStreamCommandInput,
   type GetShardIteratorCommandInput,
   type PutRecordCommandOutput,
@@ -38,7 +43,7 @@ export const STATE_BOUND_MS = 60_000;
 /** The most pages a list, or reads a shard, is followed before the check gives up. */
 const MOST_PAGES = 1000;
 
-/** The status of a stream "made outside" and awaited (test-criteria.md, shared context). */
+/** The status of a stream or a consumer "made outside" and awaited (test-criteria.md, shared context). */
 const ACTIVE = 'ACTIVE';
 
 export type Given = ReturnType<typeof given>;
@@ -203,6 +208,59 @@ export function given(ctx: Ctx, port: number, tag: string) {
       );
       if (counted === undefined) throw new EnvError(`the emulator does not report ${String(count)} consumers of ${name}`);
     },
+    /** The stream's ARN as a direct `DescribeStreamSummary` gives it. */
+    async streamArn(name: string): Promise<string> {
+      return reported((await summary(name)).StreamARN, `ARN of ${name}`);
+    },
+    /**
+     * A consumer "made outside": registered directly on the stream, with `tags` when given, and awaited until the
+     * emulator reports it `ACTIVE`; its description then.
+     */
+    async consumer(stream: string, consumerName: string, tags?: Record<string, string>): Promise<ConsumerDescription> {
+      const arn = reported((await summary(stream)).StreamARN, `ARN of ${stream}`);
+      await kinesis.registerStreamConsumer({
+        StreamARN: arn,
+        ConsumerName: consumerName,
+        ...(tags === undefined ? {} : { Tags: tags }),
+      });
+      const described = await waitFor(STATE_BOUND_MS, async () => {
+        const found = (await kinesis.describeStreamConsumer({ StreamARN: arn, ConsumerName: consumerName }))
+          .ConsumerDescription;
+        return found?.ConsumerStatus === ACTIVE ? found : undefined;
+      });
+      if (described === undefined) {
+        throw new EnvError(`the consumer ${consumerName} registered directly on ${stream} was not ACTIVE within the bound`);
+      }
+      return described;
+    },
+    /** The consumer as a direct `DescribeStreamConsumer` of its ARN gives it. */
+    async consumerAt(arn: string): Promise<ConsumerDescription> {
+      return reported((await kinesis.describeStreamConsumer({ ConsumerARN: arn })).ConsumerDescription, 'consumer');
+    },
+    /** The consumer as a direct `DescribeStreamConsumer` of the stream's ARN and its name gives it. */
+    async consumerNamed(streamArn: string, consumerName: string): Promise<ConsumerDescription> {
+      const answer = await kinesis.describeStreamConsumer({ StreamARN: streamArn, ConsumerName: consumerName });
+      return reported(answer.ConsumerDescription, `consumer ${consumerName}`);
+    },
+    /** Every consumer a direct `ListStreamConsumers` gives for the stream's ARN, over its pages, in its order. */
+    async consumersOf(streamArn: string): Promise<Consumer[]> {
+      const found: Consumer[] = [];
+      let token: string | undefined;
+      for (let pages = 0; pages < MOST_PAGES; pages++) {
+        const page = await kinesis.listStreamConsumers({
+          StreamARN: streamArn,
+          ...(token === undefined ? {} : { NextToken: token }),
+        });
+        found.push(...(page.Consumers ?? []));
+        if (!page.NextToken) return found;
+        token = page.NextToken;
+      }
+      throw new EnvError(`a direct ListStreamConsumers of ${streamArn} did not end in ${String(MOST_PAGES)} pages`);
+    },
+    /** The tags a direct `ListTagsForResource` gives for the consumer's ARN, in its order. */
+    async consumerTags(arn: string): Promise<Tag[]> {
+      return (await kinesis.listTagsForResource({ ResourceARN: arn })).Tags ?? [];
+    },
     /** "A record put outside": the check's own direct `PutRecord`; its answer. */
     async put(name: string, partitionKey: string, data: Uint8Array): Promise<PutRecordCommandOutput> {
       return kinesis.putRecord({ StreamName: name, PartitionKey: partitionKey, Data: data });
@@ -250,6 +308,17 @@ export function given(ctx: Ctx, port: number, tag: string) {
     },
     /** Waits, with a bound, until a direct `ListStreams` gives no stream named `name`; whether it came to. */
     gone: (name: string) => goneAll([name]),
+    /** The code the emulator refuses a request asked directly with; an environment failure when it takes it. */
+    async codeOf(what: string, call: () => Promise<unknown>): Promise<string> {
+      try {
+        await call();
+      } catch (error) {
+        const code = (error as { name?: unknown } | null)?.name;
+        if (typeof code === 'string' && code !== '' && code !== 'Error') return code;
+        throw new EnvError(`${what}: the emulator's refusal has no code: ${String(error)}`);
+      }
+      throw new EnvError(`${what}: the emulator did not refuse it`);
+    },
     /** The message the emulator refuses a request asked directly with; an environment failure when it takes it. */
     async refusalOf(what: string, call: () => Promise<unknown>): Promise<string> {
       try {

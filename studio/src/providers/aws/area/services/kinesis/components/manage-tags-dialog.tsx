@@ -17,12 +17,15 @@ import { ValueText } from '../../../components/value-text';
 import { streamTagChanges } from '../stream-changes';
 import { hasEmptyTagKey } from '../stream-format';
 import type { StreamTagsState } from '../stream-queries';
-import { addStreamTags, removeStreamTags, UPDATE_OPERATIONS } from '../update-api';
 import { StreamChangeDialog, type StreamChangeProps } from './retention-dialog';
 
-interface ManageTagsDialogProps extends StreamChangeProps {
+interface ManageTagsDialogProps extends Omit<StreamChangeProps, 'name'> {
   initialTags: readonly Tag[];
   state: StreamTagsState;
+  removeTags: (endpoint: string, keys: string[], signal: AbortSignal) => Promise<void>;
+  putTags: (endpoint: string, tags: Record<string, string>, signal: AbortSignal) => Promise<void>;
+  operations: { remove: string; put: string };
+  savedMessage: string;
   onPartialSave: (message: string) => void;
 }
 
@@ -64,7 +67,16 @@ function partialMessage(failure: RequestFailure) {
   return `The removals were saved. The added and changed tags were not: ${failure.operation}: ${reason}`;
 }
 
-export function ManageTagsDialog({ initialTags, state, name, onPartialSave, ...dialog }: ManageTagsDialogProps) {
+export function ManageTagsDialog({
+  initialTags,
+  state,
+  removeTags,
+  putTags,
+  operations,
+  savedMessage,
+  onPartialSave,
+  ...dialog
+}: ManageTagsDialogProps) {
   const [rows, setRows] = useState(() => initialTags.filter((tag) => !hasEmptyTagKey(tag)));
   const [baseline, setBaseline] = useState(initialTags);
   const latest = state.kind === 'ready' ? state.tags : undefined;
@@ -90,7 +102,7 @@ export function ManageTagsDialog({ initialTags, state, name, onPartialSave, ...d
     <StreamChangeDialog
       {...dialog}
       title="Manage tags"
-      operation={remove.length > 0 ? UPDATE_OPERATIONS.removeStreamTags : UPDATE_OPERATIONS.addStreamTags}
+      operation={remove.length > 0 ? operations.remove : operations.put}
       canSave={changed && (partialFailure === undefined || state.kind !== 'loading')}
       partialFailure={partialFailure}
       save={async (endpoint, signal) => {
@@ -104,13 +116,13 @@ export function ManageTagsDialog({ initialTags, state, name, onPartialSave, ...d
         }
 
         setPartialFailure(undefined);
-        if (remove.length > 0) await removeStreamTags(endpoint, name, remove, signal);
+        if (remove.length > 0) await removeTags(endpoint, remove, signal);
         if (adding) {
           try {
-            await addStreamTags(endpoint, name, put, signal);
+            await putTags(endpoint, put, signal);
           } catch (error) {
             if (!signal.aborted && remove.length > 0) {
-              const message = partialMessage(failureOf(error, UPDATE_OPERATIONS.addStreamTags));
+              const message = partialMessage(failureOf(error, operations.put));
               setBaseline(baseline.filter(({ key }) => !remove.includes(key)));
               setPartialFailure(message);
               onPartialSave(message);
@@ -118,7 +130,7 @@ export function ManageTagsDialog({ initialTags, state, name, onPartialSave, ...d
             throw error;
           }
         }
-        return `Tags of ${name} saved.`;
+        return savedMessage;
       }}
       fields={(pending) => (
         <SpaceBetween size="s">

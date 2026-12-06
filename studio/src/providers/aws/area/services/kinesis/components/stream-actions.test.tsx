@@ -340,3 +340,19 @@ it('flashes retention once when the stream arrives before the request reports su
   expect(flashesWithContent(message)).toHaveLength(1);
   expect(view.shown).toHaveBeenCalledOnce();
 });
+
+it('saves stream tag removals and additions and flashes the stream result', async () => {
+  const view = open();
+  const dialog = await select(view, 'tags', 'Manage tags');
+  fireEvent.change(tagField(dialog, 1, 2), { target: { value: 'changed' } });
+  const remove = createWrapper(dialog).findAttributeEditor()?.findRow(2)?.findRemoveButton()?.getElement();
+  if (remove === undefined) throw new Error('Missing tag removal button');
+  fireEvent.click(remove);
+  save(dialog);
+
+  await waitFor(() => expect(flashesWithContent('Tags of orders saved.')).toHaveLength(1));
+  expect(dialog).not.toBeInTheDocument();
+  expect(removeStreamTags).toHaveBeenCalledExactlyOnceWith(endpoint, 'orders', ['b'], expect.any(AbortSignal));
+  expect(addStreamTags).toHaveBeenCalledExactlyOnceWith(endpoint, 'orders', { a: 'changed' }, expect.any(AbortSignal));
+  expect(view.refreshTags).toHaveBeenCalledOnce();
+});

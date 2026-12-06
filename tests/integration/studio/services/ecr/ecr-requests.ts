@@ -1,4 +1,4 @@
-// What ECR's request checks share (test-criteria/ecr.md, issue 74): the loaders of Studio's own modules of the
+// What ECR's request checks share (test-criteria/ecr.md, issues 74 and 757): the loaders of Studio's own modules of the
 // service, typed by what the checks call of them (design.md, section 4), the Given of a request check on the run's
 // emulator, and the walk over a pager's pages. Nothing here takes a `page`: a request check has no browser.
 //
@@ -87,11 +87,84 @@ export interface FormModule {
   createRepositoryInput(form: RepositoryForm): CreateRepositoryCommandInput;
 }
 
+export type PolicyRead = { kind: 'set'; text: string | undefined } | { kind: 'none' };
+
+export interface PolicyApi {
+  readRepositoryPolicy(endpoint: string, name: string, signal: AbortSignal): Promise<PolicyRead>;
+  setRepositoryPolicy(
+    endpoint: string,
+    name: string,
+    text: string,
+    force: boolean,
+    signal: AbortSignal,
+  ): Promise<string | undefined>;
+  deleteRepositoryPolicy(endpoint: string, name: string, signal: AbortSignal): Promise<void>;
+}
+
+/** A value Studio knows (`known`), or the value as the emulator gave it (`given`). */
+export type Classified<T> = { kind: 'known'; value: string } | { kind: 'given'; value: T };
+export type PreviewStatus = Classified<string | undefined>;
+export type PreviewStorageClass = Classified<string | undefined>;
+export type PreviewAction = Classified<{ type?: string; targetStorageClass?: string } | undefined>;
+
+export interface LifecycleApi {
+  readLifecyclePolicy(endpoint: string, name: string, signal: AbortSignal): Promise<PolicyRead>;
+  putLifecyclePolicy(endpoint: string, name: string, text: string, signal: AbortSignal): Promise<string | undefined>;
+  deleteLifecyclePolicy(endpoint: string, name: string, signal: AbortSignal): Promise<void>;
+  startLifecyclePolicyPreview(
+    endpoint: string,
+    name: string,
+    text: string | undefined,
+    signal: AbortSignal,
+  ): Promise<PreviewStatus>;
+}
+
+export interface PreviewRow {
+  imageDigest?: string;
+  imageTags: string[];
+  imagePushedAt?: Date;
+  appliedRulePriority?: number;
+  action: PreviewAction;
+  storageClass: PreviewStorageClass;
+}
+
+export interface PreviewSummary {
+  expiringImageTotalCount: number | undefined;
+  transitioningImageTotalCounts: { targetStorageClass: PreviewStorageClass; imageTotalCount: number | undefined }[];
+}
+
+export interface PreviewResult {
+  kind: 'preview';
+  status: PreviewStatus;
+  text: string | undefined;
+  rows: PreviewRow[];
+  summary: PreviewSummary | undefined;
+  next: string | undefined;
+}
+
+export interface PreviewApi {
+  isPreviewRunning(status: PreviewStatus): boolean;
+  readLifecyclePolicyPreview(
+    endpoint: string,
+    name: string,
+    position: { choice: ImageChoice; token?: string | undefined },
+    signal: AbortSignal,
+  ): Promise<PreviewResult | { kind: 'none' }>;
+}
+
+export interface PolicyText {
+  layOutLifecyclePolicy(text: string): string;
+}
+
 export const repositoriesApi = (studio: StudioCode) => studio.load<RepositoriesApi>(`${SOURCE}/repositories-api.ts`);
 export const imagesApi = (studio: StudioCode) => studio.load<ImagesApi>(`${SOURCE}/images-api.ts`);
 export const createApi = (studio: StudioCode) => studio.load<CreateApi>(`${SOURCE}/create-api.ts`);
 export const updateApi = (studio: StudioCode) => studio.load<UpdateApi>(`${SOURCE}/update-api.ts`);
 export const formModule = (studio: StudioCode) => studio.load<FormModule>(`${SOURCE}/repository-form.ts`);
+export const policyApi = (studio: StudioCode) => studio.load<PolicyApi>(`${SOURCE}/policy-api.ts`);
+export const lifecycleApi = (studio: StudioCode) => studio.load<LifecycleApi>(`${SOURCE}/lifecycle-api.ts`);
+export const previewApi = (studio: StudioCode) => studio.load<PreviewApi>(`${SOURCE}/preview-api.ts`);
+export const policyText = (studio: StudioCode) => studio.load<PolicyText>(`${SOURCE}/policy-text.ts`);
 
 /** The Given of a request check: on the run's emulator. */
 export function given(ctx: Ctx) {
@@ -122,3 +195,9 @@ export async function pagesOf<T>(
 
 /** The instant of a date, for comparing a date Studio gave with one a direct answer gave. */
 export const time = (date: Date | undefined) => date?.getTime();
+
+/** A preview as Studio read it; the check fails when Studio read none. */
+export function previewOf(read: PreviewResult | { kind: 'none' }, what: string): PreviewResult {
+  if (read.kind !== 'preview') throw new Error(`${what}: Studio read no preview`);
+  return read;
+}

@@ -16,6 +16,9 @@ import {
   action,
   button,
   columnsOf,
+  CONFIRM_DELETE,
+  CONFIRM_REPOSITORY_NAME,
+  confirmField,
   CREATE,
   CREATE_PATH,
   dateText,
@@ -262,7 +265,7 @@ test('studio.ecr-delete-repository', async ({ ctx, page }) => {
   );
   await expect(dialog.action(DELETE), '"Delete" is unavailable before the name is typed').toBeDisabled();
 
-  await dialog.input.fill(name, ACTION);
+  await confirmField(page, CONFIRM_REPOSITORY_NAME).fill(name, ACTION);
   await dialog.action(DELETE).click(ACTION);
   await expect(dialog.modal, 'the dialog closes').toHaveCount(0, { timeout: 30_000 });
   await expectSuccess(page, `Repository ${name} deleted.`);
@@ -302,7 +305,7 @@ test('studio.ecr-delete-image', async ({ ctx, page }) => {
   const dialog = dialogOf(page);
   await expect(dialog.header, 'the dialog\'s title').toHaveText('Delete image?');
   await expectValues(dialog.content, { Digest: both, Tags: bothTags }, "the image's digest and its two tags");
-  await dialog.input.fill('delete', ACTION);
+  await confirmField(page, CONFIRM_DELETE).fill('delete', ACTION);
   await dialog.action(DELETE).click(ACTION);
   await expect(dialog.modal, 'the dialog closes').toHaveCount(0, { timeout: 30_000 });
   await expectSuccess(page, `Image ${both} deleted.`);
