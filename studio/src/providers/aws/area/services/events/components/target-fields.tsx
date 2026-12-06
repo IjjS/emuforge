@@ -154,6 +154,14 @@ export function TargetFields({
   const pathInputs = useRef(new Map<string, InputProps.Ref>());
   const paths = useRef<AttributeEditorProps.Ref>(null);
   const nextPathKey = useRef(Math.max(-1, ...draft.paths.map(({ key }) => key)) + 1);
+  const addedPathKey = useRef<number>(undefined);
+  useEffect(() => {
+    if (addedPathKey.current === undefined) return;
+    const control = pathInputs.current.get(`${String(addedPathKey.current)}-name`);
+    if (control === undefined) return;
+    addedPathKey.current = undefined;
+    control.focus();
+  }, [draft.paths]);
   const read = mode === 'edit' ? target : undefined;
   const start = read && targetDraftFrom(read);
   const [expanded, setExpanded] = useState(
@@ -351,10 +359,15 @@ export function TargetFields({
               items={draft.paths}
               addButtonText="Add input path"
               removeButtonText="Remove"
+              removeButtonAriaLabel={(row) => {
+                const name = row.name.trim();
+                return name ? `Remove input path ${name}` : `Remove input path row ${draft.paths.indexOf(row) + 1}`;
+              }}
               disableAddButton={disabled || draft.paths.length >= MAX_INPUT_PATHS}
               isItemRemovable={() => !disabled}
               onAddButtonClick={() => {
                 const key = nextPathKey.current++;
+                addedPathKey.current = key;
                 onChange((current) => ({ ...current, paths: [...current.paths, { key, name: '', path: '' }] }));
               }}
               onRemoveButtonClick={({ detail }) =>

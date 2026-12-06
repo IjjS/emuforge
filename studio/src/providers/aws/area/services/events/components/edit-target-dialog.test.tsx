@@ -96,6 +96,23 @@ it('opens with the transformed target and its held delivery settings', async () 
   expect(form.getByRole('button', { name: /^Role / })).toHaveTextContent(target.RoleArn ?? '');
 });
 
+it('focuses the name of each added input path and labels the remove buttons by path or row', async () => {
+  const { form } = await open();
+  const add = form.getByRole('button', { name: 'Add input path' });
+  const pathNames = () => form.getAllByRole('textbox', { name: 'Input paths Name' });
+
+  add.focus();
+  fireEvent.click(add);
+  expect(pathNames()[1]).toHaveFocus();
+  add.focus();
+  fireEvent.click(add);
+  expect(pathNames()[2]).toHaveFocus();
+
+  expect(form.getByRole('button', { name: 'Remove input path n' })).toBeVisible();
+  expect(form.getByRole('button', { name: 'Remove input path row 2' })).toBeVisible();
+  expect(form.getByRole('button', { name: 'Remove input path row 3' })).toBeVisible();
+});
+
 it.each([
   target,
   {
