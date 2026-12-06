@@ -2,7 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AreaRootContext } from '../../../area-root';
@@ -10,6 +10,7 @@ import { creationDateText } from '../../../components/format-date';
 import { PageFlashContext, type FlashResult } from '../../../components/page-flash';
 import { useImagesListing } from '../image-queries';
 import { listImages, type ImageChoice, type RepositoryImage } from '../images-api';
+import { imagePath, repositoryName } from '../paths';
 import { ImagesTable } from './images-table';
 
 vi.mock('../images-api', async (original) => ({
@@ -41,6 +42,7 @@ afterEach(() => vi.unstubAllGlobals());
 function renderImages() {
   function Area() {
     const root = useRef<HTMLDivElement>(null);
+    const address = useLocation();
     const [choice, setChoice] = useState<ImageChoice>('all');
     const [flash, show] = useState<FlashResult>();
     const listing = useImagesListing(endpoint, name, choice);
@@ -53,6 +55,10 @@ function renderImages() {
                 <div key={index}>{item.content}</div>
               ))}
             </div>
+            <output aria-label="Image route">
+              {address.pathname}
+              {address.search}
+            </output>
             <ImagesTable
               connection={{ engineOrigin: endpoint, result: undefined }}
               name={name}
@@ -191,4 +197,23 @@ it('opens Delete for the selected image and shows the exact digest and tag texts
   expect(dialog.getByText(digest)).toBeInTheDocument();
   expect(dialog.getByText('Bad Tag!')).toBeInTheDocument();
   expect(dialog.getByText(longTag)).toBeInTheDocument();
+});
+
+it('follows each digest through the router with the repository name encoded once', async () => {
+  read.mockResolvedValue({ items: [image, untagged] });
+  const wrapper = renderImages();
+  for (const [row, value] of [
+    [1, digest],
+    [2, otherDigest],
+  ] as const) {
+    const link = await screen.findByRole('link', { name: value });
+    expect(link).toHaveAttribute('href', imagePath(name, value));
+    const cell = wrapper.findTable()?.findBodyCell(row, 3)?.getElement();
+    expect(cell).toHaveAttribute('scope', 'row');
+    expect(cell).toContainElement(link);
+    fireEvent.click(link);
+    const address = screen.getByLabelText('Image route').textContent ?? '';
+    expect(address).toBe(imagePath(name, value));
+    expect(repositoryName(new URLSearchParams(address.split('?')[1]))).toBe(name);
+  }
 });

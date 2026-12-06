@@ -1,0 +1,93 @@
+import Box from '@cloudscape-design/components/box';
+import Container from '@cloudscape-design/components/container';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
+import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useEffect } from 'react';
+
+import type { AreaConnection } from '../../../components/emulator-line';
+import { ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
+import { failureOf } from '../../../components/use-token-listing';
+import { ValueText } from '../../../components/value-text';
+import { useManifest } from '../image-page-queries';
+import { BATCH_GET_IMAGE } from '../manifest-api';
+
+interface ManifestSectionProps {
+  connection: AreaConnection;
+  name: string;
+  digest: string;
+}
+
+export function ManifestSection({ connection, name, digest }: ManifestSectionProps) {
+  const read = useManifest(connection.engineOrigin, name, digest);
+  const refusal = read.data?.kind === 'refused' ? read.data : undefined;
+  const requestFailure = read.isError
+    ? failureOf(read.error, BATCH_GET_IMAGE)
+    : refusal && {
+        kind: 'other' as const,
+        operation: BATCH_GET_IMAGE,
+        code: refusal.code ?? BATCH_GET_IMAGE,
+        ...(refusal.reason === undefined ? {} : { message: refusal.reason }),
+      };
+  const failure = requestFailure && readFailureState(requestFailure, connection, 'manifest');
+  const failureText = failure?.firstText;
+  const [announcement, announce] = useAnnouncer();
+
+  useEffect(() => {
+    announce(failureText ?? '');
+  }, [announce, failureText]);
+
+  const manifest = read.data?.kind === 'manifest' ? read.data : undefined;
+
+  return (
+    <Container
+      header={
+        <Header
+          variant="h2"
+          actions={
+            !failure &&
+            manifest?.text !== undefined && (
+              <CopyToClipboard
+                variant="button"
+                textToCopy={manifest.text}
+                copyButtonText="Copy manifest"
+                copyButtonAriaLabel="Copy manifest"
+                copySuccessText="Manifest copied"
+                copyErrorText="Manifest could not be copied"
+                popoverRenderWithPortal={false}
+              />
+            )
+          }
+        >
+          Manifest
+        </Header>
+      }
+    >
+      {failure ? (
+        <ReadFailure state={failure} onRetry={() => void read.refetch()} />
+      ) : manifest === undefined ? (
+        <Box textAlign="center">
+          <StatusIndicator type="loading">Loading manifest</StatusIndicator>
+        </Box>
+      ) : (
+        <SpaceBetween size="m">
+          <KeyValuePairs
+            columns={2}
+            items={[
+              { label: 'Media type', value: <ValueText kind="name" value={manifest.mediaType} none="-" /> },
+              { label: 'Size', value: manifest.size === undefined ? '-' : `${manifest.size} bytes` },
+            ]}
+          />
+          {manifest.text !== undefined && (
+            <div role="region" aria-label="Manifest text" tabIndex={0} style={{ maxHeight: '20em', overflow: 'auto' }}>
+              <Box variant="pre">{manifest.text}</Box>
+            </div>
+          )}
+        </SpaceBetween>
+      )}
+      {announcement}
+    </Container>
+  );
+}
