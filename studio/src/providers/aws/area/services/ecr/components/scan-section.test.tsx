@@ -20,11 +20,12 @@ const read = vi.mocked(readScan);
 const engineOrigin = 'http://127.0.0.1:8330';
 const emulator = { endpoint: 'https://127.0.0.1:9330', port: 9330 };
 const completedAt = new Date('2026-12-04T17:30:00Z');
+const completedDescription = 'The scan was completed successfully.';
 const uri = 'https://example.test/findings';
 const complete: Extract<ScanRead, { kind: 'scan' }> = {
   kind: 'scan',
   status: { kind: 'known', value: 'COMPLETE' },
-  description: 'The scan was completed successfully.',
+  description: completedDescription,
   completedAt,
   counts: [],
   findings: [],
@@ -111,9 +112,10 @@ it('shows the completed scan summary and the findings as text', async () => {
   });
   const { container } = open();
   expect(await screen.findByText('Complete')).toBeInTheDocument();
-  expect(screen.getByText(complete.description!)).toBeInTheDocument();
-  expect(screen.getByText('Completed')).toBeInTheDocument();
-  expect(screen.getByText(creationDateText(completedAt))).toBeInTheDocument();
+  expect(screen.getByText(completedDescription)).toBeInTheDocument();
+  expect(screen.getByText('Completed').closest('dt')?.nextElementSibling).toHaveTextContent(
+    creationDateText(completedAt),
+  );
   expect(screen.getByText('Findings by severity')).toBeInTheDocument();
   expect(screen.getAllByText(/^(High|Low): 1$/).map((item) => item.textContent)).toEqual(['High: 1', 'Low: 1']);
   const table = within(screen.getByRole('table', { name: 'Findings' }));
@@ -141,7 +143,7 @@ it('shows an empty completed scan and no next page', async () => {
   read.mockResolvedValue(complete);
   open();
   expect(await screen.findByText('No findings')).toBeInTheDocument();
-  expect(screen.getByText('Findings by severity').parentElement?.parentElement).toHaveTextContent('-');
+  expect(screen.getByText('Findings by severity').closest('dt')?.nextElementSibling).toHaveTextContent(/^\-$/);
   expect(screen.queryByRole('button', { name: 'Next findings page' })).not.toBeInTheDocument();
 });
 

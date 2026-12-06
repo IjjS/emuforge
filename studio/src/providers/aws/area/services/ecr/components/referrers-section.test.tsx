@@ -19,7 +19,7 @@ const engineOrigin = 'http://127.0.0.1:8330';
 const emulator = { endpoint: 'https://127.0.0.1:9330', port: 9330 };
 const name = 'team/app';
 const digest = 'sha256:abcd';
-const first: Referrer = {
+const first = {
   digest: 'sha256:face',
   artifactType: 'application/vnd.example.attestation',
   mediaType: 'application/vnd.oci.image.manifest.v1+json',
@@ -29,7 +29,7 @@ const first: Referrer = {
     { key: 'source', value: 'build' },
   ],
   status: { kind: 'known', value: 'ACTIVE' },
-};
+} satisfies Referrer;
 const second: Referrer = {
   digest: 'sha256:dead',
   artifactType: undefined,

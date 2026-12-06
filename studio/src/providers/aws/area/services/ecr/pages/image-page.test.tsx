@@ -642,9 +642,9 @@ it('refreshes all reads and resets findings and referrers to the first page', as
   expect(await screen.findByRole('link', { name: 'sha256:2222' })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-  expect(await findings.findByRole('rowheader', { name: 'Refreshed finding' })).toBeInTheDocument();
+  expect(await screen.findByRole('rowheader', { name: 'Refreshed finding' })).toBeInTheDocument();
   expect(await screen.findByRole('link', { name: 'sha256:3333' })).toBeInTheDocument();
-  expect(findings.queryByRole('rowheader', { name: 'Second finding' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('rowheader', { name: 'Second finding' })).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'sha256:2222' })).not.toBeInTheDocument();
   expect(readScan.mock.calls.map(([command]) => Reflect.get(command.input, 'nextToken'))).toEqual([
     undefined,
