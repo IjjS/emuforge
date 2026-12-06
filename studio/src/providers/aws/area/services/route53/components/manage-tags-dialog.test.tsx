@@ -1,29 +1,38 @@
+import { ChangeTagsForResourceCommand, Route53Client } from '@aws-sdk/client-route-53';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { RequestError } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
+import { route53Client } from '../client';
 import type { ZoneTag } from '../tags-api';
-import { changeZoneTags, CHANGE_ZONE_TAGS } from '../zone-changes-api';
 import { ManageTagsDialog } from './manage-tags-dialog';
-
-vi.mock('../zone-changes-api', async (load) => ({
-  ...(await load<typeof import('../zone-changes-api')>()),
-  changeZoneTags: vi.fn(),
-}));
 
 const endpoint = 'http://127.0.0.1:8310';
 const zoneId = 'Z0123456789ABCD';
-const change = vi.mocked(changeZoneTags);
+const send =
+  vi.fn<
+    (
+      this: Route53Client,
+      command: ChangeTagsForResourceCommand,
+      options: { abortSignal: AbortSignal },
+    ) => Promise<unknown>
+  >();
 const original = [
   { key: 'env', value: 'test' },
   { key: 'team', value: 'platform' },
 ];
 const emptyKey = { key: '', value: 'e' };
 
-beforeEach(() => change.mockReset().mockResolvedValue(undefined));
+beforeEach(() => {
+  send.mockReset().mockResolvedValue({});
+  vi.spyOn(
+    Route53Client.prototype as { send: (...args: Parameters<typeof send>) => ReturnType<typeof send> },
+    'send',
+  ).mockImplementation(send);
+});
+afterEach(() => vi.restoreAllMocks());
 
 function open(tags: ZoneTag[] = original) {
   const onSaved = vi.fn();
@@ -84,8 +93,17 @@ function type(field: HTMLElement, value: string) {
   fireEvent.change(field, { target: { value } });
 }
 
-function expectChange(add: ZoneTag[], remove: string[]) {
-  expect(change).toHaveBeenCalledExactlyOnceWith(endpoint, zoneId, add, remove, expect.any(AbortSignal));
+function expectChange(input: Pick<ChangeTagsForResourceCommand['input'], 'AddTags' | 'RemoveTagKeys'>) {
+  expect(send).toHaveBeenCalledOnce();
+  const [command, options] = send.mock.calls[0] ?? [];
+  expect(command).toBeInstanceOf(ChangeTagsForResourceCommand);
+  expect(command?.input).toStrictEqual({
+    ResourceType: 'hostedzone',
+    ResourceId: zoneId,
+    ...input,
+  });
+  expect(options?.abortSignal).toBeInstanceOf(AbortSignal);
+  expect(send.mock.contexts[0]).toBe(route53Client(endpoint));
 }
 
 it('opens with the two tags, limit, and Save and Cancel controls', async () => {
@@ -120,20 +138,20 @@ it('saves changed, removed and added tags together and leaves unchanged tags alo
   type(at(values(), 2), 'value');
   fireEvent.click(save);
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
-  expectChange(
-    [
-      { key: 'env', value: 'prod' },
-      { key: 'new', value: 'value' },
+  expectChange({
+    AddTags: [
+      { Key: 'env', Value: 'prod' },
+      { Key: 'new', Value: 'value' },
     ],
-    ['team'],
-  );
+    RemoveTagKeys: ['team'],
+  });
 });
 
 it.each([
-  { action: 'add', expectedAdd: [{ key: 'new', value: '' }], expectedRemove: [] },
-  { action: 'remove', expectedAdd: [], expectedRemove: ['env'] },
-  { action: 'rename', expectedAdd: [{ key: 'new', value: 'test' }], expectedRemove: ['env'] },
-])('sends only the diff for an isolated $action', async ({ action, expectedAdd, expectedRemove }) => {
+  { action: 'add', input: { AddTags: [{ Key: 'new', Value: '' }] } },
+  { action: 'remove', input: { RemoveTagKeys: ['env'] } },
+  { action: 'rename', input: { AddTags: [{ Key: 'new', Value: 'test' }], RemoveTagKeys: ['env'] } },
+])('sends only the diff for an isolated $action', async ({ action, input }) => {
   const { onSaved } = open();
   const { add, remove, keys, save } = await controls();
   if (action === 'add') {
@@ -146,7 +164,7 @@ it.each([
   }
   fireEvent.click(save);
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
-  expectChange(expectedAdd, expectedRemove);
+  expectChange(input);
 });
 
 it('closes on an unchanged Save without sending a change or reporting success', async () => {
@@ -156,7 +174,7 @@ it('closes on an unchanged Save without sending a change or reporting success', 
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(onDismiss).toHaveBeenCalledOnce();
   expect(onSaved).not.toHaveBeenCalled();
-  expect(change).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('shows row errors and focuses the first failing field', async () => {
@@ -168,7 +186,7 @@ it('shows row errors and focuses the first failing field', async () => {
   expect(values()[0]).toHaveAccessibleDescription('A value can have up to 256 characters.');
   expect(keys()[1]).toHaveAccessibleDescription('Enter a key.');
   expect(values()[0]).toHaveFocus();
-  expect(change).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('saves other changes without sending the existing empty key', async () => {
@@ -177,7 +195,7 @@ it('saves other changes without sending the existing empty key', async () => {
   type(at(values(), 1), 'prod');
   fireEvent.click(save);
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
-  expectChange([{ key: 'env', value: 'prod' }], []);
+  expectChange({ AddTags: [{ Key: 'env', Value: 'prod' }] });
 });
 
 it('can remove a tag with an empty key', async () => {
@@ -186,7 +204,7 @@ it('can remove a tag with an empty key', async () => {
   remove(0);
   fireEvent.click(save);
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
-  expectChange([], ['']);
+  expectChange({ RemoveTagKeys: [''] });
 });
 
 it('blocks a change to the value of an existing empty key', async () => {
@@ -196,12 +214,12 @@ it('blocks a change to the value of an existing empty key', async () => {
   fireEvent.click(save);
   expect(keys()[0]).toHaveAccessibleDescription('Enter a key.');
   expect(keys()[0]).toHaveFocus();
-  expect(change).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('sends one request while Save is loading and reports success when it resolves', async () => {
-  let resolve!: () => void;
-  change.mockReturnValueOnce(
+  let resolve!: (answer: unknown) => void;
+  send.mockReturnValueOnce(
     new Promise((done) => {
       resolve = done;
     }),
@@ -217,22 +235,19 @@ it('sends one request while Save is loading and reports success when it resolves
     .find((button) => button.getElement() === save);
   expect(action?.findLoadingIndicator()?.getElement()).toBeVisible();
   fireEvent.click(save);
-  expectChange([{ key: 'env', value: 'prod' }], []);
+  expectChange({ AddTags: [{ Key: 'env', Value: 'prod' }] });
   expect(onSaved).not.toHaveBeenCalled();
-  await act(() => resolve());
+  await act(() => resolve({}));
   expect(onSaved).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('shows the refusal and preserves the edited tags', async () => {
-  change.mockRejectedValueOnce(
-    new RequestError({
-      kind: 'other',
-      operation: CHANGE_ZONE_TAGS,
-      code: 'InvalidInput',
-      message: 'Unable to change the tags.',
-    }),
-  );
+  send.mockRejectedValueOnce({
+    Code: 'InvalidInput',
+    message: 'Unable to change the tags.',
+    $metadata: { httpStatusCode: 400 },
+  });
   const { onSaved } = open();
   const { dialog, keys, values, save } = await controls();
   type(at(values(), 0), 'prod');
@@ -243,10 +258,11 @@ it('shows the refusal and preserves the edited tags', async () => {
   expect(keys().map((field) => field.value)).toEqual(['env', 'team']);
   expect(values().map((field) => field.value)).toEqual(['prod', 'platform']);
   expect(onSaved).not.toHaveBeenCalled();
+  expectChange({ AddTags: [{ Key: 'env', Value: 'prod' }] });
 });
 
 it('disables Save and names the operation after a 501', async () => {
-  change.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: CHANGE_ZONE_TAGS }));
+  send.mockRejectedValueOnce({ Code: 'NotImplemented', $metadata: { httpStatusCode: 501 } });
   open();
   const { dialog, values, save } = await controls();
   type(at(values(), 0), 'prod');
@@ -254,6 +270,7 @@ it('disables Save and names the operation after a 501', async () => {
   expect(await dialog.findByText('Not implemented by the emulator')).toBeVisible();
   expect(dialog.getByText(/501 Not Implemented for ChangeTagsForResource/)).toBeVisible();
   expect(save).toBeDisabled();
+  expectChange({ AddTags: [{ Key: 'env', Value: 'prod' }] });
 });
 
 it.each(['cancel', 'escape', 'close'] as const)('dismisses by %s and opens with the read tags again', async (via) => {
@@ -265,7 +282,7 @@ it.each(['cancel', 'escape', 'close'] as const)('dismisses by %s and opens with 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(onDismiss).toHaveBeenCalledOnce();
   expect(onSaved).not.toHaveBeenCalled();
-  expect(change).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Open tags' }));
   expect((await controls()).values().map((field) => field.value)).toEqual(['test', 'platform']);
 });
