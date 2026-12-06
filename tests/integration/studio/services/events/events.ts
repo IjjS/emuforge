@@ -709,12 +709,19 @@ export function attributeEditor(scope: Locator, add: string) {
 /** The parts of S8 a check acts on. */
 export function editRuleScreen(page: Page) {
   const main = page.getByRole('main');
-  // The innermost block of the page's content that holds the label "Rule name", whole: the label and the name.
-  const nameBlock = main.locator('div').filter({ has: page.getByText('Rule name', { exact: true }) }).last();
   return {
     main,
-    /** The name shown under "Rule name": the text of that block that is, whole, `rule`. */
-    name: (rule: string) => nameBlock.getByText(rule, { exact: true }),
+    /**
+     * The name `rule` shown under "Rule name": the text that is, whole, `rule`, in the innermost block of the page's
+     * content that holds both it and the label "Rule name", whole (the label's own box holds the label alone).
+     */
+    name: (rule: string) =>
+      main
+        .locator('div')
+        .filter({ has: page.getByText('Rule name', { exact: true }) })
+        .filter({ has: page.getByText(rule, { exact: true }) })
+        .last()
+        .getByText(rule, { exact: true }),
     description: main.getByRole('textbox', { name: 'Description', exact: true }),
     pattern: main.getByRole('textbox', { name: EVENT_PATTERN, exact: true }),
     roleField: field(main, 'Role'),
