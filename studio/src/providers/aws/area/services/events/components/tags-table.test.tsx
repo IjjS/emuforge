@@ -48,8 +48,9 @@ it('shows the shared failure and retries the tags read', () => {
   const { refresh } = open({
     failure: { kind: 'other', operation: 'ListTagsForResource', code: 'ValidationException', message: 'Bad ARN' },
   });
-  expect(screen.getAllByText('The rule tags could not be read', { exact: true })[0]).toBeVisible();
-  expect(screen.getByText('ValidationException: Bad ARN', { exact: false })).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  const failure = within(screen.getByRole('table', { name: 'Tags' })).getByRole('cell');
+  expect(within(failure).getByText('The rule tags could not be read')).toBeVisible();
+  expect(failure).toHaveTextContent('ValidationException: Bad ARN');
+  fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }));
   expect(refresh).toHaveBeenCalledOnce();
 });
