@@ -316,12 +316,14 @@ it('keeps and focuses a refused Name, renders the message as text, and clears it
   refuse({ kind: 'other', operation: 'CreateHostedZone', code: 'InvalidDomainName', message });
   const { router, handOver } = open();
   typeName();
-  fireEvent.click(submit());
-  await waitFor(() => expect(errorOf('Name')).toHaveTextContent(message));
+  await act(async () => {
+    fireEvent.click(submit());
+  });
+  expect(errorOf('Name')?.textContent).toBe(message);
   expect(errorOf('Name')?.querySelector('b') === null, 'refusal is text').toBe(true);
   expect(fieldIsFocused(nameInput()), 'nameInput has focus').toBe(true);
   expect(nameInput()).toHaveValue('Example.test');
-  expect(handOver).not.toHaveBeenCalled();
+  expect(handOver.mock.calls.length).toBe(0);
   expect(router.state.location.pathname).toBe(CREATE_PATH);
   typeName('different.test');
   expect(errorOf('Name')?.textContent).toBeUndefined();
@@ -333,12 +335,14 @@ it('keeps and focuses a refused VPC, and clears its message when the choice is e
   typeName();
   zoneType('Private');
   await chooseVpc();
-  fireEvent.click(submit());
-  await waitFor(() => expect(errorOf('VPC')).toHaveTextContent('VPC has gone'));
+  await act(async () => {
+    fireEvent.click(submit());
+  });
+  expect(errorOf('VPC')?.textContent).toBe('VPC has gone');
   expect(fieldIsFocused(vpcTrigger()), 'vpcTrigger has focus').toBe(true);
   expect(vpcTrigger()).toHaveTextContent('vpc-1');
   expect(nameInput()).toHaveValue('Example.test');
-  expect(handOver).not.toHaveBeenCalled();
+  expect(handOver.mock.calls.length).toBe(0);
   await chooseVpc('vpc-2');
   expect(errorOf('VPC')?.textContent).toBeUndefined();
 });
@@ -362,11 +366,12 @@ it.each([
   refuse({ operation: 'CreateHostedZone', ...failure });
   open();
   typeName();
-  fireEvent.click(submit());
-  await waitFor(() => {
-    for (const message of messages) expect(alert()).toHaveTextContent(message);
+  await act(async () => {
+    fireEvent.click(submit());
   });
-  expect(alert().compareDocumentPosition(submit()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const feedback = alert();
+  for (const message of messages) expect(feedback).toHaveTextContent(message);
+  expect(feedback.compareDocumentPosition(submit()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(nameInput()).toHaveValue('Example.test');
   expect(submit()).toBeEnabled();
 });
@@ -375,9 +380,12 @@ it('shows a 501 in the form and makes Create hosted zone unavailable', async () 
   create.mockRejectedValueOnce({ Code: 'NotImplemented', $metadata: { httpStatusCode: 501 } });
   open();
   typeName();
-  fireEvent.click(submit());
-  await waitFor(() => expect(alert()).toHaveTextContent('Not implemented by the emulator'));
-  expect(alert()).toHaveTextContent('CreateHostedZone');
+  await act(async () => {
+    fireEvent.click(submit());
+  });
+  const feedback = alert();
+  expect(feedback).toHaveTextContent('Not implemented by the emulator');
+  expect(feedback).toHaveTextContent('CreateHostedZone');
   expect(submit()).toBeDisabled();
   fireEvent.submit(required(submit().closest('form')));
   expect(create).toHaveBeenCalledOnce();
