@@ -11,6 +11,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import type { TextareaProps } from '@cloudscape-design/components/textarea';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -168,6 +169,15 @@ function EditRuleForm({
     setForm((current) => ({ ...current, ...patch }));
   }
 
+  function handlePatternError(message: string | undefined) {
+    if (message === undefined) {
+      setTesterError(undefined);
+      return;
+    }
+    flushSync(() => setTesterError(message));
+    refs.pattern.current?.focus();
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -283,12 +293,15 @@ function EditRuleForm({
               }
             >
               <div inert={pending}>
-                <PatternTester
-                  connection={connection}
-                  ruleArn={rule.Arn}
-                  pattern={form.pattern}
-                  onPatternError={setTesterError}
-                />
+                <SpaceBetween size="m">
+                  <Header variant="h3">Test pattern</Header>
+                  <PatternTester
+                    connection={connection}
+                    ruleArn={rule.Arn}
+                    pattern={form.pattern}
+                    onPatternError={handlePatternError}
+                  />
+                </SpaceBetween>
               </div>
             </RuleFields>
             {saveError?.kind === 'gone' && (
