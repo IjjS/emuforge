@@ -5,7 +5,7 @@ import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useEffect } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
@@ -18,6 +18,43 @@ interface ManifestSectionProps {
   connection: AreaConnection;
   name: string;
   digest: string;
+}
+
+function ManifestText({ text }: { text: string }) {
+  const paneRef = useRef<HTMLDivElement>(null);
+  const hintId = useId();
+  const [overflows, setOverflows] = useState(false);
+
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) return;
+    const measure = () => setOverflows(pane.scrollWidth > pane.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [text]);
+
+  return (
+    <SpaceBetween size="xxs">
+      {overflows && (
+        <Box id={hintId} variant="small">
+          Scroll sideways to read the full manifest.
+        </Box>
+      )}
+      <div
+        ref={paneRef}
+        role="region"
+        aria-label="Manifest text"
+        aria-describedby={overflows ? hintId : undefined}
+        tabIndex={0}
+        style={{ maxHeight: '20em', overflow: 'auto' }}
+      >
+        <Box variant="pre">{text}</Box>
+      </div>
+    </SpaceBetween>
+  );
 }
 
 export function ManifestSection({ connection, name, digest }: ManifestSectionProps) {
@@ -80,11 +117,7 @@ export function ManifestSection({ connection, name, digest }: ManifestSectionPro
               { label: 'Size', value: manifest.size === undefined ? '-' : `${manifest.size} bytes` },
             ]}
           />
-          {manifest.text !== undefined && (
-            <div role="region" aria-label="Manifest text" tabIndex={0} style={{ maxHeight: '20em', overflow: 'auto' }}>
-              <Box variant="pre">{manifest.text}</Box>
-            </div>
-          )}
+          {manifest.text !== undefined && <ManifestText text={manifest.text} />}
         </SpaceBetween>
       )}
       {announcement}

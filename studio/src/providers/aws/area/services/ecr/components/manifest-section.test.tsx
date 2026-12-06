@@ -1,6 +1,6 @@
 import type { ECRClient } from '@aws-sdk/client-ecr';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -53,6 +53,45 @@ it('shows a long line whole in a scroll pane with missing values marked', async 
   expect(pane.style.maxHeight).toBe('20em');
   expect(pane.querySelector('pre')?.textContent).toBe(line);
   expect(screen.getAllByText('-')).toHaveLength(2);
+});
+
+it('shows and describes horizontal overflow as the focusable pane resizes', async () => {
+  const hint = 'Scroll sideways to read the full manifest.';
+  const measurements = new Map<Element, () => void>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly measure: () => void) {}
+
+      observe(element: Element) {
+        measurements.set(element, this.measure);
+      }
+
+      disconnect() {}
+    },
+  );
+  send.mockResolvedValue(manifest);
+  open();
+  const pane = await screen.findByRole('region', { name: 'Manifest text' });
+  expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  expect(pane).not.toHaveAccessibleDescription();
+  pane.focus();
+  expect(pane).toHaveFocus();
+
+  Object.defineProperty(pane, 'scrollWidth', { value: 400 });
+  Object.defineProperty(pane, 'clientWidth', { configurable: true, value: 320 });
+  const measure = measurements.get(pane);
+  if (!measure) throw new Error('Expected the manifest pane to be observed');
+  act(measure);
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(pane).toHaveAccessibleDescription(hint);
+  expect(pane).toHaveFocus();
+
+  Object.defineProperty(pane, 'clientWidth', { value: 400 });
+  act(measure);
+  expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  expect(pane).not.toHaveAccessibleDescription();
+  expect(pane.querySelector('pre')?.textContent).toBe(text);
 });
 
 it.each([true, false])('copies exactly and reports the clipboard result (success=%s)', async (success) => {

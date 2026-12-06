@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -215,5 +216,34 @@ it('follows each digest through the router with the repository name encoded once
     const address = screen.getByLabelText('Image route').textContent ?? '';
     expect(address).toBe(imagePath(name, value));
     expect(repositoryName(new URLSearchParams(address.split('?')[1]))).toBe(name);
+  }
+});
+
+it('lets Tags scroll away while the digest remains a keyboard-accessible link in the next column', async () => {
+  // Provide the column and viewport measurements that jsdom does not calculate.
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const width = this.tagName === 'TABLE' ? 850 : this.matches('th, td') ? 100 : 390;
+    return new DOMRect(0, 0, width, 40);
+  });
+  try {
+    read.mockResolvedValue({ items: [image] });
+    const user = userEvent.setup();
+    renderImages();
+    const link = await screen.findByRole('link', { name: digest });
+    const scrollPane = screen.getByRole('table').parentElement;
+    if (scrollPane === null) throw new Error('Expected the Images scroll pane');
+    fireEvent.scroll(scrollPane, { target: { scrollLeft: 100 } });
+
+    const tagsHeader = screen.getByRole('columnheader', { name: 'Tags' });
+    expect(tagsHeader.nextElementSibling).toBe(screen.getByRole('columnheader', { name: 'Digest' }));
+    expect(tagsHeader.className).not.toMatch(/sticky-cell/);
+
+    screen.getByRole('radio', { name: digest }).focus();
+    await user.tab();
+    expect(link).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByLabelText('Image route')).toHaveTextContent(imagePath(name, digest));
+  } finally {
+    bounds.mockRestore();
   }
 });
