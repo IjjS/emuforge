@@ -111,6 +111,7 @@ export function TargetsTable({ connection, targets, removeDisabledReason, onRemo
   const actions: TableProps.ColumnDefinition<Target> = {
     id: 'actions',
     header: 'Actions',
+    minWidth: onEdit === undefined ? 144 : 224,
     cell: ({ Id }) =>
       Id === undefined ? (
         '-'
@@ -150,6 +151,7 @@ export function TargetsTable({ connection, targets, removeDisabledReason, onRemo
         items={items}
         trackBy="Id"
         columnDefinitions={[...columns, actions]}
+        cellVerticalAlign="top"
         wrapLines
         loading={targets.loading}
         loadingText="Loading targets"
