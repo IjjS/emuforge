@@ -73,6 +73,15 @@ function open(result?: AreaConnection['result'], start = vi.fn()) {
   );
 }
 
+function summaryValue(container: HTMLElement, label: string) {
+  return createWrapper(container)
+    .findKeyValuePairs()
+    ?.findItems()
+    .find((item) => item.findLabel()?.getElement().textContent === label)
+    ?.findValue()
+    ?.getElement();
+}
+
 it('shows loading before the first read, then No scan and Start scan', async () => {
   open();
   expect(screen.getByText('Loading scan')).toBeInTheDocument();
@@ -113,9 +122,7 @@ it('shows the completed scan summary and the findings as text', async () => {
   const { container } = open();
   expect(await screen.findByText('Complete')).toBeInTheDocument();
   expect(screen.getByText(completedDescription)).toBeInTheDocument();
-  expect(screen.getByText('Completed').closest('dt')?.nextElementSibling).toHaveTextContent(
-    creationDateText(completedAt),
-  );
+  expect(summaryValue(container, 'Completed')).toHaveTextContent(creationDateText(completedAt));
   expect(screen.getByText('Findings by severity')).toBeInTheDocument();
   expect(screen.getAllByText(/^(High|Low): 1$/).map((item) => item.textContent)).toEqual(['High: 1', 'Low: 1']);
   const table = within(screen.getByRole('table', { name: 'Findings' }));
@@ -141,9 +148,9 @@ it('shows the completed scan summary and the findings as text', async () => {
 
 it('shows an empty completed scan and no next page', async () => {
   read.mockResolvedValue(complete);
-  open();
+  const { container } = open();
   expect(await screen.findByText('No findings')).toBeInTheDocument();
-  expect(screen.getByText('Findings by severity').closest('dt')?.nextElementSibling).toHaveTextContent(/^-$/);
+  expect(summaryValue(container, 'Findings by severity')).toHaveTextContent(/^-$/);
   expect(screen.queryByRole('button', { name: 'Next findings page' })).not.toBeInTheDocument();
 });
 
