@@ -24,6 +24,8 @@ interface ManageTagsDialogProps {
   connection: AreaConnection;
   endpoint: string;
   arn: string;
+  header: string;
+  things: string;
   initialTags: Record<string, string>;
   tags: ReturnType<typeof useResourceTags>;
   unavailable: TagWriteOperation | undefined;
@@ -36,6 +38,8 @@ export function ManageTagsDialog({
   connection,
   endpoint,
   arn,
+  header,
+  things,
   initialTags,
   tags,
   unavailable,
@@ -59,7 +63,7 @@ export function ManageTagsDialog({
       ? failure
       : { operation: unsupported, reason: { kind: 'not-implemented' as const, operation: unsupported } };
   const feedback = shownFailure && actionFailureItem(shownFailure.reason, shownFailure.operation, endpoint);
-  const readFailure = tags.failure && readFailureState(tags.failure, connection, 'event bus tags');
+  const readFailure = tags.failure && readFailureState(tags.failure, connection, things);
 
   async function handleSave() {
     const latestTags = tags.value;
@@ -123,7 +127,7 @@ export function ManageTagsDialog({
   return (
     <AreaModal
       visible
-      header="Manage tags"
+      header={header}
       closeAriaLabel="Close dialog"
       onDismiss={handleDismiss}
       footer={

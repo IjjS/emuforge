@@ -92,14 +92,17 @@ interface TargetsTableProps {
   targets: ReturnType<typeof useRuleTargets>;
   removeDisabledReason?: string | undefined;
   onRemove: (id: string) => void;
+  onEdit?: (id: string) => void;
 }
 
-export function TargetsTable({ connection, targets, removeDisabledReason, onRemove }: TargetsTableProps) {
+export function TargetsTable({ connection, targets, removeDisabledReason, onRemove, onEdit }: TargetsTableProps) {
   const [announcement, announce] = useAnnouncer();
   const items = targets.value ?? [];
   const { tableSection, showOverflow } = useOverflowHint(!targets.loading && items.length > 0);
   const failure = targets.failure && readFailureState(targets.failure, connection, 'targets');
   const message = failure?.firstText ?? '';
+  const overflowHint =
+    onEdit === undefined ? OVERFLOW_HINT : 'Scroll sideways to see target input, delivery details, Edit, and Remove.';
 
   useEffect(() => {
     announce(message);
@@ -108,33 +111,47 @@ export function TargetsTable({ connection, targets, removeDisabledReason, onRemo
   const actions: TableProps.ColumnDefinition<Target> = {
     id: 'actions',
     header: 'Actions',
+    minWidth: onEdit === undefined ? 144 : 224,
     cell: ({ Id }) =>
       Id === undefined ? (
         '-'
       ) : (
-        <Button
-          ariaLabel={`Remove target ${Id}`}
-          disabled={removeDisabledReason !== undefined}
-          disabledReason={removeDisabledReason}
-          onClick={() => onRemove(Id)}
-        >
-          Remove
-        </Button>
+        <SpaceBetween direction="horizontal" size="xs">
+          {onEdit && (
+            <Button
+              ariaLabel={`Edit target ${Id}`}
+              disabled={removeDisabledReason !== undefined}
+              disabledReason={removeDisabledReason}
+              onClick={() => onEdit(Id)}
+            >
+              Edit
+            </Button>
+          )}
+          <Button
+            ariaLabel={`Remove target ${Id}`}
+            disabled={removeDisabledReason !== undefined}
+            disabledReason={removeDisabledReason}
+            onClick={() => onRemove(Id)}
+          >
+            Remove
+          </Button>
+        </SpaceBetween>
       ),
   };
 
   return (
     <div ref={tableSection}>
       <Table
-        ariaLabels={{ tableLabel: showOverflow ? `Targets. ${OVERFLOW_HINT}` : 'Targets' }}
+        ariaLabels={{ tableLabel: showOverflow ? `Targets. ${overflowHint}` : 'Targets' }}
         header={
-          <Header variant="h2" description={showOverflow ? OVERFLOW_HINT : undefined}>
+          <Header variant="h2" description={showOverflow ? overflowHint : undefined}>
             Targets
           </Header>
         }
         items={items}
         trackBy="Id"
         columnDefinitions={[...columns, actions]}
+        cellVerticalAlign="top"
         wrapLines
         loading={targets.loading}
         loadingText="Loading targets"

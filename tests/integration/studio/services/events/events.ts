@@ -87,6 +87,37 @@ export const DEFAULT_BUS_CANNOT_BE_DELETED = 'The default event bus cannot be de
 export const AT_MOST_FIVE_TARGETS = 'A rule holds at most 5 targets.';
 export const ADDRESS_NAMES_NO_BUS = 'The address names no event bus. Choose an event bus.';
 export const EVENT_PATTERN = 'Event pattern';
+export const EDIT_RULE = 'Edit rule';
+export const SAVE = 'Save';
+export const MANAGE_TAGS = 'Manage tags';
+export const ADD_TAG = 'Add tag';
+export const MATCHED_EVENT = 'Matched event';
+export const DELIVERY_SETTINGS = 'Delivery settings';
+export const ADD_INPUT_PATH = 'Add input path';
+/** The fixed first choice of a role or dead-letter field. */
+export const NONE = 'None';
+
+/** The address of S8, Edit rule, of the rule `rule` of `bus` (issue 670). */
+export function editRulePath(bus: string, rule: string): string {
+  return `${rulePath(bus, rule)}/edit`;
+}
+/** S8's `h1`: "Edit rule" and the rule's name. */
+export function editRuleHeading(rule: string): string {
+  return `${EDIT_RULE} ${rule}`;
+}
+export function ruleSaved(name: string): string {
+  return `Rule ${name} saved.`;
+}
+export function targetSaved(id: string): string {
+  return `Target ${id} saved.`;
+}
+export function ruleTagsSaved(name: string): string {
+  return `Tags of ${name} saved.`;
+}
+/** The accessible name of the control that edits the target `id`, and the heading of its dialog. */
+export function editTarget(id: string): string {
+  return `Edit target ${id}`;
+}
 
 export function busDeleted(name: string): string {
   return `Event bus ${name} deleted.`;
@@ -162,6 +193,9 @@ const SELECT_TRIGGER = inside(wrapper.findSelect().findTrigger());
 const SELECT_OPEN = inside(wrapper.findSelect().findDropdown().findOpenDropdown());
 const SELECT_OPTIONS = inside(wrapper.findSelect().findDropdown().findOptions());
 const SELECT_FILTER = inside(wrapper.findSelect().findFilteringInput().findNativeInput());
+const FIRST_OPTION = wrapper.findSelect().findDropdown().findOption(1);
+/** An option's label, below the option: the trigger of a select that shows its choice as an option holds one. */
+const OPTION_LABEL = below(FIRST_OPTION, FIRST_OPTION.findLabel());
 /** The part of `whole` below `root`, for a locator that is `root`'s element. */
 function below(root: { toSelector(): string }, whole: { toSelector(): string }): string {
   return whole.toSelector().slice(root.toSelector().length).trim();
@@ -405,6 +439,23 @@ export function selectOf(scope: Locator): Locator {
   return scope.locator(SELECT).first().locator(SELECT_TRIGGER);
 }
 
+/**
+ * The label of the choice the select inside `scope` shows, for a select that shows a listed choice as an option (its
+ * label above its description): the label alone, without the description. A fixed choice, as "None", is drawn
+ * without the option's label part: read it with `fixedChoiceShown`.
+ */
+export function chosenLabelOf(scope: Locator): Locator {
+  return selectOf(scope).locator(OPTION_LABEL);
+}
+
+/** What a select shows for its fixed choice `label` with its description below it: both, whole, and nothing else. */
+export function fixedChoiceShown(label: string, description: string): RegExp {
+  return new RegExp(`^${escaped(label)}\\s*${escaped(description)}$`);
+}
+
+/** The description of the fixed choice "None" of a rule's "Role". */
+export const RULE_HAS_NO_ROLE = 'The rule has no role.';
+
 /** The content of the open dialog `dialog`, below its heading and above its actions. */
 export function dialogContent(dialog: Locator): Locator {
   return dialog.locator(MODAL_CONTENT);
@@ -433,11 +484,15 @@ export function dialogOf(page: Page): Locator {
   return page.locator(MODAL).filter({ visible: true });
 }
 
-/** In the open dialog: types `name` into its one text field and chooses `action`. */
-export async function confirmWith(page: Page, name: string, action: string): Promise<void> {
+/** The label of the field a delete dialog asks the name in: of Delete rule's, and of the event bus's Delete. */
+export const CONFIRM_RULE_NAME = "To confirm, type the rule's name.";
+export const CONFIRM_BUS_NAME = "To confirm, type the event bus's name.";
+
+/** In the open dialog: types `name` into the text field labelled `label`, whole, and chooses `action`. */
+export async function confirmWith(page: Page, label: string, name: string, action: string): Promise<void> {
   const dialog = dialogOf(page);
   await expect(dialog, 'the dialog').toBeVisible();
-  await dialog.getByRole('textbox').fill(name, ACTION);
+  await dialog.getByRole('textbox', { name: label, exact: true }).fill(name, ACTION);
   await dialog.getByRole('button', { name: action, exact: true }).click(ACTION);
 }
 
@@ -621,6 +676,98 @@ export function ruleScreen(page: Page) {
     link: (name: string) => main.getByRole('link', { name, exact: true }),
     targets,
     remove: (id: string) => rowsIn(targets).getByRole('button', { name: removeTarget(id), exact: true }),
+    /** The target's "Edit" (issue 670). */
+    edit: (id: string) => rowsIn(targets).getByRole('button', { name: editTarget(id), exact: true }),
+    /** The Tags table of the rule (issue 670). */
+    tags: tableTitled(page, 'Tags'),
+  };
+}
+
+/** The tags a Tags table shows, each key with its value, in the order of the keys. */
+export async function shownTags(table: Locator): Promise<Record<string, string>> {
+  const rows = (await rowsOf(table)).map((row) => [row.Key ?? '', row.Value ?? ''] as const);
+  return Object.fromEntries([...rows].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+/** Waits until the Tags table `table` shows exactly `want`. */
+export async function expectTags(table: Locator, want: Record<string, string>, what: string): Promise<void> {
+  const sorted = Object.fromEntries(Object.entries(want).sort(([a], [b]) => (a < b ? -1 : 1)));
+  await expect.poll(() => shownTags(table), { message: what, timeout: 15_000 }).toEqual(sorted);
+}
+
+// --- The attribute editors of a dialog (tags, a target's input paths) ------------------------------------------
+
+const EDITOR = rel(wrapper.findAttributeEditor());
+const EDITOR_ROWS = inside(wrapper.findAttributeEditor().findRows());
+/** The native input of field `column` of row `row` (each 1 the first) of an attribute editor. */
+function editorInput(row: number, column: number): string {
+  return inside(wrapper.findAttributeEditor().findRow(row).findField(column).findControl().findInput().findNativeInput());
+}
+/** The remove button of row `row` (1 the first) of an attribute editor. */
+function editorRemove(row: number): string {
+  return inside(wrapper.findAttributeEditor().findRow(row).findRemoveButton());
+}
+
+/** The parts of the one attribute editor inside `scope` a check acts on, its add button named `add`. */
+export function attributeEditor(scope: Locator, add: string) {
+  const editor = scope.locator(EDITOR).last();
+  return {
+    rows: editor.locator(EDITOR_ROWS),
+    first: (row: number) => editor.locator(editorInput(row, 1)),
+    second: (row: number) => editor.locator(editorInput(row, 2)),
+    remove: (row: number) => editor.locator(editorRemove(row)),
+    add: scope.getByRole('button', { name: add, exact: true }),
+    /** The 1-based row whose first field reads `text`; fails the check when no row holds it. */
+    rowOf: async (text: string): Promise<number> => {
+      const count = await editor.locator(EDITOR_ROWS).count();
+      for (let row = 1; row <= count; row++) {
+        if ((await editor.locator(editorInput(row, 1)).inputValue()) === text) return row;
+      }
+      throw new Error(`the editor holds no row whose first field reads ${text}`);
+    },
+  };
+}
+
+// --- S8, Edit rule (issue 670) ----------------------------------------------------------------------------------
+
+/** The parts of S8 a check acts on. */
+export function editRuleScreen(page: Page) {
+  const main = page.getByRole('main');
+  return {
+    main,
+    /**
+     * The name `rule` shown under "Rule name": the text that is, whole, `rule`, in the innermost block of the page's
+     * content that holds both it and the label "Rule name", whole (the label's own box holds the label alone).
+     */
+    name: (rule: string) =>
+      main
+        .locator('div')
+        .filter({ has: page.getByText('Rule name', { exact: true }) })
+        .filter({ has: page.getByText(rule, { exact: true }) })
+        .last()
+        .getByText(rule, { exact: true }),
+    description: main.getByRole('textbox', { name: 'Description', exact: true }),
+    pattern: main.getByRole('textbox', { name: EVENT_PATTERN, exact: true }),
+    roleField: field(main, 'Role'),
+    save: main.getByRole('button', { name: SAVE, exact: true }),
+  };
+}
+
+// --- Edit target, a dialog of S6 (issue 670) --------------------------------------------------------------------
+
+/** The parts of the open dialog "Edit target" a check acts on. */
+export function editTargetDialog(page: Page) {
+  const dialog = dialogOf(page);
+  return {
+    dialog,
+    receives: field(dialog, 'What the target receives'),
+    paths: attributeEditor(dialog, ADD_INPUT_PATH),
+    template: dialog.getByRole('textbox', { name: 'Input template', exact: true }),
+    delivery: dialog.getByRole('button', { name: DELIVERY_SETTINGS, exact: true }),
+    deadLetter: field(dialog, 'Dead-letter queue'),
+    retryAttempts: textOf(field(dialog, 'Maximum retry attempts')),
+    role: field(dialog, 'Role'),
+    save: dialog.getByRole('button', { name: SAVE, exact: true }),
   };
 }
 

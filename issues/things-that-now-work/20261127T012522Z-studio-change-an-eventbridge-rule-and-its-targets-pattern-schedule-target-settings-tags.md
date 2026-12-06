@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|events.rule|edit-rule-and-targets
-Issue-Check-Ids:
+Issue-Check-Ids: studio.events-edit-rule studio.events-edit-target studio.events-change-rule-tags studio.events-request-edit-a-rule studio.events-request-edit-a-rule-schedule studio.events-request-edit-a-deleted-rule studio.events-request-edit-a-rule-refused studio.events-request-create-a-rule-with-role-and-tags studio.events-request-add-targets-with-settings studio.events-request-edit-a-target studio.events-request-edit-a-removed-target studio.events-request-test-a-pattern studio.events-request-test-a-pattern-refused studio.events-request-dead-letter-queue-choices studio.events-request-change-rule-tags
 Issue-Commit: fab7ba7217133ac83b9d3844d380d1db51565c41
 
 # Change an EventBridge rule and its targets: pattern, schedule, target settings, tags, and trying a pattern

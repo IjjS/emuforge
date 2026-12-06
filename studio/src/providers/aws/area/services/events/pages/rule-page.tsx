@@ -15,19 +15,28 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import type { TagWriteOperation } from '../bus-settings-api';
 import { AddTargetDialog } from '../components/add-target-dialog';
 import { DeleteRuleDialog } from '../components/delete-rule-dialog';
+import { EditTargetDialog } from '../components/edit-target-dialog';
+import { ManageTagsDialog } from '../components/manage-tags-dialog';
+import { PatternTester } from '../components/pattern-tester';
 import { RemoveTargetDialog } from '../components/remove-target-dialog';
 import { RuleDetails } from '../components/rule-details';
+import { TagsTable } from '../components/tags-table';
 import { TargetsTable } from '../components/targets-table';
-import { busFromParams, ruleFromParams, rulesPath, RULES_PATH } from '../format';
-import { useRule, useRuleTargets } from '../queries';
+import { busFromParams, editRulePath, ruleFromParams, rulesPath, RULES_PATH } from '../format';
+import { useResourceTags, useRule, useRuleTargets } from '../queries';
 import { RULE_CHANGE_OPERATIONS, setRuleEnabled } from '../rule-change-api';
 import { PUT_TARGETS } from '../target-api';
 import { MAX_TARGETS, TARGET_LIMIT_TEXT } from '../target-form';
 
 type RuleDialog =
-  { kind: 'add' } | { kind: 'remove'; id: string } | { kind: 'delete'; rule: DescribeRuleResponse; targets: Target[] };
+  | { kind: 'add' }
+  | { kind: 'edit'; target: Target }
+  | { kind: 'remove'; id: string }
+  | { kind: 'delete'; rule: DescribeRuleResponse; targets: Target[] }
+  | { kind: 'tags'; arn: string; initial: Record<string, string> };
 
 function unavailableReason(operation: string) {
   return `Not implemented by the emulator (${operation}).`;
@@ -53,6 +62,7 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
     () => note?.notImplemented === PUT_TARGETS && note.bus === bus && note.rule === name,
   );
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(() => new Set());
+  const [unavailableTagWrite, setUnavailableTagWrite] = useState<TagWriteOperation>();
   const [switchPending, setSwitchPending] = useState(false);
   const switchBusy = useRef(false);
 
@@ -65,6 +75,8 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
   // Keep the dialog and the rule it names mounted through any outstanding read and the hand-over.
   const rule = deleteDialog?.rule ?? currentRule ?? (read.loading ? lastRule : undefined);
   const targets = useRuleTargets(engineOrigin, bus, name, rule !== undefined && !leaving);
+  const arn = rule?.Arn;
+  const tags = useResourceTags(engineOrigin, arn ?? '', Boolean(arn) && !leaving);
   if (deleteDialog && targets.value !== undefined && targets.value !== deleteDialog.targets) {
     setDialog({ ...deleteDialog, targets: targets.value });
   }
@@ -94,7 +106,8 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
       : undefined;
   const anotherAction = dialog !== undefined || leaving || engineOrigin === undefined;
   const actionBlocked = anotherAction || switchPending;
-  const removeDisabledReason = actionBlocked ? 'Another action is in progress.' : undefined;
+  const targetActionDisabledReason = actionBlocked ? 'Another action is in progress.' : undefined;
+  const canManageTags = !actionBlocked && Boolean(currentRule?.Arn) && tags.value !== undefined;
 
   async function handleSwitch() {
     if (
@@ -163,6 +176,13 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
                   {enabling ? 'Enable' : 'Disable'}
                 </Button>
                 <Button
+                  href={editRulePath(bus, name)}
+                  onFollow={handleFollow}
+                  disabled={actionBlocked || currentRule === undefined}
+                >
+                  Edit rule
+                </Button>
+                <Button
                   disabled={
                     (actionBlocked && dialog?.kind !== 'add') ||
                     targets.value === undefined ||
@@ -227,9 +247,25 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
           <TargetsTable
             connection={connection}
             targets={shownTargets}
-            removeDisabledReason={removeDisabledReason}
+            removeDisabledReason={targetActionDisabledReason}
+            onEdit={(id) => {
+              const target = targets.value?.find(({ Id }) => Id === id);
+              if (target) setDialog({ kind: 'edit', target });
+            }}
             onRemove={(id) => setDialog({ kind: 'remove', id })}
           />
+          <TagsTable
+            connection={connection}
+            tags={tags}
+            things="rule tags"
+            disabled={!canManageTags && dialog?.kind !== 'tags'}
+            onManage={() => {
+              if (canManageTags && arn && tags.value !== undefined) {
+                setDialog({ kind: 'tags', arn, initial: tags.value });
+              }
+            }}
+          />
+          <PatternTester connection={connection} ruleArn={arn} pattern={rule.EventPattern ?? ''} ownPatternField />
         </SpaceBetween>
       )}
       {engineOrigin !== undefined && dialog?.kind === 'add' && (
@@ -252,6 +288,31 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
                 ),
               },
             ]);
+            targets.refresh();
+          }}
+        />
+      )}
+      {engineOrigin !== undefined && dialog?.kind === 'edit' && (
+        <EditTargetDialog
+          connection={{ ...connection, engineOrigin }}
+          bus={bus}
+          rule={name}
+          target={dialog.target}
+          operationUnavailable={addBlockedByHandOver || unavailable.has(PUT_TARGETS)}
+          onDismiss={dismiss}
+          onUnavailable={() => markUnavailable(PUT_TARGETS)}
+          onSaved={(id) => {
+            flash.show([
+              {
+                type: 'success',
+                content: (
+                  <>
+                    Target <ValueText kind="name" value={id} /> saved.
+                  </>
+                ),
+              },
+            ]);
+            dismiss();
             targets.refresh();
           }}
         />
@@ -304,6 +365,34 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
                 ),
               },
             ]);
+          }}
+        />
+      )}
+      {engineOrigin !== undefined && dialog?.kind === 'tags' && (
+        <ManageTagsDialog
+          header={`Manage tags of ${name}`}
+          things="rule tags"
+          connection={connection}
+          endpoint={engineOrigin}
+          arn={dialog.arn}
+          initialTags={dialog.initial}
+          tags={tags}
+          unavailable={unavailableTagWrite}
+          onUnavailable={setUnavailableTagWrite}
+          onDismiss={dismiss}
+          onSaved={() => {
+            flash.show([
+              {
+                type: 'success',
+                content: (
+                  <>
+                    Tags of <ValueText kind="name" value={name} /> saved.
+                  </>
+                ),
+              },
+            ]);
+            dismiss();
+            tags.refresh();
           }}
         />
       )}

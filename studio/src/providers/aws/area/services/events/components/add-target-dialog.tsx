@@ -132,6 +132,7 @@ export function AddTargetDialog({
     >
       <SpaceBetween size="m">
         <TargetFields
+          mode="new"
           ref={fields}
           connection={connection}
           draft={draft}
