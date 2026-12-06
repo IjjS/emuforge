@@ -44,6 +44,7 @@ export function ZoneDetails({ zone }: { zone: HostedZoneDetails }) {
     <Container header={<Header variant="h2">Details</Header>}>
       <KeyValuePairs
         columns={2}
+        minColumnWidth={220}
         items={[
           { label: 'Name', value: <ValueText kind="name" value={zone.name} /> },
           {
