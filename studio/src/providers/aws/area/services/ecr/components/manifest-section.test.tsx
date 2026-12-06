@@ -1,4 +1,5 @@
 import type { ECRClient } from '@aws-sdk/client-ecr';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -111,6 +112,19 @@ it('shows a per-image refusal without a copy action', async () => {
   open();
   expect(await screen.findByText('ImageNotFound')).toBeInTheDocument();
   expect(screen.getByText(/The image disappeared/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Copy manifest' })).not.toBeInTheDocument();
+});
+
+it.each([
+  ['The image disappeared', 'The image disappeared'],
+  [undefined, 'The emulator returned no manifest.'],
+] as const)('shows the reason or fallback for a refusal without a code (reason=%s)', async (failureReason, detail) => {
+  send.mockResolvedValue({ failures: [{ failureReason }] });
+  const { container } = open();
+  await screen.findByRole('button', { name: 'Retry' });
+  expect(createWrapper(container).findStatusIndicator()?.getElement()).toHaveTextContent('BatchGetImage failed');
+  expect(screen.getByText(detail)).toBeVisible();
+  expect(screen.queryByText('BatchGetImage', { exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Copy manifest' })).not.toBeInTheDocument();
 });
 

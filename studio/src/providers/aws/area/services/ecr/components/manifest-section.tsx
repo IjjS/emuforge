@@ -8,7 +8,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
-import { ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
+import { ReadFailure, readFailureState, useAnnouncer, type ReadFailureState } from '../../../components/failure-states';
 import { failureOf } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { useManifest } from '../image-page-queries';
@@ -62,13 +62,21 @@ export function ManifestSection({ connection, name, digest }: ManifestSectionPro
   const refusal = read.data?.kind === 'refused' ? read.data : undefined;
   const requestFailure = read.isError
     ? failureOf(read.error, BATCH_GET_IMAGE)
-    : refusal && {
+    : refusal?.code !== undefined && {
         kind: 'other' as const,
         operation: BATCH_GET_IMAGE,
-        code: refusal.code ?? BATCH_GET_IMAGE,
+        code: refusal.code,
         ...(refusal.reason === undefined ? {} : { message: refusal.reason }),
       };
-  const failure = requestFailure && readFailureState(requestFailure, connection, 'manifest');
+  const failure: ReadFailureState | undefined = requestFailure
+    ? readFailureState(requestFailure, connection, 'manifest')
+    : refusal && {
+        type: 'error',
+        first: 'BatchGetImage failed',
+        firstText: 'BatchGetImage failed',
+        detail: refusal.reason ?? 'The emulator returned no manifest.',
+        recovery: false,
+      };
   const failureText = failure?.firstText;
   const [announcement, announce] = useAnnouncer();
 
