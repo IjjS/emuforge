@@ -85,10 +85,7 @@ test('studio.events-edit-rule', async ({ ctx, page }) => {
       await expect(heading(page, editRuleHeading(rule)), `the h1 "${editRuleHeading(rule)}"`).toBeVisible({
         timeout: 15_000,
       });
-      await expect(
-        s.main.getByText('Rule name', { exact: true }).locator('xpath=..'),
-        "the rule's name under \"Rule name\"",
-      ).toContainText(rule);
+      await expect(s.name(rule), 'the rule\'s name under "Rule name"').toHaveText(rule);
       await expect(s.description, 'the description').toHaveValue(before.Description ?? '');
       await expect(s.pattern, 'the pattern as the emulator stores it').toHaveValue(before.EventPattern ?? '');
       await expect(selectOf(s.roleField), '"Role" on "None"').toContainText(NONE);
