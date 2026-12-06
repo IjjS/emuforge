@@ -34,6 +34,15 @@ const denied = {
   $metadata: { httpStatusCode: 403 },
   message: 'The engine refused access',
 };
+const noScan = { ...notFound, name: 'ScanNotFoundException' };
+
+function scanAnswer(status: string, marker?: string, nextToken?: string) {
+  return {
+    imageScanStatus: { status, description: marker },
+    imageScanFindings: { findings: marker === undefined ? [] : [{ name: marker }] },
+    nextToken,
+  };
+}
 
 function row(tags = ['one', 'two'], status = 'ACTIVE', value = digest) {
   return { imageDetails: [{ imageDigest: value, imageTags: tags, imageStatus: status }] };
@@ -55,6 +64,11 @@ let readImage: typeof send;
 let readManifest: typeof send;
 let deleteTag: typeof send;
 let updateStorage: typeof send;
+let readScan: typeof send;
+let startScan: typeof send;
+let listReferrers: typeof send;
+let readSigning: typeof send;
+let readReplication: typeof send;
 
 beforeEach(() => {
   send.mockReset();
@@ -63,6 +77,11 @@ beforeEach(() => {
   readManifest = vi.fn<typeof send>().mockResolvedValue(manifest);
   deleteTag = vi.fn<typeof send>().mockResolvedValue({ imageIds: [{ imageTag: 'two' }] });
   updateStorage = vi.fn<typeof send>().mockResolvedValue({});
+  readScan = vi.fn<typeof send>().mockRejectedValue(noScan);
+  startScan = vi.fn<typeof send>().mockResolvedValue({ imageScanStatus: { status: 'PENDING' } });
+  listReferrers = vi.fn<typeof send>().mockResolvedValue({});
+  readSigning = vi.fn<typeof send>().mockResolvedValue({});
+  readReplication = vi.fn<typeof send>().mockResolvedValue({});
   send.mockImplementation((command) => {
     switch (command.constructor.name) {
       case 'DescribeImagesCommand':
@@ -73,6 +92,16 @@ beforeEach(() => {
         return deleteTag(command);
       case 'UpdateImageStorageClassCommand':
         return updateStorage(command);
+      case 'DescribeImageScanFindingsCommand':
+        return readScan(command);
+      case 'StartImageScanCommand':
+        return startScan(command);
+      case 'ListImageReferrersCommand':
+        return listReferrers(command);
+      case 'DescribeImageSigningStatusCommand':
+        return readSigning(command);
+      case 'DescribeImageReplicationStatusCommand':
+        return readReplication(command);
       default:
         throw new Error(`Unexpected request ${command.constructor.name}`);
     }
@@ -170,7 +199,7 @@ it.each([
   expect(send).not.toHaveBeenCalled();
 });
 
-it('decodes the address, shows loading, and reads only the found image and its manifest', async () => {
+it('decodes the address, shows loading, and reads every section once for the found image', async () => {
   const reply = deferred();
   readImage.mockReturnValueOnce(reply.promise);
   const { resources } = open();
@@ -180,13 +209,29 @@ it('decodes the address, shows loading, and reads only the found image and its m
     reply.resolve(row());
   });
   expect(await screen.findByRole('heading', { level: 1, name: digest })).toBeInTheDocument();
-  for (const section of ['Details', 'Tags', 'Storage class', 'Manifest']) {
+  for (const section of [
+    'Details',
+    'Tags',
+    'Storage class',
+    'Scan',
+    'Manifest',
+    'Referrers',
+    'Signing status',
+    'Replication status',
+  ]) {
     expect(await screen.findByRole('heading', { name: section })).toBeInTheDocument();
   }
   expect(resources).toHaveBeenCalledWith(expect.objectContaining({ word: 'images' }));
   expect(commands()).toEqual([
     ['DescribeImages', { repositoryName: name, imageIds: [imageId] }],
+    ['DescribeImageScanFindings', { repositoryName: name, imageId, maxResults: 25 }],
     ['BatchGetImage', { repositoryName: name, imageIds: [imageId] }],
+    [
+      'ListImageReferrers',
+      { repositoryName: name, subjectId: imageId, filter: { artifactStatus: 'ANY' }, maxResults: 25 },
+    ],
+    ['DescribeImageSigningStatus', { repositoryName: name, imageId }],
+    ['DescribeImageReplicationStatus', { repositoryName: name, imageId }],
   ]);
 });
 
@@ -290,7 +335,11 @@ it('removes by lookup and tag only, reloads the digest, and refreshes the listin
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Remove tag two' })).not.toBeInTheDocument();
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-  expect(commands().slice(2)).toEqual([
+  expect(
+    commands()
+      .filter(([operation]) => operation === 'DescribeImages' || operation === 'BatchDeleteImage')
+      .slice(1),
+  ).toEqual([
     ['DescribeImages', { repositoryName: name, imageIds: [{ ...imageId, imageTag: 'two' }] }],
     ['BatchDeleteImage', { repositoryName: name, imageIds: [{ imageTag: 'two' }] }],
     ['DescribeImages', { repositoryName: name, imageIds: [imageId] }],
@@ -558,3 +607,207 @@ it.each([
     else expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument();
   },
 );
+
+it('keeps Details and the other sections visible when the scan read fails', async () => {
+  readScan.mockRejectedValueOnce(denied);
+  open();
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.getByText('DescribeImageScanFindings was refused: The engine refused access')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Details' })).toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Manifest text' })).toBeInTheDocument();
+  for (const empty of ['No referrers', 'No signing status', 'No replication status']) {
+    expect(await screen.findByText(empty)).toBeInTheDocument();
+  }
+  fireEvent.click(retry);
+  expect(await screen.findByText('No scan')).toBeInTheDocument();
+  expect(readScan).toHaveBeenCalledTimes(2);
+  expect(readImage).toHaveBeenCalledTimes(1);
+  expect(listReferrers).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes all reads and resets findings and referrers to the first page', async () => {
+  readScan
+    .mockResolvedValueOnce(scanAnswer('COMPLETE', 'First finding', 'scan-next'))
+    .mockResolvedValueOnce(scanAnswer('COMPLETE', 'Second finding'))
+    .mockResolvedValueOnce(scanAnswer('COMPLETE', 'Refreshed finding'));
+  listReferrers
+    .mockResolvedValueOnce({ referrers: [{ digest: 'sha256:1111' }], nextToken: 'referrers-next' })
+    .mockResolvedValueOnce({ referrers: [{ digest: 'sha256:2222' }] })
+    .mockResolvedValueOnce({ referrers: [{ digest: 'sha256:3333' }] });
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: 'Next findings page' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Next referrers page' }));
+  const findings = within(await screen.findByRole('table', { name: 'Findings' }));
+  expect(await findings.findByRole('rowheader', { name: 'Second finding' })).toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: 'sha256:2222' })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByRole('rowheader', { name: 'Refreshed finding' })).toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: 'sha256:3333' })).toBeInTheDocument();
+  expect(screen.queryByRole('rowheader', { name: 'Second finding' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'sha256:2222' })).not.toBeInTheDocument();
+  expect(readScan.mock.calls.map(([command]) => Reflect.get(command.input, 'nextToken'))).toEqual([
+    undefined,
+    'scan-next',
+    undefined,
+  ]);
+  expect(listReferrers.mock.calls.map(([command]) => Reflect.get(command.input, 'nextToken'))).toEqual([
+    undefined,
+    'referrers-next',
+    undefined,
+  ]);
+  for (const read of [readImage, readManifest, readSigning, readReplication]) expect(read).toHaveBeenCalledTimes(2);
+});
+
+async function advanceTime(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+it.each([
+  ['COMPLETE', 'Complete'],
+  ['FAILED', 'Failed'],
+])('polls only the scan while it is running and stops at %s', async (status, word) => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  readScan
+    .mockResolvedValueOnce(scanAnswer('PENDING'))
+    .mockResolvedValueOnce(scanAnswer('IN_PROGRESS'))
+    .mockResolvedValueOnce(scanAnswer(status));
+  open();
+  await advanceTime(10);
+  expect(screen.getByText('Scan in progress')).toBeInTheDocument();
+  expect(readScan).toHaveBeenCalledTimes(1);
+  await advanceTime(1000);
+  expect(screen.getByText('In progress')).toBeInTheDocument();
+  expect(readScan).toHaveBeenCalledTimes(2);
+  await advanceTime(1000);
+  expect(screen.getByText(word)).toBeInTheDocument();
+  expect(screen.queryByText('Scan in progress')).not.toBeInTheDocument();
+  await advanceTime(5000);
+  expect(readScan).toHaveBeenCalledTimes(3);
+  for (const read of [readImage, readManifest, listReferrers, readSigning, readReplication]) {
+    expect(read).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('starts the scan once by digest, flashes success, and reads it again', async () => {
+  const action = deferred();
+  startScan.mockReturnValueOnce(action.promise);
+  readScan.mockRejectedValueOnce(noScan).mockResolvedValueOnce(scanAnswer('PENDING'));
+  open();
+  await screen.findByText('No scan');
+  const button = screen.getByRole('button', { name: 'Start scan' });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(startScan).toHaveBeenCalledTimes(1);
+  expect(commands()).toContainEqual(['StartImageScan', { repositoryName: name, imageId }]);
+  expect(readScan).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    action.resolve({ imageScanStatus: { status: 'PENDING' } });
+  });
+  await waitFor(() => expect(screen.getByLabelText('Page flash')).toHaveTextContent(`Scan of ${digest} started.`));
+  expect(await screen.findByText('Scan in progress')).toBeInTheDocument();
+  expect(readScan).toHaveBeenCalledTimes(2);
+  expect(readImage).toHaveBeenCalledTimes(1);
+});
+
+it('shows the refused start code and message and keeps the existing scan', async () => {
+  startScan.mockRejectedValueOnce({
+    name: 'LimitExceededException',
+    $fault: 'client',
+    $metadata: { httpStatusCode: 400 },
+    message: 'Scan limit reached',
+  });
+  readScan.mockResolvedValueOnce(scanAnswer('FAILED'));
+  open();
+  expect(await screen.findByText('Failed')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Start scan' }));
+  expect(await pageFlash().findByText(/StartImageScan failed/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Page flash')).toHaveTextContent('LimitExceededException: Scan limit reached');
+  expect(screen.getByText('Failed')).toBeInTheDocument();
+  expect(readScan).toHaveBeenCalledTimes(1);
+});
+
+it('keeps Start scan visible but unavailable after a 501', async () => {
+  startScan.mockRejectedValueOnce(unavailable);
+  open();
+  await screen.findByText('No scan');
+  const start = screen.getByRole('button', { name: 'Start scan' });
+  fireEvent.click(start);
+  expect(await pageFlash().findByText(/501 Not Implemented for StartImageScan/)).toBeInTheDocument();
+  expect(start).toHaveAttribute('aria-disabled', 'true');
+  expect(start).toHaveAccessibleDescription('StartImageScan is not implemented by the emulator.');
+  fireEvent.click(start);
+  expect(startScan).toHaveBeenCalledTimes(1);
+  expect(readScan).toHaveBeenCalledTimes(1);
+});
+
+it.each(['before', 'after'] as const)(
+  'keeps the start result when Refresh returns %s the action settles',
+  async (order) => {
+    const refresh = deferred();
+    const start = deferred();
+    const after = deferred();
+    readScan.mockRejectedValueOnce(noScan).mockReturnValueOnce(refresh.promise).mockReturnValueOnce(after.promise);
+    startScan.mockReturnValueOnce(start.promise);
+    open();
+    await screen.findByText('No scan');
+    fireEvent.click(screen.getByRole('button', { name: 'Start scan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(readScan).toHaveBeenCalledTimes(2);
+
+    if (order === 'before') {
+      await act(async () => {
+        refresh.resolve(scanAnswer('FAILED', 'Earlier scan'));
+      });
+      expect(await screen.findByText('Earlier scan')).toBeInTheDocument();
+    }
+    await act(async () => {
+      start.resolve({ imageScanStatus: { status: 'PENDING' } });
+    });
+    await waitFor(() => expect(screen.getByLabelText('Page flash')).toHaveTextContent(`Scan of ${digest} started.`));
+    await act(async () => {
+      after.resolve(scanAnswer('PENDING'));
+    });
+    expect(await screen.findByText('Scan in progress')).toBeInTheDocument();
+    if (order === 'after') {
+      await act(async () => {
+        refresh.resolve(scanAnswer('FAILED', 'Earlier scan'));
+      });
+    }
+    expect(screen.queryByText('Earlier scan')).not.toBeInTheDocument();
+    expect(screen.getByText('Scan in progress')).toBeInTheDocument();
+    expect(screen.getByLabelText('Page flash')).toHaveTextContent(`Scan of ${digest} started.`);
+    expect(readScan).toHaveBeenCalledTimes(3);
+  },
+);
+
+it('follows a referrer and reads every section for the new digest', async () => {
+  readImage.mockResolvedValueOnce(row()).mockResolvedValueOnce(row(['new'], 'ACTIVE', otherDigest));
+  readScan.mockResolvedValueOnce(scanAnswer('FAILED', 'Old scan details'));
+  listReferrers.mockResolvedValueOnce({ referrers: [{ digest: otherDigest }] });
+  readSigning.mockResolvedValueOnce({ signingStatuses: [{ signingProfileArn: 'old-profile' }] });
+  readReplication.mockResolvedValueOnce({ replicationStatuses: [{ region: 'old-region' }] });
+  open();
+  expect(await screen.findByText('Old scan details')).toBeInTheDocument();
+  expect(await screen.findByText('old-profile')).toBeInTheDocument();
+  expect(await screen.findByText('old-region')).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('link', { name: otherDigest }));
+  expect(await screen.findByRole('heading', { level: 1, name: otherDigest })).toBeInTheDocument();
+  for (const empty of ['No scan', 'No referrers', 'No signing status', 'No replication status']) {
+    expect(await screen.findByText(empty)).toBeInTheDocument();
+  }
+  for (const old of ['Old scan details', 'old-profile', 'old-region']) {
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+  }
+  expect(screen.queryByRole('link', { name: otherDigest })).not.toBeInTheDocument();
+  const newImageId = { imageDigest: otherDigest };
+  for (const read of [readScan, readSigning, readReplication]) {
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.lastCall?.[0].input).toMatchObject({ repositoryName: name, imageId: newImageId });
+  }
+  expect(listReferrers).toHaveBeenCalledTimes(2);
+  expect(listReferrers.mock.lastCall?.[0].input).toMatchObject({ repositoryName: name, subjectId: newImageId });
+});
