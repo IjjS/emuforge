@@ -531,24 +531,29 @@ export function seeded(ctx: Ctx, port: number) {
           .replicationStatuses ?? []
       );
     },
-    /** Deletes the repository `repositoryName` of `region` directly, with `force`, when that region lists it. */
-    async deleteInRegion(region: string, repositoryName: string): Promise<void> {
+    /**
+     * Deletes the repository `repositoryName` of `region` directly, with `force`, each time that region lists it, until a
+     * listing of the region no longer holds it; the names of that listing. The emulator replicates after the status it
+     * reports reads complete, so the replica can appear after a first listing missed it (whole check of issue 758).
+     * `STATE_BOUND_MS` bounds the time, never the condition.
+     */
+    async deleteInRegion(region: string, repositoryName: string): Promise<string[]> {
       const other = new ECR(config(ctx, port, region));
+      let last: string[] = [];
       try {
-        const listed = (await other.describeRepositories({ maxResults: 1000 })).repositories ?? [];
-        if (listed.some((held) => held.repositoryName === repositoryName)) {
+        const settled = await waitFor(STATE_BOUND_MS, async () => {
+          const listed = (await other.describeRepositories({ maxResults: 1000 })).repositories ?? [];
+          last = listed.flatMap((held) => (held.repositoryName === undefined ? [] : [held.repositoryName]));
+          if (!last.includes(repositoryName)) return last;
           await other.deleteRepository({ repositoryName, force: true });
+          return undefined;
+        });
+        if (settled === undefined) {
+          throw new Error(
+            `${repositoryName} still listed in ${region} after ${String(STATE_BOUND_MS)} ms: ${JSON.stringify(last)}`,
+          );
         }
-      } finally {
-        other.destroy();
-      }
-    },
-    /** The names of the repositories a direct `DescribeRepositories` of `region` lists. */
-    async namesInRegion(region: string): Promise<string[]> {
-      const other = new ECR(config(ctx, port, region));
-      try {
-        const listed = (await other.describeRepositories({ maxResults: 1000 })).repositories ?? [];
-        return listed.flatMap((held) => (held.repositoryName === undefined ? [] : [held.repositoryName]));
+        return settled;
       } finally {
         other.destroy();
       }
