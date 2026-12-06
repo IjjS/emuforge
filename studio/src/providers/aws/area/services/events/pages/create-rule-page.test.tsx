@@ -398,10 +398,11 @@ it('waits for PutRule, then writes both targets and hands over success', async (
   );
 });
 
-it('reports an existing name at its field and sends no write', async () => {
+it('reports an existing name, focuses its field and sends no write', async () => {
   lookup.mockResolvedValueOnce(true);
   const page = open();
   page.fill();
+  screen.getByRole('button', { name: 'Create rule' }).focus();
   page.submit();
   await waitForRender(() =>
     expect(page.field('name')?.findError()?.getElement()).toHaveTextContent(
@@ -409,6 +410,7 @@ it('reports an existing name at its field and sends no write', async () => {
     ),
   );
   expect(page.textbox('name')).toHaveAccessibleDescription(/already exists on default/);
+  expect(page.textbox('name')).toHaveFocus();
   expect(put).not.toHaveBeenCalled();
   expect(putTargets).not.toHaveBeenCalled();
   expect(page.handOver).not.toHaveBeenCalled();
