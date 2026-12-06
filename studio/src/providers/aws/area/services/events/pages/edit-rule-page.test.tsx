@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { createAwsClient } from '../../../../../../lib/aws/client-factory';
 import { AreaLayout } from '../../../area-layout';
@@ -52,6 +52,13 @@ const send = vi.fn(
 );
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
   send.mockClear();
   describe.mockReset().mockResolvedValue(rule);
   put.mockReset().mockResolvedValue({});
@@ -67,6 +74,8 @@ beforeEach(() => {
     optionOf: (role) => ({ label: role.name, value: role.arn, description: role.arn }),
   });
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 const connection = {
   engineOrigin,
@@ -124,8 +133,8 @@ function open({ bus = 'default', showRulePage = false } = {}) {
     textbox(label: string) {
       const control = field(label).findControl();
       const input =
-        control.findTextarea()?.findNativeTextarea().getElement() ??
-        control.findInput()?.findNativeInput().getElement();
+        control?.findTextarea()?.findNativeTextarea().getElement() ??
+        control?.findInput()?.findNativeInput().getElement();
       if (!input) throw new Error(`Expected textbox for ${label}`);
       return input;
     },
@@ -139,11 +148,15 @@ async function opened(options?: Parameters<typeof open>[0]) {
 }
 
 function button(name: string) {
-  return screen.getByRole('button', { name, exact: true });
+  return screen.getByRole('button', { name });
+}
+
+function savedNotice(_text: string, element: Element | null) {
+  return element?.getAttribute('data-flash-text') === '' && element.textContent === 'Rule route saved.';
 }
 
 function radio(name: string) {
-  return screen.getByRole('radio', { name, exact: true });
+  return screen.getByRole('radio', { name });
 }
 
 function change(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -170,13 +183,14 @@ it('loads the requested rule and starts its editable fields from the stored valu
   expect(describe).toHaveBeenCalledExactlyOnceWith({ EventBusName: 'orders', Name: name });
 
   await act(() => pending.finish(rule));
-  expect(await screen.findByRole('heading', { level: 1, name: 'Edit rule route' })).toBeVisible();
+  await screen.findByRole('button', { name: 'Save' });
+  expect(screen.getByRole('heading', { level: 1, name: 'Edit rule route' })).toBeVisible();
   expect(screen.getByText('These rules are in your local emulator', { exact: false })).toBeVisible();
   expect(screen.getByText('Rule name').parentElement).toHaveTextContent('route');
   expect(screen.getByRole('link', { name: 'orders' })).toHaveAttribute('href', '/aws/events/event-buses/bus/orders');
   expect(page.textbox('Description')).toHaveValue(rule.Description);
   expect(page.textbox('Event pattern')).toHaveValue(pattern);
-  await waitFor(() => expect(page.field('Role').getElement()).toHaveTextContent('orders-router'));
+  expect(within(page.field('Role').getElement()).getByRole('button')).toHaveTextContent(roleArn);
   expect(radio('Schedule')).toBeDisabled();
   expect(screen.getByText('Schedules are available only on the default event bus.')).toBeVisible();
 });
@@ -189,7 +203,7 @@ it('starts a fixed-rate rule in Schedule with its amount and unit, and no role o
   expect(page.textbox('Rate')).toHaveValue('5');
   expect(radio('Minutes')).toBeChecked();
   expect(page.field('Role').getElement()).toHaveTextContent('None');
-  expect(screen.queryByRole('button', { name: 'Test', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
 });
 
 it.each([false, true])('starts a cron rule with its stored expression (also has a pattern: %s)', async (both) => {
@@ -303,7 +317,7 @@ it('reads again and saves the whole rule, keeping focus while Save is unavailabl
   await act(() => write.finish({}));
   expect(screen.getByLabelText('Address')).toHaveTextContent(rulePath('default', name));
   expect(await screen.findByRole('heading', { level: 1, name })).toBeVisible();
-  expect(await screen.findByText(/saved\./)).toHaveTextContent('Rule route saved.');
+  expect(await screen.findByText(savedNotice)).toHaveTextContent('Rule route saved.');
 });
 
 it('keeps the handed-over success when targets finish before an outstanding rule read', async () => {
@@ -323,12 +337,12 @@ it('keeps the handed-over success when targets finish before an outstanding rule
   expect(describe).toHaveBeenCalledTimes(4);
   await act(() => targetRead.finish({ Targets: [] }));
   expect(await screen.findByText('No targets')).toBeVisible();
-  expect(screen.getByText(/saved\./)).toHaveTextContent('Rule route saved.');
+  expect(screen.getByText(savedNotice)).toHaveTextContent('Rule route saved.');
   await act(async () => {
     ruleRead.finish(rule);
     await refetch;
   });
-  expect(screen.getByText(/saved\./)).toHaveTextContent('Rule route saved.');
+  expect(screen.getByText(savedNotice)).toHaveTextContent('Rule route saved.');
 });
 
 it('keeps the entered values and sends no PutRule when the rule is gone at save time', async () => {
@@ -354,11 +368,9 @@ it.each([
   const page = await opened();
   change(page.textbox('Description'), 'Edited');
   fireEvent.click(button('Save'));
-  await waitFor(() =>
-    expect(page.field(label).findError()?.getElement()).toHaveTextContent(
-      `PutRule failed. ${code}: Emulator refused the value`,
-    ),
-  );
+  const error = `PutRule failed. ${code}: Emulator refused the value`;
+  await screen.findByText(error);
+  expect(page.field(label).findError()?.getElement()).toHaveTextContent(error);
   expect(page.textbox(label)).toHaveFocus();
 });
 
@@ -392,18 +404,17 @@ it('tests the form pattern in its container and shows a refusal until the patter
   testPattern.mockRejectedValueOnce(refusal('InvalidEventPatternException', 'Test refused the pattern'));
   const patternContainer = createWrapper(input).findClosestContainer()?.getElement();
   if (!patternContainer) throw new Error('Expected the pattern container');
-  fireEvent.click(within(patternContainer).getByRole('button', { name: 'Test', exact: true }));
+  fireEvent.click(within(patternContainer).getByRole('button', { name: 'Test' }));
 
   expect(testPattern).toHaveBeenCalledExactlyOnceWith({ EventPattern: entered, Event: page.textbox('Event').value });
-  await waitFor(() =>
-    expect(page.field('Event pattern').findError()?.getElement()).toHaveTextContent('Test refused the pattern'),
-  );
+  await screen.findByText(/Test refused the pattern/);
+  expect(page.field('Event pattern').findError()?.getElement()).toHaveTextContent('Test refused the pattern');
   change(page.textbox('Description'), 'Edited');
   expect(page.field('Event pattern').findError()?.getElement()).toHaveTextContent('Test refused the pattern');
   change(input, pattern);
   expect(page.field('Event pattern').findError()).toBeNull();
   fireEvent.click(radio('Schedule'));
-  expect(screen.queryByRole('button', { name: 'Test', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
   expect(put).not.toHaveBeenCalled();
 });
 
@@ -417,7 +428,8 @@ it('asks before discarding changes and keeps the edits when asked', async () => 
   expect(description).toHaveValue('Keep these edits');
   expect(screen.queryByRole('dialog')).toBeNull();
   fireEvent.click(button('Cancel'));
-  fireEvent.click(button('Discard'));
+  const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
   expect(screen.getByLabelText('Address')).toHaveTextContent(rulePath('default', name));
   expect(send.mock.calls.map(([command]) => command.constructor)).toEqual([DescribeRuleCommand]);
 });
