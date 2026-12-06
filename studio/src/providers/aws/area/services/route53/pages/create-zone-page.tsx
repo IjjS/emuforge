@@ -215,7 +215,11 @@ export function CreateZonePage({ connection }: ScreenPageProps) {
                     onChange={({ detail }) => changeField('name', detail.value)}
                   />
                 </FormField>
-                <FormField label="Comment" constraintText={ZONE_COMMENT_RULE} errorText={tried && errors.comment}>
+                <FormField
+                  label="Comment - optional"
+                  constraintText={ZONE_COMMENT_RULE}
+                  errorText={tried && errors.comment}
+                >
                   <Textarea
                     ref={commentInput}
                     value={form.comment}
