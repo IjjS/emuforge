@@ -21,6 +21,9 @@ import { CREATE_ZONE_PATH, zonePath } from '../paths';
 import { useHostedZoneListing } from '../queries';
 import type { HostedZoneRow } from '../zones-api';
 
+const NAME_MIN_WIDTH = '38ch';
+const ID_MIN_WIDTH = '33ch';
+
 export function ZonesPage({ connection }: { connection: AreaConnection }) {
   useShowsResources('hosted zones');
   const follow = useFollow();
@@ -62,8 +65,7 @@ export function ZonesPage({ connection }: { connection: AreaConnection }) {
       id: 'name',
       header: 'Name',
       isRowHeader: true,
-      // Allow for 24 wide glyphs and Cloudscape's 20px padding on each side.
-      minWidth: 'calc(24em + 40px)',
+      minWidth: NAME_MIN_WIDTH,
       cell: ({ id, name }) => (
         <Link href={zonePath(id)} onFollow={follow}>
           <ValueText kind="name" value={name} />
@@ -89,7 +91,7 @@ export function ZonesPage({ connection }: { connection: AreaConnection }) {
     {
       id: 'id',
       header: 'Hosted zone ID',
-      minWidth: '17ch',
+      minWidth: ID_MIN_WIDTH,
       cell: ({ id }) => <ValueText kind="name" value={id} />,
     },
   ];
