@@ -110,33 +110,33 @@ function ZoneView({ connection, id }: { connection: AreaConnection; id: string }
           <ZoneDetails zone={zone} />
         )}
         {readFinished && (
-          <>
-            <RecordsTable
-              listing={records}
-              connection={connection}
-              selected={selected}
-              onSelect={setSelected}
-              actions={
-                <RecordActions
-                  zone={zone}
-                  selected={selected}
-                  connection={connection}
-                  onChanged={() => {
-                    refreshRecords();
-                    reading.refresh();
-                  }}
-                />
-              }
-            />
-            <TagsTable
-              items={tags.items}
-              loading={tags.loading}
-              failure={tags.failure}
-              connection={connection}
-              onRetry={tags.refresh}
-              actions={<TagsActions zoneId={id} tags={tags.items} connection={connection} onChanged={tags.refresh} />}
-            />
-          </>
+          <RecordsTable
+            listing={records}
+            connection={connection}
+            selected={selected}
+            onSelect={setSelected}
+            actions={
+              <RecordActions
+                zone={zone}
+                selected={selected}
+                connection={connection}
+                onChanged={() => {
+                  refreshRecords();
+                  reading.refresh();
+                }}
+              />
+            }
+          />
+        )}
+        {readFinished && (
+          <TagsTable
+            items={tags.items}
+            loading={tags.loading}
+            failure={tags.failure}
+            connection={connection}
+            onRetry={tags.refresh}
+            actions={<TagsActions zoneId={id} tags={tags.items} connection={connection} onChanged={tags.refresh} />}
+          />
         )}
       </SpaceBetween>
     </ContentLayout>
