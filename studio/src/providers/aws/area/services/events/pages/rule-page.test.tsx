@@ -1280,7 +1280,8 @@ it('returns focus to Manage tags after Escape closes the rule tags dialog', asyn
   const dialog = (await modal(page)).getElement();
   expect(opener).toBeEnabled();
 
-  fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape', keyCode: 27 });
+  await waitFor(() => expect(dialog).toContainElement(document.activeElement));
+  fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
   await waitFor(() => {
     expect(dialog).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
