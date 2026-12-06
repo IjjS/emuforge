@@ -659,6 +659,54 @@ it('refreshes all reads and resets findings and referrers to the first page', as
   for (const read of [readImage, readManifest, readSigning, readReplication]) expect(read).toHaveBeenCalledTimes(2);
 });
 
+it('keeps Refresh focused and pending until the remounted referrers read settles', async () => {
+  open();
+  await screen.findByText('No referrers');
+  const reply = deferred();
+  listReferrers.mockReturnValueOnce(reply.promise);
+  const refresh = screen.getByRole('button', { name: 'Refresh' });
+  refresh.focus();
+  await act(async () => fireEvent.click(refresh));
+
+  expect(screen.getByRole('button', { name: 'Refreshing image' })).toBe(refresh);
+  expect(refresh).toHaveFocus();
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  expect(refresh).toBeEnabled();
+  expect(screen.queryByText('Image refresh complete.')).not.toBeInTheDocument();
+  fireEvent.click(refresh);
+  expect(readImage).toHaveBeenCalledTimes(2);
+  expect(listReferrers).toHaveBeenCalledTimes(2);
+
+  await act(async () => reply.resolve({}));
+  const completion = await screen.findByText('Image refresh complete.');
+  expect(completion.closest('.aws-area-announcer')).toHaveAttribute('aria-live', 'polite');
+  expect(screen.getByRole('button', { name: 'Refresh' })).toBe(refresh);
+  expect(refresh).toHaveFocus();
+  expect(refresh).not.toHaveAttribute('aria-disabled');
+});
+
+it('announces refresh completion after a section read fails and shows the error in that section', async () => {
+  open();
+  await screen.findByText('No signing status');
+  const reply = deferred();
+  readSigning.mockImplementationOnce(async () => {
+    await reply.promise;
+    throw denied;
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+
+  await screen.findByText('No referrers');
+  expect(screen.getByRole('button', { name: 'Refreshing image' })).toBeInTheDocument();
+  expect(screen.queryByText('Image refresh complete.')).not.toBeInTheDocument();
+
+  await act(async () => reply.resolve({}));
+  const signing = within(screen.getByRole('table', { name: 'Signing status' }));
+  expect(await signing.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  expect(signing.getByText('DescribeImageSigningStatus was refused: The engine refused access')).toBeInTheDocument();
+  expect(screen.getByText('No replication status')).toBeInTheDocument();
+  expect(await screen.findByText('Image refresh complete.')).toBeInTheDocument();
+});
+
 async function advanceTime(ms: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
