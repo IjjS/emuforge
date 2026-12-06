@@ -20,9 +20,12 @@ import { failureOf, usePageSignal } from '../../../components/use-token-listing'
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { ImageDetails } from '../components/image-details';
+import { ReplicationStatusSection, SigningStatusSection } from '../components/image-statuses-section';
 import { ImageTagsSection } from '../components/image-tags-section';
 import { ManifestSection } from '../components/manifest-section';
+import { ReferrersSection } from '../components/referrers-section';
 import { RemoveTagDialog } from '../components/remove-tag-dialog';
+import { ScanSection } from '../components/scan-section';
 import { StorageClassSection } from '../components/storage-class-section';
 import { readImage, removeTag } from '../image-api';
 import { imageListingKey } from '../image-queries';
@@ -36,6 +39,7 @@ import {
   repositoryName,
   repositoryPath,
 } from '../paths';
+import { START_IMAGE_SCAN, startImageScan } from '../scan-api';
 import { UPDATE_IMAGE_STORAGE_CLASS, updateImageStorageClass } from '../storage-class-api';
 
 type StorageTarget = Parameters<typeof updateImageStorageClass>[3];
@@ -87,13 +91,29 @@ function ImageView({ name, digest, connection }: { name: string; digest: string;
   const [storagePending, setStoragePending] = useState<StorageTarget>();
   const [storageUnavailable, setStorageUnavailable] = useState(false);
   const updatingStorage = useRef(false);
+  const [scanPending, setScanPending] = useState(false);
+  const [scanUnavailable, setScanUnavailable] = useState(false);
+  const startingScan = useRef(false);
+  const [findingsRevision, setFindingsRevision] = useState(0);
+  const [referrersRevision, setReferrersRevision] = useState(0);
 
   useEffect(() => {
     announce(failureText ?? '');
   }, [announce, failureText]);
 
   function handleRefresh() {
-    void queryClient.refetchQueries({ queryKey: imageKey(name, digest), type: 'active' });
+    setFindingsRevision((revision) => revision + 1);
+    setReferrersRevision((revision) => revision + 1);
+    const key = imageKey(name, digest);
+    void queryClient.refetchQueries({
+      queryKey: key,
+      type: 'active',
+      // Remounting referrers reads its first page. For scan, keep the first page's observer.
+      predicate: ({ queryKey }) => {
+        const section = queryKey[key.length];
+        return section !== 'referrers' && (section !== 'scan' || queryKey[key.length + 1] === null);
+      },
+    });
   }
 
   function invalidateImageListing() {
@@ -246,6 +266,58 @@ function ImageView({ name, digest, connection }: { name: string; digest: string;
     }
   }
 
+  async function handleStartScan() {
+    if (endpoint === undefined || startingScan.current || scanUnavailable) return;
+    const signal = pageSignal();
+    startingScan.current = true;
+    setScanPending(true);
+
+    try {
+      await startImageScan(endpoint, name, digest, signal);
+      if (signal.aborted) return;
+      const scanKey = [...imageKey(name, digest), 'scan'];
+      const firstPage = { queryKey: [...scanKey, null], exact: true } as const;
+      setFindingsRevision((revision) => revision + 1);
+      void queryClient.invalidateQueries({ queryKey: scanKey, refetchType: 'none' });
+      // A read started before StartImageScan succeeded can still report the old scan.
+      await queryClient.cancelQueries(firstPage);
+      if (signal.aborted) return;
+      void queryClient.refetchQueries({ ...firstPage, type: 'active' });
+      flash.show([
+        {
+          type: 'success',
+          content: (
+            <>
+              Scan of <ValueText kind="name" value={digest} /> started.
+            </>
+          ),
+        },
+      ]);
+    } catch (error) {
+      if (signal.aborted) return;
+      const action = failureOf(error, START_IMAGE_SCAN);
+      const item = actionFailureItem(action, START_IMAGE_SCAN, endpoint);
+      flash.show([
+        action.kind === 'engine-did-not-answer' || action.kind === 'emulator-did-not-answer'
+          ? {
+              ...item,
+              content: (
+                <>
+                  {START_IMAGE_SCAN} failed. {item.content}
+                </>
+              ),
+            }
+          : item,
+      ]);
+      if (action.kind === 'not-implemented') setScanUnavailable(true);
+    } finally {
+      if (!signal.aborted) {
+        startingScan.current = false;
+        setScanPending(false);
+      }
+    }
+  }
+
   let content;
   if (!read.isError && read.data?.kind === 'repository-not-found') {
     content = <ImageNotFound />;
@@ -270,7 +342,19 @@ function ImageView({ name, digest, connection }: { name: string; digest: string;
               unavailable={storageUnavailable}
               onUpdate={(target) => void handleUpdateStorage(target)}
             />
+            <ScanSection
+              connection={connection}
+              name={name}
+              digest={digest}
+              findingsRevision={findingsRevision}
+              starting={scanPending}
+              unavailable={scanUnavailable}
+              onStart={() => void handleStartScan()}
+            />
             <ManifestSection connection={connection} name={name} digest={digest} />
+            <ReferrersSection key={referrersRevision} connection={connection} name={name} digest={digest} />
+            <SigningStatusSection connection={connection} name={name} digest={digest} />
+            <ReplicationStatusSection connection={connection} name={name} digest={digest} />
           </SpaceBetween>
         ) : (
           <Container>
