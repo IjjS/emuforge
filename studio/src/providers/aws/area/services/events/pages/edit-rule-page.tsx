@@ -294,7 +294,8 @@ function EditRuleForm({
             {saveError?.kind === 'gone' && (
               <div role="alert">
                 <Alert type="error">
-                  Rule {ruleName} is no longer in your local emulator. Saving would create it again, so nothing was saved.
+                  Rule {ruleName} is no longer in your local emulator. Saving would create it again, so nothing was
+                  saved.
                 </Alert>
               </div>
             )}
