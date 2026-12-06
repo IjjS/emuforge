@@ -1266,3 +1266,24 @@ it('disables the rule, target and tag actions while a dialog is open', async () 
   expect(form.getByRole('button', { name: 'Save' })).toBeEnabled();
   expect(page.findButton('[aria-label="Edit target queue"]')?.isDisabled()).toBe(true);
 });
+
+it('returns focus to Manage tags after Escape closes the rule tags dialog', async () => {
+  read.mockResolvedValue(found);
+  const { page } = open();
+  const opener = await waitFor(() => {
+    const button = manageButton(page).getElement();
+    expect(button).toBeEnabled();
+    return button;
+  });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = (await modal(page)).getElement();
+  expect(opener).toBeEnabled();
+
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+  fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
+  await waitFor(() => {
+    expect(dialog).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+});

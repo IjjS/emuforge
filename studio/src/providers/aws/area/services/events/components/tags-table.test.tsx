@@ -33,6 +33,21 @@ it('shows the tag keys and values with their whitespace intact', () => {
   expect(manage).toHaveBeenCalledOnce();
 });
 
+it.each([false, true])('shows a scroll cue only when populated tags overflow (%s)', (overflow) => {
+  const client = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(348);
+  const scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(overflow ? 390 : 348);
+  try {
+    open({ value: { Environment: 'development' } });
+    const cue = 'Scroll sideways to see tag values.';
+    expect(screen.getByRole('table', { name: overflow ? `Tags. ${cue}` : 'Tags' })).toBeVisible();
+    if (overflow) expect(screen.getByText(cue)).toBeVisible();
+    else expect(screen.queryByText(cue)).not.toBeInTheDocument();
+  } finally {
+    client.mockRestore();
+    scroll.mockRestore();
+  }
+});
+
 it.each([
   [{ loading: true }, 'Loading tags'],
   [{ value: {} }, 'No tags'],
