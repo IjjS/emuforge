@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|ecr|image-page
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ecr-image-made-outside-is-read-from-its-row studio.ecr-remove-tags-from-an-image studio.ecr-request-read-image studio.ecr-request-read-image-not-held studio.ecr-request-read-image-repository-not-held studio.ecr-request-read-manifest studio.ecr-request-read-manifest-not-held studio.ecr-request-remove-tag studio.ecr-request-remove-last-tag studio.ecr-request-remove-tag-that-moved studio.ecr-request-archive-image studio.ecr-request-restore-image studio.ecr-request-read-scan-none studio.ecr-request-start-scan-and-read-complete studio.ecr-request-start-scan-and-read-failed studio.ecr-request-list-referrers studio.ecr-request-list-referrers-none studio.ecr-request-list-referrers-next-page studio.ecr-request-read-signing-status studio.ecr-request-read-replication-status
 Issue-Commit: 76c0d6b1ac1d2c6fb755461d9564969f9899e9a0
 
 # Add to the ECR screens: an image's own page, with its manifest, scan, storage class and tags

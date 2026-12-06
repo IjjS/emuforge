@@ -21,8 +21,12 @@
 //
 // It never imports a module of `studio/src` statically: `run` reads the imports of the files here as text, and a
 // static import would be resolved before the guard of the shared AWS files (`request-engine.ts`).
+//
+// A check labelled `own-emulator` (it changes something an account has one of) takes no `studio` fixture: it calls
+// `ownEmulatorStudio(ctx)`, which gives the same `StudioCode` in front of an emulator of the check's own.
 
-import { test as base } from './check';
+import { test as base, type Ctx } from './check';
+import { OwnEmulator } from './emulator';
 import { requestEngine } from './request-engine';
 import { loadStudio, type SentRequest } from './studio-source';
 
@@ -60,3 +64,24 @@ export const test = base.extend<{ studio: StudioCode }>({
 });
 
 export { expect } from '@playwright/test';
+
+/**
+ * The `studio` of a check labelled `own-emulator`: an emulator of the check's own, and an engine for Studio's code in
+ * front of it, set up as the `studio` fixture's (`requestEngine`). Everything is stopped when the check ends, the
+ * signal aborted first; `emulatorPort` is the port of that emulator, where the check's direct calls go.
+ */
+export async function ownEmulatorStudio(ctx: Ctx): Promise<{ studio: StudioCode; emulatorPort: number }> {
+  const emulator = await OwnEmulator.start(ctx);
+  const engine = await requestEngine(ctx, { emulatorPort: emulator.port });
+  const abort = new AbortController();
+  ctx.own({ dispose: async () => abort.abort() });
+  return {
+    studio: {
+      endpoint: engine.endpoint,
+      load: (relative) => loadStudio(ctx, relative),
+      signal: abort.signal,
+      requests: engine.requests,
+    },
+    emulatorPort: emulator.port,
+  };
+}
