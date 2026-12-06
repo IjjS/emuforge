@@ -62,7 +62,8 @@ export function ZonesPage({ connection }: { connection: AreaConnection }) {
       id: 'name',
       header: 'Name',
       isRowHeader: true,
-      minWidth: '18ch',
+      // Allow for 24 wide glyphs and Cloudscape's 20px padding on each side.
+      minWidth: 'calc(24em + 40px)',
       cell: ({ id, name }) => (
         <Link href={zonePath(id)} onFollow={follow}>
           <ValueText kind="name" value={name} />
