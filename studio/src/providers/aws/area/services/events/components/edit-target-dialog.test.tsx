@@ -88,7 +88,8 @@ it('opens with the transformed target and its held delivery settings', async () 
   expect(arn?.findValue()?.getElement()).toHaveTextContent(target.Arn ?? '');
   expect(form.getByRole('textbox', { name: 'Message group ID' })).toHaveValue('orders');
   expect(form.getByRole('textbox', { name: 'Input template' })).toHaveValue('{"n": <n>}');
-  expect(form.getByRole('textbox', { name: 'JSON path' })).toHaveValue('$.detail.n');
+  expect(form.getByRole('textbox', { name: 'Input paths Name' })).toHaveValue('n');
+  expect(form.getByRole('textbox', { name: 'Input paths JSON path' })).toHaveValue('$.detail.n');
   expect(form.getByRole('textbox', { name: 'Maximum retry attempts' })).toHaveValue('2');
   expect(form.getByRole('textbox', { name: 'Maximum event age (seconds)' })).toHaveValue('90');
   expect(form.getByRole('button', { name: /^Dead-letter queue/ })).toHaveTextContent('failed');
