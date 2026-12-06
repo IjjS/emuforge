@@ -1,6 +1,7 @@
-// The screens of ECR as the browser checks read them (test-criteria/ecr.md, issue 74; `ecr-repositories.spec.ts`):
-// the addresses of S1 to S4, their words, and readers of what a screen shows. The emulator side is
-// `ecr-direct.ts`.
+// The screens of ECR as the browser checks read them (test-criteria/ecr.md, issues 74, 757 and 758;
+// `ecr-repositories.spec.ts`, `ecr-policies.spec.ts`, `ecr-image.spec.ts`): the addresses of S1 to S6 and of an
+// image's own page, their words, and readers of what a
+// screen shows. The emulator side is `ecr-direct.ts`.
 //
 // What is inside a Cloudscape component (a table's rows and cells, its pagination, a flash, a modal, a radio group's
 // inputs, a toggle, an attribute editor's rows, a select's options) is found with Cloudscape's own test selectors,
@@ -29,6 +30,16 @@ export function repositoryPath(name: string): string {
 /** S4, the edit form of the repository `name`. */
 export function editPath(name: string): string {
   return `/aws/ecr/repositories/edit?name=${encodeURIComponent(name)}`;
+}
+
+/** S5, the repository policy of the repository `name`. */
+export function repositoryPolicyPath(name: string): string {
+  return `/aws/ecr/repositories/policy?name=${encodeURIComponent(name)}`;
+}
+
+/** S6, the lifecycle policy of the repository `name`. */
+export function lifecyclePolicyPath(name: string): string {
+  return `/aws/ecr/repositories/lifecycle-policy?name=${encodeURIComponent(name)}`;
 }
 
 export const REPOSITORIES_H1 = 'Repositories';
@@ -72,6 +83,8 @@ const MODAL_HEADER = inside(wrapper.findModal().findHeader());
 const MODAL_CONTENT = inside(wrapper.findModal().findContent());
 const MODAL_FOOTER = inside(wrapper.findModal().findFooter());
 const TOGGLE_INPUT = rel(wrapper.findToggle().findNativeInput());
+const CONTAINER = rel(wrapper.findContainer());
+const CONTAINER_HEADER = inside(wrapper.findContainer().findHeader());
 const EDITOR = rel(wrapper.findAttributeEditor());
 const EDITOR_ROWS = inside(wrapper.findAttributeEditor().findRows());
 function editorRemove(row: number): string {
@@ -267,8 +280,6 @@ export function dialogOf(page: Page) {
     content: modal.locator(MODAL_CONTENT),
     /** The dialog's own action `name`, in its footer. */
     action: (name: string) => modal.locator(MODAL_FOOTER).getByRole('button', { name, exact: true }),
-    /** The field the confirmation is typed in. */
-    input: modal.locator(MODAL_CONTENT).getByRole('textbox'),
   };
 }
 
@@ -323,4 +334,127 @@ async function tagRowIndex(scope: Locator, key: string): Promise<number> {
     if ((await rows.nth(i).getByRole('textbox').nth(0).inputValue()) === key) return i;
   }
   throw new Error(`the resource tags show no row whose key is ${key}`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The policies of S3, S5 and S6 (issue 757).
+// ---------------------------------------------------------------------------------------------------------------
+
+export const REPOSITORY_POLICY = 'Repository policy';
+export const LIFECYCLE_POLICY = 'Lifecycle policy';
+export const PREVIEW_PART = 'Lifecycle policy preview';
+export const EDIT_REPOSITORY_POLICY_H1 = 'Edit repository policy';
+export const EDIT_LIFECYCLE_POLICY_H1 = 'Edit lifecycle policy';
+export const POLICY_DOCUMENT = 'Policy document';
+export const LIFECYCLE_POLICY_DOCUMENT = 'Lifecycle policy document';
+export const FORCE = 'Allow a policy that blocks later changes';
+export const PREVIEW = 'Preview';
+/** The heading the preview part shows over the status of a preview that is no longer running. */
+export const LAST_PREVIEW_RUN = 'Last preview run';
+/** The label of the field the delete dialog of an image or of a policy is confirmed in. */
+export const CONFIRM_DELETE = 'To confirm, type delete.';
+/** The label of the field the delete dialog of a repository is confirmed in. */
+export const CONFIRM_REPOSITORY_NAME = "To confirm, type the repository's name.";
+
+/** The section of `main` (a Cloudscape container) whose header's heading text is `title`. */
+export function sectionOf(main: Locator, title: string): Locator {
+  return main.locator(CONTAINER).filter({
+    has: main
+      .page()
+      .locator(`${CONTAINER_HEADER} ${HEADER_TEXT}`)
+      .filter({ hasText: new RegExp(`^\\s*${escaped(title)}\\s*$`) }),
+  });
+}
+
+/** The policy text a policy section shows, as drawn; `null` while it shows none. */
+export async function policyShown(section: Locator): Promise<string | null> {
+  const pre = section.locator('pre');
+  return (await pre.count()) === 0 ? null : pre.innerText();
+}
+
+/** Waits until the policy section shows a text of which `holds` is true. */
+export async function expectPolicyShown(
+  section: Locator,
+  holds: (text: string) => boolean,
+  what: string,
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const shown = await policyShown(section);
+        return shown === null ? 'no text shown' : holds(shown) ? true : shown;
+      },
+      { message: what, timeout: READ_BOUND_MS },
+    )
+    .toBe(true);
+}
+
+/** The table of the preview part `part`. */
+export function previewTable(part: Locator): Locator {
+  return part.locator(TABLE);
+}
+
+/** The field the open dialog is confirmed in, by its label. */
+export function confirmField(page: Page, label: string): Locator {
+  return dialogOf(page).content.getByRole('textbox', { name: label, exact: true });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// An image's own page (issue 758).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The page of the image `digest` of the repository `name`. */
+export function imagePath(name: string, digest: string): string {
+  return `/aws/ecr/repositories/image?name=${encodeURIComponent(name)}&digest=${encodeURIComponent(digest)}`;
+}
+
+export const DETAILS = 'Details';
+export const TAGS = 'Tags';
+export const MANIFEST = 'Manifest';
+export const IMAGES = 'Images';
+export const REMOVE_TAG = 'Remove tag';
+
+/** The words the image's page shows for an image's status; any other value is shown as it came. */
+const STATUS_WORDS: Readonly<Record<string, string>> = {
+  ACTIVE: 'Active',
+  ARCHIVED: 'Archived',
+  ACTIVATING: 'Activating',
+};
+
+/** An image's status of a direct answer as the image's page writes it. */
+export function statusText(status: string | undefined): string {
+  return status === undefined ? '-' : (STATUS_WORDS[status] ?? status);
+}
+
+const sizeNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2, useGrouping: false });
+
+/** A size of a direct answer as the image's page writes it: decimal units, at most two decimals, no grouping. */
+export function imageSizeText(bytes: number | undefined): string {
+  if (bytes === undefined) return '-';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let size = bytes;
+  let unit = 0;
+  while (size >= 1000 && unit < units.length - 1) {
+    size /= 1000;
+    unit += 1;
+  }
+  return `${sizeNumber.format(size)} ${units[unit]}`;
+}
+
+/** The link of the image `digest` in the Images table of a repository's page: the digest's own text. */
+export function digestLink(main: Locator, digest: string): Locator {
+  return tableOf(main, IMAGES).getByRole('link', { name: digest, exact: true });
+}
+
+/** The button `name` of the row of `table` whose `column` is `value`. */
+export async function rowButton(table: Locator, column: string, value: string, name: string): Promise<Locator> {
+  const index = (await rowsOf(table)).findIndex((row) => row[column] === value);
+  if (index < 0) throw new Error(`the table shows no row whose "${column}" is ${value}`);
+  return table.locator(TABLE_ROWS).nth(index).getByRole('button', { name, exact: true });
+}
+
+/** The manifest text the Manifest section shows, character for character; `null` while it shows none. */
+export async function manifestShown(section: Locator): Promise<string | null> {
+  const pane = section.getByRole('region', { name: 'Manifest text' }).locator('pre');
+  return (await pane.count()) === 0 ? null : pane.textContent();
 }

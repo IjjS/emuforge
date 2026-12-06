@@ -15,7 +15,19 @@ const queueArn = 'arn:aws:sqs:us-east-1:000000000000:orders.fifo';
 const dlqArn = 'arn:aws:sqs:us-east-1:000000000000:failed';
 const roleArn = 'arn:aws:iam::000000000000:role/deliver';
 
-function open({ value, failure, loading = false }: { value?: Target[]; failure?: RequestFailure; loading?: boolean }) {
+function open({
+  value,
+  failure,
+  loading = false,
+  onEdit,
+  disabledReason,
+}: {
+  value?: Target[];
+  failure?: RequestFailure;
+  loading?: boolean;
+  onEdit?: (id: string) => void;
+  disabledReason?: string;
+}) {
   const refresh = vi.fn();
   const onRemove = vi.fn();
   const { container } = render(
@@ -24,6 +36,8 @@ function open({ value, failure, loading = false }: { value?: Target[]; failure?:
         connection={{ engineOrigin, result: undefined }}
         targets={{ value, failure, loading, refresh }}
         onRemove={onRemove}
+        {...(onEdit && { onEdit })}
+        removeDisabledReason={disabledReason}
       />
     </MemoryRouter>,
   );
@@ -145,10 +159,37 @@ it('offers a named Remove for every target, including kinds the screen cannot ad
     [1, 'function'],
     [2, 'queue'],
   ] as const) {
+    expect(table.findBodyCell(row, 5)?.findAllButtons()).toHaveLength(1);
     const button = table.findBodyCell(row, 5)?.findButton();
     expect(button?.getElement()).toHaveAccessibleName(`Remove target ${id}`);
     expect(button?.getElement()).toHaveTextContent('Remove');
     button?.click();
   }
   expect(onRemove.mock.calls).toEqual([['function'], ['queue']]);
+});
+
+it('offers Edit beside Remove for each target, disabled with the same reason when busy', () => {
+  const onEdit = vi.fn();
+  const value = [
+    { Id: 'function', Arn: lambdaArn },
+    { Id: 'queue', Arn: queueArn },
+  ];
+  const { table } = open({ value, onEdit });
+  const reason = 'Another action is in progress.';
+  const busy = open({ value, onEdit, disabledReason: reason }).table;
+  for (const [row, id] of [
+    [1, 'function'],
+    [2, 'queue'],
+  ] as const) {
+    const actions = table.findBodyCell(row, 5)?.findAllButtons();
+    expect(actions?.map((button) => button.getElement().textContent)).toEqual(['Edit', 'Remove']);
+    expect(actions?.[0]?.getElement()).toHaveAccessibleName(`Edit target ${id}`);
+    actions?.[0]?.click();
+    for (const button of busy.findBodyCell(row, 5)?.findAllButtons() ?? []) {
+      expect(button.getElement()).toHaveAttribute('aria-disabled', 'true');
+      expect(button.getElement()).toHaveAccessibleDescription(reason);
+      button.click();
+    }
+  }
+  expect(onEdit.mock.calls).toEqual([['function'], ['queue']]);
 });

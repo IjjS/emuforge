@@ -50,6 +50,8 @@ function sharedFilesKeptAway(): void {
 export interface RequestEngineOptions {
   /** Where candidate ports come from; default `freePort`, the OS's. */
   ports?: () => Promise<number>;
+  /** The emulator the engine talks to; default the run's. A check labelled `own-emulator` gives its own. */
+  emulatorPort?: number;
 }
 
 export interface RequestEngine {
@@ -99,7 +101,10 @@ export async function requestEngine(ctx: Ctx, options: RequestEngineOptions = {}
       refused.length > 0 ? refused.join(', ') : 'none'
     })`,
   );
-  const engine = await Engine.start(ctx, { port });
+  const engine = await Engine.start(ctx, {
+    port,
+    ...(options.emulatorPort === undefined ? {} : { emulatorPort: options.emulatorPort }),
+  });
   const requests: SentRequest[] = [];
   const restoreFetch = asBrowser(ctx, engine.url, `http://127.0.0.1:${String(engine.studioPort)}`, requests);
   let restored = false;

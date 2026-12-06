@@ -45,9 +45,7 @@ impl RequestRecorder {
                 if done.load(Ordering::SeqCst) {
                     break;
                 }
-                if let Ok(head) = stream.and_then(answer) {
-                    sink.lock().unwrap_or_else(|e| e.into_inner()).push(head);
-                }
+                let _ = stream.and_then(|stream| answer(stream, &sink));
             }
         });
         Ok(RequestRecorder {
@@ -96,9 +94,9 @@ impl Drop for RequestRecorder {
     }
 }
 
-/// Reads one request (head, `100 Continue` when asked for, `Content-Length` body bytes), answers `200` with an
-/// empty body and returns the head.
-fn answer(mut stream: TcpStream) -> io::Result<String> {
+/// Reads one request (head, `100 Continue` when asked for, `Content-Length` body bytes), stores its head in `sink`
+/// and only then answers `200` with an empty body, so a caller that has the answer finds the head stored.
+fn answer(mut stream: TcpStream, sink: &Mutex<Vec<String>>) -> io::Result<()> {
     stream.set_read_timeout(Some(READ_BOUND))?;
     let mut raw = Vec::new();
     let mut buf = [0u8; 8192];
@@ -127,8 +125,8 @@ fn answer(mut stream: TcpStream) -> io::Result<String> {
         }
         body += n;
     }
-    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
-    Ok(head)
+    sink.lock().unwrap_or_else(|e| e.into_inner()).push(head);
+    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 }
 
 /// The value of the first header `name` (case-insensitive) in a request or response head.

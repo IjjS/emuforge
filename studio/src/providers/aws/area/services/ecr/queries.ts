@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { noEndpoint, useTokenListing } from '../../components/use-token-listing';
+import type { ImageChoice } from './images-api';
 import { isRepositoryName } from './paths';
 import {
   DESCRIBE_REPOSITORIES,
@@ -14,6 +15,15 @@ export const ECR_KEYS = {
   repositories: ['ecr', 'repositories', REPOSITORIES_PAGE_SIZE],
   repository: (endpoint: string | undefined, name: string) => ['ecr', 'repository', endpoint, name],
   repositoryTags: (endpoint: string | undefined, arn: string | undefined) => ['ecr', 'repository-tags', endpoint, arn],
+  repositoryPolicy: (endpoint: string | undefined, name: string) => ['ecr', 'repository-policy', endpoint, name],
+  lifecyclePolicy: (endpoint: string | undefined, name: string) => ['ecr', 'lifecycle-policy', endpoint, name],
+  lifecyclePreview: (
+    endpoint: string | undefined,
+    name: string,
+    started: number,
+    choice: ImageChoice,
+    token: string | undefined,
+  ) => ['ecr', 'lifecycle-preview', endpoint, name, started, choice, token],
 } as const;
 
 export function useRepositoriesListing(endpoint: string | undefined) {

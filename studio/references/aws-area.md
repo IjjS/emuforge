@@ -233,6 +233,9 @@ introduction keeps every page it has, its route included.
   notice when the page carries it, then the `h1` and the page's controls, and is still named by the `h1`. "Skip to
   content" and every route change therefore put focus where the next thing read is "Local emulator, not AWS". A
   result of an action (the area's `Flashbar`) sits after the notice and before the `h1`.
+- On every screen, the shared flash brings each new result into view below the sticky bars once the action has
+  finished and focus is where the area's rules put it. While a dialog is open, the page stays where it is. After
+  the dialog closes, the rule applies to the result still shown. A result already in view leaves the page in place.
 - Tab order: the breadcrumbs, then the line's controls ("Connection status" when shown, then the (i) control when
   the page has it), then the notice's close control when it is open, then a flash's "Dismiss" when one is shown,
   then the page's content. While connected on a page without the notice the line adds no Tab stop.

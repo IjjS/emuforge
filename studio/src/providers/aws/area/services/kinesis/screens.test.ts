@@ -2,12 +2,29 @@ import { expect, it } from 'vitest';
 
 import { registryFaults } from '../../screens';
 import { NAVIGATION, SCREENS } from './screens';
+import { CONSUMER_SCREENS } from './screens/consumer';
 import { CREATE_SCREENS } from './screens/create';
+import { REGISTER_CONSUMER_SCREENS } from './screens/register-consumer';
 import { STREAM_SCREENS } from './screens/stream';
 import { STREAMS_SCREENS } from './screens/streams';
 
-it('joins the three screen lists in order', () => {
-  expect(SCREENS).toEqual([...STREAMS_SCREENS, ...CREATE_SCREENS, ...STREAM_SCREENS]);
+it('joins the five screen lists in order with each route once', () => {
+  expect(SCREENS).toEqual([
+    ...STREAMS_SCREENS,
+    ...CREATE_SCREENS,
+    ...STREAM_SCREENS,
+    ...CONSUMER_SCREENS,
+    ...REGISTER_CONSUMER_SCREENS,
+  ]);
+  const paths = SCREENS.flatMap((screen) => screen.paths);
+  expect(new Set(paths).size).toBe(paths.length);
+  expect(paths).toEqual([
+    '/aws/kinesis/streams',
+    '/aws/kinesis/streams/create',
+    '/aws/kinesis/streams/stream',
+    '/aws/kinesis/streams/stream/consumer',
+    '/aws/kinesis/streams/stream/register-consumer',
+  ]);
 });
 
 it('registers Streams at its entry path with Streams current', () => {

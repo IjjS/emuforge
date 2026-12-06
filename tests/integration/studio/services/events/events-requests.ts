@@ -11,13 +11,14 @@
 //   of a direct call that is refused the same way.
 // - `EventsSeeded`: what a check makes, every name under the check's prefix `<p>`. When the check ends it removes
 //   every event bus of the emulator whose name starts with `<p>` with its rules and their targets, every rule of
-//   `default` whose name starts with `<p>`, and the queues, topics and log groups the check made, those Studio's
-//   code made included.
+//   `default` whose name starts with `<p>`, and the queues, topics, log groups and IAM roles the check made, those
+//   Studio's code made included. Issue 670 adds the roles (`directIam`) and a rule's role, state and tags.
 //
 // It never imports a module of `studio/src` statically (`support/request-check.ts`).
 
 import {
   createdTopicArn,
+  directIam,
   directJson,
   directLogs,
   directSns,
@@ -57,6 +58,7 @@ export interface StudioRule {
   EventPattern?: string;
   ScheduleExpression?: string;
   EventBusName?: string;
+  RoleArn?: string;
 }
 
 export type Read<K extends string, T> = ({ kind: 'found' } & Record<K, T>) | { kind: 'not-found'; message?: string };
@@ -113,22 +115,79 @@ export interface RuleChangeApi {
   deleteRule(endpoint: string, bus: string, name: string, signal: AbortSignal): Promise<void>;
 }
 
+/** A role as a form holds it (`area/components/role-choices.ts`). */
+export interface RoleChoice {
+  name: string;
+  arn: string;
+}
+
 export interface RuleFormValues {
   name: string;
   description: string;
-  trigger: 'pattern' | 'schedule';
+  trigger: 'pattern' | 'schedule' | 'both';
   pattern: string;
   scheduleKind: 'rate' | 'cron';
   rate: string;
   unit: 'minute' | 'hour' | 'day';
   cron: string;
   state: 'ENABLED' | 'DISABLED';
+  role: RoleChoice | undefined;
+  tags: { key: string; value: string }[];
+}
+
+/** A failure as Studio's request functions give it (`lib/aws/request.ts`). */
+export interface RequestFailure {
+  kind: string;
+  operation?: string;
+  code?: string;
+  message?: string;
+}
+
+/** A refusal thrown by Studio's request functions: a `RequestError`, carrying its failure. */
+export interface Refused {
+  failure: RequestFailure;
 }
 
 export interface RuleForm {
   INITIAL_RULE_FORM: RuleFormValues;
   rateExpression(value: string, unit: RuleFormValues['unit']): string;
   createRuleInput(form: RuleFormValues, bus: string): object;
+  ruleEditForm(rule: StudioRule): RuleFormValues;
+  editRuleInput(form: RuleFormValues, bus: string, name: string, read: StudioRule): { ScheduleExpression?: string };
+  ruleRefusalField(failure: RequestFailure, input: object): 'pattern' | 'schedule' | undefined;
+}
+
+export type RuleSave = { kind: 'saved' } | { kind: 'gone'; message?: string };
+
+export interface RuleEditApi {
+  saveRule(endpoint: string, bus: string, name: string, form: RuleFormValues, signal: AbortSignal): Promise<RuleSave>;
+}
+
+export type PatternTest =
+  | { kind: 'matches' }
+  | { kind: 'does-not-match' }
+  | { kind: 'refused'; field: 'pattern' | 'event'; failure: RequestFailure };
+
+export interface PatternTestApi {
+  testEventPattern(endpoint: string, pattern: string, event: string, signal: AbortSignal): Promise<PatternTest>;
+}
+
+export interface PatternTestText {
+  sampleEvent(pattern: string, ruleArn: string | undefined, now: Date, id: string): string;
+  checkTesterTexts(pattern: string, event: string): { pattern?: string; event?: string };
+}
+
+/** A standard queue as the dead-letter choice offers it. */
+export interface QueueChoice {
+  arn: string;
+  name: string;
+}
+
+export interface QueueTopicChoices {
+  standardQueueChoices(endpoint: string | undefined): {
+    read(endpoint: string, text: string, token: string | undefined, signal: AbortSignal): Promise<Page<QueueChoice>>;
+    optionOf(queue: QueueChoice): { value: string; label: string; description?: string };
+  };
 }
 
 export interface Format {
@@ -143,25 +202,48 @@ export interface TargetResource {
 
 export type TargetKind = 'sqs' | 'sns' | 'logs';
 
+/** A row of a transformed target's input paths, as the form holds it. */
+export interface InputPathRow {
+  key: number;
+  name: string;
+  path: string;
+  start?: { name: string; path: string };
+}
+
 export interface TargetDraft {
   id: string;
   kind?: TargetKind;
   resource?: TargetResource;
   queueArn?: { url: string; arn: string };
   messageGroupId: string;
-  inputKind: 'matched' | 'constant' | 'path';
+  inputKind: 'matched' | 'constant' | 'path' | 'transformed';
   input: string;
   path: string;
+  paths: InputPathRow[];
+  template: string;
+  deadLetter: { arn: string; label: string } | undefined;
+  retryAttempts: string;
+  eventAge: string;
+  role: RoleChoice | undefined;
 }
 
 export interface TargetForm {
   emptyTarget(): TargetDraft;
   isFifoTarget(draft: TargetDraft): boolean;
   buildTarget(draft: TargetDraft): DirectTarget | undefined;
+  targetDraftFrom(target: DirectTarget): TargetDraft;
+  isFifoTargetArn(target: DirectTarget): boolean;
 }
 
 export interface TargetApi {
   putRuleTargets(endpoint: string, bus: string, name: string, targets: DirectTarget[], signal: AbortSignal): Promise<void>;
+  saveTarget(
+    endpoint: string,
+    bus: string,
+    rule: string,
+    draft: TargetDraft,
+    signal: AbortSignal,
+  ): Promise<{ kind: 'saved' } | { kind: 'gone' }>;
 }
 
 type ListChoices = (endpoint: string, token: string | undefined, signal: AbortSignal) => Promise<Page<TargetResource>>;
@@ -196,6 +278,11 @@ export const ruleApi = (studio: StudioCode) => studio.load<RuleApi>(`${SOURCE}/r
 export const ruleCreateApi = (studio: StudioCode) => studio.load<RuleCreateApi>(`${SOURCE}/rule-create-api.ts`);
 export const ruleChangeApi = (studio: StudioCode) => studio.load<RuleChangeApi>(`${SOURCE}/rule-change-api.ts`);
 export const ruleForm = (studio: StudioCode) => studio.load<RuleForm>(`${SOURCE}/rule-form.ts`);
+export const ruleEditApi = (studio: StudioCode) => studio.load<RuleEditApi>(`${SOURCE}/rule-edit-api.ts`);
+export const patternTestApi = (studio: StudioCode) => studio.load<PatternTestApi>(`${SOURCE}/pattern-test-api.ts`);
+export const patternTest = (studio: StudioCode) => studio.load<PatternTestText>(`${SOURCE}/pattern-test.ts`);
+export const queueTopicChoices = (studio: StudioCode) =>
+  studio.load<QueueTopicChoices>('providers/aws/area/components/queue-topic-choices.ts');
 export const format = (studio: StudioCode) => studio.load<Format>(`${SOURCE}/format.ts`);
 export const targetForm = (studio: StudioCode) => studio.load<TargetForm>(`${SOURCE}/target-form.ts`);
 export const targetApi = (studio: StudioCode) => studio.load<TargetApi>(`${SOURCE}/target-api.ts`);
@@ -356,6 +443,7 @@ export interface DirectRule {
   EventPattern?: string;
   ScheduleExpression?: string;
   EventBusName?: string;
+  RoleArn?: string;
 }
 
 /** Every rule of `bus` whose name starts with `prefix`, directly, every page. */
@@ -395,6 +483,9 @@ export interface DirectTarget {
   SqsParameters?: { MessageGroupId: string };
   DeadLetterConfig?: { Arn: string };
   RetryPolicy?: { MaximumRetryAttempts?: number; MaximumEventAgeInSeconds?: number };
+  RoleArn?: string;
+  /** A member the form does not offer, kept by an edit as the emulator listed it (issue 670, B8). */
+  KinesisParameters?: { PartitionKeyPath: string };
 }
 
 /** The targets of the rule `rule` of `bus`, directly, by ID. */
@@ -411,6 +502,38 @@ export async function targetsDirect(ctx: Ctx, port: number, bus: string, rule: s
     token = answer.json.NextToken as string | undefined;
   } while (token !== undefined);
   return targets.sort((a, b) => (a.Id < b.Id ? -1 : 1));
+}
+
+/** An IAM action (AWS Query) straight to the emulator: its status and XML body, its status logged. */
+async function iam(ctx: Ctx, port: number, action: string, params: Record<string, string>): Promise<{ status: number; body: string }> {
+  const answer = await directIam(ctx, port, action, params);
+  if ('error' in answer) throw new EnvError(`direct iam ${action}: ${answer.error}`);
+  ctx.log(`direct iam ${action}: status ${String(answer.status)}`);
+  return answer;
+}
+
+/** The texts of every XML element `tag` of `xml`, in order, entities decoded. */
+function elements(xml: string, tag: string): string[] {
+  return [...xml.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'g'))].map((found) =>
+    (found[1] ?? '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'),
+  );
+}
+
+/**
+ * The ARN of the role `name` as `ListRoles` gives it, directly, every page: the role ARN of the answer that ends with
+ * the role's name. Fails the check when no page lists it.
+ */
+export async function roleArnListed(ctx: Ctx, port: number, name: string): Promise<string> {
+  let marker: string | undefined;
+  for (let n = 0; n < MOST_PAGES; n++) {
+    const answer = await iam(ctx, port, 'ListRoles', { MaxItems: '100', ...(marker === undefined ? {} : { Marker: marker }) });
+    if (answer.status !== 200) throw new Error(`direct ListRoles answered ${String(answer.status)} ${answer.body}`);
+    const arn = elements(answer.body, 'Arn').find((each) => each.includes(':role/') && each.endsWith(`/${name}`));
+    if (arn !== undefined) return arn;
+    marker = elements(answer.body, 'IsTruncated')[0] === 'true' ? elements(answer.body, 'Marker')[0] : undefined;
+    if (marker === undefined) break;
+  }
+  throw new Error(`ListRoles does not list the role ${name}`);
 }
 
 /** Whether the emulator still reports the topic `arn`, directly (`GetTopicAttributes` answers 200). */
@@ -447,8 +570,26 @@ export interface RuleSeed {
   pattern?: string;
   schedule?: string;
   disabled?: boolean;
+  /** The state as sent, when it is neither of `disabled`'s two (issue 670). */
+  state?: string;
   description?: string;
+  /** The role's ARN (issue 670). */
+  role?: string;
+  /** Tags given with `PutRule` (issue 670). */
+  tags?: Record<string, string>;
 }
+
+/** A role a check made: its name and its ARN as `ListRoles` gives it. */
+export interface SeededRole {
+  name: string;
+  arn: string;
+}
+
+/** The trust policy of a role EventBridge may assume. */
+const EVENTS_TRUST = JSON.stringify({
+  Version: '2012-10-17',
+  Statement: [{ Effect: 'Allow', Principal: { Service: 'events.amazonaws.com' }, Action: 'sts:AssumeRole' }],
+});
 
 /** A queue the check made: its URL and its ARN as the emulator gives them. */
 export interface SeededQueue {
@@ -470,6 +611,7 @@ export class EventsSeeded {
   private readonly queues: string[] = [];
   private readonly topics: string[] = [];
   private readonly groups: string[] = [];
+  private readonly roles: string[] = [];
 
   constructor(
     private readonly ctx: Ctx,
@@ -526,12 +668,33 @@ export class EventsSeeded {
     await eventsOk(this.ctx, this.port, 'PutRule', {
       Name: name,
       EventBusName: bus,
-      State: seed.disabled === true ? 'DISABLED' : 'ENABLED',
+      State: seed.state ?? (seed.disabled === true ? 'DISABLED' : 'ENABLED'),
       ...(seed.pattern === undefined ? {} : { EventPattern: seed.pattern }),
       ...(seed.schedule === undefined ? {} : { ScheduleExpression: seed.schedule }),
       ...(seed.description === undefined ? {} : { Description: seed.description }),
+      ...(seed.role === undefined ? {} : { RoleArn: seed.role }),
+      ...(seed.tags === undefined
+        ? {}
+        : { Tags: Object.entries(seed.tags).map(([Key, Value]) => ({ Key, Value })) }),
     });
     return name;
+  }
+
+  /** `TagResource` of `tags` on the resource `arn`, directly (issue 670). */
+  async tag(arn: string, tags: Record<string, string>): Promise<void> {
+    await eventsOk(this.ctx, this.port, 'TagResource', {
+      ResourceARN: arn,
+      Tags: Object.entries(tags).map(([Key, Value]) => ({ Key, Value })),
+    });
+  }
+
+  /** `CreateRole name`, a role EventBridge may assume, removed when the check ends; its ARN as `ListRoles` gives it. */
+  async role(name: string): Promise<SeededRole> {
+    this.under(name);
+    const made = await iam(this.ctx, this.port, 'CreateRole', { RoleName: name, AssumeRolePolicyDocument: EVENTS_TRUST });
+    if (made.status !== 200) throw new EnvError(`direct CreateRole ${name} answered ${String(made.status)} ${made.body}`);
+    this.roles.push(name);
+    return { name, arn: await roleArnListed(this.ctx, this.port, name) };
   }
 
   /** `PutTargets` of `targets` on the rule `rule` of `bus`; fails the check when the emulator refuses an entry. */
@@ -670,6 +833,12 @@ export class EventsSeeded {
     }
     for (const name of this.groups) {
       await attempt(`DeleteLogGroup ${name}`, () => logs(this.ctx, this.port, 'DeleteLogGroup', { logGroupName: name }));
+    }
+    for (const name of this.roles) {
+      await attempt(`DeleteRole ${name}`, async () => {
+        const answer = await iam(this.ctx, this.port, 'DeleteRole', { RoleName: name });
+        return { status: answer.status, json: { body: answer.body }, type: null, message: null };
+      });
     }
     const left = [
       ...(await busesDirect(this.ctx, this.port, this.prefix)).map((bus) => `event bus ${bus.Name}`),

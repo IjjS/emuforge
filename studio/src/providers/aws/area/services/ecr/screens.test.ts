@@ -3,11 +3,19 @@ import { expect, it } from 'vitest';
 import { registryFaults } from '../../screens';
 import { SCREENS } from './screens';
 import { FORM_SCREENS } from './screens/forms';
+import { IMAGE_SCREEN } from './screens/image';
+import { POLICY_SCREENS } from './screens/policies';
 import { REPOSITORIES_SCREENS } from './screens/repositories';
 import { REPOSITORY_SCREENS } from './screens/repository';
 
-it('collects screens in the order of repositories, repository detail and forms', () => {
-  expect(SCREENS).toEqual([...REPOSITORIES_SCREENS, ...REPOSITORY_SCREENS, ...FORM_SCREENS]);
+it('collects screens in the order of repositories, repository detail, forms, policy editors and image detail', () => {
+  expect(SCREENS).toEqual([
+    ...REPOSITORIES_SCREENS,
+    ...REPOSITORY_SCREENS,
+    ...FORM_SCREENS,
+    ...POLICY_SCREENS,
+    IMAGE_SCREEN,
+  ]);
 });
 
 it('registers the list at its entry, with one current crumb and ECR navigation', () => {

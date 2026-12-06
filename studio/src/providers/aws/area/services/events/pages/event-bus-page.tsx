@@ -200,6 +200,8 @@ export function EventBusPage({ connection, params }: ScreenPageProps) {
         )}
         {engineOrigin !== undefined && tagsDraft !== undefined && (
           <ManageTagsDialog
+            header="Manage tags"
+            things="event bus tags"
             connection={connection}
             endpoint={engineOrigin}
             arn={tagsDraft.arn}

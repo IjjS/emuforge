@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from './definition-api';
+import type { FamilyStatus } from './definition-api';
 import { useFamilyListing, useRevision, useRevisionListing } from './definition-queries';
 import { ECS_KEYS } from './queries';
 
@@ -43,25 +44,45 @@ const keys = () =>
     .map((query) => query.queryKey);
 
 describe('the keys of the task definition reads', () => {
-  it("families: under s1's root, with the prefix and the token; revisions: under the family's root, with the status and the token; a revision: s1's root of it", async () => {
-    vi.mocked(api.listFamilies).mockImplementation((_at, _prefix, token) =>
-      Promise.resolve(token === undefined ? { items: ['web'], nextToken: 'fam-tok' } : { items: [] }),
-    );
-    const families = renderHook(() => useFamilyListing(ENDPOINT, 'we'), { wrapper });
+  it('defaults the family listing to ACTIVE', async () => {
+    vi.mocked(api.listFamilies).mockResolvedValue({ items: ['web'] });
+    const { result } = renderHook(() => useFamilyListing(ENDPOINT, 'we'), { wrapper });
     await waitFor(() => {
-      expect(families.result.current.openEnd).toBe(true);
+      expect(result.current.items).toEqual(['web']);
+    });
+    expect(api.listFamilies).toHaveBeenCalledWith(ENDPOINT, 'we', undefined, expect.any(AbortSignal), 'ACTIVE');
+  });
+
+  it('pages inactive families by prefix and token, then starts over when the status changes', async () => {
+    vi.mocked(api.listFamilies).mockImplementation((_at, _prefix, token) =>
+      Promise.resolve(token === undefined ? { items: ['web'], nextToken: 'fam-tok' } : { items: ['worker'] }),
+    );
+    const initialProps: { status: FamilyStatus } = { status: 'INACTIVE' };
+    const listing = renderHook(({ status }: { status: FamilyStatus }) => useFamilyListing(ENDPOINT, 'we', status), {
+      initialProps,
+      wrapper,
+    });
+    await waitFor(() => {
+      expect(listing.result.current.openEnd).toBe(true);
     });
     act(() => {
-      families.result.current.goToPage(2);
+      listing.result.current.goToPage(2);
     });
     await waitFor(() => {
-      expect(api.listFamilies).toHaveBeenCalledTimes(2);
+      expect(listing.result.current.items).toEqual(['worker']);
     });
-    const familyKey = keys().find((key) => under(key, ECS_KEYS.families()) && key.includes('fam-tok'));
-    expect(familyKey).toBeDefined();
-    expect(under(familyKey ?? [], ECS_KEYS.families('we'))).toBe(true);
-    families.unmount();
+    expect(api.listFamilies).toHaveBeenLastCalledWith(ENDPOINT, 'we', 'fam-tok', expect.any(AbortSignal), 'INACTIVE');
+    expect(keys().some((key) => under(key, ECS_KEYS.families('INACTIVE', 'we')) && key.includes('fam-tok'))).toBe(true);
 
+    listing.rerender({ status: 'ACTIVE' });
+    await waitFor(() => {
+      expect(listing.result.current.currentPage).toBe(1);
+      expect(listing.result.current.items).toEqual(['web']);
+    });
+    expect(api.listFamilies).toHaveBeenLastCalledWith(ENDPOINT, 'we', undefined, expect.any(AbortSignal), 'ACTIVE');
+  });
+
+  it('keys revisions by family, status and token, and a revision by its own root', async () => {
     vi.mocked(api.listRevisions).mockImplementation((_at, _family, _status, token) =>
       Promise.resolve(
         token === undefined

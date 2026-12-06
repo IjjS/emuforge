@@ -8,19 +8,22 @@ import Header from '@cloudscape-design/components/header';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import RadioGroup from '@cloudscape-design/components/radio-group';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import type { TextareaProps } from '@cloudscape-design/components/textarea';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { DiscardDialog } from '../../../components/discard-dialog';
-import { actionFailureItem, Code } from '../../../components/failure-states';
+import { actionFailureItem } from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { TagEditor, type TagEditorRef } from '../../../components/tag-editor';
+import { validateTags } from '../../../components/tags';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { BusSelect } from '../components/bus-select';
+import { RuleFields } from '../components/rule-fields';
 import { TargetFields, type TargetFieldsRef } from '../components/target-fields';
 import { rulePath, rulesPath } from '../format';
 import { RULE_OPERATIONS } from '../rule-api';
@@ -29,14 +32,10 @@ import {
   chooseRuleBus,
   createRuleInput,
   CREATE_RULE_TITLE,
-  EVENT_PATTERN_RULE,
   INITIAL_RULE_FORM,
-  RATE_NUMBER_RULE,
-  rateExpression,
-  RULE_DESCRIPTION_RULE,
   RULE_NAME_RULE,
+  ruleFormDiffers,
   validateRule,
-  type RateUnit,
   type RuleField,
   type RuleForm,
 } from '../rule-form';
@@ -52,23 +51,6 @@ import {
 } from '../target-form';
 import { useBusChoice } from '../use-bus-choice';
 
-const SCHEDULE_KINDS = [
-  {
-    value: 'rate',
-    label: 'Fixed rate',
-    description: 'Runs again each time the number of minutes, hours or days has passed.',
-  },
-  {
-    value: 'cron',
-    label: 'Cron expression',
-    description: 'Runs at the times a cron expression of six fields names, such as cron(0 12 * * ? *).',
-  },
-];
-const RATE_UNITS: ReadonlyArray<{ value: RateUnit; label: string }> = [
-  { value: 'minute', label: 'Minutes' },
-  { value: 'hour', label: 'Hours' },
-  { value: 'day', label: 'Days' },
-];
 const STATES = [
   {
     value: 'ENABLED',
@@ -129,7 +111,14 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
   const cronInput = useRef<InputProps.Ref>(null);
   const targetFields = useRef(new Map<number, TargetFieldsRef>());
 
+  const tagEditor = useRef<TagEditorRef>(null);
+
+  useLayoutEffect(() => {
+    if (duplicateName && !pending) nameInput.current?.focus();
+  }, [duplicateName, pending]);
+
   const errors = validateRule(form);
+  const tagErrors = validateTags(form.tags);
   const targetErrors = rows.map(({ key, draft }) =>
     validateTarget(draft, { duplicate: rows.some((row) => row.key !== key && row.draft.id === draft.id) }),
   );
@@ -139,7 +128,7 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
   const changed =
     (selectedBus !== undefined && selectedBus !== (addressBus ?? 'default')) ||
     rows.length > 0 ||
-    (Object.keys(INITIAL_RULE_FORM) as (keyof RuleForm)[]).some((field) => form[field] !== INITIAL_RULE_FORM[field]);
+    ruleFormDiffers(form, INITIAL_RULE_FORM);
 
   function change(patch: Partial<RuleForm>) {
     if (inFlight.current) return;
@@ -181,6 +170,12 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
         return;
       }
     }
+    const invalidTag = tagErrors.rows.findIndex(({ key, value }) => key !== undefined || value !== undefined);
+    if (invalidTag >= 0) {
+      tagEditor.current?.focus(invalidTag, tagErrors.rows[invalidTag]?.key ? 'key' : 'value');
+      return;
+    }
+    if (tagErrors.limit) return;
     const targets = rows.map(({ draft }) => buildTarget(draft));
     if (!targets.every((target) => target !== undefined)) return;
     if (engineOrigin === undefined) {
@@ -277,56 +272,57 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
           }
         >
           <SpaceBetween size="l">
-            <Container header={<Header variant="h2">Rule settings</Header>}>
-              <SpaceBetween size="l">
-                <div ref={busField} inert={pending}>
-                  <BusSelect
-                    connection={connection}
-                    choice={choice}
-                    onChange={(name) => {
-                      if (inFlight.current || bus === name) return;
-                      setSelectedBus(name);
-                      setDuplicateName(false);
-                      setForm((current) => chooseRuleBus(current, name));
-                    }}
-                  />
-                </div>
-                <FormField
-                  label="Rule name"
-                  constraintText={RULE_NAME_RULE}
-                  errorText={
-                    duplicateName ? (
-                      <ValueText
-                        kind="text"
-                        value={`A rule named ${form.name} already exists on ${bus ?? ''}. Creating it again would replace it.`}
-                      />
-                    ) : (
-                      tried && errors.name
-                    )
-                  }
-                >
-                  <Input
-                    ref={nameInput}
-                    ariaRequired
-                    value={form.name}
-                    readOnly={pending}
-                    autoComplete={false}
-                    spellcheck={false}
-                    onChange={({ detail }) => change({ name: detail.value })}
-                  />
-                </FormField>
-                <FormField
-                  label="Description - optional"
-                  constraintText={RULE_DESCRIPTION_RULE}
-                  errorText={tried && errors.description}
-                >
-                  <Textarea
-                    ref={descriptionInput}
-                    value={form.description}
-                    readOnly={pending}
-                    onChange={({ detail }) => change({ description: detail.value })}
-                  />
-                </FormField>
+            <RuleFields
+              connection={connection}
+              form={form}
+              errors={errors}
+              shown={tried}
+              onChange={change}
+              defaultBus={bus === undefined ? undefined : bus === 'default'}
+              disabled={pending}
+              refs={{ description: descriptionInput, pattern: patternInput, rate: rateInput, cron: cronInput }}
+              descriptionOptional
+              beforeDescription={
+                <SpaceBetween size="l">
+                  <div ref={busField} inert={pending}>
+                    <BusSelect
+                      connection={connection}
+                      choice={choice}
+                      onChange={(name) => {
+                        if (inFlight.current || bus === name) return;
+                        setSelectedBus(name);
+                        setDuplicateName(false);
+                        setForm((current) => chooseRuleBus(current, name));
+                      }}
+                    />
+                  </div>
+                  <FormField
+                    label="Rule name"
+                    constraintText={RULE_NAME_RULE}
+                    errorText={
+                      duplicateName ? (
+                        <ValueText
+                          kind="text"
+                          value={`A rule named ${form.name} already exists on ${bus ?? ''}. Creating it again would replace it.`}
+                        />
+                      ) : (
+                        tried && errors.name
+                      )
+                    }
+                  >
+                    <Input
+                      ref={nameInput}
+                      ariaRequired
+                      value={form.name}
+                      readOnly={pending}
+                      autoComplete={false}
+                      spellcheck={false}
+                      onChange={({ detail }) => change({ name: detail.value })}
+                    />
+                  </FormField>
+                </SpaceBetween>
+              }
+              afterDescription={
                 <FormField label="State">
                   <RadioGroup
                     value={form.state}
@@ -335,111 +331,8 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                     onChange={({ detail }) => change({ state: detail.value === 'DISABLED' ? 'DISABLED' : 'ENABLED' })}
                   />
                 </FormField>
-              </SpaceBetween>
-            </Container>
-            <Container header={<Header variant="h2">Trigger</Header>}>
-              <SpaceBetween size="l">
-                <FormField
-                  label="What starts the rule"
-                  description={
-                    bus !== undefined && bus !== 'default' && 'Schedules are available only on the default event bus.'
-                  }
-                >
-                  <RadioGroup
-                    value={form.trigger}
-                    readOnly={pending}
-                    items={[
-                      {
-                        value: 'pattern',
-                        label: 'Event pattern',
-                        description: 'Runs for each event on the bus that matches the pattern.',
-                      },
-                      {
-                        value: 'schedule',
-                        label: 'Schedule',
-                        description:
-                          'Runs at a fixed rate or at the times of a cron expression. The emulator accepts a schedule only on the default event bus.',
-                        disabled: bus !== 'default',
-                      },
-                    ]}
-                    onChange={({ detail }) => change({ trigger: detail.value === 'schedule' ? 'schedule' : 'pattern' })}
-                  />
-                </FormField>
-                {form.trigger === 'pattern' ? (
-                  <FormField
-                    label="Event pattern"
-                    description={
-                      <>
-                        List the source values you want to match in an array, such as{' '}
-                        <Code>{'{"source":["shop.checkout"]}'}</Code>.
-                      </>
-                    }
-                    constraintText={EVENT_PATTERN_RULE}
-                    errorText={tried && errors.pattern}
-                  >
-                    <Textarea
-                      ref={patternInput}
-                      ariaRequired
-                      value={form.pattern}
-                      readOnly={pending}
-                      spellcheck={false}
-                      rows={5}
-                      onChange={({ detail }) => change({ pattern: detail.value })}
-                    />
-                  </FormField>
-                ) : (
-                  <>
-                    <FormField label="Schedule type">
-                      <RadioGroup
-                        value={form.scheduleKind}
-                        items={SCHEDULE_KINDS}
-                        readOnly={pending}
-                        onChange={({ detail }) => change({ scheduleKind: detail.value === 'cron' ? 'cron' : 'rate' })}
-                      />
-                    </FormField>
-                    {form.scheduleKind === 'rate' ? (
-                      <SpaceBetween size="m">
-                        <FormField label="Rate" constraintText={RATE_NUMBER_RULE} errorText={tried && errors.rate}>
-                          <Input
-                            ref={rateInput}
-                            ariaRequired
-                            inputMode="numeric"
-                            value={form.rate}
-                            readOnly={pending}
-                            onChange={({ detail }) => change({ rate: detail.value })}
-                          />
-                        </FormField>
-                        <FormField label="Unit">
-                          <RadioGroup
-                            value={form.unit}
-                            readOnly={pending}
-                            items={RATE_UNITS.map((unit) => ({
-                              ...unit,
-                              ...(!errors.rate && { description: rateExpression(form.rate, unit.value) }),
-                            }))}
-                            onChange={({ detail }) => {
-                              const unit = RATE_UNITS.find(({ value }) => value === detail.value);
-                              if (unit) change({ unit: unit.value });
-                            }}
-                          />
-                        </FormField>
-                      </SpaceBetween>
-                    ) : (
-                      <FormField label="Cron expression" errorText={tried && errors.cron}>
-                        <Input
-                          ref={cronInput}
-                          ariaRequired
-                          value={form.cron}
-                          readOnly={pending}
-                          spellcheck={false}
-                          onChange={({ detail }) => change({ cron: detail.value })}
-                        />
-                      </FormField>
-                    )}
-                  </>
-                )}
-              </SpaceBetween>
-            </Container>
+              }
+            />
             <Container header={<Header variant="h2">Targets - optional</Header>}>
               <SpaceBetween size="l">
                 {rows.map(({ key, draft }, index) => (
@@ -496,6 +389,15 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                 </Button>
                 {limitReached && <Box color="text-body-secondary">{TARGET_LIMIT_TEXT}</Box>}
               </SpaceBetween>
+            </Container>
+            <Container header={<Header variant="h2">Tags - optional</Header>}>
+              <TagEditor
+                ref={tagEditor}
+                tags={form.tags}
+                errors={tried ? tagErrors : undefined}
+                disabled={pending}
+                onChange={(tags) => change({ tags })}
+              />
             </Container>
             {feedback && (
               <div role="alert">
