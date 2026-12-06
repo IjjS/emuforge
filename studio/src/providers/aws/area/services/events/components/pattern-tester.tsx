@@ -5,8 +5,9 @@ import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Textarea from '@cloudscape-design/components/textarea';
+import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -53,6 +54,7 @@ export function PatternTester({
   const [patternError, setPatternError] = useState<string>();
   const [test, setTest] = useState<TestState>();
   const [unavailable, setUnavailable] = useState(false);
+  const patternInput = useRef<TextareaProps.Ref>(null);
   const request = useRef<AbortController>(null);
   const reportedPattern = useRef<string>(undefined);
   const { engineOrigin } = connection;
@@ -88,7 +90,8 @@ export function PatternTester({
     setTest(errors.event === undefined ? undefined : { kind: 'event-error', text: errors.event });
     if (errors.pattern !== undefined) {
       if (ownPatternField) {
-        setPatternError(errors.pattern);
+        flushSync(() => setPatternError(errors.pattern));
+        patternInput.current?.focus();
       } else {
         reportedPattern.current = pattern;
         onPatternError?.(errors.pattern);
@@ -148,6 +151,7 @@ export function PatternTester({
       {ownPatternField && (
         <FormField label="Event pattern" errorText={patternError}>
           <Textarea
+            ref={patternInput}
             value={pattern}
             onChange={({ detail }) => {
               clearTest();

@@ -9,7 +9,7 @@ import Input, { type InputProps } from '@cloudscape-design/components/input';
 import RadioGroup from '@cloudscape-design/components/radio-group';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import type { TextareaProps } from '@cloudscape-design/components/textarea';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -112,6 +112,10 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
   const targetFields = useRef(new Map<number, TargetFieldsRef>());
 
   const tagEditor = useRef<TagEditorRef>(null);
+
+  useLayoutEffect(() => {
+    if (duplicateName && !pending) nameInput.current?.focus();
+  }, [duplicateName, pending]);
 
   const errors = validateRule(form);
   const tagErrors = validateTags(form.tags);

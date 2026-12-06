@@ -75,11 +75,13 @@ it('starts with the rule pattern and a sample based on its ARN and pattern', () 
   ).toBeVisible();
 });
 
-it('shows a schedule-only rule with an empty pattern and rejects it locally', () => {
-  render(<PatternTester {...properties} pattern="" ownPatternField />);
-  expect(textField('Event pattern')).toHaveValue('');
+it.each(['', '{'])('rejects an invalid own pattern %j locally and focuses its field', (invalidPattern) => {
+  render(<PatternTester {...properties} pattern={invalidPattern} ownPatternField />);
+  expect(textField('Event pattern')).toHaveValue(invalidPattern);
+  testButton().focus();
   clickTest();
   expect(textField('Event pattern')).toHaveAccessibleDescription('Enter the pattern as a JSON object.');
+  expect(textField('Event pattern')).toHaveFocus();
   expect(testPattern).not.toHaveBeenCalled();
 });
 
