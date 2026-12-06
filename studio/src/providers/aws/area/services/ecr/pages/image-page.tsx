@@ -6,7 +6,7 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useQueryClient } from '@tanstack/react-query';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -76,6 +76,8 @@ function ImageView({ name, digest, connection }: { name: string; digest: string;
   const flash = usePageFlash();
   const queryClient = useQueryClient();
   const pageSignal = usePageSignal();
+  const key = imageKey(name, digest);
+  const readsInFlight = useIsFetching({ queryKey: key });
   const read = useImage(endpoint, name, digest);
   const found = !read.isError && read.data?.kind === 'found' ? read.data.image : undefined;
   const failure = read.isError
@@ -83,6 +85,8 @@ function ImageView({ name, digest, connection }: { name: string; digest: string;
     : undefined;
   const failureText = failure?.firstText;
   const [announcement, announce] = useAnnouncer();
+  const [refreshAnnouncement, announceRefresh] = useAnnouncer();
+  const [refreshing, setRefreshing] = useState(false);
   const [removal, setRemoval] = useState<{ tag: string; onlyTag: boolean }>();
   const [removePending, setRemovePending] = useState(false);
   const [removeUnavailable, setRemoveUnavailable] = useState<string>();
@@ -101,10 +105,20 @@ function ImageView({ name, digest, connection }: { name: string; digest: string;
     announce(failureText ?? '');
   }, [announce, failureText]);
 
+  useEffect(() => {
+    // Referrers starts its first-page read on remount, after the render's fetching snapshot.
+    if (!refreshing || readsInFlight > 0 || queryClient.isFetching({ queryKey: imageKey(name, digest) }) > 0) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- The page reads settling ends explicit refresh feedback.
+    setRefreshing(false);
+    announceRefresh('Image refresh complete.');
+  }, [announceRefresh, digest, name, queryClient, readsInFlight, refreshing]);
+
   function handleRefresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    announceRefresh('Refreshing image.');
     setFindingsRevision((revision) => revision + 1);
     setReferrersRevision((revision) => revision + 1);
-    const key = imageKey(name, digest);
     void queryClient.refetchQueries({
       queryKey: key,
       type: 'active',
@@ -327,7 +341,16 @@ function ImageView({ name, digest, connection }: { name: string; digest: string;
     content = (
       <ContentLayout
         header={
-          <Header variant="h1" actions={found && <Button onClick={handleRefresh}>Refresh</Button>}>
+          <Header
+            variant="h1"
+            actions={
+              found && (
+                <Button loading={refreshing} onClick={handleRefresh}>
+                  {refreshing ? 'Refreshing image' : 'Refresh'}
+                </Button>
+              )
+            }
+          >
             <ValueText kind="name" value={digest} />
           </Header>
         }
@@ -386,6 +409,7 @@ function ImageView({ name, digest, connection }: { name: string; digest: string;
         />
       )}
       {announcement}
+      {refreshAnnouncement}
     </>
   );
 }
