@@ -191,6 +191,8 @@ export function seeded(ctx: Ctx, port: number) {
   const keys = new Set<string>();
   const aliases = new Set<string>();
   let manifests = 0;
+  /** The digest of the empty blob each repository was given, uploaded once: the emulator refuses a second upload. */
+  const emptyBlobs = new Map<string, string>();
 
   /** Every repository a direct `DescribeRepositories` gives, over its pages, in the emulator's order. */
   async function repositories(): Promise<Repository[]> {
@@ -411,7 +413,8 @@ export function seeded(ctx: Ctx, port: number) {
     async referrer(repositoryName: string, subject: Pushed): Promise<string> {
       manifests += 1;
       const empty = Buffer.from('{}');
-      const emptyDigest = await blob(repositoryName, empty);
+      const emptyDigest = emptyBlobs.get(repositoryName) ?? (await blob(repositoryName, empty));
+      emptyBlobs.set(repositoryName, emptyDigest);
       const descriptor = { mediaType: OCI_EMPTY, size: empty.length, digest: emptyDigest };
       const manifest = JSON.stringify({
         schemaVersion: 2,

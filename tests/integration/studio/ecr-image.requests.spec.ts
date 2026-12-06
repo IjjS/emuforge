@@ -182,11 +182,13 @@ test('studio.ecr-request-remove-tag-that-moved', async ({ ctx, studio }) => {
     throw new EnvError('the tag moved did not move from the first image to the second');
   }
 
-  const sent = studio.requests.length;
+  // The calls to the emulator Studio sends are its POSTs to the engine; its session is read with a GET.
+  const calls = () => studio.requests.filter((request) => request.method === 'POST').length;
+  const sent = calls();
   expect(await api.removeTag(studio.endpoint, name, a, 'moved', studio.signal), 'moved, nothing removed').toEqual({
     kind: 'moved',
   });
-  expect(studio.requests.length - sent, 'the read alone was sent, no delete').toBe(1);
+  expect(calls() - sent, 'the read alone was sent, no delete').toBe(1);
   const after = await g.images(name);
   expect(
     after.map((image) => [image.imageDigest, image.imageTags ?? []]).sort(),
