@@ -111,7 +111,7 @@ export function TargetsTable({ connection, targets, removeDisabledReason, onRemo
   const actions: TableProps.ColumnDefinition<Target> = {
     id: 'actions',
     header: 'Actions',
-    minWidth: onEdit === undefined ? 112 : 200,
+    minWidth: onEdit === undefined ? 144 : 224,
     cell: ({ Id }) =>
       Id === undefined ? (
         '-'
