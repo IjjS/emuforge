@@ -14,6 +14,13 @@ it.each(['a'.repeat(64), 'a..b', '.a', 'a.'])('rejects the relative name %j', (n
   expect(recordFormErrors({ ...form, name }, false).name).toBe('A label is empty or longer than 63 characters.');
 });
 
+it('counts supplementary Unicode characters as one code point each in a label', () => {
+  expect(recordFormErrors({ ...form, name: '𐐀'.repeat(63) }, false).name).toBeUndefined();
+  expect(recordFormErrors({ ...form, name: '𐐀'.repeat(64) }, false).name).toBe(
+    'A label is empty or longer than 63 characters.',
+  );
+});
+
 it.each(['0', '300', '2147483647'])('allows the TTL %j', (ttl) => {
   expect(recordFormErrors({ ...form, ttl }, false).ttl).toBeUndefined();
 });

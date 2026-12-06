@@ -1,17 +1,13 @@
+import { ChangeResourceRecordSetsCommand, Route53Client } from '@aws-sdk/client-route-53';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { RequestError } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
-import { CHANGE_RECORDS, changeRecord } from '../record-changes-api';
+import { route53Client } from '../client';
+import { CHANGE_RECORDS } from '../record-changes-api';
 import type { RecordRow } from '../records-api';
 import { DeleteRecordDialog } from './delete-record-dialog';
-
-vi.mock('../record-changes-api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../record-changes-api')>()),
-  changeRecord: vi.fn(),
-}));
 
 const endpoint = 'http://127.0.0.1:8322';
 const zoneId = 'Z0123456789ABCD';
@@ -32,10 +28,19 @@ const weighted: RecordRow = {
   set: { ...row.set, SetIdentifier: 'blue', Weight: 0, HealthCheckId: 'check-1' },
 };
 
-const request = vi.mocked(changeRecord);
+const sdk = Route53Client.prototype as {
+  send: (command: ChangeResourceRecordSetsCommand, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+};
+
+function mockSend() {
+  return vi.spyOn(sdk, 'send').mockResolvedValue({});
+}
+
+let send: ReturnType<typeof mockSend>;
 beforeEach(() => {
-  request.mockReset().mockResolvedValue({ kind: 'changed' });
+  send = mockSend();
 });
+afterEach(() => vi.restoreAllMocks());
 
 function open(record = row) {
   const onChanged = vi.fn();
@@ -98,10 +103,10 @@ it('names the record being removed and requires the exact confirmation word', as
 });
 
 it('names the routed record identifier and sends the original set once while confirmation is pending', async () => {
-  let finish: (result: Awaited<ReturnType<typeof changeRecord>>) => void = () => undefined;
-  request.mockReturnValueOnce(
+  let finish: () => void = () => undefined;
+  send.mockReturnValueOnce(
     new Promise((resolve) => {
-      finish = resolve;
+      finish = () => resolve({});
     }),
   );
   const { onChanged, onDismiss } = open(weighted);
@@ -117,34 +122,41 @@ it('names the routed record identifier and sends the original set once while con
   fireEvent.click(cancel);
   fireEvent.click(close);
   fireEvent.keyDown(field, { key: 'Escape', code: 'Escape', keyCode: 27 });
-  expect(request).toHaveBeenCalledExactlyOnceWith(endpoint, zoneId, 'DELETE', weighted.set, expect.any(AbortSignal));
-  expect(request.mock.calls[0]?.[3]).toBe(weighted.set);
+  expect(send).toHaveBeenCalledTimes(1);
+  const [command, options] = send.mock.calls[0] ?? [];
+  expect(send.mock.contexts[0]).toBe(route53Client(endpoint));
+  expect(command).toBeInstanceOf(ChangeResourceRecordSetsCommand);
+  expect(command?.input).toStrictEqual({
+    HostedZoneId: zoneId,
+    ChangeBatch: { Changes: [{ Action: 'DELETE', ResourceRecordSet: weighted.set }] },
+  });
+  expect(command?.input.ChangeBatch?.Changes?.[0]?.ResourceRecordSet).toBe(weighted.set);
+  expect(options).toEqual({ abortSignal: expect.any(AbortSignal) });
   expect(onDismiss).not.toHaveBeenCalled();
-  await act(async () => finish({ kind: 'changed' }));
+  await act(async () => finish());
   expect(onChanged).toHaveBeenCalledExactlyOnceWith(weighted.name, weighted.type);
 });
 
-it.each(['InvalidChangeBatch', 'NoSuchHostedZone'])(
-  'keeps the dialog open on %s and shows its code and message',
-  async (code) => {
-    const failure = { kind: 'other' as const, operation: CHANGE_RECORDS, code, message: 'Emulator refused the delete' };
-    if (code === 'InvalidChangeBatch') request.mockResolvedValueOnce({ kind: 'batch-refused', failure });
-    else request.mockRejectedValueOnce(new RequestError(failure));
-    const { onChanged } = open();
-    const { dialog, field, submit } = await controls();
-    type(field);
-    fireEvent.click(submit);
-    const alert = await dialog.findByRole('alert');
-    expect(alert).toHaveTextContent(CHANGE_RECORDS);
-    expect(alert).toHaveTextContent(code);
-    expect(alert).toHaveTextContent(failure.message);
-    expect(field).toHaveValue('delete');
-    expect(onChanged).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  ['InvalidChangeBatch', 400],
+  ['NoSuchHostedZone', 404],
+])('keeps the dialog open on %s and shows its code and message', async (code, httpStatusCode) => {
+  const message = 'Emulator refused the delete';
+  send.mockRejectedValueOnce({ Code: code, $metadata: { httpStatusCode }, message });
+  const { onChanged } = open();
+  const { dialog, field, submit } = await controls();
+  type(field);
+  fireEvent.click(submit);
+  const alert = await dialog.findByRole('alert');
+  expect(alert).toHaveTextContent(CHANGE_RECORDS);
+  expect(alert).toHaveTextContent(code);
+  expect(alert).toHaveTextContent(message);
+  expect(field).toHaveValue('delete');
+  expect(onChanged).not.toHaveBeenCalled();
+});
 
 it('shows a 501 with the operation and prevents a second request', async () => {
-  request.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: CHANGE_RECORDS }));
+  send.mockRejectedValueOnce({ Code: 'NotImplemented', $metadata: { httpStatusCode: 501 } });
   const { onChanged } = open();
   const { dialog, field, submit, cancel } = await controls();
   type(field);
@@ -155,7 +167,7 @@ it('shows a 501 with the operation and prevents a second request', async () => {
   expect(submit).toBeDisabled();
   expect(cancel).toBeEnabled();
   fireEvent.click(submit);
-  expect(request).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
   expect(onChanged).not.toHaveBeenCalled();
 });
 
@@ -167,5 +179,5 @@ it.each(['cancel', 'escape', 'close'] as const)('dismisses via %s without sendin
   else fireEvent.click(via === 'cancel' ? cancel : close);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(onDismiss).toHaveBeenCalledTimes(1);
-  expect(request).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });

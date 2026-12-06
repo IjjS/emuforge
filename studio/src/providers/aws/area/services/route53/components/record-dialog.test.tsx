@@ -1,19 +1,15 @@
+import { ChangeResourceRecordSetsCommand, Route53Client } from '@aws-sdk/client-route-53';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
-import { CHANGE_RECORDS, changeRecord } from '../record-changes-api';
+import { route53Client } from '../client';
+import { CHANGE_RECORDS } from '../record-changes-api';
 import { recordTypeOptions } from '../record-types';
 import type { RecordRow } from '../records-api';
 import { RecordDialog } from './record-dialog';
-
-vi.mock('../record-changes-api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../record-changes-api')>()),
-  changeRecord: vi.fn(),
-}));
 
 const endpoint = 'http://127.0.0.1:8322';
 const zoneId = 'Z0123456789ABCD';
@@ -35,10 +31,19 @@ const row: RecordRow = {
   },
 };
 
-const request = vi.mocked(changeRecord);
+const sdk = Route53Client.prototype as {
+  send: (command: ChangeResourceRecordSetsCommand, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+};
+
+function mockSend() {
+  return vi.spyOn(sdk, 'send').mockResolvedValue({});
+}
+
+let send: ReturnType<typeof mockSend>;
 beforeEach(() => {
-  request.mockReset().mockResolvedValue({ kind: 'changed' });
+  send = mockSend();
 });
+afterEach(() => vi.restoreAllMocks());
 
 function open(record?: RecordRow) {
   const onChanged = vi.fn();
@@ -125,7 +130,7 @@ it('shows the empty value error and focuses Value without sending', async () => 
   expect(dialog.getByText('Enter at least one value.')).toBeVisible();
   expect(value).toHaveAccessibleDescription(/Enter at least one value./);
   expect(value).toHaveFocus();
-  expect(request).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('shows all invalid fields and focuses the first failing field', async () => {
@@ -143,14 +148,14 @@ it('shows all invalid fields and focuses the first failing field', async () => {
   type(name, '');
   fireEvent.click(submit);
   expect(ttl).toHaveFocus();
-  expect(request).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('sends one CREATE, shows pending, then reports the exact sent identity', async () => {
-  let finish: (result: Awaited<ReturnType<typeof changeRecord>>) => void = () => undefined;
-  request.mockReturnValueOnce(
+  let finish: () => void = () => undefined;
+  send.mockReturnValueOnce(
     new Promise((resolve) => {
-      finish = resolve;
+      finish = () => resolve({});
     }),
   );
   const { onChanged } = open();
@@ -161,19 +166,28 @@ it('sends one CREATE, shows pending, then reports the exact sent identity', asyn
   fireEvent.click(submit);
   expect(submit).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(submit);
-  expect(request).toHaveBeenCalledExactlyOnceWith(
-    endpoint,
-    zoneId,
-    'CREATE',
-    {
-      Name: 'WWW.example.test.',
-      Type: 'A',
-      TTL: 300,
-      ResourceRecords: [{ Value: '192.0.2.1' }, { Value: '192.0.2.2' }],
+  expect(send).toHaveBeenCalledTimes(1);
+  const [command, options] = send.mock.calls[0] ?? [];
+  expect(send.mock.contexts[0]).toBe(route53Client(endpoint));
+  expect(command).toBeInstanceOf(ChangeResourceRecordSetsCommand);
+  expect(command?.input).toStrictEqual({
+    HostedZoneId: zoneId,
+    ChangeBatch: {
+      Changes: [
+        {
+          Action: 'CREATE',
+          ResourceRecordSet: {
+            Name: 'WWW.example.test.',
+            Type: 'A',
+            TTL: 300,
+            ResourceRecords: [{ Value: '192.0.2.1' }, { Value: '192.0.2.2' }],
+          },
+        },
+      ],
     },
-    expect.any(AbortSignal),
-  );
-  await act(async () => finish({ kind: 'changed' }));
+  });
+  expect(options).toEqual({ abortSignal: expect.any(AbortSignal) });
+  await act(async () => finish());
   expect(onChanged).toHaveBeenCalledExactlyOnceWith('WWW.example.test.', 'A');
 });
 
@@ -189,28 +203,34 @@ it('shows the read identity fixed and submits only the edit set', async () => {
   type(ttl, '90');
   type(value, '"changed"');
   await act(async () => fireEvent.click(submit));
-  expect(request).toHaveBeenCalledExactlyOnceWith(
-    endpoint,
-    zoneId,
-    'UPSERT',
-    {
-      Name: row.set.Name,
-      Type: row.set.Type,
-      TTL: 90,
-      ResourceRecords: [{ Value: '"changed"' }],
-      HealthCheckId: row.set.HealthCheckId,
+  expect(send).toHaveBeenCalledTimes(1);
+  const [command, options] = send.mock.calls[0] ?? [];
+  expect(send.mock.contexts[0]).toBe(route53Client(endpoint));
+  expect(command).toBeInstanceOf(ChangeResourceRecordSetsCommand);
+  expect(command?.input).toStrictEqual({
+    HostedZoneId: zoneId,
+    ChangeBatch: {
+      Changes: [
+        {
+          Action: 'UPSERT',
+          ResourceRecordSet: {
+            Name: row.set.Name,
+            Type: row.set.Type,
+            TTL: 90,
+            ResourceRecords: [{ Value: '"changed"' }],
+            HealthCheckId: row.set.HealthCheckId,
+          },
+        },
+      ],
     },
-    expect.any(AbortSignal),
-  );
+  });
+  expect(options).toEqual({ abortSignal: expect.any(AbortSignal) });
   expect(onChanged).toHaveBeenCalledExactlyOnceWith(row.name, row.type);
 });
 
 it('keeps the draft and renders a batch refusal as field text until Value changes', async () => {
   const message = 'Refused <mark>192.0.2.999</mark>';
-  request.mockResolvedValueOnce({
-    kind: 'batch-refused',
-    failure: { kind: 'other', operation: CHANGE_RECORDS, code: 'InvalidChangeBatch', message },
-  });
+  send.mockRejectedValueOnce({ Code: 'InvalidChangeBatch', $metadata: { httpStatusCode: 400 }, message });
   const { onChanged } = open();
   const { dialog, value, submit } = await controls();
   type(value, '192.0.2.999');
@@ -218,29 +238,36 @@ it('keeps the draft and renders a batch refusal as field text until Value change
   expect(await dialog.findByText(message)).toBeVisible();
   expect(dialog.queryByText('192.0.2.999', { selector: 'mark' })).toBeNull();
   expect(value).toHaveAccessibleDescription(message + ' One value per line.');
+  expect(value).toHaveFocus();
   expect(value).toHaveValue('192.0.2.999');
   expect(onChanged).not.toHaveBeenCalled();
   type(value, '192.0.2.1');
   expect(dialog.queryByText(message)).toBeNull();
 });
 
-const failures: [RequestFailure, string, string?][] = [
-  [
-    { kind: 'other', operation: CHANGE_RECORDS, code: 'InvalidInput', message: 'The record was refused' },
-    'InvalidInput',
-    'The record was refused',
-  ],
-  [{ kind: 'engine-did-not-answer', operation: CHANGE_RECORDS }, 'did not answer'],
-  [
-    { kind: 'emulator-did-not-answer', operation: CHANGE_RECORDS, message: 'Timed out' },
-    'The emulator did not answer',
-    'Timed out',
-  ],
-  [{ kind: 'not-implemented', operation: CHANGE_RECORDS }, 'Not implemented by the emulator'],
+const failures = [
+  {
+    kind: 'other',
+    error: { Code: 'InvalidInput', $metadata: { httpStatusCode: 400 }, message: 'The record was refused' },
+    text: 'InvalidInput',
+    message: 'The record was refused',
+  },
+  { kind: 'engine-did-not-answer', error: new TypeError('Failed to fetch'), text: 'did not answer' },
+  {
+    kind: 'emulator-did-not-answer',
+    error: { Code: 'EmulatorTimeout', $metadata: { httpStatusCode: 504 }, message: 'Timed out' },
+    text: 'The emulator did not answer',
+    message: 'Timed out',
+  },
+  {
+    kind: 'not-implemented',
+    error: { Code: 'NotImplemented', $metadata: { httpStatusCode: 501 } },
+    text: 'Not implemented by the emulator',
+  },
 ];
 
-it.each(failures)('shows the $kind failure inside the open dialog', async (failure, text, message) => {
-  request.mockRejectedValueOnce(new RequestError(failure));
+it.each(failures)('shows the $kind failure inside the open dialog', async ({ kind, error, text, message }) => {
+  send.mockRejectedValueOnce(error);
   const { onChanged } = open();
   const { dialog, value, submit } = await controls();
   type(value, '192.0.2.1');
@@ -249,7 +276,7 @@ it.each(failures)('shows the $kind failure inside the open dialog', async (failu
   expect(alert).toHaveTextContent(CHANGE_RECORDS);
   expect(alert).toHaveTextContent(text);
   if (message !== undefined) expect(alert).toHaveTextContent(message);
-  if (failure.kind === 'not-implemented') expect(submit).toBeDisabled();
+  if (kind === 'not-implemented') expect(submit).toBeDisabled();
   expect(value).toHaveValue('192.0.2.1');
   expect(onChanged).not.toHaveBeenCalled();
 });
@@ -262,7 +289,7 @@ it.each(['cancel', 'escape', 'close'] as const)('dismisses via %s and reopens wi
   else fireEvent.click(via === 'cancel' ? cancel : close);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(onDismiss).toHaveBeenCalledTimes(1);
-  expect(request).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Open' }));
   expect((await controls()).value).toHaveValue('');
 });
