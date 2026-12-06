@@ -258,7 +258,7 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
             connection={connection}
             tags={tags}
             things="rule tags"
-            disabled={!canManageTags}
+            disabled={!canManageTags && dialog?.kind !== 'tags'}
             onManage={() => {
               if (canManageTags && arn && tags.value !== undefined) {
                 setDialog({ kind: 'tags', arn, initial: tags.value });
