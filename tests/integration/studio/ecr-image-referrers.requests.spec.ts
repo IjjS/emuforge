@@ -201,10 +201,11 @@ test('studio.ecr-request-read-replication-status', async ({ ctx }) => {
   });
   expect(complete.registryId, "the registry is the emulator's account").toBe(registryId);
 
+  await g.listedInRegion(OTHER_REGION, name);
   await g.clearReplication();
-  const left = await g.deleteInRegion(OTHER_REGION, name);
+  await g.deleteInRegion(OTHER_REGION, name);
   expect(await g.replicationRules(), 'with the configuration cleared, the emulator reports no replication rule').toEqual(
     [],
   );
-  expect(left, `no repository ${name} left in ${OTHER_REGION}`).not.toContain(name);
+  expect(await g.namesInRegion(OTHER_REGION), `no repository ${name} left in ${OTHER_REGION}`).not.toContain(name);
 });

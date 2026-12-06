@@ -207,6 +207,17 @@ export function seeded(ctx: Ctx, port: number) {
     throw new EnvError(`a direct DescribeRepositories did not end in ${String(MOST_PAGES)} pages`);
   }
 
+  /** The names of the repositories a direct `DescribeRepositories` of `region` lists. */
+  async function listedIn(region: string): Promise<string[]> {
+    const other = new ECR(config(ctx, port, region));
+    try {
+      const listed = (await other.describeRepositories({ maxResults: 1000 })).repositories ?? [];
+      return listed.flatMap((held) => (held.repositoryName === undefined ? [] : [held.repositoryName]));
+    } finally {
+      other.destroy();
+    }
+  }
+
   /** The repository `name` as a direct read by name gives it; an environment failure when it gives none. */
   async function repository(name: string): Promise<HeldRepository> {
     const read = (await ecr.describeRepositories({ repositoryNames: [name] })).repositories?.[0];
@@ -531,29 +542,46 @@ export function seeded(ctx: Ctx, port: number) {
           .replicationStatuses ?? []
       );
     },
+    /** The names of the repositories a direct `DescribeRepositories` of `region` lists. */
+    async namesInRegion(region: string): Promise<string[]> {
+      return listedIn(region);
+    },
+    /**
+     * Reads `region` until a direct listing holds the repository `repositoryName`, and fails with the last listing when
+     * none does within `STATE_BOUND_MS` (a bound on the time, never the condition). The emulator can make a replica
+     * after the replication status it reports reads complete (whole check of issue 758).
+     */
+    async listedInRegion(region: string, repositoryName: string): Promise<void> {
+      let last: string[] = [];
+      const held = await waitFor(STATE_BOUND_MS, async () => {
+        last = await listedIn(region);
+        return last.includes(repositoryName) ? true : undefined;
+      });
+      if (held === undefined) {
+        throw new Error(
+          `${repositoryName} not listed in ${region} within ${String(STATE_BOUND_MS)} ms: ${JSON.stringify(last)}`,
+        );
+      }
+    },
     /**
      * Deletes the repository `repositoryName` of `region` directly, with `force`, each time that region lists it, until a
-     * listing of the region no longer holds it; the names of that listing. The emulator replicates after the status it
-     * reports reads complete, so the replica can appear after a first listing missed it (whole check of issue 758).
-     * `STATE_BOUND_MS` bounds the time, never the condition.
+     * listing misses it, within `STATE_BOUND_MS`; it does not wait for a repository that is not listed.
      */
-    async deleteInRegion(region: string, repositoryName: string): Promise<string[]> {
+    async deleteInRegion(region: string, repositoryName: string): Promise<void> {
       const other = new ECR(config(ctx, port, region));
       let last: string[] = [];
       try {
-        const settled = await waitFor(STATE_BOUND_MS, async () => {
-          const listed = (await other.describeRepositories({ maxResults: 1000 })).repositories ?? [];
-          last = listed.flatMap((held) => (held.repositoryName === undefined ? [] : [held.repositoryName]));
-          if (!last.includes(repositoryName)) return last;
+        const gone = await waitFor(STATE_BOUND_MS, async () => {
+          last = await listedIn(region);
+          if (!last.includes(repositoryName)) return true;
           await other.deleteRepository({ repositoryName, force: true });
           return undefined;
         });
-        if (settled === undefined) {
+        if (gone === undefined) {
           throw new Error(
             `${repositoryName} still listed in ${region} after ${String(STATE_BOUND_MS)} ms: ${JSON.stringify(last)}`,
           );
         }
-        return settled;
       } finally {
         other.destroy();
       }
