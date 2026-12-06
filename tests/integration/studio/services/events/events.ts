@@ -440,12 +440,21 @@ export function selectOf(scope: Locator): Locator {
 }
 
 /**
- * The label of the choice the select inside `scope` shows, for a select that shows its choice as an option (its
- * label above its description): the label alone, without the description.
+ * The label of the choice the select inside `scope` shows, for a select that shows a listed choice as an option (its
+ * label above its description): the label alone, without the description. A fixed choice, as "None", is drawn
+ * without the option's label part: read it with `fixedChoiceShown`.
  */
 export function chosenLabelOf(scope: Locator): Locator {
   return selectOf(scope).locator(OPTION_LABEL);
 }
+
+/** What a select shows for its fixed choice `label` with its description below it: both, whole, and nothing else. */
+export function fixedChoiceShown(label: string, description: string): RegExp {
+  return new RegExp(`^${escaped(label)}\\s*${escaped(description)}$`);
+}
+
+/** The description of the fixed choice "None" of a rule's "Role". */
+export const RULE_HAS_NO_ROLE = 'The rule has no role.';
 
 /** The content of the open dialog `dialog`, below its heading and above its actions. */
 export function dialogContent(dialog: Locator): Locator {

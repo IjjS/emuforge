@@ -32,12 +32,14 @@ import {
   expectTags,
   expectTargetIds,
   finish,
+  fixedChoiceShown,
   MANAGE_TAGS,
   MATCHED_EVENT,
   NONE,
   open,
   pairsIn,
   roleArnListed,
+  RULE_HAS_NO_ROLE,
   ruleDirect,
   rulePath,
   ruleSaved,
@@ -89,7 +91,7 @@ test('studio.events-edit-rule', async ({ ctx, page }) => {
       await expect(s.name(rule), 'the rule\'s name under "Rule name"').toHaveText(rule);
       await expect(s.description, 'the description').toHaveValue(before.Description ?? '');
       await expect(s.pattern, 'the pattern as the emulator stores it').toHaveValue(before.EventPattern ?? '');
-      await expect(chosenLabelOf(s.roleField), '"Role" on "None"').toHaveText(NONE);
+      await expect(selectOf(s.roleField), '"Role" on "None"').toHaveText(fixedChoiceShown(NONE, RULE_HAS_NO_ROLE));
     },
   );
 
