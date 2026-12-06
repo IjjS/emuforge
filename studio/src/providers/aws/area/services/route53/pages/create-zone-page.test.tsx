@@ -129,7 +129,8 @@ async function chooseVpc(id = 'vpc-1') {
 }
 
 const nameInput = () => screen.getByRole('textbox', { name: 'Name' });
-const commentInput = () => screen.getByRole('textbox', { name: 'Comment' });
+const COMMENT_LABEL = 'Comment - optional';
+const commentInput = () => screen.getByRole('textbox', { name: COMMENT_LABEL });
 const submit = () => screen.getByRole('button', { name: 'Create hosted zone' });
 const cancel = () => screen.getByRole('button', { name: 'Cancel' });
 const typeName = (value = 'Example.test') => fireEvent.change(nameInput(), { target: { value } });
@@ -150,7 +151,7 @@ it('opens on the Public form, with guidance and area help, without sending a req
   );
   expect(constraintOf('Name')).toHaveTextContent(NAME_RULE);
   expect(commentInput()).toHaveValue('');
-  expect(constraintOf('Comment')).toHaveTextContent(COMMENT_RULE);
+  expect(constraintOf(COMMENT_LABEL)).toHaveTextContent(COMMENT_RULE);
   expect(field('Type').getElement()).toHaveTextContent('Type');
   expect(screen.getByRole('radio', { name: 'Public' })).toBeChecked();
   expect(screen.getByRole('radio', { name: 'Public' })).toHaveAccessibleDescription(
@@ -242,9 +243,9 @@ it('focuses Comment before VPC when both are invalid, then focuses VPC after fix
   zoneType('Private');
   fireEvent.change(commentInput(), { target: { value: 'x'.repeat(257) } });
   fireEvent.click(submit());
-  expect(errorOf('Comment')).toHaveTextContent('The comment is longer than 256 characters.');
+  expect(errorOf(COMMENT_LABEL)).toHaveTextContent('The comment is longer than 256 characters.');
   expect(fieldIsFocused(commentInput()), 'commentInput has focus').toBe(true);
-  expect(constraintOf('Comment')).toHaveTextContent(COMMENT_RULE);
+  expect(constraintOf(COMMENT_LABEL)).toHaveTextContent(COMMENT_RULE);
   fireEvent.change(commentInput(), { target: { value: 'c' } });
   fireEvent.click(submit());
   expect(errorOf('VPC')).toHaveTextContent('Choose a VPC.');
