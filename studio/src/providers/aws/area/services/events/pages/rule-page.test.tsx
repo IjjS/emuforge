@@ -11,6 +11,11 @@ import { AreaLayout } from '../../../area-layout';
 import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, usePageFlash, type HandOverNote } from '../../../components/page-flash';
 import { PageResourcesContext } from '../../../components/page-resources';
+import { listResourceTags } from '../bus-api';
+import { PartialTagSaveError, saveBusTags } from '../bus-settings-api';
+import { editRulePath, rulePath } from '../format';
+import { testEventPattern } from '../pattern-test-api';
+import * as queries from '../queries';
 import { getRule, listRuleTargets, type RuleRead } from '../rule-api';
 import {
   DeleteAfterRemovalError,
@@ -19,9 +24,23 @@ import {
   removeRuleTarget,
   setRuleEnabled,
 } from '../rule-change-api';
-import { rulePath } from '../format';
-import { putRuleTargets } from '../target-api';
+import { putRuleTargets, saveTarget } from '../target-api';
 import { RulePage } from './rule-page';
+
+vi.mock('../bus-api', async (original) => ({
+  ...(await original<typeof import('../bus-api')>()),
+  listResourceTags: vi.fn(),
+}));
+
+vi.mock('../bus-settings-api', async (original) => ({
+  ...(await original<typeof import('../bus-settings-api')>()),
+  saveBusTags: vi.fn(),
+}));
+
+vi.mock('../pattern-test-api', async (original) => ({
+  ...(await original<typeof import('../pattern-test-api')>()),
+  testEventPattern: vi.fn(),
+}));
 
 vi.mock('../rule-api', async (original) => ({
   ...(await original<typeof import('../rule-api')>()),
@@ -39,6 +58,7 @@ vi.mock('../rule-change-api', async (original) => ({
 vi.mock('../target-api', async (original) => ({
   ...(await original<typeof import('../target-api')>()),
   putRuleTargets: vi.fn(),
+  saveTarget: vi.fn(),
 }));
 vi.mock('../target-sources', async (original) => ({
   ...(await original<typeof import('../target-sources')>()),
@@ -74,6 +94,10 @@ const changeState = vi.mocked(setRuleEnabled);
 const remove = vi.mocked(removeRuleTarget);
 const drop = vi.mocked(deleteRule);
 const add = vi.mocked(putRuleTargets);
+const edit = vi.mocked(saveTarget);
+const readTags = vi.mocked(listResourceTags);
+const writeTags = vi.mocked(saveBusTags);
+const testPattern = vi.mocked(testEventPattern);
 
 beforeEach(() => {
   read.mockReset();
@@ -82,9 +106,16 @@ beforeEach(() => {
   drop.mockReset();
   add.mockReset().mockResolvedValue(undefined);
   readTargets.mockReset().mockResolvedValue([]);
+  edit.mockReset().mockResolvedValue({ kind: 'saved' });
+  readTags.mockReset().mockResolvedValue({});
+  writeTags.mockReset().mockResolvedValue(undefined);
+  testPattern.mockReset().mockResolvedValue({ kind: 'matches' });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function open() {
   const resources = vi.fn();
@@ -128,6 +159,7 @@ it('uses the address to read the rule before reading its targets', async () => {
   expect(resources).toHaveBeenCalledWith({ word: 'targets' });
   await waitFor(() => expect(read).toHaveBeenCalledWith(engineOrigin, '..', '.', expect.any(AbortSignal)));
   expect(readTargets).not.toHaveBeenCalled();
+  expect(readTags).not.toHaveBeenCalled();
   expect(page.findStatusIndicator()?.getElement().textContent).toBe('Loading rule');
 
   finishRead(found);
@@ -204,8 +236,8 @@ const refused = (operation: string, message: string) =>
 
 type Page = ReturnType<typeof createWrapper>;
 
-const headerPositions = { switch: 0, add: 1, delete: 2 };
-const headerLabels = { switch: 'Disable', add: 'Add target', delete: 'Delete rule' };
+const headerPositions = { switch: 0, edit: 1, add: 2, delete: 3 };
+const headerLabels = { switch: 'Disable', edit: 'Edit rule', add: 'Add target', delete: 'Delete rule' };
 type HeaderAction = keyof typeof headerPositions;
 
 function headerAction(page: Page, action: HeaderAction, label = headerLabels[action]) {
@@ -252,7 +284,7 @@ async function confirmRemove(page: Page) {
 
 async function openRemove(page: Page) {
   const button = await waitFor(() => {
-    const action = page.findTable()?.findBodyCell(1, 5)?.findButton();
+    const action = page.findTable()?.findBodyCell(1, 5)?.findButton('[aria-label^="Remove target "]');
     if (!action || action.isDisabled()) throw new Error('Expected an enabled target Remove button');
     return action;
   });
@@ -917,4 +949,320 @@ it('offers Add target on a linked rule and on returning to the original rule', a
   fireEvent.click(frame.ui.getByTestId('open-original-rule'));
   await readyOffered(frame.page);
   expectNoHandOverWarning(frame.page);
+});
+
+async function openEditTarget(page: Page, id: string) {
+  const edit = await waitFor(() => {
+    const button = page.findButton(`[aria-label="Edit target ${id}"]`);
+    if (!button || button.isDisabled()) throw new Error('Expected an enabled target Edit button');
+    return button;
+  });
+  act(() => edit.click());
+  const dialog = await modal(page);
+  expect(dialog.findHeader()?.getElement()).toHaveTextContent(`Edit target ${id}`);
+  return within(dialog.getElement());
+}
+
+function tagsTable(page: Page) {
+  const table = page
+    .findAllTables()
+    .find(
+      (candidate) => candidate.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === 'Tags',
+    );
+  if (!table) throw new Error('Expected the Tags table');
+  return table;
+}
+
+function manageButton(page: Page) {
+  const button = tagsTable(page).findHeaderSlot()?.findButton();
+  if (!button) throw new Error('Expected Manage tags');
+  expect(button.getElement()).toHaveAccessibleName('Manage tags');
+  return button;
+}
+
+async function openTags(page: Page) {
+  const manage = await waitFor(() => {
+    const button = manageButton(page);
+    expect(button.isDisabled()).toBe(false);
+    return button;
+  });
+  act(() => manage.click());
+  const dialog = await modal(page);
+  expect(dialog.findHeader()?.getElement()).toHaveTextContent(/^Manage tags of \.$/);
+  return within(dialog.getElement());
+}
+
+function submit(form: ReturnType<typeof within>) {
+  fireEvent.click(form.getByRole('button', { name: 'Save' }));
+}
+
+function changeTagValue(form: ReturnType<typeof within>, value: string) {
+  const valueField = form.getAllByRole('textbox', { name: 'Value' })[0];
+  if (!valueField) throw new Error('Expected a tag value field');
+  fireEvent.change(valueField, { target: { value } });
+}
+
+it('links to Edit rule between Disable and Add target and blocks it during a switch', async () => {
+  const pending = deferred<undefined>();
+  read.mockResolvedValue(found);
+  changeState.mockReturnValueOnce(pending.promise);
+  const { page, container } = open();
+  expect(within(container).queryByRole('link', { name: 'Edit rule' })).toBeNull();
+  const edit = await waitFor(() => headerAction(page, 'edit'));
+  expect(edit.getElement()).toHaveAttribute('href', editRulePath('..', '.'));
+  expect(edit.isDisabled()).toBe(false);
+  fireEvent.click(headerButton(page, 'switch'));
+  expect(headerAction(page, 'edit').isDisabled()).toBe(true);
+  await act(async () => pending.resolve(undefined));
+  await waitFor(() => expect(headerAction(page, 'edit').isDisabled()).toBe(false));
+});
+
+const constantTarget = { ...topic, Input: '{"before":true}' };
+const updatedTarget = { ...topic, Input: '{"after":true}' };
+const initialTags = { team: 'before' };
+const updatedTags = { team: 'after' };
+
+it('edits the selected target, flashes success and reads only the targets again', async () => {
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValueOnce([queue, constantTarget]).mockResolvedValueOnce([queue, updatedTarget]);
+  const frame = openFrame({ path: destination });
+  const form = await openEditTarget(frame.page, topic.Id);
+  const json = form.getByRole('textbox', { name: 'JSON text' });
+  expect(json).toHaveValue(constantTarget.Input);
+  fireEvent.change(json, { target: { value: updatedTarget.Input } });
+  submit(form);
+  await waitFor(() => {
+    expect(frame.page.findModal()).toBeNull();
+    expect(frame.page.findTable()?.getElement()).toHaveTextContent(updatedTarget.Input);
+  });
+  expect(edit).toHaveBeenCalledExactlyOnceWith(
+    engineOrigin,
+    '..',
+    '.',
+    expect.objectContaining({ id: topic.Id }),
+    expect.any(AbortSignal),
+  );
+  expect(frame.page.findFlashbar()?.getElement()).toHaveTextContent('Target topic saved.');
+  expect(readTargets).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledOnce();
+  expect(readTags).toHaveBeenCalledOnce();
+});
+
+it('makes Edit target Save unavailable from the handed-over PutTargets refusal', async () => {
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValueOnce([queue]);
+  const frame = openFrame();
+  frame.handOver();
+  const form = await openEditTarget(frame.page, queue.Id);
+  const save = form.getByRole('button', { name: 'Save' });
+  expect(save).toBeDisabled();
+  fireEvent.click(save);
+  expect(form.getByText(/Not implemented by the emulator/)).toBeVisible();
+  expect(edit).not.toHaveBeenCalled();
+});
+
+it('loads tags by the rule ARN and enables Manage tags after an empty read', async () => {
+  const pending = deferred<Record<string, string>>();
+  read.mockResolvedValue(found);
+  readTags.mockReturnValueOnce(pending.promise);
+  const { page } = open();
+  await waitFor(() => expect(tagsTable(page).findLoadingText()?.getElement()).toHaveTextContent('Loading tags'));
+  expect(readTags).toHaveBeenCalledExactlyOnceWith(engineOrigin, arn, expect.any(AbortSignal));
+  expect(manageButton(page).isDisabled()).toBe(true);
+  await act(async () => pending.resolve({}));
+  await waitFor(() => expect(tagsTable(page).findEmptySlot()?.getElement()).toHaveTextContent(/^No tags$/));
+  expect(manageButton(page).isDisabled()).toBe(false);
+});
+
+it.each([
+  [refused('ListTagsForResource', 'Tag read refused'), 'The rule tags could not be read'],
+  [new RequestError({ kind: 'not-implemented', operation: 'ListTagsForResource' }), 'Not implemented by the emulator'],
+])('shows the tag read failure and retries just the tags', async (error, message) => {
+  read.mockResolvedValue(found);
+  readTags.mockRejectedValueOnce(error).mockResolvedValueOnce(initialTags);
+  const { page } = open();
+  await waitFor(() => expect(tagsTable(page).findEmptySlot()?.getElement()).toHaveTextContent(message));
+  expect(manageButton(page).isDisabled()).toBe(true);
+  act(() => {
+    const retry = tagsTable(page).findEmptySlot()?.findButton();
+    expect(retry?.getElement()).toHaveAccessibleName('Retry');
+    retry?.click();
+  });
+  await waitFor(() => expect(tagsTable(page).getElement()).toHaveTextContent('before'));
+  expect(readTags).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledOnce();
+  expect(readTargets).toHaveBeenCalledOnce();
+});
+
+it('opens Manage tags on the stored tags, flashes success and reads only the tags again', async () => {
+  read.mockResolvedValue(found);
+  readTags.mockResolvedValueOnce(initialTags).mockResolvedValueOnce(updatedTags);
+  const frame = openFrame({ path: destination });
+  const form = await openTags(frame.page);
+  expect(form.getByRole('textbox', { name: 'Key' })).toHaveValue('team');
+  expect(form.getByRole('textbox', { name: 'Value' })).toHaveValue('before');
+  changeTagValue(form, 'after');
+  submit(form);
+  await waitFor(() => {
+    expect(frame.page.findModal()).toBeNull();
+    expect(tagsTable(frame.page).findBodyCell(1, 2)?.getElement()).toHaveTextContent(/^after$/);
+  });
+  expect(frame.page.findFlashbar()?.getElement()).toHaveTextContent('Tags of . saved.');
+  expect(writeTags).toHaveBeenCalledExactlyOnceWith(
+    engineOrigin,
+    arn,
+    { remove: [], put: updatedTags },
+    expect.any(AbortSignal),
+  );
+  expect(readTags).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledOnce();
+  expect(readTargets).toHaveBeenCalledOnce();
+});
+
+it('leaves a partial tag save open and shows the latest tags behind the dialog', async () => {
+  read.mockResolvedValue(found);
+  readTags.mockResolvedValueOnce({ obsolete: 'remove', team: 'before' }).mockResolvedValueOnce({
+    team: 'before',
+    external: 'new',
+  });
+  writeTags.mockRejectedValueOnce(new PartialTagSaveError(refused('TagResource', 'Tag write refused')));
+  const { page, show } = open();
+  const form = await openTags(page);
+  const row = page.findModal()?.findContent().findAttributeEditor()?.findRow(1);
+  expect(row?.findField(1)?.findControl()?.findInput()?.findNativeInput().getElement()).toHaveValue('obsolete');
+  act(() => row?.findRemoveButton()?.click());
+  changeTagValue(form, 'after');
+  submit(form);
+
+  expect(await form.findByText('TagResource failed')).toBeVisible();
+  expect(form.getByText('The removed tags were saved. The added and changed tags were not.')).toBeVisible();
+  await waitFor(() => expect(tagsTable(page).getElement()).toHaveTextContent('external'));
+  expect(tagsTable(page).getElement()).not.toHaveTextContent('obsolete');
+  expect(form.getByRole('textbox', { name: 'Value' })).toHaveValue('after');
+  expect(readTags).toHaveBeenCalledTimes(2);
+  expect(show).not.toHaveBeenCalled();
+});
+
+it('keeps Manage tags Save unavailable after TagResource answers 501', async () => {
+  read.mockResolvedValue(found);
+  readTags.mockResolvedValue(initialTags);
+  writeTags.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'TagResource' }));
+  const { page } = open();
+  const form = await openTags(page);
+  changeTagValue(form, 'after');
+  submit(form);
+  expect(await form.findByText(/Not implemented by the emulator/)).toBeVisible();
+  expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+  fireEvent.click(form.getByRole('button', { name: 'Cancel' }));
+  const reopened = await openTags(page);
+  expect(reopened.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(writeTags).toHaveBeenCalledOnce();
+});
+
+function useImmediateRead<T>(
+  read: { value: T | undefined; loading: boolean; failure: RequestFailure | undefined; refresh: () => void },
+  answer: () => T,
+) {
+  const [fresh, setFresh] = useState<T>();
+  return { ...read, value: fresh ?? read.value, refresh: () => setFresh(answer()) };
+}
+
+it('retains the target flash when the targets read answers before the dialog closes', async () => {
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValueOnce([constantTarget]);
+  const readTargetsHook = queries.useRuleTargets;
+  const answer = vi.fn(() => {
+    expect(page.findModal()?.getElement()).toBeVisible();
+    expect(show).toHaveBeenCalledOnce();
+    return [updatedTarget];
+  });
+  vi.spyOn(queries, 'useRuleTargets').mockImplementation(function useRuleTargets(...args) {
+    return useImmediateRead(readTargetsHook(...args), answer);
+  });
+
+  const { page, show } = open();
+  const form = await openEditTarget(page, topic.Id);
+  fireEvent.change(form.getByRole('textbox', { name: 'JSON text' }), { target: { value: updatedTarget.Input } });
+  submit(form);
+  await waitFor(() => expect(page.findTable()?.getElement()).toHaveTextContent(updatedTarget.Input));
+  expect(answer).toHaveBeenCalledOnce();
+  expect(page.findModal()).toBeNull();
+  expect(flashText(show)).toBe('Target topic saved.');
+});
+
+it('retains the tags flash when the tags read answers before the dialog closes', async () => {
+  read.mockResolvedValue(found);
+  readTags.mockResolvedValueOnce(initialTags);
+  const readTagsHook = queries.useResourceTags;
+  const answer = vi.fn(() => {
+    expect(page.findModal()?.getElement()).toBeVisible();
+    expect(show).toHaveBeenCalledOnce();
+    return updatedTags;
+  });
+  vi.spyOn(queries, 'useResourceTags').mockImplementation(function useResourceTags(...args) {
+    return useImmediateRead(readTagsHook(...args), answer);
+  });
+
+  const { page, show } = open();
+  const form = await openTags(page);
+  changeTagValue(form, 'after');
+  submit(form);
+  await waitFor(() => expect(tagsTable(page).findBodyCell(1, 2)?.getElement()).toHaveTextContent(/^after$/));
+  expect(answer).toHaveBeenCalledOnce();
+  expect(page.findModal()).toBeNull();
+  expect(flashText(show)).toBe('Tags of . saved.');
+});
+
+it.each(['{"source":["orders"]}', undefined])(
+  'starts Test pattern with the stored pattern %s and performs no resource reads after testing',
+  async (pattern) => {
+    read.mockResolvedValue({
+      ...found,
+      rule: { ...found.rule, EventPattern: pattern, ScheduleExpression: pattern ? undefined : 'rate(1 minute)' },
+    });
+    const { container } = open();
+    const content = within(container);
+    expect(await content.findByRole('heading', { name: 'Test pattern' })).toBeVisible();
+    const field = content.getByRole('textbox', { name: 'Event pattern' });
+    expect(field).toHaveValue(pattern ?? '');
+    if (!pattern) fireEvent.change(field, { target: { value: '{}' } });
+    const event = content.getByRole<HTMLTextAreaElement>('textbox', { name: 'Event' });
+    fireEvent.click(content.getByRole('button', { name: 'Test' }));
+    expect(
+      await content.findByText('The event matches the pattern.', { selector: 'div:not([aria-live])' }),
+    ).toBeVisible();
+    expect(testPattern).toHaveBeenCalledExactlyOnceWith(
+      engineOrigin,
+      pattern ?? '{}',
+      event.value,
+      expect.any(AbortSignal),
+    );
+    expect(read).toHaveBeenCalledOnce();
+    expect(readTargets).toHaveBeenCalledOnce();
+    expect(readTags).toHaveBeenCalledOnce();
+  },
+);
+
+it('disables the rule, target and tag actions while a dialog is open', async () => {
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValue([queue]);
+  const { page } = open();
+  await waitFor(() => expect(manageButton(page).isDisabled()).toBe(false));
+
+  await openEditTarget(page, queue.Id);
+  for (const action of ['switch', 'edit', 'add', 'delete'] as const) {
+    expect(headerAction(page, action).isDisabled()).toBe(true);
+  }
+  expect(manageButton(page).isDisabled()).toBe(true);
+  expect(page.findButton('[aria-label="Remove target queue"]')?.isDisabled()).toBe(true);
+  expect(page.findButton('[aria-label="Remove target queue"]')?.getElement()).toHaveAccessibleDescription(
+    'Another action is in progress.',
+  );
+  expect(page.findAllModals()).toHaveLength(1);
+
+  cancelDialog(await modal(page));
+  await waitFor(() => expect(manageButton(page).isDisabled()).toBe(false));
+  const form = await openTags(page);
+  expect(form.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(page.findButton('[aria-label="Edit target queue"]')?.isDisabled()).toBe(true);
 });

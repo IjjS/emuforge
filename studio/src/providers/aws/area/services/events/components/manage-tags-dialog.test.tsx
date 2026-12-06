@@ -36,7 +36,10 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-async function open(initialTags: Record<string, string> = initial) {
+async function open(
+  initialTags: Record<string, string> = initial,
+  { header = 'Manage tags', things = 'event bus tags' } = {},
+) {
   const onSaved = vi.fn();
   const onDismiss = vi.fn();
   const onUnavailable = vi.fn();
@@ -48,6 +51,8 @@ async function open(initialTags: Record<string, string> = initial) {
       <AreaRootContext.Provider value={root}>
         <div ref={root}>
           <ManageTagsDialog
+            header={header}
+            things={things}
             connection={{ engineOrigin: endpoint, result: undefined }}
             endpoint={endpoint}
             arn={arn}
@@ -363,4 +368,25 @@ it.each(['UntagResource', 'TagResource'] as const)('shows %s as unavailable afte
   expect(onSaved).not.toHaveBeenCalled();
   save.click();
   expect(write).toHaveBeenCalledOnce();
+});
+
+it('uses the supplied header and resource words if the tags cannot be read again', async () => {
+  write.mockRejectedValueOnce(refusal('TagResource'));
+  listTags.mockResolvedValueOnce(initial).mockRejectedValueOnce(
+    new RequestError({
+      kind: 'other',
+      operation: 'ListTagsForResource',
+      code: 'ReadError',
+      message: 'Read failed',
+    }),
+  );
+  const { modal, editor, save } = await open(initial, { header: 'Manage tags of route', things: 'rule tags' });
+  expect(modal.findHeader()?.getElement()).toHaveTextContent(/^Manage tags of route$/);
+  change(editor, 1, 2, 'changed');
+  save.click();
+  await waitFor(() =>
+    expect(modal.findContent().findStatusIndicator()?.getElement()).toHaveTextContent(
+      'The rule tags could not be read',
+    ),
+  );
 });
