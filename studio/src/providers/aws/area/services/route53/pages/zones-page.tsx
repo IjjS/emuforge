@@ -22,7 +22,7 @@ import { useHostedZoneListing } from '../queries';
 import type { HostedZoneRow } from '../zones-api';
 
 const NAME_MIN_WIDTH = '38ch';
-const ID_MIN_WIDTH = '34ch';
+const ID_MIN_WIDTH = '33ch';
 
 export function ZonesPage({ connection }: { connection: AreaConnection }) {
   useShowsResources('hosted zones');
