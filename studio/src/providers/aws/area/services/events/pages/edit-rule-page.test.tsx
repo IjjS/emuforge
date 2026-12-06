@@ -404,16 +404,21 @@ it('tests the form pattern in its container and shows a refusal until the patter
   testPattern.mockRejectedValueOnce(refusal('InvalidEventPatternException', 'Test refused the pattern'));
   const patternContainer = createWrapper(input).findClosestContainer()?.getElement();
   if (!patternContainer) throw new Error('Expected the pattern container');
-  fireEvent.click(within(patternContainer).getByRole('button', { name: 'Test' }));
+  expect(within(patternContainer).getByRole('heading', { level: 3, name: 'Test pattern' })).toBeVisible();
+  const test = within(patternContainer).getByRole('button', { name: 'Test' });
+  act(() => test.focus());
+  fireEvent.click(test);
 
   expect(testPattern).toHaveBeenCalledExactlyOnceWith({ EventPattern: entered, Event: page.textbox('Event').value });
   await screen.findByText(/Test refused the pattern/);
   expect(page.field('Event pattern').findError()?.getElement()).toHaveTextContent('Test refused the pattern');
+  expect(input).toHaveFocus();
   change(page.textbox('Description'), 'Edited');
   expect(page.field('Event pattern').findError()?.getElement()).toHaveTextContent('Test refused the pattern');
   change(input, pattern);
   expect(page.field('Event pattern').findError()).toBeNull();
   fireEvent.click(radio('Schedule'));
+  expect(screen.queryByRole('heading', { name: 'Test pattern' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
   expect(put).not.toHaveBeenCalled();
 });
