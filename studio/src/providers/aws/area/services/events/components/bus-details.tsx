@@ -6,15 +6,13 @@ import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import Table from '@cloudscape-design/components/table';
-import { useEffect } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
 import { ValueText } from '../../../components/value-text';
 import type { useResourceTags } from '../queries';
+import { TagsTable } from './tags-table';
 
 interface BusDetailsProps {
   connection: AreaConnection;
@@ -37,14 +35,7 @@ export function BusDetails({
   manageTagsDisabled,
   onManageTags,
 }: BusDetailsProps) {
-  const [announcement, announce] = useAnnouncer();
-  const failure = tags.failure && readFailureState(tags.failure, connection, 'event bus tags');
-  const message = failure?.firstText ?? '';
   const deadLetterArn = bus.DeadLetterConfig?.Arn;
-
-  useEffect(() => {
-    announce(message);
-  }, [announce, message]);
 
   return (
     <SpaceBetween size="m">
@@ -123,44 +114,13 @@ export function BusDetails({
           </SpaceBetween>
         )}
       </Container>
-      <Table
-        ariaLabels={{ tableLabel: 'Tags' }}
-        header={
-          <Header
-            variant="h2"
-            actions={
-              <Button disabled={manageTagsDisabled} onClick={onManageTags}>
-                Manage tags
-              </Button>
-            }
-          >
-            Tags
-          </Header>
-        }
-        items={Object.entries(tags.value ?? {}).map(([key, value]) => ({ key, value }))}
-        trackBy="key"
-        columnDefinitions={[
-          {
-            id: 'key',
-            header: 'Key',
-            isRowHeader: true,
-            minWidth: '28ch',
-            cell: ({ key }) => <ValueText kind="name" value={key} />,
-          },
-          { id: 'value', header: 'Value', cell: ({ value }) => <ValueText kind="text" value={value} /> },
-        ]}
-        wrapLines
-        loading={tags.loading}
-        loadingText="Loading tags"
-        empty={
-          failure === undefined ? (
-            <Box textAlign="center">No tags</Box>
-          ) : (
-            <ReadFailure state={failure} onRetry={tags.refresh} />
-          )
-        }
+      <TagsTable
+        connection={connection}
+        tags={tags}
+        things="event bus tags"
+        disabled={manageTagsDisabled}
+        onManage={onManageTags}
       />
-      {announcement}
     </SpaceBetween>
   );
 }
