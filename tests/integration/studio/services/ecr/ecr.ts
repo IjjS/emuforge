@@ -1,5 +1,6 @@
-// The screens of ECR as the browser checks read them (test-criteria/ecr.md, issues 74 and 757;
-// `ecr-repositories.spec.ts`, `ecr-policies.spec.ts`): the addresses of S1 to S6, their words, and readers of what a
+// The screens of ECR as the browser checks read them (test-criteria/ecr.md, issues 74, 757 and 758;
+// `ecr-repositories.spec.ts`, `ecr-policies.spec.ts`, `ecr-image.spec.ts`): the addresses of S1 to S6 and of an
+// image's own page, their words, and readers of what a
 // screen shows. The emulator side is `ecr-direct.ts`.
 //
 // What is inside a Cloudscape component (a table's rows and cells, its pagination, a flash, a modal, a radio group's
@@ -396,4 +397,64 @@ export function previewTable(part: Locator): Locator {
 /** The field the open dialog is confirmed in, by its label. */
 export function confirmField(page: Page, label: string): Locator {
   return dialogOf(page).content.getByRole('textbox', { name: label, exact: true });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// An image's own page (issue 758).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The page of the image `digest` of the repository `name`. */
+export function imagePath(name: string, digest: string): string {
+  return `/aws/ecr/repositories/image?name=${encodeURIComponent(name)}&digest=${encodeURIComponent(digest)}`;
+}
+
+export const DETAILS = 'Details';
+export const TAGS = 'Tags';
+export const MANIFEST = 'Manifest';
+export const IMAGES = 'Images';
+export const REMOVE_TAG = 'Remove tag';
+
+/** The words the image's page shows for an image's status; any other value is shown as it came. */
+const STATUS_WORDS: Readonly<Record<string, string>> = {
+  ACTIVE: 'Active',
+  ARCHIVED: 'Archived',
+  ACTIVATING: 'Activating',
+};
+
+/** An image's status of a direct answer as the image's page writes it. */
+export function statusText(status: string | undefined): string {
+  return status === undefined ? '-' : (STATUS_WORDS[status] ?? status);
+}
+
+const sizeNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2, useGrouping: false });
+
+/** A size of a direct answer as the image's page writes it: decimal units, at most two decimals, no grouping. */
+export function imageSizeText(bytes: number | undefined): string {
+  if (bytes === undefined) return '-';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let size = bytes;
+  let unit = 0;
+  while (size >= 1000 && unit < units.length - 1) {
+    size /= 1000;
+    unit += 1;
+  }
+  return `${sizeNumber.format(size)} ${units[unit]}`;
+}
+
+/** The link of the image `digest` in the Images table of a repository's page: the digest's own text. */
+export function digestLink(main: Locator, digest: string): Locator {
+  return tableOf(main, IMAGES).getByRole('link', { name: digest, exact: true });
+}
+
+/** The button `name` of the row of `table` whose `column` is `value`. */
+export async function rowButton(table: Locator, column: string, value: string, name: string): Promise<Locator> {
+  const index = (await rowsOf(table)).findIndex((row) => row[column] === value);
+  if (index < 0) throw new Error(`the table shows no row whose "${column}" is ${value}`);
+  return table.locator(TABLE_ROWS).nth(index).getByRole('button', { name, exact: true });
+}
+
+/** The manifest text the Manifest section shows, character for character; `null` while it shows none. */
+export async function manifestShown(section: Locator): Promise<string | null> {
+  const pane = section.getByRole('region', { name: 'Manifest text' }).locator('pre');
+  return (await pane.count()) === 0 ? null : pane.textContent();
 }
