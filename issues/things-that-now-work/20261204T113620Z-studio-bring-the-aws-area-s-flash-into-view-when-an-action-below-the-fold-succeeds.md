@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|aws-area-flash|out-of-view
-Issue-Check-Ids:
+Issue-Check-Ids: 772
 Issue-Commit: 4af58c43b7ac249b11925a5e5cbf66424c4e869e
 
 # Bring the AWS area's flash into view when an action below the fold succeeds

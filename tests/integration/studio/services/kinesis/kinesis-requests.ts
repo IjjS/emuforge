@@ -74,6 +74,20 @@ export interface RecordsPage {
   childShardIds: string[];
 }
 
+/** A consumer as Studio reads it (`consumer-api.ts`, issue 766). */
+export interface ConsumerRow {
+  name: string;
+  arn: string;
+  status: string | undefined;
+  registeredAt: Date | undefined;
+}
+
+export type ConsumerRead = { found: true; consumer: ConsumerRow & { streamArn: string | undefined } } | { found: false };
+
+export type RegisterResult =
+  | { kind: 'registered'; consumer: ConsumerRow }
+  | { kind: 'in-use'; failure: { kind: string; code?: string; message?: string } };
+
 /** The request functions of Kinesis's screens and the functions of theirs that read an answer. */
 export interface Api {
   // streams-api.ts, stream-api.ts
@@ -105,6 +119,20 @@ export interface Api {
     s: AbortSignal,
   ): Promise<{ shardId: string; sequenceNumber: string }>;
   recordData(bytes: Uint8Array): { kind: 'text' | 'base64'; value: string };
+  // consumer-api.ts
+  listConsumers(e: string, streamArn: string, token: string | undefined, s: AbortSignal): Promise<TokenPage<ConsumerRow>>;
+  readConsumer(e: string, streamArn: string, name: string, s: AbortSignal): Promise<ConsumerRead>;
+  registerConsumer(
+    e: string,
+    streamArn: string,
+    name: string,
+    tags: readonly StudioTag[],
+    s: AbortSignal,
+  ): Promise<RegisterResult>;
+  deregisterConsumer(e: string, consumerArn: string, s: AbortSignal): Promise<void>;
+  listConsumerTags(e: string, consumerArn: string, s: AbortSignal): Promise<StudioTag[]>;
+  tagConsumer(e: string, consumerArn: string, tags: Record<string, string>, s: AbortSignal): Promise<void>;
+  untagConsumer(e: string, consumerArn: string, keys: string[], s: AbortSignal): Promise<void>;
   // format.ts, stream-format.ts
   statusText(status: string | undefined): string;
   modeText(mode: string | undefined): string;
@@ -127,6 +155,7 @@ const MODULES = [
   'record-data',
   'format',
   'stream-format',
+  'consumer-api',
 ];
 
 /** Studio's Kinesis modules, loaded and read as one. */
@@ -142,6 +171,21 @@ export function seeded(ctx: Ctx, tag: string): Given {
 
 /** The time of a date as a number, for a comparison of two instants. */
 export const time = (date: Date | undefined): number | undefined => date?.getTime();
+
+/** A found consumer of a `readConsumer`; the check fails when it was not found. */
+export function foundConsumer(read: ConsumerRead, name: string): ConsumerRow & { streamArn: string | undefined } {
+  if (!read.found) throw new Error(`readConsumer of ${name}: not found`);
+  return read.consumer;
+}
+
+/** The failure a request function threw (`RequestError.failure`); the check fails when it threw something else. */
+export function failureOf(error: unknown): { kind: string; code?: string; message?: string } {
+  const failure = (error as { failure?: unknown } | null)?.failure;
+  if (typeof failure !== 'object' || failure === null || typeof (failure as { kind?: unknown }).kind !== 'string') {
+    throw new Error(`the request function threw no request failure: ${String(error)}`);
+  }
+  return failure as { kind: string; code?: string; message?: string };
+}
 
 /** A found stream of a `readStream`; the check fails when it was not found. */
 export function found(read: StreamRead, name: string): StreamDetails {
