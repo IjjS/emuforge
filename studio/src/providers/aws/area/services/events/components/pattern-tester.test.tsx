@@ -139,11 +139,15 @@ it.each([
   render(<PatternTester {...properties} ownPatternField />);
   await act(() => clickTest());
   expect(textField(label)).toHaveAccessibleDescription(`${code}: Refused by the emulator.`);
+  if (field === 'pattern') {
+    change('Event', '{}');
+    expect(textField(label)).toHaveAccessibleDescription(`${code}: Refused by the emulator.`);
+  }
   change(label, '{}');
   expect(textField(label)).not.toHaveAccessibleDescription();
 });
 
-it('reports a pattern error to the owning form and clears it when the form edits its pattern', async () => {
+it('keeps a shared pattern refusal through event edits and retests until the pattern changes', async () => {
   const onPatternError = vi.fn();
   testPattern.mockResolvedValueOnce({
     kind: 'refused',
@@ -155,9 +159,13 @@ it('reports a pattern error to the owning form and clears it when the form edits
       message: 'Invalid match.',
     },
   });
-  const { rerender } = render(<PatternTester {...properties} onPatternError={onPatternError} />);
+  const { rerender } = render(<PatternTester {...properties} pattern="{}" onPatternError={onPatternError} />);
   expect(screen.queryByRole('textbox', { name: 'Event pattern' })).not.toBeInTheDocument();
   await act(() => clickTest());
+  expect(onPatternError).toHaveBeenCalledExactlyOnceWith('InvalidEventPatternException: Invalid match.');
+  change('Event', '{');
+  clickTest();
+  expect(textField('Event')).toHaveAccessibleDescription('Enter the event as a JSON object.');
   expect(onPatternError).toHaveBeenCalledExactlyOnceWith('InvalidEventPatternException: Invalid match.');
   rerender(<PatternTester {...properties} pattern="" onPatternError={onPatternError} />);
   expect(onPatternError).toHaveBeenLastCalledWith(undefined);

@@ -8,6 +8,9 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
 import type { useResourceTags } from '../queries';
+import { useOverflowHint } from '../use-overflow-hint';
+
+const OVERFLOW_HINT = 'Scroll sideways to see tag values.';
 
 interface TagsTableProps {
   connection: AreaConnection;
@@ -19,6 +22,8 @@ interface TagsTableProps {
 
 export function TagsTable({ connection, tags, things, disabled, onManage }: TagsTableProps) {
   const [announcement, announce] = useAnnouncer();
+  const items = Object.entries(tags.value ?? {}).map(([key, value]) => ({ key, value }));
+  const { tableSection, showOverflow } = useOverflowHint(!tags.loading && items.length > 0);
   const failure = tags.failure && readFailureState(tags.failure, connection, things);
   const message = failure?.firstText ?? '';
 
@@ -27,12 +32,13 @@ export function TagsTable({ connection, tags, things, disabled, onManage }: Tags
   }, [announce, message]);
 
   return (
-    <>
+    <div ref={tableSection}>
       <Table
-        ariaLabels={{ tableLabel: 'Tags' }}
+        ariaLabels={{ tableLabel: showOverflow ? `Tags. ${OVERFLOW_HINT}` : 'Tags' }}
         header={
           <Header
             variant="h2"
+            description={showOverflow ? OVERFLOW_HINT : undefined}
             actions={
               <Button disabled={disabled} onClick={onManage}>
                 Manage tags
@@ -42,7 +48,7 @@ export function TagsTable({ connection, tags, things, disabled, onManage }: Tags
             Tags
           </Header>
         }
-        items={Object.entries(tags.value ?? {}).map(([key, value]) => ({ key, value }))}
+        items={items}
         trackBy="key"
         columnDefinitions={[
           {
@@ -52,7 +58,16 @@ export function TagsTable({ connection, tags, things, disabled, onManage }: Tags
             minWidth: '28ch',
             cell: ({ key }) => <ValueText kind="name" value={key} />,
           },
-          { id: 'value', header: 'Value', cell: ({ value }) => <ValueText kind="text" value={value} /> },
+          {
+            id: 'value',
+            header: 'Value',
+            width: '40%',
+            cell: ({ value }) => (
+              <div style={{ contain: 'inline-size' }}>
+                <ValueText kind="text" value={value} />
+              </div>
+            ),
+          },
         ]}
         wrapLines
         loading={tags.loading}
@@ -66,6 +81,6 @@ export function TagsTable({ connection, tags, things, disabled, onManage }: Tags
         }
       />
       {announcement}
-    </>
+    </div>
   );
 }

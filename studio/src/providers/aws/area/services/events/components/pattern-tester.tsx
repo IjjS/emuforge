@@ -26,7 +26,7 @@ interface PatternTesterProps {
 
 type TestState =
   | { kind: 'pending' }
-  | { kind: 'field-errors'; pattern?: string; event?: string }
+  | { kind: 'event-error'; text: string }
   | { kind: 'result'; text: string }
   | { kind: 'failure'; failure: RequestFailure };
 
@@ -50,6 +50,7 @@ export function PatternTester({
   const pattern = ownPatternField ? ownPattern : givenPattern;
   const [event, setEvent] = useState(() => sampleEvent(pattern, ruleArn, new Date(), crypto.randomUUID()));
   const [testedPattern, setTestedPattern] = useState(pattern);
+  const [patternError, setPatternError] = useState<string>();
   const [test, setTest] = useState<TestState>();
   const [unavailable, setUnavailable] = useState(false);
   const request = useRef<AbortController>(null);
@@ -58,6 +59,7 @@ export function PatternTester({
 
   if (testedPattern !== pattern) {
     setTestedPattern(pattern);
+    setPatternError(undefined);
     setTest(undefined);
   }
 
@@ -80,17 +82,17 @@ export function PatternTester({
     request.current?.abort();
     request.current = null;
     setTest(undefined);
-    if (reportedPattern.current !== undefined) {
-      reportedPattern.current = undefined;
-      onPatternError?.(undefined);
-    }
   }
 
   function showErrors(errors: ReturnType<typeof checkTesterTexts>) {
-    setTest({ kind: 'field-errors', ...errors });
-    if (!ownPatternField && errors.pattern !== undefined) {
-      reportedPattern.current = pattern;
-      onPatternError?.(errors.pattern);
+    setTest(errors.event === undefined ? undefined : { kind: 'event-error', text: errors.event });
+    if (errors.pattern !== undefined) {
+      if (ownPatternField) {
+        setPatternError(errors.pattern);
+      } else {
+        reportedPattern.current = pattern;
+        onPatternError?.(errors.pattern);
+      }
     }
   }
 
@@ -134,7 +136,7 @@ export function PatternTester({
     }
   }
 
-  const errors = test?.kind === 'field-errors' ? test : undefined;
+  const eventError = test?.kind === 'event-error' ? test.text : undefined;
   const result = test?.kind === 'result' ? test.text : '';
   const failure = test?.kind === 'failure' ? test.failure : undefined;
   const feedback = failure && !unavailable && actionFailureItem(failure, TEST_EVENT_PATTERN, engineOrigin);
@@ -144,7 +146,7 @@ export function PatternTester({
         Sends the event to the emulator's pattern test. Nothing is sent to the bus and no rule changes.
       </Box>
       {ownPatternField && (
-        <FormField label="Event pattern" errorText={errors?.pattern}>
+        <FormField label="Event pattern" errorText={patternError}>
           <Textarea
             value={pattern}
             onChange={({ detail }) => {
@@ -157,7 +159,7 @@ export function PatternTester({
           />
         </FormField>
       )}
-      <FormField label="Event" errorText={errors?.event}>
+      <FormField label="Event" errorText={eventError}>
         <Textarea
           value={event}
           onChange={({ detail }) => {
