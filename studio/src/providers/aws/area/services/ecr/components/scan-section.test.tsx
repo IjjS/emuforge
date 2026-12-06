@@ -143,7 +143,7 @@ it('shows an empty completed scan and no next page', async () => {
   read.mockResolvedValue(complete);
   open();
   expect(await screen.findByText('No findings')).toBeInTheDocument();
-  expect(screen.getByText('Findings by severity').closest('dt')?.nextElementSibling).toHaveTextContent(/^\-$/);
+  expect(screen.getByText('Findings by severity').closest('dt')?.nextElementSibling).toHaveTextContent(/^-$/);
   expect(screen.queryByRole('button', { name: 'Next findings page' })).not.toBeInTheDocument();
 });
 
