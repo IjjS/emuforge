@@ -279,7 +279,7 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
               refs={{ description: descriptionInput, pattern: patternInput, rate: rateInput, cron: cronInput }}
               descriptionOptional
               beforeDescription={
-                <>
+                <SpaceBetween size="l">
                   <div ref={busField} inert={pending}>
                     <BusSelect
                       connection={connection}
@@ -316,7 +316,7 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                       onChange={({ detail }) => change({ name: detail.value })}
                     />
                   </FormField>
-                </>
+                </SpaceBetween>
               }
               afterDescription={
                 <FormField label="State">
