@@ -87,6 +87,37 @@ export const DEFAULT_BUS_CANNOT_BE_DELETED = 'The default event bus cannot be de
 export const AT_MOST_FIVE_TARGETS = 'A rule holds at most 5 targets.';
 export const ADDRESS_NAMES_NO_BUS = 'The address names no event bus. Choose an event bus.';
 export const EVENT_PATTERN = 'Event pattern';
+export const EDIT_RULE = 'Edit rule';
+export const SAVE = 'Save';
+export const MANAGE_TAGS = 'Manage tags';
+export const ADD_TAG = 'Add tag';
+export const MATCHED_EVENT = 'Matched event';
+export const DELIVERY_SETTINGS = 'Delivery settings';
+export const ADD_INPUT_PATH = 'Add input path';
+/** The fixed first choice of a role or dead-letter field. */
+export const NONE = 'None';
+
+/** The address of S8, Edit rule, of the rule `rule` of `bus` (issue 670). */
+export function editRulePath(bus: string, rule: string): string {
+  return `${rulePath(bus, rule)}/edit`;
+}
+/** S8's `h1`: "Edit rule" and the rule's name. */
+export function editRuleHeading(rule: string): string {
+  return `${EDIT_RULE} ${rule}`;
+}
+export function ruleSaved(name: string): string {
+  return `Rule ${name} saved.`;
+}
+export function targetSaved(id: string): string {
+  return `Target ${id} saved.`;
+}
+export function ruleTagsSaved(name: string): string {
+  return `Tags of ${name} saved.`;
+}
+/** The accessible name of the control that edits the target `id`, and the heading of its dialog. */
+export function editTarget(id: string): string {
+  return `Edit target ${id}`;
+}
 
 export function busDeleted(name: string): string {
   return `Event bus ${name} deleted.`;
@@ -621,6 +652,87 @@ export function ruleScreen(page: Page) {
     link: (name: string) => main.getByRole('link', { name, exact: true }),
     targets,
     remove: (id: string) => rowsIn(targets).getByRole('button', { name: removeTarget(id), exact: true }),
+    /** The target's "Edit" (issue 670). */
+    edit: (id: string) => rowsIn(targets).getByRole('button', { name: editTarget(id), exact: true }),
+    /** The Tags table of the rule (issue 670). */
+    tags: tableTitled(page, 'Tags'),
+  };
+}
+
+/** The tags a Tags table shows, each key with its value, in the order of the keys. */
+export async function shownTags(table: Locator): Promise<Record<string, string>> {
+  const rows = (await rowsOf(table)).map((row) => [row.Key ?? '', row.Value ?? ''] as const);
+  return Object.fromEntries([...rows].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+/** Waits until the Tags table `table` shows exactly `want`. */
+export async function expectTags(table: Locator, want: Record<string, string>, what: string): Promise<void> {
+  const sorted = Object.fromEntries(Object.entries(want).sort(([a], [b]) => (a < b ? -1 : 1)));
+  await expect.poll(() => shownTags(table), { message: what, timeout: 15_000 }).toEqual(sorted);
+}
+
+// --- The attribute editors of a dialog (tags, a target's input paths) ------------------------------------------
+
+const EDITOR = rel(wrapper.findAttributeEditor());
+const EDITOR_ROWS = inside(wrapper.findAttributeEditor().findRows());
+/** The native input of field `column` of row `row` (each 1 the first) of an attribute editor. */
+function editorInput(row: number, column: number): string {
+  return inside(wrapper.findAttributeEditor().findRow(row).findField(column).findControl().findInput().findNativeInput());
+}
+/** The remove button of row `row` (1 the first) of an attribute editor. */
+function editorRemove(row: number): string {
+  return inside(wrapper.findAttributeEditor().findRow(row).findRemoveButton());
+}
+
+/** The parts of the one attribute editor inside `scope` a check acts on, its add button named `add`. */
+export function attributeEditor(scope: Locator, add: string) {
+  const editor = scope.locator(EDITOR).last();
+  return {
+    rows: editor.locator(EDITOR_ROWS),
+    first: (row: number) => editor.locator(editorInput(row, 1)),
+    second: (row: number) => editor.locator(editorInput(row, 2)),
+    remove: (row: number) => editor.locator(editorRemove(row)),
+    add: scope.getByRole('button', { name: add, exact: true }),
+    /** The 1-based row whose first field reads `text`; fails the check when no row holds it. */
+    rowOf: async (text: string): Promise<number> => {
+      const count = await editor.locator(EDITOR_ROWS).count();
+      for (let row = 1; row <= count; row++) {
+        if ((await editor.locator(editorInput(row, 1)).inputValue()) === text) return row;
+      }
+      throw new Error(`the editor holds no row whose first field reads ${text}`);
+    },
+  };
+}
+
+// --- S8, Edit rule (issue 670) ----------------------------------------------------------------------------------
+
+/** The parts of S8 a check acts on. */
+export function editRuleScreen(page: Page) {
+  const main = page.getByRole('main');
+  return {
+    main,
+    description: main.getByRole('textbox', { name: 'Description', exact: true }),
+    pattern: main.getByRole('textbox', { name: EVENT_PATTERN, exact: true }),
+    roleField: field(main, 'Role'),
+    save: main.getByRole('button', { name: SAVE, exact: true }),
+  };
+}
+
+// --- Edit target, a dialog of S6 (issue 670) --------------------------------------------------------------------
+
+/** The parts of the open dialog "Edit target" a check acts on. */
+export function editTargetDialog(page: Page) {
+  const dialog = dialogOf(page);
+  return {
+    dialog,
+    receives: field(dialog, 'What the target receives'),
+    paths: attributeEditor(dialog, ADD_INPUT_PATH),
+    template: dialog.getByRole('textbox', { name: 'Input template' }),
+    delivery: dialog.getByRole('button', { name: DELIVERY_SETTINGS }),
+    deadLetter: field(dialog, 'Dead-letter queue'),
+    retryAttempts: textOf(field(dialog, 'Maximum retry attempts')),
+    role: field(dialog, 'Role'),
+    save: dialog.getByRole('button', { name: SAVE, exact: true }),
   };
 }
 
