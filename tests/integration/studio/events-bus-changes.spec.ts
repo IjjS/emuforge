@@ -16,6 +16,7 @@ import {
   busDeleted,
   busesNamedDirect,
   busList,
+  CONFIRM_BUS_NAME,
   confirmWith,
   DEFAULT_BUS_CANNOT_BE_DELETED,
   DELETE,
@@ -57,7 +58,7 @@ test('studio.events-delete-bus-from-the-list', async ({ ctx, page }) => {
       await expectBuses(page, [name]);
       await s.select(name);
       await s.del.click(ACTION);
-      await answered(page, 'DeleteEventBus', () => confirmWith(page, name, DELETE));
+      await answered(page, 'DeleteEventBus', () => confirmWith(page, CONFIRM_BUS_NAME, name, DELETE));
       await expectFlash(page, 'success', busDeleted(name));
       await expectEmpty(s.table, NO_BUSES_MATCH);
       expect(

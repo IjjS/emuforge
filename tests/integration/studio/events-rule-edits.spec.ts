@@ -19,6 +19,7 @@ import {
   attributeEditor,
   chooseListed,
   chooseOption,
+  chosenLabelOf,
   dialogOf,
   EDIT_RULE,
   editRuleHeading,
@@ -88,7 +89,7 @@ test('studio.events-edit-rule', async ({ ctx, page }) => {
       await expect(s.name(rule), 'the rule\'s name under "Rule name"').toHaveText(rule);
       await expect(s.description, 'the description').toHaveValue(before.Description ?? '');
       await expect(s.pattern, 'the pattern as the emulator stores it').toHaveValue(before.EventPattern ?? '');
-      await expect(selectOf(s.roleField), '"Role" on "None"').toContainText(NONE);
+      await expect(chosenLabelOf(s.roleField), '"Role" on "None"').toHaveText(NONE);
     },
   );
 
@@ -100,7 +101,7 @@ test('studio.events-edit-rule', async ({ ctx, page }) => {
       await s.pattern.fill(entered, ACTION);
       await s.description.fill('', ACTION);
       await chooseListed(s.roleField, role.arn);
-      await expect(selectOf(s.roleField), `the role choice shows ${role.name}`).toContainText(role.name);
+      await expect(chosenLabelOf(s.roleField), `the role choice shows ${role.name}`).toHaveText(role.name);
       await answered(page, 'PutRule', () => s.save.click(ACTION));
       await expect(page, "the rule's page, at its address").toHaveURL(addressOf(rulePath(bus, rule)), {
         timeout: 15_000,
@@ -162,7 +163,7 @@ test('studio.events-edit-target', async ({ ctx, page }) => {
       await expect
         .poll(() => pairsIn(d.dialog), { message: "the target's ID and ARN", timeout: 15_000 })
         .toEqual({ 'Target ID': id, ARN: first.arn });
-      await expect(selectOf(d.receives), `"${MATCHED_EVENT}"`).toContainText(MATCHED_EVENT);
+      await expect(selectOf(d.receives), `"${MATCHED_EVENT}"`).toHaveText(MATCHED_EVENT);
     },
   );
 

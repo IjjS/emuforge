@@ -193,6 +193,9 @@ const SELECT_TRIGGER = inside(wrapper.findSelect().findTrigger());
 const SELECT_OPEN = inside(wrapper.findSelect().findDropdown().findOpenDropdown());
 const SELECT_OPTIONS = inside(wrapper.findSelect().findDropdown().findOptions());
 const SELECT_FILTER = inside(wrapper.findSelect().findFilteringInput().findNativeInput());
+const FIRST_OPTION = wrapper.findSelect().findDropdown().findOption(1);
+/** An option's label, below the option: the trigger of a select that shows its choice as an option holds one. */
+const OPTION_LABEL = below(FIRST_OPTION, FIRST_OPTION.findLabel());
 /** The part of `whole` below `root`, for a locator that is `root`'s element. */
 function below(root: { toSelector(): string }, whole: { toSelector(): string }): string {
   return whole.toSelector().slice(root.toSelector().length).trim();
@@ -436,6 +439,14 @@ export function selectOf(scope: Locator): Locator {
   return scope.locator(SELECT).first().locator(SELECT_TRIGGER);
 }
 
+/**
+ * The label of the choice the select inside `scope` shows, for a select that shows its choice as an option (its
+ * label above its description): the label alone, without the description.
+ */
+export function chosenLabelOf(scope: Locator): Locator {
+  return selectOf(scope).locator(OPTION_LABEL);
+}
+
 /** The content of the open dialog `dialog`, below its heading and above its actions. */
 export function dialogContent(dialog: Locator): Locator {
   return dialog.locator(MODAL_CONTENT);
@@ -464,11 +475,15 @@ export function dialogOf(page: Page): Locator {
   return page.locator(MODAL).filter({ visible: true });
 }
 
-/** In the open dialog: types `name` into its one text field and chooses `action`. */
-export async function confirmWith(page: Page, name: string, action: string): Promise<void> {
+/** The label of the field a delete dialog asks the name in: of Delete rule's, and of the event bus's Delete. */
+export const CONFIRM_RULE_NAME = "To confirm, type the rule's name.";
+export const CONFIRM_BUS_NAME = "To confirm, type the event bus's name.";
+
+/** In the open dialog: types `name` into the text field labelled `label`, whole, and chooses `action`. */
+export async function confirmWith(page: Page, label: string, name: string, action: string): Promise<void> {
   const dialog = dialogOf(page);
   await expect(dialog, 'the dialog').toBeVisible();
-  await dialog.getByRole('textbox').fill(name, ACTION);
+  await dialog.getByRole('textbox', { name: label, exact: true }).fill(name, ACTION);
   await dialog.getByRole('button', { name: action, exact: true }).click(ACTION);
 }
 
@@ -738,8 +753,8 @@ export function editTargetDialog(page: Page) {
     dialog,
     receives: field(dialog, 'What the target receives'),
     paths: attributeEditor(dialog, ADD_INPUT_PATH),
-    template: dialog.getByRole('textbox', { name: 'Input template' }),
-    delivery: dialog.getByRole('button', { name: DELIVERY_SETTINGS }),
+    template: dialog.getByRole('textbox', { name: 'Input template', exact: true }),
+    delivery: dialog.getByRole('button', { name: DELIVERY_SETTINGS, exact: true }),
     deadLetter: field(dialog, 'Dead-letter queue'),
     retryAttempts: textOf(field(dialog, 'Maximum retry attempts')),
     role: field(dialog, 'Role'),

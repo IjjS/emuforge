@@ -21,6 +21,7 @@ import {
   busScreen,
   chooseListed,
   chooseOption,
+  CONFIRM_RULE_NAME,
   confirmWith,
   CREATE_RULE,
   CREATE_RULE_PATH,
@@ -234,7 +235,7 @@ test('studio.events-delete-rule-with-targets', async ({ ctx, page }) => {
         dialogContent(dialog).getByText(ruleAndTargetsRemoved(2), { exact: true }),
         'what the dialog says is removed',
       ).toBeVisible();
-      await answered(page, 'DeleteRule', () => confirmWith(page, 'away', DELETE_RULE));
+      await answered(page, 'DeleteRule', () => confirmWith(page, CONFIRM_RULE_NAME, 'away', DELETE_RULE));
 
       await expect(page, 'Rules opens with the bus').toHaveURL(addressOf(withBus(RULES_PATH, bus)), { timeout: 15_000 });
       await expect(heading(page, RULES), 'the h1 "Rules"').toBeVisible();
