@@ -26,7 +26,8 @@ function valueLines(value: string): string[] {
 }
 
 export function recordFormErrors(form: RecordForm, editing: boolean) {
-  const badName = !editing && form.name !== '' && form.name.split('.').some((label) => !label || label.length > 63);
+  const badName =
+    !editing && form.name !== '' && form.name.split('.').some((label) => label === '' || [...label].length > 63);
   return {
     name: badName ? 'A label is empty or longer than 63 characters.' : undefined,
     ttl:

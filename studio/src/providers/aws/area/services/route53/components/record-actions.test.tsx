@@ -1,18 +1,13 @@
+import { ChangeResourceRecordSetsCommand, Route53Client } from '@aws-sdk/client-route-53';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AreaRootContext } from '../../../area-root';
 import { PageFlashContext, type FlashResult } from '../../../components/page-flash';
-import { changeRecord } from '../record-changes-api';
 import type { RecordRow } from '../records-api';
 import type { HostedZoneDetails } from '../zones-api';
 import { RecordActions } from './record-actions';
-
-vi.mock('../record-changes-api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../record-changes-api')>()),
-  changeRecord: vi.fn(),
-}));
 
 const connection = { engineOrigin: 'http://127.0.0.1:8322', result: undefined };
 const zone: HostedZoneDetails = {
@@ -35,9 +30,19 @@ const row: RecordRow = {
   set: { Name: 'www.example.test.', Type: 'A', TTL: 60, ResourceRecords: [{ Value: '192.0.2.1' }] },
 };
 
+const sdk = Route53Client.prototype as {
+  send: (command: ChangeResourceRecordSetsCommand, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+};
+
+function mockSend() {
+  return vi.spyOn(sdk, 'send').mockResolvedValue({});
+}
+
+let send: ReturnType<typeof mockSend>;
 beforeEach(() => {
-  vi.mocked(changeRecord).mockReset().mockResolvedValue({ kind: 'changed' });
+  send = mockSend();
 });
+afterEach(() => vi.restoreAllMocks());
 
 function open(selected?: RecordRow, hostedZone: HostedZoneDetails | null = zone) {
   const onChanged = vi.fn();
@@ -136,12 +141,12 @@ it('blocks all actions when the zone is unavailable', () => {
 });
 
 it.each([
-  ['create', 'Create record', 'Create record', 'New.example.test.', 'created'],
-  ['edit', 'Edit record', 'Save', 'www.example.test.', 'saved'],
-  ['remove', 'Delete record?', 'Delete', 'www.example.test.', 'deleted'],
+  ['create', 'Create record', 'Create record', 'New.example.test.', 'created', 'CREATE', 300],
+  ['edit', 'Edit record', 'Save', 'www.example.test.', 'saved', 'UPSERT', 60],
+  ['remove', 'Delete record?', 'Delete', 'www.example.test.', 'deleted', 'DELETE', 60],
 ] as const)(
   'opens the %s dialog, then closes and reloads once after its success',
-  async (action, title, submit, name, verb) => {
+  async (action, title, submit, name, verb, apiAction, ttl) => {
     const actions = open(row);
     fireEvent.click(actions[action]);
     const element = await screen.findByRole('dialog', { name: title });
@@ -157,6 +162,14 @@ it.each([
     }
     fireEvent.click(dialog.getByRole('button', { name: submit }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).toBeNull());
+    expect(send).toHaveBeenCalledTimes(1);
+    const [command, options] = send.mock.calls[0] ?? [];
+    expect(command).toBeInstanceOf(ChangeResourceRecordSetsCommand);
+    expect(command?.input).toStrictEqual({
+      HostedZoneId: zone.id,
+      ChangeBatch: { Changes: [{ Action: apiAction, ResourceRecordSet: { ...row.set, Name: name, TTL: ttl } }] },
+    });
+    expect(options).toEqual({ abortSignal: expect.any(AbortSignal) });
     expect(actions.onChanged).toHaveBeenCalledTimes(1);
     expect(actions.show).toHaveBeenCalledTimes(1);
     const flash = actions.show.mock.calls[0]?.[0];
