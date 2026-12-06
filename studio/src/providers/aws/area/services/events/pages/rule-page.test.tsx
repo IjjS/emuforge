@@ -1227,7 +1227,7 @@ it.each(['{"source":["orders"]}', undefined])(
     expect(field).toHaveValue(pattern ?? '');
     if (!pattern) fireEvent.change(field, { target: { value: '{}' } });
     const event = content.getByRole<HTMLTextAreaElement>('textbox', { name: 'Event' });
-    fireEvent.click(content.getByRole('button', { name: 'Test', exact: true }));
+    fireEvent.click(content.getByRole('button', { name: 'Test' }));
     expect(
       await content.findByText('The event matches the pattern.', { selector: 'div:not([aria-live])' }),
     ).toBeVisible();
