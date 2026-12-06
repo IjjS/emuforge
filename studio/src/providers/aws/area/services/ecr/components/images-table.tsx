@@ -162,7 +162,6 @@ export function ImagesTable({ connection, name, listing, choice, onChoiceChange 
       <Table
         items={listing.items ?? []}
         columnDefinitions={imageColumns(name, handleFollow)}
-        stickyColumns={{ first: 1 }}
         wrapLines
         selectionType="single"
         selectedItems={selected === undefined ? [] : [selected]}
