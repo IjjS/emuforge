@@ -6,7 +6,7 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { actionFailureItem, readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
 import { useHandOverNote, usePageFlash } from '../../../components/page-flash';
@@ -24,10 +24,12 @@ import { PatternTester } from '../components/pattern-tester';
 import { RemoveTargetDialog } from '../components/remove-target-dialog';
 import { RuleDetails } from '../components/rule-details';
 import { TagsTable } from '../components/tags-table';
+import { TargetAccessDialog, type TargetAccessVerdict } from '../components/target-access-dialog';
 import { TargetsTable } from '../components/targets-table';
 import { busFromParams, editRulePath, ruleFromParams, rulesPath, RULES_PATH } from '../format';
 import { useResourceTags, useRule, useRuleTargets } from '../queries';
 import { RULE_CHANGE_OPERATIONS, setRuleEnabled } from '../rule-change-api';
+import type { SavedTargetAccess } from '../target-access-api';
 import { PUT_TARGETS } from '../target-api';
 import { MAX_TARGETS, TARGET_LIMIT_TEXT } from '../target-form';
 
@@ -35,17 +37,57 @@ type RuleDialog =
   | { kind: 'add' }
   | { kind: 'edit'; target: Target }
   | { kind: 'remove'; id: string }
+  | { kind: 'access'; target: SavedTargetAccess; changed?: boolean }
   | { kind: 'delete'; rule: DescribeRuleResponse; targets: Target[] }
   | { kind: 'tags'; arn: string; initial: Record<string, string> };
+
+const COMPACT_VIEWPORT = '(max-width: 688px)';
+
+function subscribeToCompactViewport(onChange: () => void) {
+  const query = window.matchMedia?.(COMPACT_VIEWPORT);
+  query?.addEventListener('change', onChange);
+  return () => query?.removeEventListener('change', onChange);
+}
+
+function isCompactViewport() {
+  return window.matchMedia?.(COMPACT_VIEWPORT).matches ?? false;
+}
+
+function accessKey(endpoint: string | undefined, { bus, ruleName, ruleArn, targetId, targetArn }: SavedTargetAccess) {
+  return JSON.stringify([endpoint, bus, ruleName, ruleArn, targetId, targetArn]);
+}
 
 function unavailableReason(operation: string) {
   return `Not implemented by the emulator (${operation}).`;
 }
 
+function AccessConfirmation({ targetId }: { targetId: string }) {
+  const message = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    // Cloudscape returns focus to the opener during unmount. The area flash positions itself for the sticky header.
+    const frame = requestAnimationFrame(() => message.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [targetId]);
+
+  return (
+    <span ref={message} tabIndex={-1}>
+      EventBridge access confirmed for <ValueText kind="name" value={targetId} />.
+    </span>
+  );
+}
+
 export function RulePage({ connection, params }: ScreenPageProps) {
   const bus = busFromParams(params);
   const name = ruleFromParams(params);
-  return <RuleView key={JSON.stringify([bus, name])} connection={connection} bus={bus} name={name} />;
+  return (
+    <RuleView
+      key={JSON.stringify([connection.engineOrigin, bus, name])}
+      connection={connection}
+      bus={bus}
+      name={name}
+    />
+  );
 }
 
 function RuleView({ connection, bus, name }: { connection: ScreenPageProps['connection']; bus: string; name: string }) {
@@ -53,10 +95,12 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
   const handleFollow = useFollow();
   const [announcement, announce] = useAnnouncer();
   const { engineOrigin } = connection;
+  const compact = useSyncExternalStore(subscribeToCompactViewport, isCompactViewport);
   const flash = usePageFlash();
   const note = useHandOverNote();
   const pageSignal = usePageSignal();
   const [dialog, setDialog] = useState<RuleDialog>();
+  const [accessResults, setAccessResults] = useState<ReadonlyMap<string, TargetAccessVerdict>>(() => new Map());
   const [leaving, setLeaving] = useState(false);
   const [addBlockedByHandOver] = useState(
     () => note?.notImplemented === PUT_TARGETS && note.bus === bus && note.rule === name,
@@ -87,6 +131,45 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
   const failure = read.failure && readFailureState(read.failure, connection, 'rule');
   const missing = read.value?.kind === 'not-found' ? read.value : undefined;
   const message = deleteDialog ? '' : (failure?.firstText ?? (missing ? 'Rule not found' : ''));
+  const accessDialog = dialog?.kind === 'access' ? dialog : undefined;
+  const accessTarget = accessDialog?.target;
+  const matchingTarget =
+    accessTarget &&
+    targets.value?.some(({ Id, Arn }) => Id === accessTarget.targetId && Arn === accessTarget.targetArn);
+  const accessChanged =
+    accessTarget !== undefined &&
+    ((read.value !== undefined && currentRule?.Arn !== accessTarget.ruleArn) ||
+      (targets.value !== undefined && !matchingTarget));
+  if (accessDialog && accessChanged && !accessDialog.changed) setDialog({ ...accessDialog, changed: true });
+
+  const recordAccess = useCallback(
+    (target: SavedTargetAccess, verdict: TargetAccessVerdict) => {
+      const key = accessKey(engineOrigin, target);
+      setAccessResults((current) => (current.get(key) === verdict ? current : new Map(current).set(key, verdict)));
+    },
+    [engineOrigin],
+  );
+
+  function observedTarget(ruleArn: string, targetId: string, targetArn: string): SavedTargetAccess {
+    return { bus, ruleName: name, ruleArn, targetId, targetArn };
+  }
+
+  const currentRuleArn = currentRule?.Arn;
+  if (
+    accessResults.size > 0 &&
+    read.value !== undefined &&
+    (currentRuleArn === undefined || targets.value !== undefined)
+  ) {
+    const currentKeys = new Set(
+      targets.value?.flatMap(({ Id, Arn }) =>
+        currentRuleArn !== undefined && Id !== undefined && Arn !== undefined
+          ? [accessKey(engineOrigin, observedTarget(currentRuleArn, Id, Arn))]
+          : [],
+      ),
+    );
+    const currentResults = new Map([...accessResults].filter(([key]) => currentKeys.has(key)));
+    if (currentResults.size !== accessResults.size) setAccessResults(currentResults);
+  }
 
   useEffect(() => {
     announce(message);
@@ -247,12 +330,28 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
           <TargetsTable
             connection={connection}
             targets={shownTargets}
+            compact={compact}
             removeDisabledReason={targetActionDisabledReason}
             onEdit={(id) => {
               const target = targets.value?.find(({ Id }) => Id === id);
               if (target) setDialog({ kind: 'edit', target });
             }}
             onRemove={(id) => setDialog({ kind: 'remove', id })}
+            access={{
+              ruleArn: arn,
+              disabled: (actionBlocked && dialog?.kind !== 'access') || currentRule?.Arn === undefined,
+              verdict: (id, targetArn) =>
+                arn === undefined
+                  ? undefined
+                  : accessResults.get(accessKey(engineOrigin, observedTarget(arn, id, targetArn))),
+              onCheck: (targetId, targetArn) => {
+                if (actionBlocked || currentRule?.Arn === undefined) return;
+                setDialog({
+                  kind: 'access',
+                  target: observedTarget(currentRule.Arn, targetId, targetArn),
+                });
+              },
+            }}
           />
           <TagsTable
             connection={connection}
@@ -339,6 +438,29 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
               },
             ]);
             dismiss();
+            targets.refresh();
+          }}
+        />
+      )}
+      {engineOrigin !== undefined && accessDialog && (
+        <TargetAccessDialog
+          connection={{ ...connection, engineOrigin }}
+          target={accessDialog.target}
+          compact={compact}
+          changed={accessDialog.changed || accessChanged}
+          canGrant={currentRule?.Arn === accessDialog.target.ruleArn && matchingTarget === true}
+          onResult={recordAccess}
+          onDismiss={dismiss}
+          onRefreshRule={() => {
+            dismiss();
+            read.refresh();
+            targets.refresh();
+          }}
+          onConfirmed={() => {
+            recordAccess(accessDialog.target, 'allowed');
+            flash.show([{ type: 'success', content: <AccessConfirmation targetId={accessDialog.target.targetId} /> }]);
+            dismiss();
+            read.refresh();
             targets.refresh();
           }}
         />

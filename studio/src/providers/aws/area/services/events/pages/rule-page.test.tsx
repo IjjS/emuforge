@@ -24,6 +24,7 @@ import {
   removeRuleTarget,
   setRuleEnabled,
 } from '../rule-change-api';
+import { allowTargetAccess, readTargetAccess, type TargetAccess } from '../target-access-api';
 import { putRuleTargets, saveTarget } from '../target-api';
 import { RulePage } from './rule-page';
 
@@ -59,6 +60,10 @@ vi.mock('../target-api', async (original) => ({
   ...(await original<typeof import('../target-api')>()),
   putRuleTargets: vi.fn(),
   saveTarget: vi.fn(),
+}));
+vi.mock('../target-access-api', () => ({
+  allowTargetAccess: vi.fn(),
+  readTargetAccess: vi.fn(),
 }));
 vi.mock('../target-sources', async (original) => ({
   ...(await original<typeof import('../target-sources')>()),
@@ -98,6 +103,8 @@ const edit = vi.mocked(saveTarget);
 const readTags = vi.mocked(listResourceTags);
 const writeTags = vi.mocked(saveBusTags);
 const testPattern = vi.mocked(testEventPattern);
+const inspectAccess = vi.mocked(readTargetAccess);
+const grantAccess = vi.mocked(allowTargetAccess);
 
 beforeEach(() => {
   read.mockReset();
@@ -110,6 +117,8 @@ beforeEach(() => {
   readTags.mockReset().mockResolvedValue({});
   writeTags.mockReset().mockResolvedValue(undefined);
   testPattern.mockReset().mockResolvedValue({ kind: 'matches' });
+  inspectAccess.mockReset();
+  grantAccess.mockReset();
 });
 
 afterEach(() => {
@@ -284,7 +293,7 @@ async function confirmRemove(page: Page) {
 
 async function openRemove(page: Page) {
   const button = await waitFor(() => {
-    const action = page.findTable()?.findBodyCell(1, 5)?.findButton('[aria-label^="Remove target "]');
+    const action = page.findTable()?.findRows()[0]?.findButton('[aria-label^="Remove target "]');
     if (!action || action.isDisabled()) throw new Error('Expected an enabled target Remove button');
     return action;
   });
@@ -777,13 +786,15 @@ function openFrame({
   path = handOverPath,
   strict = false,
   note = matchingNote,
+  compact = false,
 }: {
   path?: string;
   strict?: boolean;
   note?: HandOverNote;
+  compact?: boolean;
 } = {}) {
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: compact && query === '(max-width: 688px)',
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     addListener: vi.fn(),
@@ -1166,6 +1177,219 @@ function useImmediateRead<T>(
   const [fresh, setFresh] = useState<T>();
   return { ...read, value: fresh ?? read.value, refresh: () => setFresh(answer()) };
 }
+
+const queueAccess = {
+  kind: 'missing',
+  grant: { principal: 'events.amazonaws.com', actions: ['sqs:SendMessage'], resource: queue.Arn, sourceArn: arn },
+} satisfies TargetAccess;
+
+async function openAccess(page: Page, id: string) {
+  const button = await waitFor(() => {
+    const action = page.findButton(`[aria-label="Check access for target ${id}"]`);
+    if (!action || action.isDisabled()) throw new Error('Expected an enabled Check access button');
+    return action;
+  });
+  button.getElement().focus();
+  act(() => button.click());
+  const dialog = await modal(page);
+  expect(dialog.getElement()).toHaveAccessibleName('EventBridge access');
+  return within(dialog.getElement());
+}
+
+const allowEventBridge = { name: 'Allow EventBridge' };
+
+it('checks and explicitly grants access for a saved target, preserving the other target actions', async () => {
+  const qualified = { Id: 'qualified', Arn: 'arn:aws:lambda:us-east-1:000000000000:function:orders:live' };
+  const foreign = { Id: 'foreign', Arn: 'arn:aws:sns:us-west-1:000000000000:orders' };
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValue([queue, qualified, foreign]);
+  inspectAccess.mockResolvedValue(queueAccess);
+  grantAccess.mockResolvedValue({ kind: 'allowed' });
+  remove.mockResolvedValue(undefined);
+  const { page, container } = open();
+  const ui = within(container);
+  await ui.findByRole('button', { name: 'Check access for target queue' });
+
+  for (const id of [qualified.Id, foreign.Id]) {
+    const row = ui.getByRole('rowheader', { name: id }).closest('tr');
+    expect(row).toHaveTextContent('This target type does not support access checks in Studio.');
+    expect(ui.queryByRole('button', { name: `Check access for target ${id}` })).toBeNull();
+    expect(ui.getByRole('button', { name: `Edit target ${id}` })).toBeEnabled();
+    expect(ui.getByRole('button', { name: `Remove target ${id}` })).toBeEnabled();
+  }
+  const editForm = await openEditTarget(page, qualified.Id);
+  fireEvent.click(editForm.getByRole('button', { name: 'Cancel' }));
+  const removeAction = ui.getByRole('button', { name: 'Remove target foreign' });
+  fireEvent.click(removeAction);
+  const removal = await modal(page);
+  readTargets.mockResolvedValue([queue, qualified]);
+  fireEvent.click(within(removal.getElement()).getByRole('button', { name: 'Remove' }));
+  await waitFor(() => expect(page.findModal()).toBeNull());
+  expect(remove).toHaveBeenCalledOnce();
+  expect(inspectAccess).not.toHaveBeenCalled();
+  expect(grantAccess).not.toHaveBeenCalled();
+
+  const access = await openAccess(page, queue.Id);
+  const button = await access.findByRole('button', allowEventBridge);
+  const identity = { bus: '..', ruleName: '.', ruleArn: arn, targetId: queue.Id, targetArn: queue.Arn };
+  expect(inspectAccess).toHaveBeenCalledExactlyOnceWith(engineOrigin, identity, expect.any(AbortSignal));
+  expect(grantAccess).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(await access.findByText('Allowed for this rule')).toBeVisible();
+  expect(grantAccess).toHaveBeenCalledExactlyOnceWith(engineOrigin, identity, expect.any(AbortSignal));
+  fireEvent.click(access.getByRole('button', { name: 'Close' }));
+  expect(ui.getByRole('rowheader', { name: queue.Id }).closest('tr')).toHaveTextContent('Allowed for this rule');
+  expect(inspectAccess).toHaveBeenCalledOnce();
+});
+
+it('keeps each completed inspection with its current saved target and clears it when the ARN changes', async () => {
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValueOnce([queue, topic]).mockResolvedValueOnce([{ ...queue, Arn: topic.Arn }, topic]);
+  inspectAccess.mockResolvedValueOnce(queueAccess).mockResolvedValueOnce({ kind: 'denied' });
+  const { page, container, client } = open();
+  const row = (id: string) => within(container).getByRole('rowheader', { name: id }).closest('tr');
+  const first = await openAccess(page, queue.Id);
+  expect(await first.findByText('Permission needed')).toBeVisible();
+  fireEvent.click(first.getByRole('button', { name: 'Cancel' }));
+  expect(row(queue.Id)).toHaveTextContent('Permission needed');
+  expect(row(topic.Id)).not.toHaveTextContent('Permission needed');
+
+  const second = await openAccess(page, topic.Id);
+  expect(await second.findByText('An explicit deny blocks this rule.')).toBeVisible();
+  fireEvent.click(second.getByRole('button', { name: 'Cancel' }));
+  expect(row(topic.Id)).toHaveTextContent('An explicit deny blocks this rule.');
+
+  await act(async () => client.invalidateQueries({ queryKey: ['events', 'targets'] }));
+  await waitFor(() => expect(row(queue.Id)).toHaveTextContent(topic.Arn));
+  expect(row(queue.Id)).not.toHaveTextContent('Permission needed');
+  expect(row(queue.Id)).not.toHaveTextContent('An explicit deny blocks this rule.');
+  expect(row(topic.Id)).toHaveTextContent('An explicit deny blocks this rule.');
+  expect(inspectAccess).toHaveBeenCalledTimes(2);
+  expect(grantAccess).not.toHaveBeenCalled();
+});
+
+it('cancels the first check when a second target is selected and discards its late permission result', async () => {
+  const first = deferred<TargetAccess>();
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValue([queue, topic]);
+  inspectAccess.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ kind: 'denied' });
+  const { page } = open();
+  const start = await openAccess(page, queue.Id);
+  await waitFor(() => expect(inspectAccess).toHaveBeenCalledOnce());
+  fireEvent.click(start.getByRole('button', { name: 'Cancel' }));
+  const next = await openAccess(page, topic.Id);
+  expect(await next.findByText('An explicit deny blocks this rule.')).toBeVisible();
+  expect(inspectAccess.mock.calls[0]?.[2].aborted).toBe(true);
+  await act(async () => first.resolve(queueAccess));
+  expect((await modal(page)).getElement()).toHaveTextContent(topic.Arn);
+  expect(next.queryByRole('button', allowEventBridge)).toBeNull();
+  expect(grantAccess).not.toHaveBeenCalled();
+});
+
+it('discards an open access check when navigating to another rule with the same target ID', async () => {
+  const first = deferred<TargetAccess>();
+  const nextArn = 'arn:aws:events:us-east-1:000000000000:rule/../other';
+  read.mockImplementation(async (_endpoint, _bus, name) =>
+    name === 'other' ? { kind: 'found', rule: { Arn: nextArn } } : found,
+  );
+  readTargets.mockResolvedValue([queue]);
+  inspectAccess.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ kind: 'allowed' });
+  const frame = openFrame({ path: destination });
+  await openAccess(frame.page, queue.Id);
+  await waitFor(() => expect(inspectAccess).toHaveBeenCalledOnce());
+  fireEvent.click(frame.ui.getByTestId('open-other-rule'));
+  const next = await openAccess(frame.page, queue.Id);
+  expect(await next.findByText('Allowed for this rule')).toBeVisible();
+  expect(inspectAccess.mock.calls[0]?.[2].aborted).toBe(true);
+  expect(inspectAccess).toHaveBeenLastCalledWith(
+    engineOrigin,
+    { bus: '..', ruleName: 'other', ruleArn: nextArn, targetId: queue.Id, targetArn: queue.Arn },
+    expect.any(AbortSignal),
+  );
+  await act(async () => first.resolve(queueAccess));
+  expect(next.queryByRole('button', allowEventBridge)).toBeNull();
+  expect(grantAccess).not.toHaveBeenCalled();
+});
+
+it('invalidates an open check when a refreshed target keeps its ID and changes its ARN', async () => {
+  const pending = deferred<TargetAccess>();
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValueOnce([queue]).mockResolvedValueOnce([{ ...queue, Arn: topic.Arn }]);
+  inspectAccess.mockReturnValueOnce(pending.promise);
+  const { page, client } = open();
+  const access = await openAccess(page, queue.Id);
+  await waitFor(() => expect(inspectAccess).toHaveBeenCalledOnce());
+  await act(async () => client.invalidateQueries({ queryKey: ['events', 'targets'] }));
+  expect(await access.findByText('The rule or target changed. Refresh the rule before trying again.')).toBeVisible();
+  expect(inspectAccess.mock.calls[0]?.[2].aborted).toBe(true);
+  await act(async () => pending.resolve(queueAccess));
+  expect(access.queryByRole('button', allowEventBridge)).toBeNull();
+  expect(grantAccess).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['rule', 1280],
+  ['targets', 390],
+] as const)(
+  'focuses and retains the confirmation after closing with the %s refresh first at %dpx',
+  async (first, width) => {
+    const nextRule = deferred<RuleRead>();
+    const nextTargets = deferred<Target[]>();
+    read.mockResolvedValueOnce(found).mockReturnValueOnce(nextRule.promise);
+    readTargets.mockResolvedValueOnce([queue, topic]).mockReturnValueOnce(nextTargets.promise);
+    inspectAccess.mockResolvedValueOnce(queueAccess);
+    grantAccess.mockResolvedValueOnce({ kind: 'confirmed' });
+    const frame = openFrame({ path: destination, compact: width === 390 });
+    const scrollBy = vi.fn();
+    vi.stubGlobal('scrollBy', scrollBy);
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this === frame.page.findFlashbar()?.getElement().parentElement
+        ? new DOMRect(0, -50, width, 40)
+        : measure.call(this);
+    });
+    const access = await openAccess(frame.page, queue.Id);
+    const activeDialog = (await modal(frame.page)).getElement();
+    await waitFor(() => expect(activeDialog).toContainElement(document.activeElement as HTMLElement));
+    fireEvent.click(await access.findByRole('button', allowEventBridge));
+    await waitFor(() => {
+      expect(frame.page.findModal()).toBeNull();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(readTargets).toHaveBeenCalledTimes(2);
+      expect(frame.page.findFlashbar()?.getElement()).toHaveTextContent('EventBridge access confirmed for queue.');
+    });
+    await waitFor(() => expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: -50, behavior: 'instant' }));
+    const confirmationFocus = () => {
+      const focus = document.activeElement;
+      expect(frame.page.findFlashbar()?.getElement()).toContainElement(focus as HTMLElement);
+      expect(focus).toHaveTextContent('EventBridge access confirmed for queue.');
+    };
+    await waitFor(confirmationFocus);
+
+    const finish = {
+      rule: () => nextRule.resolve({ kind: 'found', rule: { ...found.rule, Description: 'Refreshed rule' } }),
+      targets: () => nextTargets.resolve([{ ...queue, Input: '{"refreshed":true}' }, topic]),
+    };
+    const confirmation = () => frame.page.findFlashbar()?.getElement();
+    async function settle(which: 'rule' | 'targets') {
+      await act(async () => finish[which]());
+      const text = which === 'rule' ? 'Refreshed rule' : '{"refreshed":true}';
+      expect(await frame.ui.findByText(text)).toBeVisible();
+      expect(confirmation()).toHaveTextContent('EventBridge access confirmed for queue.');
+      expect(confirmation()).not.toHaveTextContent('EventBridge access confirmed for topic.');
+      confirmationFocus();
+      if (which === 'targets') {
+        const row = (id: string) =>
+          frame.ui.getByRole('button', { name: `Check access for target ${id}` }).closest('tr');
+        expect(row(queue.Id)).toHaveTextContent('Allowed for this rule');
+        expect(row(topic.Id)).not.toHaveTextContent('Allowed for this rule');
+      }
+    }
+    await settle(first);
+    await settle(first === 'rule' ? 'targets' : 'rule');
+    expect(grantAccess).toHaveBeenCalledOnce();
+  },
+);
 
 it('retains the target flash when the targets read answers before the dialog closes', async () => {
   read.mockResolvedValue(found);

@@ -293,16 +293,19 @@ test('studio.kinesis-request-list-consumer-tags', async ({ ctx, studio }) => {
   const name = `${g.prefix}-c1`;
   await g.consumer(stream, name, { team: 'payments', 'cost-center': '42' });
   const arn = foundConsumer(await api.readConsumer(studio.endpoint, streamArn, name, studio.signal), name).arn;
-  await g.kinesis.tagResource({ ResourceARN: arn, Tags: { '': 'no-key' } });
-  const direct = pairs(await g.consumerTags(arn));
+  await g.kinesis.tagResource({ ResourceARN: arn, Tags: { note: '' } });
+  const listed = await g.consumerTags(arn);
+  expect(listed).toContainEqual(expect.objectContaining({ Key: 'note', Value: '' }));
+  const direct = pairs(listed);
   if (direct.length !== 3) throw new EnvError(`the emulator lists ${String(direct.length)} tags of ${name}, not 3`);
+  expect(byKey(direct)).toEqual([
+    { key: 'cost-center', value: '42' },
+    { key: 'note', value: '' },
+    { key: 'team', value: 'payments' },
+  ]);
 
   const tags = await api.listConsumerTags(studio.endpoint, arn, studio.signal);
   expect(byKey(tags), "the three tags of the emulator's own ListTagsForResource").toEqual(byKey(direct));
-  expect(
-    tags.filter((tag) => tag.key === '').map((tag) => tag.value),
-    'the tag of the empty key comes back with an empty key',
-  ).toEqual(['no-key']);
 });
 
 test('studio.kinesis-request-tag-consumer', async ({ ctx, studio }) => {

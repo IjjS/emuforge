@@ -11,9 +11,9 @@
 //   fails the check (an assertion); `getRoleAnswer` and `iamAnswer` give the refusal (status, code, message) instead
 //   for a check that expects one ("the role cannot be found").
 // - `IamSeeded`: the roles, customer managed policies and instance profiles a check makes, and the roles Studio made
-//   for it (`adopt`). When the check ends each role is taken out of its instance profiles, its managed policies are
-//   detached and its inline policies deleted, then it is deleted (`DeleteServiceLinkedRole` for a role under
-//   `/aws-service-role/`, as the emulator asks: `DeleteRole` answers 400 `UnmodifiableEntity` there); then the
+//   for it (`adopt`). When the check ends each ordinary role is taken out of its instance profiles, its managed policies are
+//   detached and its inline policies deleted, then it is deleted. Use only `DeleteServiceLinkedRole` under
+//   `/aws-service-role/`, as the emulator asks: `DeleteRole` answers 400 `UnmodifiableEntity` there. Then remove the
 //   instance profiles, then the policies. A step that fails is logged, never thrown. Making something that does not
 //   answer 200 is an environment failure: the check's Given would not hold.
 // - `awsCli`: the AWS CLI pointed at the emulator on `port`, with an environment built from nothing but `PATH`, a
@@ -719,6 +719,9 @@ export async function deleteRoleDirect(caller: Caller, port: number, role: strin
   const got = await iamAnswer(caller, port, 'GetRole', { RoleName: role }, role);
   if (!got.ok) return got;
   const rolePath = textAt(got.xml, 'GetRoleResponse', 'GetRoleResult', 'Role', 'Path') ?? '/';
+  if (rolePath.startsWith(SERVICE_ROLE_PATH)) {
+    return iamAnswer(caller, port, 'DeleteServiceLinkedRole', { RoleName: role }, role);
+  }
   const list = async (action: string, field: string, pick: (m: XmlNode) => string) => {
     const read = await iamAnswer(caller, port, action, { RoleName: role, MaxItems: DIRECT_PAGE }, role);
     return read.ok ? members(at(read.xml, `${action}Response`, `${action}Result`), field).map(pick) : [];
@@ -742,9 +745,7 @@ export async function deleteRoleDirect(caller: Caller, port: number, role: strin
   for (const policy of await list('ListRolePolicies', 'PolicyNames', (m) => m.text)) {
     await iamAnswer(caller, port, 'DeleteRolePolicy', { RoleName: role, PolicyName: policy }, `${policy} of ${role}`);
   }
-  return rolePath.startsWith(SERVICE_ROLE_PATH)
-    ? iamAnswer(caller, port, 'DeleteServiceLinkedRole', { RoleName: role }, role)
-    : iamAnswer(caller, port, 'DeleteRole', { RoleName: role }, role);
+  return iamAnswer(caller, port, 'DeleteRole', { RoleName: role }, role);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -946,6 +947,16 @@ export class IamSeeded {
     const role = child(result, 'Role');
     if (role === null) throw new EnvError(`direct CreateRole ${name}: no Role in the answer`);
     return roleOf(role);
+  }
+
+  async autoScalingRole(suffix: string): Promise<DirectRole> {
+    const params = { AWSServiceName: 'autoscaling.amazonaws.com', CustomSuffix: suffix };
+    const result = await iamMade(this.owner, this.port, 'CreateServiceLinkedRole', params, suffix);
+    const node = child(result, 'Role');
+    if (node === null) throw new EnvError(`direct CreateServiceLinkedRole ${suffix}: no Role in the answer`);
+    const role = roleOf(node);
+    this.roles.push(role.name);
+    return role;
   }
 
   /**

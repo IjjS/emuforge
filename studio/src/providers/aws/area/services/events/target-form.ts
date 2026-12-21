@@ -9,7 +9,7 @@ export const TARGET_LIMIT_TEXT = 'A rule holds at most 5 targets.';
 export const TARGET_ID_CONSTRAINT = '1 to 64 characters. Use letters, digits, periods, hyphens and underscores.';
 export const EXISTING_TARGET_ID = 'The rule already holds a target with this ID.';
 
-export type TargetKind = 'sqs' | 'sns' | 'logs';
+export type TargetKind = 'sqs' | 'sns' | 'logs' | 'lambda';
 export type TargetInputKind = 'matched' | 'constant' | 'path' | 'transformed';
 
 export interface TargetResource {
@@ -114,8 +114,9 @@ export function validateTarget(
     errors.id = EXISTING_TARGET_ID;
   }
   if (draft.kind === undefined) errors.kind = 'Choose a target kind.';
-  else if (draft.resource === undefined) errors.resource = 'Choose a target resource.';
-  else if (resourceArn(draft) === undefined) errors.resource = 'The queue ARN must be read before saving.';
+  else if (draft.resource === undefined) {
+    errors.resource = draft.kind === 'lambda' ? 'Choose a function.' : 'Choose a target resource.';
+  } else if (resourceArn(draft) === undefined) errors.resource = 'The queue ARN must be read before saving.';
   return { ...errors, ...validateSettings(draft, isFifoTarget(draft)) };
 }
 

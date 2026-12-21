@@ -36,7 +36,6 @@ import {
   READ_ONLY_ACCESS,
   readAnswer,
   roleNamesDirect,
-  SERVICE_ROLE_PATH,
   serviceTrust,
 } from './services/iam/iam';
 
@@ -143,23 +142,18 @@ test('studio.iam-request-list-roles-with-a-filter', async ({ ctx, studio }) => {
 });
 
 test('studio.iam-request-list-roles-what-a-row-holds', async ({ ctx, studio }) => {
-  const { port, prefix, seed } = seeded(ctx, 'rq-rolerow');
+  const { port, prefix, seed } = seeded(ctx, 'rq-rr');
   const api = await iamApi(studio);
   const format = await iamFormat(studio);
   const account = (await callerUserDirect(ctx, port)).account;
   const service = `${prefix}-svc`;
-  const linkedService = `${prefix}-lnk`;
   const byService = `${prefix}-service`;
   const byAccount = `${prefix}-account`;
-  const linked = `${prefix}-linked`;
   await seed.role(byService, {
     trust: serviceTrust(`${service}.amazonaws.com`),
   });
   const assumed = await seed.role(byAccount, { trust: accountTrust(account) });
-  await seed.role(linked, {
-    path: `${SERVICE_ROLE_PATH}${prefix}/`,
-    trust: serviceTrust(`${linkedService}.amazonaws.com`),
-  });
+  const { name: linked } = await seed.autoScalingRole(prefix);
   const credentials = await seed.assume(assumed.arn);
   const call = readAnswer(await directSts(ctx, port, 'GetCallerIdentity', {}, credentials));
   if (!call.ok) throw new EnvError(`the call made as ${byAccount} answered ${String(call.status)} ${call.code}`);
@@ -188,7 +182,7 @@ test('studio.iam-request-list-roles-what-a-row-holds', async ({ ctx, studio }) =
   expect(entities(byAccount), "of the role the account assumes, the account's root").toContain(
     `arn:aws:iam::${account}:root`,
   );
-  expect(entities(linked), 'of the linked role, its service').toContain(linkedService);
+  expect(entities(linked), 'of the linked role, its service').toContain('autoscaling');
   expect(
     [byService, byAccount, linked].map((name) => format.isServiceLinked(row(name).path)),
     'isServiceLinked of each path: the third alone',
@@ -403,7 +397,7 @@ test('studio.iam-request-update-a-role', async ({ ctx, studio }) => {
 });
 
 test('studio.iam-request-delete-roles', async ({ ctx, studio }) => {
-  const { port, prefix, seed } = seeded(ctx, 'rq-roledel');
+  const { port, prefix, seed } = seeded(ctx, 'rq-rd');
   const api = await iamApi(studio);
   const one = await seed.role(`${prefix}-one`);
   const two = await seed.role(`${prefix}-two`);
@@ -415,9 +409,7 @@ test('studio.iam-request-delete-roles', async ({ ctx, studio }) => {
   const profile = `${prefix}-profile`;
   await seed.profile(profile);
   await seed.addToProfile(profile, laden.name);
-  const linked = await seed.role(`${prefix}-linked`, {
-    path: `${SERVICE_ROLE_PATH}${prefix}/`,
-  });
+  const linked = await seed.autoScalingRole(prefix);
   const gone = await seed.role(`${prefix}-gone`);
   await seed.remove(gone.name);
   const held = await seed.role(`${prefix}-held`);
