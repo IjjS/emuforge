@@ -180,7 +180,7 @@ test('studio.route53-request-list-records-kinds', async ({ ctx, studio }) => {
   const kinds: { set: ResourceRecordSet; kind: string; value?: string }[] = [
     { set: routed('kw', 'w1', { Weight: 10 }), kind: 'Weighted', value: '10' },
     { set: routed('kl', 'l1', { Region: 'us-east-1' }), kind: 'Latency', value: 'us-east-1' },
-    { set: routed('kf', 'f1', { Failover: 'PRIMARY' }), kind: 'Failover', value: 'PRIMARY' },
+    { set: routed('kf', 'f1', { Failover: 'PRIMARY', HealthCheckId: await g.healthCheck() }), kind: 'Failover', value: 'PRIMARY' },
     { set: routed('kg', 'g1', { GeoLocation: { CountryCode: 'US' } }), kind: 'Geolocation', value: 'US' },
     { set: routed('km', 'm1', { MultiValueAnswer: true }), kind: 'Multivalue answer' },
     {
