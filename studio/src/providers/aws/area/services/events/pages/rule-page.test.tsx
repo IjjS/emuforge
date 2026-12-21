@@ -293,7 +293,7 @@ async function confirmRemove(page: Page) {
 
 async function openRemove(page: Page) {
   const button = await waitFor(() => {
-    const action = page.findTable()?.findBodyCell(1, 5)?.findButton('[aria-label^="Remove target "]');
+    const action = page.findTable()?.findRows()[0]?.findButton('[aria-label^="Remove target "]');
     if (!action || action.isDisabled()) throw new Error('Expected an enabled target Remove button');
     return action;
   });
@@ -1234,6 +1234,35 @@ it('checks and explicitly grants access for a saved target, preserving the other
   fireEvent.click(button);
   expect(await access.findByText('Allowed for this rule')).toBeVisible();
   expect(grantAccess).toHaveBeenCalledExactlyOnceWith(engineOrigin, identity, expect.any(AbortSignal));
+  fireEvent.click(access.getByRole('button', { name: 'Cancel' }));
+  expect(ui.getByRole('rowheader', { name: queue.Id }).closest('tr')).toHaveTextContent('Allowed for this rule');
+  expect(inspectAccess).toHaveBeenCalledOnce();
+});
+
+it('keeps each completed inspection with its current saved target and clears it when the ARN changes', async () => {
+  read.mockResolvedValue(found);
+  readTargets.mockResolvedValueOnce([queue, topic]).mockResolvedValueOnce([{ ...queue, Arn: topic.Arn }, topic]);
+  inspectAccess.mockResolvedValueOnce(queueAccess).mockResolvedValueOnce({ kind: 'denied' });
+  const { page, container, client } = open();
+  const row = (id: string) => within(container).getByRole('rowheader', { name: id }).closest('tr');
+  const first = await openAccess(page, queue.Id);
+  expect(await first.findByText('Permission needed')).toBeVisible();
+  fireEvent.click(first.getByRole('button', { name: 'Cancel' }));
+  expect(row(queue.Id)).toHaveTextContent('Permission needed');
+  expect(row(topic.Id)).not.toHaveTextContent('Permission needed');
+
+  const second = await openAccess(page, topic.Id);
+  expect(await second.findByText('An explicit deny blocks this rule.')).toBeVisible();
+  fireEvent.click(second.getByRole('button', { name: 'Cancel' }));
+  expect(row(topic.Id)).toHaveTextContent('An explicit deny blocks this rule.');
+
+  await act(async () => client.invalidateQueries({ queryKey: ['events', 'targets'] }));
+  await waitFor(() => expect(row(queue.Id)).toHaveTextContent(topic.Arn));
+  expect(row(queue.Id)).not.toHaveTextContent('Permission needed');
+  expect(row(queue.Id)).not.toHaveTextContent('An explicit deny blocks this rule.');
+  expect(row(topic.Id)).toHaveTextContent('An explicit deny blocks this rule.');
+  expect(inspectAccess).toHaveBeenCalledTimes(2);
+  expect(grantAccess).not.toHaveBeenCalled();
 });
 
 it('cancels the first check when a second target is selected and discards its late permission result', async () => {
@@ -1305,6 +1334,14 @@ it.each(['rule', 'targets'] as const)(
     inspectAccess.mockResolvedValueOnce(queueAccess);
     grantAccess.mockResolvedValueOnce({ kind: 'confirmed' });
     const frame = openFrame({ path: destination });
+    const scrollBy = vi.fn();
+    vi.stubGlobal('scrollBy', scrollBy);
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this === frame.page.findFlashbar()?.getElement().parentElement
+        ? new DOMRect(0, -50, 390, 40)
+        : measure.call(this);
+    });
     const access = await openAccess(frame.page, queue.Id);
     fireEvent.click(await access.findByRole('button', allowEventBridge));
     await waitFor(() => {
@@ -1313,6 +1350,7 @@ it.each(['rule', 'targets'] as const)(
       expect(readTargets).toHaveBeenCalledTimes(2);
       expect(frame.page.findFlashbar()?.getElement()).toHaveTextContent('EventBridge access confirmed for queue.');
     });
+    await waitFor(() => expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: -50, behavior: 'instant' }));
 
     const finish = {
       rule: () => nextRule.resolve({ kind: 'found', rule: { ...found.rule, Description: 'Refreshed rule' } }),
@@ -1325,6 +1363,14 @@ it.each(['rule', 'targets'] as const)(
       expect(await frame.ui.findByText(text)).toBeVisible();
       expect(confirmation()).toHaveTextContent('EventBridge access confirmed for queue.');
       expect(confirmation()).not.toHaveTextContent('EventBridge access confirmed for topic.');
+      if (which === 'targets') {
+        expect(frame.ui.getByRole('rowheader', { name: queue.Id }).closest('tr')).toHaveTextContent(
+          'Allowed for this rule',
+        );
+        expect(frame.ui.getByRole('rowheader', { name: topic.Id }).closest('tr')).not.toHaveTextContent(
+          'Allowed for this rule',
+        );
+      }
     }
     await settle(first);
     await settle(first === 'rule' ? 'targets' : 'rule');
