@@ -60,7 +60,6 @@ async function controls() {
   const type = createWrapper(modal).findSelect();
   if (type === null) throw new Error('Expected a DNS answer type selector');
   return {
-    modal,
     dialog,
     name: dialog.getByRole('textbox', { name: 'Record name' }),
     submit: dialog.getByRole('button', { name: 'Test DNS answer' }),
@@ -97,8 +96,8 @@ function refusal(code: string, status: number, message: string) {
   );
 }
 
-function answerFields(modal: HTMLElement) {
-  const pairs = createWrapper(modal).findKeyValuePairs();
+function answerFields(region: HTMLElement) {
+  const pairs = createWrapper(region).findKeyValuePairs();
   if (pairs === null) throw new Error('Expected DNS answer fields');
   return new Map(
     pairs.findItems().map((item) => [item.findLabel()?.getElement().textContent, item.findValue()?.getElement()]),
@@ -182,13 +181,14 @@ it.each(['answer', 'failure'])('ignores a late %s from a closed dialog after reo
   expect(next.dialog.queryByRole('alert')).toBeNull();
 });
 
-it('renders all six returned fields with every value in order as plain text', async () => {
+it('leads the Answer group with the response code and values and renders all six fields as text', async () => {
   open();
-  const { dialog, modal, submit } = await controls();
+  const { dialog, submit } = await controls();
   fireEvent.click(submit);
-  await dialog.findByText('Response code');
-  const fields = answerFields(modal);
-  expect([...fields.keys()]).toEqual(['Record name', 'Type', 'Response code', 'Values', 'Nameserver', 'Protocol']);
+  const region = await dialog.findByRole('region', { name: 'Answer' });
+  expect(within(region).getByRole('heading', { name: 'Answer' })).toBeVisible();
+  const fields = answerFields(region);
+  expect([...fields.keys()]).toEqual(['Response code', 'Values', 'Record name', 'Type', 'Nameserver', 'Protocol']);
   for (const [label, value] of [
     ['Record name', answer.RecordName],
     ['Type', answer.RecordType],
@@ -198,6 +198,8 @@ it('renders all six returned fields with every value in order as plain text', as
   ]) {
     expect(fields.get(label)?.textContent).toBe(value);
   }
+  expect(fields.get('Response code')?.querySelector('strong')).toHaveTextContent(answer.ResponseCode);
+  expect(within(region).getByText('Values', { selector: 'strong' })).toBeVisible();
   expect(Array.from(fields.get('Values')?.children ?? [], (item) => item.textContent)).toEqual(answer.RecordData);
   expect(dialog.queryByRole('link')).toBeNull();
   expect(document.querySelector('a[href="https://example.test/"]')).toBeNull();

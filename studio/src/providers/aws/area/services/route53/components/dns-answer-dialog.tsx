@@ -9,7 +9,7 @@ import Link from '@cloudscape-design/components/link';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { refusalMessage, reportedNotImplementedMessage, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
@@ -131,29 +131,45 @@ export function DnsAnswerDialog({ endpoint, zoneId, zoneName, onDismiss }: DnsAn
 }
 
 function AnswerFields({ answer }: { answer: DnsAnswer }) {
+  const headingId = useId();
   const { RecordName, RecordType, ResponseCode, RecordData = [], Nameserver, Protocol } = answer;
   return (
-    <KeyValuePairs
-      columns={2}
-      items={[
-        { label: 'Record name', value: <ValueText kind="name" value={RecordName} none="-" /> },
-        { label: 'Type', value: <ValueText kind="fixed" value={RecordType} none="-" /> },
-        { label: 'Response code', value: <ValueText kind="fixed" value={ResponseCode} none="-" /> },
-        {
-          label: 'Values',
-          value:
-            RecordData.length === 0
-              ? 'No values returned.'
-              : RecordData.map((value, index) => (
-                  <div key={index}>
-                    <ValueText kind="text" value={value} />
-                  </div>
-                )),
-        },
-        { label: 'Nameserver', value: <ValueText kind="name" value={Nameserver} none="-" /> },
-        { label: 'Protocol', value: <ValueText kind="fixed" value={Protocol} none="-" /> },
-      ]}
-    />
+    <section aria-labelledby={headingId}>
+      <SpaceBetween size="s">
+        <Box variant="h3" id={headingId}>
+          Answer
+        </Box>
+        <KeyValuePairs
+          columns={2}
+          minColumnWidth={220}
+          items={[
+            {
+              label: 'Response code',
+              value: (
+                <Box variant="strong">
+                  <ValueText kind="fixed" value={ResponseCode} none="-" />
+                </Box>
+              ),
+            },
+            {
+              label: <Box variant="strong">Values</Box>,
+              value:
+                RecordData.length === 0
+                  ? 'No values returned.'
+                  : RecordData.map((value, index) => (
+                      <div key={index}>
+                        <ValueText kind="text" value={value} />
+                      </div>
+                    )),
+            },
+            { label: 'Record name', value: <ValueText kind="name" value={RecordName} none="-" /> },
+            { label: 'Type', value: <ValueText kind="fixed" value={RecordType} none="-" /> },
+            { label: 'Nameserver', value: <ValueText kind="name" value={Nameserver} none="-" /> },
+            { label: 'Protocol', value: <ValueText kind="fixed" value={Protocol} none="-" /> },
+          ]}
+        />
+      </SpaceBetween>
+    </section>
   );
 }
 
