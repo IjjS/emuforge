@@ -49,7 +49,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function open(targetArn = queueArn) {
+async function open(targetArn = queueArn, compact = false) {
   const target = { bus: 'orders', ruleName: 'route', ruleArn, targetId: 'orders-target', targetArn };
   const onDismiss = vi.fn();
   const onRefreshRule = vi.fn();
@@ -64,8 +64,10 @@ async function open(targetArn = queueArn) {
           <TargetAccessDialog
             connection={{ engineOrigin: endpoint, result: undefined }}
             target={target}
+            compact={compact}
             canGrant
             onDismiss={onDismiss}
+            onResult={vi.fn()}
             onRefreshRule={onRefreshRule}
             onConfirmed={onConfirmed}
           />
@@ -116,16 +118,36 @@ it.each([
   await act(async () => pending.resolve(missing(resource, actions)));
   expect(await dialog.findByText('Permission needed')).toBeVisible();
   expect(dialog.getByText('Add a statement for this rule and keep the existing statements.')).toBeVisible();
-  expect(displayedValues(view)).toMatchObject({
+  expect(dialog.getByRole('heading', { name: 'Target and rule' })).toBeVisible();
+  expect(dialog.getByRole('heading', { name: 'Will add' })).toBeVisible();
+  const values = displayedValues(view);
+  expect(values).toMatchObject({
     Principal: principal,
     Actions: actions.join(', '),
-    Resource: resource,
-    'Rule scope': ruleArn,
+    'Rule ARN (grant scope)': ruleArn,
+    ...(resource === arn ? { 'Target ARN and resource': resource } : { 'Target ARN': arn, Resource: resource }),
   });
+  expect(Object.values(values).filter((value) => value === ruleArn)).toHaveLength(1);
+  expect(Object.values(values).filter((value) => value === resource)).toHaveLength(1);
   expect(dialog.getByRole('button', allowName)).toBeEnabled();
   fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
   expect(onDismiss).toHaveBeenCalledOnce();
   expect(allow).not.toHaveBeenCalled();
+});
+
+it('puts the primary action first in the compact footer for both missing and allowed access', async () => {
+  inspect.mockResolvedValueOnce(missingQueue).mockResolvedValueOnce({ kind: 'allowed' });
+  const { dialog } = await open(queueArn, true);
+  const actions = () =>
+    dialog
+      .getAllByRole('button')
+      .filter((button) => button.getAttribute('aria-label') !== 'Close dialog')
+      .map((button) => button.textContent);
+  expect(await dialog.findByRole('button', allowName)).toBeEnabled();
+  expect(actions()).toEqual(['Allow EventBridge', 'Check again', 'Cancel']);
+  fireEvent.click(dialog.getByRole('button', checkName));
+  expect(await dialog.findByText('Allowed for this rule')).toBeVisible();
+  expect(actions()).toEqual(['Cancel', 'Check again']);
 });
 
 it.each([
