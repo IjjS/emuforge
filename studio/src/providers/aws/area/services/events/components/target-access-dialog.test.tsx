@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef } from 'react';
@@ -28,7 +29,8 @@ const topicArn = 'arn:aws:sns:us-east-1:000000000000:orders';
 const logGroupArn = 'arn:aws:logs:us-east-1:000000000000:log-group:orders';
 const functionArn = 'arn:aws:lambda:us-east-1:000000000000:function:orders';
 const principal = 'events.amazonaws.com';
-const missing = (resource: string, actions: string[]): TargetAccess => ({
+type GrantActions = Extract<TargetAccess, { kind: 'missing' }>['grant']['actions'];
+const missing = (resource: string, actions: GrantActions): TargetAccess => ({
   kind: 'missing',
   grant: { principal, resource, actions, sourceArn: ruleArn },
 });
@@ -86,6 +88,15 @@ async function open(targetArn = queueArn) {
 const allowName = { name: 'Allow EventBridge' };
 const checkName = { name: 'Check again' };
 
+function displayedValues(view: HTMLElement) {
+  const items = createWrapper(view)
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems());
+  return Object.fromEntries(
+    items.map((item) => [item.findLabel()?.getElement().textContent, item.findValue()?.getElement().textContent]),
+  );
+}
+
 it.each([
   [queueArn, queueArn, ['sqs:SendMessage']],
   [topicArn, topicArn, ['sns:Publish']],
@@ -95,22 +106,22 @@ it.each([
   const pending = deferred<TargetAccess>();
   inspect.mockReturnValueOnce(pending.promise);
   const { dialog, onDismiss, target, view } = await open(arn);
-  expect(dialog.getByRole('button', checkName)).toBeDisabled();
+  expect(dialog.getByRole('button', checkName)).toHaveAttribute('aria-disabled', 'true');
   expect(view).toHaveTextContent('Checking access');
   expect(dialog.getByText('This checks the target policy. It does not confirm delivery.')).toBeVisible();
-  expect(dialog.getByText(target.targetId)).toBeVisible();
-  expect(dialog.getByText(arn)).toBeVisible();
-  expect(dialog.getByText(ruleArn)).toBeVisible();
+  expect(displayedValues(view)).toEqual({ 'Target ID': target.targetId, 'Target ARN': arn, 'Rule ARN': ruleArn });
   expect(dialog.queryByRole('button', allowName)).toBeNull();
   expect(inspect).toHaveBeenCalledExactlyOnceWith(endpoint, target, expect.any(AbortSignal));
 
-  await act(async () => pending.resolve(missing(resource, [...actions])));
-  expect(dialog.getByText('Permission needed')).toBeVisible();
+  await act(async () => pending.resolve(missing(resource, actions)));
+  expect(await dialog.findByText('Permission needed')).toBeVisible();
   expect(dialog.getByText('Add a statement for this rule and keep the existing statements.')).toBeVisible();
-  expect(dialog.getByText(principal)).toBeVisible();
-  expect(dialog.getByText(actions.join(', '))).toBeVisible();
-  expect(dialog.getAllByText(resource).at(-1)).toBeVisible();
-  expect(dialog.getAllByText(ruleArn)).toHaveLength(2);
+  expect(displayedValues(view)).toMatchObject({
+    Principal: principal,
+    Actions: actions.join(', '),
+    Resource: resource,
+    'Rule scope': ruleArn,
+  });
   expect(dialog.getByRole('button', allowName)).toBeEnabled();
   fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
   expect(onDismiss).toHaveBeenCalledOnce();
@@ -155,7 +166,7 @@ it('prevents duplicate submit and shows an external grant without claiming a new
   const { dialog, onConfirmed, onDismiss, target, view } = await open();
   const submit = await dialog.findByRole('button', allowName);
   fireEvent.click(submit);
-  expect(submit).toBeDisabled();
+  expect(submit).toHaveAttribute('aria-disabled', 'true');
   expect(view).toHaveTextContent('Saving permission');
   fireEvent.click(submit);
   fireEvent.click(dialog.getByRole('button', { name: 'Close dialog' }));
@@ -184,7 +195,7 @@ it.each([
     fireEvent.click(await dialog.findByRole('button', allowName));
     await dialog.findByText(message === refused ? 'Could not save permission for' : message, { exact: false });
     expect(view).toHaveTextContent(message);
-    expect(dialog.getByText(target.targetId)).toBeVisible();
+    expect(displayedValues(view)['Target ID']).toBe(target.targetId);
     expect(dialog.queryByRole('button', allowName)).toBeNull();
     fireEvent.click(dialog.getByRole('button', checkName));
     expect(await dialog.findByText('Allowed for this rule')).toBeVisible();
@@ -211,7 +222,8 @@ it.each([
   ...failures.map(([failure, detail]) => ['save', failure, detail] as const),
 ])('shows the %s failure %o with the phase and the operation details', async (phase, failure, detail) => {
   if (phase === 'read') inspect.mockRejectedValueOnce(new RequestError(failure));
-  else allow.mockResolvedValueOnce({ kind: phase === 'save' ? 'refused' : 'unconfirmed', failure });
+  else if (phase === 'save') allow.mockResolvedValueOnce({ kind: 'refused', failure });
+  else allow.mockResolvedValueOnce({ kind: 'unconfirmed', failure });
 
   const { dialog, onConfirmed, view } = await open();
   if (phase !== 'read') fireEvent.click(await dialog.findByRole('button', allowName));

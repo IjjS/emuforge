@@ -1249,7 +1249,7 @@ it('cancels the first check when a second target is selected and discards its la
   expect(await next.findByText('An explicit deny blocks this rule.')).toBeVisible();
   expect(inspectAccess.mock.calls[0]?.[2].aborted).toBe(true);
   await act(async () => first.resolve(queueAccess));
-  expect(next.getByText(topic.Arn)).toBeVisible();
+  expect((await modal(page)).getElement()).toHaveTextContent(topic.Arn);
   expect(next.queryByRole('button', allowEventBridge)).toBeNull();
   expect(grantAccess).not.toHaveBeenCalled();
 });
@@ -1295,39 +1295,42 @@ it('invalidates an open check when a refreshed target keeps its ID and changes i
   expect(grantAccess).not.toHaveBeenCalled();
 });
 
-it.each(['rule', 'targets'])('keeps the access confirmation after closing with the %s refresh first', async (first) => {
-  const nextRule = deferred<RuleRead>();
-  const nextTargets = deferred<Target[]>();
-  read.mockResolvedValueOnce(found).mockReturnValueOnce(nextRule.promise);
-  readTargets.mockResolvedValueOnce([queue, topic]).mockReturnValueOnce(nextTargets.promise);
-  inspectAccess.mockResolvedValueOnce(queueAccess);
-  grantAccess.mockResolvedValueOnce({ kind: 'confirmed' });
-  const frame = openFrame({ path: destination });
-  const access = await openAccess(frame.page, queue.Id);
-  fireEvent.click(await access.findByRole('button', allowEventBridge));
-  await waitFor(() => {
-    expect(frame.page.findModal()).toBeNull();
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(readTargets).toHaveBeenCalledTimes(2);
-    expect(frame.page.findFlashbar()?.getElement()).toHaveTextContent('EventBridge access confirmed for queue.');
-  });
+it.each(['rule', 'targets'] as const)(
+  'keeps the access confirmation after closing with the %s refresh first',
+  async (first) => {
+    const nextRule = deferred<RuleRead>();
+    const nextTargets = deferred<Target[]>();
+    read.mockResolvedValueOnce(found).mockReturnValueOnce(nextRule.promise);
+    readTargets.mockResolvedValueOnce([queue, topic]).mockReturnValueOnce(nextTargets.promise);
+    inspectAccess.mockResolvedValueOnce(queueAccess);
+    grantAccess.mockResolvedValueOnce({ kind: 'confirmed' });
+    const frame = openFrame({ path: destination });
+    const access = await openAccess(frame.page, queue.Id);
+    fireEvent.click(await access.findByRole('button', allowEventBridge));
+    await waitFor(() => {
+      expect(frame.page.findModal()).toBeNull();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(readTargets).toHaveBeenCalledTimes(2);
+      expect(frame.page.findFlashbar()?.getElement()).toHaveTextContent('EventBridge access confirmed for queue.');
+    });
 
-  const finish = {
-    rule: () => nextRule.resolve({ kind: 'found', rule: { ...found.rule, Description: 'Refreshed rule' } }),
-    targets: () => nextTargets.resolve([{ ...queue, Input: '{"refreshed":true}' }, topic]),
-  };
-  const confirmation = () => frame.page.findFlashbar()?.getElement();
-  async function settle(which: 'rule' | 'targets') {
-    await act(async () => finish[which]());
-    const text = which === 'rule' ? 'Refreshed rule' : '{"refreshed":true}';
-    expect(await frame.ui.findByText(text)).toBeVisible();
-    expect(confirmation()).toHaveTextContent('EventBridge access confirmed for queue.');
-    expect(confirmation()).not.toHaveTextContent('EventBridge access confirmed for topic.');
-  }
-  await settle(first);
-  await settle(first === 'rule' ? 'targets' : 'rule');
-  expect(grantAccess).toHaveBeenCalledOnce();
-});
+    const finish = {
+      rule: () => nextRule.resolve({ kind: 'found', rule: { ...found.rule, Description: 'Refreshed rule' } }),
+      targets: () => nextTargets.resolve([{ ...queue, Input: '{"refreshed":true}' }, topic]),
+    };
+    const confirmation = () => frame.page.findFlashbar()?.getElement();
+    async function settle(which: 'rule' | 'targets') {
+      await act(async () => finish[which]());
+      const text = which === 'rule' ? 'Refreshed rule' : '{"refreshed":true}';
+      expect(await frame.ui.findByText(text)).toBeVisible();
+      expect(confirmation()).toHaveTextContent('EventBridge access confirmed for queue.');
+      expect(confirmation()).not.toHaveTextContent('EventBridge access confirmed for topic.');
+    }
+    await settle(first);
+    await settle(first === 'rule' ? 'targets' : 'rule');
+    expect(grantAccess).toHaveBeenCalledOnce();
+  },
+);
 
 it('retains the target flash when the targets read answers before the dialog closes', async () => {
   read.mockResolvedValue(found);
