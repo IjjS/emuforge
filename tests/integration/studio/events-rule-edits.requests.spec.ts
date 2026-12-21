@@ -380,14 +380,15 @@ test('studio.events-request-edit-a-target', async ({ ctx, studio }) => {
   const standard = await seeded.queue(`${prefix}-s`);
   const dead = await seeded.queue(`${prefix}-dlq`);
   const role = await seeded.role(`${prefix}-role`);
-  await seeded.targets(bus, rule, [
+  // Only target configuration is exercised. No stream or delivery is needed.
+  const [, partition, , region, account] = standard.arn.split(':');
+  const initial: DirectTarget[] = [
     {
       Id: 'f',
       Arn: fifo.arn,
       SqsParameters: { MessageGroupId: 'group-1' },
-      InputTransformer: { InputPathsMap: { '': '$.detail' }, InputTemplate: '"x"' },
+      InputTransformer: { InputPathsMap: { d: '$.detail' }, InputTemplate: '"x"' },
       RetryPolicy: {},
-      KinesisParameters: { PartitionKeyPath: '$.id' },
     },
     {
       Id: 's',
@@ -397,15 +398,24 @@ test('studio.events-request-edit-a-target', async ({ ctx, studio }) => {
       RetryPolicy: { MaximumRetryAttempts: 3 },
       RoleArn: role.arn,
     },
-  ]);
-  const [beforeF, beforeS] = await targetsDirect(ctx, port, bus, rule);
-  if (beforeF?.Id !== 'f' || beforeS?.Id !== 's') throw new EnvError('the emulator did not list the two targets put');
-  expect(beforeF.KinesisParameters, 'F, directly, with the member the form does not offer (B8)').toBeTruthy();
+    {
+      Id: 'k',
+      Arn: `arn:${partition}:kinesis:${region}:${account}:stream/${prefix}-stream`,
+      RoleArn: role.arn,
+      KinesisParameters: { PartitionKeyPath: '$.id' },
+    },
+  ];
+  await seeded.targets(bus, rule, initial);
+  const before = await targetsDirect(ctx, port, bus, rule);
+  expect(before, 'all three targets as seeded, including the partition path outside the form').toEqual(byId(initial));
+  const [beforeF, beforeK, beforeS] = before;
+  if (!beforeF || !beforeK || !beforeS) throw new EnvError('the emulator did not list the three targets put');
 
   const read = await rules.listRuleTargets(studio.endpoint, bus, rule, studio.signal);
   const f = read.find((target) => target.Id === 'f');
   const s = read.find((target) => target.Id === 's');
-  if (f === undefined || s === undefined) throw new Error('listRuleTargets did not read the two targets');
+  const k = read.find((target) => target.Id === 'k');
+  if (!f || !s || !k) throw new Error('listRuleTargets did not read the three targets');
   expect(form.isFifoTargetArn(f), 'isFifoTargetArn of F: true').toBe(true);
   expect(form.isFifoTargetArn(s), 'isFifoTargetArn of S: false').toBe(false);
 
@@ -418,11 +428,9 @@ test('studio.events-request-edit-a-target', async ({ ctx, studio }) => {
     SqsParameters: { ...beforeF.SqsParameters, MessageGroupId: 'group-2' },
     RetryPolicy: { MaximumRetryAttempts: 5 },
   };
-  const savedF = (await targetsDirect(ctx, port, bus, rule)).find((target) => target.Id === 'f');
-  expect(
-    savedF,
-    'F, directly: the new message group, the transformer as before (the empty name included), 5 attempts, the other member as listed, its ARN',
-  ).toEqual(afterF);
+  expect(await targetsDirect(ctx, port, bus, rule), 'F keeps its transformer, K and S unchanged').toEqual([
+    afterF, beforeK, beforeS,
+  ]);
 
   const draftS = {
     ...form.targetDraftFrom(s),
@@ -436,10 +444,20 @@ test('studio.events-request-edit-a-target', async ({ ctx, studio }) => {
   expect(await targets.saveTarget(studio.endpoint, bus, rule, draftS, studio.signal), 'S: saved').toEqual({
     kind: 'saved',
   });
-  expect(
-    await targetsDirect(ctx, port, bus, rule),
-    'S, directly: that path, no constant, dead-letter queue, retry policy or role, its ARN; F as after the previous step',
-  ).toEqual([afterF, { Id: 's', Arn: beforeS.Arn, InputPath: '$.detail' }]);
+  const afterS = { Id: 's', Arn: beforeS.Arn, InputPath: '$.detail' };
+  expect(await targetsDirect(ctx, port, bus, rule), 'S keeps only its identity and path, F and K unchanged').toEqual([
+    afterF, beforeK, afterS,
+  ]);
+
+  const draftK = { ...form.targetDraftFrom(k), retryAttempts: '5' };
+  expect(await targets.saveTarget(studio.endpoint, bus, rule, draftK, studio.signal), 'K: saved').toEqual({
+    kind: 'saved',
+  });
+  expect(await targetsDirect(ctx, port, bus, rule), 'K keeps its partition path and role, both queue edits remain').toEqual([
+    afterF,
+    { ...beforeK, RetryPolicy: { MaximumRetryAttempts: 5 } },
+    afterS,
+  ]);
 
   await seeded.removeAll();
 });

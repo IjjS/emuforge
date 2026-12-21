@@ -247,13 +247,11 @@ test('studio.ecr-request-create-repository-with-exclusions-and-no-filter', async
     'S2 sends the value and no filters member',
   ).toEqual(['IMMUTABLE_WITH_EXCLUSION', false]);
 
-  const created = await api.createRepository(studio.endpoint, input, studio.signal);
-  expect(created.repositoryName, 'the result names the repository').toBe(name);
-  const direct = await g.repository(name);
-  expect([direct.imageTagMutability, filtersOf(direct)], 'the emulator reports the value and no filter').toEqual([
-    'IMMUTABLE_WITH_EXCLUSION',
-    [],
-  ]);
+  const refused = await g.refusal('direct CreateRepository without filters', () => g.ecr.createRepository(input));
+  await expect(api.createRepository(studio.endpoint, input, studio.signal)).rejects.toMatchObject({
+    failure: { code: refused.name, message: refused.message },
+  });
+  expect(await g.names(), 'the refused create left no repository').not.toContain(name);
 });
 
 test('studio.ecr-request-create-repository-with-the-emulators-key', async ({ ctx, studio }) => {
