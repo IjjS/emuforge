@@ -11,10 +11,12 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
 import type { useRuleTargets } from '../queries';
+import { classifyTargetAccess } from '../target-access-identity';
 import { targetView } from '../target-view';
 import { useOverflowHint } from '../use-overflow-hint';
 
 const OVERFLOW_HINT = 'Scroll sideways to see target input, delivery details, and Remove.';
+const ACCESS_HINT = 'Scroll sideways to see target input, delivery details, and target actions.';
 
 function InputText({ text }: { text: string | undefined }) {
   return (
@@ -93,16 +95,31 @@ interface TargetsTableProps {
   removeDisabledReason?: string | undefined;
   onRemove: (id: string) => void;
   onEdit?: (id: string) => void;
+  access?: {
+    ruleArn: string | undefined;
+    disabled: boolean;
+    onCheck: (id: string, arn: string) => void;
+  };
 }
 
-export function TargetsTable({ connection, targets, removeDisabledReason, onRemove, onEdit }: TargetsTableProps) {
+export function TargetsTable({
+  connection,
+  targets,
+  removeDisabledReason,
+  onRemove,
+  onEdit,
+  access,
+}: TargetsTableProps) {
   const [announcement, announce] = useAnnouncer();
   const items = targets.value ?? [];
   const { tableSection, showOverflow } = useOverflowHint(!targets.loading && items.length > 0);
   const failure = targets.failure && readFailureState(targets.failure, connection, 'targets');
   const message = failure?.firstText ?? '';
-  const overflowHint =
-    onEdit === undefined ? OVERFLOW_HINT : 'Scroll sideways to see target input, delivery details, Edit, and Remove.';
+  const overflowHint = access
+    ? ACCESS_HINT
+    : onEdit === undefined
+      ? OVERFLOW_HINT
+      : 'Scroll sideways to see target input, delivery details, Edit, and Remove.';
 
   useEffect(() => {
     announce(message);
@@ -112,29 +129,43 @@ export function TargetsTable({ connection, targets, removeDisabledReason, onRemo
     id: 'actions',
     header: 'Actions',
     minWidth: onEdit === undefined ? 144 : 224,
-    cell: ({ Id }) =>
+    cell: ({ Id, Arn }) =>
       Id === undefined ? (
         '-'
       ) : (
-        <SpaceBetween direction="horizontal" size="xs">
-          {onEdit && (
+        <SpaceBetween size="xs">
+          {access &&
+            (Arn !== undefined && classifyTargetAccess(access.ruleArn, Arn) ? (
+              <Button
+                ariaLabel={`Check access for target ${Id}`}
+                disabled={access.disabled}
+                onClick={() => access.onCheck(Id, Arn)}
+              >
+                Check access
+              </Button>
+            ) : (
+              <Box color="text-body-secondary">This target type does not support access checks in Studio.</Box>
+            ))}
+          <SpaceBetween direction="horizontal" size="xs">
+            {onEdit && (
+              <Button
+                ariaLabel={`Edit target ${Id}`}
+                disabled={removeDisabledReason !== undefined}
+                disabledReason={removeDisabledReason}
+                onClick={() => onEdit(Id)}
+              >
+                Edit
+              </Button>
+            )}
             <Button
-              ariaLabel={`Edit target ${Id}`}
+              ariaLabel={`Remove target ${Id}`}
               disabled={removeDisabledReason !== undefined}
               disabledReason={removeDisabledReason}
-              onClick={() => onEdit(Id)}
+              onClick={() => onRemove(Id)}
             >
-              Edit
+              Remove
             </Button>
-          )}
-          <Button
-            ariaLabel={`Remove target ${Id}`}
-            disabled={removeDisabledReason !== undefined}
-            disabledReason={removeDisabledReason}
-            onClick={() => onRemove(Id)}
-          >
-            Remove
-          </Button>
+          </SpaceBetween>
         </SpaceBetween>
       ),
   };

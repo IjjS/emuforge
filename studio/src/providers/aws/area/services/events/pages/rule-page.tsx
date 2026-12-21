@@ -24,10 +24,12 @@ import { PatternTester } from '../components/pattern-tester';
 import { RemoveTargetDialog } from '../components/remove-target-dialog';
 import { RuleDetails } from '../components/rule-details';
 import { TagsTable } from '../components/tags-table';
+import { TargetAccessDialog } from '../components/target-access-dialog';
 import { TargetsTable } from '../components/targets-table';
 import { busFromParams, editRulePath, ruleFromParams, rulesPath, RULES_PATH } from '../format';
 import { useResourceTags, useRule, useRuleTargets } from '../queries';
 import { RULE_CHANGE_OPERATIONS, setRuleEnabled } from '../rule-change-api';
+import type { SavedTargetAccess } from '../target-access-api';
 import { PUT_TARGETS } from '../target-api';
 import { MAX_TARGETS, TARGET_LIMIT_TEXT } from '../target-form';
 
@@ -35,6 +37,7 @@ type RuleDialog =
   | { kind: 'add' }
   | { kind: 'edit'; target: Target }
   | { kind: 'remove'; id: string }
+  | { kind: 'access'; target: SavedTargetAccess; changed?: boolean }
   | { kind: 'delete'; rule: DescribeRuleResponse; targets: Target[] }
   | { kind: 'tags'; arn: string; initial: Record<string, string> };
 
@@ -45,7 +48,14 @@ function unavailableReason(operation: string) {
 export function RulePage({ connection, params }: ScreenPageProps) {
   const bus = busFromParams(params);
   const name = ruleFromParams(params);
-  return <RuleView key={JSON.stringify([bus, name])} connection={connection} bus={bus} name={name} />;
+  return (
+    <RuleView
+      key={JSON.stringify([connection.engineOrigin, bus, name])}
+      connection={connection}
+      bus={bus}
+      name={name}
+    />
+  );
 }
 
 function RuleView({ connection, bus, name }: { connection: ScreenPageProps['connection']; bus: string; name: string }) {
@@ -87,6 +97,16 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
   const failure = read.failure && readFailureState(read.failure, connection, 'rule');
   const missing = read.value?.kind === 'not-found' ? read.value : undefined;
   const message = deleteDialog ? '' : (failure?.firstText ?? (missing ? 'Rule not found' : ''));
+  const accessDialog = dialog?.kind === 'access' ? dialog : undefined;
+  const accessTarget = accessDialog?.target;
+  const matchingTarget =
+    accessTarget &&
+    targets.value?.some(({ Id, Arn }) => Id === accessTarget.targetId && Arn === accessTarget.targetArn);
+  const accessChanged =
+    accessTarget !== undefined &&
+    ((read.value !== undefined && currentRule?.Arn !== accessTarget.ruleArn) ||
+      (targets.value !== undefined && !matchingTarget));
+  if (accessDialog && accessChanged && !accessDialog.changed) setDialog({ ...accessDialog, changed: true });
 
   useEffect(() => {
     announce(message);
@@ -253,6 +273,17 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
               if (target) setDialog({ kind: 'edit', target });
             }}
             onRemove={(id) => setDialog({ kind: 'remove', id })}
+            access={{
+              ruleArn: arn,
+              disabled: (actionBlocked && dialog?.kind !== 'access') || currentRule?.Arn === undefined,
+              onCheck: (targetId, targetArn) => {
+                if (actionBlocked || currentRule?.Arn === undefined) return;
+                setDialog({
+                  kind: 'access',
+                  target: { bus, ruleName: name, ruleArn: currentRule.Arn, targetId, targetArn },
+                });
+              },
+            }}
           />
           <TagsTable
             connection={connection}
@@ -339,6 +370,35 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
               },
             ]);
             dismiss();
+            targets.refresh();
+          }}
+        />
+      )}
+      {engineOrigin !== undefined && accessDialog && (
+        <TargetAccessDialog
+          connection={{ ...connection, engineOrigin }}
+          target={accessDialog.target}
+          changed={accessDialog.changed || accessChanged}
+          canGrant={currentRule?.Arn === accessDialog.target.ruleArn && matchingTarget === true}
+          onDismiss={dismiss}
+          onRefreshRule={() => {
+            dismiss();
+            read.refresh();
+            targets.refresh();
+          }}
+          onConfirmed={() => {
+            flash.show([
+              {
+                type: 'success',
+                content: (
+                  <>
+                    EventBridge access confirmed for <ValueText kind="name" value={accessDialog.target.targetId} />.
+                  </>
+                ),
+              },
+            ]);
+            dismiss();
+            read.refresh();
             targets.refresh();
           }}
         />
