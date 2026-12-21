@@ -8,6 +8,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 
 import { expect } from '../../support/check';
+import { formField, openSelect } from '../../support/form-choices';
 
 const ui = createWrapper();
 const table = ui.findTable();
@@ -193,7 +194,5 @@ export function tagAdd(page: Page): Locator {
 }
 
 export async function chooseRecordOption(page: Page, name: string, value: string) {
-  const trigger = page.locator(ui.findSelect().findTrigger().toSelector());
-  await trigger.and(modal(page).getByRole('button', { name: new RegExp('^' + name) })).click();
-  await page.locator(ui.findSelect().findDropdown().findOptionByValue(value).toSelector()).click();
+  await (await openSelect(formField(modal(page), name))).choose(value);
 }
