@@ -229,11 +229,10 @@ test('studio.route53-request-list-records-kinds', async ({ ctx, studio }) => {
   ).toEqual({ ttl: undefined, dnsName: directAlias.DNSName, hostedZoneId: directAlias.HostedZoneId });
   expect(sameName(aliasRow.alias?.dnsName, `target.${made.name}`), 'which is the target the Given named').toBe(true);
 
-  expect(api.editBlock(aliasRow), 'editBlock: "alias" for the alias row').toBe('alias');
-  expect(
-    kinds.map(({ set }) => api.editBlock(rowOf(set))),
-    '"routing" for each of the seven routed rows',
-  ).toEqual(kinds.map(() => 'routing'));
+  expect(api.editBlock(aliasRow), 'the alias is editable').toBeUndefined();
+  expect(kinds.map(({ set }) => api.editBlock(rowOf(set))), 'all routed rows are editable').toEqual(
+    kinds.map(() => undefined),
+  );
 
   for (const row of [aliasRow, ...kinds.map(({ set }) => rowOf(set))]) {
     // A refusal rejects here and fails the check: the set is kept as returned.

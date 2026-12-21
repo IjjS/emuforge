@@ -14,6 +14,7 @@ import { headerHeading, modalContent } from './support/service-screens';
 import { create, given, isOwn, reported, sameName, simple, valuesOf, zoneIdOf } from './services/route53/route53';
 import {
   button,
+  chooseRecordOption,
   confirm,
   expectDetails,
   expectFlash,
@@ -380,4 +381,73 @@ test('studio.route53-delete-hosted-zone', async ({ ctx, page }) => {
     (await g.sets(full.id)).filter((set) => !isOwn(set, full.name)).map((set) => [set.Name, set.Type, valuesOf(set)]),
     'with its record',
   ).toEqual([[`www.${full.name}`, 'A', ['192.0.2.1']]]);
+});
+
+test('studio.route53-change-routed-alias', async ({ ctx, page }) => {
+  const stack = await startStack(ctx);
+  const g = given(ctx, stack.emulatorPort, 'bra');
+  const source = await g.zone('source');
+  const target = await g.zone('targets');
+  const name = 'www.' + source.name;
+  const dns = (id: string) => id + '.' + target.name;
+  await g.change(target.id, [
+    create(simple(dns('outside'), 'A', 60, ['192.0.2.1'])),
+    create(simple(dns('inside'), 'A', 60, ['192.0.2.2'])),
+  ]);
+  const alias = (id: string, Weight: number, EvaluateTargetHealth: boolean): ResourceRecordSet => ({
+    Name: name,
+    Type: 'A',
+    SetIdentifier: id,
+    Weight,
+    AliasTarget: { DNSName: dns(id), HostedZoneId: target.id, EvaluateTargetHealth },
+  });
+  const outside = alias('outside', 7, false);
+  await g.change(source.id, [create(outside)]);
+  const records = tableTitled(page, 'Records');
+  const actions = headerOf(records);
+  const dialog = modal(page);
+  const select = page.getByRole('radio', { name: `Select ${name} A inside`, exact: true });
+  const weight = dialog.getByRole('spinbutton', { name: 'Weight' });
+  const own = (await g.sets(source.id)).filter(set => isOwn(set, source.name));
+  async function verify(inside?: ResourceRecordSet) {
+    const sets = await g.sets(source.id);
+    const expected = [...own, outside, ...(inside ? [inside] : [])];
+    expect(sets).toHaveLength(expected.length);
+    expect(sets).toEqual(expect.arrayContaining(expected));
+    await expectRows(records, sets.map(set => {
+      const row = recordRow(set);
+      const a = set.AliasTarget;
+      if (a) row[4] = [`Alias to ${a.DNSName}`, `Hosted zone ${a.HostedZoneId}`,
+        `Evaluate target health ${a.EvaluateTargetHealth ? 'Yes' : 'No'}`].join('\n');
+      return row;
+    }), 'Records shows exactly the held sets with routed identities and target details', true);
+  }
+  await page.goto(zonePath(source.id));
+  await verify();
+  await button(actions, 'Create record').click();
+  await textbox(dialog, 'Record name').fill('www');
+  await dialog.getByRole('checkbox', { name: 'Alias' }).check(ACTION);
+  await chooseRecordOption(page, 'Target hosted zone', target.id);
+  await chooseRecordOption(page, 'Target record', dns('inside'));
+  await chooseRecordOption(page, 'Routing policy', 'weighted');
+  await textbox(dialog, 'Record ID').fill('inside');
+  await weight.fill('15');
+  await confirm(page, 'Create record');
+  await expectFlash(page, `Record ${name} A created.`);
+  await verify(alias('inside', 15, false));
+
+  await select.check(ACTION);
+  await button(actions, 'Edit').click();
+  await weight.fill('0');
+  await dialog.getByRole('checkbox', { name: 'Evaluate target health' }).check(ACTION);
+  await confirm(page, 'Save');
+  await expectFlash(page, `Record ${name} A saved.`);
+  await verify(alias('inside', 0, true));
+
+  await select.check(ACTION);
+  await button(actions, 'Delete').click();
+  await textbox(dialog, 'To confirm, type “delete” in the field.').fill('delete');
+  await confirm(page, 'Delete');
+  await expectFlash(page, `Record ${name} A deleted.`);
+  await verify();
 });

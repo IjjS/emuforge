@@ -234,6 +234,7 @@ export function given(ctx: Ctx, port: number, tag: string) {
     prefix,
     region: REGION,
     route53,
+    ec2,
     zoneName,
     zones,
     sets,
