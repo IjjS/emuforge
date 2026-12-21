@@ -173,41 +173,38 @@ function GeographicChoices({ draft, original, connection, errors, onChange, rout
           onChange={(continent) => changeLocation({ ...location, continent })}
         />
       ) : (
-        <>
-          <RecordChoiceField
-            key="country"
-            source={countrySource(connection.engineOrigin)}
-            connection={connection}
-            label="Country"
-            things="countries"
-            value={location.country}
-            original={start?.kind === 'country' ? start.country : undefined}
-            error={errors?.country}
-            onChange={(country) => changeLocation({ ...location, country })}
-          />
-          {location.country === '' ? (
-            <LockedChoiceField label="Subdivision" parent="country" />
-          ) : (
-            subdivisions !== undefined && (
-              <RecordChoiceField
-                key={location.country}
-                source={subdivisions}
-                connection={connection}
-                label="Subdivision"
-                things="subdivisions"
-                value={location.subdivision}
-                original={
-                  start?.kind === 'country' && start.country === location.country ? start.subdivision : undefined
-                }
-                fixed={SUBDIVISION_NONE}
-                scopeLabel={location.country}
-                reconciliation={subdivision}
-                onChange={subdivision.select}
-              />
-            )
-          )}
-        </>
+        <RecordChoiceField
+          key="country"
+          source={countrySource(connection.engineOrigin)}
+          connection={connection}
+          label="Country"
+          things="countries"
+          value={location.country}
+          original={start?.kind === 'country' ? start.country : undefined}
+          error={errors?.country}
+          onChange={(country) => changeLocation({ ...location, country })}
+        />
       )}
+      {location.kind === 'country' &&
+        (location.country === '' ? (
+          <LockedChoiceField label="Subdivision" parent="country" />
+        ) : (
+          subdivisions !== undefined && (
+            <RecordChoiceField
+              key={location.country}
+              source={subdivisions}
+              connection={connection}
+              label="Subdivision"
+              things="subdivisions"
+              value={location.subdivision}
+              original={start?.kind === 'country' && start.country === location.country ? start.subdivision : undefined}
+              fixed={SUBDIVISION_NONE}
+              scopeLabel={location.country}
+              reconciliation={subdivision}
+              onChange={subdivision.select}
+            />
+          )
+        ))}
     </SpaceBetween>
   );
 }
@@ -285,6 +282,7 @@ function CidrChoices({ draft, original, connection, errors, onChange, routingCho
         connection={connection}
         label="CIDR collection"
         things="CIDR collections"
+        placeholder="Choose CIDR collection"
         value={routing.collectionId}
         original={start?.collectionId}
         error={errors?.collectionId}

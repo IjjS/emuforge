@@ -20,6 +20,7 @@ interface RecordChoiceProps<T> {
   connection: AreaConnection;
   label: string;
   things: string;
+  placeholder?: string;
   value: string;
   onChange: (value: string) => void;
   original?: string | undefined;
@@ -94,6 +95,7 @@ export function RecordChoiceField<T>({
   connection,
   label,
   things,
+  placeholder = `Choose ${label.toLowerCase()}`,
   value,
   original,
   onChange,
@@ -161,7 +163,7 @@ export function RecordChoiceField<T>({
         <Select
           {...fieldProps}
           ariaLabel={fixedDescription === undefined ? label : `${label} ${fixed?.label ?? ''} ${fixedDescription}`}
-          placeholder={`Choose ${label.toLowerCase()}`}
+          placeholder={placeholder}
           selectedOption={selectedOption}
           options={shown}
           triggerVariant="option"
