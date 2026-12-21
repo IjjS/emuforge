@@ -3,6 +3,7 @@ import { ListTopicsCommand } from '@aws-sdk/client-sns';
 import { GetQueueAttributesCommand, ListQueuesCommand } from '@aws-sdk/client-sqs';
 
 import { RequestError } from '../../../../../lib/aws/request';
+import { lambdaFunctionChoices } from '../../components/lambda-function-choices';
 import type { ChoiceSource } from '../../components/use-paged-choices';
 import type { TokenPage } from '../../components/use-token-listing';
 import { sendLogs } from '../../lib/cloudwatch-logs-client';
@@ -99,9 +100,35 @@ export function listTargetLogGroups(endpoint: string, token: string | undefined,
 
 const readers = { sqs: listTargetQueues, sns: listTargetTopics, logs: listTargetLogGroups };
 
+const UNQUALIFIED_FUNCTION_ARN = /^arn:[^:]+:lambda:[^:]+:[^:]+:function:[^:]+$/;
+
 export function targetChoiceSource(kind: TargetKind, endpoint: string | undefined): ChoiceSource<TargetResource> {
+  const key = ['events', 'target-choices', kind];
+  if (kind === 'lambda') {
+    const source = lambdaFunctionChoices(endpoint);
+    return {
+      key,
+      endpoint: source.endpoint,
+      operation: source.operation,
+      readAgainOnOpen: source.readAgainOnOpen,
+      read: async (origin, text, token, signal) => {
+        const { items, next } = await source.read(origin, text, token, signal);
+        return page(
+          items
+            .filter(({ arn }) => UNQUALIFIED_FUNCTION_ARN.test(arn))
+            .map(({ arn, name, runtime }) => ({
+              value: arn,
+              label: name,
+              description: runtime === undefined ? arn : `${runtime} · ${arn}`,
+            })),
+          next,
+        );
+      },
+      optionOf: (resource) => resource,
+    };
+  }
   return {
-    key: ['events', 'target-choices', kind],
+    key,
     endpoint,
     operation: TARGET_READS[kind],
     read: (origin, _text, token, signal) => readers[kind](origin, token, signal),
