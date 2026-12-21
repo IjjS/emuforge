@@ -2,6 +2,7 @@ import { nameFromSegment, nameSegment } from '../../components/name-segment';
 
 export const SES_PATH = '/aws/ses';
 export const IDENTITIES_PATH = `${SES_PATH}/email-identities`;
+export const CREATE_IDENTITY_PATH = `${IDENTITIES_PATH}/create`;
 const IDENTITY_PREFIX = `${IDENTITIES_PATH}/view`;
 export const IDENTITY_PATH = `${IDENTITY_PREFIX}/{name}`;
 
