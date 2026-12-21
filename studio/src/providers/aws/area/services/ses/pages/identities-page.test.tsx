@@ -27,7 +27,10 @@ beforeEach(() => {
     'send',
   ).mockImplementation((command, { abortSignal }) => list(command.input, abortSignal));
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function open(result: AreaConnection['result'] = connected) {
   return render(
@@ -181,6 +184,12 @@ it('drops the earlier rows and token when Refresh supersedes a pending page', as
 });
 
 it('reopens page one for a new target at the same engine origin while page two is still pending', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   const old = holdPage();
   list
     .mockResolvedValueOnce(answer('first.test', 'next'))

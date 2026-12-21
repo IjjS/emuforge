@@ -245,9 +245,7 @@ it('shows service NotFoundException as missing with a return to the list', async
 
   const back = await screen.findByRole('link', { name: 'Back to email identities' });
   expect(back).toHaveAttribute('href', '/aws/ses/email-identities');
-  expect(
-    screen.getByText((_, element) => element?.textContent === 'Email identity example.test was not found.'),
-  ).toBeInTheDocument();
+  expect(createWrapper().findContainer()?.getElement()).toHaveTextContent('Email identity example.test was not found.');
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 });
 

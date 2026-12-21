@@ -3,8 +3,11 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { preloadArea } from '../../../../../test/area-preload';
 import { connected, FakeEngine, renderApp } from '../../../../../test/home-test-kit';
 import { nameIdentity } from '../../components/name-identity';
+
+await preloadArea(() => import('../../index'));
 
 const identities = '/aws/ses/email-identities';
 const names = [
@@ -23,6 +26,12 @@ const names = [
 
 const get = vi.fn<(command: GetEmailIdentityCommand) => void>();
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   const engine = new FakeEngine();
   engine.healthAnswers = [connected()];
   vi.stubGlobal('fetch', engine.fetch);

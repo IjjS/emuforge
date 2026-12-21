@@ -12,11 +12,17 @@ const title = 'Amazon Simple Email Service';
 const route = '/aws/ses';
 
 const [{ entryFaults }, { collectScreens, registryFaults }, { SCREENS }] = await preloadArea(() =>
-  Promise.all([import('../../entries'), import('../../screens'), import('./screens')]),
+  Promise.all([import('../../entries'), import('../../screens'), import('./screens'), import('../../index')]),
 );
 
 const send = vi.spyOn(SESv2Client.prototype, 'send');
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   const engine = new FakeEngine();
   engine.healthAnswers = [connected()];
   vi.stubGlobal('fetch', engine.fetch);
@@ -132,7 +138,7 @@ it('uses the landing introduction, built-first links, current header and shared 
   fireEvent.change(filter, { target: { value: 'xyz-no-such-kind' } });
   expect(landing.getByText('No resource kind matches "xyz-no-such-kind".')).toBeInTheDocument();
   expect(landing.queryByRole('link', { name: 'Email identities' })).not.toBeInTheDocument();
-  fireEvent.click(landing.getByRole('button', { name: 'Clear filter' }));
+  fireEvent.click(landing.getByText('Clear filter'));
   expect(landing.getByRole('link', { name: 'Email identities' })).toHaveAttribute('href', `${route}/email-identities`);
   expectLineOnly();
 });
