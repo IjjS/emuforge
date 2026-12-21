@@ -8,6 +8,7 @@ import { usePageFlash } from '../../../components/page-flash';
 import { editBlock, isZoneOwnRecord, type RecordRow } from '../records-api';
 import type { HostedZoneDetails } from '../zones-api';
 import { DeleteRecordDialog } from './delete-record-dialog';
+import { DnsAnswerDialog } from './dns-answer-dialog';
 import { RecordDialog } from './record-dialog';
 
 interface RecordActionsProps {
@@ -17,7 +18,7 @@ interface RecordActionsProps {
   onChanged: () => void;
 }
 
-type OpenDialog = { action: 'create' } | { action: 'edit' | 'delete'; row: RecordRow };
+type OpenDialog = { action: 'create' | 'test' } | { action: 'edit' | 'delete'; row: RecordRow };
 
 const successVerb = { create: 'created', edit: 'saved', delete: 'deleted' } as const;
 
@@ -44,7 +45,7 @@ export function RecordActions({ zone, selected, connection, onChanged }: RecordA
   }
 
   function handleChanged(name: string, type: RecordRow['type']) {
-    if (dialog === undefined) return;
+    if (dialog === undefined || dialog.action === 'test') return;
     handleDismiss();
     flash.show([
       {
@@ -62,6 +63,9 @@ export function RecordActions({ zone, selected, connection, onChanged }: RecordA
   return (
     <>
       <SpaceBetween direction="horizontal" size="xs">
+        <Button disabled={!ready} onClick={() => handleOpen({ action: 'test' })}>
+          Test DNS answer
+        </Button>
         <Button
           disabled={!ready || selected === undefined || editUnavailable !== undefined}
           disabledReason={ready ? editUnavailable : undefined}
@@ -80,8 +84,17 @@ export function RecordActions({ zone, selected, connection, onChanged }: RecordA
           Create record
         </Button>
       </SpaceBetween>
+      {endpoint !== undefined && dialog?.action === 'test' && (
+        <DnsAnswerDialog
+          endpoint={endpoint}
+          zoneId={dialog.zone.id}
+          zoneName={dialog.zone.name}
+          onDismiss={handleDismiss}
+        />
+      )}
       {endpoint !== undefined &&
         dialog !== undefined &&
+        dialog.action !== 'test' &&
         (dialog.action === 'delete' ? (
           <DeleteRecordDialog
             endpoint={endpoint}
