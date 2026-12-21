@@ -14,7 +14,7 @@ import { ValueText } from '../../../components/value-text';
 import type { EmailIdentityRow } from '../api';
 import { IdentityBoolean } from '../components/identity-boolean';
 import { IdentityReadFailure } from '../components/identity-read-failure';
-import { identityPath } from '../paths';
+import { CREATE_IDENTITY_PATH, identityPath } from '../paths';
 import { useEmailIdentityListing } from '../queries';
 
 export function IdentitiesPage({ connection }: { connection: AreaConnection }) {
@@ -87,12 +87,17 @@ export function IdentitiesPage({ connection }: { connection: AreaConnection }) {
         <Header
           variant="awsui-h1-sticky"
           actions={
-            <Button
-              iconName="refresh"
-              ariaLabel="Refresh"
-              onClick={listing.refreshFromStart}
-              disabled={listing.failure?.kind === 'not-implemented'}
-            />
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                onClick={listing.refreshFromStart}
+                disabled={listing.failure?.kind === 'not-implemented'}
+              />
+              <Button variant="primary" href={CREATE_IDENTITY_PATH} onFollow={follow}>
+                Create email identity
+              </Button>
+            </SpaceBetween>
           }
         >
           Email identities
