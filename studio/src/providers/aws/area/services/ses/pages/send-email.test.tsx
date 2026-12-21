@@ -263,7 +263,7 @@ it('has no Send action on loading, failed or missing detail and disables it for 
   await screen.findByText('Could not load email identity');
   expect(action()).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  await screen.findByText('Sender type unavailable.');
+  await screen.findByText('Sender type unavailable.', { ignore: '[hidden]' });
   const unavailable = screen.getByRole('button', { name: title });
   expect(unavailable).toHaveAttribute('aria-disabled', 'true');
   expect(unavailable).toHaveAccessibleDescription('Sender type unavailable.');
