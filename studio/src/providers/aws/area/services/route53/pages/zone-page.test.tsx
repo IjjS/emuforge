@@ -5,6 +5,7 @@ import {
   ListResourceRecordSetsCommand,
   ListTagsForResourceCommand,
   Route53Client,
+  TestDNSAnswerCommand,
 } from '@aws-sdk/client-route-53';
 import Flashbar from '@cloudscape-design/components/flashbar';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
@@ -22,6 +23,7 @@ import { PageResourcesContext } from '../../../components/page-resources';
 import type { TagsActions } from '../components/tags-actions';
 import type { ZoneActions } from '../components/zone-actions';
 import { ZoneHelp } from '../help/zone-help';
+import { recordTypeOptions } from '../record-types';
 import { ZonePage } from './zone-page';
 
 const actions = vi.hoisted(() => ({
@@ -93,10 +95,12 @@ type Command =
   | ListResourceRecordSetsCommand
   | ListTagsForResourceCommand
   | ListHealthChecksCommand
+  | TestDNSAnswerCommand
   | ChangeResourceRecordSetsCommand;
 const readZone = vi.fn<(input: GetHostedZoneCommand['input']) => Promise<unknown>>();
 const readRecords = vi.fn<(input: ListResourceRecordSetsCommand['input']) => Promise<unknown>>();
 const readTags = vi.fn<(input: ListTagsForResourceCommand['input']) => Promise<unknown>>();
+const readAnswer = vi.fn<(input: TestDNSAnswerCommand['input']) => Promise<unknown>>();
 const change = vi.fn<(input: ChangeResourceRecordSetsCommand['input']) => Promise<unknown>>();
 let client: QueryClient;
 
@@ -107,11 +111,13 @@ beforeEach(() => {
   readZone.mockReset().mockResolvedValue(zone());
   readRecords.mockReset().mockResolvedValue(records());
   readTags.mockReset().mockResolvedValue(tags());
+  readAnswer.mockReset().mockResolvedValue({ ResponseCode: 'NOERROR', RecordData: [] });
   vi.spyOn(Route53Client.prototype as { send: (command: Command) => Promise<unknown> }, 'send').mockImplementation(
     (command) => {
       if (command instanceof GetHostedZoneCommand) return readZone(command.input);
       if (command instanceof ListResourceRecordSetsCommand) return readRecords(command.input);
       if (command instanceof ListTagsForResourceCommand) return readTags(command.input);
+      if (command instanceof TestDNSAnswerCommand) return readAnswer(command.input);
       if (command instanceof ChangeResourceRecordSetsCommand) return change(command.input);
       return Promise.resolve({});
     },
@@ -586,4 +592,53 @@ it('keeps the selected row and the existing reads after an edit refusal and Canc
   expect(readZone).toHaveBeenCalledOnce();
   expect(readRecords).toHaveBeenCalledOnce();
   expect(createWrapper().findFlashbar()).toBeNull();
+});
+
+it('tests the apex and a relative name in the current zone without changing its records or selection', async () => {
+  actions.realRecords = true;
+  open();
+  const row = await screen.findByRole('radio', { name: `Select first.${name} TXT` });
+  expect(row).not.toBeChecked();
+  click('Test DNS answer');
+
+  const modal = await screen.findByRole('dialog', { name: 'Test DNS answer' });
+  const dialog = within(modal);
+  const recordName = dialog.getByRole('textbox', { name: 'Record name' });
+  expect(recordName).toHaveValue('');
+  expect(recordName).toHaveAccessibleDescription("Leave empty for the zone's own name.");
+  expect(dialog.getByText(name, { exact: true })).toBeVisible();
+  expect(dialog.getByText('Ask the emulator for an answer by name and type.')).toBeVisible();
+
+  const type = createWrapper(modal).findSelect();
+  if (type === null) throw new Error('Expected a DNS answer type selector');
+  act(() => type.openDropdown());
+  const dropdown = type.findDropdown();
+  expect(dropdown.findOptions()).toHaveLength(17);
+  for (const option of recordTypeOptions) {
+    expect(dropdown.findOptionByValue(option.value)?.findDescription()?.getElement()).toHaveTextContent(
+      option.description,
+    );
+  }
+  fireEvent.mouseUp(dialog.getByText('TXT', { exact: true, selector: '[role="option"] *' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Test DNS answer' }));
+  expect(await dialog.findByText('NOERROR')).toBeVisible();
+  expect(readAnswer).toHaveBeenNthCalledWith(1, { HostedZoneId: id, RecordName: name, RecordType: 'TXT' });
+  fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+  expect(row).not.toBeChecked();
+
+  fireEvent.click(row);
+  click('Test DNS answer');
+  const reopened = within(await screen.findByRole('dialog', { name: 'Test DNS answer' }));
+  fireEvent.change(reopened.getByRole('textbox', { name: 'Record name' }), { target: { value: '*.new' } });
+  fireEvent.click(reopened.getByRole('button', { name: 'Test DNS answer' }));
+  expect(await reopened.findByText('NOERROR')).toBeVisible();
+  expect(readAnswer).toHaveBeenNthCalledWith(2, { HostedZoneId: id, RecordName: `*.new.${name}`, RecordType: 'A' });
+  fireEvent.click(reopened.getByRole('button', { name: 'Close' }));
+
+  expect(screen.getByRole('heading', { level: 1, name })).toBeVisible();
+  expect(row).toBeChecked();
+  expect(change).not.toHaveBeenCalled();
+  expect(readZone).toHaveBeenCalledOnce();
+  expect(readRecords).toHaveBeenCalledOnce();
+  expect(readTags).toHaveBeenCalledOnce();
 });
