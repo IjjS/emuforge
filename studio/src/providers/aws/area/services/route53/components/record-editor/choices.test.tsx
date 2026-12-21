@@ -243,6 +243,7 @@ it('verifies zone and type changes, preserves matching spellings and ignores a r
   await waitFor(() => expect(trigger('Target record')).toHaveTextContent('shared.test.'));
   await choose('Target hosted zone', 'z3.test.');
   await waitFor(() => expect(lateSignal).toBeDefined());
+  expect(await screen.findByText('Checking target records…', { exact: true })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   await choose('Target hosted zone', 'z2.test.');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());

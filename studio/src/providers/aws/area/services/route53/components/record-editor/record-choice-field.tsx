@@ -194,7 +194,7 @@ export function RecordChoiceField<T>({
             onChange(option.value);
           }}
         />
-        {reconciliation?.checking && <Box nativeAttributes={{ role: 'status' }}>Checking ${things}…</Box>}
+        {reconciliation?.checking && <Box nativeAttributes={{ role: 'status' }}>Checking {things}…</Box>}
         {missing !== undefined && <Box nativeAttributes={{ role: 'status' }}>{missing}</Box>}
         {connectivity && <ChoiceFailure failure={failure} connection={connection} />}
         {reconciliation !== undefined && reconciliationFailure !== undefined && (
