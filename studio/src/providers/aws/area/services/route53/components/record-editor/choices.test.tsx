@@ -336,6 +336,7 @@ it('keeps a selected CIDR location across a matching collection, clears it for a
     return {};
   });
   mount({ routing: { kind: 'cidr', collectionId: '', locationName: '' } });
+  expect(trigger('CIDR collection')).toHaveTextContent('Choose CIDR collection');
   expect(trigger('Location')).toBeDisabled();
   expect(trigger('Location')).toHaveTextContent('Choose CIDR collection first.');
   expect(route).not.toHaveBeenCalled();
