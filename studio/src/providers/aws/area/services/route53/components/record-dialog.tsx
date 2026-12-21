@@ -11,7 +11,7 @@ import Textarea, { type TextareaProps } from '@cloudscape-design/components/text
 import Toggle from '@cloudscape-design/components/toggle';
 import { useRef, useState } from 'react';
 
-import { refusalMessage, type RequestFailure } from '../../../../../../lib/aws/request';
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
 import { FixedChoiceDescription } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -87,7 +87,6 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
-  const [valueRefusal, setValueRefusal] = useState<string>();
   const inFlight = useRef(false);
   const nameField = useRef<InputProps.Ref>(null);
   const ttlField = useRef<InputProps.Ref>(null);
@@ -141,15 +140,11 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
     inFlight.current = true;
     setPending(true);
     setFailure(undefined);
-    setValueRefusal(undefined);
     try {
       const result = await changeRecord(endpoint, zoneId, editing ? 'UPSERT' : 'CREATE', set, signal);
       if (signal.aborted) return;
       if (result.kind === 'changed') {
         onChanged(set.Name ?? draft.name, set.Type ?? draft.type);
-      } else if (alias === undefined && draft.routing.kind === 'simple') {
-        setValueRefusal(refusalMessage(result.failure) ?? 'InvalidChangeBatch');
-        valueField.current?.focus();
       } else {
         setFailure(result.failure);
       }
@@ -199,15 +194,18 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
           </Box>
         )}
         {editing && (
-          <KeyValuePairs
-            columns={routedEdit ? 3 : 2}
-            ariaLabel="Record identity"
-            items={[
-              { label: 'Record name', value: <NameText name={row.name} /> },
-              { label: 'Type', value: row.type },
-              ...(routedEdit ? [{ label: 'Record ID', value: <NameText name={row.set.SetIdentifier} /> }] : []),
-            ]}
-          />
+          <div role="group" aria-label="Record identity">
+            <SpaceBetween size="s">
+              <KeyValuePairs items={[{ label: 'Record name', value: <NameText name={row.name} /> }]} />
+              <KeyValuePairs
+                columns={routedEdit ? 2 : 1}
+                items={[
+                  { label: 'Type', value: row.type },
+                  ...(routedEdit ? [{ label: 'Record ID', value: <NameText name={row.set.SetIdentifier} /> }] : []),
+                ]}
+              />
+            </SpaceBetween>
+          </div>
         )}
         {!editing && (
           <FormField
@@ -251,7 +249,6 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
                 : { kind: 'alias' as const, hostedZoneId: '', dnsName: '', evaluateTargetHealth: false }
               : { kind: 'values' as const };
             setDraft((current) => ({ ...current, target }));
-            setValueRefusal(undefined);
           }}
         >
           Alias
@@ -268,15 +265,12 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
           </FormField>
         )}
         {alias === undefined && (
-          <FormField label="Value" description="One value per line." errorText={valueRefusal ?? visibleErrors?.value}>
+          <FormField label="Value" description="One value per line." errorText={visibleErrors?.value}>
             <Textarea
               ref={valueField}
               value={draft.value}
               readOnly={pending}
-              onChange={({ detail }) => {
-                setDraft((current) => ({ ...current, value: detail.value }));
-                setValueRefusal(undefined);
-              }}
+              onChange={({ detail }) => setDraft((current) => ({ ...current, value: detail.value }))}
             />
           </FormField>
         )}
@@ -330,7 +324,6 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
               if (policy === undefined || (alias !== undefined && policy.routing.kind === 'multivalue')) return;
               const routing = initial.routing.kind === policy.routing.kind ? initial.routing : policy.routing;
               setDraft((current) => ({ ...current, routing }));
-              setValueRefusal(undefined);
             }}
           />
         </FormField>

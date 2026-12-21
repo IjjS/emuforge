@@ -295,21 +295,52 @@ it('shows the read identity fixed and submits only the edit set', async () => {
   expect(onChanged).toHaveBeenCalledExactlyOnceWith(row.name, row.type);
 });
 
-it('keeps the draft and renders a batch refusal as field text until Value changes', async () => {
-  const message = 'Refused <mark>192.0.2.999</mark>';
+it.each([
+  {
+    refusal: 'duplicate create',
+    editing: false,
+    valueText: '192.0.2.1',
+    message: "[Tried to create resource record set [name='www.example.test.', type='A'] but it already exists]",
+  },
+  {
+    refusal: 'invalid value on create',
+    editing: false,
+    valueText: '192.0.2.999',
+    message: "[Invalid Resource Record: 'FATAL problem: ARRDATAIllegalIPv4Address (<mark>192.0.2.999</mark>)']",
+  },
+  {
+    refusal: 'invalid value on edit',
+    editing: true,
+    valueText: '"new value',
+    message: "[Invalid Resource Record: 'FATAL problem: CharacterStringTooLong']",
+  },
+])('shows $refusal once above the fields and preserves the draft', async ({ editing, valueText, message }) => {
   send.mockRejectedValueOnce({ Code: 'InvalidChangeBatch', $metadata: { httpStatusCode: 400 }, message });
-  const { onChanged } = open();
-  const { dialog, value, submit } = await controls();
-  type(value, '192.0.2.999');
+  const { onChanged } = open(editing ? row : undefined);
+  const { dialog, name, value, submit } = await controls(editing);
+  if (name !== null) type(name, 'www');
+  type(value, valueText);
+  act(() => submit.focus());
   fireEvent.click(submit);
-  expect(await dialog.findByText(message)).toBeVisible();
-  expect(dialog.queryByText('192.0.2.999', { selector: 'mark' })).toBeNull();
-  expect(value).toHaveAccessibleDescription(message + ' One value per line.');
-  expect(value).toHaveFocus();
-  expect(value).toHaveValue('192.0.2.999');
+  const alert = await dialog.findByRole('alert');
+  expect(alert).toBeVisible();
+  expect(alert).toHaveTextContent('ChangeResourceRecordSets failed');
+  expect(alert.textContent?.split(message)).toHaveLength(2);
+  expect(alert.compareDocumentPosition(value) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(alert.querySelector('mark')).toBeNull();
+  expect(value).toHaveAccessibleDescription('One value per line.');
+  expect(value).toBeValid();
+  expect(submit).toHaveFocus();
+  expect(submit).toBeEnabled();
+  expect(value).toHaveValue(valueText);
+  if (name !== null) expect(name).toHaveValue('www');
   expect(onChanged).not.toHaveBeenCalled();
-  type(value, '192.0.2.1');
-  expect(dialog.queryByText(message)).toBeNull();
+
+  if (name !== null) type(name, 'other');
+  type(value, editing ? '"corrected"' : '192.0.2.2');
+  await act(async () => fireEvent.click(submit));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(onChanged).toHaveBeenCalledOnce();
 });
 
 const failures = [
@@ -583,9 +614,10 @@ it.each(routedCases)(
     open(outside(valueRecord({ Name: outsideName, SetIdentifier: id, ...member })));
     const { dialog, value, submit } = await controls(true);
     expect(dialog.getByText('The name, type and record ID identify this record.')).toBeVisible();
-    expect(dialog.getByText(outsideName)).toBeVisible();
-    expect(dialog.getByText('A', { exact: true })).toBeVisible();
-    expect(dialog.getByText(`(${nameIdentity(id)})`, { exact: true })).toBeVisible();
+    const identity = within(dialog.getByRole('group', { name: 'Record identity' }));
+    expect(identity.getByText(outsideName)).toBeVisible();
+    expect(identity.getByText('A', { exact: true })).toBeVisible();
+    expect(identity.getByText(`(${nameIdentity(id)})`, { exact: true })).toBeVisible();
     expect(dialog.queryByRole('textbox', { name: 'Record ID' })).toBeNull();
     expect(choice('Routing policy')).toHaveTextContent(policy);
     for (const [field, option] of choices) {
