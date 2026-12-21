@@ -219,7 +219,7 @@ export class AccessSeed {
   async lambda(method: string, path: string, input: object | null = null, query: Record<string, string> = {}) {
     return json(await directLambda(this.ctx, this.port, method, path, query, input), method + ' ' + path);
   }
-  async createFunction(suffix = 'fn'): Promise<Fn> {
+  async createFunction(suffix = 'fn', logInput = false): Promise<Fn> {
     if (!this.role) {
       const RoleName = this.prefix + '-role';
       const trust = document({
@@ -237,6 +237,14 @@ export class AccessSeed {
       this.cleanup.push(async () =>
         body(await directIam(this.ctx, this.port, 'DeleteRole', { RoleName }), 'DeleteRole'),
       );
+      if (logInput) {
+        const PolicyArn = 'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole';
+        const attachment = { RoleName, PolicyArn };
+        body(await directIam(this.ctx, this.port, 'AttachRolePolicy', attachment), 'AttachRolePolicy');
+        this.cleanup.push(async () =>
+          body(await directIam(this.ctx, this.port, 'DetachRolePolicy', attachment), 'DetachRolePolicy'),
+        );
+      }
       this.role = xml(created, 'Arn');
     }
     const FunctionName = this.prefix + '-' + suffix;
