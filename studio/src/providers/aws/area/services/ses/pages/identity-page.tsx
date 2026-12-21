@@ -75,14 +75,20 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
   const [action, setAction] = useState<IdentityAction>();
   const [unavailable, setUnavailable] = useState<Partial<Record<IdentityAction, true>>>({});
   const [sendDraft, setSendDraft] = useState<SendForm>();
-  const [detailBeforeEdit, setDetailBeforeEdit] = useState<GetEmailIdentityResponse>();
+  const [previousDetail, setPreviousDetail] = useState<{
+    identity: GetEmailIdentityResponse;
+    during: 'edit' | 'save';
+  }>();
+  const heading = useRef<HTMLSpanElement>(null);
   const refreshButton = useRef<ButtonProps.Ref>(null);
   const editButtons = useRef<Partial<Record<EditSetting, ButtonProps.Ref | null>>>({});
-  const restoreFocusTo = useRef<EditSetting | undefined>(undefined);
+  const restoreFocusTo = useRef<{ setting: EditSetting; afterSave: boolean } | undefined>(undefined);
   const edit = action !== 'delete' && action !== 'send' ? action : undefined;
-  // Keep the section header mounted during the editor's first read so its trigger can take focus again.
+  // Keep section headers mounted through the editor's initial and post-save reads.
   // Only the current read can supply an editor value or enable actions.
-  const displayedIdentity = identity ?? (reading.loading ? detailBeforeEdit : undefined);
+  const displayedIdentity = identity ?? (reading.loading ? previousDetail?.identity : undefined);
+  const refreshingAfterSave = reading.loading && previousDetail?.during === 'save';
+  const refreshUnavailable = reading.failure?.kind === 'not-implemented';
   const sendDisabledReason = unavailable.send
     ? `${SEND_EMAIL} is not implemented by the emulator.`
     : kind === 'unavailable'
@@ -90,14 +96,17 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
       : undefined;
 
   useLayoutEffect(() => {
-    if (action !== undefined || restoreFocusTo.current === undefined) return;
-    const button = editButtons.current[restoreFocusTo.current] ?? refreshButton.current;
-    restoreFocusTo.current = undefined;
-    button?.focus();
-  }, [action]);
+    const target = restoreFocusTo.current;
+    if (action !== undefined || target === undefined) return;
+    const fallback = refreshUnavailable ? heading.current : refreshButton.current;
+    if (!target.afterSave || refreshingAfterSave || document.activeElement === document.body) {
+      (editButtons.current[target.setting] ?? fallback)?.focus();
+    }
+    if (!target.afterSave || !refreshingAfterSave) restoreFocusTo.current = undefined;
+  }, [action, refreshUnavailable, refreshingAfterSave]);
 
   function handleRefresh() {
-    setDetailBeforeEdit(undefined);
+    setPreviousDetail(undefined);
     reading.refresh();
   }
 
@@ -105,13 +114,13 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
     if (identity === undefined || action !== undefined || (next === 'send' && kind === 'unavailable')) return;
     setAction(next);
     if (next !== 'delete' && next !== 'send') {
-      setDetailBeforeEdit(identity);
+      setPreviousDetail({ identity, during: 'edit' });
       reading.refresh();
     }
   }
 
   function handleDismiss() {
-    if (edit !== undefined) restoreFocusTo.current = edit;
+    if (edit !== undefined) restoreFocusTo.current = { setting: edit, afterSave: false };
     setAction(undefined);
   }
 
@@ -136,8 +145,10 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
       },
     ]);
     invalidate(savedName);
+    if (edit !== undefined) restoreFocusTo.current = { setting: edit, afterSave: true };
     setAction(undefined);
-    handleRefresh();
+    setPreviousDetail(identity === undefined ? undefined : { identity, during: 'save' });
+    reading.refresh();
   }
 
   function handleDeleted(deletedName: string) {
@@ -176,10 +187,11 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
   }
 
   function settingAction(next: SettingsAction) {
+    const readingReason = refreshingAfterSave ? 'Refreshing email identity' : 'Loading email identity';
     const disabledReason = unavailable[next]
       ? `${SETTINGS_OPERATIONS[next]} is not implemented by the emulator.`
       : identity === undefined
-        ? 'Loading email identity'
+        ? readingReason
         : undefined;
     return (
       <Button
@@ -213,7 +225,7 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
                   iconName="refresh"
                   ariaLabel="Refresh"
                   onClick={handleRefresh}
-                  disabled={reading.failure?.kind === 'not-implemented'}
+                  disabled={refreshUnavailable}
                 />
                 {identity !== undefined && settingAction('delete')}
                 {identity !== undefined && (
@@ -230,10 +242,19 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
             )
           }
         >
-          <NameText name={name} none="Email identity" />
+          <span ref={heading} tabIndex={-1}>
+            <NameText name={name} none="Email identity" />
+          </span>
         </Header>
       }
     >
+      {refreshingAfterSave && (
+        <Box nativeAttributes={{ role: 'status' }}>
+          <StatusIndicator type="loading">
+            Refreshing email identity. Showing details from before the save.
+          </StatusIndicator>
+        </Box>
+      )}
       {name !== undefined && displayedIdentity !== undefined ? (
         <IdentityDetails
           name={name}
