@@ -101,8 +101,8 @@ function dropdown() {
   return within(screen.getByRole('dialog'));
 }
 async function choose(field: string, label: string) {
-  if (trigger(field).getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger(field));
-  fireEvent.click(await dropdown().findByText(label, { exact: true }));
+  if (trigger(field).getAttribute('aria-expanded') !== 'true') fireEvent.mouseDown(trigger(field));
+  fireEvent.mouseUp(await dropdown().findByText(label, { exact: true }));
 }
 function draft(): RecordDraft {
   return JSON.parse(screen.getByLabelText('Draft').textContent ?? '');
@@ -149,20 +149,20 @@ it('refreshes held alias choices with descriptions and shows the no-matching-typ
   expect(trigger('Target record')).toHaveTextContent('Choose target hosted zone first.');
   expect(route).not.toHaveBeenCalled();
 
-  fireEvent.click(trigger('Target hosted zone'));
+  fireEvent.mouseDown(trigger('Target hosted zone'));
   expect(await dropdown().findByText('Z1 · Public hosted zone')).toBeVisible();
-  fireEvent.click(trigger('Target hosted zone'));
+  fireEvent.mouseDown(trigger('Target hosted zone'));
   zoneIds.push('Z2');
-  fireEvent.click(trigger('Target hosted zone'));
+  fireEvent.mouseDown(trigger('Target hosted zone'));
   expect(await dropdown().findByText('Z2 · Private hosted zone')).toBeVisible();
   await choose('Target hosted zone', 'z2.test.');
   expect(route.mock.calls.every(([command]) => !(command instanceof ListResourceRecordSetsCommand))).toBe(true);
 
-  fireEvent.click(trigger('Target record'));
+  fireEvent.mouseDown(trigger('Target record'));
   expect(await dropdown().findByText('No records of this type found.')).toBeVisible();
-  fireEvent.click(trigger('Target record'));
+  fireEvent.mouseDown(trigger('Target record'));
   listed = records(['external.test.', 'AAAA'], ['target.test.', 'A']);
-  fireEvent.click(trigger('Target record'));
+  fireEvent.mouseDown(trigger('Target record'));
   expect(await dropdown().findByText('A')).toBeVisible();
   expect(dropdown().queryByText('external.test.')).not.toBeInTheDocument();
   await choose('Target record', 'target.test.');
@@ -192,7 +192,7 @@ it('separates loading, retry, empty, denied and unsupported while keeping None a
     })
     .mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'ListHealthChecks' }));
   mount();
-  fireEvent.click(trigger('Health check'));
+  fireEvent.mouseDown(trigger('Health check'));
   expect(await dropdown().findByText('Loading health checks')).toBeVisible();
   await act(async () =>
     read.reject(
@@ -200,22 +200,22 @@ it('separates loading, retry, empty, denied and unsupported while keeping None a
     ),
   );
   expect(await dropdown().findByText(/Could not load health checks.*ListHealthChecks.*Try again/)).toBeVisible();
-  fireEvent.click(dropdown().getByRole('button', { name: 'Retry' }));
+  fireEvent.click(dropdown().getByText('Retry', { exact: true }));
   expect(await dropdown().findByText('No health checks found.')).toBeVisible();
 
-  fireEvent.click(trigger('Health check'));
-  fireEvent.click(trigger('Health check'));
+  fireEvent.mouseDown(trigger('Health check'));
+  fireEvent.mouseDown(trigger('Health check'));
   expect(await dropdown().findByText(/Access denied.*ListHealthChecks.*Check inventory denied/)).toBeVisible();
-  fireEvent.click(trigger('Health check'));
-  fireEvent.click(trigger('Health check'));
+  fireEvent.mouseDown(trigger('Health check'));
+  fireEvent.mouseDown(trigger('Health check'));
   expect(await dropdown().findByText(/Not implemented by the emulator.*ListHealthChecks/)).toBeVisible();
-  expect(dropdown().queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-  fireEvent.click(trigger('Health check'));
-  fireEvent.click(trigger('Health check'));
+  expect(dropdown().queryByText('Retry', { exact: true })).not.toBeInTheDocument();
+  fireEvent.mouseDown(trigger('Health check'));
+  fireEvent.mouseDown(trigger('Health check'));
   expect(await dropdown().findByText('HTTPS · health.test · Port 443')).toBeVisible();
   await choose('Health check', 'check-outside');
   expect(draft().healthCheckId).toBe('check-outside');
-  fireEvent.click(trigger('Health check'));
+  fireEvent.mouseDown(trigger('Health check'));
   expect(await dropdown().findByText(/Not implemented by the emulator.*ListHealthChecks/)).toBeVisible();
   await choose('Health check', 'None');
   expect(saved()).not.toHaveProperty('HealthCheckId');
@@ -282,7 +282,7 @@ it('reconciles subdivision membership across country changes and hides it at Def
   );
   mount({ routing: { kind: 'geolocation', location: { kind: 'country', country: 'US', subdivision: 'X' } } }, true);
   await waitFor(() => expect(trigger('Subdivision')).toHaveTextContent('Starting subdivision'));
-  fireEvent.click(trigger('Country'));
+  fireEvent.mouseDown(trigger('Country'));
   expect(await dropdown().findByText('United States')).toBeVisible();
   expect(dropdown().getAllByText('Default', { exact: true })).toHaveLength(1);
   await choose('Country', 'CA');
@@ -290,14 +290,14 @@ it('reconciles subdivision membership across country changes and hides it at Def
   expect(saved()).toMatchObject({ GeoLocation: { CountryCode: 'CA', SubdivisionCode: 'X' } });
   await choose('Country', 'MX');
   expect(await screen.findByText('Choose subdivision for MX.')).toBeVisible();
-  fireEvent.click(trigger('Subdivision'));
+  fireEvent.mouseDown(trigger('Subdivision'));
   expect(await dropdown().findByText('No subdivisions found.')).toBeVisible();
   expect(dropdown().queryByText('X', { exact: true })).not.toBeInTheDocument();
-  fireEvent.click(trigger('Subdivision'));
+  fireEvent.mouseDown(trigger('Subdivision'));
   mexico = true;
-  fireEvent.click(trigger('Subdivision'));
+  fireEvent.mouseDown(trigger('Subdivision'));
   expect(await dropdown().findByText('Outside replacement')).toBeVisible();
-  fireEvent.click(trigger('Subdivision'));
+  fireEvent.mouseDown(trigger('Subdivision'));
   await choose('Country', 'US');
   await waitFor(() => expect(draft().routing).toMatchObject({ location: { country: 'US', subdivision: 'X' } }));
   expect(saved()).toMatchObject({ GeoLocation: { CountryCode: 'US', SubdivisionCode: 'X' } });
@@ -338,19 +338,19 @@ it('keeps a selected CIDR location across a matching collection, clears it for a
   expect(trigger('Location')).toBeDisabled();
   expect(trigger('Location')).toHaveTextContent('Choose CIDR collection first.');
   expect(route).not.toHaveBeenCalled();
-  fireEvent.click(trigger('CIDR collection'));
+  fireEvent.mouseDown(trigger('CIDR collection'));
   expect(await dropdown().findByText('First · Version 2')).toBeVisible();
   await choose('CIDR collection', 'c1');
   await choose('Location', 'shared');
   refreshed = true;
-  fireEvent.click(trigger('CIDR collection'));
+  fireEvent.mouseDown(trigger('CIDR collection'));
   expect(await dropdown().findByText('Outside collection')).toBeVisible();
   await choose('CIDR collection', 'c2');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   expect(draft().routing).toEqual({ kind: 'cidr', collectionId: 'c2', locationName: 'shared' });
   await choose('CIDR collection', 'empty');
   expect(await screen.findByText('Choose location for empty.')).toBeVisible();
-  fireEvent.click(trigger('Location'));
+  fireEvent.mouseDown(trigger('Location'));
   expect(await dropdown().findByText('No locations found.')).toBeVisible();
   expect(dropdown().queryByText('shared', { exact: true })).not.toBeInTheDocument();
   expect(dropdown().getByText('Send * as the location.')).toBeVisible();
@@ -368,7 +368,7 @@ it('keeps a foreign alias and deleted health check sendable without listing the 
     await waitFor(() => expect(trigger(name)).toHaveTextContent("Not in the emulator's list"));
   }
   expect(await screen.findByText('Hosted zone not found: /hostedzone/FOREIGN.')).toBeVisible();
-  fireEvent.click(trigger('Target record'));
+  fireEvent.mouseDown(trigger('Target record'));
   expect(await dropdown().findByText(/ListHostedZones.*HostedZoneNotListed/)).toBeVisible();
   expect(route.mock.calls.every(([command]) => !(command instanceof ListResourceRecordSetsCommand))).toBe(true);
   expect(saved()).toMatchObject({
@@ -442,11 +442,11 @@ it.each(regionalChoices)(
               label === 'Region' ? { AWSRegion: 'outside-region' } : { LocalZoneGroup: 'outside-group' },
           },
     );
-    fireEvent.click(trigger(label));
+    fireEvent.mouseDown(trigger(label));
     expect(await dropdown().findByText(description)).toBeVisible();
-    fireEvent.click(trigger(label));
+    fireEvent.mouseDown(trigger(label));
     revision++;
-    fireEvent.click(trigger(label));
+    fireEvent.mouseDown(trigger(label));
     expect(await dropdown().findByText(label === 'Region' ? 'region-2' : 'group-2')).toBeVisible();
     for (const [command] of ec2.mock.calls) {
       expect(command.input).toStrictEqual(label === 'Region' ? { AllRegions: true } : { AllAvailabilityZones: true });
@@ -467,12 +467,12 @@ it('refreshes continents and only offers choices in the active geographic mode',
       : {},
   );
   mount({ routing: { kind: 'geolocation', location: { kind: 'continent', continent: '' } } });
-  fireEvent.click(trigger('Continent'));
+  fireEvent.mouseDown(trigger('Continent'));
   expect(await dropdown().findByText('Continent 1')).toBeVisible();
   expect(dropdown().queryByText('US', { exact: true })).not.toBeInTheDocument();
-  fireEvent.click(trigger('Continent'));
+  fireEvent.mouseDown(trigger('Continent'));
   revision++;
-  fireEvent.click(trigger('Continent'));
+  fireEvent.mouseDown(trigger('Continent'));
   expect(await dropdown().findByText('Continent 2')).toBeVisible();
   expect(dropdown().queryByText('C1', { exact: true })).not.toBeInTheDocument();
   await choose('Continent', 'C2');
