@@ -1,4 +1,5 @@
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useState } from 'react';
 
 import {
   cidrCollectionSource,
@@ -34,13 +35,12 @@ const PROXIMITY_MODES = [
   { value: 'coordinates', label: 'Coordinates', description: 'Send latitude and longitude together.' },
 ] as const;
 
-export function AliasChoiceFields({ draft, original, connection, errors, onChange, aliasChoices }: RecordChoiceFields) {
+export function AliasChoiceFields(fields: RecordChoiceFields) {
+  const { draft, original, connection, errors, onChange, aliasChoices } = fields;
   const alias = draft.target.kind === 'alias' ? draft.target : undefined;
   if (alias === undefined) return null;
   const start = original?.target.kind === 'alias' ? original.target : undefined;
-  const { targetRecords, target } = aliasChoices;
-  const startingParents =
-    start !== undefined && original?.type === draft.type && sameHostedZoneId(alias.hostedZoneId, start.hostedZoneId);
+  const { targetRecords } = aliasChoices;
   return (
     <SpaceBetween size="m">
       <RecordChoiceField
@@ -63,24 +63,37 @@ export function AliasChoiceFields({ draft, original, connection, errors, onChang
       {targetRecords === undefined ? (
         <LockedChoiceField label="Target record" parent="target hosted zone" description={TARGET_DESCRIPTION} />
       ) : (
-        <RecordChoiceField
-          key={JSON.stringify(targetRecords.key)}
-          source={targetRecords}
-          connection={connection}
-          label="Target record"
-          things="target records"
-          description={TARGET_DESCRIPTION}
-          empty="No records of this type found."
-          value={alias.dnsName}
-          original={startingParents ? start.dnsName : undefined}
-          error={errors?.targetRecord}
-          sameValue={sameRecordName}
-          scopeLabel={alias.hostedZoneId}
-          reconciliation={target}
-          onChange={target.select}
-        />
+        <AliasRecordChoice key={JSON.stringify([connection.engineOrigin, targetRecords.key])} {...fields} />
       )}
     </SpaceBetween>
+  );
+}
+
+function AliasRecordChoice({ draft, original, connection, errors, aliasChoices }: RecordChoiceFields) {
+  const [zoneHeld, setZoneHeld] = useState<boolean>();
+  const { targetRecords, target } = aliasChoices;
+  const alias = draft.target;
+  if (alias.kind !== 'alias' || targetRecords === undefined) return null;
+  const start = original?.target.kind === 'alias' ? original.target : undefined;
+  const startingParents =
+    start !== undefined && original?.type === draft.type && sameHostedZoneId(alias.hostedZoneId, start.hostedZoneId);
+  return (
+    <RecordChoiceField
+      source={targetRecords.withZoneAvailability(setZoneHeld)}
+      connection={connection}
+      label="Target record"
+      things="target records"
+      description={TARGET_DESCRIPTION}
+      empty={zoneHeld === false ? 'Choose a held target hosted zone.' : 'No records of this type found.'}
+      value={alias.dnsName}
+      original={startingParents ? start.dnsName : undefined}
+      error={errors?.targetRecord}
+      sameValue={sameRecordName}
+      scopeLabel={alias.hostedZoneId}
+      missingScope={zoneHeld === false ? 'hosted-zone' : undefined}
+      reconciliation={target}
+      onChange={target.select}
+    />
   );
 }
 
