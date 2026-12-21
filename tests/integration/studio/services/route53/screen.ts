@@ -194,6 +194,6 @@ export function tagAdd(page: Page): Locator {
 
 export async function chooseRecordOption(page: Page, name: string, value: string) {
   const trigger = page.locator(ui.findSelect().findTrigger().toSelector());
-  await trigger.and(modal(page).getByRole('button', { name })).click();
+  await trigger.and(modal(page).getByRole('button', { name: new RegExp('^' + name) })).click();
   await page.locator(ui.findSelect().findDropdown().findOptionByValue(value).toSelector()).click();
 }

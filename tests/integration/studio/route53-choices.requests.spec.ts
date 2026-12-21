@@ -172,7 +172,8 @@ test('studio.route53-request-cidr-choices', async ({ ctx, studio }) => {
   const gone = await collection(ctx, g, 'gone');
   await gone.remove();
   const held = await collection(ctx, g, 'sites', 101);
-  for (let i = 0; i < 100; i++) await collection(ctx, g, 'empty' + i);
+  await collection(ctx, g, 'empty');
+  await collection(ctx, g, 'other', 1);
   const direct: CidrCollection[] = [];
   let NextToken: string | undefined;
   do {
@@ -183,11 +184,20 @@ test('studio.route53-request-cidr-choices', async ({ ctx, studio }) => {
   const expected = direct
     .filter((c) => c.Name?.startsWith(g.prefix))
     .map((c) => ({ id: c.Id, name: c.Name, version: c.Version }));
-  expect(expected).toHaveLength(101);
+  expect(expected).toHaveLength(3);
+  // Exercise the request's page-size parameter within the account's collection quota.
+  const listed: CidrCollection[] = [];
+  let token: string | undefined;
+  do {
+    const page = await api.listCidrCollections(studio.endpoint, token, studio.signal, 2);
+    if (token === undefined) expect(page.next).toBeTruthy();
+    listed.push(...page.items);
+    token = page.next;
+  } while (token);
+  const mine = listed.filter((c) => c.Name?.startsWith(g.prefix));
+  expect(sorted(mine.map((c) => ({ id: c.Id, name: c.Name, version: c.Version })))).toEqual(sorted(expected));
   const source = api.cidrCollectionSource(studio.endpoint);
-  expect(sorted((await all(studio, source, true)).filter((c) => c.name?.startsWith(g.prefix)))).toEqual(
-    sorted(expected),
-  );
+  expect(sorted((await all(studio, source)).filter((c) => c.name?.startsWith(g.prefix)))).toEqual(sorted(expected));
   expect(await api.readChoiceMembership(source, held.id, studio.signal)).toMatchObject({
     kind: 'present',
     item: { id: held.id },
@@ -203,8 +213,13 @@ test('studio.route53-request-location-choices', async ({ ctx, studio }) => {
   const gone = await collection(ctx, g, 'gone');
   await gone.remove();
   const source = api.cidrLocationSource(studio.endpoint, held.id);
-  const direct = await g.route53.listCidrLocations({ CollectionId: held.id, MaxResults: 200 });
-  const names = direct.CidrLocations!.map((l) => l.LocationName!);
+  const names: string[] = [];
+  let NextToken: string | undefined;
+  do {
+    const page = await g.route53.listCidrLocations({ CollectionId: held.id, NextToken, MaxResults: 40 });
+    names.push(...(page.CidrLocations ?? []).map((l) => l.LocationName!));
+    NextToken = page.NextToken;
+  } while (NextToken);
   expect(names).toHaveLength(held.locations.length);
   expect((await all(studio, source, true)).sort()).toEqual(names.sort());
   expect(await api.readChoiceMembership(source, names[0]!, studio.signal)).toEqual({ kind: 'present', item: names[0] });
