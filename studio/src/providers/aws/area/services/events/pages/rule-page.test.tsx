@@ -786,13 +786,15 @@ function openFrame({
   path = handOverPath,
   strict = false,
   note = matchingNote,
+  compact = false,
 }: {
   path?: string;
   strict?: boolean;
   note?: HandOverNote;
+  compact?: boolean;
 } = {}) {
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: compact && query === '(max-width: 688px)',
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     addListener: vi.fn(),
@@ -1187,6 +1189,7 @@ async function openAccess(page: Page, id: string) {
     if (!action || action.isDisabled()) throw new Error('Expected an enabled Check access button');
     return action;
   });
+  button.getElement().focus();
   act(() => button.click());
   const dialog = await modal(page);
   expect(dialog.getElement()).toHaveAccessibleName('EventBridge access');
@@ -1234,7 +1237,7 @@ it('checks and explicitly grants access for a saved target, preserving the other
   fireEvent.click(button);
   expect(await access.findByText('Allowed for this rule')).toBeVisible();
   expect(grantAccess).toHaveBeenCalledExactlyOnceWith(engineOrigin, identity, expect.any(AbortSignal));
-  fireEvent.click(access.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(access.getByRole('button', { name: 'Close', exact: true }));
   expect(ui.getByRole('rowheader', { name: queue.Id }).closest('tr')).toHaveTextContent('Allowed for this rule');
   expect(inspectAccess).toHaveBeenCalledOnce();
 });
@@ -1324,25 +1327,30 @@ it('invalidates an open check when a refreshed target keeps its ID and changes i
   expect(grantAccess).not.toHaveBeenCalled();
 });
 
-it.each(['rule', 'targets'] as const)(
-  'keeps the access confirmation after closing with the %s refresh first',
-  async (first) => {
+it.each([
+  ['rule', 1280],
+  ['targets', 390],
+] as const)(
+  'focuses and retains the confirmation after closing with the %s refresh first at %dpx',
+  async (first, width) => {
     const nextRule = deferred<RuleRead>();
     const nextTargets = deferred<Target[]>();
     read.mockResolvedValueOnce(found).mockReturnValueOnce(nextRule.promise);
     readTargets.mockResolvedValueOnce([queue, topic]).mockReturnValueOnce(nextTargets.promise);
     inspectAccess.mockResolvedValueOnce(queueAccess);
     grantAccess.mockResolvedValueOnce({ kind: 'confirmed' });
-    const frame = openFrame({ path: destination });
+    const frame = openFrame({ path: destination, compact: width === 390 });
     const scrollBy = vi.fn();
     vi.stubGlobal('scrollBy', scrollBy);
     const measure = HTMLElement.prototype.getBoundingClientRect;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this === frame.page.findFlashbar()?.getElement().parentElement
-        ? new DOMRect(0, -50, 390, 40)
+        ? new DOMRect(0, -50, width, 40)
         : measure.call(this);
     });
     const access = await openAccess(frame.page, queue.Id);
+    const activeDialog = (await modal(frame.page)).getElement();
+    await waitFor(() => expect(activeDialog).toContainElement(document.activeElement as HTMLElement));
     fireEvent.click(await access.findByRole('button', allowEventBridge));
     await waitFor(() => {
       expect(frame.page.findModal()).toBeNull();
@@ -1351,6 +1359,12 @@ it.each(['rule', 'targets'] as const)(
       expect(frame.page.findFlashbar()?.getElement()).toHaveTextContent('EventBridge access confirmed for queue.');
     });
     await waitFor(() => expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: -50, behavior: 'instant' }));
+    const confirmationFocus = () => {
+      const focus = document.activeElement;
+      expect(frame.page.findFlashbar()?.getElement()).toContainElement(focus as HTMLElement);
+      expect(focus).toHaveTextContent('EventBridge access confirmed for queue.');
+    };
+    await waitFor(confirmationFocus);
 
     const finish = {
       rule: () => nextRule.resolve({ kind: 'found', rule: { ...found.rule, Description: 'Refreshed rule' } }),
@@ -1363,13 +1377,12 @@ it.each(['rule', 'targets'] as const)(
       expect(await frame.ui.findByText(text)).toBeVisible();
       expect(confirmation()).toHaveTextContent('EventBridge access confirmed for queue.');
       expect(confirmation()).not.toHaveTextContent('EventBridge access confirmed for topic.');
+      confirmationFocus();
       if (which === 'targets') {
-        expect(frame.ui.getByRole('rowheader', { name: queue.Id }).closest('tr')).toHaveTextContent(
-          'Allowed for this rule',
-        );
-        expect(frame.ui.getByRole('rowheader', { name: topic.Id }).closest('tr')).not.toHaveTextContent(
-          'Allowed for this rule',
-        );
+        const row = (id: string) =>
+          frame.ui.getByRole('button', { name: `Check access for target ${id}` }).closest('tr');
+        expect(row(queue.Id)).toHaveTextContent('Allowed for this rule');
+        expect(row(topic.Id)).not.toHaveTextContent('Allowed for this rule');
       }
     }
     await settle(first);

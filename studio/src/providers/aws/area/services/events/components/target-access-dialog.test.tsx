@@ -135,20 +135,28 @@ it.each([
   expect(allow).not.toHaveBeenCalled();
 });
 
-it('puts the primary action first in the compact footer for both missing and allowed access', async () => {
-  inspect.mockResolvedValueOnce(missingQueue).mockResolvedValueOnce({ kind: 'allowed' });
-  const { dialog } = await open(queueArn, true);
-  const actions = () =>
-    dialog
-      .getAllByRole('button')
-      .filter((button) => button.getAttribute('aria-label') !== 'Close dialog')
-      .map((button) => button.textContent);
-  expect(await dialog.findByRole('button', allowName)).toBeEnabled();
-  expect(actions()).toEqual(['Allow EventBridge', 'Check again', 'Cancel']);
-  fireEvent.click(dialog.getByRole('button', checkName));
-  expect(await dialog.findByText('Allowed for this rule')).toBeVisible();
-  expect(actions()).toEqual(['Cancel', 'Check again']);
-});
+it.each([true, false])(
+  'uses Close for allowed access and Cancel for a pending grant (compact: %s)',
+  async (compact) => {
+    inspect.mockResolvedValueOnce(missingQueue).mockResolvedValueOnce({ kind: 'allowed' });
+    const { dialog, onDismiss } = await open(queueArn, compact);
+    const actions = () =>
+      dialog
+        .getAllByRole('button')
+        .filter((button) => button.getAttribute('aria-label') !== 'Close dialog')
+        .map((button) => button.textContent);
+    expect(await dialog.findByRole('button', allowName)).toBeEnabled();
+    expect(actions()).toEqual(
+      compact ? ['Allow EventBridge', 'Check again', 'Cancel'] : ['Cancel', 'Check again', 'Allow EventBridge'],
+    );
+    fireEvent.click(dialog.getByRole('button', checkName));
+    expect(await dialog.findByText('Allowed for this rule')).toBeVisible();
+    expect(actions()).toEqual(compact ? ['Close', 'Check again'] : ['Check again', 'Close']);
+    fireEvent.click(dialog.getByRole('button', { name: 'Close', exact: true }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(allow).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   ['allowed', 'Allowed for this rule'],

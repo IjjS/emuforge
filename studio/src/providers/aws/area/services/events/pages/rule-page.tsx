@@ -61,6 +61,22 @@ function unavailableReason(operation: string) {
   return `Not implemented by the emulator (${operation}).`;
 }
 
+function AccessConfirmation({ targetId }: { targetId: string }) {
+  const message = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    // Cloudscape returns focus to the opener during unmount. The area flash positions itself for the sticky header.
+    const frame = requestAnimationFrame(() => message.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [targetId]);
+
+  return (
+    <span ref={message} tabIndex={-1}>
+      EventBridge access confirmed for <ValueText kind="name" value={targetId} />.
+    </span>
+  );
+}
+
 export function RulePage({ connection, params }: ScreenPageProps) {
   const bus = busFromParams(params);
   const name = ruleFromParams(params);
@@ -442,17 +458,7 @@ function RuleView({ connection, bus, name }: { connection: ScreenPageProps['conn
           }}
           onConfirmed={() => {
             recordAccess(accessDialog.target, 'allowed');
-            // The area's flash brings the confirmation into view after the modal closes.
-            flash.show([
-              {
-                type: 'success',
-                content: (
-                  <>
-                    EventBridge access confirmed for <ValueText kind="name" value={accessDialog.target.targetId} />.
-                  </>
-                ),
-              },
-            ]);
+            flash.show([{ type: 'success', content: <AccessConfirmation targetId={accessDialog.target.targetId} /> }]);
             dismiss();
             read.refresh();
             targets.refresh();
