@@ -338,25 +338,16 @@ fn relay_s3_presigned_get_object_matches_direct() {
 fn relay_s3_not_implemented_passes_501() {
     check("engine.relay-s3-not-implemented-passes-501", |ctx| {
         let ctx: &Ctx = ctx;
-        let direct = Direct::new(ctx)?;
-        let bucket = Bucket::create(&direct, &format!("{}-gap", prefix(ctx, "gap")))?;
         let _engine = start_engine(ctx)?;
-
-        let pair = matches_direct(
-            ctx,
-            "GetBucketMetadataTableConfiguration",
-            &Call::s3("GET", &format!("/{}?metadataTable=", bucket.name)),
-            &[],
-        )?;
+        let operation = "s3control:GetPublicAccessBlock";
+        let call = Call::s3("GET", "/v20180820/configuration/publicAccessBlock");
+        let answers = pair(ctx, operation, &call)?;
         assert_eq!(
-            pair.engine.status, 501,
-            "GetBucketMetadataTableConfiguration: status"
+            answers.direct.status, 501,
+            "fixture operation {operation} is now implemented (direct status {})",
+            answers.direct.status
         );
-        text_contains(
-            "GetBucketMetadataTableConfiguration",
-            &pair.engine,
-            "<Code>NotImplemented</Code>",
-        );
+        assert_matches_direct(ctx, operation, &answers, &[]);
         Ok(())
     });
 }
@@ -642,11 +633,10 @@ fn relay_unsigned_request_matches_direct() {
             &Call::s3("GET", &bucket.path("k")).unsigned(),
             &[],
         )?;
-        assert_eq!(object.engine.status, 403, "unsigned GetObject: status");
-        text_contains(
-            "unsigned GetObject",
-            &object.engine,
-            "<Code>AccessDenied</Code>",
+        assert!(
+            (400..500).contains(&object.direct.status),
+            "unsigned GetObject: expected a direct client error, got {}",
+            object.direct.status
         );
 
         let form = format!(
@@ -667,16 +657,12 @@ fn relay_unsigned_request_matches_direct() {
             &Call::new("s3", "GET", "/")
                 .unsigned()
                 .unsigned_header("Authorization", "Bearer abc"),
-            &[],
+            &["RequestID"],
         )?;
-        assert_eq!(
-            bearer.engine.status, 404,
-            "GET / with Authorization: Bearer: status"
-        );
-        assert_eq!(
-            bearer.engine.header("x-amzn-errortype"),
-            Some("UnknownService"),
-            "GET / with Authorization: Bearer: x-amzn-ErrorType"
+        assert!(
+            (400..500).contains(&bearer.direct.status),
+            "GET / with Authorization: Bearer: expected a direct client error, got {}",
+            bearer.direct.status
         );
         Ok(())
     });
