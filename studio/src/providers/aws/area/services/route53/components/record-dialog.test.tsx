@@ -17,6 +17,7 @@ import { useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AreaRootContext } from '../../../area-root';
+import { nameIdentity } from '../../../components/name-identity';
 import { route53Client } from '../client';
 import { CHANGE_RECORDS } from '../record-changes-api';
 import { MULTIVALUE_ALIAS_RULE, PRIMARY_CHECK_RULE } from '../record-form';
@@ -366,7 +367,7 @@ function choice(label: string) {
 
 async function choose(field: string, label: string) {
   fireEvent.mouseDown(choice(field));
-  const option = await screen.findByRole('option', { name: new RegExp(`^${label}(?: |$)`) });
+  const option = await screen.findByText(label, { selector: '[role="option"] *' });
   fireEvent.mouseUp(option);
 }
 
@@ -403,7 +404,7 @@ function outside(set: ResourceRecordSet): RecordRow {
     ttl: set.TTL,
     values: set.ResourceRecords?.map(({ Value }) => Value ?? '') ?? [],
     alias: undefined,
-    routing: { identifier: set.SetIdentifier },
+    routing: set.SetIdentifier === undefined ? {} : { identifier: set.SetIdentifier },
     healthCheckId: set.HealthCheckId,
     set,
   };
@@ -583,7 +584,7 @@ it.each(routedCases)(
     expect(dialog.getByText('The name, type and record ID identify this record.')).toBeVisible();
     expect(dialog.getByText(outsideName)).toBeVisible();
     expect(dialog.getByText('A', { exact: true })).toBeVisible();
-    expect(dialog.getByText(JSON.stringify(id), { exact: true })).toBeVisible();
+    expect(dialog.getByText(`(${nameIdentity(id)})`, { exact: true })).toBeVisible();
     expect(dialog.queryByRole('textbox', { name: 'Record ID' })).toBeNull();
     expect(choice('Routing policy')).toHaveTextContent(policy);
     for (const [field, option] of choices) {
@@ -631,11 +632,11 @@ it.each(['unchanged', 'reverted', 'cancelled'])('leaves the original record unwr
   expect(send).not.toHaveBeenCalled();
 });
 
-const aliasSet: ResourceRecordSet = {
+const aliasSet = {
   Name: 'alias.example.test.',
   Type: 'A',
   AliasTarget: { HostedZoneId: `/hostedzone/${otherZone}`, DNSName: 'target.other.test.', EvaluateTargetHealth: false },
-};
+} satisfies ResourceRecordSet;
 
 it.each([
   [zoneId, zoneName, 'target.example.test.', false],

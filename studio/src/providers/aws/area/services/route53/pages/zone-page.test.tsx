@@ -19,7 +19,6 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { PageFlashContext, type FlashResult } from '../../../components/page-flash';
 import { PageHelpContext } from '../../../components/page-help';
 import { PageResourcesContext } from '../../../components/page-resources';
-import type { RecordActions } from '../components/record-actions';
 import type { TagsActions } from '../components/tags-actions';
 import type { ZoneActions } from '../components/zone-actions';
 import { ZoneHelp } from '../help/zone-help';
