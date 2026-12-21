@@ -152,7 +152,7 @@ it.each([true, false])(
     fireEvent.click(dialog.getByRole('button', checkName));
     expect(await dialog.findByText('Allowed for this rule')).toBeVisible();
     expect(actions()).toEqual(compact ? ['Close', 'Check again'] : ['Check again', 'Close']);
-  fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
     expect(onDismiss).toHaveBeenCalledOnce();
     expect(allow).not.toHaveBeenCalled();
   },
