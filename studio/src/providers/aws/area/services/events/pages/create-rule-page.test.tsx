@@ -1,9 +1,10 @@
+import { LambdaClient, ListFunctionsCommand } from '@aws-sdk/client-lambda';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
@@ -49,11 +50,15 @@ const put = vi.mocked(createRule);
 const putTargets = vi.mocked(putRuleTargets);
 const queueUrl = 'https://127.0.0.1/queues/orders';
 const topicArn = 'arn:aws:sns:us-east-1:000000000000:orders';
+const functionArn = 'arn:aws:lambda:us-east-1:000000000000:function:orders';
 const roleArn = 'arn:aws:iam::000000000000:role/orders-router';
 const pattern = '{"source":["shop"]}';
 const unsupported = (operation: string) => new RequestError({ operation, kind: 'not-implemented' });
 const refused = (operation: string, message: string) =>
   new RequestError({ operation, kind: 'other', code: 'ValidationException', message });
+
+const { targetChoiceSource: actualTargetChoiceSource } =
+  await vi.importActual<typeof import('../target-sources')>('../target-sources');
 
 beforeEach(() => {
   vi.mocked(roleChoices).mockReturnValue({
@@ -75,17 +80,23 @@ beforeEach(() => {
   vi.mocked(getTargetQueueArn).mockReset().mockResolvedValue('arn:queue');
   vi.mocked(targetChoiceSource)
     .mockReset()
-    .mockImplementation((kind) => ({
-      key: [kind],
-      endpoint,
-      operation: kind === 'sqs' ? 'ListQueues' : 'ListTopics',
-      read: () =>
-        Promise.resolve({
-          items: [{ value: kind === 'sqs' ? queueUrl : topicArn, label: 'orders', description: 'Orders' }],
-        }),
-      optionOf: (resource) => resource,
-    }));
+    .mockImplementation((kind, origin) =>
+      kind === 'lambda'
+        ? actualTargetChoiceSource(kind, origin)
+        : {
+            key: [kind],
+            endpoint,
+            operation: kind === 'sqs' ? 'ListQueues' : 'ListTopics',
+            read: () =>
+              Promise.resolve({
+                items: [{ value: kind === 'sqs' ? queueUrl : topicArn, label: 'orders', description: 'Orders' }],
+              }),
+            optionOf: (resource) => resource,
+          },
+    );
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 function waitForRender<T>(assertion: () => T) {
   // Cloudscape's scoped selectors temporarily change attributes as they query.
@@ -153,6 +164,9 @@ function open(search = '') {
     targetKind: [(row: number) => targetFields(row)[1], 'Target kind'],
     topic: [(row: number) => targetFields(row)[2], 'Topic'],
     queue: [(row: number) => targetFields(row)[2], 'Queue'],
+    function: [(row: number) => targetFields(row)[2], 'Function'],
+    targetInput: [(row: number) => targetFields(row)[3], 'What the target receives'],
+    targetJson: [(row: number) => targetFields(row)[4], 'JSON text'],
   } as const;
   type FieldSlot = keyof typeof fieldSlots;
 
@@ -397,6 +411,66 @@ it('waits for PutRule, then writes both targets and hands over success', async (
     'Rule route created.',
   );
 });
+
+it.each(['accepted', 'refused'])(
+  'writes a function and topic after creating the rule when the function entry is %s',
+  async (result) => {
+    const lambda = vi.spyOn(LambdaClient.prototype, 'send').mockResolvedValueOnce({
+      Functions: [{ FunctionArn: functionArn, FunctionName: 'orders' }],
+    } as never);
+    let finishRule!: () => void;
+    put.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRule = resolve;
+      }),
+    );
+    if (result === 'refused') {
+      putTargets.mockRejectedValueOnce(
+        new PutTargetsError([{ TargetId: 'invoke', ErrorCode: 'Refused', ErrorMessage: 'Function target refused' }]),
+      );
+    }
+    const page = open('?bus=orders');
+    page.fill();
+    fireEvent.click(page.addTarget());
+    page.enter('targetId', 'invoke');
+    await page.choose('targetKind', 'lambda');
+    await page.choose('function', functionArn);
+    await page.choose('targetInput', 'constant');
+    page.enter('targetJson', '{"mode":"local"}');
+    await addTopic(page, 'notify', 1);
+
+    page.submit();
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledExactlyOnceWith(
+        endpoint,
+        expect.objectContaining({ EventBusName: 'orders', Name: 'route' }),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(putTargets).not.toHaveBeenCalled();
+    await act(() => finishRule());
+    expect(putTargets).toHaveBeenCalledExactlyOnceWith(
+      endpoint,
+      'orders',
+      'route',
+      [
+        { Id: 'invoke', Arn: functionArn, Input: '{"mode":"local"}' },
+        { Id: 'notify', Arn: topicArn },
+      ],
+      expect.any(AbortSignal),
+    );
+    expect(lambda).toHaveBeenCalledExactlyOnceWith(expect.any(ListFunctionsCommand), {
+      abortSignal: expect.any(AbortSignal),
+    });
+    expect(page.fixture?.getElement()).toHaveTextContent('/aws/events/rules/rule/orders/route');
+    const flash = page.dom.findFlashbar();
+    if (result === 'refused') {
+      expect(flash?.findItemsByType('warning')[0]?.getElement()).toHaveTextContent('Function target refused');
+    } else {
+      expect(flash?.findItemsByType('success')[0]?.getElement()).toHaveTextContent('Rule route created.');
+    }
+  },
+);
 
 it('reports an existing name, focuses its field and sends no write', async () => {
   lookup.mockResolvedValueOnce(true);

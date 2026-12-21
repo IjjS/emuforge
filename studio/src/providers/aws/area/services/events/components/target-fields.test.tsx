@@ -1,4 +1,5 @@
 import type { Target } from '@aws-sdk/client-eventbridge';
+import { LambdaClient, ListFunctionsCommand, type ListFunctionsCommandOutput } from '@aws-sdk/client-lambda';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -28,11 +29,15 @@ vi.mock('../target-sources', async (original) => {
     listTargetTopics: readers.sns,
     listTargetLogGroups: readers.logs,
     getTargetQueueArn: vi.fn(),
-    targetChoiceSource: (kind: keyof typeof readers, endpoint: string) => ({
-      ...sources.targetChoiceSource(kind, endpoint),
-      read: (origin: string, _text: string, token: string | undefined, signal: AbortSignal) =>
-        readers[kind](origin, token, signal) as ReturnType<typeof listTargetQueues>,
-    }),
+    targetChoiceSource: (...[kind, endpoint]: Parameters<typeof sources.targetChoiceSource>) => {
+      const source = sources.targetChoiceSource(kind, endpoint);
+      if (kind === 'lambda') return source;
+      return {
+        ...source,
+        read: (origin: string, _text: string, token: string | undefined, signal: AbortSignal) =>
+          readers[kind](origin, token, signal) as ReturnType<typeof listTargetQueues>,
+      };
+    },
   };
 });
 
@@ -41,6 +46,8 @@ const queueA = { value: 'https://127.0.0.1/a.fifo', label: 'a.fifo', description
 const queueB = { value: 'https://127.0.0.1/b', label: 'b', description: 'Queue B' };
 const topic = { value: 'arn:topic', label: 'orders', description: 'arn:topic' };
 const group = { value: 'arn:log', label: '/orders', description: 'arn:log' };
+const functionArn = 'arn:aws:lambda:us-east-1:123456789012:function:orders';
+const lambda = { FunctionArn: functionArn, FunctionName: 'orders', Runtime: 'nodejs22.x' } as const;
 const arnRead = vi.mocked(getTargetQueueArn);
 const queues = vi.mocked(listTargetQueues);
 const topics = vi.mocked(listTargetTopics);
@@ -116,16 +123,17 @@ function open({
   return { page, field, select, choose, fieldNamed, selectNamed, ref, draft: () => draft };
 }
 
-it('shows the ID constraint and describes the only three kinds in the choice', () => {
+it('shows the ID constraint and describes the four target kinds', () => {
   const form = open();
   expect(form.field(0, 'Target ID')?.findConstraint()?.getElement()).toHaveTextContent('1 to 64 characters');
   const select = form.select(1, 'Target kind');
   act(() => select.openDropdown());
-  expect(select.findDropdown().findOptions()).toHaveLength(3);
+  expect(select.findDropdown().findOptions()).toHaveLength(4);
   for (const [kind, description] of [
     ['sqs', 'allows events.amazonaws.com to send messages.'],
     ['sns', 'allows events.amazonaws.com to publish.'],
     ['logs', 'Each event is written to a log stream named after the rule.'],
+    ['lambda', 'EventBridge needs permission to invoke this function.'],
   ]) {
     expect(
       select
@@ -136,6 +144,129 @@ it('shows the ID constraint and describes the only three kinds in the choice', (
   }
   expect(form.page.findAllInputs()).toHaveLength(1);
   expect(queues).not.toHaveBeenCalled();
+  expect(select.findDropdown().findOptionByValue('lambda')?.getElement()).toHaveTextContent('Lambda function');
+  act(() => select.selectOptionByValue('lambda'));
+  expect(form.fieldNamed('Function').findDescription()?.getElement()).toHaveTextContent(
+    "After saving, check EventBridge access on the rule's Targets table.",
+  );
+  expect(validateTarget(form.draft()).resource).toBe('Choose a function.');
+  expect(buildTarget(form.draft())).toBeUndefined();
+});
+
+it('lists current unqualified functions on open, follows Marker and selects by ARN', async () => {
+  const nextArn = `${functionArn}-next`;
+  const send = vi
+    .spyOn(LambdaClient.prototype, 'send')
+    .mockResolvedValueOnce({
+      Functions: [
+        lambda,
+        ...['$LATEST', '1', 'live'].map((qualifier) => ({
+          ...lambda,
+          FunctionArn: `${functionArn}:${qualifier}`,
+        })),
+      ],
+      NextMarker: 'next',
+    } as never)
+    .mockResolvedValueOnce({ Functions: [{ FunctionArn: nextArn, FunctionName: 'later' }] } as never)
+    .mockResolvedValueOnce({ Functions: [] } as never);
+  const form = open();
+  await form.choose(1, 'Target kind', 'lambda');
+  const select = form.selectNamed('Function');
+  expect(send).not.toHaveBeenCalled();
+  act(() => select.openDropdown());
+  await waitFor(() =>
+    expect(select.findDropdown().findOptionByValue(functionArn)?.getElement()).toHaveTextContent(
+      `ordersnodejs22.x · ${functionArn}`,
+    ),
+  );
+  expect(select.findDropdown().findOptions()).toHaveLength(1);
+  await expect(send.mock.contexts[0]?.config.endpoint?.()).resolves.toMatchObject({
+    hostname: '127.0.0.1',
+    port: 8327,
+  });
+  act(() => screen.getByRole('button', { name: 'Load more' }).click());
+  await waitFor(() =>
+    expect(select.findDropdown().findOptionByValue(nextArn)?.getElement()).toHaveTextContent(`later${nextArn}`),
+  );
+  act(() => select.selectOptionByValue(nextArn));
+  expect(buildTarget(form.draft())).toEqual({ Id: 'delivery', Arn: nextArn });
+  act(() => select.openDropdown());
+  await waitFor(() => expect(select.findDropdown().getElement()).toHaveTextContent('No functions found'));
+  expect(send).toHaveBeenCalledTimes(3);
+  for (const [index, marker] of [undefined, 'next', undefined].entries()) {
+    const [command] = send.mock.calls[index] ?? [];
+    expect(command).toBeInstanceOf(ListFunctionsCommand);
+    expect((command as ListFunctionsCommand).input.Marker).toBe(marker);
+  }
+  expect(buildTarget(form.draft())).toEqual({ Id: 'delivery', Arn: nextArn });
+});
+
+it('distinguishes loading functions, retryable failure, and an unavailable ListFunctions', async () => {
+  const reply = deferred<ListFunctionsCommandOutput>();
+  const send = vi
+    .spyOn(LambdaClient.prototype, 'send')
+    .mockReturnValueOnce(reply.promise as never)
+    .mockResolvedValueOnce({ Functions: [lambda] } as never)
+    .mockRejectedValueOnce(notImplemented('ListFunctions'));
+  const form = open();
+  await form.choose(1, 'Target kind', 'lambda');
+  const select = form.selectNamed('Function');
+  act(() => select.openDropdown());
+  await waitFor(() => {
+    expect(send).toHaveBeenCalledOnce();
+    expect(select.findDropdown().getElement()).toHaveTextContent('Loading functions');
+  });
+  await act(async () =>
+    reply.reject({
+      name: 'AccessDeniedException',
+      $fault: 'client',
+      $metadata: { httpStatusCode: 403 },
+      message: 'Function listing refused',
+    }),
+  );
+  await waitFor(() =>
+    expect(select.findDropdown().getElement()).toHaveTextContent('ListFunctions was refused: Function listing refused'),
+  );
+  const retry = select.findErrorRecoveryButton();
+  expect(retry?.getElement()).toHaveAccessibleName('Retry');
+  act(() => retry?.click());
+  await waitFor(() => expect(select.findDropdown().findOptionByValue(functionArn)).not.toBeNull());
+  expect(send).toHaveBeenCalledTimes(2);
+  act(() => select.closeDropdown());
+  act(() => select.openDropdown());
+  await waitFor(() =>
+    expect(select.findDropdown().getElement()).toHaveTextContent(
+      'Not implemented by the emulator. The emulator answered 501 Not Implemented for ListFunctions.',
+    ),
+  );
+  expect(select.findDropdown().findOptions()).toHaveLength(0);
+  expect(buildTarget(form.draft())).toBeUndefined();
+});
+
+it('clears a FIFO choice and its fields across kind changes, ignoring the late function list', async () => {
+  const reply = deferred<ListFunctionsCommandOutput>();
+  const send = vi.spyOn(LambdaClient.prototype, 'send').mockReturnValueOnce(reply.promise as never);
+  const form = open();
+  await form.choose(1, 'Target kind', 'sqs');
+  await form.choose(2, 'Queue', queueA.value);
+  act(() => form.fieldNamed('Message group ID').findControl()?.findInput()?.setInputValue('orders'));
+  await waitFor(() =>
+    expect(buildTarget(form.draft())).toEqual({
+      Id: 'delivery',
+      Arn: 'arn:queue',
+      SqsParameters: { MessageGroupId: 'orders' },
+    }),
+  );
+  await form.choose(1, 'Target kind', 'lambda');
+  expect(form.draft()).toMatchObject({ resource: undefined, queueArn: undefined, messageGroupId: '' });
+  expect(screen.queryByRole('textbox', { name: 'Message group ID' })).toBeNull();
+  act(() => form.selectNamed('Function').openDropdown());
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await form.choose(1, 'Target kind', 'sqs');
+  await act(async () => reply.resolve({ $metadata: {}, Functions: [lambda] }));
+  expect(form.draft()).toMatchObject({ kind: 'sqs', resource: undefined, queueArn: undefined, messageGroupId: '' });
+  expect(form.selectNamed('Queue').findTrigger().getElement()).toHaveTextContent('Choose a queue');
+  expect(buildTarget(form.draft())).toBeUndefined();
 });
 
 it('lists resources only for the selected kind, clears a choice and shows empty lists', async () => {
@@ -176,10 +307,10 @@ it('describes each input choice and opens the corresponding field', async () => 
   expect(path.findControl()?.findInput()?.getElement()).toBeVisible();
 });
 
-function deferredArn() {
-  let resolve!: (value: string) => void;
+function deferred<T = string>() {
+  let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
-  const promise = new Promise<string>((answer, refuse) => {
+  const promise = new Promise<T>((answer, refuse) => {
     resolve = answer;
     reject = refuse;
   });
@@ -187,7 +318,7 @@ function deferredArn() {
 }
 
 it('waits for the queue ARN and keeps its Retry at the field after a read fails', async () => {
-  const pending = deferredArn();
+  const pending = deferred();
   arnRead.mockReturnValueOnce(pending.promise);
   const form = open();
   await form.choose(1, 'Target kind', 'sqs');
@@ -232,8 +363,8 @@ it('requires a message group ID only when the chosen queue is FIFO', async () =>
 });
 
 it.each(['before', 'after'])('drops the old queue ARN arriving %s the selected queue ARN', async (order) => {
-  const a = deferredArn();
-  const b = deferredArn();
+  const a = deferred();
+  const b = deferred();
   arnRead.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
   const form = open();
   await form.choose(1, 'Target kind', 'sqs');
@@ -251,7 +382,7 @@ it.each(['before', 'after'])('drops the old queue ARN arriving %s the selected q
 });
 
 it('drops the old queue answer after changing kind', async () => {
-  const a = deferredArn();
+  const a = deferred();
   arnRead.mockReturnValueOnce(a.promise);
   const form = open();
   await form.choose(1, 'Target kind', 'sqs');

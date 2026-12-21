@@ -4,6 +4,8 @@ import {
   PutTargetsCommand,
   type Target,
 } from '@aws-sdk/client-eventbridge';
+import { LambdaClient } from '@aws-sdk/client-lambda';
+import { ListQueuesCommand, SQSClient } from '@aws-sdk/client-sqs';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -94,6 +96,54 @@ it('opens with the transformed target and its held delivery settings', async () 
   expect(form.getByRole('textbox', { name: 'Maximum event age (seconds)' })).toHaveValue('90');
   expect(form.getByRole('button', { name: /^Dead-letter queue/ })).toHaveTextContent('failed');
   expect(form.getByRole('button', { name: /^Role / })).toHaveTextContent(target.RoleArn ?? '');
+});
+
+it('edits a saved function’s settings while preserving its ARN and held missing queue', async () => {
+  const fn: Target = {
+    Id: 'invoke',
+    Arn: 'arn:aws:lambda:us-east-1:123456789012:function:order-handler',
+    InputPath: '$.detail',
+    DeadLetterConfig: { Arn: 'arn:aws:sqs:us-east-1:123456789012:missing' },
+    RetryPolicy: { MaximumRetryAttempts: 2, MaximumEventAgeInSeconds: 90 },
+    RoleArn: target.RoleArn,
+  };
+  const latest = { ...fn, HttpParameters: { HeaderParameters: { held: 'latest' } } };
+  const events = vi
+    .spyOn(EventBridgeClient.prototype, 'send')
+    .mockResolvedValueOnce({ Targets: [latest] } as never)
+    .mockResolvedValueOnce({ FailedEntryCount: 0 } as never);
+  const queues = vi.spyOn(SQSClient.prototype, 'send').mockResolvedValueOnce({ QueueUrls: [] } as never);
+  const lambda = vi.spyOn(LambdaClient.prototype, 'send');
+  const { dialog, form, save, onSaved } = await open(fn);
+
+  expect(form.getByText('invoke')).toBeVisible();
+  expect(form.getByText(fn.Arn ?? '')).toBeVisible();
+  expect(form.queryByRole('textbox', { name: 'Target ID' })).toBeNull();
+  expect(form.queryByRole('button', { name: /^(Target kind|Function)/ })).toBeNull();
+  const path = form.getByRole('textbox', { name: 'JSON path' });
+  expect(path).toHaveValue('$.detail');
+  const queue = form.getByRole('button', { name: /^Dead-letter queue/ });
+  expect(queue).toHaveTextContent('missing');
+  fireEvent.click(queue);
+  expect(await form.findByText("Not in the emulator's list")).toBeVisible();
+  const field = createWrapper(dialog)
+    .findAllFormFields()
+    .find((item) => item.findLabel()?.getElement().textContent === 'Dead-letter queue');
+  act(() => field?.findControl()?.findSelect()?.closeDropdown());
+
+  fireEvent.change(path, { target: { value: '$.detail.order' } });
+  fireEvent.click(save);
+  expect(queues).toHaveBeenCalledExactlyOnceWith(expect.any(ListQueuesCommand), {
+    abortSignal: expect.any(AbortSignal),
+  });
+  expect(lambda).not.toHaveBeenCalled();
+  expect(events).toHaveBeenCalledTimes(2);
+  expect(events.mock.calls[0]?.[0]).toBeInstanceOf(ListTargetsByRuleCommand);
+  expect(events.mock.calls[1]?.[0]).toBeInstanceOf(PutTargetsCommand);
+  expect(events.mock.calls[1]?.[0]).toMatchObject({
+    input: { EventBusName: 'orders', Rule: 'route', Targets: [{ ...latest, InputPath: '$.detail.order' }] },
+  });
+  expect(onSaved).toHaveBeenCalledExactlyOnceWith('invoke');
 });
 
 it('focuses the name of each added input path and labels the remove buttons by path or row', async () => {
