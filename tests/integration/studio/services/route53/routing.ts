@@ -47,20 +47,22 @@ export async function collection(ctx: Ctx, g: Given, suffix: string, count = 0) 
     LocationName: 'site' + i,
     CidrList: [`10.1.${i}.0/24`],
   }));
+  async function change(Action: 'PUT' | 'DELETE_IF_EXISTS') {
+    const batchSize = 40;
+    for (let start = 0; start < locations.length; start += batchSize) {
+      const batch = locations.slice(start, start + batchSize);
+      await g.route53.changeCidrCollection({ Id: id, Changes: batch.map((item) => ({ ...item, Action })) });
+    }
+  }
   let held = true;
   async function remove() {
     if (!held) return;
-    if (locations.length)
-      await g.route53.changeCidrCollection({
-        Id: id,
-        Changes: locations.map((item) => ({ ...item, Action: 'DELETE_IF_EXISTS' })),
-      });
+    await change('DELETE_IF_EXISTS');
     await g.route53.deleteCidrCollection({ Id: id });
     held = false;
   }
   ctx.own({ dispose: remove });
-  if (count)
-    await g.route53.changeCidrCollection({ Id: id, Changes: locations.map((item) => ({ ...item, Action: 'PUT' })) });
+  await change('PUT');
   return { id, remove, locations };
 }
 
