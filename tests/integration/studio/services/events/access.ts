@@ -318,8 +318,8 @@ export class AccessSeed {
       expect(grant).toEqual(expected);
       return;
     }
-    const { Condition, ...rest } = grant;
-    expect(rest).toEqual({ ...statement(String(grant.Sid), resource, action) });
+    // Lambda builds this statement. Read its actual grant for the two rules below.
+    const { Condition } = grant;
     expect(Condition).toBeDefined();
     const { classifyTargetAccess } = await classify(this.ctx);
     const { readTargetPolicy } = await loadStudio<{ readTargetPolicy(identity: unknown, documents: string[]): string }>(

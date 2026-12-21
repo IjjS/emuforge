@@ -1,3 +1,4 @@
+import { EnvError } from './support/check';
 import { expect, test, type StudioCode } from './support/request-check';
 import {
   AccessSeed,
@@ -36,10 +37,19 @@ async function submit(studio: StudioCode, a: AccessSeed, target: Saved, kind = '
   expect(await a.targets()).toEqual(before);
 }
 
+// A fixture bound only. The direct listing decides when there is a second page.
+const maxFixtureFunctions = 120;
+
 test('studio.events-request-function-choices', async ({ ctx, studio }) => {
   const a = new AccessSeed(ctx, 'choices');
   const made: Fn[] = [];
-  for (let i = 0; i < 51; i++) made.push(await a.createFunction('fn-' + i));
+  for (;;) {
+    if (made.length >= maxFixtureFunctions) {
+      throw new EnvError(`Direct ListFunctions returned no marker after ${made.length} functions`);
+    }
+    made.push(await a.createFunction('fn-' + made.length));
+    if ((await a.lambda('GET', functions + '/')).NextMarker) break;
+  }
   for (const fn of made) await a.active(fn);
   const { targetChoiceSource } = await studio.load<{
     targetChoiceSource(
