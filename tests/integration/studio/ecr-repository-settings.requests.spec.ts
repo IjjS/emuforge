@@ -61,16 +61,21 @@ test('studio.ecr-request-put-tag-mutability-with-exclusions-and-no-filter', asyn
     imageTagMutability: 'MUTABLE_WITH_EXCLUSION',
     imageTagMutabilityExclusionFilters: wildcards('rel-*'),
   });
-  expect(filtersOf(await g.repository(name)), 'the repository has the filter').toEqual(['rel-*']);
-
-  expect(
-    await api.putTagMutability(studio.endpoint, name, 'MUTABLE_WITH_EXCLUSION', [], studio.signal),
-    'it resolves',
-  ).toBeUndefined();
-  const direct = await g.repository(name);
-  expect([direct.imageTagMutability, filtersOf(direct)], 'the value and no filter').toEqual([
+  const before = await g.repository(name);
+  expect([before.imageTagMutability, before.imageTagMutabilityExclusionFilters]).toEqual([
     'MUTABLE_WITH_EXCLUSION',
-    [],
+    wildcards('rel-*'),
+  ]);
+  const refused = await g.refusal('direct PutImageTagMutability without filters', () =>
+    g.ecr.putImageTagMutability({ repositoryName: name, imageTagMutability: 'MUTABLE_WITH_EXCLUSION' }),
+  );
+  await expect(
+    api.putTagMutability(studio.endpoint, name, 'MUTABLE_WITH_EXCLUSION', [], studio.signal),
+  ).rejects.toMatchObject({ failure: { code: refused.name, message: refused.message } });
+  const direct = await g.repository(name);
+  expect([direct.imageTagMutability, direct.imageTagMutabilityExclusionFilters], 'mode and wildcard unchanged').toEqual([
+    before.imageTagMutability,
+    before.imageTagMutabilityExclusionFilters,
   ]);
 });
 
