@@ -30,7 +30,7 @@ test('studio.events-allow-rule-targets-and-deliver', async ({ ctx, page }) => {
   const subscriber = await a.seed.queue(a.prefix + '-sub');
   await a.subscribe(topic, subscriber);
   const group = await a.group();
-  const fn = await a.fn();
+  const fn = await a.active(await a.createFunction('fn', true));
   const original = [
     { Id: 'function', Arn: fn.FunctionArn },
     { Id: 'log', Arn: group },
