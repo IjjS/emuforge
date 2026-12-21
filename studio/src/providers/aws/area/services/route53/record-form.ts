@@ -147,21 +147,6 @@ function targetMembers(draft: RecordDraft, original?: ResourceRecordSet): Partia
   return { TTL: Number(draft.ttl), ResourceRecords: records };
 }
 
-const editableMembers = [
-  'TTL',
-  'ResourceRecords',
-  'AliasTarget',
-  'SetIdentifier',
-  'Weight',
-  'Region',
-  'Failover',
-  'GeoLocation',
-  'MultiValueAnswer',
-  'GeoProximityLocation',
-  'CidrRoutingConfig',
-  'HealthCheckId',
-] as const satisfies readonly (keyof ResourceRecordSet)[];
-
 function editedMembers(draft: RecordDraft, row?: RecordRow): Partial<ResourceRecordSet> {
   const original = row?.set;
   return {
@@ -181,8 +166,21 @@ export function recordDraftChanged(draft: RecordDraft, row: RecordRow): boolean 
 
 /** Build the full set after validating the draft. UPSERT replaces the set at its original identity. */
 export function recordDraftSet(draft: RecordDraft, zoneName: string, row?: RecordRow): ResourceRecordSet {
-  const base: ResourceRecordSet =
-    row === undefined ? { Name: qualifiedName(draft.name, zoneName), Type: draft.type } : { ...row.set };
-  for (const member of editableMembers) delete base[member];
+  if (row === undefined) {
+    return { Name: qualifiedName(draft.name, zoneName), Type: draft.type, ...editedMembers(draft) };
+  }
+  const base = { ...row.set };
+  delete base.TTL;
+  delete base.ResourceRecords;
+  delete base.AliasTarget;
+  delete base.SetIdentifier;
+  delete base.Weight;
+  delete base.Region;
+  delete base.Failover;
+  delete base.GeoLocation;
+  delete base.MultiValueAnswer;
+  delete base.GeoProximityLocation;
+  delete base.CidrRoutingConfig;
+  delete base.HealthCheckId;
   return { ...base, ...editedMembers(draft, row) };
 }

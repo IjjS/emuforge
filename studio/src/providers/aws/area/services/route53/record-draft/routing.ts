@@ -102,18 +102,17 @@ export function routingErrors(routing: RecordRouting, checksHealth: boolean): Ro
     case 'geoproximity': {
       const { location, bias } = routing;
       const biasError = bias === '' || wholeNumber(bias, -99, 99) ? undefined : 'Enter a whole number from -99 to 99.';
-      switch (location.kind) {
-        case 'region':
-          return { bias: biasError, region: location.region === '' ? 'Choose a Region.' : undefined };
-        case 'group':
-          return { bias: biasError, localZoneGroup: location.group === '' ? 'Choose a local zone group.' : undefined };
-        case 'coordinates':
-          return {
-            bias: biasError,
-            latitude: location.latitude.trim() === '' ? 'Enter a latitude.' : undefined,
-            longitude: location.longitude.trim() === '' ? 'Enter a longitude.' : undefined,
-          };
+      if (location.kind === 'region') {
+        return { bias: biasError, region: location.region === '' ? 'Choose a Region.' : undefined };
       }
+      if (location.kind === 'group') {
+        return { bias: biasError, localZoneGroup: location.group === '' ? 'Choose a local zone group.' : undefined };
+      }
+      return {
+        bias: biasError,
+        latitude: location.latitude.trim() === '' ? 'Enter a latitude.' : undefined,
+        longitude: location.longitude.trim() === '' ? 'Enter a longitude.' : undefined,
+      };
     }
     case 'cidr':
       return {
