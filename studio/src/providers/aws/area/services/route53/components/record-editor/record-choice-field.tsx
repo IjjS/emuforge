@@ -30,6 +30,7 @@ interface RecordChoiceProps<T> {
   error?: string | undefined;
   empty?: string | undefined;
   scopeLabel?: string | undefined;
+  missingScope?: ReturnType<typeof missingChoiceResource>;
   reconciliation?:
     | {
         checking: boolean;
@@ -40,16 +41,8 @@ interface RecordChoiceProps<T> {
     | undefined;
 }
 
-function missingResource(failure: RequestFailure | undefined) {
-  if (failure === undefined) return undefined;
-  if (failure.kind === 'other' && failure.code === 'HostedZoneNotListed' && failure.operation === 'ListHostedZones') {
-    return 'hosted-zone';
-  }
-  return missingChoiceResource(failure);
-}
-
-function missingMessage(failure: RequestFailure | undefined, scopeLabel: string | undefined) {
-  switch (missingResource(failure)) {
+function missingMessage(resource: ReturnType<typeof missingChoiceResource>, scopeLabel: string | undefined) {
+  switch (resource) {
     case 'hosted-zone':
       return `Hosted zone not found: ${scopeLabel ?? ''}.`;
     case 'cidr-collection':
@@ -105,6 +98,7 @@ export function RecordChoiceField<T>({
   error,
   empty,
   scopeLabel,
+  missingScope,
   reconciliation,
 }: RecordChoiceProps<T>) {
   const [generation, setGeneration] = useState(0);
@@ -133,7 +127,9 @@ export function RecordChoiceField<T>({
   );
   const failure = choices.failure;
   const reconciliationFailure = reconciliation?.failure;
-  const missing = missingMessage(failure ?? lookupFailure ?? reconciliationFailure, scopeLabel);
+  const readFailure = failure ?? lookupFailure ?? reconciliationFailure;
+  const missingResource = readFailure === undefined ? undefined : missingChoiceResource(readFailure);
+  const missing = missingMessage(missingResource ?? missingScope, scopeLabel);
   const blocked = failure?.kind === 'not-implemented';
   const connectivity = failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer';
   const listed = items.find((item) => sameValue(source.optionOf(item).value, value));

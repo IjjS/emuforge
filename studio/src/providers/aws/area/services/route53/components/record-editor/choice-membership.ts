@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 
-import { RequestError } from '../../../../../../../lib/aws/request';
 import type { ChoiceSource } from '../../../../components/use-paged-choices';
 import { readChoiceMembership, sameHostedZoneId, targetRecordSource, targetZoneSource } from '../../record-choices';
 
@@ -27,12 +26,6 @@ export function useMembership<T>(
   });
 }
 
-export class UnlistedTargetZone extends RequestError {
-  constructor(operation: string) {
-    super({ kind: 'other', operation, code: 'HostedZoneNotListed' });
-  }
-}
-
 export function heldTargetRecords(
   endpoint: string | undefined,
   zone: string,
@@ -40,15 +33,18 @@ export function heldTargetRecords(
 ) {
   const zones = targetZoneSource(endpoint);
   const records = targetRecordSource(endpoint, zone, type);
-  return {
+  const withZoneAvailability = (onZoneAvailability?: (held: boolean) => void): typeof records => ({
     ...records,
     read: async (at, text, token, signal) => {
       if (token === undefined) {
         const membership = await readChoiceMembership(zones, zone, signal, sameHostedZoneId);
         signal.throwIfAborted();
-        if (membership.kind === 'absent') throw new UnlistedTargetZone(zones.operation);
+        const held = membership.kind === 'present';
+        onZoneAvailability?.(held);
+        if (!held) return { items: [] };
       }
       return records.read(at, text, token, signal);
     },
-  } satisfies typeof records;
+  });
+  return { ...withZoneAvailability(), withZoneAvailability };
 }

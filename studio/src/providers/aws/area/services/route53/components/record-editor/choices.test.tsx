@@ -425,7 +425,11 @@ it('keeps a selected CIDR location across a matching collection, clears it for a
 });
 
 it('keeps a foreign alias and deleted health check sendable without listing the foreign zone', async () => {
-  route.mockImplementation(async (command) => (command instanceof ListHostedZonesCommand ? zones('Z1') : {}));
+  route.mockImplementation(async (command) => {
+    if (command instanceof ListHostedZonesCommand) return zones('Z1');
+    if (command instanceof ListResourceRecordSetsCommand) return records(['held.test.', 'A']);
+    return {};
+  });
   const target = alias('/hostedzone/FOREIGN', 'Outside.Target.');
   mount({ target, healthCheckId: 'deleted-check' }, true);
   for (const name of ['Target hosted zone', 'Target record', 'Health check']) {
@@ -433,12 +437,50 @@ it('keeps a foreign alias and deleted health check sendable without listing the 
   }
   await expectFieldStatus('Target record', 'Hosted zone not found: /hostedzone/FOREIGN.');
   openChoices('Target record');
-  await expectStatus('Target record', /ListHostedZones.*HostedZoneNotListed/);
+  await expectEmpty('Target record', 'Choose a held target hosted zone.');
+  expect(dropdown('Target record').findOptions()).toHaveLength(0);
+  expect(select('Target record').findErrorRecoveryButton()?.getElement() ?? null).not.toBeInTheDocument();
   expect(route.mock.calls.every(([command]) => !(command instanceof ListResourceRecordSetsCommand))).toBe(true);
   expect(saved()).toMatchObject({
     AliasTarget: { HostedZoneId: target.hostedZoneId, DNSName: target.dnsName, EvaluateTargetHealth: false },
     HealthCheckId: 'deleted-check',
   });
+
+  closeChoices('Target record');
+  await choose('Target hosted zone', 'Z1');
+  await expectConstraint('Target record', 'Choose target record for Z1.');
+  await choose('Target record', 'held.test.');
+  expect(saved()).toMatchObject({ AliasTarget: { HostedZoneId: 'Z1', DNSName: 'held.test.' } });
+  const recordReads = route.mock.calls.flatMap(([command]) =>
+    command instanceof ListResourceRecordSetsCommand ? [command.input.HostedZoneId] : [],
+  );
+  expect(recordReads).toEqual(['Z1', 'Z1']);
+});
+
+it('shows Retry for a genuine failure verifying the target zone', async () => {
+  let refused = true;
+  route.mockImplementation(async (command) => {
+    if (command instanceof ListHostedZonesCommand) {
+      if (refused) {
+        throw new RequestError({ kind: 'access-denied', operation: 'ListHostedZones', message: 'Zone list denied' });
+      }
+      return zones('Z1');
+    }
+    if (command instanceof ListResourceRecordSetsCommand) return records(['held.test.', 'A']);
+    return {};
+  });
+  mount({ target: alias('Z1') });
+  openChoices('Target record');
+  await expectStatus(
+    'Target record',
+    /Could not load target records.*Access denied.*ListHostedZones.*Zone list denied/,
+  );
+  expect(route.mock.calls.every(([command]) => !(command instanceof ListResourceRecordSetsCommand))).toBe(true);
+  refused = false;
+  const retry = select('Target record').findErrorRecoveryButton();
+  expectVisibleText(retry?.getElement(), 'Retry');
+  act(() => retry?.click());
+  await expectOptionText('Target record', 'held.test.', 'label', 'held.test.');
 });
 
 it('retains the original targets when a held zone loses a record and a CIDR collection disappears', async () => {
