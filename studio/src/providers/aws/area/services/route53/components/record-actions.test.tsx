@@ -1,4 +1,5 @@
 import { ChangeResourceRecordSetsCommand, Route53Client } from '@aws-sdk/client-route-53';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -64,7 +65,11 @@ function open(selected?: RecordRow, hostedZone: HostedZoneDetails | null = zone)
       </AreaRootContext.Provider>
     );
   }
-  render(<Area />);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Area />
+    </QueryClientProvider>,
+  );
   return {
     onChanged,
     show,
@@ -87,7 +92,7 @@ it.each([undefined, 'check-1'])('offers Edit and Delete for a simple row with he
   expect(remove).toBeEnabled();
 });
 
-it('blocks Edit on an alias and leaves Delete available', () => {
+it('offers Edit and Delete for an alias', () => {
   const { edit, remove } = open({
     ...row,
     set: {
@@ -95,30 +100,22 @@ it('blocks Edit on an alias and leaves Delete available', () => {
       AliasTarget: { DNSName: 'target.example.test.', HostedZoneId: 'Z2', EvaluateTargetHealth: false },
     },
   });
-  expect(edit).toHaveAttribute('aria-disabled', 'true');
-  expect(edit).toHaveAccessibleDescription("Studio's record form does not edit an alias record.");
+  expect(edit).toBeEnabled();
   expect(remove).toBeEnabled();
 });
 
-it.each([
-  ['Weighted', 'weighted routing'],
-  ['Latency', 'latency routing'],
-  ['Failover', 'failover routing'],
-  ['Geolocation', 'geolocation routing'],
-  ['Multivalue answer', 'multivalue answer routing'],
-  ['Geoproximity', 'geoproximity routing'],
-  ['CIDR', 'CIDR routing'],
-  [undefined, 'a routing policy'],
-])('blocks Edit for routing kind %s and explains why', (kind, routing) => {
-  const { edit, remove } = open({
-    ...row,
-    routing: { identifier: 'blue', ...(kind === undefined ? {} : { kind }) },
-    set: { ...row.set, SetIdentifier: 'blue' },
-  });
-  expect(edit).toHaveAttribute('aria-disabled', 'true');
-  expect(edit).toHaveAccessibleDescription(`Studio's record form does not edit a record with ${routing}.`);
-  expect(remove).toBeEnabled();
-});
+it.each(['Weighted', 'Latency', 'Failover', 'Geolocation', 'Multivalue answer', 'Geoproximity', 'CIDR', undefined])(
+  'offers Edit and Delete for routing kind %s',
+  (kind) => {
+    const { edit, remove } = open({
+      ...row,
+      routing: { identifier: 'blue', ...(kind === undefined ? {} : { kind }) },
+      set: { ...row.set, SetIdentifier: 'blue' },
+    });
+    expect(edit).toBeEnabled();
+    expect(remove).toBeEnabled();
+  },
+);
 
 it('blocks Edit for a traffic policy instance and explains why', () => {
   const { edit } = open({ ...row, set: { ...row.set, TrafficPolicyInstanceId: 'instance-1' } });
@@ -142,7 +139,7 @@ it('blocks all actions when the zone is unavailable', () => {
 
 it.each([
   ['create', 'Create record', 'Create record', 'New.example.test.', 'created', 'CREATE', 300],
-  ['edit', 'Edit record', 'Save', 'www.example.test.', 'saved', 'UPSERT', 60],
+  ['edit', 'Edit record', 'Save', 'www.example.test.', 'saved', 'UPSERT', 90],
   ['remove', 'Delete record?', 'Delete', 'www.example.test.', 'deleted', 'DELETE', 60],
 ] as const)(
   'opens the %s dialog, then closes and reloads once after its success',
@@ -159,6 +156,7 @@ it.each([
       fireEvent.change(dialog.getByRole('textbox', { name: /To confirm/ }), { target: { value: 'delete' } });
     } else {
       expect(dialog.getByText(row.name)).toBeVisible();
+      fireEvent.change(dialog.getByRole('spinbutton', { name: 'TTL (seconds)' }), { target: { value: '90' } });
     }
     fireEvent.click(dialog.getByRole('button', { name: submit }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).toBeNull());
