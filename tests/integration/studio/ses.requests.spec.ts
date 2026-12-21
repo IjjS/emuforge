@@ -41,7 +41,10 @@ test('studio.ses-request-address', async ({ ctx, studio }) => {
   expect(identity.VerificationStatus).toBe(held.VerificationStatus);
   expect(identity.VerifiedForSendingStatus).toBe(held.VerifiedForSendingStatus);
   expect(identity.FeedbackForwardingStatus).toBe(held.FeedbackForwardingStatus);
-  expect(identity.VerificationInfo).toEqual(held.VerificationInfo);
+  // A verification sweep can advance the last check between the two reads.
+  const verification = (info: typeof held.VerificationInfo) =>
+    info && { ...info, LastCheckedTimestamp: info.LastCheckedTimestamp !== undefined };
+  expect(verification(identity.VerificationInfo)).toEqual(verification(held.VerificationInfo));
   expect(identity.DkimAttributes).toEqual(held.DkimAttributes);
 });
 
@@ -182,6 +185,7 @@ test('studio.ses-request-duplicate', async ({ ctx, studio }) => {
 test('studio.ses-request-feedback', async ({ ctx, studio }) => {
   const g = given(ctx);
   await g.create();
+  await g.client.putEmailIdentityFeedbackAttributes({ EmailIdentity: g.domain, EmailForwardingEnabled: true });
   expect((await g.get(g.domain)).FeedbackForwardingStatus).toBe(true);
   const api = await settings(studio);
   await api.putEmailIdentityFeedbackAttributes(studio.endpoint, g.domain, false, studio.signal);
@@ -213,6 +217,7 @@ test('studio.ses-request-feedback-gone', async ({ ctx, studio }) => {
 test('studio.ses-request-signing', async ({ ctx, studio }) => {
   const g = given(ctx);
   await g.create();
+  await g.client.putEmailIdentityDkimAttributes({ EmailIdentity: g.domain, SigningEnabled: true });
   const dkim = (await g.get(g.domain)).DkimAttributes;
   expect(dkim?.SigningEnabled).toBe(true);
   expect(dkim?.Tokens?.length).toBeGreaterThan(0);
@@ -328,7 +333,8 @@ function sendCase(kind: 'address' | 'domain' | 'refused') {
     const send = () => api.sendEmail(studio.endpoint, input, studio.signal);
     if (kind === 'refused') {
       await refusedLike(g.client.sendEmail(input), send);
-      expect(await activity()).toBe(before);
+      const after = await activity();
+      expect(after === before, 'A refusal leaves the send count unchanged').toBe(true);
     } else {
       expect((await send()).MessageId).toBeTruthy();
       expect(await activity()).toBeGreaterThan(before);

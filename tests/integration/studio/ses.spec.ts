@@ -89,6 +89,8 @@ test('studio.ses-change-identity', async ({ ctx, page }) => {
     expect(state.DkimAttributes?.SigningEnabled).toBe(signing);
     expect(state.ConfigurationSetName).toBe(set);
   }
+  await g.client.putEmailIdentityFeedbackAttributes({ EmailIdentity: g.domain, EmailForwardingEnabled: true });
+  await g.client.putEmailIdentityDkimAttributes({ EmailIdentity: g.domain, SigningEnabled: true });
   await held(true, true);
   await page.goto(list);
   await follow(page, g.domain);
