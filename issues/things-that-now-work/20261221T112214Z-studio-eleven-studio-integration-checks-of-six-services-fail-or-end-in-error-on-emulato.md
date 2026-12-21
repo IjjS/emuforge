@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|integration-checks|fail-on-emulator-1.0.1347
-Issue-Check-Ids: studio.iam-role-list-shows-what-the-emulator-holds, studio.iam-role-delete-removes-roles-from-the-emulator, studio.iam-request-list-roles-what-a-row-holds, studio.iam-request-delete-roles, studio.kinesis-request-list-stream-tags, studio.kinesis-request-list-consumer-tags, studio.events-request-edit-a-target, studio.route53-request-list-records-kinds, studio.ecr-request-create-repository-with-exclusions-and-no-filter, studio.ecr-request-put-tag-mutability-with-exclusions-and-no-filter, studio.cognito-users-made-outside-are-listed-and-found
+Issue-Check-Ids: studio.cognito-users-made-outside-are-listed-and-found studio.ecr-request-create-repository-with-exclusions-and-no-filter studio.ecr-request-put-tag-mutability-with-exclusions-and-no-filter studio.events-request-edit-a-target studio.iam-role-list-shows-what-the-emulator-holds studio.iam-role-delete-removes-roles-from-the-emulator studio.iam-request-list-roles-what-a-row-holds studio.iam-request-delete-roles studio.kinesis-request-list-stream-tags studio.kinesis-request-list-consumer-tags studio.route53-request-list-records-kinds
 Issue-Commit: f29931ec6bbb9e493e8e99f6782e2e8e7cf66ba1
 
 # Eleven Studio integration checks of six services fail or end in error on emulator 1.0.1347
