@@ -32,6 +32,7 @@ import {
   finish,
   heldPool,
   heldUser,
+  idpOk,
   listOf,
   NO_USERS_MATCH,
   open,
@@ -84,7 +85,7 @@ test('studio.cognito-users-made-outside-are-listed-and-found', async ({ ctx, pag
   );
 
   await lines.line(
-    'Filter by email beginning `ann@` → only `<p>-ann`; by name beginning `Kim` → only `<p>-ann`; by name beginning `kim` → "No users match"; by enabled "Disabled" → only `<p>-bob`; clear → the three again',
+    'Filter by email beginning `ann@` → only `<p>-ann`; by name beginning `Kim` → only `<p>-ann`; by name beginning `Absent` → "No users match"; by name beginning `kim` → the direct matches; by enabled "Disabled" → only `<p>-bob`; clear → the three again',
     async () => {
       const table = listOf(page).table;
       const direct = await usersDirect(ctx, port, pool.id);
@@ -98,8 +99,17 @@ test('studio.cognito-users-made-outside-are-listed-and-found', async ({ ctx, pag
       await expectUsernames(page, [ann], 'by email beginning ann@');
       await searchUsers(page, 'name', 'Kim');
       await expectUsernames(page, [ann], 'by name beginning Kim');
-      await searchUsers(page, 'name', 'kim');
+      const namesBeginning = async (prefix: string) => {
+        const answer = await idpOk(ctx, port, 'ListUsers', { UserPoolId: pool.id, Filter: `name ^= "${prefix}"` });
+        return ((answer.json.Users ?? []) as { Username: string }[]).map((user) => user.Username);
+      };
+      expect(await namesBeginning('Absent'), 'no direct name match').toEqual([]);
+      await searchUsers(page, 'name', 'Absent');
       await expectEmpty(table, NO_USERS_MATCH);
+      const lowercase = await namesBeginning('kim');
+      await searchUsers(page, 'name', 'kim');
+      if (lowercase.length === 0) await expectEmpty(table, NO_USERS_MATCH);
+      else await expectUsernames(page, lowercase, 'by name beginning kim, as listed directly');
       await searchUsers(page, 'enabled', 'Disabled');
       await expectUsernames(page, [bob], 'by enabled "Disabled"');
       await clearUserSearch(page);

@@ -1,6 +1,7 @@
 import type { Target } from '@aws-sdk/client-eventbridge';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { fireEvent, render } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 
@@ -19,14 +20,18 @@ function open({
   value,
   failure,
   loading = false,
+  compact,
   onEdit,
   disabledReason,
+  access,
 }: {
   value?: Target[];
   failure?: RequestFailure;
   loading?: boolean;
+  compact?: boolean;
   onEdit?: (id: string) => void;
   disabledReason?: string;
+  access?: ComponentProps<typeof TargetsTable>['access'];
 }) {
   const refresh = vi.fn();
   const onRemove = vi.fn();
@@ -35,9 +40,11 @@ function open({
       <TargetsTable
         connection={{ engineOrigin, result: undefined }}
         targets={{ value, failure, loading, refresh }}
+        {...(compact && { compact })}
         onRemove={onRemove}
         {...(onEdit && { onEdit })}
         removeDisabledReason={disabledReason}
+        {...(access && { access })}
       />
     </MemoryRouter>,
   );
@@ -159,8 +166,8 @@ it('offers a named Remove for every target, including kinds the screen cannot ad
     [1, 'function'],
     [2, 'queue'],
   ] as const) {
-    expect(table.findBodyCell(row, 5)?.findAllButtons()).toHaveLength(1);
-    const button = table.findBodyCell(row, 5)?.findButton();
+    expect(table.findRows()[row - 1]?.findAllButtons()).toHaveLength(1);
+    const button = table.findRows()[row - 1]?.findButton();
     expect(button?.getElement()).toHaveAccessibleName(`Remove target ${id}`);
     expect(button?.getElement()).toHaveTextContent('Remove');
     button?.click();
@@ -175,21 +182,50 @@ it('offers Edit beside Remove for each target, disabled with the same reason whe
     { Id: 'queue', Arn: queueArn },
   ];
   const { table } = open({ value, onEdit });
+  expect(table.findColumnHeaders().map((header) => header.getElement().textContent)).not.toContain('Details');
   const reason = 'Another action is in progress.';
   const busy = open({ value, onEdit, disabledReason: reason }).table;
   for (const [row, id] of [
     [1, 'function'],
     [2, 'queue'],
   ] as const) {
-    const actions = table.findBodyCell(row, 5)?.findAllButtons();
+    const actions = table.findRows()[row - 1]?.findAllButtons();
     expect(actions?.map((button) => button.getElement().textContent)).toEqual(['Edit', 'Remove']);
     expect(actions?.[0]?.getElement()).toHaveAccessibleName(`Edit target ${id}`);
     actions?.[0]?.click();
-    for (const button of busy.findBodyCell(row, 5)?.findAllButtons() ?? []) {
+    for (const button of busy.findRows()[row - 1]?.findAllButtons() ?? []) {
       expect(button.getElement()).toHaveAttribute('aria-disabled', 'true');
       expect(button.getElement()).toHaveAccessibleDescription(reason);
       button.click();
     }
   }
   expect(onEdit.mock.calls).toEqual([['function'], ['queue']]);
+});
+
+it('keeps the compact row actions beside the ARN and retains any delivery details', () => {
+  const onCheck = vi.fn();
+  const onEdit = vi.fn();
+  const { table, onRemove } = open({
+    value: [{ Id: 'queue', Arn: queueArn, DeadLetterConfig: { Arn: dlqArn } }],
+    compact: true,
+    onEdit,
+    access: {
+      ruleArn: 'arn:aws:events:us-east-1:000000000000:rule/orders',
+      disabled: false,
+      verdict: () => 'missing',
+      onCheck,
+    },
+  });
+  expect(table.findColumnHeaders().map((header) => header.getElement().textContent)).toEqual(['Target']);
+  const cell = table.findBodyCell(1, 1);
+  expect(cell?.getElement()).toHaveTextContent(queueArn);
+  expect(cell?.getElement()).toHaveTextContent('Permission needed');
+  expect(cell?.getElement()).toHaveTextContent(dlqArn);
+  expect(cell?.getElement()).toHaveTextContent('Matched event');
+  const actions = cell?.findAllButtons() ?? [];
+  expect(actions.map((button) => button.getElement().textContent)).toEqual(['Check access', 'Edit', 'Remove']);
+  actions.forEach((button) => button.click());
+  expect(onCheck).toHaveBeenCalledExactlyOnceWith('queue', queueArn);
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith('queue');
+  expect(onRemove).toHaveBeenCalledExactlyOnceWith('queue');
 });
