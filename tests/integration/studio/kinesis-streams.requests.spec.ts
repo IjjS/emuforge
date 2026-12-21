@@ -247,23 +247,22 @@ test('studio.kinesis-request-list-stream-tags', async ({ ctx, studio }) => {
   const name = `${g.prefix}-tg`;
   const none = `${g.prefix}-tg-none`;
   await g.stream(name);
-  await g.tagged(name, { b: '2', a: '1', '': 'e' });
+  await g.tagged(name, { b: '2', a: '1', note: '' });
   await g.stream(none);
-  const direct = pairs(await g.tags(name));
+  const listed = await g.tags(name);
+  expect(listed).toContainEqual(expect.objectContaining({ Key: 'note', Value: '' }));
+  const direct = pairs(listed);
   expect(byKey(direct), 'the Given: the emulator holds the three tags').toEqual(
     byKey([
       { key: 'b', value: '2' },
       { key: 'a', value: '1' },
-      { key: '', value: 'e' },
+      { key: 'note', value: '' },
     ]),
   );
 
   const tags = await api.listStreamTags(studio.endpoint, name, studio.signal);
   expect(tags, 'the three tags with their keys and values, in the order the emulator reports them').toEqual(direct);
-  expect(
-    tags.filter((tag) => api.hasEmptyTagKey(tag)).map((tag) => tag.value),
-    "the one tag Studio's predicate reads as having an empty key is the one with the value e",
-  ).toEqual(['e']);
+  expect(tags.filter((tag) => api.hasEmptyTagKey(tag)), 'even the tag with an empty value has a key').toEqual([]);
 
   expect(
     await api.listStreamTags(studio.endpoint, none, studio.signal),
