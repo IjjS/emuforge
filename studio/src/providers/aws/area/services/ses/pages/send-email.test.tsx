@@ -16,7 +16,7 @@ import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { preloadArea } from '../../../../../../test/area-preload';
-import { identityPath } from '../paths';
+import { CREATE_IDENTITY_PATH, identityPath } from '../paths';
 
 const { AreaLayout } = await preloadArea(() => import('../../../area-layout'));
 
@@ -162,17 +162,20 @@ it.each([
     open(name);
     const form = await openSend();
 
-    expect(form.content.getByText('From')).toBeInTheDocument();
+    const sender = within(form.content.getByRole('group', { name: 'From' }));
     expect(form.content.getByText('Send a plain text message to one recipient.')).toBeInTheDocument();
     if (type === 'EMAIL_ADDRESS') {
-      expect(form.content.getByText(name)).toBeInTheDocument();
+      expect(sender.getByText(name)).toBeInTheDocument();
       expect(form.localPart).toBeNull();
     } else {
-      expect(form.content.getByText(`@${domain}`)).toBeInTheDocument();
-      expect(form.localPart).toHaveValue('');
+      expect(sender.getByText(`@${domain}`)).toBeInTheDocument();
+      expect(sender.getByRole('textbox', { name: 'Local part' })).toHaveAccessibleDescription(
+        `Sender domain @${domain}`,
+      );
     }
     expect(createWrapper(form.dialog).findTextarea()?.findNativeTextarea().getElement()).toBe(form.message);
     fill(form);
+    if (form.localPart !== null) expect(form.localPart).toHaveAccessibleDescription(`Sends from ${from}`);
     fireEvent.keyDown(form.subject, { key: 'Enter', code: 'Enter', keyCode: 13 });
     expect(send).not.toHaveBeenCalled();
     fireEvent.click(form.submit);
@@ -262,7 +265,8 @@ it('has no Send action on loading, failed or missing detail and disables it for 
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByText('Sender type unavailable.');
   const unavailable = screen.getByRole('button', { name: title });
-  expect(unavailable).toBeDisabled();
+  expect(unavailable).toHaveAttribute('aria-disabled', 'true');
+  expect(unavailable).toHaveAccessibleDescription('Sender type unavailable.');
   fireEvent.click(unavailable);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(send).not.toHaveBeenCalled();
@@ -297,6 +301,21 @@ it.each([
   expect(screen.getByRole('heading', { name, level: 1, hidden: true })).toBeInTheDocument();
   expect(flash()).toBeUndefined();
   expect(send).toHaveBeenCalledOnce();
+  const recovery = form.content.queryByRole('link', { name: /^Create email identity/ });
+  if (error instanceof MessageRejected) {
+    expect(recovery).toHaveAttribute('href', CREATE_IDENTITY_PATH);
+    expect(recovery).toHaveAttribute('target', '_blank');
+    expect(recovery).toHaveAttribute('rel', 'noopener noreferrer');
+    fireEvent.click(form.cancel);
+    const restored = await openSend();
+    if (restored.localPart !== null) expect(restored.localPart).toHaveValue(draft.localPart);
+    expect(restored.to).toHaveValue(draft.to);
+    expect(restored.subject).toHaveValue(draft.subject);
+    expect(restored.message).toHaveValue(draft.message);
+    expect(send).toHaveBeenCalledOnce();
+  } else {
+    expect(recovery).not.toBeInTheDocument();
+  }
 });
 
 it('guards a pending send, preserves focus and prevents resubmission after SendEmail returns 501', async () => {
@@ -352,6 +371,12 @@ it('abandons the earlier sender’s draft and results on a sender change', async
   fill(form);
   fireEvent.click(form.submit);
   await screen.findByText(accepted);
+  send.mockRejectedValueOnce(refused(sandboxReason));
+  const rejected = await openSend();
+  fill(rejected);
+  fireEvent.click(rejected.submit);
+  await rejected.content.findByText('Could not send the test email');
+  fireEvent.click(rejected.cancel);
   fill(await openSend());
 
   await visit.navigate(domain);
@@ -363,7 +388,9 @@ it('abandons the earlier sender’s draft and results on a sender change', async
   expect(replacement.to).toHaveValue('');
   expect(replacement.subject).toHaveValue('');
   expect(replacement.message).toHaveValue('');
-  expect(send).toHaveBeenCalledOnce();
+  await visit.navigate(address);
+  expect((await openSend()).message).toHaveValue('');
+  expect(send).toHaveBeenCalledTimes(2);
 });
 
 it('drops a late send result and draft after target replacement', async () => {

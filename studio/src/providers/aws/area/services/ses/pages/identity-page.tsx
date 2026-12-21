@@ -24,6 +24,7 @@ import { SendEmailDialog } from '../components/send-email-dialog';
 import { IDENTITIES_PATH, identityNameFromParam } from '../paths';
 import { useEmailIdentity, useInvalidateEmailIdentityReads } from '../queries';
 import { SEND_EMAIL } from '../send-api';
+import type { SendForm } from '../send-form';
 import { SETTINGS_OPERATIONS } from '../settings-api';
 
 const ACTIONS = {
@@ -73,7 +74,13 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
   const invalidate = useInvalidateEmailIdentityReads();
   const [action, setAction] = useState<IdentityAction>();
   const [unavailable, setUnavailable] = useState<Partial<Record<IdentityAction, true>>>({});
+  const [sendDraft, setSendDraft] = useState<SendForm>();
   const edit = action !== 'delete' && action !== 'send' ? action : undefined;
+  const sendDisabledReason = unavailable.send
+    ? `${SEND_EMAIL} is not implemented by the emulator.`
+    : kind === 'unavailable'
+      ? 'Sender type unavailable.'
+      : undefined;
 
   function handleOpen(next: IdentityAction) {
     if (identity === undefined || action !== undefined || (next === 'send' && kind === 'unavailable')) return;
@@ -83,6 +90,11 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
 
   function handleDismiss() {
     setAction(undefined);
+  }
+
+  function handleDismissSend(draft: SendForm | undefined) {
+    setSendDraft(draft);
+    handleDismiss();
   }
 
   function handleUnavailable() {
@@ -137,7 +149,7 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
         ),
       },
     ]);
-    setAction(undefined);
+    handleDismissSend(undefined);
   }
 
   return (
@@ -170,10 +182,8 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
                   <Button
                     variant="primary"
                     onClick={() => handleOpen('send')}
-                    disabled={kind === 'unavailable' || unavailable.send === true}
-                    disabledReason={
-                      unavailable.send === true ? `${SEND_EMAIL} is not implemented by the emulator.` : undefined
-                    }
+                    disabled={sendDisabledReason !== undefined}
+                    disabledReason={sendDisabledReason}
                   >
                     Send test email
                   </Button>
@@ -231,9 +241,10 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
           name={name}
           kind={kind}
           endpoint={connection.engineOrigin}
+          draft={sendDraft}
           onAccepted={handleAccepted}
           onUnavailable={handleUnavailable}
-          onDismiss={handleDismiss}
+          onDismiss={handleDismissSend}
         />
       )}
     </ContentLayout>

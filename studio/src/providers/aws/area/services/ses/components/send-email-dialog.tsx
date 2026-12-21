@@ -2,13 +2,16 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
+import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { NameText } from '../../../components/name-text';
+import { failureOf } from '../../../components/use-token-listing';
 import type { SenderKind } from '../api';
+import { CREATE_IDENTITY_PATH } from '../paths';
 import { SEND_EMAIL, sendEmail } from '../send-api';
 import { INITIAL_SEND_FORM, sendFormInput, type SendForm } from '../send-form';
 import { useSettingsWrite } from './settings';
@@ -24,14 +27,27 @@ interface SendEmailDialogProps {
   name: string;
   kind: SenderKind;
   endpoint: string | undefined;
+  draft: SendForm | undefined;
   onAccepted: (messageId: string | undefined) => void;
   onUnavailable: () => void;
-  onDismiss: () => void;
+  onDismiss: (draft: SendForm | undefined) => void;
 }
 
-export function SendEmailDialog({ name, kind, endpoint, onAccepted, onUnavailable, onDismiss }: SendEmailDialogProps) {
-  const [form, setForm] = useState(INITIAL_SEND_FORM);
+export function SendEmailDialog({
+  name,
+  kind,
+  endpoint,
+  draft,
+  onAccepted,
+  onUnavailable,
+  onDismiss,
+}: SendEmailDialogProps) {
+  const [form, setForm] = useState(draft ?? INITIAL_SEND_FORM);
+  const [rejection, setRejection] = useState<'none' | 'previous' | 'current'>(
+    draft === undefined ? 'none' : 'previous',
+  );
   const [tried, setTried] = useState(false);
+  const fromLabelId = useId();
   const localPartRef = useRef<InputProps.Ref>(null);
   const toRef = useRef<InputProps.Ref>(null);
   const subjectRef = useRef<InputProps.Ref>(null);
@@ -54,7 +70,7 @@ export function SendEmailDialog({ name, kind, endpoint, onAccepted, onUnavailabl
   }
 
   function handleDismiss() {
-    if (!write.inFlight.current) onDismiss();
+    if (!write.inFlight.current) onDismiss(rejection === 'none' ? undefined : form);
   }
 
   function handleSend() {
@@ -73,9 +89,20 @@ export function SendEmailDialog({ name, kind, endpoint, onAccepted, onUnavailabl
     }
 
     const input = sendFormInput(name, kind, form);
+    if (rejection === 'current') setRejection('previous');
     void write.run(async (origin, signal) => {
-      const result = await sendEmail(origin, input, signal);
-      messageId.current = result.MessageId;
+      try {
+        const result = await sendEmail(origin, input, signal);
+        messageId.current = result.MessageId;
+      } catch (error) {
+        if (!signal.aborted) {
+          const failure = failureOf(error, SEND_EMAIL);
+          if (failure.kind === 'other' && !failure.sessionRefused && failure.code === 'MessageRejected') {
+            setRejection('current');
+          }
+        }
+        throw error;
+      }
     });
   }
 
@@ -105,31 +132,54 @@ export function SendEmailDialog({ name, kind, endpoint, onAccepted, onUnavailabl
     >
       <SpaceBetween size="m">
         <Box>Send a plain text message to one recipient.</Box>
-        {write.feedback}
-        <SpaceBetween size="xxs">
-          <Box fontWeight="bold">From</Box>
-          {kind === 'local-part' ? (
-            <FormField
-              label="Local part"
-              secondaryControl={<NameText name={`@${name}`} />}
-              errorText={errorText('localPart')}
-            >
-              <Input
-                ref={localPartRef}
-                value={form.localPart}
-                ariaRequired
-                readOnly={write.pending}
-                autoComplete={false}
-                spellcheck={false}
-                onChange={({ detail }) => handleChange('localPart', detail.value)}
-              />
-            </FormField>
-          ) : kind === 'fixed-address' ? (
-            <NameText name={name} />
-          ) : (
-            <Box>Sender type unavailable.</Box>
-          )}
-        </SpaceBetween>
+        {write.feedback && (
+          <SpaceBetween size="xs">
+            {write.feedback}
+            {rejection === 'current' && (
+              <Link href={CREATE_IDENTITY_PATH} target="_blank" external externalIconAriaLabel="opens in a new tab">
+                Create email identity
+              </Link>
+            )}
+          </SpaceBetween>
+        )}
+        <div role="group" aria-labelledby={fromLabelId}>
+          <SpaceBetween size="xxs">
+            <Box variant="awsui-key-label" nativeAttributes={{ id: fromLabelId }}>
+              From
+            </Box>
+            {kind === 'local-part' ? (
+              <FormField
+                label="Local part"
+                description={
+                  form.localPart === '' ? (
+                    <>
+                      Sender domain <NameText name={`@${name}`} />
+                    </>
+                  ) : (
+                    <>
+                      Sends from <NameText name={`${form.localPart}@${name}`} />
+                    </>
+                  )
+                }
+                errorText={errorText('localPart')}
+              >
+                <Input
+                  ref={localPartRef}
+                  value={form.localPart}
+                  ariaRequired
+                  readOnly={write.pending}
+                  autoComplete={false}
+                  spellcheck={false}
+                  onChange={({ detail }) => handleChange('localPart', detail.value)}
+                />
+              </FormField>
+            ) : kind === 'fixed-address' ? (
+              <NameText name={name} />
+            ) : (
+              <Box>Sender type unavailable.</Box>
+            )}
+          </SpaceBetween>
+        </div>
         <FormField label="To" errorText={errorText('to')}>
           <Input
             ref={toRef}
