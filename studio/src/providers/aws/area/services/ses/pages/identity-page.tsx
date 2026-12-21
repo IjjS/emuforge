@@ -1,12 +1,13 @@
+import type { GetEmailIdentityResponse } from '@aws-sdk/client-sesv2';
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -17,7 +18,7 @@ import { useFollow } from '../../../components/use-follow';
 import type { ScreenPageProps } from '../../../screens';
 import { senderKind } from '../api';
 import { DeleteIdentityDialog } from '../components/delete-identity-dialog';
-import { EditSettingDialog } from '../components/edit-setting-dialog';
+import { EditSettingDialog, type EditSetting } from '../components/edit-setting-dialog';
 import { IdentityDetails } from '../components/identity-details';
 import { IdentityReadFailure } from '../components/identity-read-failure';
 import { SendEmailDialog } from '../components/send-email-dialog';
@@ -35,7 +36,6 @@ const ACTIONS = {
 } as const;
 type SettingsAction = keyof typeof ACTIONS;
 type IdentityAction = SettingsAction | 'send';
-const actions: SettingsAction[] = ['feedback', 'dkim', 'configurationSet', 'delete'];
 
 function IdentityMissing({ name }: { name: string | undefined }) {
   const follow = useFollow();
@@ -75,20 +75,43 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
   const [action, setAction] = useState<IdentityAction>();
   const [unavailable, setUnavailable] = useState<Partial<Record<IdentityAction, true>>>({});
   const [sendDraft, setSendDraft] = useState<SendForm>();
+  const [detailBeforeEdit, setDetailBeforeEdit] = useState<GetEmailIdentityResponse>();
+  const refreshButton = useRef<ButtonProps.Ref>(null);
+  const editButtons = useRef<Partial<Record<EditSetting, ButtonProps.Ref | null>>>({});
+  const restoreFocusTo = useRef<EditSetting | undefined>(undefined);
   const edit = action !== 'delete' && action !== 'send' ? action : undefined;
+  // Keep the section header mounted during the editor's first read so its trigger can take focus again.
+  // Only the current read can supply an editor value or enable actions.
+  const displayedIdentity = identity ?? (reading.loading ? detailBeforeEdit : undefined);
   const sendDisabledReason = unavailable.send
     ? `${SEND_EMAIL} is not implemented by the emulator.`
     : kind === 'unavailable'
       ? 'Sender type unavailable.'
       : undefined;
 
+  useLayoutEffect(() => {
+    if (action !== undefined || restoreFocusTo.current === undefined) return;
+    const button = editButtons.current[restoreFocusTo.current] ?? refreshButton.current;
+    restoreFocusTo.current = undefined;
+    button?.focus();
+  }, [action]);
+
+  function handleRefresh() {
+    setDetailBeforeEdit(undefined);
+    reading.refresh();
+  }
+
   function handleOpen(next: IdentityAction) {
     if (identity === undefined || action !== undefined || (next === 'send' && kind === 'unavailable')) return;
     setAction(next);
-    if (next !== 'delete' && next !== 'send') reading.refresh();
+    if (next !== 'delete' && next !== 'send') {
+      setDetailBeforeEdit(identity);
+      reading.refresh();
+    }
   }
 
   function handleDismiss() {
+    if (edit !== undefined) restoreFocusTo.current = edit;
     setAction(undefined);
   }
 
@@ -114,7 +137,7 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
     ]);
     invalidate(savedName);
     setAction(undefined);
-    reading.refresh();
+    handleRefresh();
   }
 
   function handleDeleted(deletedName: string) {
@@ -152,6 +175,30 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
     handleDismissSend(undefined);
   }
 
+  function settingAction(next: SettingsAction) {
+    const disabledReason = unavailable[next]
+      ? `${SETTINGS_OPERATIONS[next]} is not implemented by the emulator.`
+      : identity === undefined
+        ? 'Loading email identity'
+        : undefined;
+    return (
+      <Button
+        ref={
+          next === 'delete'
+            ? undefined
+            : (button) => {
+                editButtons.current[next] = button;
+              }
+        }
+        onClick={() => handleOpen(next)}
+        disabled={disabledReason !== undefined}
+        disabledReason={disabledReason}
+      >
+        {ACTIONS[next]}
+      </Button>
+    );
+  }
+
   return (
     <ContentLayout
       header={
@@ -162,22 +209,13 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
             name === undefined ? undefined : (
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
+                  ref={refreshButton}
                   iconName="refresh"
                   ariaLabel="Refresh"
-                  onClick={reading.refresh}
+                  onClick={handleRefresh}
                   disabled={reading.failure?.kind === 'not-implemented'}
                 />
-                {(identity !== undefined || (edit !== undefined && reading.loading)) &&
-                  actions.map((next) => (
-                    <Button
-                      key={next}
-                      onClick={() => handleOpen(next)}
-                      disabled={unavailable[next] === true}
-                      disabledReason={`${SETTINGS_OPERATIONS[next]} is not implemented by the emulator.`}
-                    >
-                      {ACTIONS[next]}
-                    </Button>
-                  ))}
+                {identity !== undefined && settingAction('delete')}
                 {identity !== undefined && (
                   <Button
                     variant="primary"
@@ -196,8 +234,18 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
         </Header>
       }
     >
-      {name !== undefined && identity !== undefined ? (
-        <IdentityDetails name={name} identity={identity} />
+      {name !== undefined && displayedIdentity !== undefined ? (
+        <IdentityDetails
+          name={name}
+          identity={displayedIdentity}
+          settingsActions={
+            <SpaceBetween direction="horizontal" size="xs">
+              {settingAction('feedback')}
+              {settingAction('configurationSet')}
+            </SpaceBetween>
+          }
+          dkimActions={settingAction('dkim')}
+        />
       ) : edit !== undefined ? null : reading.loading ? (
         <Container>
           <Box textAlign="center">
@@ -210,7 +258,7 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
             failure={reading.failure}
             connection={connection}
             resource="email identity"
-            onRetry={reading.refresh}
+            onRetry={handleRefresh}
           />
         </Container>
       ) : (
@@ -221,7 +269,7 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
           connection={connection}
           name={name}
           setting={edit}
-          reading={reading}
+          reading={{ ...reading, refresh: handleRefresh }}
           onSaved={(setting) => handleSaved(name, setting)}
           onUnavailable={handleUnavailable}
           onDismiss={handleDismiss}
