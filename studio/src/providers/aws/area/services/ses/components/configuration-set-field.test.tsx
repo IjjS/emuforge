@@ -1,4 +1,9 @@
-import { ListConfigurationSetsCommand, SESv2Client, type ListConfigurationSetsResponse } from '@aws-sdk/client-sesv2';
+import {
+  BadRequestException,
+  ListConfigurationSetsCommand,
+  SESv2Client,
+  type ListConfigurationSetsResponse,
+} from '@aws-sdk/client-sesv2';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -146,7 +151,7 @@ it('retries the failed later page without losing earlier choices or form values'
   const refusal = 'Configuration sets on this page could not be read';
   list
     .mockResolvedValueOnce({ ConfigurationSets: ['first'], NextToken: token })
-    .mockRejectedValueOnce({ name: 'BadRequestException', $metadata: { httpStatusCode: 400 }, message: refusal })
+    .mockRejectedValueOnce(new BadRequestException({ $metadata: { httpStatusCode: 400 }, message: refusal }))
     .mockResolvedValueOnce({ ConfigurationSets: ['second'] });
   const change = open('edit', 'first');
   openChoices();

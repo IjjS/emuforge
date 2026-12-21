@@ -1,5 +1,6 @@
 import {
   AlreadyExistsException,
+  BadRequestException,
   CreateEmailIdentityCommand,
   GetEmailIdentityCommand,
   ListConfigurationSetsCommand,
@@ -311,8 +312,13 @@ it.each(['Keep editing', 'Close', 'Escape'])('retains edits and restores Cancel 
   act(() => cancel.focus());
   fireEvent.click(cancel);
   const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
-  if (action === 'Escape') fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape', keyCode: 27 });
-  else fireEvent.click(within(dialog).getByRole('button', { name: action }));
+  if (action === 'Escape') {
+    const keepEditing = within(dialog).getByRole('button', { name: 'Keep editing' });
+    act(() => keepEditing.focus());
+    fireEvent.keyDown(keepEditing, { key: 'Escape', code: 'Escape', keyCode: 27 });
+  } else {
+    fireEvent.click(within(dialog).getByRole('button', { name: action }));
+  }
 
   await waitFor(() => expect(cancel).toHaveFocus());
   expect(screen.queryByRole('dialog', { name: 'Discard what you entered?' })).not.toBeInTheDocument();
@@ -328,11 +334,7 @@ it('accepts a pending create once and preserves its result through a late list r
   const write = hold<CreateEmailIdentityResponse>();
   list.mockReturnValueOnce(oldList.pending);
   create.mockReturnValueOnce(write.pending);
-  get.mockRejectedValueOnce({
-    name: 'BadRequestException',
-    $metadata: { httpStatusCode: 400 },
-    message: 'Detail failed',
-  });
+  get.mockRejectedValueOnce(new BadRequestException({ $metadata: { httpStatusCode: 400 }, message: 'Detail failed' }));
   renderApp(IDENTITIES_PATH);
   await waitFor(() => expect(list).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByRole('link', { name: title }));
@@ -382,7 +384,8 @@ it('keeps a duplicate refusal and its exact reason on the form and preserves the
   expect(get).not.toHaveBeenCalled();
 
   press('Cancel');
-  press('Discard');
+  const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
   fireEvent.click(await screen.findByRole('link', { name: address }));
   expect(await screen.findByText('Before create')).toBeInTheDocument();
   expect(create).toHaveBeenCalledOnce();
@@ -390,11 +393,11 @@ it('keeps a duplicate refusal and its exact reason on the form and preserves the
 
 it.each([
   [
-    { name: 'AccessDeniedException', $metadata: { httpStatusCode: 403 }, message: 'This identity is denied' },
+    { Code: 'AccessDeniedException', $metadata: { httpStatusCode: 403 }, message: 'This identity is denied' },
     'This identity is denied',
   ],
   [
-    { name: 'EmulatorTimeout', $metadata: { httpStatusCode: 502 }, message: 'The local relay timed out' },
+    { Code: 'EmulatorTimeout', $metadata: { httpStatusCode: 502 }, message: 'The local relay timed out' },
     'The emulator did not answer',
   ],
   [new Error('Network connection lost'), 'did not answer'],
