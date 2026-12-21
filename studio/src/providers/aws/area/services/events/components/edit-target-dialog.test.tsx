@@ -126,14 +126,16 @@ it('edits a saved function’s settings while preserving its ARN and held missin
   expect(form.queryByRole('button', { name: /^(Target kind|Function)/ })).toBeNull();
   const path = form.getByRole('textbox', { name: 'JSON path' });
   expect(path).toHaveValue('$.detail');
-  const queue = form.getByRole('button', { name: /^Dead-letter queue/ });
-  expect(queue).toHaveTextContent('missing');
-  fireEvent.click(queue);
-  expect(await form.findByText("Not in the emulator's list")).toBeVisible();
   const field = createWrapper(dialog)
     .findAllFormFields()
     .find((item) => item.findLabel()?.getElement().textContent === 'Dead-letter queue');
-  act(() => field?.findControl()?.findSelect()?.closeDropdown());
+  const queue = field?.findControl()?.findSelect();
+  if (queue === undefined) throw new Error('Expected the dead-letter queue select');
+  const trigger = queue.findTrigger().getElement();
+  expect(trigger).toHaveTextContent('missing');
+  act(() => queue.openDropdown());
+  await waitFor(() => expect(trigger).toHaveTextContent("Not in the emulator's list"));
+  act(() => queue.closeDropdown());
 
   fireEvent.change(path, { target: { value: '$.detail.order' } });
   fireEvent.click(save);

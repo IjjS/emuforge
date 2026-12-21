@@ -701,7 +701,7 @@ it('writes the chosen role and ordered tags with the rule before writing its tar
   );
   expect(put).toHaveBeenCalledBefore(putTargets);
   expect(putTargets).toHaveBeenCalledBefore(page.handOver);
-  expect(page.fixture?.getElement()).toHaveTextContent(rulePath);
+  await waitFor(() => expect(page.fixture?.getElement()).toHaveTextContent(rulePath));
 });
 
 it.each([
