@@ -2,7 +2,7 @@ import { AddPermissionCommand, GetFunctionCommand, GetPolicyCommand } from '@aws
 import { GetTopicAttributesCommand, SetTopicAttributesCommand } from '@aws-sdk/client-sns';
 import { GetQueueAttributesCommand, GetQueueUrlCommand, SetQueueAttributesCommand } from '@aws-sdk/client-sqs';
 
-import { reportedServiceCode, RequestError } from '../../../../../lib/aws/request';
+import { refusalMessage, reportedServiceCode, RequestError } from '../../../../../lib/aws/request';
 import { sendLambda } from '../../lib/lambda-client';
 import { sendSns, sendSqs } from './clients';
 import type { TargetAccessIdentity } from './target-access-identity';
@@ -105,7 +105,13 @@ async function readTopic(
         ),
     };
   } catch (error) {
-    if (serviceRefusedWith(error, 'NotFoundException')) return { kind: 'destination-missing' };
+    if (error instanceof RequestError && error.failure.kind === 'other') {
+      const code = reportedServiceCode(error.failure);
+      // The SNS SDK also synthesizes NotFoundException when an empty 404 has no Query error code.
+      if (code === 'NotFound' || (code === 'NotFoundException' && refusalMessage(error.failure) !== undefined)) {
+        return { kind: 'destination-missing' };
+      }
+    }
     throw error;
   }
 }

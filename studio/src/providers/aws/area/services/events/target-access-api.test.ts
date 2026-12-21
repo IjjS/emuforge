@@ -353,6 +353,20 @@ describe('topic reads and grants', () => {
     await expect(allow()).resolves.toEqual({ kind: 'destination-missing' });
     noWrites();
   });
+
+  it('recognizes the SNS Query NotFound code and surfaces a generic 404 as a failed read', async () => {
+    const headers = { 'content-type': 'text/xml' };
+    const missingTopic = () =>
+      new Response(
+        '<ErrorResponse xmlns="http://sns.amazonaws.com/doc/2010-03-31/"><Error><Type>Sender</Type><Code>NotFound</Code><Message>Topic does not exist</Message></Error><RequestId>r</RequestId></ErrorResponse>',
+        { status: 404, headers },
+      );
+    answers('GetTopicAttributes', missingTopic(), missingTopic(), new Response('', { status: 404, headers }));
+    await expect(read()).resolves.toEqual({ kind: 'destination-missing' });
+    await expect(allow()).resolves.toEqual({ kind: 'destination-missing' });
+    await expect(read()).rejects.toMatchObject({ failure: { operation: 'GetTopicAttributes', kind: 'other' } });
+    noWrites();
+  });
 });
 
 describe('log group reads and grants', () => {
