@@ -130,7 +130,7 @@ it('edits a saved function’s settings while preserving its ARN and held missin
     .findAllFormFields()
     .find((item) => item.findLabel()?.getElement().textContent === 'Dead-letter queue');
   const queue = field?.findControl()?.findSelect();
-  if (queue === undefined) throw new Error('Expected the dead-letter queue select');
+  if (!queue) throw new Error('Expected the dead-letter queue select');
   const trigger = queue.findTrigger().getElement();
   expect(trigger).toHaveTextContent('missing');
   act(() => queue.openDropdown());
