@@ -24,8 +24,6 @@ import {
   LAMBDA_TRUST,
   readAnswer,
   roleNamesDirect,
-  serviceTrust,
-  SERVICE_ROLE_PATH,
   shownRead,
 } from './services/iam/iam';
 import { Lines } from './support/lines';
@@ -227,14 +225,14 @@ test('studio.iam-role-list-shows-what-the-emulator-holds', async ({ ctx, page, c
   const p = rolePrefix(ctx, 'rlshows');
   const seeded = new IamSeeded(ctx, port);
   const account = (await callerUserDirect(ctx, port)).account;
-  const [a, b, c] = [`${p}-a`, `${p}-b`, `${p}-c`];
+  const [a, b] = [`${p}-a`, `${p}-b`];
   await seeded.role(a, { trust: LAMBDA_TRUST });
   const roleB = await seeded.role(b, { trust: accountTrust(account) });
-  await seeded.role(c, { path: `${SERVICE_ROLE_PATH}${p}/`, trust: serviceTrust(`${p}.amazonaws.com`) });
+  const { name: linked } = await seeded.autoScalingRole(p);
   const trusted: Record<string, string> = {
     [a]: 'AWS Service: lambda',
     [b]: `AWS: arn:aws:iam::${account}:root`,
-    [c]: `AWS Service: ${p} (Service-linked role)`,
+    [linked]: 'AWS Service: autoscaling (Service-linked role)',
   };
   const record = IamRecord.attach(ctx, context, stack.engine.url);
   const s = screen(page);
@@ -242,7 +240,7 @@ test('studio.iam-role-list-shows-what-the-emulator-holds', async ({ ctx, page, c
   /** The rows under the filter `<p>`, names and trusted entities, against a direct `ListRoles`. */
   async function expectThreeRows(): Promise<void> {
     const direct = containing(await roleNamesDirect(ctx, port), p);
-    expect([...direct].sort(), 'a direct ListRoles holds the three roles').toEqual([a, b, c]);
+    expect([...direct].sort(), 'a direct ListRoles holds the three roles').toEqual([a, b, linked].sort());
     await expect
       .poll(async () => (await shownRoles(page)).map((r) => ({ name: r.name, trusted: r.trusted })), {
         message: 'the rows under the filter <p>: name and trusted entities',
@@ -251,7 +249,7 @@ test('studio.iam-role-list-shows-what-the-emulator-holds', async ({ ctx, page, c
   }
 
   await lines.line(
-    'Make directly `<p>-a` (trusted by `lambda.amazonaws.com`), `<p>-b` (trusted by the account `000000000000`\'s root) and `<p>-c` (path `/aws-service-role/<p>/`, trusted by a service principal `<p>.amazonaws.com`), open `/aws/iam/roles` and apply the filter `<p>` → three rows in the order a direct `ListRoles` returns them, with "AWS Service: lambda", "AWS: arn:aws:iam::000000000000:root" and "AWS Service: <p> (Service-linked role)"; "3 matches"',
+    'Directly create roles trusting Lambda and the account root and an Auto Scaling service-linked role, open `/aws/iam/roles` and filter by `<p>` → three rows in direct `ListRoles` order with their trust labels, only Auto Scaling marked "Service-linked role", and "3 matches"',
     async () => {
       ctx.log(`the caller's account: ${account}`);
       await openList(page);

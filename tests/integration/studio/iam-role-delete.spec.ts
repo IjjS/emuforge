@@ -24,7 +24,6 @@ import {
   IamSeeded,
   READ_ONLY_ACCESS,
   roleIsGone,
-  SERVICE_ROLE_PATH,
 } from './services/iam/iam';
 import { Lines } from './support/lines';
 
@@ -219,10 +218,9 @@ test('studio.iam-role-delete-removes-roles-from-the-emulator', async ({ ctx, pag
   );
 
   await lines.line(
-    'Select `<p>-linked` (made directly with the path `/aws-service-role/<p>/`) and delete it through the dialog → the success item; a direct `ListRoles` holds no role of that name',
+    'Select the Auto Scaling role made directly with `CreateServiceLinkedRole` and delete it through the dialog → the success item; a direct `ListRoles` holds no role of that name',
     async () => {
-      const linked = `${p}-linked`;
-      await seeded.role(linked, { path: `${SERVICE_ROLE_PATH}${p}/` });
+      const { name: linked } = await seeded.autoScalingRole(p);
       await listUnder(page, linked, [linked]);
       await deleteThroughDialog(page, [linked]);
       await expectFlash(page, [deletedText(1)], `the Flashbar holds "${deletedText(1)}"`);
