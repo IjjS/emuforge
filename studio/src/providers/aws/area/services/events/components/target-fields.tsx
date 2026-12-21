@@ -57,6 +57,11 @@ const KINDS = [
     description:
       'The emulator delivers only when a CloudWatch Logs resource policy allows events.amazonaws.com to create log streams and put log events. Each event is written to a log stream named after the rule.',
   },
+  {
+    value: 'lambda',
+    label: 'Lambda function',
+    description: 'EventBridge needs permission to invoke this function.',
+  },
 ] satisfies (SelectProps.Option & { value: TargetKind })[];
 
 const INPUT_KINDS = [
@@ -74,10 +79,20 @@ const INPUT_KINDS = [
   },
 ] satisfies (SelectProps.Option & { value: TargetInputKind })[];
 
-const RESOURCE_FIELDS = {
+const RESOURCE_FIELDS: Record<
+  TargetKind,
+  { label: string; things: string; placeholder: string; description?: string; none?: string }
+> = {
   sqs: { label: 'Queue', things: 'queues', placeholder: 'Choose a queue' },
   sns: { label: 'Topic', things: 'topics', placeholder: 'Choose a topic' },
   logs: { label: 'Log group', things: 'log groups', placeholder: 'Choose a log group' },
+  lambda: {
+    label: 'Function',
+    things: 'functions',
+    placeholder: 'Choose a function',
+    description: "After saving, check EventBridge access on the rule's Targets table.",
+    none: 'No functions found',
+  },
 };
 
 function QueueArnRead({
@@ -279,7 +294,11 @@ export function TargetFields({
           {draft.kind !== undefined && resourceField !== undefined && (
             <SpaceBetween size="xs">
               <div inert={disabled}>
-                <FormField label={resourceField.label} errorText={errors.resource}>
+                <FormField
+                  label={resourceField.label}
+                  description={resourceField.description}
+                  errorText={errors.resource}
+                >
                   <ChoiceSelect
                     key={draft.kind}
                     selectRef={resource}
@@ -287,6 +306,7 @@ export function TargetFields({
                     connection={connection}
                     things={resourceField.things}
                     placeholder={resourceField.placeholder}
+                    none={resourceField.none}
                     value={draft.resource}
                     onChange={(choice) => onChange((current) => chooseTargetResource(current, choice))}
                   />

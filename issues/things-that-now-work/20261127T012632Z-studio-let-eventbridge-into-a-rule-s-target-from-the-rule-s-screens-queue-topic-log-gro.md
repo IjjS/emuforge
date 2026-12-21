@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|events.target|let-eventbridge-in
-Issue-Check-Ids:
+Issue-Check-Ids: studio.events-allow-rule-targets-and-deliver studio.events-request-function-choices studio.events-request-add-function-target studio.events-request-create-mixed-function-targets studio.events-request-edit-function-target studio.events-request-inspect-queue-access studio.events-request-allow-queue-access studio.events-request-append-queue-access studio.events-request-inspect-topic-access studio.events-request-allow-topic-access studio.events-request-inspect-log-access studio.events-request-allow-log-access studio.events-request-update-log-access studio.events-request-inspect-function-access studio.events-request-allow-function-access studio.events-request-missing-access-destinations studio.events-request-changed-access-target studio.events-request-skip-external-grant studio.events-request-block-uncertain-access studio.events-request-classify-saved-targets
 Issue-Commit: fab7ba7217133ac83b9d3844d380d1db51565c41
 
 # Let EventBridge into a rule's target from the rule's screens: queue, topic, log group, function
