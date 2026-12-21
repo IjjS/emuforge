@@ -5,6 +5,7 @@ import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
+import type { ReactNode } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import { creationDateText } from '../../../components/format-date';
@@ -32,7 +33,17 @@ function IdentityTags({ tags }: { tags: Tag[] }) {
   );
 }
 
-export function IdentityDetails({ name, identity }: { name: string; identity: GetEmailIdentityResponse }) {
+export function IdentityDetails({
+  name,
+  identity,
+  settingsActions,
+  dkimActions,
+}: {
+  name: string;
+  identity: GetEmailIdentityResponse;
+  settingsActions?: ReactNode;
+  dkimActions?: ReactNode;
+}) {
   const dkim = identity.DkimAttributes;
   const mailFrom = identity.MailFromAttributes;
   const verification = identity.VerificationInfo;
@@ -68,7 +79,13 @@ export function IdentityDetails({ name, identity }: { name: string; identity: Ge
           ]}
         />
       </Container>
-      <Container header={<Header variant="h2">Settings</Header>}>
+      <Container
+        header={
+          <Header variant="h2" actions={settingsActions}>
+            Settings
+          </Header>
+        }
+      >
         <KeyValuePairs
           columns={2}
           minColumnWidth={220}
@@ -91,7 +108,13 @@ export function IdentityDetails({ name, identity }: { name: string; identity: Ge
           ]}
         />
       </Container>
-      <Container header={<Header variant="h2">DKIM</Header>}>
+      <Container
+        header={
+          <Header variant="h2" actions={dkimActions}>
+            DKIM
+          </Header>
+        }
+      >
         <KeyValuePairs
           columns={2}
           minColumnWidth={220}
