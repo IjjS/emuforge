@@ -2,7 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 import { expect } from '../../support/check';
 import { formField, openSelect } from '../../support/form-choices';
-import { modalDialog, rowReading } from '../../support/service-screens';
+import { rowReading } from '../../support/service-screens';
 
 const ui = createWrapper();
 export const list = '/aws/ses/email-identities';
@@ -52,7 +52,7 @@ export async function success(page: Page, message: string) {
 export async function edit(page: Page, name: string, label: string, value: string, shown: string) {
   const title = 'Edit ' + (label.startsWith('DKIM') ? label : label.toLowerCase());
   await button(page, title).click();
-  const dialog = modalDialog(page);
+  const dialog = page.locator(ui.findModal().toSelector()).filter({ visible: true });
   await expect(dialog).toHaveAccessibleName(title);
   await choose(dialog, label, value);
   await button(dialog, 'Save changes').click();
