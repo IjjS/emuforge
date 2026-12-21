@@ -619,7 +619,7 @@ it('tests the apex and a relative name in the current zone without changing its 
       option.description,
     );
   }
-  fireEvent.mouseUp(dialog.getByText('TXT', { exact: true, selector: '[role="option"] *' }));
+  act(() => type.selectOptionByValue('TXT'));
   fireEvent.click(dialog.getByRole('button', { name: 'Test DNS answer' }));
   expect(await dialog.findByText('NOERROR')).toBeVisible();
   expect(readAnswer).toHaveBeenNthCalledWith(1, { HostedZoneId: id, RecordName: name, RecordType: 'TXT' });
