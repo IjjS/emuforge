@@ -103,6 +103,8 @@ export function EditSettingDialog({
   );
   const changed = identity !== undefined && value !== start;
   const disabled = !changed || write.unavailable;
+  const canEdit = identity !== undefined && (setting === 'configurationSet' || typeof start === 'boolean');
+  const disabledReason = canEdit && !changed && !write.unavailable ? 'Change the setting to save.' : undefined;
 
   function handleDismiss() {
     if (!write.inFlight.current) onDismiss();
@@ -172,7 +174,13 @@ export function EditSettingDialog({
             <Button variant="link" disabled={write.pending} onClick={handleDismiss}>
               Cancel
             </Button>
-            <Button variant="primary" loading={write.pending} disabled={disabled} onClick={handleSave}>
+            <Button
+              variant="primary"
+              loading={write.pending}
+              disabled={disabled}
+              disabledReason={disabledReason}
+              onClick={handleSave}
+            >
               Save changes
             </Button>
           </SpaceBetween>

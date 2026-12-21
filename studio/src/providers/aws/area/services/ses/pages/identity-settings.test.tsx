@@ -142,6 +142,13 @@ const press = (label: string) => fireEvent.click(button(label));
 const save = () => button('Save changes');
 const flash = () => createWrapper().findFlashbar()?.getElement();
 
+function expectUnchangedSave() {
+  expect(save()).toHaveAttribute('aria-disabled', 'true');
+  expect(save()).toHaveAccessibleDescription('Change the setting to save.');
+  press('Save changes');
+  expect(put).not.toHaveBeenCalled();
+}
+
 async function openEditor(title: string) {
   const trigger = await screen.findByRole('button', { name: title });
   act(() => trigger.focus());
@@ -181,6 +188,24 @@ const refusals = {
   failed: () => new BadRequestException({ $metadata: { httpStatusCode: 400 }, message: 'Could not read this sender' }),
 };
 
+it('places the edit buttons alongside their settings and keeps the other actions in the page header', async () => {
+  open();
+  await screen.findByRole('button', { name: 'Edit DKIM signing' });
+  function actions(heading: string) {
+    const element = createWrapper()
+      .findAllHeaders()
+      .find((header) => header.findHeadingText().getElement().textContent === heading)
+      ?.findActions()
+      ?.getElement();
+    if (element == null) throw new Error(`Expected actions for ${heading}.`);
+    return within(element).getAllByRole('button');
+  }
+
+  expect(actions(name)).toEqual([button('Refresh'), button('Delete email identity'), button('Send test email')]);
+  expect(actions('Settings')).toEqual([button(variants[0].title), button(config.title)]);
+  expect(actions('DKIM')).toEqual([button(variants[1].title)]);
+});
+
 it.each(variants.flatMap((variant) => [true, false].map((starting) => ({ ...variant, starting }))))(
   'reads the latest $label and sends only its changed value when the fresh value is $starting',
   async ({ title, label, subject, member, Command, withValue, starting }) => {
@@ -200,7 +225,7 @@ it.each(variants.flatMap((variant) => [true, false].map((starting) => ({ ...vari
     await waitFor(() =>
       expect(choice(label).findTrigger().getElement()).toHaveTextContent(starting ? 'Enabled' : 'Disabled'),
     );
-    expect(save()).toBeDisabled();
+    expectUnchangedSave();
     const selector = choice(label);
     act(() => selector.openDropdown());
     expect(selector.findDropdown().findOptionByValue('true')?.getElement()).toHaveTextContent(
@@ -211,8 +236,9 @@ it.each(variants.flatMap((variant) => [true, false].map((starting) => ({ ...vari
     );
     act(() => selector.selectOptionByValue(next));
     expect(save()).toBeEnabled();
+    expect(save()).not.toHaveAttribute('aria-disabled');
     await change(label, previous);
-    expect(save()).toBeDisabled();
+    expectUnchangedSave();
     await change(label, next);
     press('Save changes');
 
@@ -252,7 +278,7 @@ it.each([
   await openEditor(config.title);
   await waitFor(() => expect(choice(config.label).findTrigger().getElement()).toHaveTextContent(start ?? 'None'));
   const selector = choice(config.label);
-  expect(save()).toBeDisabled();
+  expectUnchangedSave();
   act(() => selector.openDropdown());
   await waitFor(() => expect(selector.findDropdown().findOptionByValue(setName)?.getElement()).toBeInTheDocument());
   expect(selector.findDropdown().findOptionByValue('')?.getElement()).toHaveTextContent(
@@ -264,7 +290,7 @@ it.each([
   act(() => selector.selectOptionByValue(next ?? ''));
   if (start !== 'not-listed') {
     await change(config.label, start ?? '');
-    expect(save()).toBeDisabled();
+    expectUnchangedSave();
     await change(config.label, next ?? '');
   }
   press('Save changes');
@@ -283,7 +309,8 @@ it.each([
 });
 
 it.each(['failed', 'missing'] as const)('blocks stale actions when a fresh edit read has %s', async (outcome) => {
-  get.mockResolvedValueOnce(initial).mockRejectedValueOnce(refusals[outcome]()).mockResolvedValue(initial);
+  const retry = hold<GetEmailIdentityResponse>();
+  get.mockResolvedValueOnce(initial).mockRejectedValueOnce(refusals[outcome]()).mockReturnValueOnce(retry.pending);
   open();
   const { dialog } = await openEditor(variants[0].title);
   if (outcome === 'failed') {
@@ -298,13 +325,18 @@ it.each(['failed', 'missing'] as const)('blocks stale actions when a fresh edit 
   expect(screen.queryByText(tag)).not.toBeInTheDocument();
   if (outcome === 'failed') {
     press('Retry');
+    expect(dialog).toHaveTextContent('Loading email identity');
+    expect(screen.queryByText(tag)).not.toBeInTheDocument();
+    await act(() => retry.resolve(initial));
     await waitFor(() => expect(choice(variants[0].label).findTrigger().getElement()).toHaveTextContent('Enabled'));
-    expect(save()).toBeDisabled();
+    expectUnchangedSave();
     press('Cancel');
     expect(screen.getByText(tag)).toBeInTheDocument();
+    expect(button(variants[0].title)).toHaveFocus();
   } else {
     press('Cancel');
     expect(await screen.findByRole('link', { name: 'Back to email identities' })).toBeInTheDocument();
+    expect(button('Refresh')).toHaveFocus();
   }
   expect(put).not.toHaveBeenCalled();
 });
@@ -395,8 +427,14 @@ it.each(allSettings)(
 it.each(allSettings.flatMap((setting) => ['Cancel', 'Escape'].map((dismiss) => ({ ...setting, dismiss }))))(
   'dismisses $title via $dismiss and returns focus without writing',
   async ({ title, label, dismiss }) => {
+    const fresh = hold<GetEmailIdentityResponse>();
+    get.mockResolvedValueOnce(initial).mockReturnValueOnce(fresh.pending);
     open();
     const { dialog, trigger } = await openEditor(title);
+    expect(trigger).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    expect(dialog).toHaveTextContent('Loading email identity');
+    await act(() => fresh.resolve(initial));
     await change(label, label === config.label ? setName : 'false');
     const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
     if (dismiss === 'Cancel') fireEvent.click(cancel);
@@ -409,6 +447,24 @@ it.each(allSettings.flatMap((setting) => ['Cancel', 'Escape'].map((dismiss) => (
     expect(put).not.toHaveBeenCalled();
   },
 );
+
+it('restores the same trigger when an edit is dismissed before its read finishes', async () => {
+  const fresh = hold<GetEmailIdentityResponse>();
+  get.mockResolvedValueOnce(initial).mockReturnValueOnce(fresh.pending);
+  open();
+  const { dialog, trigger } = await openEditor(variants[0].title);
+  expect(dialog).toHaveTextContent('Loading email identity');
+  press('Cancel');
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(trigger);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await act(() => fresh.resolve({ ...initial, FeedbackForwardingStatus: false }));
+  await waitFor(() => expect(detailValue(variants[0].label)).toHaveTextContent('Disabled'));
+  expect(trigger).toHaveFocus();
+  expect(trigger).not.toHaveAttribute('aria-disabled');
+  expect(put).not.toHaveBeenCalled();
+});
 
 it.each(allSettings)('drops an unfinished $label write on target replacement', async (setting) => {
   const request = hold<unknown>();
