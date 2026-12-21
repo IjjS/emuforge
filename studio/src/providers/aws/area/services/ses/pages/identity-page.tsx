@@ -8,18 +8,22 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 
+import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { NameText } from '../../../components/name-text';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import type { ScreenPageProps } from '../../../screens';
+import { senderKind } from '../api';
 import { DeleteIdentityDialog } from '../components/delete-identity-dialog';
 import { EditSettingDialog } from '../components/edit-setting-dialog';
 import { IdentityDetails } from '../components/identity-details';
 import { IdentityReadFailure } from '../components/identity-read-failure';
+import { SendEmailDialog } from '../components/send-email-dialog';
 import { IDENTITIES_PATH, identityNameFromParam } from '../paths';
 import { useEmailIdentity, useInvalidateEmailIdentityReads } from '../queries';
+import { SEND_EMAIL } from '../send-api';
 import { SETTINGS_OPERATIONS } from '../settings-api';
 
 const ACTIONS = {
@@ -28,8 +32,9 @@ const ACTIONS = {
   configurationSet: 'Edit default configuration set',
   delete: 'Delete email identity',
 } as const;
-type IdentityAction = keyof typeof ACTIONS;
-const actions: IdentityAction[] = ['feedback', 'dkim', 'configurationSet', 'delete'];
+type SettingsAction = keyof typeof ACTIONS;
+type IdentityAction = SettingsAction | 'send';
+const actions: SettingsAction[] = ['feedback', 'dkim', 'configurationSet', 'delete'];
 
 function IdentityMissing({ name }: { name: string | undefined }) {
   const follow = useFollow();
@@ -63,16 +68,17 @@ export function IdentityPage({ connection, params }: ScreenPageProps) {
 function IdentityVisit({ connection, name }: { connection: AreaConnection; name: string | undefined }) {
   const reading = useEmailIdentity(connection.engineOrigin, name);
   const identity = reading.value?.found === true ? reading.value.identity : undefined;
+  const kind = senderKind(identity?.IdentityType);
   const flash = usePageFlash();
   const invalidate = useInvalidateEmailIdentityReads();
   const [action, setAction] = useState<IdentityAction>();
   const [unavailable, setUnavailable] = useState<Partial<Record<IdentityAction, true>>>({});
-  const edit = action !== 'delete' ? action : undefined;
+  const edit = action !== 'delete' && action !== 'send' ? action : undefined;
 
   function handleOpen(next: IdentityAction) {
-    if (identity === undefined || action !== undefined) return;
+    if (identity === undefined || action !== undefined || (next === 'send' && kind === 'unavailable')) return;
     setAction(next);
-    if (next !== 'delete') reading.refresh();
+    if (next !== 'delete' && next !== 'send') reading.refresh();
   }
 
   function handleDismiss() {
@@ -114,11 +120,32 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
     setAction(undefined);
   }
 
+  function handleAccepted(messageId: string | undefined) {
+    flash.show([
+      {
+        type: 'success',
+        content: (
+          <>
+            The emulator accepted the message.
+            {messageId ? (
+              <>
+                {' Message ID: '}
+                <CopyValue label="Message ID" value={messageId} kind="name" />
+              </>
+            ) : null}
+          </>
+        ),
+      },
+    ]);
+    setAction(undefined);
+  }
+
   return (
     <ContentLayout
       header={
         <Header
           variant="h1"
+          description={identity !== undefined && kind === 'unavailable' ? 'Sender type unavailable.' : undefined}
           actions={
             name === undefined ? undefined : (
               <SpaceBetween direction="horizontal" size="xs">
@@ -139,6 +166,18 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
                       {ACTIONS[next]}
                     </Button>
                   ))}
+                {identity !== undefined && (
+                  <Button
+                    variant="primary"
+                    onClick={() => handleOpen('send')}
+                    disabled={kind === 'unavailable' || unavailable.send === true}
+                    disabledReason={
+                      unavailable.send === true ? `${SEND_EMAIL} is not implemented by the emulator.` : undefined
+                    }
+                  >
+                    Send test email
+                  </Button>
+                )}
               </SpaceBetween>
             )
           }
@@ -183,6 +222,16 @@ function IdentityVisit({ connection, name }: { connection: AreaConnection; name:
           name={name}
           endpoint={connection.engineOrigin}
           onDeleted={() => handleDeleted(name)}
+          onUnavailable={handleUnavailable}
+          onDismiss={handleDismiss}
+        />
+      )}
+      {name !== undefined && action === 'send' && (
+        <SendEmailDialog
+          name={name}
+          kind={kind}
+          endpoint={connection.engineOrigin}
+          onAccepted={handleAccepted}
           onUnavailable={handleUnavailable}
           onDismiss={handleDismiss}
         />
