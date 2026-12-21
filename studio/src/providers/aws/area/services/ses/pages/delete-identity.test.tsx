@@ -10,7 +10,8 @@ import {
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { useState } from 'react';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { preloadArea } from '../../../../../../test/area-preload';
@@ -69,18 +70,28 @@ function open(path: string = identityPath(name)) {
   const emulator = { port: 9310, endpoint: 'https://127.0.0.1:9310' };
   const onPageTitle = vi.fn();
   const onContentTarget = vi.fn();
+  function RoutedArea({ generation, target }: { generation: number; target: string }) {
+    const { pathname } = useLocation();
+    const [visit, setVisit] = useState({ pathname, changes: 0 });
+    const changes = visit.pathname === pathname ? visit.changes : visit.changes + 1;
+    if (visit.pathname !== pathname) setVisit({ pathname, changes });
+    return (
+      <AreaLayout
+        connection={{ engineOrigin, result: { kind: 'connected', emulator, target, checkedAt: 0 } }}
+        targetGeneration={generation}
+        headerSelector="header"
+        onPageTitle={onPageTitle}
+        onContentTarget={onContentTarget}
+        routeChanges={changes}
+      />
+    );
+  }
+
   function area(generation: number, target: string) {
     return (
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[path]}>
-          <AreaLayout
-            connection={{ engineOrigin, result: { kind: 'connected', emulator, target, checkedAt: 0 } }}
-            targetGeneration={generation}
-            headerSelector="header"
-            onPageTitle={onPageTitle}
-            onContentTarget={onContentTarget}
-            routeChanges={0}
-          />
+          <RoutedArea generation={generation} target={target} />
         </MemoryRouter>
       </QueryClientProvider>
     );
@@ -91,15 +102,15 @@ function open(path: string = identityPath(name)) {
 }
 
 async function openDelete() {
-  const trigger = await screen.findByRole('button', { name: title, exact: true });
+  const trigger = await screen.findByRole('button', { name: title });
   act(() => trigger.focus());
   fireEvent.click(trigger);
   const dialog = await screen.findByRole('dialog', { name: title });
   return {
     trigger,
     dialog,
-    confirm: within(dialog).getByRole('button', { name: 'Delete', exact: true }),
-    cancel: within(dialog).getByRole('button', { name: 'Cancel', exact: true }),
+    confirm: within(dialog).getByRole('button', { name: 'Delete' }),
+    cancel: within(dialog).getByRole('button', { name: 'Cancel' }),
     input: within(dialog).getByRole('textbox', { name: confirmation }),
   };
 }
@@ -150,7 +161,7 @@ it.each(['before', 'after'])(
     remove.mockReturnValueOnce(write.pending);
 
     const { client } = open(IDENTITIES_PATH);
-    fireEvent.click(await screen.findByRole('link', { name, exact: true }));
+    fireEvent.click(await screen.findByRole('link', { name }));
     const { input, confirm } = await openDelete();
     typed(input, 'delete');
     fireEvent.click(confirm);
@@ -172,10 +183,10 @@ it.each(['before', 'after'])(
         EmailIdentities: [{ IdentityName: survivor, VerificationStatus: 'SUCCESS', SendingEnabled: true }],
       }),
     );
-    const remaining = await screen.findByRole('link', { name: survivor, exact: true });
+    const remaining = await screen.findByRole('link', { name: survivor });
     if (order === 'after') await act(() => detail.reject(missing()));
     expect(remaining.closest('tr')).toHaveTextContent('SUCCESS');
-    expect(screen.queryByRole('link', { name, exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Back to email identities' })).not.toBeInTheDocument();
     expect(flash()).toHaveTextContent(`Email identity ${name} deleted.`);
   },

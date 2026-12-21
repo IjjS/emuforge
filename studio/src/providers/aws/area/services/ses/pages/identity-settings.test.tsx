@@ -137,13 +137,13 @@ function open() {
   };
 }
 
-const button = (label: string) => screen.getByRole('button', { name: label, exact: true });
+const button = (label: string) => screen.getByRole('button', { name: label });
 const press = (label: string) => fireEvent.click(button(label));
 const save = () => button('Save changes');
 const flash = () => createWrapper().findFlashbar()?.getElement();
 
 async function openEditor(title: string) {
-  const trigger = await screen.findByRole('button', { name: title, exact: true });
+  const trigger = await screen.findByRole('button', { name: title });
   act(() => trigger.focus());
   fireEvent.click(trigger);
   return { trigger, dialog: await screen.findByRole('dialog', { name: title }) };
@@ -233,7 +233,7 @@ it.each(variants)('keeps an absent fresh $label unavailable', async ({ title, la
   const { dialog } = await openEditor(title);
   expect(await within(dialog).findByText('This setting is unavailable.')).toBeInTheDocument();
   expect(save()).toBeDisabled();
-  expect(within(dialog).queryByText(label, { exact: true })).not.toBeInTheDocument();
+  expect(within(dialog).queryByText(label)).not.toBeInTheDocument();
   expect(put).not.toHaveBeenCalled();
 });
 
