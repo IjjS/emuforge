@@ -26,7 +26,7 @@ export function IdentitiesPage({ connection }: { connection: AreaConnection }) {
       id: 'identity',
       header: 'Identity',
       isRowHeader: true,
-      minWidth: '24ch',
+      minWidth: '30ch',
       cell: ({ IdentityName }) => (
         <Link href={identityPath(IdentityName)} onFollow={follow}>
           <NameText name={IdentityName} />
