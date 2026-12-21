@@ -6,15 +6,30 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useState } from 'react';
 
+import type { AreaConnection } from '../../../components/emulator-line';
 import { NameText } from '../../../components/name-text';
+import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import type { ScreenPageProps } from '../../../screens';
+import { DeleteIdentityDialog } from '../components/delete-identity-dialog';
+import { EditSettingDialog } from '../components/edit-setting-dialog';
 import { IdentityDetails } from '../components/identity-details';
 import { IdentityReadFailure } from '../components/identity-read-failure';
 import { IDENTITIES_PATH, identityNameFromParam } from '../paths';
-import { useEmailIdentity } from '../queries';
+import { useEmailIdentity, useInvalidateEmailIdentityReads } from '../queries';
+import { SETTINGS_OPERATIONS } from '../settings-api';
+
+const ACTIONS = {
+  feedback: 'Edit feedback forwarding',
+  dkim: 'Edit DKIM signing',
+  configurationSet: 'Edit default configuration set',
+  delete: 'Delete email identity',
+} as const;
+type IdentityAction = keyof typeof ACTIONS;
+const actions: IdentityAction[] = ['feedback', 'dkim', 'configurationSet', 'delete'];
 
 function IdentityMissing({ name }: { name: string | undefined }) {
   const follow = useFollow();
@@ -42,8 +57,62 @@ function IdentityMissing({ name }: { name: string | undefined }) {
 export function IdentityPage({ connection, params }: ScreenPageProps) {
   useShowsResources('email identities');
   const name = identityNameFromParam(params.name);
+  return <IdentityVisit key={JSON.stringify([connection.engineOrigin, name])} connection={connection} name={name} />;
+}
+
+function IdentityVisit({ connection, name }: { connection: AreaConnection; name: string | undefined }) {
   const reading = useEmailIdentity(connection.engineOrigin, name);
   const identity = reading.value?.found === true ? reading.value.identity : undefined;
+  const flash = usePageFlash();
+  const invalidate = useInvalidateEmailIdentityReads();
+  const [action, setAction] = useState<IdentityAction>();
+  const [unavailable, setUnavailable] = useState<Partial<Record<IdentityAction, true>>>({});
+  const edit = action !== 'delete' ? action : undefined;
+
+  function handleOpen(next: IdentityAction) {
+    if (identity === undefined || action !== undefined) return;
+    setAction(next);
+    if (next !== 'delete') reading.refresh();
+  }
+
+  function handleDismiss() {
+    setAction(undefined);
+  }
+
+  function handleUnavailable() {
+    if (action !== undefined) setUnavailable((current) => ({ ...current, [action]: true }));
+  }
+
+  function handleSaved(savedName: string, setting: string) {
+    flash.show([
+      {
+        type: 'success',
+        content: (
+          <>
+            {setting} updated for <NameText name={savedName} />.
+          </>
+        ),
+      },
+    ]);
+    invalidate(savedName);
+    setAction(undefined);
+    reading.refresh();
+  }
+
+  function handleDeleted(deletedName: string) {
+    invalidate(deletedName);
+    flash.handOver(IDENTITIES_PATH, [
+      {
+        type: 'success',
+        content: (
+          <>
+            Email identity <NameText name={deletedName} /> deleted.
+          </>
+        ),
+      },
+    ]);
+    setAction(undefined);
+  }
 
   return (
     <ContentLayout
@@ -52,12 +121,25 @@ export function IdentityPage({ connection, params }: ScreenPageProps) {
           variant="h1"
           actions={
             name === undefined ? undefined : (
-              <Button
-                iconName="refresh"
-                ariaLabel="Refresh"
-                onClick={reading.refresh}
-                disabled={reading.failure?.kind === 'not-implemented'}
-              />
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  onClick={reading.refresh}
+                  disabled={reading.failure?.kind === 'not-implemented'}
+                />
+                {(identity !== undefined || (edit !== undefined && reading.loading)) &&
+                  actions.map((next) => (
+                    <Button
+                      key={next}
+                      onClick={() => handleOpen(next)}
+                      disabled={unavailable[next] === true}
+                      disabledReason={`${SETTINGS_OPERATIONS[next]} is not implemented by the emulator.`}
+                    >
+                      {ACTIONS[next]}
+                    </Button>
+                  ))}
+              </SpaceBetween>
             )
           }
         >
@@ -67,7 +149,7 @@ export function IdentityPage({ connection, params }: ScreenPageProps) {
     >
       {name !== undefined && identity !== undefined ? (
         <IdentityDetails name={name} identity={identity} />
-      ) : reading.loading ? (
+      ) : edit !== undefined ? null : reading.loading ? (
         <Container>
           <Box textAlign="center">
             <StatusIndicator type="loading">Loading email identity</StatusIndicator>
@@ -84,6 +166,26 @@ export function IdentityPage({ connection, params }: ScreenPageProps) {
         </Container>
       ) : (
         <IdentityMissing name={name} />
+      )}
+      {name !== undefined && edit !== undefined && (
+        <EditSettingDialog
+          connection={connection}
+          name={name}
+          setting={edit}
+          reading={reading}
+          onSaved={(setting) => handleSaved(name, setting)}
+          onUnavailable={handleUnavailable}
+          onDismiss={handleDismiss}
+        />
+      )}
+      {name !== undefined && action === 'delete' && (
+        <DeleteIdentityDialog
+          name={name}
+          endpoint={connection.engineOrigin}
+          onDeleted={() => handleDeleted(name)}
+          onUnavailable={handleUnavailable}
+          onDismiss={handleDismiss}
+        />
       )}
     </ContentLayout>
   );
