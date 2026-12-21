@@ -105,7 +105,7 @@ async function readTopic(
         ),
     };
   } catch (error) {
-    if (serviceRefusedWith(error, 'NotFoundException')) return { kind: 'destination-missing' };
+    if (serviceRefusedWith(error, 'NotFound', 'NotFoundException')) return { kind: 'destination-missing' };
     throw error;
   }
 }
