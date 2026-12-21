@@ -186,6 +186,7 @@ function detailValue(label: string) {
 const refusals = {
   missing: () => new NotFoundException({ $metadata: { httpStatusCode: 404 }, message: 'The identity is gone' }),
   failed: () => new BadRequestException({ $metadata: { httpStatusCode: 400 }, message: 'Could not read this sender' }),
+  unavailable: () => ({ $metadata: { httpStatusCode: 501 } }),
 };
 
 it('places the edit buttons alongside their settings and keeps the other actions in the page header', async () => {
@@ -341,18 +342,78 @@ it.each(['failed', 'missing'] as const)('blocks stale actions when a fresh edit 
   expect(put).not.toHaveBeenCalled();
 });
 
-it.each(['missing', 'failed'] as const)(
+it.each([
+  ...variants.map((setting) => ({
+    ...setting,
+    choiceValue: 'false',
+    before: initial,
+    after: setting.withValue(false),
+    beforeText: 'Enabled',
+    afterText: 'Disabled',
+  })),
+  {
+    ...config,
+    choiceValue: setName,
+    before: { ...initial, ConfigurationSetName: 'previous-set' },
+    after: { ...initial, ConfigurationSetName: 'read-back-set' },
+    beforeText: 'previous-set',
+    afterText: 'read-back-set',
+  },
+])('returns focus to $title during and after its successful save refresh', async (setting) => {
+  const write = hold<unknown>();
+  const refreshed = hold<GetEmailIdentityResponse>();
+  get
+    .mockResolvedValueOnce(setting.before)
+    .mockResolvedValueOnce(setting.before)
+    .mockReturnValueOnce(refreshed.pending);
+  put.mockReturnValueOnce(write.pending);
+  open();
+  const { dialog, trigger } = await openEditor(setting.title);
+  await change(setting.label, setting.choiceValue);
+  const primary = save();
+  act(() => primary.focus());
+  fireEvent.click(primary);
+  expect(primary).toHaveFocus();
+  expect(put).toHaveBeenCalledOnce();
+
+  await act(() => write.resolve({}));
+  await screen.findByText('Refreshing email identity. Showing details from before the save.');
+  expect(dialog).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  for (const { title } of allSettings) expect(button(title)).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(trigger);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Delete email identity' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Send test email' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Loading email identity')).not.toBeInTheDocument();
+  expect(detailValue(setting.label)).toHaveTextContent(setting.beforeText);
+  expect(detailValue(setting.label)).not.toHaveTextContent(setting.afterText);
+  expect(flash()).toHaveTextContent(`${setting.label} updated for ${name}.`);
+
+  await act(() => refreshed.resolve(setting.after));
+  await waitFor(() => expect(detailValue(setting.label)).toHaveTextContent(setting.afterText));
+  expect(
+    screen.queryByText('Refreshing email identity. Showing details from before the save.'),
+  ).not.toBeInTheDocument();
+  expect(button(setting.title)).toBe(trigger);
+  expect(trigger).toHaveFocus();
+  expect(trigger).not.toHaveAttribute('aria-disabled');
+  expect(put).toHaveBeenCalledOnce();
+});
+
+it.each(['missing', 'failed', 'unavailable'] as const)(
   'keeps the save result when fresh detail is %s and older reads finish last',
   async (outcome) => {
     const oldDetail = hold<GetEmailIdentityResponse>();
     const oldEditor = hold<GetEmailIdentityResponse>();
+    const freshDetail = hold<GetEmailIdentityResponse>();
     get
       .mockResolvedValueOnce(initial)
       .mockReturnValueOnce(oldDetail.pending)
       .mockReturnValueOnce(oldEditor.pending)
       .mockResolvedValueOnce(initial)
       .mockResolvedValueOnce(initial)
-      .mockRejectedValueOnce(refusals[outcome]());
+      .mockReturnValueOnce(freshDetail.pending);
     const { client } = open();
     await screen.findByText(tag);
     act(() => {
@@ -364,12 +425,25 @@ it.each(['missing', 'failed'] as const)(
     press('Cancel');
     press('Refresh');
     await screen.findByText(tag);
-    await openEditor(variants[0].title);
+    const { trigger } = await openEditor(variants[0].title);
     await change(variants[0].label, 'false');
     press('Save changes');
+    await screen.findByText('Refreshing email identity. Showing details from before the save.');
+    expect(trigger).toHaveFocus();
     await waitFor(() => expect(flash()).toHaveTextContent(`Feedback forwarding updated for ${name}.`));
+    await act(() => freshDetail.reject(refusals[outcome]()));
     if (outcome === 'missing') await screen.findByRole('link', { name: 'Back to email identities' });
     else await screen.findByText('Could not load email identity');
+    if (outcome === 'unavailable') {
+      expect(button('Refresh')).toBeDisabled();
+      expect(document.activeElement?.closest('h1')).toBe(screen.getByRole('heading', { level: 1, name }));
+    } else {
+      expect(button('Refresh')).toHaveFocus();
+    }
+    for (const { title } of allSettings) expect(screen.queryByRole('button', { name: title })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete email identity' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send test email' })).not.toBeInTheDocument();
+    expect(screen.queryByText(tag)).not.toBeInTheDocument();
 
     await act(() => {
       oldDetail.resolve({ ConfigurationSetName: 'Old detail' });
