@@ -155,15 +155,15 @@ export function TargetAccessDialog({
   const allowDisabled = !canGrant || changed || unavailableWrite !== undefined;
   const allowPrimary = showAllow && (saving || !allowDisabled);
   const dismissPrimary = !allowPrimary && !refreshRule;
-  const cancel = (
+  const dismiss = (
     <Button
-      key="cancel"
+      key="dismiss"
       variant={dismissPrimary ? 'primary' : 'normal'}
       fullWidth={compact}
       disabled={saving}
       onClick={handleDismiss}
     >
-      Cancel
+      {verdict === 'allowed' ? 'Close' : 'Cancel'}
     </Button>
   );
   const check = refreshRule ? (
@@ -197,10 +197,10 @@ export function TargetAccessDialog({
     </Button>
   );
   const [primary, ...secondary] = allowPrimary
-    ? [allow, check, cancel]
+    ? [allow, check, dismiss]
     : refreshRule
-      ? [check, allow, cancel]
-      : [cancel, allow, check];
+      ? [check, allow, dismiss]
+      : [dismiss, allow, check];
   const sharedResource = grant?.resource === target.targetArn;
 
   return (
