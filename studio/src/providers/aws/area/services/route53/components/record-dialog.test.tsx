@@ -1,18 +1,34 @@
-import { ChangeResourceRecordSetsCommand, Route53Client } from '@aws-sdk/client-route-53';
+import { DescribeRegionsCommand, EC2Client } from '@aws-sdk/client-ec2';
+import {
+  ChangeResourceRecordSetsCommand,
+  ListCidrCollectionsCommand,
+  ListCidrLocationsCommand,
+  ListGeoLocationsCommand,
+  ListHealthChecksCommand,
+  ListHostedZonesCommand,
+  ListResourceRecordSetsCommand,
+  Route53Client,
+  type ResourceRecordSet,
+} from '@aws-sdk/client-route-53';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AreaRootContext } from '../../../area-root';
+import { nameIdentity } from '../../../components/name-identity';
 import { route53Client } from '../client';
 import { CHANGE_RECORDS } from '../record-changes-api';
+import { MULTIVALUE_ALIAS_RULE, PRIMARY_CHECK_RULE } from '../record-form';
 import { recordTypeOptions } from '../record-types';
 import type { RecordRow } from '../records-api';
 import { RecordDialog } from './record-dialog';
 
 const endpoint = 'http://127.0.0.1:8322';
+const connection = { engineOrigin: endpoint, result: undefined };
 const zoneId = 'Z0123456789ABCD';
+const otherZone = 'Z0123456789EFGH';
 const zoneName = 'example.test.';
 const row: RecordRow = {
   name: 'www.example.test.',
@@ -31,17 +47,64 @@ const row: RecordRow = {
   },
 };
 
-const sdk = Route53Client.prototype as {
-  send: (command: ChangeResourceRecordSetsCommand, options: { abortSignal: AbortSignal }) => Promise<unknown>;
-};
+type Read =
+  | ListHostedZonesCommand
+  | ListResourceRecordSetsCommand
+  | ListHealthChecksCommand
+  | ListGeoLocationsCommand
+  | ListCidrCollectionsCommand
+  | ListCidrLocationsCommand;
 
-function mockSend() {
-  return vi.spyOn(sdk, 'send').mockResolvedValue({});
-}
-
-let send: ReturnType<typeof mockSend>;
+const send =
+  vi.fn<(command: ChangeResourceRecordSetsCommand, options: { abortSignal: AbortSignal }) => Promise<object>>();
+const read = vi.fn<(command: Read) => Promise<object>>();
 beforeEach(() => {
-  send = mockSend();
+  send.mockReset().mockResolvedValue({});
+  read.mockReset().mockImplementation(async (command) => {
+    if (command instanceof ListHostedZonesCommand) {
+      return {
+        HostedZones: [
+          { Id: `/hostedzone/${zoneId}`, Name: zoneName },
+          { Id: `/hostedzone/${otherZone}`, Name: 'other.test.' },
+        ],
+      };
+    }
+    if (command instanceof ListResourceRecordSetsCommand) {
+      const Name = command.input.HostedZoneId === zoneId ? 'target.example.test.' : 'target.other.test.';
+      return { ResourceRecordSets: [{ Name, Type: 'A' }] };
+    }
+    if (command instanceof ListHealthChecksCommand) {
+      return { HealthChecks: [{ Id: 'check-1' }, { Id: 'check-2' }] };
+    }
+    if (command instanceof ListGeoLocationsCommand) {
+      return {
+        GeoLocationDetailsList: [
+          { ContinentCode: 'EU', ContinentName: 'Europe' },
+          { CountryCode: 'US', CountryName: 'United States' },
+          { CountryCode: 'US', SubdivisionCode: 'CA', SubdivisionName: 'California' },
+        ],
+      };
+    }
+    if (command instanceof ListCidrCollectionsCommand)
+      return { CidrCollections: [{ Id: 'collection-1', Name: 'Office' }] };
+    return { CidrLocations: [{ LocationName: 'east' }] };
+  });
+  vi.spyOn(
+    Route53Client.prototype as {
+      send: (command: ChangeResourceRecordSetsCommand | Read, options: { abortSignal: AbortSignal }) => Promise<object>;
+    },
+    'send',
+  ).mockImplementation(function (this: Route53Client, command, options) {
+    return command instanceof ChangeResourceRecordSetsCommand ? send.call(this, command, options) : read(command);
+  });
+  vi.spyOn(
+    EC2Client.prototype as { send: (command: DescribeRegionsCommand) => Promise<object> },
+    'send',
+  ).mockImplementation(async (command) =>
+    command instanceof DescribeRegionsCommand
+      ? { Regions: [{ RegionName: 'us-east-1' }, { RegionName: 'us-east-2' }] }
+      : { AvailabilityZones: [{ ZoneType: 'local-zone', GroupName: 'us-west-2-lax-1', ZoneName: 'us-west-2-lax-1a' }] },
+  );
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -57,7 +120,7 @@ function open(record?: RecordRow) {
           <button onClick={() => setVisible(true)}>Open</button>
           {visible && (
             <RecordDialog
-              endpoint={endpoint}
+              connection={connection}
               zoneId={zoneId}
               zoneName={zoneName}
               {...(record === undefined ? {} : { row: record })}
@@ -75,7 +138,11 @@ function open(record?: RecordRow) {
       </AreaRootContext.Provider>
     );
   }
-  render(<Area />);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Area />
+    </QueryClientProvider>,
+  );
   return { onChanged, onDismiss };
 }
 
@@ -112,7 +179,7 @@ it('opens the create form with its labels, defaults, constraints and all describ
   expect(value).toHaveAccessibleDescription('One value per line.');
   expect(cancel).toBeEnabled();
   expect(submit).toBeEnabled();
-  const select = createWrapper(element).findSelect();
+  const select = createWrapper(element).findAllSelects()[0];
   if (!select) throw new Error('Missing record type choice');
   expect(select.findTrigger().getElement()).toHaveTextContent(/^A$/);
   act(() => select.openDropdown());
@@ -292,4 +359,493 @@ it.each(['cancel', 'escape', 'close'] as const)('dismisses via %s and reopens wi
   expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Open' }));
   expect((await controls()).value).toHaveValue('');
+});
+
+function choice(label: string) {
+  return screen.getByRole('button', { name: new RegExp(`^${label}(?: |$)`) });
+}
+
+async function choose(field: string, label: string) {
+  fireEvent.mouseDown(choice(field));
+  const option = await screen.findByText(label, { selector: '[role="option"] *' });
+  fireEvent.mouseUp(option);
+}
+
+function toggle(label: string) {
+  return screen.getByRole('checkbox', { name: label });
+}
+
+function input(label: string, value: string, role = 'textbox') {
+  type(screen.getByRole(role, { name: label }), value);
+}
+
+function expectWrite(action: 'CREATE' | 'UPSERT', set: ResourceRecordSet) {
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]?.[0].input).toStrictEqual({
+    HostedZoneId: zoneId,
+    ChangeBatch: { Changes: [{ Action: action, ResourceRecordSet: set }] },
+  });
+}
+
+function valueRecord(fields: Partial<ResourceRecordSet> = {}): ResourceRecordSet {
+  return {
+    Name: zoneName,
+    Type: 'A',
+    TTL: 300,
+    ResourceRecords: [{ Value: '192.0.2.1' }],
+    ...fields,
+  };
+}
+
+function outside(set: ResourceRecordSet): RecordRow {
+  return {
+    name: set.Name ?? zoneName,
+    type: set.Type ?? 'A',
+    ttl: set.TTL,
+    values: set.ResourceRecords?.map(({ Value }) => Value ?? '') ?? [],
+    alias: undefined,
+    routing: set.SetIdentifier === undefined ? {} : { identifier: set.SetIdentifier },
+    healthCheckId: set.HealthCheckId,
+    set,
+  };
+}
+
+it('opens on Simple and None and prevents either direction of the multivalue and alias combination', async () => {
+  open();
+  const { dialog } = await controls();
+  const alias = toggle('Alias');
+  const routing = choice('Routing policy');
+  expect(alias).not.toBeChecked();
+  expect(routing).toHaveTextContent('Simple');
+  expect(routing).toHaveTextContent('Send the record without a routing policy or record ID.');
+  expect(choice('Health check')).toHaveTextContent('None');
+  expect(dialog.queryByRole('textbox', { name: 'Record ID' })).toBeNull();
+
+  await choose('Routing policy', 'Multivalue answer');
+  expect(alias).toBeDisabled();
+  expect(alias).toHaveAccessibleDescription(MULTIVALUE_ALIAS_RULE);
+  await choose('Routing policy', 'Simple');
+  fireEvent.click(alias);
+  expect(alias).toBeChecked();
+  expect(dialog.queryByRole('spinbutton', { name: 'TTL (seconds)' })).toBeNull();
+  expect(dialog.queryByRole('textbox', { name: 'Value' })).toBeNull();
+  expect(routing).toHaveAccessibleDescription(MULTIVALUE_ALIAS_RULE);
+  fireEvent.mouseDown(routing);
+  const option = await screen.findByRole('option', { name: /^Multivalue answer/ });
+  expect(option).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.mouseUp(option);
+  expect(routing).toHaveTextContent('Simple');
+});
+
+const routedCases: {
+  policy: string;
+  description: string;
+  choices?: [string, string][];
+  fields?: [string, string, 'textbox' | 'spinbutton'][];
+  member: Partial<ResourceRecordSet>;
+}[] = [
+  {
+    policy: 'Weighted',
+    description: 'Send a weight with this record.',
+    fields: [['Weight', '0', 'spinbutton']],
+    member: { Weight: 0 },
+  },
+  {
+    policy: 'Latency',
+    description: 'Send a Region for latency routing.',
+    choices: [['Region', 'us-east-1']],
+    member: { Region: 'us-east-1' },
+  },
+  {
+    policy: 'Failover',
+    description: 'Send this record as primary or secondary.',
+    choices: [
+      ['Failover role', 'Primary'],
+      ['Health check', 'check-1'],
+    ],
+    member: { Failover: 'PRIMARY', HealthCheckId: 'check-1' },
+  },
+  {
+    policy: 'Failover',
+    description: 'Send this record as primary or secondary.',
+    choices: [['Failover role', 'Secondary']],
+    member: { Failover: 'SECONDARY' },
+  },
+  {
+    policy: 'Geolocation',
+    description: 'Send a continent, country or subdivision for this record.',
+    choices: [['Continent', 'EU']],
+    member: { GeoLocation: { ContinentCode: 'EU' } },
+  },
+  {
+    policy: 'Geolocation',
+    description: 'Send a continent, country or subdivision for this record.',
+    choices: [
+      ['Geographic location', 'Country'],
+      ['Country', 'US'],
+    ],
+    member: { GeoLocation: { CountryCode: 'US' } },
+  },
+  {
+    policy: 'Geolocation',
+    description: 'Send a continent, country or subdivision for this record.',
+    choices: [
+      ['Geographic location', 'Country'],
+      ['Country', 'Default'],
+    ],
+    member: { GeoLocation: { CountryCode: '*' } },
+  },
+  {
+    policy: 'Geolocation',
+    description: 'Send a continent, country or subdivision for this record.',
+    choices: [
+      ['Geographic location', 'Country'],
+      ['Country', 'US'],
+      ['Subdivision', 'CA'],
+    ],
+    member: { GeoLocation: { CountryCode: 'US', SubdivisionCode: 'CA' } },
+  },
+  {
+    policy: 'Multivalue answer',
+    description: 'Send values with multivalue answering enabled.',
+    member: { MultiValueAnswer: true },
+  },
+  {
+    policy: 'Geoproximity',
+    description: 'Send a location and an optional bias.',
+    choices: [['Region', 'us-east-2']],
+    member: { GeoProximityLocation: { AWSRegion: 'us-east-2' } },
+  },
+  {
+    policy: 'Geoproximity',
+    description: 'Send a location and an optional bias.',
+    choices: [
+      ['Geoproximity location', 'Local zone group'],
+      ['Local zone group', 'us-west-2-lax-1'],
+    ],
+    fields: [['Bias', '0', 'spinbutton']],
+    member: { GeoProximityLocation: { LocalZoneGroup: 'us-west-2-lax-1', Bias: 0 } },
+  },
+  {
+    policy: 'Geoproximity',
+    description: 'Send a location and an optional bias.',
+    choices: [['Geoproximity location', 'Coordinates']],
+    fields: [
+      ['Latitude', '37.5', 'textbox'],
+      ['Longitude', '-122.5', 'textbox'],
+      ['Bias', '-99', 'spinbutton'],
+    ],
+    member: { GeoProximityLocation: { Coordinates: { Latitude: '37.5', Longitude: '-122.5' }, Bias: -99 } },
+  },
+  {
+    policy: 'CIDR',
+    description: 'Send a CIDR collection and a location.',
+    choices: [
+      ['CIDR collection', 'collection-1'],
+      ['Location', 'east'],
+    ],
+    member: { CidrRoutingConfig: { CollectionId: 'collection-1', LocationName: 'east' } },
+  },
+  {
+    policy: 'CIDR',
+    description: 'Send a CIDR collection and a location.',
+    choices: [
+      ['CIDR collection', 'collection-1'],
+      ['Location', 'Default'],
+    ],
+    member: { CidrRoutingConfig: { CollectionId: 'collection-1', LocationName: '*' } },
+  },
+];
+
+it.each(routedCases)(
+  'creates $policy with exactly $member',
+  async ({ policy, description, choices = [], fields = [], member }) => {
+    open();
+    const { value, submit } = await controls();
+    type(value, '192.0.2.1');
+    await choose('Routing policy', policy);
+    expect(choice('Routing policy')).toHaveTextContent(description);
+    input('Record ID', ' blue ');
+    expect(screen.getByRole('textbox', { name: 'Record ID' })).toHaveAccessibleDescription('1 to 128 characters.');
+    for (const [field, option] of choices) await choose(field, option);
+    for (const [field, text, role] of fields) input(field, text, role);
+    await act(async () => fireEvent.click(submit));
+    expectWrite('CREATE', valueRecord({ SetIdentifier: ' blue ', ...member }));
+  },
+);
+
+it.each(routedCases)(
+  'starts outside $policy with $member and saves at the returned key',
+  async ({ policy, choices = [], fields = [], member }) => {
+    const outsideName = 'Exact.Example.Test.';
+    const id = ' blue  sibling ';
+    open(outside(valueRecord({ Name: outsideName, SetIdentifier: id, ...member })));
+    const { dialog, value, submit } = await controls(true);
+    expect(dialog.getByText('The name, type and record ID identify this record.')).toBeVisible();
+    expect(dialog.getByText(outsideName)).toBeVisible();
+    expect(dialog.getByText('A', { exact: true })).toBeVisible();
+    expect(dialog.getByText(`(${nameIdentity(id)})`, { exact: true })).toBeVisible();
+    expect(dialog.queryByRole('textbox', { name: 'Record ID' })).toBeNull();
+    expect(choice('Routing policy')).toHaveTextContent(policy);
+    for (const [field, option] of choices) {
+      // A starting held value is displayed by ID until its description arrives.
+      expect(choice(field)).toHaveTextContent(option === 'Default' ? /Default|\*/ : option);
+    }
+    for (const [field, text, role] of fields) {
+      expect(dialog.getByRole(role, { name: field })).toHaveValue(role === 'spinbutton' ? Number(text) : text);
+    }
+    type(value, '192.0.2.2');
+    await act(async () => fireEvent.click(submit));
+    expectWrite(
+      'UPSERT',
+      valueRecord({
+        Name: outsideName,
+        SetIdentifier: id,
+        ResourceRecords: [{ Value: '192.0.2.2' }],
+        ...member,
+      }),
+    );
+  },
+);
+
+it('keeps the edit policy category and replaces only the routed policy at the same ID', async () => {
+  open(outside(valueRecord({ SetIdentifier: 'blue', Weight: 0 })));
+  const { submit } = await controls(true);
+  fireEvent.mouseDown(choice('Routing policy'));
+  expect(screen.queryByRole('option', { name: /^Simple/ })).toBeNull();
+  fireEvent.mouseUp(await screen.findByRole('option', { name: /^Latency/ }));
+  await choose('Region', 'us-east-1');
+  await act(async () => fireEvent.click(submit));
+  expectWrite('UPSERT', valueRecord({ SetIdentifier: 'blue', Region: 'us-east-1' }));
+});
+
+it.each(['unchanged', 'reverted', 'cancelled'])('leaves the original record unwritten when %s', async (change) => {
+  const { onChanged, onDismiss } = open(row);
+  const { dialog, value, submit, cancel } = await controls(true);
+  expect(dialog.getByText('The name and type identify this record.')).toBeVisible();
+  expect(choice('Routing policy')).toBeDisabled();
+  if (change !== 'unchanged') type(value, '"draft"');
+  if (change === 'reverted') type(value, row.values.join('\n'));
+  fireEvent.click(change === 'cancelled' ? cancel : submit);
+  expect(onDismiss).toHaveBeenCalledOnce();
+  expect(onChanged).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+const aliasSet = {
+  Name: 'alias.example.test.',
+  Type: 'A',
+  AliasTarget: { HostedZoneId: `/hostedzone/${otherZone}`, DNSName: 'target.other.test.', EvaluateTargetHealth: false },
+} satisfies ResourceRecordSet;
+
+it.each([
+  [zoneId, zoneName, 'target.example.test.', false],
+  [otherZone, 'other.test.', 'target.other.test.', true],
+] as const)(
+  'creates an alias in %s with exclusive fields and explicit evaluation',
+  async (id, zone, target, routed) => {
+    open();
+    const { submit } = await controls();
+    input('Value', '192.0.2.1');
+    fireEvent.click(toggle('Alias'));
+    await choose('Target hosted zone', zone);
+    await choose('Target record', target);
+    if (routed) {
+      await choose('Routing policy', 'Failover');
+      await choose('Failover role', 'Primary');
+      input('Record ID', 'primary');
+      fireEvent.click(toggle('Evaluate target health'));
+    }
+    await act(async () => fireEvent.click(submit));
+    expectWrite('CREATE', {
+      Name: zoneName,
+      Type: 'A',
+      AliasTarget: { HostedZoneId: id, DNSName: target, EvaluateTargetHealth: routed },
+      ...(routed && { SetIdentifier: 'primary', Failover: 'PRIMARY' }),
+    });
+  },
+);
+
+it('changes alias evaluation while retaining its original wire target and fixed routed identity', async () => {
+  const set = { ...aliasSet, SetIdentifier: 'blue', Weight: 0, HealthCheckId: 'check-1' };
+  open(outside(set));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }));
+  const evaluation = toggle('Evaluate target health');
+  expect(toggle('Alias')).toBeChecked();
+  expect(evaluation).not.toBeChecked();
+  expect(choice('Target record')).toHaveTextContent('target.other.test.');
+  expect(choice('Health check')).toHaveTextContent('check-1');
+  expect(dialog.queryByRole('textbox', { name: 'Value' })).toBeNull();
+  fireEvent.click(evaluation);
+  await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save' })));
+  expectWrite('UPSERT', {
+    ...set,
+    AliasTarget: { ...aliasSet.AliasTarget, EvaluateTargetHealth: true },
+  });
+});
+
+it.each(['values', 'alias'])('converts a selected record to %s at the same key', async (target) => {
+  const initial = target === 'values' ? aliasSet : valueRecord({ Name: aliasSet.Name });
+  open(outside({ ...initial, SetIdentifier: 'blue', Weight: 0, HealthCheckId: 'check-1' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }));
+  fireEvent.click(toggle('Alias'));
+  if (target === 'values') {
+    input('TTL (seconds)', '0', 'spinbutton');
+    input('Value', '192.0.2.1');
+  } else {
+    await choose('Target hosted zone', 'other.test.');
+    await choose('Target record', 'target.other.test.');
+  }
+  await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save' })));
+  const set =
+    target === 'values'
+      ? valueRecord({ Name: aliasSet.Name, TTL: 0 })
+      : { ...aliasSet, AliasTarget: { ...aliasSet.AliasTarget, HostedZoneId: otherZone } };
+  expectWrite('UPSERT', { ...set, SetIdentifier: 'blue', Weight: 0, HealthCheckId: 'check-1' });
+});
+
+it.each([
+  ['values', '', 'check-1'],
+  ['values', 'check-1', 'check-2'],
+  ['values', 'check-1', ''],
+  ['values', 'check-1', 'check-1'],
+  ['alias', '', 'check-1'],
+  ['alias', 'check-1', 'check-2'],
+  ['alias', 'check-1', ''],
+  ['alias', 'check-1', 'check-1'],
+] as const)('saves health check %s from %s to %s', async (target, start, check) => {
+  const set = target === 'alias' ? aliasSet : valueRecord();
+  open(outside({ ...set, HealthCheckId: start }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }));
+  expect(choice('Health check')).toHaveTextContent(start || 'None');
+  if (start !== check) await choose('Health check', check || 'None');
+  const changed =
+    target === 'alias' ? { AliasTarget: { ...aliasSet.AliasTarget, EvaluateTargetHealth: true } } : { TTL: 60 };
+  if (target === 'alias') fireEvent.click(toggle('Evaluate target health'));
+  else input('TTL (seconds)', '60', 'spinbutton');
+  await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save' })));
+  expectWrite('UPSERT', { ...set, ...changed, ...(check !== '' && { HealthCheckId: check }) });
+});
+
+it('shows bounded routing and identity errors and accepts the corrected fields', async () => {
+  open();
+  const { value, submit } = await controls();
+  type(value, '192.0.2.1');
+  await choose('Routing policy', 'Weighted');
+  const id = screen.getByRole('textbox', { name: 'Record ID' });
+  const weight = screen.getByRole('spinbutton', { name: 'Weight' });
+  expect(weight).toHaveAccessibleDescription('Whole number from 0 to 255.');
+  fireEvent.click(submit);
+  expect(id).toHaveAccessibleDescription(/Enter a record ID with 1 to 128 characters/);
+  expect(weight).toHaveAccessibleDescription(/Enter a whole number from 0 to 255/);
+  type(id, 'x'.repeat(129));
+  type(weight, '256');
+  fireEvent.click(submit);
+  expect(id).toBeInvalid();
+  expect(weight).toBeInvalid();
+
+  await choose('Routing policy', 'Geoproximity');
+  await choose('Geoproximity location', 'Coordinates');
+  const latitude = screen.getByRole('textbox', { name: 'Latitude' });
+  const longitude = screen.getByRole('textbox', { name: 'Longitude' });
+  const bias = screen.getByRole('spinbutton', { name: 'Bias' });
+  type(bias, '99.5');
+  fireEvent.click(submit);
+  expect(latitude).toHaveAccessibleDescription('Enter a latitude.');
+  expect(longitude).toHaveAccessibleDescription('Enter a longitude.');
+  expect(bias).toHaveAccessibleDescription(/Enter a whole number from -99 to 99/);
+  expect(send).not.toHaveBeenCalled();
+
+  type(id, 'route');
+  type(latitude, '0');
+  type(longitude, '0');
+  type(bias, '99');
+  await act(async () => fireEvent.click(submit));
+  expectWrite(
+    'CREATE',
+    valueRecord({
+      SetIdentifier: 'route',
+      GeoProximityLocation: { Coordinates: { Latitude: '0', Longitude: '0' }, Bias: 99 },
+    }),
+  );
+});
+
+it('shows missing alias and primary safeguard errors and accepts a health check without target evaluation', async () => {
+  open();
+  const { submit } = await controls();
+  fireEvent.click(toggle('Alias'));
+  await choose('Routing policy', 'Failover');
+  await choose('Failover role', 'Primary');
+  input('Record ID', 'primary');
+  fireEvent.click(submit);
+  expect(choice('Target hosted zone')).toHaveAccessibleDescription('Choose a target hosted zone.');
+  expect(choice('Failover role')).toHaveAccessibleDescription(new RegExp(PRIMARY_CHECK_RULE.replace('.', '\\.')));
+  await choose('Target hosted zone', zoneName);
+  fireEvent.click(submit);
+  expect(choice('Target record')).toHaveAccessibleDescription(/Choose a target record./);
+  await choose('Target record', 'target.example.test.');
+  expect(send).not.toHaveBeenCalled();
+  await choose('Health check', 'check-1');
+  await act(async () => fireEvent.click(submit));
+  expectWrite('CREATE', {
+    Name: zoneName,
+    Type: 'A',
+    AliasTarget: { HostedZoneId: zoneId, DNSName: 'target.example.test.', EvaluateTargetHealth: false },
+    SetIdentifier: 'primary',
+    Failover: 'PRIMARY',
+    HealthCheckId: 'check-1',
+  });
+});
+
+it.each([
+  ['InvalidChangeBatch', 'ChangeResourceRecordSets failed'],
+  ['NoSuchHealthCheck', 'This health check is no longer in the emulator.'],
+  ['NoSuchHostedZone', 'Hosted zone not found'],
+  ['AccessDenied', 'Access denied'],
+] as const)('shows %s above an alias draft and keeps it available for retry', async (Code, heading) => {
+  const message = 'Refused <mark>the alias draft</mark>';
+  send.mockRejectedValueOnce({ Code, message, $metadata: { httpStatusCode: Code === 'AccessDenied' ? 403 : 400 } });
+  open(outside(aliasSet));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }));
+  const submit = dialog.getByRole('button', { name: 'Save' });
+  fireEvent.click(toggle('Evaluate target health'));
+  fireEvent.click(submit);
+  const alert = await dialog.findByRole('alert');
+  expect(alert).toHaveTextContent(heading);
+  expect(alert).toHaveTextContent(message);
+  if (Code === 'NoSuchHostedZone') expect(alert).toHaveTextContent(zoneId);
+  expect(alert.querySelector('mark')).toBeNull();
+  expect(dialog.queryByRole('textbox', { name: 'Value' })).toBeNull();
+  expect(toggle('Evaluate target health')).toBeChecked();
+  expect(choice('Target record')).toHaveTextContent('target.other.test.');
+  expect(submit).toBeEnabled();
+  await act(async () => fireEvent.click(submit));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1]?.[0].input).toStrictEqual(send.mock.calls[0]?.[0].input);
+});
+
+it('blocks submission while an alias target is checked after changing type', async () => {
+  open();
+  const { submit } = await controls();
+  fireEvent.click(toggle('Alias'));
+  await choose('Target hosted zone', zoneName);
+  await choose('Target record', 'target.example.test.');
+  let finish!: (answer: object) => void;
+  const membership = new Promise<object>((resolve) => {
+    finish = resolve;
+  });
+  read.mockImplementation(async (command) => {
+    if (command instanceof ListResourceRecordSetsCommand) return membership;
+    return { HostedZones: [{ Id: `/hostedzone/${zoneId}`, Name: zoneName }] };
+  });
+  await choose('Type', 'AAAA');
+  expect(submit).toBeDisabled();
+  fireEvent.click(submit);
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => finish({ ResourceRecordSets: [{ Name: 'target.example.test.', Type: 'A' }] }));
+  expect(await screen.findByText(`Choose target record for ${zoneId}.`)).toBeVisible();
+  expect(submit).toBeEnabled();
+  fireEvent.click(submit);
+  expect(choice('Target record')).toHaveAccessibleDescription(/Choose a target record./);
+  expect(send).not.toHaveBeenCalled();
 });
