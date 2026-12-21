@@ -429,10 +429,11 @@ it('opens on Simple and None and prevents either direction of the multivalue and
   expect(alias).toBeChecked();
   expect(dialog.queryByRole('spinbutton', { name: 'TTL (seconds)' })).toBeNull();
   expect(dialog.queryByRole('textbox', { name: 'Value' })).toBeNull();
-  expect(routing).toHaveAccessibleDescription(MULTIVALUE_ALIAS_RULE);
+  expect(routing).not.toHaveAccessibleDescription(MULTIVALUE_ALIAS_RULE);
   fireEvent.mouseDown(routing);
   const option = await screen.findByRole('option', { name: /^Multivalue answer/ });
   expect(option).toHaveAttribute('aria-disabled', 'true');
+  expect(option).toHaveAccessibleDescription(MULTIVALUE_ALIAS_RULE);
   fireEvent.mouseUp(option);
   expect(routing).toHaveTextContent('Simple');
 });
@@ -623,7 +624,11 @@ it.each(['unchanged', 'reverted', 'cancelled'])('leaves the original record unwr
   const { onChanged, onDismiss } = open(row);
   const { dialog, value, submit, cancel } = await controls(true);
   expect(dialog.getByText('The name and type identify this record.')).toBeVisible();
-  expect(choice('Routing policy')).toBeDisabled();
+  const policy = choice('Routing policy');
+  expect(policy).toBeDisabled();
+  expect(policy).toHaveAccessibleDescription(
+    'Simple stays fixed because a routed record with the same name and type conflicts with this record.',
+  );
   if (change !== 'unchanged') type(value, '"draft"');
   if (change === 'reverted') type(value, row.values.join('\n'));
   fireEvent.click(change === 'cancelled' ? cancel : submit);
