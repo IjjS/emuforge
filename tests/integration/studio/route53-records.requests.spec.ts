@@ -184,9 +184,9 @@ test('studio.route53-request-list-records-kinds', async ({ ctx, studio }) => {
     { set: routed('kg', 'g1', { GeoLocation: { CountryCode: 'US' } }), kind: 'Geolocation', value: 'US' },
     { set: routed('km', 'm1', { MultiValueAnswer: true }), kind: 'Multivalue answer' },
     {
-      set: routed('kp', 'p1', { GeoProximityLocation: { AWSRegion: 'us-east-1' } }),
+      set: routed('kp', 'p1', { GeoProximityLocation: { AWSRegion: 'us-east-1', Bias: 5 } }),
       kind: 'Geoproximity',
-      value: 'us-east-1',
+      value: 'us-east-1, bias 5',
     },
     {
       set: routed('kc', 'c1', { CidrRoutingConfig: { CollectionId: collection, LocationName: 'loc1' } }),
