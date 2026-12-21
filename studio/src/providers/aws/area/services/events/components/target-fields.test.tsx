@@ -180,7 +180,8 @@ it('lists current unqualified functions on open, follows Marker and selects by A
     ),
   );
   expect(select.findDropdown().findOptions()).toHaveLength(1);
-  await expect(send.mock.contexts[0]?.config.endpoint?.()).resolves.toMatchObject({
+  const client = send.mock.contexts[0] as LambdaClient;
+  await expect(client.config.endpoint?.()).resolves.toMatchObject({
     hostname: '127.0.0.1',
     port: 8327,
   });

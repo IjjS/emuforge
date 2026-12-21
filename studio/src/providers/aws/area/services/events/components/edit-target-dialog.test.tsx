@@ -8,7 +8,7 @@ import { LambdaClient } from '@aws-sdk/client-lambda';
 import { ListQueuesCommand, SQSClient } from '@aws-sdk/client-sqs';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -117,7 +117,11 @@ it('edits a saved function’s settings while preserving its ARN and held missin
   const { dialog, form, save, onSaved } = await open(fn);
 
   expect(form.getByText('invoke')).toBeVisible();
-  expect(form.getByText(fn.Arn ?? '')).toBeVisible();
+  const arn = createWrapper(dialog)
+    .findKeyValuePairs()
+    ?.findItems()
+    .find((item) => item.findLabel()?.getElement().textContent === 'ARN');
+  expect(arn?.findValue()?.getElement()).toHaveTextContent(fn.Arn ?? '');
   expect(form.queryByRole('textbox', { name: 'Target ID' })).toBeNull();
   expect(form.queryByRole('button', { name: /^(Target kind|Function)/ })).toBeNull();
   const path = form.getByRole('textbox', { name: 'JSON path' });
@@ -133,6 +137,7 @@ it('edits a saved function’s settings while preserving its ARN and held missin
 
   fireEvent.change(path, { target: { value: '$.detail.order' } });
   fireEvent.click(save);
+  await waitFor(() => expect(onSaved).toHaveBeenCalledExactlyOnceWith('invoke'));
   expect(queues).toHaveBeenCalledExactlyOnceWith(expect.any(ListQueuesCommand), {
     abortSignal: expect.any(AbortSignal),
   });
@@ -143,7 +148,6 @@ it('edits a saved function’s settings while preserving its ARN and held missin
   expect(events.mock.calls[1]?.[0]).toMatchObject({
     input: { EventBusName: 'orders', Rule: 'route', Targets: [{ ...latest, InputPath: '$.detail.order' }] },
   });
-  expect(onSaved).toHaveBeenCalledExactlyOnceWith('invoke');
 });
 
 it('focuses the name of each added input path and labels the remove buttons by path or row', async () => {
