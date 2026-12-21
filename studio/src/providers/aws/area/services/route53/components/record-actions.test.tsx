@@ -101,7 +101,9 @@ it('offers Edit and Delete for an alias', () => {
     },
   });
   expect(edit).toBeEnabled();
+  expect(edit).not.toHaveAttribute('aria-disabled', 'true');
   expect(remove).toBeEnabled();
+  expect(remove).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 it.each(['Weighted', 'Latency', 'Failover', 'Geolocation', 'Multivalue answer', 'Geoproximity', 'CIDR', undefined])(
@@ -113,7 +115,9 @@ it.each(['Weighted', 'Latency', 'Failover', 'Geolocation', 'Multivalue answer', 
       set: { ...row.set, SetIdentifier: 'blue' },
     });
     expect(edit).toBeEnabled();
+    expect(edit).not.toHaveAttribute('aria-disabled', 'true');
     expect(remove).toBeEnabled();
+    expect(remove).not.toHaveAttribute('aria-disabled', 'true');
   },
 );
 
