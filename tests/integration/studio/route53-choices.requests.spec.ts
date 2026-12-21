@@ -2,7 +2,7 @@ import type { CidrCollection, HealthCheck, GeoLocationDetails } from '@aws-sdk/c
 import { expect, test, type StudioCode } from './support/request-check';
 import { create, reported, simple, zoneIdOf } from './services/route53/route53';
 import { seeded } from './services/route53/route53-requests';
-import { address, choices, checkFixture, collection, failureOf } from './services/route53/routing';
+import { address, choices, checkFixture, collection, failureOf, geoCatalogue } from './services/route53/routing';
 
 type Page<T> = { items: readonly T[]; next?: string; readNext?: (signal: AbortSignal) => Promise<Page<T>> };
 type Source<T> = {
@@ -89,18 +89,18 @@ test('studio.route53-request-health-choices', async ({ ctx, studio }) => {
   test.setTimeout(180000);
   const g = seeded(ctx, 'hl');
   const api = await choices(studio);
-  const gone = await checkFixture(ctx, g, { Type: 'TCP', IPAddress: '192.0.2.1', Port: 80 });
+  const gone = await checkFixture(g, { Type: 'TCP', IPAddress: '192.0.2.1', Port: 80 });
   await gone.remove();
   const ids = new Set<string>();
   for (let i = 0; i < 100; i++) ids.add(await g.healthCheck());
-  const domain = await checkFixture(ctx, g, {
+  const domain = await checkFixture(g, {
     Type: 'HTTPS',
     FullyQualifiedDomainName: g.zoneName('endpoint'),
     Port: 443,
     ResourcePath: '/',
   });
   ids.add(domain.id);
-  ids.add((await checkFixture(ctx, g, { Type: 'CALCULATED', ChildHealthChecks: [domain.id], HealthThreshold: 1 })).id);
+  ids.add((await checkFixture(g, { Type: 'CALCULATED', ChildHealthChecks: [domain.id], HealthThreshold: 1 })).id);
   const direct: HealthCheck[] = [];
   let Marker: string | undefined;
   do {
@@ -128,7 +128,7 @@ test('studio.route53-request-health-choices', async ({ ctx, studio }) => {
 test('studio.route53-request-geo-choices', async ({ ctx, studio }) => {
   const g = seeded(ctx, 'geo');
   const api = await choices(studio);
-  const locations = (await g.route53.listGeoLocations({})).GeoLocationDetailsList!;
+  const locations = await geoCatalogue(g);
   const continent = (l: GeoLocationDetails) => !!l.ContinentCode && !l.CountryCode;
   const country = (l: GeoLocationDetails) => !!l.CountryCode && !l.SubdivisionCode;
   const subdivision = (l: GeoLocationDetails) => !!l.SubdivisionCode;
@@ -147,9 +147,13 @@ test('studio.route53-request-geo-choices', async ({ ctx, studio }) => {
     sorted(locations.filter(continent).map((l) => ({ code: l.ContinentCode, name: l.ContinentName }))),
   );
   const countries = await all(studio, api.countrySource(studio.endpoint));
-  expect(countries.filter((c) => c.code === '*')).toHaveLength(1);
-  expect(sorted(countries)).toEqual(
-    sorted(locations.filter(country).map((l) => ({ code: l.CountryCode, name: l.CountryName }))),
+  expect(countries.filter((c) => c.code === '*')).toEqual([{ code: '*', name: 'Default' }]);
+  expect(sorted(countries.filter((c) => c.code !== '*'))).toEqual(
+    sorted(
+      locations
+        .filter((l) => country(l) && l.CountryCode !== '*')
+        .map((l) => ({ code: l.CountryCode, name: l.CountryName })),
+    ),
   );
   const parents = new Set(locations.filter(subdivision).map((l) => l.CountryCode!));
   expect(parents.size).toBeGreaterThan(1);
@@ -169,11 +173,11 @@ test('studio.route53-request-cidr-choices', async ({ ctx, studio }) => {
   test.setTimeout(180000);
   const g = seeded(ctx, 'cl');
   const api = await choices(studio);
-  const gone = await collection(ctx, g, 'gone');
+  const gone = await collection(g, 'gone');
   await gone.remove();
-  const held = await collection(ctx, g, 'sites', 101);
-  await collection(ctx, g, 'empty');
-  await collection(ctx, g, 'other', 1);
+  const held = await collection(g, 'sites', 101);
+  await collection(g, 'empty');
+  await collection(g, 'other', 1);
   const direct: CidrCollection[] = [];
   let NextToken: string | undefined;
   do {
@@ -208,9 +212,9 @@ test('studio.route53-request-cidr-choices', async ({ ctx, studio }) => {
 test('studio.route53-request-location-choices', async ({ ctx, studio }) => {
   const g = seeded(ctx, 'loc');
   const api = await choices(studio);
-  const held = await collection(ctx, g, 'held', 101);
-  const empty = await collection(ctx, g, 'empty');
-  const gone = await collection(ctx, g, 'gone');
+  const held = await collection(g, 'held', 101);
+  const empty = await collection(g, 'empty');
+  const gone = await collection(g, 'gone');
   await gone.remove();
   const source = api.cidrLocationSource(studio.endpoint, held.id);
   const names: string[] = [];

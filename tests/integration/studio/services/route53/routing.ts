@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { HealthCheckConfig, ResourceRecordSet as SetRecord } from '@aws-sdk/client-route-53';
+import type {
+  GeoLocationDetails,
+  ListGeoLocationsRequest,
+  HealthCheckConfig,
+  ResourceRecordSet as SetRecord,
+} from '@aws-sdk/client-route-53';
 import { expect, type StudioCode } from '../../support/request-check';
-import type { Ctx } from '../../support/check';
 import { create, reported, setKey, simple, type Given, type MadeZone } from './route53';
 import { everyRecord, route53Api, type RecordRow } from './route53-requests';
 
@@ -28,7 +32,25 @@ export async function failureOf(call: Promise<unknown>) {
   throw new Error('Expected a refused request');
 }
 
-export async function checkFixture(ctx: Ctx, g: Given, HealthCheckConfig: HealthCheckConfig) {
+export async function geoCatalogue(g: Given) {
+  const locations: GeoLocationDetails[] = [];
+  let cursor: ListGeoLocationsRequest = {};
+  for (let i = 0; i < 100; i++) {
+    const page = await g.route53.listGeoLocations({ ...cursor, MaxItems: 40 });
+    locations.push(...(page.GeoLocationDetailsList ?? []));
+    if (!page.IsTruncated) return locations;
+    const { NextContinentCode, NextCountryCode, NextSubdivisionCode } = page;
+    cursor = {
+      ...(NextContinentCode && { StartContinentCode: NextContinentCode }),
+      ...(NextCountryCode && { StartCountryCode: NextCountryCode }),
+      ...(NextSubdivisionCode && { StartSubdivisionCode: NextSubdivisionCode }),
+    };
+    if (!Object.keys(cursor).length) throw new Error('Truncated geography catalogue without a cursor');
+  }
+  throw new Error('Direct geography catalogue exceeded the page bound');
+}
+
+export async function checkFixture(g: Given, HealthCheckConfig: HealthCheckConfig) {
   const made = await g.route53.createHealthCheck({ CallerReference: randomUUID(), HealthCheckConfig });
   const id = reported(made.HealthCheck?.Id, 'health check');
   let held = true;
@@ -36,11 +58,11 @@ export async function checkFixture(ctx: Ctx, g: Given, HealthCheckConfig: Health
     if (held) await g.route53.deleteHealthCheck({ HealthCheckId: id });
     held = false;
   }
-  ctx.own({ dispose: remove });
+  g.removeAfterZones(remove);
   return { id, remove };
 }
 
-export async function collection(ctx: Ctx, g: Given, suffix: string, count = 0) {
+export async function collection(g: Given, suffix: string, count = 0) {
   const made = await g.route53.createCidrCollection({ Name: g.prefix + '-' + suffix, CallerReference: randomUUID() });
   const id = reported(made.Collection?.Id, 'collection');
   const locations = Array.from({ length: count }, (_, i) => ({
@@ -61,7 +83,7 @@ export async function collection(ctx: Ctx, g: Given, suffix: string, count = 0) 
     await g.route53.deleteCidrCollection({ Id: id });
     held = false;
   }
-  ctx.own({ dispose: remove });
+  g.removeAfterZones(remove);
   await change('PUT');
   return { id, remove, locations };
 }

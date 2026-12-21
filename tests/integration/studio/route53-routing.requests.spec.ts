@@ -12,6 +12,7 @@ import {
   dns,
   editor,
   failureOf,
+  geoCatalogue,
   targetZone,
 } from './services/route53/routing';
 
@@ -22,7 +23,7 @@ async function regions(g: Given) {
 }
 
 async function geography(g: Given) {
-  const locations = (await g.route53.listGeoLocations({})).GeoLocationDetailsList!;
+  const locations = await geoCatalogue(g);
   const ContinentCode = reported(locations.find((l) => l.ContinentCode && !l.CountryCode)?.ContinentCode, 'continent');
   const CountryCode = reported(
     locations.find((l) => l.CountryCode && l.CountryCode !== '*' && !l.SubdivisionCode)?.CountryCode,
@@ -60,7 +61,7 @@ test('studio.route53-request-routed-aliases', async ({ ctx, studio }) => {
   const zone = await targetZone(g, 'here');
   const { save } = await editor(studio, g, zone);
   const Region = (await regions(g))[0]!;
-  const cidr = await collection(ctx, g, 'alias', 1);
+  const cidr = await collection(g, 'alias', 1);
   const policies = [
     { Region },
     { GeoLocation: (await geography(g))[0]! },
@@ -141,8 +142,8 @@ test('studio.route53-request-cidr-changes', async ({ ctx, studio }) => {
   const g = seeded(ctx, 'cc');
   const zone = await g.zone('cidr');
   const { save } = await editor(studio, g, zone);
-  const a = await collection(ctx, g, 'one', 1);
-  const b = await collection(ctx, g, 'two', 2);
+  const a = await collection(g, 'one', 1);
+  const b = await collection(g, 'two', 2);
   for (const [label, start, end] of [
     ['named', a.locations[0]!.LocationName, '*'],
     ['default', '*', b.locations[1]!.LocationName],
@@ -192,7 +193,7 @@ test('studio.route53-request-record-loss', async ({ ctx, studio }) => {
     'batch-refused',
     row,
   );
-  const check = await checkFixture(ctx, g, { Type: 'TCP', IPAddress: '192.0.2.14', Port: 80 });
+  const check = await checkFixture(g, { Type: 'TCP', IPAddress: '192.0.2.14', Port: 80 });
   await check.remove();
   await refuse({ ...address(zone, 'missing'), HealthCheckId: check.id }, 'missing-health-check');
   await refuse({ ...sibling, HealthCheckId: check.id }, 'missing-health-check', row);

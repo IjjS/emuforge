@@ -114,6 +114,7 @@ export function given(ctx: Ctx, port: number, tag: string) {
   const ec2 = new EC2(client());
   const prefix = checkPrefix(ctx, `r53-${tag}`);
   const zoneIds = new Set<string>();
+  const afterZones: Array<() => Promise<void>> = [];
   const healthChecks = new Set<string>();
   const collections = new Map<string, string[]>();
 
@@ -184,6 +185,14 @@ export function given(ctx: Ctx, port: number, tag: string) {
           (zone) => zone.Name?.startsWith(`${prefix}-`) === true || zoneIds.has(zoneIdOf(zone.Id ?? '')),
         );
         for (const zone of mine) await removeZone(zone);
+        // Remove calculated checks before their children, after removing records that reference either.
+        for (const remove of afterZones.reverse()) {
+          try {
+            await remove();
+          } catch (error) {
+            ctx.log(`cleanup: record dependency: ${(error as Error).message}`);
+          }
+        }
         for (const id of healthChecks) {
           try {
             await route53.deleteHealthCheck({ HealthCheckId: id });
@@ -241,6 +250,9 @@ export function given(ctx: Ctx, port: number, tag: string) {
     setsPage,
     change,
     vpcs,
+    removeAfterZones(remove: () => Promise<void>): void {
+      afterZones.push(remove);
+    },
     /** Names a zone Studio made, by its ID, for the cleanup. */
     ownZone(id: string): void {
       zoneIds.add(id);
