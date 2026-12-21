@@ -1,25 +1,42 @@
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
+import Toggle from '@cloudscape-design/components/toggle';
 import { useRef, useState } from 'react';
 
 import { refusalMessage, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { NameText } from '../../../components/name-text';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
-import { CHANGE_RECORDS, changeRecord } from '../record-changes-api';
-import { initialRecordForm, RECORD_NAME_RULE, RECORD_TTL_RULE, recordFormErrors, recordSet } from '../record-form';
+import { CHANGE_RECORDS, changeRecord, missingRecordChangeResource } from '../record-changes-api';
+import {
+  BIAS_RULE,
+  initialRecordDraft,
+  MULTIVALUE_ALIAS_RULE,
+  RECORD_ID_RULE,
+  RECORD_NAME_RULE,
+  RECORD_TTL_RULE,
+  recordDraftChanged,
+  recordDraftErrors,
+  recordDraftSet,
+  WEIGHT_RULE,
+  type RecordRouting,
+} from '../record-form';
 import { recordTypeOptions } from '../record-types';
 import type { RecordRow } from '../records-api';
+import { AliasChoiceFields, HealthCheckChoiceField, RoutingChoiceFields } from './record-editor/choices';
+import { useRecordChoiceFields, type RecordChoiceFields } from './record-editor/use-record-choice-fields';
 
 interface RecordDialogProps {
-  endpoint: string;
+  connection: AreaConnection;
   zoneId: string;
   zoneName: string;
   row?: RecordRow;
@@ -27,8 +44,44 @@ interface RecordDialogProps {
   onDismiss: () => void;
 }
 
-export function RecordDialog({ endpoint, zoneId, zoneName, row, onChanged, onDismiss }: RecordDialogProps) {
-  const [form, setForm] = useState(() => initialRecordForm(row));
+const policies: { label: string; description: string; routing: RecordRouting }[] = [
+  {
+    label: 'Simple',
+    description: 'Send the record without a routing policy or record ID.',
+    routing: { kind: 'simple' },
+  },
+  { label: 'Weighted', description: 'Send a weight with this record.', routing: { kind: 'weighted', weight: '' } },
+  { label: 'Latency', description: 'Send a Region for latency routing.', routing: { kind: 'latency', region: '' } },
+  {
+    label: 'Failover',
+    description: 'Send this record as primary or secondary.',
+    routing: { kind: 'failover', role: '' },
+  },
+  {
+    label: 'Geolocation',
+    description: 'Send a continent, country or subdivision for this record.',
+    routing: { kind: 'geolocation', location: { kind: 'continent', continent: '' } },
+  },
+  {
+    label: 'Multivalue answer',
+    description: 'Send values with multivalue answering enabled.',
+    routing: { kind: 'multivalue' },
+  },
+  {
+    label: 'Geoproximity',
+    description: 'Send a location and an optional bias.',
+    routing: { kind: 'geoproximity', location: { kind: 'region', region: '' }, bias: '' },
+  },
+  {
+    label: 'CIDR',
+    description: 'Send a CIDR collection and a location.',
+    routing: { kind: 'cidr', collectionId: '', locationName: '' },
+  },
+];
+
+export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onDismiss }: RecordDialogProps) {
+  const [initial] = useState(() => initialRecordDraft(row));
+  const [draft, setDraft] = useState(initial);
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
@@ -38,21 +91,48 @@ export function RecordDialog({ endpoint, zoneId, zoneName, row, onChanged, onDis
   const ttlField = useRef<InputProps.Ref>(null);
   const valueField = useRef<TextareaProps.Ref>(null);
   const pageSignal = usePageSignal();
+  const endpoint = connection.engineOrigin;
   const editing = row !== undefined;
-  const errors = recordFormErrors(form, editing);
+  const routedEdit = row?.set.SetIdentifier !== undefined;
+  const alias = draft.target.kind === 'alias' ? draft.target : undefined;
+  const multivalue = draft.routing.kind === 'multivalue';
+  const errors = recordDraftErrors(draft, row);
+  const visibleErrors = tried ? errors : undefined;
+  const choices = useRecordChoiceFields({
+    connection,
+    draft,
+    original: editing ? initial : undefined,
+    errors: visibleErrors,
+    onChange: setDraft,
+  });
   const unavailable = failure?.kind === 'not-implemented';
-  const feedback = failure && actionFailureItem(failure, CHANGE_RECORDS, endpoint);
+  const policyOptions = policies
+    .filter(({ routing }) => !editing || (routing.kind !== 'simple') === routedEdit)
+    .map(({ label, description, routing }) => ({
+      value: routing.kind,
+      label,
+      description,
+      ...(alias !== undefined &&
+        routing.kind === 'multivalue' && {
+          disabled: true,
+          disabledReason: MULTIVALUE_ALIAS_RULE,
+        }),
+    }));
 
   async function handleSubmit() {
-    if (inFlight.current || unavailable) return;
+    if (inFlight.current || unavailable || choices.pending || endpoint === undefined) return;
+    if (row !== undefined && !recordDraftChanged(draft, row)) {
+      onDismiss();
+      return;
+    }
     setTried(true);
-    const first = errors.name ? nameField : errors.ttl ? ttlField : errors.value ? valueField : undefined;
-    if (first !== undefined) {
-      first.current?.focus();
+    if (Object.values(errors).some((error) => error !== undefined)) {
+      const first = errors.name ? nameField : errors.ttl ? ttlField : errors.value ? valueField : undefined;
+      first?.current?.focus();
       return;
     }
 
-    const set = recordSet(form, zoneName, row);
+    const set = recordDraftSet(draft, zoneName, row);
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
@@ -61,11 +141,13 @@ export function RecordDialog({ endpoint, zoneId, zoneName, row, onChanged, onDis
     try {
       const result = await changeRecord(endpoint, zoneId, editing ? 'UPSERT' : 'CREATE', set, signal);
       if (signal.aborted) return;
-      if (result.kind === 'batch-refused') {
+      if (result.kind === 'changed') {
+        onChanged(set.Name ?? draft.name, set.Type ?? draft.type);
+      } else if (alias === undefined && draft.routing.kind === 'simple') {
         setValueRefusal(refusalMessage(result.failure) ?? 'InvalidChangeBatch');
         valueField.current?.focus();
       } else {
-        onChanged(set.Name ?? form.name, set.Type ?? form.type);
+        setFailure(result.failure);
       }
     } catch (error) {
       if (!signal.aborted) setFailure(failureOf(error, CHANGE_RECORDS));
@@ -91,7 +173,12 @@ export function RecordDialog({ endpoint, zoneId, zoneName, row, onChanged, onDis
             <Button variant="link" disabled={pending} onClick={handleDismiss}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={unavailable} loading={pending} onClick={() => void handleSubmit()}>
+            <Button
+              variant="primary"
+              disabled={unavailable || choices.pending || endpoint === undefined}
+              loading={pending}
+              onClick={() => void handleSubmit()}
+            >
               {editing ? 'Save' : 'Create record'}
             </Button>
           </SpaceBetween>
@@ -99,12 +186,23 @@ export function RecordDialog({ endpoint, zoneId, zoneName, row, onChanged, onDis
       }
     >
       <SpaceBetween size="m">
+        {failure !== undefined && <RecordSaveFailure failure={failure} connection={connection} zoneId={zoneId} />}
         {editing ? (
           <>
+            <Box color="text-body-secondary">
+              {routedEdit
+                ? 'The name, type and record ID identify this record.'
+                : 'The name and type identify this record.'}
+            </Box>
             <FormField label="Record name">
               <NameText name={row.name} />
             </FormField>
             <FormField label="Type">{row.type}</FormField>
+            {row.set.SetIdentifier !== undefined && (
+              <FormField label="Record ID">
+                <NameText name={row.set.SetIdentifier} />
+              </FormField>
+            )}
           </>
         ) : (
           <>
@@ -112,14 +210,14 @@ export function RecordDialog({ endpoint, zoneId, zoneName, row, onChanged, onDis
               label="Record name"
               description="Leave empty for the zone's own name."
               constraintText={RECORD_NAME_RULE}
-              errorText={tried ? errors.name : undefined}
+              errorText={visibleErrors?.name}
             >
               <SpaceBetween direction="horizontal" size="xs" alignItems="center">
                 <Input
                   ref={nameField}
-                  value={form.name}
+                  value={draft.name}
                   readOnly={pending}
-                  onChange={({ detail }) => setForm({ ...form, name: detail.value })}
+                  onChange={({ detail }) => setDraft((current) => ({ ...current, name: detail.value }))}
                 />
                 <NameText name={zoneName} />
               </SpaceBetween>
@@ -127,50 +225,204 @@ export function RecordDialog({ endpoint, zoneId, zoneName, row, onChanged, onDis
             <FormField label="Type">
               <Select
                 options={recordTypeOptions}
-                selectedOption={recordTypeOptions.find(({ value }) => value === form.type) ?? null}
+                selectedOption={recordTypeOptions.find(({ value }) => value === draft.type) ?? null}
                 disabled={pending}
                 onChange={({ detail }) => {
                   const type = recordTypeOptions.find(({ value }) => value === detail.selectedOption.value)?.value;
-                  if (type !== undefined) setForm({ ...form, type });
+                  if (type !== undefined) setDraft((current) => ({ ...current, type }));
                 }}
               />
             </FormField>
           </>
         )}
-        <FormField label="TTL (seconds)" constraintText={RECORD_TTL_RULE} errorText={tried ? errors.ttl : undefined}>
-          <Input
-            ref={ttlField}
-            type="number"
-            value={form.ttl}
-            readOnly={pending}
-            onChange={({ detail }) => setForm({ ...form, ttl: detail.value })}
-          />
-        </FormField>
-        <FormField
-          label="Value"
-          description="One value per line."
-          errorText={valueRefusal ?? (tried ? errors.value : undefined)}
+        <Toggle
+          description={multivalue ? MULTIVALUE_ALIAS_RULE : 'Use a target record instead of TTL and values.'}
+          checked={alias !== undefined}
+          disabled={pending || multivalue}
+          onChange={({ detail }) => {
+            const target = detail.checked
+              ? initial.target.kind === 'alias'
+                ? initial.target
+                : { kind: 'alias' as const, hostedZoneId: '', dnsName: '', evaluateTargetHealth: false }
+              : { kind: 'values' as const };
+            setDraft((current) => ({ ...current, target }));
+            setValueRefusal(undefined);
+          }}
         >
-          <Textarea
-            ref={valueField}
-            value={form.value}
-            readOnly={pending}
+          Alias
+        </Toggle>
+        {alias === undefined ? (
+          <>
+            <FormField label="TTL (seconds)" constraintText={RECORD_TTL_RULE} errorText={visibleErrors?.ttl}>
+              <Input
+                ref={ttlField}
+                type="number"
+                value={draft.ttl}
+                readOnly={pending}
+                onChange={({ detail }) => setDraft((current) => ({ ...current, ttl: detail.value }))}
+              />
+            </FormField>
+            <FormField label="Value" description="One value per line." errorText={valueRefusal ?? visibleErrors?.value}>
+              <Textarea
+                ref={valueField}
+                value={draft.value}
+                readOnly={pending}
+                onChange={({ detail }) => {
+                  setDraft((current) => ({ ...current, value: detail.value }));
+                  setValueRefusal(undefined);
+                }}
+              />
+            </FormField>
+          </>
+        ) : (
+          <>
+            <div inert={pending}>
+              <AliasChoiceFields {...choices} />
+            </div>
+            <Checkbox
+              checked={alias.evaluateTargetHealth}
+              disabled={pending}
+              description="Send whether to evaluate the target's health."
+              onChange={({ detail }) =>
+                setDraft((current) =>
+                  current.target.kind === 'alias'
+                    ? { ...current, target: { ...current.target, evaluateTargetHealth: detail.checked } }
+                    : current,
+                )
+              }
+            >
+              Evaluate target health
+            </Checkbox>
+          </>
+        )}
+        <FormField
+          label="Routing policy"
+          constraintText={alias === undefined ? undefined : MULTIVALUE_ALIAS_RULE}
+          errorText={visibleErrors?.routing}
+        >
+          <Select
+            options={policyOptions}
+            selectedOption={policyOptions.find(({ value }) => value === draft.routing.kind) ?? null}
+            placeholder="Choose a routing policy"
+            triggerVariant="option"
+            disabled={pending || (editing && !routedEdit)}
             onChange={({ detail }) => {
-              setForm({ ...form, value: detail.value });
+              const policy = policies.find(({ routing }) => routing.kind === detail.selectedOption.value);
+              if (policy === undefined || (alias !== undefined && policy.routing.kind === 'multivalue')) return;
+              const routing = initial.routing.kind === policy.routing.kind ? initial.routing : policy.routing;
+              setDraft((current) => ({ ...current, routing }));
               setValueRefusal(undefined);
             }}
           />
         </FormField>
-        {feedback && (
-          <div role="alert">
-            <Alert type={feedback.type} header={feedback.header}>
-              {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
-                `${CHANGE_RECORDS} failed. `}
-              {feedback.content}
-            </Alert>
+        {!editing && draft.routing.kind !== 'simple' && (
+          <FormField label="Record ID" constraintText={RECORD_ID_RULE} errorText={visibleErrors?.recordId}>
+            <Input
+              value={draft.recordId}
+              readOnly={pending}
+              onChange={({ detail }) => setDraft((current) => ({ ...current, recordId: detail.value }))}
+            />
+          </FormField>
+        )}
+        {draft.routing.kind !== 'simple' && draft.routing.kind !== 'weighted' && !multivalue && (
+          <div inert={pending}>
+            <RoutingChoiceFields {...choices} />
           </div>
         )}
+        <RoutingTextFields {...choices} readOnly={pending} />
+        <div inert={pending}>
+          <HealthCheckChoiceField {...choices} />
+        </div>
       </SpaceBetween>
     </AreaModal>
+  );
+}
+
+function RoutingTextFields({ draft, errors, onChange, readOnly }: RecordChoiceFields & { readOnly: boolean }) {
+  const { routing } = draft;
+  function changeRouting(next: RecordRouting) {
+    onChange((current) => ({ ...current, routing: next }));
+  }
+
+  if (routing.kind === 'weighted') {
+    return (
+      <FormField label="Weight" constraintText={WEIGHT_RULE} errorText={errors?.weight}>
+        <Input
+          type="number"
+          value={routing.weight}
+          readOnly={readOnly}
+          onChange={({ detail }) => changeRouting({ ...routing, weight: detail.value })}
+        />
+      </FormField>
+    );
+  }
+  if (routing.kind !== 'geoproximity') return null;
+  const { location } = routing;
+  return (
+    <SpaceBetween size="m">
+      {location.kind === 'coordinates' && (
+        <>
+          <FormField label="Latitude" errorText={errors?.latitude}>
+            <Input
+              value={location.latitude}
+              readOnly={readOnly}
+              onChange={({ detail }) =>
+                changeRouting({ ...routing, location: { ...location, latitude: detail.value } })
+              }
+            />
+          </FormField>
+          <FormField label="Longitude" errorText={errors?.longitude}>
+            <Input
+              value={location.longitude}
+              readOnly={readOnly}
+              onChange={({ detail }) =>
+                changeRouting({ ...routing, location: { ...location, longitude: detail.value } })
+              }
+            />
+          </FormField>
+        </>
+      )}
+      <FormField label="Bias" constraintText={BIAS_RULE} errorText={errors?.bias}>
+        <Input
+          type="number"
+          value={routing.bias}
+          readOnly={readOnly}
+          onChange={({ detail }) => changeRouting({ ...routing, bias: detail.value })}
+        />
+      </FormField>
+    </SpaceBetween>
+  );
+}
+
+function RecordSaveFailure({
+  failure,
+  connection,
+  zoneId,
+}: {
+  failure: RequestFailure;
+  connection: AreaConnection;
+  zoneId: string;
+}) {
+  const feedback = actionFailureItem(failure, CHANGE_RECORDS, connection.engineOrigin);
+  const missing = missingRecordChangeResource(failure, zoneId);
+  const header =
+    missing?.kind === 'missing-health-check'
+      ? 'This health check is no longer in the emulator.'
+      : missing?.kind === 'missing-zone'
+        ? 'Hosted zone not found'
+        : feedback.header;
+  return (
+    <div role="alert">
+      <Alert type={feedback.type} header={header}>
+        {missing?.kind === 'missing-zone' && (
+          <>
+            Hosted zone ID <NameText name={missing.zoneId} />.{' '}
+          </>
+        )}
+        {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
+          `${CHANGE_RECORDS} failed. `}
+        {feedback.content}
+      </Alert>
+    </div>
   );
 }
