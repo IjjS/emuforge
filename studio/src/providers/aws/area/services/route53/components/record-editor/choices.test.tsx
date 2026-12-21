@@ -9,8 +9,9 @@ import {
   Route53Client,
   type RRType,
 } from '@aws-sdk/client-route-53';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -94,15 +95,68 @@ function mount(initial: Partial<RecordDraft> = {}, edit = false) {
   );
 }
 
+function findField(label: string) {
+  return createWrapper(document.body)
+    .findAllFormFields()
+    .find((field) => field.findLabel()?.getElement().textContent === label);
+}
+function field(label: string) {
+  const found = findField(label);
+  if (found === undefined) throw new Error(`Missing ${label} field`);
+  return found;
+}
+function select(label: string) {
+  const found = createWrapper(field(label).getElement()).findSelect();
+  if (found === null) throw new Error(`Missing ${label} select`);
+  return found;
+}
 function trigger(label: string) {
-  return screen.getByRole('button', { name: new RegExp(`^${label}(?: |$)`) });
+  return select(label).findTrigger().getElement();
 }
-function dropdown() {
-  return within(screen.getByRole('dialog'));
+function dropdown(label: string) {
+  return select(label).findDropdown();
 }
-async function choose(field: string, label: string) {
-  if (trigger(field).getAttribute('aria-expanded') !== 'true') fireEvent.mouseDown(trigger(field));
-  fireEvent.mouseUp(await dropdown().findByText(label, { exact: true }));
+function openChoices(label: string) {
+  act(() => select(label).openDropdown());
+}
+function closeChoices(label: string) {
+  act(() => select(label).closeDropdown());
+}
+function expectVisibleText(element: Element | undefined, content: string | RegExp) {
+  expect(element).toBeVisible();
+  if (typeof content === 'string') {
+    expect(element?.textContent?.trim()).toBe(content);
+  } else {
+    expect(element).toHaveTextContent(content);
+  }
+}
+function expectOptionText(label: string, value: string, part: 'label' | 'description', text: string) {
+  return waitFor(() => {
+    const option = dropdown(label).findOptionByValue(value);
+    const element = part === 'label' ? option?.findLabel() : option?.findDescription();
+    expectVisibleText(element?.getElement(), text);
+  });
+}
+function expectStatus(label: string, text: string | RegExp) {
+  return waitFor(() => expectVisibleText(select(label).findStatusIndicator()?.getElement(), text));
+}
+function expectEmpty(label: string, text: string) {
+  return waitFor(() => expectVisibleText(dropdown(label).findFooterRegion()?.getElement(), text));
+}
+function expectFieldStatus(label: string, text: string | RegExp) {
+  return waitFor(() => expectVisibleText(field(label).find('[role="status"]')?.getElement(), text));
+}
+function expectConstraint(label: string, text: string) {
+  // Cloudscape changes a temporary scope attribute on each findConstraint call.
+  return waitFor(() => expectVisibleText(field(label).findConstraint()?.getElement(), text), {
+    mutationObserverOptions: { childList: true, characterData: true, subtree: true },
+  });
+}
+async function choose(label: string, value: string) {
+  const control = select(label);
+  if (control.findDropdown().findOpenDropdown() === null) act(() => control.openDropdown());
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(value)?.getElement()).toBeVisible());
+  act(() => control.selectOptionByValue(value));
 }
 function draft(): RecordDraft {
   return JSON.parse(screen.getByLabelText('Draft').textContent ?? '');
@@ -146,25 +200,25 @@ it('refreshes held alias choices with descriptions and shows the no-matching-typ
   });
   mount({ target: alias() });
   expect(trigger('Target record')).toBeDisabled();
-  expect(trigger('Target record')).toHaveTextContent('Choose target hosted zone first.');
+  expectVisibleText(select('Target record').findPlaceholder()?.getElement(), 'Choose target hosted zone first.');
   expect(route).not.toHaveBeenCalled();
 
-  fireEvent.mouseDown(trigger('Target hosted zone'));
-  expect(await dropdown().findByText('Z1 · Public hosted zone')).toBeVisible();
-  fireEvent.mouseDown(trigger('Target hosted zone'));
+  openChoices('Target hosted zone');
+  await expectOptionText('Target hosted zone', 'Z1', 'description', 'Z1 · Public hosted zone');
+  closeChoices('Target hosted zone');
   zoneIds.push('Z2');
-  fireEvent.mouseDown(trigger('Target hosted zone'));
-  expect(await dropdown().findByText('Z2 · Private hosted zone')).toBeVisible();
-  await choose('Target hosted zone', 'z2.test.');
+  openChoices('Target hosted zone');
+  await expectOptionText('Target hosted zone', 'Z2', 'description', 'Z2 · Private hosted zone');
+  await choose('Target hosted zone', 'Z2');
   expect(route.mock.calls.every(([command]) => !(command instanceof ListResourceRecordSetsCommand))).toBe(true);
 
-  fireEvent.mouseDown(trigger('Target record'));
-  expect(await dropdown().findByText('No records of this type found.')).toBeVisible();
-  fireEvent.mouseDown(trigger('Target record'));
+  openChoices('Target record');
+  await expectEmpty('Target record', 'No records of this type found.');
+  closeChoices('Target record');
   listed = records(['external.test.', 'AAAA'], ['target.test.', 'A']);
-  fireEvent.mouseDown(trigger('Target record'));
-  expect(await dropdown().findByText('A')).toBeVisible();
-  expect(dropdown().queryByText('external.test.')).not.toBeInTheDocument();
+  openChoices('Target record');
+  await expectOptionText('Target record', 'target.test.', 'description', 'A');
+  expect(dropdown('Target record').findOptionByValue('external.test.')?.getElement() ?? null).not.toBeInTheDocument();
   await choose('Target record', 'target.test.');
   expect(draft().target).toEqual(alias('Z2', 'target.test.'));
   expect(route.mock.calls.filter(([command]) => command instanceof ListResourceRecordSetsCommand)).toEqual([
@@ -192,32 +246,35 @@ it('separates loading, retry, empty, denied and unsupported while keeping None a
     })
     .mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'ListHealthChecks' }));
   mount();
-  fireEvent.mouseDown(trigger('Health check'));
-  expect(await dropdown().findByText('Loading health checks')).toBeVisible();
+  openChoices('Health check');
+  await expectStatus('Health check', 'Loading health checks');
   await act(async () =>
     read.reject(
       new RequestError({ kind: 'other', operation: 'ListHealthChecks', code: 'ReadFailed', message: 'Try again' }),
     ),
   );
-  expect(await dropdown().findByText(/Could not load health checks.*ListHealthChecks.*Try again/)).toBeVisible();
-  fireEvent.click(dropdown().getByText('Retry', { exact: true }));
-  expect(await dropdown().findByText('No health checks found.')).toBeVisible();
+  await expectStatus('Health check', /Could not load health checks.*ListHealthChecks.*Try again/);
+  const retry = select('Health check').findErrorRecoveryButton();
+  expectVisibleText(retry?.getElement(), 'Retry');
+  act(() => retry?.click());
+  await expectEmpty('Health check', 'No health checks found.');
 
-  fireEvent.mouseDown(trigger('Health check'));
-  fireEvent.mouseDown(trigger('Health check'));
-  expect(await dropdown().findByText(/Access denied.*ListHealthChecks.*Check inventory denied/)).toBeVisible();
-  fireEvent.mouseDown(trigger('Health check'));
-  fireEvent.mouseDown(trigger('Health check'));
-  expect(await dropdown().findByText(/Not implemented by the emulator.*ListHealthChecks/)).toBeVisible();
-  expect(dropdown().queryByText('Retry', { exact: true })).not.toBeInTheDocument();
-  fireEvent.mouseDown(trigger('Health check'));
-  fireEvent.mouseDown(trigger('Health check'));
-  expect(await dropdown().findByText('HTTPS · health.test · Port 443')).toBeVisible();
+  closeChoices('Health check');
+  openChoices('Health check');
+  await expectStatus('Health check', /Access denied.*ListHealthChecks.*Check inventory denied/);
+  closeChoices('Health check');
+  openChoices('Health check');
+  await expectStatus('Health check', /Not implemented by the emulator.*ListHealthChecks/);
+  expect(select('Health check').findErrorRecoveryButton()?.getElement() ?? null).not.toBeInTheDocument();
+  closeChoices('Health check');
+  openChoices('Health check');
+  await expectOptionText('Health check', 'check-outside', 'description', 'HTTPS · health.test · Port 443');
   await choose('Health check', 'check-outside');
   expect(draft().healthCheckId).toBe('check-outside');
-  fireEvent.mouseDown(trigger('Health check'));
-  expect(await dropdown().findByText(/Not implemented by the emulator.*ListHealthChecks/)).toBeVisible();
-  await choose('Health check', 'None');
+  openChoices('Health check');
+  await expectStatus('Health check', /Not implemented by the emulator.*ListHealthChecks/);
+  await expectOptionText('Health check', '', 'label', 'None');
+  await choose('Health check', '');
   expect(saved()).not.toHaveProperty('HealthCheckId');
 });
 
@@ -241,11 +298,11 @@ it('verifies zone and type changes, preserves matching spellings and ignores a r
   });
   mount({ target: alias('/hostedzone/Z1', 'SHARED.TEST') }, true);
   await waitFor(() => expect(trigger('Target record')).toHaveTextContent('shared.test.'));
-  await choose('Target hosted zone', 'z3.test.');
+  await choose('Target hosted zone', 'Z3');
   await waitFor(() => expect(lateSignal).toBeDefined());
-  expect(await screen.findByText('Checking target records…', { exact: true })).toBeVisible();
+  await expectFieldStatus('Target record', 'Checking target records…');
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-  await choose('Target hosted zone', 'z2.test.');
+  await choose('Target hosted zone', 'Z2');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   expect(draft().target).toEqual(alias('Z2', 'SHARED.TEST'));
   expect(lateSignal?.aborted).toBe(true);
@@ -256,9 +313,9 @@ it('verifies zone and type changes, preserves matching spellings and ignores a r
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   expect(draft().target).toEqual(alias('Z2', 'SHARED.TEST'));
   fireEvent.change(screen.getByLabelText('Record type'), { target: { value: 'CNAME' } });
-  expect(await screen.findByText('Choose target record for Z2.')).toBeVisible();
+  await expectConstraint('Target record', 'Choose target record for Z2.');
   expect(draft().target).toEqual(alias('Z2'));
-  await choose('Target hosted zone', 'z1.test.');
+  await choose('Target hosted zone', 'Z1');
   expect(draft().target).toEqual(alias('Z1'));
   fireEvent.change(screen.getByLabelText('Record type'), { target: { value: 'A' } });
   await waitFor(() => expect(draft().target).toEqual(alias('Z1', 'SHARED.TEST')));
@@ -283,27 +340,32 @@ it('reconciles subdivision membership across country changes and hides it at Def
   );
   mount({ routing: { kind: 'geolocation', location: { kind: 'country', country: 'US', subdivision: 'X' } } }, true);
   await waitFor(() => expect(trigger('Subdivision')).toHaveTextContent('Starting subdivision'));
-  fireEvent.mouseDown(trigger('Country'));
-  expect(await dropdown().findByText('United States')).toBeVisible();
-  expect(dropdown().getAllByText('Default', { exact: true })).toHaveLength(1);
+  openChoices('Country');
+  await expectOptionText('Country', 'US', 'description', 'United States');
+  await expectOptionText('Country', '*', 'label', 'Default');
+  expect(
+    dropdown('Country')
+      .findOptions()
+      .filter((option) => option.findLabel().getElement().textContent === 'Default').length,
+  ).toBe(1);
   await choose('Country', 'CA');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   expect(saved()).toMatchObject({ GeoLocation: { CountryCode: 'CA', SubdivisionCode: 'X' } });
   await choose('Country', 'MX');
-  expect(await screen.findByText('Choose subdivision for MX.')).toBeVisible();
-  fireEvent.mouseDown(trigger('Subdivision'));
-  expect(await dropdown().findByText('No subdivisions found.')).toBeVisible();
-  expect(dropdown().queryByText('X', { exact: true })).not.toBeInTheDocument();
-  fireEvent.mouseDown(trigger('Subdivision'));
+  await expectConstraint('Subdivision', 'Choose subdivision for MX.');
+  openChoices('Subdivision');
+  await expectEmpty('Subdivision', 'No subdivisions found.');
+  expect(dropdown('Subdivision').findOptionByValue('X')?.getElement() ?? null).not.toBeInTheDocument();
+  closeChoices('Subdivision');
   mexico = true;
-  fireEvent.mouseDown(trigger('Subdivision'));
-  expect(await dropdown().findByText('Outside replacement')).toBeVisible();
-  fireEvent.mouseDown(trigger('Subdivision'));
+  openChoices('Subdivision');
+  await expectOptionText('Subdivision', 'Y', 'description', 'Outside replacement');
+  closeChoices('Subdivision');
   await choose('Country', 'US');
   await waitFor(() => expect(draft().routing).toMatchObject({ location: { country: 'US', subdivision: 'X' } }));
   expect(saved()).toMatchObject({ GeoLocation: { CountryCode: 'US', SubdivisionCode: 'X' } });
-  await choose('Country', 'Default');
-  expect(screen.queryByRole('button', { name: /^Subdivision/ })).not.toBeInTheDocument();
+  await choose('Country', '*');
+  expect(findField('Subdivision')?.getElement() ?? null).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   expect(saved().GeoLocation).toStrictEqual({ CountryCode: '*' });
   await choose('Country', 'US');
@@ -313,7 +375,7 @@ it('reconciles subdivision membership across country changes and hides it at Def
 it('locks subdivision before choosing a country', async () => {
   mount({ routing: { kind: 'geolocation', location: { kind: 'country', country: '', subdivision: '' } } });
   expect(trigger('Subdivision')).toBeDisabled();
-  expect(trigger('Subdivision')).toHaveTextContent('Choose country first.');
+  expectVisibleText(select('Subdivision').findPlaceholder()?.getElement(), 'Choose country first.');
   expect(route).not.toHaveBeenCalled();
 });
 
@@ -336,27 +398,27 @@ it('keeps a selected CIDR location across a matching collection, clears it for a
     return {};
   });
   mount({ routing: { kind: 'cidr', collectionId: '', locationName: '' } });
-  expect(trigger('CIDR collection')).toHaveTextContent('Choose CIDR collection');
+  expectVisibleText(select('CIDR collection').findPlaceholder()?.getElement(), 'Choose CIDR collection');
   expect(trigger('Location')).toBeDisabled();
-  expect(trigger('Location')).toHaveTextContent('Choose CIDR collection first.');
+  expectVisibleText(select('Location').findPlaceholder()?.getElement(), 'Choose CIDR collection first.');
   expect(route).not.toHaveBeenCalled();
-  fireEvent.mouseDown(trigger('CIDR collection'));
-  expect(await dropdown().findByText('First · Version 2')).toBeVisible();
+  openChoices('CIDR collection');
+  await expectOptionText('CIDR collection', 'c1', 'description', 'First · Version 2');
   await choose('CIDR collection', 'c1');
   await choose('Location', 'shared');
   refreshed = true;
-  fireEvent.mouseDown(trigger('CIDR collection'));
-  expect(await dropdown().findByText('Outside collection')).toBeVisible();
+  openChoices('CIDR collection');
+  await expectOptionText('CIDR collection', 'outside', 'description', 'Outside collection');
   await choose('CIDR collection', 'c2');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   expect(draft().routing).toEqual({ kind: 'cidr', collectionId: 'c2', locationName: 'shared' });
   await choose('CIDR collection', 'empty');
-  expect(await screen.findByText('Choose location for empty.')).toBeVisible();
-  fireEvent.mouseDown(trigger('Location'));
-  expect(await dropdown().findByText('No locations found.')).toBeVisible();
-  expect(dropdown().queryByText('shared', { exact: true })).not.toBeInTheDocument();
-  expect(dropdown().getByText('Send * as the location.')).toBeVisible();
-  await choose('Location', 'Default');
+  await expectConstraint('Location', 'Choose location for empty.');
+  openChoices('Location');
+  await expectEmpty('Location', 'No locations found.');
+  expect(dropdown('Location').findOptionByValue('shared')?.getElement() ?? null).not.toBeInTheDocument();
+  await expectOptionText('Location', '*', 'description', 'Send * as the location.');
+  await choose('Location', '*');
   expect(saved()).toMatchObject({ CidrRoutingConfig: { CollectionId: 'empty', LocationName: '*' } });
   await choose('CIDR collection', 'c1');
   expect(draft().routing).toMatchObject({ collectionId: 'c1', locationName: '*' });
@@ -369,9 +431,9 @@ it('keeps a foreign alias and deleted health check sendable without listing the 
   for (const name of ['Target hosted zone', 'Target record', 'Health check']) {
     await waitFor(() => expect(trigger(name)).toHaveTextContent("Not in the emulator's list"));
   }
-  expect(await screen.findByText('Hosted zone not found: /hostedzone/FOREIGN.')).toBeVisible();
-  fireEvent.mouseDown(trigger('Target record'));
-  expect(await dropdown().findByText(/ListHostedZones.*HostedZoneNotListed/)).toBeVisible();
+  await expectFieldStatus('Target record', 'Hosted zone not found: /hostedzone/FOREIGN.');
+  openChoices('Target record');
+  await expectStatus('Target record', /ListHostedZones.*HostedZoneNotListed/);
   expect(route.mock.calls.every(([command]) => !(command instanceof ListResourceRecordSetsCommand))).toBe(true);
   expect(saved()).toMatchObject({
     AliasTarget: { HostedZoneId: target.hostedZoneId, DNSName: target.dnsName, EvaluateTargetHealth: false },
@@ -399,7 +461,7 @@ it('retains the original targets when a held zone loses a record and a CIDR coll
     await waitFor(() => expect(trigger(name)).toHaveTextContent("Not in the emulator's list"));
   }
   expect(trigger('Target hosted zone')).not.toHaveTextContent("Not in the emulator's list");
-  expect(await screen.findByText('This CIDR collection is no longer in the emulator.')).toBeVisible();
+  await expectFieldStatus('Location', 'This CIDR collection is no longer in the emulator.');
   expect(saved()).toMatchObject({
     AliasTarget: { HostedZoneId: 'Z1', DNSName: 'gone.test.' },
     CidrRoutingConfig: { CollectionId: 'gone-cidr', LocationName: 'gone-location' },
@@ -444,12 +506,13 @@ it.each(regionalChoices)(
               label === 'Region' ? { AWSRegion: 'outside-region' } : { LocalZoneGroup: 'outside-group' },
           },
     );
-    fireEvent.mouseDown(trigger(label));
-    expect(await dropdown().findByText(description)).toBeVisible();
-    fireEvent.mouseDown(trigger(label));
+    const prefix = label === 'Region' ? 'region' : 'group';
+    openChoices(label);
+    await expectOptionText(label, `${prefix}-1`, 'description', description);
+    closeChoices(label);
     revision++;
-    fireEvent.mouseDown(trigger(label));
-    expect(await dropdown().findByText(label === 'Region' ? 'region-2' : 'group-2')).toBeVisible();
+    openChoices(label);
+    await expectOptionText(label, `${prefix}-2`, 'label', `${prefix}-2`);
     for (const [command] of ec2.mock.calls) {
       expect(command.input).toStrictEqual(label === 'Region' ? { AllRegions: true } : { AllAvailabilityZones: true });
     }
@@ -469,14 +532,14 @@ it('refreshes continents and only offers choices in the active geographic mode',
       : {},
   );
   mount({ routing: { kind: 'geolocation', location: { kind: 'continent', continent: '' } } });
-  fireEvent.mouseDown(trigger('Continent'));
-  expect(await dropdown().findByText('Continent 1')).toBeVisible();
-  expect(dropdown().queryByText('US', { exact: true })).not.toBeInTheDocument();
-  fireEvent.mouseDown(trigger('Continent'));
+  openChoices('Continent');
+  await expectOptionText('Continent', 'C1', 'description', 'Continent 1');
+  expect(dropdown('Continent').findOptionByValue('US')?.getElement() ?? null).not.toBeInTheDocument();
+  closeChoices('Continent');
   revision++;
-  fireEvent.mouseDown(trigger('Continent'));
-  expect(await dropdown().findByText('Continent 2')).toBeVisible();
-  expect(dropdown().queryByText('C1', { exact: true })).not.toBeInTheDocument();
+  openChoices('Continent');
+  await expectOptionText('Continent', 'C2', 'description', 'Continent 2');
+  expect(dropdown('Continent').findOptionByValue('C1')?.getElement() ?? null).not.toBeInTheDocument();
   await choose('Continent', 'C2');
   expect(saved()).toMatchObject({ GeoLocation: { ContinentCode: 'C2' } });
 });
@@ -502,12 +565,14 @@ it('retains a CIDR child after a failed membership read, clears on successful ab
   });
   mount({ routing: { kind: 'cidr', collectionId: 'start', locationName: 'kept' } }, true);
   await choose('CIDR collection', 'other');
-  expect(await screen.findByText('Failed membership', { exact: false })).toBeVisible();
+  await expectFieldStatus('Location', /Failed membership/);
   expect(draft().routing).toMatchObject({ collectionId: 'other', locationName: 'kept' });
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   refuse = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByText('Choose location for other.')).toBeVisible();
+  const retry = createWrapper(field('Location').getElement()).findButton();
+  expectVisibleText(retry?.getElement(), 'Retry');
+  act(() => retry?.click());
+  await expectConstraint('Location', 'Choose location for other.');
   expect(draft().routing).toMatchObject({ collectionId: 'other', locationName: '' });
   await choose('CIDR collection', 'start');
   await waitFor(() => expect(draft().routing).toMatchObject({ collectionId: 'start', locationName: 'kept' }));
