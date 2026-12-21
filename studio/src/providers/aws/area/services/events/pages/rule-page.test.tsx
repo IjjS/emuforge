@@ -1237,7 +1237,7 @@ it('checks and explicitly grants access for a saved target, preserving the other
   fireEvent.click(button);
   expect(await access.findByText('Allowed for this rule')).toBeVisible();
   expect(grantAccess).toHaveBeenCalledExactlyOnceWith(engineOrigin, identity, expect.any(AbortSignal));
-  fireEvent.click(access.getByRole('button', { name: 'Close', exact: true }));
+  fireEvent.click(access.getByRole('button', { name: 'Close' }));
   expect(ui.getByRole('rowheader', { name: queue.Id }).closest('tr')).toHaveTextContent('Allowed for this rule');
   expect(inspectAccess).toHaveBeenCalledOnce();
 });
