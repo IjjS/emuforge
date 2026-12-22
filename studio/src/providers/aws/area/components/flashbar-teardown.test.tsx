@@ -42,8 +42,8 @@ function withReplacement(
     expect(replacement?.findItemById('replacement')?.findContent()?.getElement()).toHaveTextContent(
       'Replacement result',
     );
-    const onIndependentTimeout = vi.fn();
-    const independent = setTimeout(onIndependentTimeout, entryDelay);
+    const onIndependentTimeout = vi.fn<() => void>();
+    const independent = setTimeout(() => onIndependentTimeout(), entryDelay);
 
     // The exit timer can have the same delay. Identify the entry callback by the state it sets.
     const entry = schedule.mock.calls.flatMap(([callback, delay], index) => {
