@@ -8,9 +8,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { identityOption } from '../../../components/name-identity';
 import type { ChoiceOption, ChoiceSource } from '../../../components/use-paged-choices';
 
-export const NONE_DESCRIPTION = 'Leave this setting out of the request.';
-
-const NONE_OPTION = { value: '', label: 'None', description: NONE_DESCRIPTION };
+import { notSetOption } from './options';
 
 interface HeldChoiceProps<T> {
   label: string;
@@ -80,7 +78,7 @@ export function HeldChoice<T>({
       return page;
     },
   };
-  const fixed = optionalValue ? NONE_OPTION : undefined;
+  const fixed = optionalValue ? notSetOption() : undefined;
   const { choices, fieldRef, options, shown, props } = useChoiceField(
     {
       source: tracked,
@@ -123,7 +121,7 @@ export function HeldChoice<T>({
           disabled={disabled}
           selectedOption={selected ?? null}
           options={shown}
-          triggerVariant="option"
+          triggerVariant={value === undefined ? 'label' : 'option'}
           dropdownRole="dialog"
           {...(failure === undefined
             ? {}

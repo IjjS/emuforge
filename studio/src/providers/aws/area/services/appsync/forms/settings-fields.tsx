@@ -14,6 +14,8 @@ import {
   EXCLUDE_VERBOSE,
   INTROSPECTION,
   LOG_LEVELS,
+  notSetOption,
+  OMIT_EMPTY_SETTINGS,
   OPERATION_METRICS,
   RESOLVER_METRICS,
   XRAY,
@@ -23,7 +25,6 @@ import { DEPTH, RESOLVERS } from './validation';
 interface SettingsProps {
   state: FieldState;
   connection: AreaConnection;
-  create: boolean;
   value: AppSyncDraft;
   initial: AppSyncDraft;
   onChange: (changes: Partial<AppSyncDraft>) => void;
@@ -32,12 +33,18 @@ interface SettingsProps {
 const booleanOption = (value: boolean | undefined) => (value === undefined ? undefined : value ? 'true' : 'false');
 const booleanValue = (option: 'true' | 'false' | undefined) => (option === undefined ? undefined : option === 'true');
 
-export function SettingsFields({ state, connection, create, value, initial, onChange }: SettingsProps) {
+export function SettingsFields({ state, connection, value, initial, onChange }: SettingsProps) {
   const { logConfig, enhancedMetricsConfig } = value;
   const roles = appSyncRoleChoices(connection.engineOrigin);
   return (
     <>
-      <Container header={<Header variant="h2">Execution and query settings</Header>}>
+      <Container
+        header={
+          <Header variant="h2" description={OMIT_EMPTY_SETTINGS}>
+            Execution and query settings
+          </Header>
+        }
+      >
         <SpaceBetween size="m">
           <HeldChoice
             label="Merged API execution role"
@@ -60,7 +67,7 @@ export function SettingsFields({ state, connection, create, value, initial, onCh
               value={booleanOption(value.xrayEnabled)}
               onChange={(option) => onChange({ xrayEnabled: booleanValue(option) })}
               options={XRAY}
-              description={create ? 'Default: false.' : undefined}
+              defaultValue="false"
               optionalValue
             />
             <FixedField
@@ -70,7 +77,7 @@ export function SettingsFields({ state, connection, create, value, initial, onCh
               value={value.introspectionConfig}
               onChange={(introspectionConfig) => onChange({ introspectionConfig })}
               options={INTROSPECTION}
-              description={create ? 'Default: ENABLED.' : undefined}
+              defaultValue="ENABLED"
               optionalValue
             />
             <TextField
@@ -79,7 +86,7 @@ export function SettingsFields({ state, connection, create, value, initial, onCh
               state={state}
               value={value.queryDepthLimit}
               onChange={(text) => onChange({ queryDepthLimit: optionalText(text, undefined) })}
-              description={create ? 'Default: 0.' : undefined}
+              placeholder={notSetOption('0').label}
               constraint={DEPTH}
               numeric
             />
@@ -89,7 +96,7 @@ export function SettingsFields({ state, connection, create, value, initial, onCh
               state={state}
               value={value.resolverCountLimit}
               onChange={(text) => onChange({ resolverCountLimit: optionalText(text, undefined) })}
-              description={create ? 'Default: 0.' : undefined}
+              placeholder={notSetOption('0').label}
               constraint={RESOLVERS}
               numeric
             />
@@ -97,7 +104,13 @@ export function SettingsFields({ state, connection, create, value, initial, onCh
         </SpaceBetween>
       </Container>
 
-      <Container header={<Header variant="h2">Logging</Header>}>
+      <Container
+        header={
+          <Header variant="h2" description={OMIT_EMPTY_SETTINGS}>
+            Logging
+          </Header>
+        }
+      >
         <SpaceBetween size="m">
           <Toggle
             checked={logConfig !== undefined}
@@ -137,6 +150,7 @@ export function SettingsFields({ state, connection, create, value, initial, onCh
                   onChange({ logConfig: { ...logConfig, excludeVerboseContent: booleanValue(option) } })
                 }
                 options={EXCLUDE_VERBOSE}
+                defaultValue="false"
                 optionalValue
               />
             </>
