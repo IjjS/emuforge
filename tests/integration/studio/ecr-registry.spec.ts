@@ -6,6 +6,7 @@ import { chooseArn } from './services/ecr/rule-screen';
 import { scope, blob, scanning, signing } from './services/ecr/registry-fixtures';
 import {
   setup,
+  headerLink,
   inspect,
   settings,
   title,
@@ -25,7 +26,7 @@ test('studio.ecr-registry-inspect', async ({ ctx, page }) => {
   await g.ecr.putAccountSetting({ name: scope, value: 'V2' });
   await g.ecr.putAccountSetting({ name: blob, value: 'ENABLED' });
   await open(page, '/aws/ecr/repositories', 'Repositories');
-  await page.getByRole('main').getByRole('link', { name: 'Registry settings', exact: true }).click(ACTION);
+  await headerLink(page, 'Registry settings').click(ACTION);
   await inspect(page, g);
 });
 
@@ -79,7 +80,7 @@ test('studio.ecr-exclusions-register', async ({ ctx, page }) => {
   expect(await g.members()).toEqual([]);
   await open(page, settings, 'Registry settings');
   const main = page.getByRole('main');
-  await main.getByRole('link', { name: title, exact: true }).click(ACTION);
+  await headerLink(page, title).click(ACTION);
   await button(main, 'Register exclusion').click(ACTION);
   const dialog = dialogOf(page);
   await chooseArn(dialog.content, 'IAM principal', arn);

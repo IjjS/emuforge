@@ -7,6 +7,9 @@ import { button, expectPolicyShown, expectRows, READ_BOUND_MS, sectionOf, tableO
 import { registry, basic, blob, scope } from './registry-fixtures';
 
 const ui = createWrapper();
+export function headerLink(page: Page, name: string) {
+  return page.locator(ui.findHeader().findActions().toSelector()).getByRole('link', { name, exact: true });
+}
 export const settings = '/aws/ecr/registry-settings';
 export const title = 'Pull time update exclusions';
 export const next = ui
