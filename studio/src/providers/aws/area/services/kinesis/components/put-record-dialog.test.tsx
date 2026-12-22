@@ -51,11 +51,13 @@ async function controls() {
   return waitFor(() => {
     const modal = createWrapper().findModal();
     expect(modal?.findHeader().getElement()).toHaveTextContent('Put record');
-    const [keyField, dataField] = modal?.findContent().findAllFormFields() ?? [];
+    const [keyField, dataField, hashField] = modal?.findContent().findAllFormFields() ?? [];
     const key = keyField?.findControl()?.findInput()?.findNativeInput().getElement();
     const data = dataField?.findControl()?.findTextarea()?.findNativeTextarea().getElement();
+    const hash = hashField?.findControl()?.findInput()?.findNativeInput().getElement();
     const footer = modal?.findFooter()?.getElement();
-    if (!modal || !keyField || !dataField || !key || !data || !footer) throw new Error('Missing Put record controls.');
+    if (!modal || !keyField || !dataField || !key || !data || !hash || !footer)
+      throw new Error('Missing Put record controls.');
     return {
       modal,
       footer,
@@ -63,6 +65,7 @@ async function controls() {
       dataField,
       key,
       data,
+      hash,
       submit: within(footer).getByRole('button', { name: 'Put record' }),
     };
   });
@@ -70,15 +73,24 @@ async function controls() {
 
 const change = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 
+const MAX_HASH = '340282366920938463463374607431768211455';
+const HASH_RULE = `Enter 0 or a whole number up to ${MAX_HASH} without leading zeros.`;
+
 it('opens with the labeled fields, constraints and empty values', async () => {
   open();
-  const { key, data } = await controls();
+  const { key, data, hash } = await controls();
   expect(key).toHaveAccessibleName('Partition key');
   expect(key).toHaveAccessibleDescription('1 to 256 characters.');
   expect(key).toHaveValue('');
   expect(data).toHaveAccessibleName('Data');
   expect(data).toHaveAccessibleDescription('Sent as UTF-8 text.');
   expect(data).toHaveValue('');
+  expect(hash).toHaveAccessibleName('Explicit hash key – optional');
+  expect(hash).toHaveAccessibleDescription(expect.stringContaining(HASH_RULE));
+  expect(
+    screen.getByText('Leave blank to use the partition key, or enter a key in the target shard’s hash key range.'),
+  ).toBeVisible();
+  expect(hash).toHaveValue('');
 });
 
 it.each(['', 'k'.repeat(257)])('focuses the invalid partition key and sends nothing for %j', async (value) => {
@@ -93,33 +105,51 @@ it.each(['', 'k'.repeat(257)])('focuses the invalid partition key and sends noth
   expect(put).not.toHaveBeenCalled();
 });
 
-it.each(['', 'first line\nsecond line'])(
-  'sends the data unchanged once and reports the answer for %j',
+it.each([
+  ['', ''],
+  ['first line\nsecond line', '0'],
+  [' ✓ ', MAX_HASH],
+])('sends the data %j unchanged with routing %j and reports the answer', async (value, routing) => {
+  let resolve!: (result: PutRecordResult) => void;
+  put.mockReturnValueOnce(
+    new Promise((settle) => {
+      resolve = settle;
+    }),
+  );
+  const { onPut } = open();
+  const { key, data, hash, submit } = await controls();
+  change(key, ' partition ');
+  change(data, value);
+  change(hash, routing);
+  fireEvent.click(submit);
+  expect(submit).toBeInstanceOf(HTMLButtonElement);
+  expect(new ButtonWrapper(submit as HTMLButtonElement).findLoadingIndicator()).not.toBeNull();
+  fireEvent.click(submit);
+  fireEvent.keyDown(key, { key: 'Enter', code: 'Enter' });
+  expect(put).toHaveBeenCalledExactlyOnceWith(
+    connection.engineOrigin,
+    'orders',
+    ' partition ',
+    value,
+    expect.any(AbortSignal),
+    routing,
+  );
+  await act(() => resolve({ shardId: 'shard-2', sequenceNumber: '145' }));
+  expect(onPut).toHaveBeenCalledExactlyOnceWith('Record put in shard shard-2. Sequence number 145.');
+});
+
+it.each([' ', '0 ', '+1', '-1', '1e2', '1.5', '01', '340282366920938463463374607431768211456'])(
+  'shows a routing field error and sends nothing for %j',
   async (value) => {
-    let resolve!: (result: PutRecordResult) => void;
-    put.mockReturnValueOnce(
-      new Promise((settle) => {
-        resolve = settle;
-      }),
-    );
-    const { onPut } = open();
-    const { key, data, submit } = await controls();
+    open();
+    const { key, hash, submit } = await controls();
     change(key, 'partition');
-    change(data, value);
+    change(hash, value);
     fireEvent.click(submit);
-    expect(submit).toBeInstanceOf(HTMLButtonElement);
-    expect(new ButtonWrapper(submit as HTMLButtonElement).findLoadingIndicator()).not.toBeNull();
-    fireEvent.click(submit);
-    fireEvent.keyDown(key, { key: 'Enter', code: 'Enter' });
-    expect(put).toHaveBeenCalledExactlyOnceWith(
-      connection.engineOrigin,
-      'orders',
-      'partition',
-      value,
-      expect.any(AbortSignal),
-    );
-    await act(() => resolve({ shardId: 'shard-2', sequenceNumber: '145' }));
-    expect(onPut).toHaveBeenCalledExactlyOnceWith('Record put in shard shard-2. Sequence number 145.');
+    expect(hash).toHaveFocus();
+    expect(hash).toHaveAttribute('aria-invalid', 'true');
+    expect(hash).toHaveAccessibleDescription(expect.stringContaining(HASH_RULE));
+    expect(put).not.toHaveBeenCalled();
   },
 );
 
@@ -148,9 +178,10 @@ it('shows the size refusal at Data with the code and message as returned', async
   const message = 'Data is over the stream record size.';
   put.mockRejectedValueOnce(new RequestError({ kind: 'other', operation: 'PutRecord', code, message }));
   const { onPut } = open();
-  const { modal, key, dataField, data, submit } = await controls();
+  const { modal, key, dataField, data, hash, submit } = await controls();
   change(key, 'partition');
   change(data, 'first\nsecond');
+  change(hash, MAX_HASH);
   await act(async () => {
     fireEvent.click(submit);
   });
@@ -160,6 +191,7 @@ it('shows the size refusal at Data with the code and message as returned', async
   expect(data).toHaveValue('first\nsecond');
   expect(onPut).not.toHaveBeenCalled();
   expect(submit).toBeEnabled();
+  expect(hash).toHaveValue(MAX_HASH);
   change(data, 'shorter');
   expect(dataField.findError()).toBeNull();
 });

@@ -30,10 +30,12 @@ const reader = () => renderHook(() => useRecordsReader(endpoint, 'orders'));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((settle, fail) => {
     resolve = settle;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function refusal(operation: string) {
@@ -154,3 +156,87 @@ it('ignores the earlier answer after a new start and aborts the read on unmount'
   unmount();
   expect(lastSignal?.aborted).toBe(true);
 });
+
+it.each(['shard', 'start', 'position', 'stream'] as const)(
+  'clears a pending iterator and ignores its late failure when the %s changes',
+  async (change) => {
+    const pending = deferred<string>();
+    start.mockReturnValueOnce(pending.promise);
+    const { result, rerender } = renderHook(({ name }) => useRecordsReader(endpoint, name), {
+      initialProps: { name: 'orders' },
+    });
+    const initial = { kind: 'at-sequence', sequenceNumber: '101' } as const;
+    let done: Promise<void> | undefined;
+    act(() => {
+      done = result.current.start('shard-1', initial);
+    });
+    const signal = start.mock.calls[0]?.[4];
+    if (change === 'stream') rerender({ name: 'payments' });
+    else act(() => result.current.reset());
+    expect(signal?.aborted).toBe(true);
+    expect(result.current).toMatchObject({ records: [], status: 'idle' });
+    expect(result.current.nextIterator).toBeUndefined();
+    await act(async () => {
+      pending.reject(new RequestError({ kind: 'not-implemented', operation: 'GetShardIterator' }));
+      await done;
+    });
+    expect(result.current.failure).toBeUndefined();
+    expect(result.current.unavailable).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+
+    const shard = change === 'shard' ? 'shard-2' : 'shard-1';
+    const next: RecordStart =
+      change === 'start' ? oldest : change === 'position' ? { ...initial, sequenceNumber: '102' } : initial;
+    await act(() => result.current.start(shard, next));
+    expect(start).toHaveBeenLastCalledWith(
+      endpoint,
+      change === 'stream' ? 'payments' : 'orders',
+      shard,
+      next,
+      expect.any(AbortSignal),
+    );
+    expect(read).toHaveBeenCalledExactlyOnceWith(endpoint, 'initial', expect.any(AbortSignal));
+  },
+);
+
+it.each([false, true])(
+  'drops a previous continuation and its late rows on reset (new stream: %s)',
+  async (newStream) => {
+    const pending = deferred<RecordsPage>();
+    const { result, rerender } = renderHook(({ name }) => useRecordsReader(endpoint, name), {
+      initialProps: { name: 'orders' },
+    });
+    await act(() => result.current.start('shard-1', oldest));
+    read.mockReturnValueOnce(pending.promise);
+    let done: Promise<void> | undefined;
+    act(() => {
+      done = result.current.more();
+    });
+    const signal = read.mock.calls[1]?.[2];
+    if (newStream) rerender({ name: 'payments' });
+    else act(() => result.current.reset());
+    expect(signal?.aborted).toBe(true);
+    expect(result.current).toMatchObject({ records: [], status: 'idle' });
+    expect(result.current.nextIterator).toBeUndefined();
+    await act(async () => {
+      pending.resolve(page(['old'], 'stale-token'));
+      await done;
+      await result.current.more();
+      await result.current.startAgain();
+    });
+    expect(result.current.records).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(2);
+
+    const next = { kind: 'after-sequence', sequenceNumber: '102' } as const;
+    start.mockResolvedValueOnce('new-iterator');
+    await act(() => result.current.start('shard-3', next));
+    expect(start).toHaveBeenLastCalledWith(
+      endpoint,
+      newStream ? 'payments' : 'orders',
+      'shard-3',
+      next,
+      expect.any(AbortSignal),
+    );
+    expect(read).toHaveBeenLastCalledWith(endpoint, 'new-iterator', expect.any(AbortSignal));
+  },
+);

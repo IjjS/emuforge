@@ -5,7 +5,7 @@ import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
-import Input from '@cloudscape-design/components/input';
+import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
@@ -22,16 +22,28 @@ import { noEndpoint } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { isReady } from '../format';
 import { KINESIS_KEY } from '../queries';
-import type { RecordStart, ShardRecord } from '../records-api';
+import { isSequenceNumber, SEQUENCE_RULE } from '../record-input';
+import { RECORD_OPERATIONS, type PutBatchEntry, type RecordStart, type ShardRecord } from '../records-api';
 import { useRecordsReader } from '../records-reader';
 import { recordShardChoices } from '../shard-choices';
 import { listShards, type StreamShard } from '../stream-api';
+import { PutResults } from './put-results';
 import { RecordDataView } from './record-data-view';
 
 const STARTS = [
   { value: 'oldest', label: 'Oldest record', description: 'Reads from the first record the shard holds.' },
   { value: 'new', label: 'New records only', description: 'Reads records put after this read starts.' },
   { value: 'time', label: 'From a time', description: 'Reads records that arrived at or after the time.' },
+  {
+    value: 'at-sequence',
+    label: 'At sequence number',
+    description: 'Start with the record at this sequence number.',
+  },
+  {
+    value: 'after-sequence',
+    label: 'After sequence number',
+    description: 'Start with the next record after this sequence number.',
+  },
 ] as const;
 
 const EMPTY_TEXT = { first: 'No records', 'first-yet': 'No records yet', more: 'No more records yet' };
@@ -61,7 +73,15 @@ const COLUMNS: TableProps.ColumnDefinition<ShardRecord>[] = [
   { id: 'data', header: 'Data', width: '35%', minWidth: '32ch', cell: ({ data }) => <RecordDataView bytes={data} /> },
 ];
 
-function readingStart(kind: RecordStart['kind'], date: string, time: string): RecordStart | 'date' | 'time' {
+function readingStart(
+  kind: RecordStart['kind'],
+  date: string,
+  time: string,
+  sequenceNumber: string,
+): RecordStart | 'date' | 'time' | 'sequence' {
+  if (kind === 'at-sequence' || kind === 'after-sequence') {
+    return isSequenceNumber(sequenceNumber) ? { kind, sequenceNumber } : 'sequence';
+  }
   if (kind !== 'time') return { kind };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'date';
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) return 'time';
@@ -115,7 +135,7 @@ function ReadResults({ reader, connection, ready }: { reader: Reader; connection
           header={issue.header}
           action={
             <Button disabled={!ready || reader.unavailable} onClick={() => void reader.startAgain()}>
-              Start again
+              Retry
             </Button>
           }
         >
@@ -140,14 +160,20 @@ export function RecordsSection({
   status,
   shardGeneration = 0,
   putUnavailable,
+  batchUnavailable,
+  putResults,
   onOpenPut,
+  onOpenBatch,
 }: {
   connection: AreaConnection;
   name: string;
   status: string | undefined;
   shardGeneration?: number;
   putUnavailable: boolean;
+  batchUnavailable: boolean;
+  putResults?: PutBatchEntry[] | undefined;
   onOpenPut: () => void;
+  onOpenBatch: () => void;
 }) {
   const endpoint = connection.engineOrigin;
   const ready = isReady(status);
@@ -158,8 +184,15 @@ export function RecordsSection({
   const [start, setStart] = useState<(typeof STARTS)[number]>(STARTS[0]);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
-  const [fieldError, setFieldError] = useState<'shard' | 'date' | 'time'>();
+  const [sequence, setSequence] = useState('');
+  const [fieldError, setFieldError] = useState<'shard' | 'date' | 'time' | 'sequence'>();
   const shardSelectRef = useRef<SelectProps.Ref>(null);
+  const sequenceRef = useRef<InputProps.Ref>(null);
+  const writeDisabled = !ready || endpoint === undefined;
+  const unsupportedWrites = [
+    putUnavailable ? RECORD_OPERATIONS.putRecord : undefined,
+    batchUnavailable ? RECORD_OPERATIONS.putRecords : undefined,
+  ].filter(Boolean);
   const firstPage = useQuery({
     queryKey: [...KINESIS_KEY, 'records-first-shard-page', endpoint, name, mount, shardGeneration],
     queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : listShards(endpoint, name, undefined, signal)),
@@ -188,7 +221,12 @@ export function RecordsSection({
       shardSelectRef.current?.focus();
       return;
     }
-    const from = readingStart(start.value, date, time);
+    const from = readingStart(start.value, date, time, sequence);
+    if (from === 'sequence') {
+      flushSync(() => setFieldError(from));
+      sequenceRef.current?.focus();
+      return;
+    }
     if (typeof from === 'string') {
       setFieldError(from);
       return;
@@ -198,7 +236,11 @@ export function RecordsSection({
   }
 
   const readButton = (
-    <Button disabled={!ready || endpoint === undefined || reader.unavailable} onClick={handleRead}>
+    <Button
+      disabled={!ready || endpoint === undefined || reader.unavailable}
+      loading={reader.status === 'loading'}
+      onClick={handleRead}
+    >
       Read records
     </Button>
   );
@@ -209,9 +251,14 @@ export function RecordsSection({
         <Header
           variant="h2"
           actions={
-            <Button disabled={!ready || endpoint === undefined || putUnavailable} onClick={onOpenPut}>
-              Put record
-            </Button>
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button disabled={writeDisabled || putUnavailable} onClick={onOpenPut}>
+                Put record
+              </Button>
+              <Button disabled={writeDisabled || batchUnavailable} onClick={onOpenBatch}>
+                Put records
+              </Button>
+            </SpaceBetween>
           }
         >
           Records
@@ -219,6 +266,12 @@ export function RecordsSection({
       }
     >
       <SpaceBetween size="m">
+        {unsupportedWrites.length > 0 && (
+          <StatusIndicator type="info">
+            Not implemented by the emulator: {unsupportedWrites.join(', ')}.
+          </StatusIndicator>
+        )}
+        {putResults !== undefined && <PutResults entries={putResults} />}
         {ready ? (
           <>
             <ColumnLayout columns={2}>
@@ -252,6 +305,24 @@ export function RecordsSection({
                 />
               </FormField>
             </ColumnLayout>
+            {(start.value === 'at-sequence' || start.value === 'after-sequence') && (
+              <FormField
+                label="Sequence number"
+                constraintText={SEQUENCE_RULE}
+                errorText={fieldError === 'sequence' ? SEQUENCE_RULE : undefined}
+                stretch={false}
+              >
+                <Input
+                  ref={sequenceRef}
+                  value={sequence}
+                  inputMode="numeric"
+                  onChange={({ detail }) => {
+                    setSequence(detail.value);
+                    resetRead();
+                  }}
+                />
+              </FormField>
+            )}
             {start.value === 'time' && (
               <ColumnLayout columns={2}>
                 <FormField

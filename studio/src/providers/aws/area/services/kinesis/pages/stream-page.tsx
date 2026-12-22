@@ -30,6 +30,7 @@ import { MetricsDialog } from '../components/metrics-dialog';
 import { DeletePolicyDialog, PolicyEditor } from '../components/policy-dialogs';
 import { PolicySection } from '../components/policy-section';
 import { PutRecordDialog } from '../components/put-record-dialog';
+import { PutRecordsDialog } from '../components/put-records-dialog';
 import { RecordSizeDialog } from '../components/record-size-dialog';
 import { ReshardDialog } from '../components/reshard-dialog';
 import { RecordsSection } from '../components/records-section';
@@ -43,6 +44,7 @@ import { isActive, isInBetween, isReady } from '../format';
 import { useAccountLimits } from '../limits-queries';
 import { isStreamName, STREAMS_PATH, streamName } from '../paths';
 import { useStream } from '../queries';
+import type { PutBatchEntry } from '../records-api';
 import type { ReshardAction } from '../reshard-api';
 import { reshardUnavailableReason } from '../shard-choices';
 import { settingUnavailableReason, type StreamSetting } from '../settings-state';
@@ -102,8 +104,10 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const [missingRefusal, setMissingRefusal] = useState<RequestFailure>();
   const [reshard, setReshard] = useState<ReshardAction>();
   const [reshardUnavailable, setReshardUnavailable] = useState<Partial<Record<ReshardAction, boolean>>>({});
-  const [putOpen, setPutOpen] = useState(false);
+  const [putOpen, setPutOpen] = useState<'single' | 'batch'>();
   const [putUnavailable, setPutUnavailable] = useState(false);
+  const [batchUnavailable, setBatchUnavailable] = useState(false);
+  const [putResults, setPutResults] = useState<PutBatchEntry[]>();
 
   if (status !== undefined && status !== previousStatus) {
     setPreviousStatus(status);
@@ -125,7 +129,14 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const consumers = useConsumerListing(endpoint, name, recordsStream?.arn, isReady(recordsStream?.status), 0);
   const flash = usePageFlash();
   const retireReshardFlash = useRef<() => void>(undefined);
-  useEffect(() => () => retireReshardFlash.current?.(), []);
+  const retirePutFlash = useRef<() => void>(undefined);
+  useEffect(
+    () => () => {
+      retireReshardFlash.current?.();
+      retirePutFlash.current?.();
+    },
+    [],
+  );
 
   function refreshTags() {
     setTagGeneration((current) => current + 1);
@@ -422,7 +433,10 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
             status={recordsStream.status}
             shardGeneration={recordShardGeneration}
             putUnavailable={putUnavailable}
-            onOpenPut={() => setPutOpen(true)}
+            batchUnavailable={batchUnavailable}
+            putResults={putResults}
+            onOpenPut={() => setPutOpen('single')}
+            onOpenBatch={() => setPutOpen('batch')}
           />
         )}
       </SpaceBetween>
@@ -469,17 +483,46 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
           onDismiss={() => setReshard(undefined)}
         />
       )}
-      {putOpen && (
+      {putOpen === 'single' && (
         <PutRecordDialog
           connection={connection}
           name={name}
           ready={recordsStream !== undefined && isReady(recordsStream.status)}
           onPut={(message) => {
-            setPutOpen(false);
-            flash.show([{ type: 'success', content: message }]);
+            setPutOpen(undefined);
+            flash.show([{ type: 'success', content: message }], (retire) => {
+              retirePutFlash.current = retire;
+            });
           }}
           onUnavailable={() => setPutUnavailable(true)}
-          onDismiss={() => setPutOpen(false)}
+          onDismiss={() => setPutOpen(undefined)}
+        />
+      )}
+      {putOpen === 'batch' && (
+        <PutRecordsDialog
+          connection={connection}
+          name={name}
+          ready={recordsStream !== undefined && isReady(recordsStream.status)}
+          onPut={({ entries, failedCount }) => {
+            setPutOpen(undefined);
+            setPutResults(entries);
+            const noun = entries.length === 1 ? 'record' : 'records';
+            const failed =
+              (failedCount ?? 0) > 0 || entries.some(({ errorCode, errorMessage }) => errorCode || errorMessage);
+            flash.show(
+              [
+                {
+                  type: failed ? 'warning' : 'success',
+                  content: `${entries.length} ${noun} submitted. Failed records: ${failedCount ?? 'Not reported'}.`,
+                },
+              ],
+              (retire) => {
+                retirePutFlash.current = retire;
+              },
+            );
+          }}
+          onUnavailable={() => setBatchUnavailable(true)}
+          onDismiss={() => setPutOpen(undefined)}
         />
       )}
     </ContentLayout>
