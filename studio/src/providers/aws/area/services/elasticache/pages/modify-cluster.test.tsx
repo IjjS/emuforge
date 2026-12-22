@@ -37,6 +37,9 @@ const SECURITY = 'Security groups';
 const REMOVE = 'Nodes to remove';
 const TOKEN_ACTION = 'Auth token action';
 const TOKEN = 'New auth token';
+const IMMEDIATE_GUIDANCE = 'This requests immediate changes.';
+const PENDING_GUIDANCE = 'Check pending changes before saving.';
+const SAVE_REASON = 'Change a setting to save.';
 
 type CacheCommand =
   | DescribeCacheClustersCommand
@@ -252,7 +255,7 @@ function deselect(label: string, value: string) {
 
 async function open() {
   const app = renderApp(MODIFY);
-  await screen.findByText('This requests immediate changes. Check pending changes before saving.');
+  await screen.findByText(/^This requests immediate changes\./);
   return app;
 }
 
@@ -269,7 +272,10 @@ it('opens from fresh detail, registers notice, breadcrumbs and active list, and 
   const modify = await screen.findByRole('link', { name: 'Modify' });
   fireEvent.click(modify);
   await screen.findByRole('heading', { name: MODIFY_CLUSTER_TITLE, level: 1 });
-  await screen.findByText('Change a setting to save.');
+  await screen.findByText(IMMEDIATE_GUIDANCE);
+  expect(screen.queryByText(PENDING_GUIDANCE, { exact: false })).not.toBeInTheDocument();
+  expect(save()).toBeDisabled();
+  expect(save()).toHaveAccessibleDescription(SAVE_REASON);
   expect(router.state.location.pathname).toBe(MODIFY);
   expect(
     page
@@ -286,6 +292,46 @@ it('opens from fresh detail, registers notice, breadcrumbs and active list, and 
   fireEvent.click(button('Cancel'));
   expect(router.state.location.pathname).toBe(DETAIL);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+});
+
+it('keeps detail recovery during loading and failure, explains a transition, and hides actions on confirmed absence', async () => {
+  const loading = deferred();
+  read
+    .mockReturnValueOnce(loading.promise)
+    .mockRejectedValueOnce(refused('UnexpectedError', 'Read refused'))
+    .mockResolvedValueOnce(reply({ CacheClusterStatus: 'modifying' }))
+    .mockResolvedValueOnce({ CacheClusters: [] });
+  renderApp(DETAIL);
+  await screen.findByText('Loading cache cluster');
+  expect(button('Delete')).toBeDisabled();
+  fireEvent.click(button('Refresh'));
+  const failure = await screen.findByRole('alert');
+  expect(failure).toHaveTextContent('Read refused');
+  expect(button('Reboot nodes')).toBeDisabled();
+  expect(button('Refresh')).toBeEnabled();
+  fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }));
+  await screen.findByText('Refresh to check the cluster status.');
+  for (const control of [screen.getByRole('link', { name: 'Modify' }), button('Reboot nodes'), button('Delete')]) {
+    expect(control).toHaveAttribute('aria-disabled', 'true');
+    expect(control).toHaveAccessibleDescription('Cluster status: modifying.');
+    fireEvent.click(control);
+  }
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: ID, level: 1 })).toBeInTheDocument();
+  fireEvent.click(button('Refresh'));
+  expect(await screen.findByRole('link', { name: 'Back to cache clusters' })).toHaveAttribute('href', CLUSTERS_PATH);
+  expect(screen.queryByRole('link', { name: 'Modify' })).not.toBeInTheDocument();
+  for (const name of ['Refresh', 'Modify', 'Reboot nodes', 'Delete']) {
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  }
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('shows only immediate guidance when the emulator returns empty pending settings', async () => {
+  read.mockResolvedValue(reply({ PendingModifiedValues: { CacheNodeIdsToRemove: [], ScaleConfig: {} } }));
+  await open();
+  expect(screen.getByText(IMMEDIATE_GUIDANCE)).toBeInTheDocument();
+  expect(screen.queryByText(PENDING_GUIDANCE, { exact: false })).not.toBeInTheDocument();
 });
 
 it('distinguishes missing, failed and transitioning reads, and never saves against a stale starting cluster', async () => {
@@ -328,7 +374,9 @@ it('compares against current settings while showing pending values, and submits 
     }),
   );
   await open();
+  expect(screen.getByText(`${IMMEDIATE_GUIDANCE} ${PENDING_GUIDANCE}`)).toBeInTheDocument();
   expect(save()).toBeDisabled();
+  expect(save()).toHaveAccessibleDescription(SAVE_REASON);
   await waitFor(() => expect(chosen(VERSION)).toContain('1.6'));
   await choose(VERSION, '1.7');
   await screen.findByText('Choose a parameter group for memcached1.7.');
@@ -340,6 +388,7 @@ it('compares against current settings while showing pending values, and submits 
   expect(screen.getByText('SETTING')).toBeInTheDocument();
   await choose(TYPE, 'cache.small');
   expect(save()).toBeEnabled();
+  expect(screen.queryByText(SAVE_REASON)).not.toBeInTheDocument();
   const dropdown = select(TYPE);
   await act(async () => dropdown.openDropdown());
   await waitFor(() => expect(dropdown.findDropdown().findOptionByValue('cache.large')).not.toBeNull());

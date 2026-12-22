@@ -1,3 +1,4 @@
+import type { PendingModifiedValues } from '@aws-sdk/client-elasticache';
 import Alert, { type AlertProps } from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
@@ -9,7 +10,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -33,6 +34,17 @@ import { clusterKey, clustersKey, useCluster } from '../queries';
 
 type ClusterReading = ReturnType<typeof useCluster>;
 type Snapshot = { cluster: CacheCluster; generation: number };
+
+function hasPendingChanges(pending: PendingModifiedValues | undefined): boolean {
+  const { CacheNodeIdsToRemove, LogDeliveryConfigurations, ScaleConfig, ...settings } = pending ?? {};
+  return (
+    Object.values(settings).some((value) => value !== undefined && value !== '') ||
+    (CacheNodeIdsToRemove?.length ?? 0) > 0 ||
+    (LogDeliveryConfigurations?.length ?? 0) > 0 ||
+    ScaleConfig?.ScalePercentage !== undefined ||
+    ScaleConfig?.ScaleIntervalMinutes !== undefined
+  );
+}
 
 export function ModifyClusterPage({ connection, params }: ScreenPageProps) {
   useShowsResources('cache clusters');
@@ -78,11 +90,6 @@ function ModifyVisit({ id, connection }: { id: string | undefined; connection: A
       header={
         <Header
           variant="h1"
-          description={
-            <>
-              Cache cluster <NameText name={storedId ?? id} />
-            </>
-          }
           actions={
             <Button
               iconName="refresh"
@@ -200,6 +207,8 @@ function ModifyEditor({
   const [revealed, setRevealed] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const failureRef = useRef<AlertProps.Ref>(null);
+  const saveReasonId = useId();
+  const saveReason = fields.differs ? undefined : 'Change a setting to save.';
   const title = `Could not modify cache cluster ${nameIdentity(id)}.`;
   const feedback = failure && actionFailureItem(failure, title, endpoint);
   const needsToken = fields.strategy === 'SET' || fields.strategy === 'ROTATE';
@@ -260,7 +269,7 @@ function ModifyEditor({
       >
         <Form
           actions={
-            <SpaceBetween direction="horizontal" size="xs">
+            <SpaceBetween direction="horizontal" size="xs" alignItems="center">
               <Button
                 variant="link"
                 formAction="none"
@@ -274,9 +283,15 @@ function ModifyEditor({
               >
                 Cancel
               </Button>
+              {saveReason !== undefined && (
+                <Box color="text-body-secondary" nativeAttributes={{ id: saveReasonId }}>
+                  {saveReason}
+                </Box>
+              )}
               <Button
                 variant="primary"
                 formAction="submit"
+                {...(saveReason === undefined ? {} : { ariaDescribedby: saveReasonId })}
                 disabled={blocked || confirming}
                 loading={pending}
                 loadingText="Requesting changes"
@@ -287,8 +302,10 @@ function ModifyEditor({
           }
         >
           <SpaceBetween size="l">
-            <Box>This requests immediate changes. Check pending changes before saving.</Box>
-            {!fields.differs && <Box color="text-body-secondary">Change a setting to save.</Box>}
+            <Box>
+              This requests immediate changes.
+              {hasPendingChanges(display.PendingModifiedValues) && ' Check pending changes before saving.'}
+            </Box>
             {feedback !== undefined && (
               <div role="alert">
                 <Alert

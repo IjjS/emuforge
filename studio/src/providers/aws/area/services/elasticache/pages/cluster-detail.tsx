@@ -77,6 +77,7 @@ function ClusterVisit({ id, connection }: { id: string | undefined; connection: 
   const mutation = useClusterAction();
   const { search, hash } = useLocation();
   const reading = useCluster(connection.engineOrigin, id);
+  const missing = reading.value?.found === false;
   const storedCluster = reading.value?.found === true ? reading.value.cluster : undefined;
   const storedId = storedCluster?.CacheClusterId;
   const isAlias = storedId !== undefined && storedId !== id;
@@ -88,6 +89,13 @@ function ClusterVisit({ id, connection }: { id: string | undefined; connection: 
   const tags = useClusterTags(connection.engineOrigin, reading.fresh ? arn : lastArn);
   const canWrite = reading.fresh && isClusterAvailable(cluster);
   const canTag = canWrite && arn !== undefined && tags.fresh;
+  const status = cluster?.CacheClusterStatus;
+  const writeReason =
+    cluster === undefined || canWrite
+      ? undefined
+      : status === undefined
+        ? 'The emulator did not report the cluster status.'
+        : `Cluster status: ${status}.`;
 
   useEffect(() => {
     // The emulator accepts lookups in a different case. Use the stored ID for the route and its breadcrumbs.
@@ -185,38 +193,41 @@ function ClusterVisit({ id, connection }: { id: string | undefined; connection: 
         <Header
           variant="h1"
           description={
-            cluster?.CacheClusterStatus !== undefined && TRANSITION_STATUSES.has(cluster.CacheClusterStatus)
-              ? 'Refresh to check the cluster status.'
-              : undefined
+            status !== undefined && TRANSITION_STATUSES.has(status) ? 'Refresh to check the cluster status.' : undefined
           }
           actions={
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                iconName="refresh"
-                ariaLabel="Refresh"
-                onClick={handleRefresh}
-                disabled={reading.failure?.kind === 'not-implemented'}
-              />
-              <Button
-                {...(storedId === undefined ? {} : { href: modifyClusterPath(storedId) })}
-                onFollow={follow}
-                disabled={!canWrite || mutation.pending}
-              >
-                Modify
-              </Button>
-              <Button
-                disabled={!canWrite || mutation.pending || unavailable.has('reboot')}
-                onClick={() => cluster !== undefined && handleOpen({ kind: 'reboot', cluster })}
-              >
-                Reboot nodes
-              </Button>
-              <Button
-                disabled={!canWrite || mutation.pending || unavailable.has('delete')}
-                onClick={() => cluster !== undefined && handleOpen({ kind: 'delete', cluster })}
-              >
-                Delete
-              </Button>
-            </SpaceBetween>
+            missing ? undefined : (
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  onClick={handleRefresh}
+                  disabled={reading.failure?.kind === 'not-implemented'}
+                />
+                <Button
+                  {...(storedId === undefined ? {} : { href: modifyClusterPath(storedId) })}
+                  onFollow={follow}
+                  disabled={!canWrite || mutation.pending}
+                  disabledReason={writeReason}
+                >
+                  Modify
+                </Button>
+                <Button
+                  disabled={!canWrite || mutation.pending || unavailable.has('reboot')}
+                  disabledReason={writeReason}
+                  onClick={() => cluster !== undefined && handleOpen({ kind: 'reboot', cluster })}
+                >
+                  Reboot nodes
+                </Button>
+                <Button
+                  disabled={!canWrite || mutation.pending || unavailable.has('delete')}
+                  disabledReason={writeReason}
+                  onClick={() => cluster !== undefined && handleOpen({ kind: 'delete', cluster })}
+                >
+                  Delete
+                </Button>
+              </SpaceBetween>
+            )
           }
         >
           <NameText name={storedId ?? id} none="Cache cluster" />
