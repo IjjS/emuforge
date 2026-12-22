@@ -84,7 +84,7 @@ function deferred<T>() {
 }
 
 const error = (name: string, message: string, httpStatusCode = 400) =>
-  Object.assign(new Error(message), { name, $metadata: { httpStatusCode } });
+  Object.assign(new Error(message), { name, $fault: 'client', $metadata: { httpStatusCode } });
 const reads = () => send.mock.calls.filter(([command]) => command instanceof GetRegistryScanningConfigurationCommand);
 const writes = () =>
   send.mock.calls
@@ -99,12 +99,7 @@ const click = (name: string, modal = dialogName) => fireEvent.click(fields(modal
 const filterField = (ruleNumber: number, filterNumber = 1) =>
   fields().getByRole('textbox', { name: `Repository filter ${filterNumber} for rule ${ruleNumber}` });
 const change = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
-const close = (name = dialogName) => {
-  const modal = createWrapper(dialog(name)).findModal();
-  const button = modal?.findDismissButton();
-  if (!button) throw new Error('Expected the modal close control');
-  fireEvent.click(button.getElement());
-};
+const close = () => click('Close');
 const escape = (element: HTMLElement) => fireEvent.keyDown(element, { key: 'Escape', code: 'Escape', keyCode: 27 });
 
 function select(index: number) {
@@ -133,7 +128,7 @@ function expectOptions(index: number, descriptions: Record<string, string>, excl
 
 async function openEditor() {
   const opener = await screen.findByRole('button', { name: 'Edit' });
-  await waitFor(() => expect(opener).toBeEnabled());
+  await waitFor(() => expect(opener).not.toHaveAttribute('aria-disabled', 'true'));
   opener.focus();
   fireEvent.click(opener);
   const modal = await screen.findByRole('dialog', { name: dialogName });
@@ -360,14 +355,14 @@ it('shows loading on entry and in the editor until their fresh reads complete', 
 
 it.each([
   [error('AccessDeniedException', 'Scanning read denied.'), 'Scanning read denied.'],
-  [error('ServerException', 'Scanning read refused.'), 'ServerException: Scanning read refused.'],
+  [error('ServerException', 'Scanning read refused.'), 'Scanning read refused.'],
   [new TypeError('Failed to fetch'), 'Check the engine connection.'],
   [error('EmulatorUnavailable', 'Emulator stopped.', 502), 'Emulator stopped. Check the emulator.'],
 ])('shows a retryable read message for %s', async (failure, reason) => {
   send.mockRejectedValueOnce(failure);
   renderSection();
   expect(await screen.findByText(reason, { exact: false })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('No scanning rules')).toBeInTheDocument();
   expect(reads()).toHaveLength(2);

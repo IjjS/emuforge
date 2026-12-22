@@ -36,8 +36,15 @@ function ScanningSection({ connection }: { connection: AreaConnection }) {
   const inFlight = useRef(false);
   const readUnavailable = failure?.kind === 'not-implemented';
   const saveUnavailable = saveFailure?.kind === 'not-implemented';
+  const editUnavailableReason =
+    readUnavailable || saveUnavailable
+      ? 'Not implemented by the emulator'
+      : failure
+        ? 'Refresh registry scanning before editing.'
+        : 'Registry scanning is loading.';
 
   function handleEdit() {
+    if (editing) return;
     setSaveFailure(undefined);
     setEditing(true);
     refresh();
@@ -88,8 +95,8 @@ function ScanningSection({ connection }: { connection: AreaConnection }) {
                   onClick={refresh}
                 />
                 <Button
-                  disabled={data === undefined || saveUnavailable || editing}
-                  disabledReason={readUnavailable || saveUnavailable ? 'Not implemented by the emulator' : undefined}
+                  disabled={data === undefined || saveUnavailable}
+                  disabledReason={editUnavailableReason}
                   onClick={handleEdit}
                 >
                   Edit
