@@ -1,4 +1,4 @@
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import createWrapper, { type TableWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -776,6 +776,20 @@ async function submitBatch(keys: string[]) {
   return modal;
 }
 
+function putResultsTable() {
+  const table = createWrapper(screen.getByRole('table', { name: 'Put results' })).findClosestTable();
+  if (!table) throw new Error('Missing Put results table.');
+  return table;
+}
+
+function expectPutResultRow(table: TableWrapper, row: number, values: readonly [string, string, string, string]) {
+  for (const [index, value] of values.entries()) {
+    const cell = table.findBodyCell(row, index + 1)?.getElement();
+    expect(cell).toBeVisible();
+    expect(cell?.textContent).toBe(value);
+  }
+}
+
 it.each(['ACTIVE', 'UPDATING'])('offers both writes while %s and sends their own stream and fields', async (status) => {
   read.mockResolvedValueOnce(found(status));
   vi.mocked(putRecord).mockResolvedValueOnce({ shardId: 'shard-1', sequenceNumber: '1' });
@@ -804,9 +818,9 @@ it.each(['ACTIVE', 'UPDATING'])('offers both writes while %s and sends their own
     [{ partitionKey: ' batch key ', data: '', explicitHashKey: '' }],
     expect.any(AbortSignal),
   );
-  const table = within(screen.getByRole('table', { name: 'Put results' }));
-  expect(table.getByText('shard-2')).toBeVisible();
-  expect(table.getByText('2')).toBeVisible();
+  const results = putResultsTable();
+  expect(results.findRows()).toHaveLength(1);
+  expectPutResultRow(results, 1, ['1', 'shard-2', '2', '-']);
 });
 
 it('preserves ordered full batch results after dismissing the success flash and while reading', async () => {
@@ -829,10 +843,10 @@ it('preserves ordered full batch results after dismissing the success flash and 
   if (dismiss === undefined) throw new Error('Missing success dismissal.');
   fireEvent.click(dismiss);
   expect(screen.queryByText(message)).not.toBeInTheDocument();
-  const results = within(screen.getByRole('table', { name: 'Put results' }));
-  const [, first, second] = results.getAllByRole('row');
-  expect(first).toHaveTextContent(`1shard-8${sequence}`);
-  expect(second).toHaveTextContent('2shard-3882');
+  const results = putResultsTable();
+  expect(results.findRows()).toHaveLength(2);
+  expectPutResultRow(results, 1, ['1', 'shard-8', sequence, '-']);
+  expectPutResultRow(results, 2, ['2', 'shard-3', '882', '-']);
   expectRecordNumber();
   expect(readRecords).toHaveBeenCalledTimes(1);
 });
@@ -852,12 +866,11 @@ it.each([
   const warnings = createWrapper().findFlashbar()?.findItemsByType('warning');
   expect(warnings).toHaveLength(1);
   expect(warnings?.[0]?.findContent()?.getElement()).toHaveTextContent(message);
-  const results = within(screen.getByRole('table', { name: 'Put results' }));
-  const [, first, ...missingRows] = results.getAllByRole('row');
-  expect(first).toHaveTextContent('1shard-5991');
-  expect(missingRows).toHaveLength(missing);
-  for (const [index, row] of missingRows.entries()) {
-    expect(row.firstElementChild).toHaveTextContent(`${index + 2}No result returned`);
+  const results = putResultsTable();
+  expect(results.findRows()).toHaveLength(missing + 1);
+  expectPutResultRow(results, 1, ['1', 'shard-5', '991', '-']);
+  for (const { record } of missingEntries) {
+    expectPutResultRow(results, record, [`${record}No result returned`, '-', '-', '-']);
   }
   expect(putRecords).toHaveBeenCalledTimes(1);
 });
@@ -871,9 +884,9 @@ it('keeps the base warning for a complete batch response with a failed entry', a
   await submitBatch(['first']);
   await findFlash('1 record submitted. Failed records: 1.');
   expect(createWrapper().findFlashbar()?.findItemsByType('warning')).toHaveLength(1);
-  const results = within(screen.getByRole('table', { name: 'Put results' }));
-  expect(results.getByText('Throttled: Try later')).toBeVisible();
-  expect(results.queryByText('No result returned')).not.toBeInTheDocument();
+  const results = putResultsTable();
+  expect(results.findRows()).toHaveLength(1);
+  expectPutResultRow(results, 1, ['1', '-', '-', 'Throttled: Try later']);
 });
 
 it('keeps a mixed response and the missing position, uses the reported failure count, and clears on stream switch', async () => {
@@ -890,12 +903,13 @@ it('keeps a mixed response and the missing position, uses the reported failure c
   const message = '3 records submitted. Failed records: 2. 1 record has no result. See Put results.';
   await findFlash(message);
   expect(createWrapper().findFlashbar()?.findItemsByType('warning')).toHaveLength(1);
-  const results = within(screen.getByRole('table', { name: 'Put results' }));
-  const [, first, second, third] = results.getAllByRole('row');
-  expect(first).toHaveTextContent('1shard-5991');
-  expect(second).toHaveTextContent('2--Throttled: <b>Try later</b>');
-  expect(second?.querySelector('b')).toBeNull();
-  expect(third?.firstElementChild).toHaveTextContent('3No result returned');
+  const results = putResultsTable();
+  const rows = results.findRows();
+  expect(rows).toHaveLength(3);
+  expectPutResultRow(results, 1, ['1', 'shard-5', '991', '-']);
+  expectPutResultRow(results, 2, ['2', '-', '-', 'Throttled: <b>Try later</b>']);
+  expect(rows[1]?.getElement().querySelector('b')).toBeNull();
+  expectPutResultRow(results, 3, ['3No result returned', '-', '-', '-']);
   expect(putRecords).toHaveBeenCalledTimes(1);
   await act(() => router.navigate(`${streamPath}?name=payments`));
   expect(screen.queryByRole('table', { name: 'Put results' })).not.toBeInTheDocument();
