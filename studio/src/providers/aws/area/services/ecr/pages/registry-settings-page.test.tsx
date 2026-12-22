@@ -139,19 +139,22 @@ function expectNotice(text: string) {
   expect(screen.getByRole('region', { name: 'Local emulator notice' })).toHaveTextContent(text);
 }
 
+function headerControls(title: string) {
+  const header = createWrapper()
+    .findAllHeaders()
+    .find((candidate) => candidate.findHeadingText().getElement().textContent === title);
+  if (header === undefined) throw new Error(`Expected the ${title} header`);
+  return within(header.getElement());
+}
+
 function follow(from: string, to: string, href: string) {
-  const content = within(screen.getByRole('region', { name: from }));
-  const link = content.getByRole('link', { name: to });
+  const link = headerControls(from).getByRole('link', { name: to });
   expect(link).toHaveAttribute('href', href);
   fireEvent.click(link);
 }
 
 function refreshReplication() {
-  const header = createWrapper()
-    .findAllHeaders()
-    .find((header) => header.findHeadingText().getElement().textContent === 'Replication');
-  if (header === undefined) throw new Error('Expected the Replication header');
-  fireEvent.click(within(header.getElement()).getByRole('button', { name: 'Refresh' }));
+  fireEvent.click(headerControls('Replication').getByRole('button', { name: 'Refresh' }));
 }
 
 function deferred<T>() {
