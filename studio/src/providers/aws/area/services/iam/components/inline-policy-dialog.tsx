@@ -8,6 +8,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { FlashItem } from '../../../components/page-flash';
@@ -257,7 +258,11 @@ export function InlinePolicyDialog({ role, mode, connection, onClose }: InlinePo
             </FormField>
           )}
           {body}
-          {failure !== undefined && <FailureAlert item={failure} />}
+          {failure !== undefined && (
+            <DialogRefusal occurrence={failure}>
+              <FailureAlert item={failure} />
+            </DialogRefusal>
+          )}
         </SpaceBetween>
       </AreaModal>
       {asking && <DiscardDialog visible onAnswer={handleDiscardAnswer} />}
