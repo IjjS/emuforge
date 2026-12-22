@@ -8,20 +8,32 @@ import { useState, type ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
 import { useDeleteResource } from '../rest-change-queries';
 
-export function RestChangeFailure({ failure, endpoint }: { failure: RequestFailure; endpoint: string | undefined }) {
+export function RestChangeFailure({
+  failure,
+  endpoint,
+  submission,
+}: {
+  failure: RequestFailure;
+  endpoint: string | undefined;
+  submission?: number;
+}) {
   const item = actionFailureItem(failure, failure.operation, endpoint);
-  return (
-    <div role="alert">
-      <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
-        {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
-          `${failure.operation} got no answer. `}
-        {item.content}
-      </Alert>
-    </div>
+  const alert = (
+    <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
+      {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
+        `${failure.operation} got no answer. `}
+      {item.content}
+    </Alert>
+  );
+  return submission === undefined ? (
+    <div role="alert">{alert}</div>
+  ) : (
+    <DialogRefusal occurrence={submission}>{alert}</DialogRefusal>
   );
 }
 
@@ -45,10 +57,13 @@ export function RestDeleteDialog({
   onDismiss,
 }: RestDeleteDialogProps) {
   const [typed, setTyped] = useState('');
+  const [submission, setSubmission] = useState(0);
   const canDelete = typed === word && change.available && !change.isPending;
 
   function handleConfirm() {
-    if (canDelete) onConfirm();
+    if (!canDelete) return;
+    setSubmission((previous) => previous + 1);
+    onConfirm();
   }
 
   function handleDismiss() {
@@ -91,7 +106,7 @@ export function RestDeleteDialog({
             }}
           />
         </FormField>
-        {change.failure && <RestChangeFailure failure={change.failure} endpoint={endpoint} />}
+        {change.failure && <RestChangeFailure failure={change.failure} endpoint={endpoint} submission={submission} />}
       </SpaceBetween>
     </AreaModal>
   );

@@ -118,7 +118,7 @@ describe('"Delete security group?"', () => {
     open();
     const dialog = await screen.findByRole('dialog');
     confirmWith(dialog);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: /Deleting security group web failed/ });
     expect(text(alert)).toContain('DependencyViolation: resource sg-a has a dependent object');
     expect(screen.getByRole('dialog')).toBe(dialog);
     expect(onDeleted).not.toHaveBeenCalled();
@@ -135,7 +135,7 @@ describe('"Delete security group?"', () => {
     open();
     const dialog = await screen.findByRole('dialog');
     confirmWith(dialog);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: /Not implemented by the emulator/ });
     expect(text(alert)).toMatch(/Not implemented by the emulator/);
     expect(text(alert)).toContain('DeleteSecurityGroup');
     expect(screen.getByRole('dialog')).toBe(dialog);
