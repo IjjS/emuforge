@@ -273,13 +273,25 @@ describe('Lambda asynchronous invocation settings', () => {
       expect(form.retry.findTrigger().getElement()).toHaveTextContent(retries === 'Not set' ? 'Unset' : retries);
       expect(form.age).toHaveValue(age === 'Not set' ? '' : age);
       act(() => form.retry.openDropdown());
-      const options = within(form.retry.findDropdown().getElement());
-      expect(options.getByText('The emulator stores 0 retry attempts.')).toBeVisible();
-      expect(options.getByText('The emulator stores 1 retry attempt.')).toBeVisible();
-      expect(options.getByText('The emulator stores 2 retry attempts.')).toBeVisible();
-      expect(options.getAllByRole('option')).toHaveLength(retries === 'Not set' ? 4 : 3);
-      if (retries === 'Not set') expect(options.getByText('Leave the retry count unset.')).toBeVisible();
-      else expect(options.queryByText('Leave the retry count unset.')).not.toBeInTheDocument();
+      const dropdown = form.retry.findDropdown();
+      for (const [value, expected] of [
+        ['0', 'The emulator stores 0 retry attempts.'],
+        ['1', 'The emulator stores 1 retry attempt.'],
+        ['2', 'The emulator stores 2 retry attempts.'],
+      ] as const) {
+        const description = dropdown.findOptionByValue(value)?.findDescription()?.getElement();
+        expect(description).toBeVisible();
+        expect(description?.textContent).toBe(expected);
+      }
+      expect(dropdown.findOptions()).toHaveLength(retries === 'Not set' ? 4 : 3);
+      const unset = dropdown.findOptionByValue('');
+      if (retries === 'Not set') {
+        const description = unset?.findDescription()?.getElement();
+        expect(description).toBeVisible();
+        expect(description?.textContent).toBe('Leave the retry count unset.');
+      } else {
+        expect(unset).toBeNull();
+      }
       act(() => form.retry.closeDropdown());
       await userEvent.click(form.cancel);
     }
