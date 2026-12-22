@@ -56,12 +56,13 @@ async function controls() {
     const data = dataField?.findControl()?.findTextarea()?.findNativeTextarea().getElement();
     const hash = hashField?.findControl()?.findInput()?.findNativeInput().getElement();
     const footer = modal?.findFooter()?.getElement();
-    if (!modal || !keyField || !dataField || !key || !data || !hash || !footer)
+    if (!modal || !keyField || !dataField || !hashField || !key || !data || !hash || !footer)
       throw new Error('Missing Put record controls.');
     return {
       modal,
       footer,
       keyField,
+      hashField,
       dataField,
       key,
       data,
@@ -101,8 +102,14 @@ it.each(['', 'k'.repeat(257)])('focuses the invalid partition key and sends noth
   expect(key).toHaveFocus();
   expect(key).toHaveAttribute('aria-invalid', 'true');
   expect(keyField.findError()?.getElement()).toHaveTextContent('1 to 256 characters.');
-  expect(keyField.findConstraint()?.getElement()).toHaveTextContent('1 to 256 characters.');
+  expect(keyField.findConstraint()).toBeNull();
+  expect(key).toHaveAccessibleDescription('1 to 256 characters.');
   expect(put).not.toHaveBeenCalled();
+
+  change(key, 'partition');
+  expect(keyField.findError()).toBeNull();
+  expect(keyField.findConstraint()?.getElement()).toHaveTextContent('1 to 256 characters.');
+  expect(key).toHaveAccessibleDescription('1 to 256 characters.');
 });
 
 it.each([
@@ -142,14 +149,21 @@ it.each([' ', '0 ', '+1', '-1', '1e2', '1.5', '01', '340282366920938463463374607
   'shows a routing field error and sends nothing for %j',
   async (value) => {
     open();
-    const { key, hash, submit } = await controls();
+    const { key, hash, hashField, submit } = await controls();
     change(key, 'partition');
     change(hash, value);
     fireEvent.click(submit);
     expect(hash).toHaveFocus();
     expect(hash).toHaveAttribute('aria-invalid', 'true');
+    expect(hashField.findError()?.getElement()).toHaveTextContent(HASH_RULE);
+    expect(hashField.findConstraint()).toBeNull();
     expect(hash).toHaveAccessibleDescription(expect.stringContaining(HASH_RULE));
     expect(put).not.toHaveBeenCalled();
+
+    change(hash, '0');
+    expect(hashField.findError()).toBeNull();
+    expect(hashField.findConstraint()?.getElement()).toHaveTextContent(HASH_RULE);
+    expect(hash).toHaveAccessibleDescription(expect.stringContaining(HASH_RULE));
   },
 );
 

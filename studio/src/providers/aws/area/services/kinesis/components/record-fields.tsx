@@ -26,7 +26,11 @@ export function RecordFields({
 }) {
   return (
     <SpaceBetween size="m">
-      <FormField label="Partition key" constraintText={PARTITION_KEY_RULE} errorText={errors.partitionKey}>
+      <FormField
+        label="Partition key"
+        constraintText={errors.partitionKey === undefined ? PARTITION_KEY_RULE : undefined}
+        errorText={errors.partitionKey}
+      >
         <Input
           value={value.partitionKey}
           readOnly={pending}
@@ -47,7 +51,7 @@ export function RecordFields({
       <FormField
         label="Explicit hash key – optional"
         description="Leave blank to use the partition key, or enter a key in the target shard’s hash key range."
-        constraintText={HASH_KEY_RULE}
+        constraintText={errors.explicitHashKey === undefined ? HASH_KEY_RULE : undefined}
         errorText={errors.explicitHashKey}
       >
         <Input

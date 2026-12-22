@@ -59,8 +59,13 @@ async function open() {
 }
 
 function row(number: number) {
-  const group = within(screen.getByRole('group', { name: `Record ${number}` }));
+  const element = screen.getByRole('group', { name: `Record ${number}` });
+  const group = within(element);
+  const [keyField, , hashField] = createWrapper(element).findAllFormFields();
+  if (!keyField || !hashField) throw new Error('Missing record fields.');
   return {
+    keyField,
+    hashField,
     key: group.getByRole('textbox', { name: 'Partition key' }),
     data: group.getByRole('textbox', { name: 'Data' }),
     hash: group.getByRole('textbox', { name: 'Explicit hash key – optional' }),
@@ -128,8 +133,17 @@ it('validates all rows together, then submits corrected rows in their original o
   change(third.key, ' keep spaces ');
   change(third.data, ' ✓ ');
   fireEvent.click(submit);
-  for (const input of [first.key, first.hash, second.key, second.hash]) {
+  const fields = [
+    { input: first.key, field: first.keyField, rule: '1 to 256 characters.' },
+    { input: first.hash, field: first.hashField, rule: HASH_RULE },
+    { input: second.key, field: second.keyField, rule: '1 to 256 characters.' },
+    { input: second.hash, field: second.hashField, rule: HASH_RULE },
+  ];
+  for (const { input, field, rule } of fields) {
     expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(field.findError()?.getElement()).toHaveTextContent(rule);
+    expect(field.findConstraint()).toBeNull();
+    expect(input).toHaveAccessibleDescription(expect.stringContaining(rule));
   }
   expect(third.key).not.toHaveAttribute('aria-invalid', 'true');
   expect(put).not.toHaveBeenCalled();
@@ -140,6 +154,11 @@ it('validates all rows together, then submits corrected rows in their original o
   change(second.key, 'second');
   change(second.data, '한글\n');
   change(second.hash, MAX_HASH);
+  for (const { input, field, rule } of fields) {
+    expect(field.findError()).toBeNull();
+    expect(field.findConstraint()?.getElement()).toHaveTextContent(rule);
+    expect(input).toHaveAccessibleDescription(expect.stringContaining(rule));
+  }
   const result: PutBatchResult = { entries: [{ record: 1 }, { record: 2 }, { record: 3 }], failedCount: 0 };
   let resolve!: (result: PutBatchResult) => void;
   put.mockReturnValueOnce(
