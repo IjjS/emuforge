@@ -95,7 +95,8 @@ export function DeleteRuleDialog({
       header="Delete pull through cache rule?"
       body={
         <>
-          Type <ValueText kind="name" value={prefix} /> to delete this rule.
+          Type <ValueText kind="name" value={prefix} /> to delete this rule. This removes the rule from your local
+          emulator. Any referenced secret or role will remain.
         </>
       }
       label="ECR repository prefix"
