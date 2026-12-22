@@ -127,7 +127,7 @@ function expectOptions(index: number, descriptions: Record<string, string>, excl
 }
 
 async function openEditor() {
-  const opener = await screen.findByRole('button', { name: 'Edit registry scanning', exact: true });
+  const opener = await screen.findByRole('button', { name: 'Edit registry scanning' });
   await waitFor(() => expect(opener).not.toHaveAttribute('aria-disabled', 'true'));
   opener.focus();
   fireEvent.click(opener);
@@ -362,10 +362,7 @@ it.each([
   send.mockRejectedValueOnce(failure);
   renderSection();
   expect(await screen.findByText(reason, { exact: false })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Edit registry scanning', exact: true })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
+  expect(screen.getByRole('button', { name: 'Edit registry scanning' })).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('No scanning rules')).toBeInTheDocument();
   expect(reads()).toHaveLength(2);
@@ -381,10 +378,7 @@ it('shows the named 501 inside the editor and makes the read and edit actions un
   expect(save()).toBeDisabled();
   click('Cancel');
   expect(refresh()).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('button', { name: 'Edit registry scanning', exact: true })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
+  expect(screen.getByRole('button', { name: 'Edit registry scanning' })).toHaveAttribute('aria-disabled', 'true');
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });
 
@@ -416,10 +410,7 @@ it('names a write 501, preserves the draft, and leaves Save changes and Edit una
   expect(filterField(1)).toHaveValue('draft');
   expect(save()).toBeDisabled();
   click('Cancel');
-  expect(screen.getByRole('button', { name: 'Edit registry scanning', exact: true })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
+  expect(screen.getByRole('button', { name: 'Edit registry scanning' })).toHaveAttribute('aria-disabled', 'true');
   expect(refresh()).toBeEnabled();
   expect(writes()).toHaveLength(1);
 });
