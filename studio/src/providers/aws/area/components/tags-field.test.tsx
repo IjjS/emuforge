@@ -211,3 +211,21 @@ it('uses the supplied heading and button text with the same limit and row behavi
   expect(add).not.toHaveAttribute('aria-disabled', 'true');
   expect(screen.queryByText(LIMIT_REASON)).toBeNull();
 });
+
+it('numbers opted-in removals for identical rows, removes the chosen row and renumbers survivors', () => {
+  const identical = { key: 'same', value: '' };
+  function NumberedField() {
+    const [rows, setRows] = useState([identical, identical, { key: 'last', value: 'last value' }]);
+    return <TagsField rows={rows} onChange={setRows} numberRemoveButtons />;
+  }
+  const { container } = render(<NumberedField />);
+  const editor = createWrapper(container).findAttributeEditor();
+  expect(editor?.findRows()).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove tag 2' }));
+  expect(screen.queryByRole('button', { name: 'Remove tag 3' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Remove tag 1' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Remove tag 2' })).toBeVisible();
+  expect(keyFields().map((field) => (field as HTMLInputElement).value)).toEqual(['same', 'last']);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove tag 2' }));
+  expect(keyFields().map((field) => (field as HTMLInputElement).value)).toEqual(['same']);
+});

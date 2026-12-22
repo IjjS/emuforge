@@ -30,17 +30,17 @@ it.each([
   });
 });
 
-it('adds exactly the two screens at the end and keeps the other ECR entry destinations', () => {
+it('keeps both rule routes and lists ECR destinations and marks in navigation order', () => {
   const entries = ENTRIES.flatMap((group) => group.entries);
   const links = entryLinks(entries, AREA_SCREENS, '/ecr');
-  expect(links.map(({ text, info }) => [text, info])).toEqual([
-    ['Repositories', undefined],
-    ['Pull through cache rules', undefined],
-    ['Images', 'No screen yet'],
-    ['Pull time update exclusions', 'No screen yet'],
-    ['Repository creation templates', 'No screen yet'],
+  expect(links.map(({ text, href, info }) => [text, href, info])).toEqual([
+    ['Repositories', '/aws/ecr/repositories', undefined],
+    ['Pull through cache rules', path, undefined],
+    ['Repository creation templates', '/aws/ecr/repository-creation-templates', undefined],
+    ['Images', '/aws/ecr/images', 'No screen yet'],
+    ['Pull time update exclusions', '/aws/ecr/pull-time-update-exclusions', 'No screen yet'],
   ]);
   expect(areaPage('/aws/ecr')).toMatchObject({ kind: 'landing' });
-  expect(SCREENS.slice(-2).map((screen) => screen.paths)).toEqual([[path], [`${path}/create`]]);
-  expect(SCREENS.filter((screen) => screen.paths.some((route) => route.startsWith(path)))).toHaveLength(2);
+  const ruleScreens = SCREENS.filter((screen) => screen.paths.some((route) => route.startsWith(path)));
+  expect(ruleScreens.map((screen) => screen.paths)).toEqual([[path], [`${path}/create`]]);
 });
