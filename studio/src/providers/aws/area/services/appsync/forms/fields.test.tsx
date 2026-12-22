@@ -253,9 +253,12 @@ it('sends explicit false and zero', () => {
 
 it('seeds every writable value, immutable context and the ordered atypical row on edit', () => {
   const { submit, sent } = open(POPULATED);
-  expect(
-    screen.getByText('Saving replaces the API settings. Clear an optional setting to remove it.'),
-  ).toBeInTheDocument();
+  expect(screen.getAllByText('Saving replaces the API settings. Clear an optional setting to remove it.')).toHaveLength(
+    1,
+  );
+  expect(screen.queryByText('Optional settings you leave blank are omitted.')).not.toBeInTheDocument();
+  expect(screen.getByText(/The update omits cleared settings, removing the execution role/)).toBeInTheDocument();
+  expect(screen.getByText(/The update omits cleared logging settings/)).toBeInTheDocument();
   expect(input('Name')).toHaveValue('');
   expect(input('Owner contact')).toHaveValue('');
   expect(input('App client ID regex')).toHaveValue('^client$');

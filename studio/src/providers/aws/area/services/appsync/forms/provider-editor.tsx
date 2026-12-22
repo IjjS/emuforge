@@ -39,7 +39,7 @@ export function ProviderEditor({ path, primary, value, starting, onChange, state
         }}
       />
       {authenticationType === 'AMAZON_COGNITO_USER_POOLS' && (
-        <>
+        <SpaceBetween size="m">
           <HeldChoice
             label="User pool"
             things="user pools"
@@ -75,10 +75,10 @@ export function ProviderEditor({ path, primary, value, starting, onChange, state
             value={value.appIdClientRegex}
             onChange={(text) => patch({ appIdClientRegex: optionalText(text, start?.appIdClientRegex) })}
           />
-        </>
+        </SpaceBetween>
       )}
       {authenticationType === 'OPENID_CONNECT' && (
-        <>
+        <SpaceBetween size="m">
           <TextField
             path={field('issuer')}
             label="Issuer"
@@ -113,10 +113,10 @@ export function ProviderEditor({ path, primary, value, starting, onChange, state
               numeric
             />
           </ColumnLayout>
-        </>
+        </SpaceBetween>
       )}
       {authenticationType === 'AWS_LAMBDA' && (
-        <>
+        <SpaceBetween size="m">
           <HeldChoice
             label="Lambda authorizer"
             things="functions"
@@ -148,7 +148,7 @@ export function ProviderEditor({ path, primary, value, starting, onChange, state
             constraint={LAMBDA_TTL}
             numeric
           />
-        </>
+        </SpaceBetween>
       )}
     </SpaceBetween>
   );
