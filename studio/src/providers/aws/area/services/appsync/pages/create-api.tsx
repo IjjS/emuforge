@@ -145,7 +145,7 @@ export function ApiForm({
             connection={connection}
             initial={initial}
             value={draft}
-            disabled={mutation.pending}
+            pending={mutation.pending}
             validation={validation}
             onChange={setDraft}
           />

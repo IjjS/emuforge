@@ -11,6 +11,7 @@ import { IAMClient, type ListRolesCommand } from '@aws-sdk/client-iam';
 import { LambdaClient, type ListFunctionsCommand } from '@aws-sdk/client-lambda';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
@@ -367,6 +368,10 @@ it.each(failures)('shows edit read failure %# without Save', async (failure, mes
   expect(await screen.findByText(message)).toBeInTheDocument();
   expect(screen.getByText(/GetGraphqlApi/)).toBeInTheDocument();
   if (failure.kind === 'access-denied') expect(screen.getByText(/Policy refused the request/)).toBeInTheDocument();
+  if (failure.kind === 'other') {
+    const alert = within(screen.getByRole('alert'));
+    expect(alert.getByText(failure.message, { exact: false })).toBeInTheDocument();
+  }
   if (failure.kind === 'not-implemented') expect(button('Refresh')).toBeDisabled();
   else expect(button('Retry')).toBeEnabled();
   expect(screen.queryByRole('button', { name: SAVE })).not.toBeInTheDocument();
@@ -488,6 +493,27 @@ it('retains Save focus and submits only once while pending', async () => {
   await expectUpdated();
 });
 
+it('keeps Name focused and sends one update when Enter is repeated during submission', async () => {
+  const user = userEvent.setup();
+  const pending = hold();
+  update.mockReturnValueOnce(pending.promise);
+  await openEdit();
+  const name = field('Name');
+  await user.type(name, ' revised');
+  expect(name).toHaveFocus();
+
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(name).toHaveAttribute('readonly'));
+  expect(name).toBeEnabled();
+  expect(name).toHaveFocus();
+  await user.keyboard('{Enter}{Enter}');
+  expect(name).toHaveFocus();
+  expect(update).toHaveBeenCalledOnce();
+
+  await act(() => pending.resolve(EMPTY));
+  await expectUpdated();
+});
+
 it('updates by route ID and opens a fresh detail read with DNS', async () => {
   get.mockResolvedValueOnce(detail()).mockResolvedValueOnce(
     detail({
@@ -567,6 +593,9 @@ it.each([
   const alert = within(await screen.findByRole('alert'));
   expect(alert.getByText(message, { exact: typeof message === 'string' })).toBeInTheDocument();
   expect(alert.getByText(/UpdateGraphqlApi/)).toBeInTheDocument();
+  if (failure.kind === 'access-denied' || failure.kind === 'other') {
+    expect(alert.getByText(failure.message, { exact: false })).toBeInTheDocument();
+  }
   expect(field('Name')).toHaveValue('Unsaved');
   expect(field('Owner contact')).toHaveValue('Keep this');
   expect(router.state.location.pathname).toBe(EDIT);
