@@ -8,6 +8,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 
 import { optional } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { nameIdentity } from '../../../components/name-identity';
 import type { TagsFieldRef } from '../../../components/tags-field';
 import { TagsField } from '../../../components/tags-field';
 import { checkTagRows } from '../../../lib/tag-rows';
@@ -107,12 +108,12 @@ export function CreateStandaloneFields({
             error={deniedMode ? 'Choose a parameter group with cluster mode off.' : undefined}
           />
           {parameterCheck.checking && <StatusIndicator type="loading">Checking parameter group</StatusIndicator>}
-          {parameterCheck.failure !== undefined && (
+          {parameterCheck.failure !== undefined && form.parameter !== undefined && (
             <ClusterReadFailure
               failure={parameterCheck.failure}
               connection={connection}
               resource="parameter groups"
-              title={`Could not check parameter group ${form.parameter?.CacheParameterGroupName ?? ''}.`}
+              title={`Could not check parameter group ${nameIdentity(form.parameter.CacheParameterGroupName)}.`}
               onRetry={parameterCheck.retry}
             />
           )}
