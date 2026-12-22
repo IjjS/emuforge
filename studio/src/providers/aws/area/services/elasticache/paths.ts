@@ -2,6 +2,8 @@ import { nameFromSegment, nameSegment } from '../../components/name-segment';
 
 export const ELASTICACHE_PATH = '/aws/elasticache';
 export const CLUSTERS_PATH = `${ELASTICACHE_PATH}/cache-clusters`;
+export const CREATE_CLUSTER_PATH = `${CLUSTERS_PATH}/create`;
+export const CREATE_CLUSTER_TITLE = 'Create cache cluster';
 const CLUSTER_PREFIX = `${CLUSTERS_PATH}/cluster`;
 export const CLUSTER_PATH = `${CLUSTER_PREFIX}/{cluster_id}`;
 
