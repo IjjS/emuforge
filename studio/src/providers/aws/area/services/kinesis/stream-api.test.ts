@@ -34,6 +34,7 @@ it.each([undefined, 'next'])(
         {
           ShardId: 'z',
           ParentShardId: 'parent',
+          AdjacentParentShardId: 'adjacent',
           HashKeyRange: { StartingHashKey: '100', EndingHashKey: '999' },
           SequenceNumberRange: { StartingSequenceNumber: '1', EndingSequenceNumber: '9' },
         },
@@ -48,7 +49,14 @@ it.each([undefined, 'next'])(
     const signal = new AbortController().signal;
     await expect(listShards(endpoint, name, token, signal)).resolves.toStrictEqual({
       items: [
-        { id: 'z', startHashKey: '100', endHashKey: '999', parentId: 'parent', closed: true },
+        {
+          id: 'z',
+          startHashKey: '100',
+          endHashKey: '999',
+          parentId: 'parent',
+          adjacentParentId: 'adjacent',
+          closed: true,
+        },
         { id: 'a', startHashKey: '0', endHashKey: '99', parentId: undefined, closed: false },
       ],
       ...(token === undefined ? { next: 'next' } : {}),
@@ -56,7 +64,7 @@ it.each([undefined, 'next'])(
     const command = send.mock.calls[0]?.[0];
     expect(command).toBeInstanceOf(ListShardsCommand);
     expect(command?.input).toStrictEqual(
-      token === undefined ? { StreamName: name, MaxResults: 25 } : { NextToken: token, MaxResults: 25 },
+      token === undefined ? { StreamName: name, MaxResults: 25 } : { NextToken: token },
     );
     expect(send.mock.calls[0]?.[1]).toEqual({ abortSignal: signal });
   },

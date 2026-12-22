@@ -14,6 +14,8 @@ import { deregisterConsumer, listConsumers } from '../consumer-api';
 import { DESCRIBE_LIMITS, describeLimits, type AccountUsage } from '../limits-api';
 import { KINESIS_KEY, READ_AGAIN_MS } from '../queries';
 import { putRecord, readRecords, startRead, type PutRecordResult } from '../records-api';
+import { mergeShards, splitShard, type ReshardAction } from '../reshard-api';
+import { RESHARD_LABELS } from '../shard-choices';
 import { listShards, listStreamTags } from '../stream-api';
 import { deleteStream, listStreams, readStream, type StreamRead } from '../streams-api';
 import { updateShardCount, updateStreamMode } from '../update-api';
@@ -38,6 +40,11 @@ vi.mock('../records-api', async (load) => ({
 vi.mock('../policy-api', async (load) => ({
   ...(await load<typeof import('../policy-api')>()),
   readResourcePolicy: async () => ({ kind: 'none' as const }),
+}));
+vi.mock('../reshard-api', async (load) => ({
+  ...(await load<typeof import('../reshard-api')>()),
+  splitShard: vi.fn(),
+  mergeShards: vi.fn(),
 }));
 vi.mock('../stream-api', async (load) => ({
   ...(await load<typeof import('../stream-api')>()),
@@ -168,6 +175,8 @@ beforeEach(() => {
     removeEventListener: () => undefined,
   }));
   read.mockResolvedValue(found());
+  vi.mocked(splitShard).mockResolvedValue(undefined);
+  vi.mocked(mergeShards).mockResolvedValue(undefined);
   limits.mockResolvedValue(accountUsage);
   remove.mockResolvedValue(undefined);
   vi.mocked(listConsumers).mockResolvedValue({ items: [] });
@@ -835,4 +844,202 @@ it('jumps from the consumer count to the Consumers section on keyboard activatio
 
   expect(heading).toHaveFocus();
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'center', behavior: 'instant' });
+});
+
+const parentShard = { id: 'orders-shard', startHashKey: '0', endHashKey: '99', parentId: undefined, closed: false };
+const adjacentShard = { ...parentShard, id: 'adjacent-shard', startHashKey: '100', endHashKey: '199' };
+const childShard = { ...parentShard, id: 'child-shard', endHashKey: '49', parentId: parentShard.id };
+const updatedUsage = { ...accountUsage, shards: { used: 6, limit: 90 } };
+
+async function reshardForm(action: ReshardAction) {
+  const title = RESHARD_LABELS[action];
+  fireEvent.click(await screen.findByRole('button', { name: title }));
+  const modal = await screen.findByRole('dialog', { name: title });
+  const scope = within(modal);
+  const selects = createWrapper(modal).findAllSelects();
+  async function pick(index: number, value: string) {
+    const select = selects[index];
+    if (!select) throw new Error('Missing reshard select.');
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue(value)).not.toBeNull());
+    select.selectOptionByValue(value);
+  }
+  await pick(0, parentShard.id);
+  if (action === 'merge') await pick(1, adjacentShard.id);
+  else fireEvent.change(scope.getByRole('textbox', { name: 'New starting hash key' }), { target: { value: '50' } });
+  return { modal, scope, confirm: () => fireEvent.click(scope.getByRole('button', { name: title })) };
+}
+
+it.each(['split', 'merge'] as const)(
+  'refreshes summary, limits, and shards immediately after %s even when active',
+  async (action) => {
+    shards.mockResolvedValue({ items: [parentShard, adjacentShard] });
+    open();
+    const dialog = await reshardForm(action);
+    const summary = deferred<StreamRead>();
+    read.mockReturnValueOnce(summary.promise);
+    limits.mockResolvedValue(updatedUsage);
+    shards.mockResolvedValue({ items: [childShard] });
+
+    dialog.confirm();
+    if (action === 'split') {
+      expect(splitShard).toHaveBeenCalledExactlyOnceWith(
+        engineOrigin,
+        'orders',
+        parentShard.id,
+        '50',
+        expect.any(AbortSignal),
+      );
+    } else {
+      expect(mergeShards).toHaveBeenCalledExactlyOnceWith(
+        engineOrigin,
+        'orders',
+        parentShard.id,
+        adjacentShard.id,
+        expect.any(AbortSignal),
+      );
+    }
+    const notice =
+      action === 'split' ? 'Split requested for orders-shard.' : 'Merge requested for orders-shard and adjacent-shard.';
+    await findFlash(notice);
+    await waitFor(() => expectVisibleCell('Shard ID', 1, childShard.id));
+    await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
+    expect(shardListingRead).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(limits).toHaveBeenCalledTimes(2);
+
+    await act(() => summary.resolve(found('ACTIVE')));
+    await findFlash(notice);
+    expectVisibleCell('Shard ID', 1, childShard.id);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shardListingRead).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('refreshes once more on settlement with the same count and drops late previous pages', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const old = deferred<Awaited<ReturnType<typeof listShards>>>();
+  let refreshing = false;
+  shards.mockImplementation(async (_endpoint, _name, token) => {
+    if (token === 'old-token') return old.promise;
+    return refreshing ? { items: [childShard] } : { items: [parentShard], next: 'old-token' };
+  });
+  read.mockResolvedValueOnce(found()).mockResolvedValueOnce(found('UPDATING'));
+  open();
+  await findShardRow();
+  const dialog = await reshardForm('split');
+  table('Shard ID')?.findPagination()?.findNextPageButton().click();
+  await waitFor(() =>
+    expect(shards).toHaveBeenLastCalledWith(engineOrigin, 'orders', 'old-token', expect.any(AbortSignal)),
+  );
+
+  refreshing = true;
+  const usage = deferred<AccountUsage>();
+  limits.mockReturnValueOnce(usage.promise);
+  dialog.confirm();
+  expect(await screen.findByText('Updating')).toBeVisible();
+  await waitFor(() => expectVisibleCell('Shard ID', 1, childShard.id));
+  expect(shardListingRead).toHaveBeenCalledTimes(3);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Loading account limits')).toBeVisible();
+
+  const finalChild = { ...childShard, id: 'final-child' };
+  shards.mockResolvedValue({ items: [finalChild] });
+  limits.mockResolvedValue(updatedUsage);
+  await poll();
+  await waitFor(() => expectVisibleCell('Shard ID', 1, finalChild.id));
+  await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
+  expect(shardListingRead).toHaveBeenCalledTimes(4);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(3);
+  expect(limits).toHaveBeenCalledTimes(3);
+
+  await act(() => {
+    old.resolve({ items: [{ ...parentShard, id: 'stale-shard' }], next: 'stale-token' });
+    usage.resolve(accountUsage);
+  });
+  await findFlash('Split requested for orders-shard.');
+  expectVisibleCell('Shard ID', 1, finalChild.id);
+  expectUsage(SHARD_USAGE, '6 of 90');
+});
+
+it('refreshes Records choices with a closed parent and children while continuing the same read', async () => {
+  open();
+  await findShardRow();
+  await showRecords();
+  const dialog = await reshardForm('split');
+  shards.mockImplementation(async (_at, _name, token) =>
+    token === undefined ? { items: [{ ...parentShard, closed: true }], next: 'child' } : { items: [childShard] },
+  );
+  dialog.confirm();
+  await findFlash('Split requested for orders-shard.');
+  await waitFor(() => expectVisibleCell('Shard ID', 2, 'Closed'));
+
+  const select = createWrapper().findSelect();
+  if (!select) throw new Error('Missing Records shard select.');
+  expect(select.findTrigger().getElement()).toHaveTextContent(parentShard.id);
+  select.openDropdown();
+  const dropdown = select.findDropdown();
+  await waitFor(() => expect(dropdown.findOptionByValue(parentShard.id)?.getElement()).toHaveTextContent('Closed'));
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await waitFor(() => expect(dropdown.findOptionByValue(childShard.id)?.getElement()).toHaveTextContent('Open'));
+  act(() => select.closeDropdown());
+
+  fireEvent.click(screen.getByRole('button', { name: 'Read more' }));
+  expect(startRead).toHaveBeenCalledTimes(1);
+  expect(readRecords).toHaveBeenLastCalledWith(engineOrigin, 'next', expect.any(AbortSignal));
+  expect(select.findTrigger().getElement()).toHaveTextContent(parentShard.id);
+});
+
+it('keeps resharding available when the limits read has failed and when usage is at the ceiling', async () => {
+  limits.mockRejectedValueOnce(new RequestError({ kind: 'other', operation: DESCRIBE_LIMITS, code: 'Unavailable' }));
+  open();
+  const dialog = await reshardForm('split');
+  expect(await dialog.scope.findByText('DescribeLimits failed')).toBeVisible();
+  limits.mockResolvedValueOnce({ ...accountUsage, shards: { used: 90, limit: 90 } });
+  fireEvent.click(dialog.scope.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expectUsage(SHARD_USAGE, '90 of 90', dialog.modal));
+  dialog.confirm();
+  await findFlash('Split requested for orders-shard.');
+});
+
+it('leaves an unsupported reshard action visible and unavailable after dismissing its refusal', async () => {
+  vi.mocked(splitShard).mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'SplitShard' }));
+  open();
+  const dialog = await reshardForm('split');
+  dialog.confirm();
+  expect(await dialog.scope.findByText('Not implemented by the emulator')).toBeVisible();
+  fireEvent.click(dialog.scope.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('button', { name: 'Split shard' })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: 'Merge shards' })).toBeEnabled();
+});
+
+it('drops an in-flight reshard refresh when switching streams', async () => {
+  const summary = deferred<StreamRead>();
+  const staleShards = deferred<Awaited<ReturnType<typeof listShards>>>();
+  const staleUsage = deferred<AccountUsage>();
+  const router = open();
+  const dialog = await reshardForm('split');
+  read.mockReturnValueOnce(summary.promise);
+  limits.mockReturnValueOnce(staleUsage.promise);
+  shards.mockImplementation(async (_at, name) =>
+    name === 'orders' ? staleShards.promise : { items: [{ ...parentShard, id: 'payments-shard' }] },
+  );
+  dialog.confirm();
+  await findFlash('Split requested for orders-shard.');
+  expect(await screen.findByText('Loading account limits')).toBeVisible();
+  read.mockResolvedValue(found('ACTIVE', 'payments'));
+  limits.mockResolvedValue(updatedUsage);
+  await act(() => router.navigate(`${streamPath}?name=payments`));
+  await waitFor(() => expectVisibleCell('Shard ID', 1, 'payments-shard'));
+  await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
+  await act(() => {
+    summary.resolve(found());
+    staleShards.resolve({ items: [childShard] });
+    staleUsage.resolve(accountUsage);
+  });
+  expectVisibleCell('Shard ID', 1, 'payments-shard');
+  expect(screen.queryByText('Split requested for orders-shard.')).not.toBeInTheDocument();
+  expectUsage(SHARD_USAGE, '6 of 90');
+  const recordShard = createWrapper().findSelect()?.findTrigger().getElement();
+  await waitFor(() => expect(recordShard).toHaveTextContent('payments-shard'));
 });

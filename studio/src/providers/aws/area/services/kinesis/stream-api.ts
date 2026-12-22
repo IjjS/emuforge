@@ -15,6 +15,7 @@ export interface StreamShard {
   startHashKey: string | undefined;
   endHashKey: string | undefined;
   parentId: string | undefined;
+  adjacentParentId?: string;
   closed: boolean;
 }
 
@@ -24,10 +25,9 @@ export async function listShards(
   token: string | undefined,
   signal: AbortSignal,
 ): Promise<TokenPage<StreamShard>> {
-  const command = new ListShardsCommand({
-    MaxResults: 25,
-    ...(token === undefined ? { StreamName: name } : { NextToken: token }),
-  });
+  const command = new ListShardsCommand(
+    token === undefined ? { StreamName: name, MaxResults: 25 } : { NextToken: token },
+  );
   const answer = await sendRequest(
     STREAM_OPERATIONS.listShards,
     (abortSignal) => kinesisClient(endpoint).send(command, { abortSignal }),
@@ -42,6 +42,7 @@ export async function listShards(
             startHashKey: shard.HashKeyRange?.StartingHashKey,
             endHashKey: shard.HashKeyRange?.EndingHashKey,
             parentId: shard.ParentShardId,
+            ...(shard.AdjacentParentShardId === undefined ? {} : { adjacentParentId: shard.AdjacentParentShardId }),
             closed: shard.SequenceNumberRange?.EndingSequenceNumber !== undefined,
           },
         ],
