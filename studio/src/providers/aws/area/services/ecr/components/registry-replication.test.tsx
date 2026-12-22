@@ -466,7 +466,8 @@ it.each([
   const body = await openEditor();
   addPrefix('prod*');
   fireEvent.click(save());
-  const alert = await body.findByRole('alert');
+  const alert = await body.findByRole('group', { name: /Could not save replication/ });
+  expect(alert).toHaveFocus();
   expect(alert).toHaveTextContent('Could not save replication.');
   expect(alert).toHaveTextContent(code);
   expect(alert).toHaveTextContent(reason);
@@ -482,7 +483,9 @@ it('names the write operation on 501 and leaves its action unavailable', async (
   const body = await openEditor();
   addRule();
   fireEvent.click(save());
-  expect(await body.findByRole('alert')).toHaveTextContent(/501 Not Implemented for PutReplicationConfiguration/);
+  expect(await body.findByRole('group', { name: /Not implemented by the emulator/ })).toHaveTextContent(
+    /501 Not Implemented for PutReplicationConfiguration/,
+  );
   expect(save()).toHaveAttribute('aria-disabled', 'true');
   expect(save()).toHaveAccessibleDescription('PutReplicationConfiguration is not implemented by the emulator.');
   fireEvent.click(save());
@@ -504,7 +507,7 @@ it('names the unavailable write on the clear rules confirmation', async () => {
   enter(textField('To confirm, type “clear” in the field.', confirmation), 'clear');
   const clear = confirmation.getByRole('button', { name: 'Clear rules' });
   fireEvent.click(clear);
-  expect(await confirmation.findByRole('alert')).toHaveTextContent(
+  expect(await confirmation.findByRole('group', { name: /Not implemented by the emulator/ })).toHaveTextContent(
     /501 Not Implemented for PutReplicationConfiguration/,
   );
   expect(clear).toHaveAttribute('aria-disabled', 'true');

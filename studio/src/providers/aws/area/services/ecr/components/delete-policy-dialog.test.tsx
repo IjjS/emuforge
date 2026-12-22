@@ -128,7 +128,8 @@ it.each([
   send.mockRejectedValueOnce({ name: code, message, $fault: 'client', $metadata: { httpStatusCode: 400 } });
   const { confirm, dialog, deleted, unavailable } = await mount(kind);
   confirm();
-  const feedback = await within(dialog).findByRole('alert');
+  const feedback = await within(dialog).findByRole('group', { name: (name) => name.includes(operation) });
+  expect(feedback).toHaveFocus();
   expect(feedback).toHaveTextContent(operation);
   expect(feedback).toHaveTextContent(code);
   expect(feedback).toHaveTextContent(message);

@@ -285,7 +285,7 @@ it('registers the exact ARN selected from roles and users and preserves a duplic
   act(() => select.selectOptionByValue(userArn));
   fireEvent.click(submit);
   expect(await within(dialog).findByText('Could not register exclusion.')).toBeVisible();
-  expect(within(dialog).getByRole('alert')).toHaveTextContent(
+  expect(within(dialog).getByRole('group', { name: /Could not register exclusion/ })).toHaveTextContent(
     'ExclusionAlreadyExistsException: Exclusion already registered',
   );
   expect(select.findTrigger().getElement()).toHaveTextContent(userArn);
@@ -363,9 +363,9 @@ describe.each(['register', 'remove'] as const)('%s dialog', (kind) => {
     expect(writes().map(({ input }) => input)).toEqual([{ principalArn: arn }]);
 
     await act(async () => write.reject(refusal('AccessDeniedException', 'The engine refused this principal.', 403)));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'AccessDeniedException: The engine refused this principal.',
-    );
+    expect(
+      await within(dialog).findByRole('group', { name: (name) => name.includes('The engine refused this principal.') }),
+    ).toHaveTextContent('AccessDeniedException: The engine refused this principal.');
     if (kind === 'register') expect(picker(dialog).findTrigger().getElement()).toHaveTextContent(arn);
     else expect(within(dialog).getByRole('textbox')).toHaveValue('remove');
     expect(submit).not.toHaveAttribute('aria-disabled', 'true');
@@ -381,7 +381,7 @@ describe.each(['register', 'remove'] as const)('%s dialog', (kind) => {
     const { dialog, submit, writes } = await prepareWrite(kind);
     fireEvent.click(submit);
     expect(await within(dialog).findByText('Not implemented by the emulator')).toBeVisible();
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(operation);
+    expect(within(dialog).getByRole('group', { name: /Not implemented by the emulator/ })).toHaveTextContent(operation);
     expectDisabled(submit);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());

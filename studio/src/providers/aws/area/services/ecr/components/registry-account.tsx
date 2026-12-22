@@ -69,7 +69,7 @@ function AccountSettingRow({ connection, name }: { connection: AreaConnection; n
   const [draft, setDraft] = useState<string>();
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
-  const [writeFailure, setWriteFailure] = useState<RequestFailure>();
+  const [writeFailure, setWriteFailure] = useState<{ failure: RequestFailure }>();
   const [writeUnavailable, setWriteUnavailable] = useState(false);
 
   const scope = name === 'REGISTRY_POLICY_SCOPE';
@@ -112,7 +112,7 @@ function AccountSettingRow({ connection, name }: { connection: AreaConnection; n
     } catch (error) {
       if (signal.aborted) return;
       const failure = failureOf(error, PUT_ACCOUNT_SETTING);
-      setWriteFailure(failure);
+      setWriteFailure({ failure });
       if (failure.kind === 'not-implemented') setWriteUnavailable(true);
     } finally {
       if (!signal.aborted) {
@@ -223,7 +223,7 @@ function AccountSettingRow({ connection, name }: { connection: AreaConnection; n
                 <RadioGroup items={options} value={choice ?? null} onChange={({ detail }) => setDraft(detail.value)} />
               </FormField>
             )}
-            {writeFailure && <AccountWriteFeedback failure={writeFailure} subject={subject} endpoint={endpoint} />}
+            {writeFailure && <AccountWriteFeedback refusal={writeFailure} subject={subject} endpoint={endpoint} />}
           </SpaceBetween>
         </AreaModal>
       )}

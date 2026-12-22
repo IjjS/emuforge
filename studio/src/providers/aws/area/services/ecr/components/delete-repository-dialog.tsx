@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
@@ -26,17 +27,18 @@ export function DeleteRepositoryDialog({
   const pageSignal = usePageSignal();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const unavailable = failure?.kind === 'not-implemented';
   const item = failure && actionFailureItem(failure, DELETE_REPOSITORY, endpoint);
   const feedback = item && (
-    <div role="alert">
+    <DialogRefusal occurrence={refusal}>
       <Alert type={item.type} header={item.header}>
         {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
           `${DELETE_REPOSITORY} failed. `}
         {item.content}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
 
   async function handleConfirm() {
@@ -44,14 +46,14 @@ export function DeleteRepositoryDialog({
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
 
     try {
       await deleteRepository(endpoint, name, signal);
     } catch (error) {
       if (signal.aborted) return;
       const refusal = failureOf(error, DELETE_REPOSITORY);
-      setFailure(refusal);
+      setRefusal({ failure: refusal });
       if (refusal.kind === 'not-implemented') onUnavailable?.();
       return;
     } finally {
