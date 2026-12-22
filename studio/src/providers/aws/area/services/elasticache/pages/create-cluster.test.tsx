@@ -235,21 +235,23 @@ function chosen(label: string) {
 
 async function choose(label: string, value: string) {
   const control = select(label);
-  if (control.findTrigger().getElement().getAttribute('aria-expanded') !== 'true') control.openDropdown();
+  if (control.findTrigger().getElement().getAttribute('aria-expanded') !== 'true') {
+    await act(async () => control.openDropdown());
+  }
   await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
-  control.selectOptionByValue(value);
+  await act(async () => control.selectOptionByValue(value));
 }
 
 async function chooseSecurity(value: string) {
   const control = multi();
-  control.openDropdown();
+  await act(async () => control.openDropdown());
   await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
-  control.selectOptionByValue(value);
-  control.closeDropdown();
+  await act(async () => control.selectOptionByValue(value));
+  await act(async () => control.closeDropdown());
 }
 
 function press(name = CREATE_CLUSTER_TITLE) {
-  fireEvent.click(screen.getByRole('button', { name, exact: true }));
+  fireEvent.click(screen.getByRole('button', { name }));
 }
 
 function open() {
@@ -275,7 +277,7 @@ it.each([false, true])('opens creation from the cache cluster list (populated: %
   const { router } = renderApp(CLUSTERS_PATH);
   if (populated) await screen.findByRole('link', { name: 'existing' });
   else await screen.findByText('No cache clusters');
-  const link = screen.getByRole('link', { name: CREATE_CLUSTER_TITLE, exact: true });
+  const link = screen.getByRole('link', { name: CREATE_CLUSTER_TITLE });
   expect(link).toHaveAttribute('href', CREATE_CLUSTER_PATH);
   fireEvent.click(link);
   await screen.findByRole('heading', { level: 1, name: CREATE_CLUSTER_TITLE });
@@ -292,8 +294,12 @@ it('opens directly with the applicable notice, navigation and defaults and cance
   ).toEqual(['EmuForge', 'AWS', 'ElastiCache', 'Cache clusters', CREATE_CLUSTER_TITLE]);
   expect(page.findSideNavigation()?.findActiveLink()?.getElement()).toHaveAttribute('href', CLUSTERS_PATH);
   expect(screen.getByText('Local emulator, not AWS')).toBeInTheDocument();
+  const notice = 'These cache clusters are in your local emulator';
+  expect(await screen.findByText(notice)).toBeInTheDocument();
+  press('Close the local emulator notice');
+  expect(screen.queryByText(notice)).not.toBeInTheDocument();
   press('About the local emulator');
-  expect(screen.getByText(/cache clusters/i, { selector: 'p' })).toBeInTheDocument();
+  expect(screen.getByText(notice)).toBeInTheDocument();
   expect(screen.getByRole('radio', { name: 'Standalone' })).toBeChecked();
   expect(chosen('Placement')).toContain('Automatic');
   expect(chosen(LABELS.network)).toContain('Use default');
@@ -321,12 +327,16 @@ it('asks before discarding an edited row or field and preserves it on Keep editi
   fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
   expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   fill(LABELS.id, 'keep-this');
-  press('Cancel');
+  const cancel = screen.getByRole('button', { name: 'Cancel' });
+  act(() => cancel.focus());
+  fireEvent.click(cancel);
   dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
-  fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape', keyCode: 27 });
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  const keep = within(dialog).getByRole('button', { name: 'Keep editing' });
+  act(() => keep.focus());
+  fireEvent.keyDown(keep, { key: 'Escape', code: 'Escape', keyCode: 27 });
+  await waitFor(() => expect(cancel).toHaveFocus());
+  expect(screen.queryByRole('dialog', { name: 'Discard what you entered?' })).not.toBeInTheDocument();
   expect(input(LABELS.id)).toHaveValue('keep-this');
-  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
   press('Cancel');
   dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
@@ -356,7 +366,7 @@ it('shows field constraints before submitting and refuses malformed or missing v
     ['0', '0'],
     ['1.5', '65536'],
     ['-2', '1.25'],
-  ]) {
+  ] as const) {
     fill(LABELS.count, count);
     fill(LABELS.port, port);
     press();
@@ -367,7 +377,7 @@ it('shows field constraints before submitting and refuses malformed or missing v
   fill(LABELS.count, '1');
   fill(LABELS.port, '65535');
   press();
-  await screen.findByText(/Creation requested for/);
+  await screen.findByText(`Creation requested for a${'9'.repeat(49)}.`);
   expect(create).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ CacheClusterId: `a${'9'.repeat(49)}`, NumCacheNodes: 1, Port: 65535 }),
   );
@@ -429,18 +439,18 @@ it('reads held choices on reopening and offers loading, empty, retry, and identi
   });
   await open();
   const control = select(LABELS.subnet);
-  control.openDropdown();
+  await act(async () => control.openDropdown());
   expect(await screen.findByText('Loading subnet groups')).toBeInTheDocument();
   await act(() => first.resolve({ CacheSubnetGroups: [west] }));
   await waitFor(() =>
     expect(control.findDropdown().findOptionByValue('west-subnets')?.getElement()).toHaveTextContent('vpc-west'),
   );
-  control.closeDropdown();
-  control.openDropdown();
+  await act(async () => control.closeDropdown());
+  await act(async () => control.openDropdown());
   expect(await screen.findByText('No subnet groups available')).toBeInTheDocument();
   expect(control.findDropdown().findOptionByValue('west-subnets')).toBeNull();
-  control.closeDropdown();
-  control.openDropdown();
+  await act(async () => control.closeDropdown());
+  await act(async () => control.openDropdown());
   expect(await screen.findByText(/ReadFailed: Subnet read refused/)).toBeInTheDocument();
   press('Retry');
   await waitFor(() =>
@@ -472,7 +482,7 @@ it('deduplicates the paged engine catalogue, follows version and family pages, a
   });
   await open();
   const engines = select('Engine');
-  engines.openDropdown();
+  await act(async () => engines.openDropdown());
   await waitFor(() => expect(engines.findDropdown().findOptions()).toHaveLength(3));
   expect(engines.findDropdown().findOptionByValue('redis')?.getElement()).toHaveTextContent('Redis OSS');
   expect(engines.findDropdown().findOptionByValue('valkey')).not.toBeNull();
@@ -483,7 +493,7 @@ it('deduplicates the paged engine catalogue, follows version and family pages, a
   );
   expect(versionCalls).toEqual([{}, { Marker: 'engines-more' }, { Engine: 'redis' }]);
   const groups = select(LABELS.param);
-  groups.openDropdown();
+  await act(async () => groups.openDropdown());
   await waitFor(() =>
     expect(groups.findDropdown().findOptionByValue('extra-redis')?.getElement()).toHaveTextContent(
       'Custom Redis group',
@@ -589,11 +599,9 @@ it('constrains zones, network, discovery and same-VPC groups without losing comp
   await required();
   await chooseSecurity('sg-east');
   const security = multi();
-  security.openDropdown();
-  await waitFor(() =>
-    expect(security.findDropdown().findOptionByValue('sg-west')?.getElement()).toHaveAttribute('aria-disabled', 'true'),
-  );
-  security.closeDropdown();
+  await act(async () => security.openDropdown());
+  await waitFor(() => expect(security.findDropdown().findOptionByValue('sg-west')?.isDisabled()).toBe(true));
+  await act(async () => security.closeDropdown());
   await choose(LABELS.network, 'dual_stack');
   await choose(LABELS.discovery, 'ipv4');
   await choose('Placement', 'single');
@@ -602,13 +610,13 @@ it('constrains zones, network, discovery and same-VPC groups without losing comp
   expect(screen.getByRole('button', { name: 'Remove sg-east' })).toBeInTheDocument();
   expect(chosen('Availability zone')).toContain('east-b');
   const zone = select('Availability zone');
-  zone.openDropdown();
+  await act(async () => zone.openDropdown());
   await waitFor(() =>
     expect(zone.findDropdown().findOptionByValue('east-a')?.getElement()).toHaveTextContent('use1-az1'),
   );
   expect(zone.findDropdown().findOptionByValue('east-a')?.getElement()).toHaveTextContent('available');
   expect(zone.findDropdown().findOptionByValue('west-c')).toBeNull();
-  zone.closeDropdown();
+  await act(async () => zone.closeDropdown());
   await chooseSecurity('sg-more');
   expect(
     ec2.mock.calls.some(
@@ -624,9 +632,9 @@ it('constrains zones, network, discovery and same-VPC groups without losing comp
   expect(chosen(LABELS.discovery)).toContain('Use default');
   await choose(LABELS.network, 'ipv6');
   const discovery = select(LABELS.discovery);
-  discovery.openDropdown();
+  await act(async () => discovery.openDropdown());
   expect(discovery.findDropdown().findOptionByValue('ipv4')).toBeNull();
-  discovery.closeDropdown();
+  await act(async () => discovery.closeDropdown());
   await chooseSecurity('sg-west');
   await choose(LABELS.subnet, '');
   expect(screen.getByRole('button', { name: 'Remove sg-west' })).toBeInTheDocument();
@@ -647,15 +655,15 @@ it('ignores late security groups for a previous subnet and permits unrelated inp
   await open();
   await required();
   await choose(LABELS.subnet, 'east-subnets');
-  multi().openDropdown();
+  await act(async () => multi().openDropdown());
   expect(await screen.findByText('Loading security groups')).toBeInTheDocument();
-  multi().closeDropdown();
+  await act(async () => multi().closeDropdown());
   await choose(LABELS.subnet, 'west-subnets');
-  multi().openDropdown();
+  await act(async () => multi().openDropdown());
   expect(await screen.findByText(/ReadFailed: Groups unavailable/)).toBeInTheDocument();
   await act(() => stale.resolve({ SecurityGroups: [groups[0]] }));
   expect(multi().findDropdown().findOptionByValue('sg-east')).toBeNull();
-  multi().closeDropdown();
+  await act(async () => multi().closeDropdown());
   fill(LABELS.port, '1234');
   press();
   await screen.findByText('Creation requested for demo.');
@@ -709,7 +717,9 @@ it('sends Single zone mode and distinct ordered Per node zones together and keep
   await choose(nodeZone(2), 'east-a');
   press();
   expect(await screen.findByText('Could not create cache cluster Demo.')).toBeInTheDocument();
-  expect(screen.getByText(/InvalidParameterCombination: The supplied placement was refused/)).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'InvalidParameterCombination: The supplied placement was refused.',
+  );
   expect(create.mock.calls[0]?.[0]).toEqual({
     CacheClusterId: 'Demo',
     CacheNodeType: 'cache.t3.micro',
@@ -816,11 +826,11 @@ it('reads fresh paged membership choices and disables only the unavailable membe
   expect(screen.getByText('This asks CreateCacheCluster to add a member to the selected group.')).toBeInTheDocument();
   expect(screen.queryByText('Engine and nodes')).not.toBeInTheDocument();
   const group = select('Replication group');
-  group.openDropdown();
+  await act(async () => group.openDropdown());
   await waitFor(() => expect(group.findDropdown().findOptionByValue('group-original')).not.toBeNull());
-  group.closeDropdown();
+  await act(async () => group.closeDropdown());
   current = 'group-external';
-  group.openDropdown();
+  await act(async () => group.openDropdown());
   await waitFor(() => expect(group.findDropdown().findOptionByValue('group-external')).not.toBeNull());
   expect(group.findDropdown().findOptionByValue('group-original')).toBeNull();
   press('Load more');
@@ -875,13 +885,15 @@ it('clears a masked token on submission, redacts reflected refusals, and keeps n
   expect(router.state.location.search).toBe('');
   expect(router.state.location.state).toBeNull();
   await act(() => response.reject(refusal('CacheClusterAlreadyExists', `Reflected attempt with ${token}.`)));
-  expect(await screen.findByText(/CacheClusterAlreadyExists: Reflected attempt with \[redacted\]/)).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'CacheClusterAlreadyExists: Reflected attempt with [redacted].',
+  );
   expect(document.body).not.toHaveTextContent(token);
   expect(input(LABELS.id)).toHaveValue('Demo');
   expect(input(LABELS.type)).toHaveValue('cache.t3.micro');
   fill(LABELS.id, 'Corrected');
   press();
-  expect(await screen.findByText(/InvalidParameterValue: Node type invalid/)).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent('InvalidParameterValue: Node type invalid.');
   expect(input(LABELS.id)).toHaveValue('Corrected');
   fill(LABELS.type, 'cache.m5.large');
   press();
@@ -954,7 +966,7 @@ it('keeps the accepted write visible when the returned cluster detail cannot be 
   const { router } = await open();
   await required();
   press();
-  expect(await screen.findByText('Could not load cache cluster demo.')).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load cache cluster demo.');
   expect(screen.getByText('Creation requested for demo.')).toBeInTheDocument();
   expect(router.state.location.pathname).toBe(clusterPath('demo'));
   expect(create).toHaveBeenCalledTimes(1);

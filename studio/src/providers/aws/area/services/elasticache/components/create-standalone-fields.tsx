@@ -88,7 +88,6 @@ export function CreateStandaloneFields({
             checking={versionPending}
             error={tried && form.version === undefined ? 'Choose engine version.' : undefined}
           />
-          {versionPending && <StatusIndicator type="loading">Checking engine version</StatusIndicator>}
           {versionCheck.failure !== undefined && (
             <ClusterReadFailure
               failure={versionCheck.failure}
