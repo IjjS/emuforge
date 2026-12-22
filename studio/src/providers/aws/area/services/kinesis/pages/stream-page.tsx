@@ -25,19 +25,28 @@ import {
   type EncryptionFailures,
 } from '../components/encryption-actions';
 import { EncryptionKeyDialog, StopEncryptionDialog } from '../components/encryption-dialog';
+import { MetricsDialog } from '../components/metrics-dialog';
 import { PutRecordDialog } from '../components/put-record-dialog';
+import { RecordSizeDialog } from '../components/record-size-dialog';
 import { RecordsSection } from '../components/records-section';
 import { ShardsTable } from '../components/shards-table';
 import { StreamActions } from '../components/stream-actions';
 import { StreamDetails, StreamReadFailure } from '../components/stream-details';
 import { TagsTable } from '../components/tags-table';
+import { WarmDialog } from '../components/warm-dialog';
 import { useConsumerListing } from '../consumer-queries';
 import { isInBetween, isReady } from '../format';
 import { STREAMS_PATH, streamName } from '../paths';
 import { useStream } from '../queries';
+import { settingUnavailableReason, type StreamSetting } from '../settings-state';
 import { useShardListing, useStreamTags } from '../stream-queries';
 import { isMissingKinesisResource } from '../streams-api';
 import { useSettingsChanges } from './settings-changes';
+
+type SettingEdit =
+  | { setting: 'recordSize'; arn: string; initial: number }
+  | { setting: 'metrics'; arn: string }
+  | { setting: 'warm'; arn: string; initial: number };
 
 type EncryptionEdit = { action: EncryptionAction; arn: string; reference: string | undefined };
 
@@ -76,6 +85,8 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const displayedStream = displayedRead?.found === true ? displayedRead.stream : undefined;
   const [encryption, setEncryption] = useState<EncryptionEdit>();
   const [encryptionFailures, setEncryptionFailures] = useState<EncryptionFailures>({});
+  const [edit, setEdit] = useState<SettingEdit>();
+  const [settingFailures, setSettingFailures] = useState<Partial<Record<StreamSetting, RequestFailure>>>({});
   const [missingRefusal, setMissingRefusal] = useState<RequestFailure>();
   const [putOpen, setPutOpen] = useState(false);
   const [putUnavailable, setPutUnavailable] = useState(false);
@@ -109,7 +120,31 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const encryptionReason = encryptionUnavailableReason(stream);
   const currentReference = stream?.encryptionType === 'KMS' ? stream.keyId : undefined;
   const streamMissing = reading.value?.found === false;
-  if (encryption !== undefined && streamMissing) setEncryption(undefined);
+  if (streamMissing) {
+    if (encryption !== undefined) setEncryption(undefined);
+    if (edit !== undefined) setEdit(undefined);
+  }
+
+  function handleOpenSetting(setting: StreamSetting) {
+    if (stream === undefined || !stream.arn || settingUnavailableReason(setting, stream) !== undefined) return;
+    const { arn, maxRecordSizeInKiB, warmThroughput } = stream;
+    setMissingRefusal(undefined);
+    if (setting === 'metrics') setEdit({ setting, arn });
+    if (setting === 'recordSize' && maxRecordSizeInKiB !== undefined) {
+      setEdit({ setting, arn, initial: maxRecordSizeInKiB });
+    }
+    if (setting === 'warm' && warmThroughput?.target !== undefined) {
+      setEdit({ setting, arn, initial: warmThroughput.target });
+    }
+  }
+
+  function handleSettingFailure(failure: RequestFailure) {
+    if (edit !== undefined && failure.kind === 'not-implemented') {
+      setSettingFailures((current) => ({ ...current, [edit.setting]: failure }));
+    }
+    if (isMissingKinesisResource(failure)) setMissingRefusal(failure);
+    settings.onFailure(failure);
+  }
 
   function handleOpenEncryption(action: EncryptionAction) {
     if (!stream?.arn || encryptionReason !== undefined) return;
@@ -160,6 +195,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
       <SpaceBetween size="l">
         <StreamDetails
           stream={displayedStream}
+          settingControls={{ failures: settingFailures, onOpen: handleOpenSetting }}
           encryptionActions={
             <EncryptionActions stream={displayedStream} failures={encryptionFailures} onOpen={handleOpenEncryption} />
           }
@@ -202,6 +238,73 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
           onFailure: handleEncryptionFailure,
           onDismiss: () => setEncryption(undefined),
         };
+
+  let changeDialog;
+  if (edit !== undefined && !streamMissing) {
+    const reason = settingUnavailableReason(edit.setting, stream);
+    const arnChanged = stream?.arn !== edit.arn;
+    const dialog = {
+      name,
+      arn: edit.arn,
+      onDismiss: () => setEdit(undefined),
+      onSaved: (message: string) => {
+        setMissingRefusal(undefined);
+        setEdit(undefined);
+        settings.onSaved(message);
+      },
+      onFailure: handleSettingFailure,
+    };
+
+    switch (edit.setting) {
+      case 'recordSize':
+        changeDialog = (
+          <RecordSizeDialog
+            {...dialog}
+            endpoint={endpoint}
+            size={edit.initial}
+            unavailableReason={
+              reason ??
+              (arnChanged || stream?.maxRecordSizeInKiB !== edit.initial
+                ? 'Largest record size changed. Reopen the dialog to edit the current size.'
+                : undefined)
+            }
+          />
+        );
+        break;
+      case 'metrics':
+        changeDialog = (
+          <MetricsDialog
+            {...dialog}
+            connection={connection}
+            current={stream?.shardLevelMetrics}
+            unavailableReason={
+              reason ?? (arnChanged ? 'The stream changed. Reopen the dialog to edit the current metrics.' : undefined)
+            }
+            reading={reading.loading}
+            readFailure={reading.failure}
+            onRetry={refresh}
+            onPartialSave={settings.onPartialSave}
+          />
+        );
+        break;
+      case 'warm':
+        changeDialog = (
+          <WarmDialog
+            {...dialog}
+            connection={connection}
+            target={edit.initial}
+            unavailableReason={
+              reason ??
+              (arnChanged || stream?.warmThroughput?.target !== edit.initial
+                ? 'Target throughput changed. Reopen the dialog to edit the current target.'
+                : undefined)
+            }
+            onLookupUnavailable={handleSettingFailure}
+          />
+        );
+        break;
+    }
+  }
 
   return (
     <ContentLayout
@@ -249,6 +352,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
           onLookupUnavailable={(failure) => setEncryptionFailures((current) => ({ ...current, key: failure }))}
         />
       )}
+      {changeDialog}
       {putOpen && (
         <PutRecordDialog
           connection={connection}

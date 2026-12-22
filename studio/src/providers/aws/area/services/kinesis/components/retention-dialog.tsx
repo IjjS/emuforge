@@ -27,6 +27,7 @@ interface StreamChangeDialogProps extends Omit<StreamChangeProps, 'name'> {
   save: (endpoint: string, signal: AbortSignal) => Promise<string | undefined>;
   partialFailure?: string | undefined;
   showPartialFailureReason?: boolean;
+  partialFailureType?: 'error' | 'warning';
   submitLabel?: string;
   onFailure?: (failure: RequestFailure) => void;
   fields: (pending: boolean) => ReactNode;
@@ -42,6 +43,7 @@ export function StreamChangeDialog({
   save,
   partialFailure,
   showPartialFailureReason = false,
+  partialFailureType = 'error',
   submitLabel = 'Save',
   onFailure,
   fields,
@@ -108,7 +110,7 @@ export function StreamChangeDialog({
       >
         <SpaceBetween size="m">
           {fields(pending)}
-          {partialFailure !== undefined && <Alert type="error">{partialFailure}</Alert>}
+          {partialFailure !== undefined && <Alert type={partialFailureType}>{partialFailure}</Alert>}
           {item !== undefined &&
             (partialFailure === undefined || showPartialFailureReason || failure?.kind === 'not-implemented') && (
               <Alert header={item.header} type={item.type === 'info' ? 'info' : 'error'}>
@@ -129,13 +131,14 @@ interface NumberFieldProps {
   rule: string;
   value: string;
   invalid: boolean;
+  error?: string;
   pending: boolean;
   onChange: (value: string) => void;
 }
 
-export function ChangeNumberField({ label, rule, value, invalid, pending, onChange }: NumberFieldProps) {
+export function ChangeNumberField({ label, rule, value, invalid, error = rule, pending, onChange }: NumberFieldProps) {
   return (
-    <FormField label={label} constraintText={rule} errorText={invalid ? rule : undefined}>
+    <FormField label={label} constraintText={rule} errorText={invalid ? error : undefined}>
       <Input value={value} inputMode="numeric" readOnly={pending} onChange={({ detail }) => onChange(detail.value)} />
     </FormField>
   );

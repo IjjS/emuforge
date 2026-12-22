@@ -10,6 +10,7 @@ import {
 } from '../../components/use-token-listing';
 import { isInBetween } from './format';
 import { isStreamName } from './paths';
+import { readAccountSettings, SETTINGS_OPERATIONS } from './settings-updates';
 import { listStreams, readStream, OPERATIONS, type StreamRow } from './streams-api';
 
 export const KINESIS_KEY = ['aws', 'kinesis'] as const;
@@ -85,6 +86,23 @@ export function useStream(endpoint: string | undefined, name: string, { poll = t
     failure: query.isError ? failureOf(query.error, OPERATIONS.describeStreamSummary) : undefined,
     loading: valid && query.isPending,
     refresh: () => setGeneration((current) => current + 1),
+  };
+}
+
+export function useWarmAccountSettings(endpoint: string | undefined) {
+  const [mount] = useState(() => (mounts += 1));
+  const [generation, setGeneration] = useState(0);
+  const query = useQuery({
+    queryKey: [...KINESIS_KEY, 'account-settings', endpoint, mount, generation],
+    queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : readAccountSettings(endpoint, signal)),
+    gcTime: 0,
+    retry: false,
+  });
+  return {
+    status: query.data?.commitmentStatus,
+    loading: query.isPending,
+    failure: query.isError ? failureOf(query.error, SETTINGS_OPERATIONS.accountSettings) : undefined,
+    retry: () => setGeneration((current) => current + 1),
   };
 }
 

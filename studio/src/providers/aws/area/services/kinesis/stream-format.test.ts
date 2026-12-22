@@ -34,7 +34,7 @@ it('labels known encryption types, preserves an unknown one, and marks absence',
 });
 
 it('shows no metrics or lists their names in order', () => {
-  expect(shardMetricsText(undefined)).toBe('None');
+  expect(shardMetricsText(undefined)).toBe('-');
   expect(shardMetricsText([])).toBe('None');
   expect(shardMetricsText(['OutgoingBytes', 'IncomingBytes'])).toBe('OutgoingBytes, IncomingBytes');
 });

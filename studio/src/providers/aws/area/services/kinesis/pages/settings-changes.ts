@@ -7,12 +7,17 @@ export function useSettingsChanges(name: string, refresh: () => void) {
   const flash = usePageFlash();
   const invalidate = useInvalidateStreamReads();
 
+  function refreshChanges() {
+    invalidate(name);
+    refresh();
+  }
+
   return {
     onSaved: (message: string) => {
       flash.show([{ type: 'success', content: message }]);
-      invalidate(name);
-      refresh();
+      refreshChanges();
     },
+    onPartialSave: refreshChanges,
     onFailure: (failure: RequestFailure) => {
       if (isMissingKinesisResource(failure)) refresh();
     },
