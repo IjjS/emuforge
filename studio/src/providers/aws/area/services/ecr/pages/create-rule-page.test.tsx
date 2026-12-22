@@ -145,16 +145,26 @@ function fillRequired() {
 }
 
 it('marks optional fields, states constraints and focuses the first invalid field in input order', () => {
-  const { resources } = open();
+  const { resources, select } = open();
   expect(resources).toHaveBeenCalledWith({ word: 'pull through cache rules' });
-  for (const label of [
+  const optionalMarkers = screen.getAllByText('- optional');
+  for (const marker of optionalMarkers) expect(marker).toBeVisible();
+  expect(optionalMarkers.map((marker) => marker.closest('label')?.textContent)).toEqual([
     'Upstream registry - optional',
     upstreamLabel,
     'Credential ARN - optional',
     'Custom role ARN - optional',
-  ]) {
-    expect(screen.getByText(label)).toBeVisible();
-  }
+  ]);
+  expect(select(0).findTrigger().getElement()).toHaveAccessibleName(
+    expect.stringMatching(/^Upstream registry - optional /),
+  );
+  const credential = select(1).findTrigger().getElement();
+  expect(credential).toHaveAccessibleName('Credential ARN - optional None Omit the credential ARN.');
+  expect(credential).toHaveAccessibleDescription('Lists secrets whose names start with ecr-pullthroughcache/.');
+  expect(screen.queryByText('A stored credential can only be replaced.')).not.toBeInTheDocument();
+  expect(select(2).findTrigger().getElement()).toHaveAccessibleName(
+    'Custom role ARN - optional None Omit the custom role ARN.',
+  );
   expect(field(prefixLabel)).toHaveAccessibleDescription(PREFIX_RULE);
   expect(field(upstreamLabel)).toHaveAccessibleDescription(PREFIX_RULE);
   expect(field(hostLabel)).toHaveAccessibleDescription('Enter a registry host such as public.ecr.aws.');
@@ -192,7 +202,7 @@ it('offers the nine described registry types and leaves the host and authenticat
   }
   act(() => registry.selectOptionByValue('docker-hub'));
   expect(field(hostLabel)).toHaveValue('Custom.azurecr.io');
-  expect(select(1).findTrigger().getElement()).toHaveAccessibleDescription(secret.arn);
+  expect(select(1).findTrigger().getElement()).toHaveAccessibleDescription(expect.stringContaining(secret.arn));
   expect(select(2).findTrigger().getElement()).toHaveAccessibleDescription(role.arn);
 });
 

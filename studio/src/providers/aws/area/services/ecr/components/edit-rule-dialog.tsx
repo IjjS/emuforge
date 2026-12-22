@@ -63,6 +63,9 @@ function EditRule({ prefix, connection, onDismiss, onSubmitting, onUpdated, onUn
   const feedback = refused && actionFailureItem(refused, UPDATE_RULE, endpoint);
   const missing = read.data?.kind === 'not-found' || problem?.kind === 'not-found';
   const unavailableRead = readFailure?.kind === 'not-implemented';
+  const unavailableSave = refused?.kind === 'not-implemented';
+  const unchanged =
+    hasAuthentication && storedPrefix !== undefined && input === undefined && !missing && !unavailableSave;
 
   const reportUnavailableRead = useEffectEvent(() => onUnavailable(DESCRIBE_RULES));
   useEffect(() => {
@@ -75,7 +78,7 @@ function EditRule({ prefix, connection, onDismiss, onSubmitting, onUpdated, onUn
       input === undefined ||
       endpoint === undefined ||
       storedPrefix === undefined ||
-      refused?.kind === 'not-implemented' ||
+      unavailableSave ||
       missing
     )
       return;
@@ -138,7 +141,8 @@ function EditRule({ prefix, connection, onDismiss, onSubmitting, onUpdated, onUn
             {(rule === undefined || hasAuthentication) && (
               <Button
                 variant="primary"
-                disabled={input === undefined || missing || refused?.kind === 'not-implemented'}
+                disabled={input === undefined || missing || unavailableSave}
+                disabledReason={unchanged ? 'Change the credential or role to save.' : undefined}
                 loading={pending}
                 loadingText="Saving changes"
                 onClick={() => void handleSave()}

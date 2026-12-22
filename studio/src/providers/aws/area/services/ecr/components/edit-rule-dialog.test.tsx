@@ -72,6 +72,11 @@ const withinModal = () => within(screen.getByRole('dialog', { name: modalName })
 const action = () => withinModal().getByRole('button', { name: 'Save changes' });
 const cancel = () => withinModal().getByRole('button', { name: 'Cancel' });
 
+function expectUnchangedSave() {
+  expect(action()).toHaveAttribute('aria-disabled', 'true');
+  expect(action()).toHaveAccessibleDescription('Change the credential or role to save.');
+}
+
 function open(onSubmitting?: () => void) {
   const client = new QueryClient();
   const updated = vi.fn();
@@ -150,9 +155,13 @@ it('reads exactly the selected prefix and initializes from the matching fresh an
   const role = choice(1).findTrigger().getElement();
   expect(credential.textContent).toBe(firstSecret.Name);
   expect(role.textContent).toBe(firstRole.RoleName);
-  expect(credential).toHaveAccessibleDescription(firstSecret.ARN);
+  expect(credential).toHaveAccessibleDescription(expect.stringContaining(firstSecret.ARN));
+  expect(credential).toHaveAccessibleDescription(
+    expect.stringContaining('Lists secrets whose names start with ecr-pullthroughcache/.'),
+  );
+  expect(credential).toHaveAccessibleDescription(expect.stringContaining('A stored credential can only be replaced.'));
   expect(role).toHaveAccessibleDescription(firstRole.Arn);
-  expect(action()).toBeDisabled();
+  expectUnchangedSave();
   expect(save).not.toHaveBeenCalled();
 });
 
@@ -185,11 +194,13 @@ it.each(changes)('sends only the differences to $name', async ({ start, secret, 
   });
   const { updated } = open();
   await within(await modal()).findByText('fresh.example');
-  expect(action()).toBeDisabled();
+  expectUnchangedSave();
   if (start.customRoleArn === '') {
+    expect(withinModal().getByText('Lists secrets whose names start with ecr-pullthroughcache/.')).toBeVisible();
+    expect(withinModal().queryByText('A stored credential can only be replaced.')).not.toBeInTheDocument();
     expect(choice(1).findTrigger().getElement()).toHaveTextContent('No role');
     await choose(1, '');
-    expect(action()).toBeDisabled();
+    expectUnchangedSave();
   }
   if (secret !== undefined) await choose(0, secret);
   if (role !== undefined) await choose(1, role);
@@ -208,9 +219,11 @@ it('cannot submit a change that has been reverted to the starting values', async
   await choose(0, secondSecret.ARN);
   await choose(1, '');
   expect(action()).toBeEnabled();
+  expect(action()).not.toHaveAttribute('aria-disabled');
+  expect(action()).not.toHaveAccessibleDescription();
   await choose(0, firstSecret.ARN);
   await choose(1, firstRole.Arn);
-  expect(action()).toBeDisabled();
+  expectUnchangedSave();
   fireEvent.click(action());
   expect(save).not.toHaveBeenCalled();
 });

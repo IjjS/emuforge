@@ -20,7 +20,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import { RuleAuthFields } from '../components/rule-auth-fields';
+import { OptionalRuleLabel, RuleAuthFields } from '../components/rule-auth-fields';
 import { checkRuleForm, createRuleInput, INITIAL_RULE_FORM, PREFIX_RULE, ruleFormDiffers } from '../rule-form';
 import { RULES_PATH } from '../rule-paths';
 import { CREATE_RULE, createRule } from '../rules-api';
@@ -172,7 +172,7 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                     onChange={({ detail }) => setForm((current) => ({ ...current, host: detail.value }))}
                   />
                 </FormField>
-                <FormField label="Upstream registry - optional">
+                <FormField label={<OptionalRuleLabel>Upstream registry</OptionalRuleLabel>}>
                   <Select
                     options={REGISTRY_OPTIONS}
                     selectedOption={REGISTRY_OPTIONS.find(({ value }) => value === form.registry) ?? URL_ONLY}
@@ -185,7 +185,7 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                   />
                 </FormField>
                 <FormField
-                  label="Upstream repository prefix - optional"
+                  label={<OptionalRuleLabel>Upstream repository prefix</OptionalRuleLabel>}
                   constraintText={PREFIX_RULE}
                   errorText={shown?.upstreamPrefix}
                 >
