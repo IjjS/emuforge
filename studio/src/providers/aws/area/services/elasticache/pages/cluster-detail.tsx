@@ -24,7 +24,7 @@ const TRANSITION_STATUSES = new Set(['creating', 'modifying', 'deleting', 'reboo
 
 export function ClusterDetailPage({ connection, params }: ScreenPageProps) {
   useShowsResources('cache clusters');
-  const id = clusterIdFromParam(params.clusterId);
+  const id = clusterIdFromParam(params.cluster_id);
   return <ClusterVisit key={JSON.stringify([connection.engineOrigin, id])} id={id} connection={connection} />;
 }
 
@@ -33,9 +33,11 @@ function ClusterVisit({ id, connection }: { id: string | undefined; connection: 
   const navigate = useNavigate();
   const { search, hash } = useLocation();
   const reading = useCluster(connection.engineOrigin, id);
-  const cluster = reading.value?.found === true ? reading.value.cluster : undefined;
-  const storedId = cluster?.CacheClusterId;
-  const arn = storedId === id ? cluster?.ARN || undefined : undefined;
+  const storedCluster = reading.value?.found === true ? reading.value.cluster : undefined;
+  const storedId = storedCluster?.CacheClusterId;
+  const isAlias = storedId !== undefined && storedId !== id;
+  const cluster = isAlias ? undefined : storedCluster;
+  const arn = cluster?.ARN || undefined;
   const tags = useClusterTags(connection.engineOrigin, arn);
 
   useEffect(() => {
@@ -92,7 +94,7 @@ function ClusterVisit({ id, connection }: { id: string | undefined; connection: 
               }
               onRetry={handleRefresh}
             />
-          ) : reading.loading ? (
+          ) : reading.loading || isAlias ? (
             <Box textAlign="center" nativeAttributes={{ role: 'status' }}>
               <StatusIndicator type="loading">Loading cache cluster</StatusIndicator>
             </Box>

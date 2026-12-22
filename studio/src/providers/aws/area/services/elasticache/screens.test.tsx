@@ -106,6 +106,10 @@ function press(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
 
+function fieldValue(label: string) {
+  return screen.getByText(label, { selector: 'dt > div' }).closest('dt')?.nextElementSibling;
+}
+
 function crumbs() {
   return createWrapper()
     .findBreadcrumbGroup()
@@ -188,7 +192,7 @@ it('uses the stored ID in the heading, location and breadcrumb of a case-insensi
   await waitFor(() => expect(router.state.location.pathname).toBe(detail('demo')));
   await screen.findByRole('heading', { name: 'Configuration' });
   expect(screen.getByRole('heading', { level: 1, name: 'demo' })).toBeInTheDocument();
-  expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ElastiCache', 'Cache clusters', 'demo']);
+  await waitFor(() => expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ElastiCache', 'Cache clusters', 'demo']));
 });
 
 it('shows all list columns on unfiltered marker pages and reads the previous page again', async () => {
@@ -365,8 +369,8 @@ it('renders the current cluster, nested pending values and actual nodes with cop
     '5',
   ])
     expect(content.getByText(value)).toBeInTheDocument();
-  expect(content.getByText(/December 11, 2026/)).toBeInTheDocument();
-  expect(content.getByText(/December 13, 2026/)).toBeInTheDocument();
+  expect(fieldValue('Created')).toHaveTextContent(/December 11, 2026/);
+  expect(fieldValue('Auth token last changed')).toHaveTextContent(/December 13, 2026/);
   expect(content.getAllByText('false')).toHaveLength(4);
   expect(content.getByRole('table', { name: 'Pending log delivery' })).toHaveTextContent(
     /slow-log.*json.*cloudwatch-logs.*cache-logs.*engine-log.*text.*kinesis-firehose.*cache-stream/,
@@ -390,9 +394,9 @@ it.each(['creating', 'deleting'])('shows %s without inventing nodes, a type, or 
   expect(await screen.findByText('Refresh to check the cluster status.')).toBeInTheDocument();
   expect(screen.getByText(status)).toBeInTheDocument();
   expect(screen.getByText('No nodes reported')).toBeInTheDocument();
-  expect(screen.getByRole('table', { name: 'Cache nodes' }).querySelector('tbody')).not.toHaveTextContent('0001');
+  expect(within(screen.getByRole('table', { name: 'Cache nodes' })).queryAllByRole('rowheader')).toHaveLength(0);
   for (const label of ['Node type', 'Configuration port']) {
-    expect(screen.getByText(label).parentElement).toHaveTextContent(`${label}-`);
+    expect(fieldValue(label)).toHaveTextContent(/^-$/);
   }
   expect(screen.getByText('Tags are unavailable because the cluster has no ARN.')).toBeInTheDocument();
   expect(tags).not.toHaveBeenCalled();
@@ -415,7 +419,7 @@ it('loads tags separately, preserves duplicate and literal values, and rereads b
     }),
   );
   const firstValue = await screen.findByText('<img src=x onerror=alert(1)>');
-  const tagTable = within(firstValue.closest('table')!);
+  const tagTable = within(screen.getByRole('table', { name: 'Tags' }));
   expect(tagTable.getAllByText('note')).toHaveLength(2);
   expect(tagTable.getAllByRole('row', { name: /note/ }).map((row) => row.textContent)).toEqual([
     'note<img src=x onerror=alert(1)>',
@@ -491,7 +495,7 @@ it('ignores superseded detail and tag responses, including when the latest clust
 });
 
 it('reports a missing cluster with a return to the list', async () => {
-  list.mockRejectedValueOnce({ name: 'CacheClusterNotFound', $metadata: { httpStatusCode: 404 } });
+  list.mockRejectedValueOnce({ name: 'CacheClusterNotFound', $fault: 'client', $metadata: { httpStatusCode: 404 } });
   renderApp(detail('absent'));
   expect(await screen.findByRole('link', { name: 'Back to cache clusters' })).toHaveAttribute('href', CLUSTERS_PATH);
   expect(screen.getByRole('region', { name: 'absent' })).toHaveTextContent('Cache cluster absent was not found.');

@@ -18,10 +18,10 @@ export const SCREENS: readonly ServiceScreen[] = [
   },
   {
     paths: [CLUSTER_PATH],
-    title: ({ clusterId }) => clusterIdFromParam(clusterId) ?? 'Cache cluster',
-    crumbs: ({ clusterId }) => [
+    title: ({ cluster_id }) => clusterIdFromParam(cluster_id) ?? 'Cache cluster',
+    crumbs: ({ cluster_id }) => [
       { text: 'Cache clusters', href: CLUSTERS_PATH },
-      { text: clusterIdFromParam(clusterId) ?? 'Cache cluster' },
+      { text: clusterIdFromParam(cluster_id) ?? 'Cache cluster' },
     ],
     navigation: NAVIGATION,
     Page: ClusterDetailPage,

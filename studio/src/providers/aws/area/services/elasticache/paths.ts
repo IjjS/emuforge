@@ -3,7 +3,7 @@ import { nameFromSegment, nameSegment } from '../../components/name-segment';
 export const ELASTICACHE_PATH = '/aws/elasticache';
 export const CLUSTERS_PATH = `${ELASTICACHE_PATH}/cache-clusters`;
 const CLUSTER_PREFIX = `${CLUSTERS_PATH}/cluster`;
-export const CLUSTER_PATH = `${CLUSTER_PREFIX}/{clusterId}`;
+export const CLUSTER_PATH = `${CLUSTER_PREFIX}/{cluster_id}`;
 
 export function clusterPath(id: string): string {
   // Escape a literal asterisk before applying the area's special-name encoding.

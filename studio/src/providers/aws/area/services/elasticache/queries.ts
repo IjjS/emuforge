@@ -46,8 +46,8 @@ function useFreshRead<T>(
   return {
     value: fresh ? query.data : undefined,
     fresh,
-    failure: query.isError && !query.isFetching ? failureOf(query.error, operation) : undefined,
-    loading: identity !== undefined && (query.isPending || query.isFetching),
+    failure: query.isError && query.fetchStatus === 'idle' ? failureOf(query.error, operation) : undefined,
+    loading: identity !== undefined && (query.isPending || query.fetchStatus !== 'idle'),
     refresh: () => setVisit((current) => current + 1),
   };
 }
