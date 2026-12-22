@@ -77,7 +77,7 @@ for (const shape of [
     };
     const created = await api.createRule(studio.endpoint, input, studio.signal);
     expect(created.ecrRepositoryPrefix).toBe(g.prefix);
-    if (input.upstreamRegistry) expect(created.upstreamRegistry).toBe(input.upstreamRegistry);
+    expect(created.upstreamRegistry).toBe(input.upstreamRegistry);
     const { ecrRepositoryPrefix, upstreamRegistryUrl, upstreamRepositoryPrefix, credentialArn, customRoleArn } =
       await g.read(g.prefix);
     expect({
