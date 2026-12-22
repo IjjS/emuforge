@@ -87,7 +87,15 @@ function validationItem(prefix: string, result: RuleValidation): FlashItem {
         header: <>Rule {name} is invalid.</>,
         content: (
           <SpaceBetween size="xxs">
-            {failureCode && <ValueText kind="text" value={failureCode} />}
+            {failureCode && (
+              <Box>
+                <Box variant="strong" display="inline">
+                  Failure code
+                </Box>
+                {': '}
+                <ValueText kind="text" value={failureCode} />
+              </Box>
+            )}
             {reason && <ValueText kind="text" value={reason} />}
           </SpaceBetween>
         ),

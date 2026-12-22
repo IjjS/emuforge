@@ -342,7 +342,7 @@ const validationCases: { result: RuleValidation; message: string; details: strin
   {
     result: { kind: 'invalid', failureCode: 'BadHost', failureReason: '<not trusted>' },
     message: `Rule ${prefix} is invalid.`,
-    details: ['BadHost', '<not trusted>'],
+    details: ['Failure code: BadHost', '<not trusted>'],
   },
   {
     result: { kind: 'invalid', failureText: '<literal result>' },
@@ -370,15 +370,17 @@ it.each(validationCases)(
   },
 );
 
-it('shows the error code and literal reason on separate lines', async () => {
+it('labels the failure code and shows the literal reason separately', async () => {
   validate.mockResolvedValueOnce({ kind: 'invalid', failureCode: 'BadHost', failureReason: '<not trusted>' });
   renderPage();
   await select(prefix);
   click('Validate');
   const content = within(flashStatus());
   const code = await content.findByText('BadHost');
+  const codeLine = content.getByText('Failure code').parentElement;
   const reason = content.getByText('<not trusted>');
-  expect(code.parentElement).not.toBe(reason.parentElement);
+  expect(codeLine).toContainElement(code);
+  expect(codeLine).not.toContainElement(reason);
 });
 
 const validateFailures: RequestFailure[] = [
