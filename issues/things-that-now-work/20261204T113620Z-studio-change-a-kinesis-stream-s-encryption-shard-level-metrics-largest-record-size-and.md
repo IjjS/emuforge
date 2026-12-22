@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|kinesis|stream-settings
-Issue-Check-Ids:
+Issue-Check-Ids: studio.kinesis-change-stream-encryption studio.kinesis-request-encryption-choices studio.kinesis-request-read-stream-settings studio.kinesis-request-start-encryption studio.kinesis-request-replace-encryption-key studio.kinesis-request-stop-encryption studio.kinesis-request-update-record-size studio.kinesis-request-enable-shard-metrics studio.kinesis-request-disable-shard-metrics studio.kinesis-request-read-cleared-metrics studio.kinesis-request-read-resource-policy studio.kinesis-request-put-resource-policy studio.kinesis-request-delete-resource-policy studio.kinesis-request-policy-already-removed studio.kinesis-request-setting-stream-gone studio.kinesis-request-policy-refused studio.kinesis-request-account-commitment studio.kinesis-request-warm-throughput studio.kinesis-request-read-warm-throughput
 Issue-Commit: 4af58c43b7ac249b11925a5e5cbf66424c4e869e
 
 # Change a Kinesis stream's encryption, shard-level metrics, largest record size and resource policy
