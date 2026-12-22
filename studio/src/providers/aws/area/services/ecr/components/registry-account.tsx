@@ -159,7 +159,7 @@ function AccountSettingRow({ connection, name }: { connection: AreaConnection; n
               />
               {showEdit && (
                 <Button
-                  ariaLabel={scope ? undefined : 'Edit blob mounting'}
+                  ariaLabel={scope ? 'Change to V2' : 'Edit blob mounting'}
                   disabled={writeUnavailable || read.setting === undefined || pending}
                   disabledReason={
                     writeUnavailable ? `${PUT_ACCOUNT_SETTING} is not implemented by the emulator.` : undefined

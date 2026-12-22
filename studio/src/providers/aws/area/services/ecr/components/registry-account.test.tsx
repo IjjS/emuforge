@@ -93,12 +93,22 @@ const refresh = (subject: string) => row(subject).getByRole('button', { name: `R
 const readCalls = (name: AccountSettingName) => get.mock.calls.filter(([command]) => command.input.name === name);
 const writes = () => put.mock.calls.map(([command]) => command.input);
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((finish, fail) => {
+    resolve = finish;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 function holdRead(name: AccountSettingName) {
-  const deferred = Promise.withResolvers<ReadResult>();
-  nextRead.set(name, () => deferred.promise);
+  const pending = deferred<ReadResult>();
+  nextRead.set(name, () => pending.promise);
   return {
-    resolve: (value: string) => act(async () => deferred.resolve({ name, value })),
-    reject: (problem: unknown) => act(async () => deferred.reject(problem)),
+    resolve: (value: string) => act(async () => pending.resolve({ name, value })),
+    reject: (problem: unknown) => act(async () => pending.reject(problem)),
   };
 }
 
@@ -326,7 +336,7 @@ it.each([SCOPE, BLOB] as const)('%s dismisses without writing by Cancel, Close, 
 });
 
 it.each([SCOPE, BLOB] as const)('%s locks a pending save and keeps the draft and refusal reason', async (name) => {
-  const pending = Promise.withResolvers<unknown>();
+  const pending = deferred<unknown>();
   put.mockImplementationOnce(() => pending.promise);
   mount();
   const dialog = await openReadyEditor(name);
@@ -369,15 +379,18 @@ it.each(['before', 'after', 'read fails'])(
   'keeps the saved flash with sibling reads and a reread that finishes %s',
   async (order) => {
     const basic = holdRead(BASIC);
+    const saving = deferred<unknown>();
+    put.mockImplementationOnce(() => saving.promise);
     mount();
     const dialog = await openReadyEditor(BLOB);
     fireEvent.click(blobOption(dialog, 'ENABLED'));
+    const saved = holdRead(BLOB);
+    fireEvent.click(save(dialog));
     if (order === 'after') {
       await basic.resolve('AWS_NATIVE');
       expect(await row(BASIC_TITLE).findByText('AWS_NATIVE')).toBeVisible();
     }
-    const saved = holdRead(BLOB);
-    fireEvent.click(save(dialog));
+    await act(async () => saving.resolve(undefined));
     expect(await screen.findByText('Blob mounting saved.')).toBeVisible();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(row(BLOB_TITLE).getByText('Loading blob mounting…')).toBeVisible();
