@@ -1,5 +1,4 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import ModalWrapper from '@cloudscape-design/components/test-utils/dom/modal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, type ReactNode } from 'react';
@@ -69,28 +68,23 @@ function open(children: ReactNode) {
   return screen.findByRole('dialog');
 }
 
-function announcement(dialog: HTMLElement) {
-  const region = new ModalWrapper(dialog)
-    .findContent()
-    .find('.aws-area-dialog-refusal-announcer[aria-live="polite"][aria-atomic="true"]')
-    ?.getElement();
-  if (region === undefined) throw new Error('The IAM dialog has no refusal live region.');
-  return region;
+const reason = `${CODE}: ${DETAIL}`;
+
+function refusalIn(dialog: HTMLElement, heading: string) {
+  return within(dialog).getByRole('group', { name: (name) => name.startsWith(heading) && name.includes(reason) });
 }
 
-async function submit(dialog: HTMLElement, region: HTMLElement, action: string, heading: string) {
+async function submit(dialog: HTMLElement, action: string, heading: string) {
   fireEvent.click(within(dialog).getByRole('button', { name: action }));
-  await waitFor(() => {
+  return waitFor(() => {
     const alert = createWrapper(dialog).findAlert();
     expect(alert?.findHeader()?.getElement()).toHaveTextContent(heading);
-    expect(alert?.findContent().getElement()).toHaveTextContent(`${CODE}: ${DETAIL}`);
-    expect(region).toHaveTextContent(heading);
-    expect(region).toHaveTextContent(`${CODE}: ${DETAIL}`);
+    expect(alert?.findContent().getElement()).toHaveTextContent(reason);
+    const refusal = refusalIn(dialog, heading);
+    expect(refusal).toHaveFocus();
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    return refusal;
   });
-  expect(announcement(dialog)).toBe(region);
-  expect(region.childNodes).toHaveLength(1);
-  expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
-  return region.firstChild;
 }
 
 async function discard(dialog: HTMLElement) {
@@ -130,16 +124,14 @@ describe('IAM dialog refusals', () => {
       const dialog = await open(
         <AttachPoliciesDialog role={ROLE} attached={new Set()} connection={CONNECTION} onClose={onClose} />,
       );
-      const region = announcement(dialog);
-      expect(region).toBeEmptyDOMElement();
       const first = await within(dialog).findByRole('checkbox', { name: FIRST.name });
       const second = within(dialog).getByRole('checkbox', { name: SECOND.name });
       if (partial) fireEvent.click(first);
       fireEvent.click(second);
 
-      await submit(dialog, region, 'Attach', `${SECOND.name} was not attached.`);
+      const refusal = await submit(dialog, 'Attach', `${SECOND.name} was not attached.`);
       if (partial) {
-        expect(region).toHaveTextContent('1 attached before it.');
+        expect(refusal).toHaveAccessibleName(`${SECOND.name} was not attached. ${reason} 1 attached before it.`);
         expect(first).not.toBeChecked();
       }
       expect(second).toBeChecked();
@@ -163,13 +155,11 @@ describe('IAM dialog refusals', () => {
     const onClose = vi.fn();
     const dialog = await open(<InlinePolicyDialog role={ROLE} mode={mode} connection={CONNECTION} onClose={onClose} />);
     const editor = await within(dialog).findByRole('textbox', { name: 'Policy document' });
-    const region = announcement(dialog);
-    expect(region).toBeEmptyDOMElement();
     const name = within(dialog).queryByRole('textbox', { name: 'Policy name' });
     if (name !== null) fireEvent.change(name, { target: { value: 'inline-policy' } });
     fireEvent.change(editor, { target: { value: DRAFT } });
 
-    await submit(dialog, region, action, heading);
+    await submit(dialog, action, heading);
     expect(editor).toHaveValue(DRAFT);
     if (name !== null) expect(name).toHaveValue('inline-policy');
     await discard(dialog);
@@ -182,16 +172,14 @@ describe('IAM dialog refusals', () => {
       <EditTrustPolicyDialog role={ROLE} document={INITIAL_DOCUMENT} engineOrigin={ORIGIN} onClose={onClose} />,
     );
     const editor = within(dialog).getByRole('textbox', { name: 'Trust policy' });
-    const region = announcement(dialog);
-    expect(region).toBeEmptyDOMElement();
     fireEvent.change(editor, { target: { value: DRAFT } });
 
     const heading = `Saving the trust policy of ${ROLE} failed`;
-    const first = await submit(dialog, region, 'Save changes', heading);
+    const first = await submit(dialog, 'Save changes', heading);
     expect(editor).toHaveValue(DRAFT);
-    const second = await submit(dialog, region, 'Save changes', heading);
+    const second = await submit(dialog, 'Save changes', heading);
     expect(second).not.toBe(first);
-    expect(second?.textContent).toBe(first?.textContent);
+    expect(second).toHaveAccessibleName(`${heading} ${reason}`);
     expect(vi.mocked(api.updateTrustPolicy).mock.calls.map(([, , document]) => document)).toEqual([DRAFT, DRAFT]);
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -200,7 +188,7 @@ describe('IAM dialog refusals', () => {
     const reopened = await screen.findByRole('dialog', { name: 'Edit trust policy' });
     const reopenedEditor = within(reopened).getByRole('textbox', { name: 'Trust policy' });
     expect(reopenedEditor).toHaveValue(DRAFT);
-    expect(announcement(reopened)).toBeEmptyDOMElement();
+    expect(refusalIn(reopened, heading)).not.toHaveFocus();
     fireEvent.change(reopenedEditor, { target: { value: INITIAL_DOCUMENT } });
     expect(reopenedEditor).toHaveValue(INITIAL_DOCUMENT);
     fireEvent.click(within(reopened).getByRole('button', { name: 'Cancel' }));
@@ -213,11 +201,9 @@ describe('IAM dialog refusals', () => {
       <EditPolicyDialog policy={FIRST} connection={CONNECTION} onSaved={vi.fn()} onClose={onClose} />,
     );
     const editor = await within(dialog).findByRole('textbox', { name: 'Policy document' });
-    const region = announcement(dialog);
-    expect(region).toBeEmptyDOMElement();
     fireEvent.change(editor, { target: { value: DRAFT } });
 
-    await submit(dialog, region, 'Save changes', 'Saving the policy failed');
+    await submit(dialog, 'Save changes', 'Saving the policy failed');
     expect(editor).toHaveValue(DRAFT);
     await discard(dialog);
     expect(onClose).toHaveBeenCalledOnce();
@@ -229,11 +215,9 @@ describe('IAM dialog refusals', () => {
       <EditSummaryDialog role={{ name: ROLE, tags: [] }} engineOrigin={ORIGIN} onClose={onClose} />,
     );
     const description = within(dialog).getByRole('textbox', { name: 'Description' });
-    const region = announcement(dialog);
-    expect(region).toBeEmptyDOMElement();
     fireEvent.change(description, { target: { value: 'Changed description' } });
 
-    await submit(dialog, region, 'Save changes', `Updating ${ROLE} failed`);
+    await submit(dialog, 'Save changes', `Updating ${ROLE} failed`);
     expect(description).toHaveValue('Changed description');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalledOnce();

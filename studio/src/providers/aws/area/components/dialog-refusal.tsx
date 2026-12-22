@@ -1,52 +1,25 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from 'react';
-
-import '../styles/emulator-line.css';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, type ReactNode } from 'react';
 
 export type DialogRefusalOccurrence = object | number | string;
 
-const AnnounceRefusal = createContext<((occurrence: DialogRefusalOccurrence, text: string) => void) | null>(null);
+const ClaimRefusal = createContext<((occurrence: DialogRefusalOccurrence) => boolean) | null>(null);
 
-/** A live region in the open modal, present before a submission can be refused. */
-export function DialogRefusalAnnouncer({
-  children,
-  lastRefusalRef,
-}: {
-  children: ReactNode;
-  lastRefusalRef: RefObject<DialogRefusalOccurrence | undefined>;
-}) {
-  const [announcement, setAnnouncement] = useState({ id: 0, text: '' });
-  const announce = useCallback(
-    (occurrence: DialogRefusalOccurrence, text: string) => {
-      if (Object.is(lastRefusalRef.current, occurrence) || text === '') return;
-      lastRefusalRef.current = occurrence;
-      setAnnouncement((previous) => ({ id: previous.id + 1, text }));
-    },
-    [lastRefusalRef],
-  );
+/** Keeps track of the last refusal even when a discard prompt temporarily hides the modal. */
+export function DialogRefusalScope({ children }: { children: ReactNode }) {
+  const lastRefusal = useRef<DialogRefusalOccurrence>(undefined);
+  const claim = useCallback((occurrence: DialogRefusalOccurrence) => {
+    if (Object.is(lastRefusal.current, occurrence)) return false;
+    lastRefusal.current = occurrence;
+    return true;
+  }, []);
 
-  return (
-    <AnnounceRefusal value={announce}>
-      {children}
-      <div className="aws-area-announcer aws-area-dialog-refusal-announcer" aria-live="polite" aria-atomic="true">
-        {announcement.text !== '' && <span key={announcement.id}>{announcement.text}</span>}
-      </div>
-    </AnnounceRefusal>
-  );
+  return <ClaimRefusal value={claim}>{children}</ClaimRefusal>;
 }
 
 /**
- * Mark the displayed result of a refused submission. Pass the stored result object or a submission ID that
- * stays the same across renders and changes for each refusal. Use a span in inline slots, such as a field error.
- * A refusal with working focus or a pre-existing live region keeps that announcement and needs no marker.
+ * Move focus to the displayed refusal, using its own text as the accessible name. Pass a stored result object or
+ * submission ID that stays the same across renders and changes for each refusal. Use a span in inline slots,
+ * such as a field error. A refusal with working focus or a pre-existing live region needs no wrapper.
  */
 export function DialogRefusal({
   occurrence,
@@ -57,24 +30,28 @@ export function DialogRefusal({
   as?: 'div' | 'span';
   children: ReactNode;
 }) {
-  const content = useRef<HTMLElement>(null);
-  const announce = useContext(AnnounceRefusal);
+  const target = useRef<HTMLElement>(null);
+  const textId = useId();
+  const claim = useContext(ClaimRefusal);
 
   useEffect(() => {
-    const element = content.current;
-    if (announce === null || occurrence === undefined || element === null) return;
-    // Read the displayed heading and detail together, preserving breaks between rendered blocks.
-    const text = (element.innerText ?? element.textContent ?? '').trim();
-    announce(occurrence, text);
-  }, [announce, occurrence]);
+    const element = target.current;
+    if (claim === null || occurrence === undefined || element === null || !claim(occurrence)) return;
+    // A second submission can return another refusal while this same element still has focus.
+    if (element === element.ownerDocument.activeElement) element.blur();
+    element.focus();
+  }, [claim, occurrence]);
 
   return (
     <Element
       ref={(element) => {
-        content.current = element;
+        target.current = element;
       }}
+      role="group"
+      tabIndex={-1}
+      aria-labelledby={textId}
     >
-      {children}
+      <Element id={textId}>{children}</Element>
     </Element>
   );
 }

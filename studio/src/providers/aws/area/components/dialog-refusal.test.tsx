@@ -12,7 +12,6 @@ import { ConfirmNameDialog } from './confirm-name-dialog';
 import { DialogRefusal } from './dialog-refusal';
 
 const REFUSAL = 'Saving failed. The request was refused.';
-const LIVE_REGION = '[aria-live="polite"][aria-atomic="true"]';
 
 function Area({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
@@ -89,49 +88,44 @@ function renderCase(slot: Slot, revision = 1) {
   );
 }
 
-function regionOf(dialog: HTMLElement) {
-  const region = new ModalWrapper(dialog).findContent().find(LIVE_REGION)?.getElement();
-  if (region === undefined) throw new Error('The open dialog has no refusal live region.');
-  return region;
-}
-
 describe('AWS dialog refusal announcements', () => {
   it.each<Slot>(['modal', 'confirmation body', 'named feedback', 'named unavailable'])(
     'announces the displayed refusal once per submission in the %s',
     async (slot) => {
       const view = render(renderCase(slot));
       const dialog = await screen.findByRole('dialog');
-      const region = regionOf(dialog);
-      expect(region).toBeEmptyDOMElement();
+      const content = within(new ModalWrapper(dialog).findContent().getElement());
+      expect(content.queryByRole('group', { name: REFUSAL })).not.toBeInTheDocument();
       const textbox = within(dialog).queryByRole('textbox');
       if (textbox !== null) fireEvent.change(textbox, { target: { value: 'confirm' } });
       const submit = within(dialog).getByRole('button', { name: 'Submit' });
 
-      const changes = new MutationObserver(() => undefined);
-      changes.observe(region, { childList: true, subtree: true, characterData: true });
-      const additions = () => changes.takeRecords().flatMap((change) => [...change.addedNodes]);
+      const focused: EventTarget[] = [];
+      const onFocus = (event: FocusEvent) => {
+        if (event.target !== null) focused.push(event.target);
+      };
+      dialog.addEventListener('focusin', onFocus);
       try {
         fireEvent.click(submit);
-        expect(regionOf(dialog)).toBe(region);
-        expect(within(dialog).getByText('Saving failed.')).toBeInTheDocument();
-        expect(within(dialog).getByText('The request was refused.')).toBeInTheDocument();
-        const first = additions();
-        expect(first.map((node) => node.textContent)).toEqual([REFUSAL]);
+        const refusal = content.getByRole('group', { name: REFUSAL });
+        expect(refusal).toHaveFocus();
+        expect(within(refusal).getByText('Saving failed.')).toBeInTheDocument();
+        expect(within(refusal).getByText('The request was refused.')).toBeInTheDocument();
+        expect(focused).toEqual([refusal]);
 
         view.rerender(renderCase(slot, 2));
-        expect(within(dialog).getByText('Current revision: 2')).toBeInTheDocument();
-        expect(additions()).toEqual([]);
+        expect(content.getByText('Current revision: 2')).toBeInTheDocument();
+        expect(focused).toEqual([refusal]);
 
         if (slot === 'named unavailable') {
           expect(submit).toBeDisabled();
         } else {
           fireEvent.click(submit);
-          const second = additions();
-          expect(second.map((node) => node.textContent)).toEqual([REFUSAL]);
-          expect(second[0]).not.toBe(first[0]);
+          expect(refusal).toHaveFocus();
+          expect(focused).toEqual([refusal, refusal]);
         }
       } finally {
-        changes.disconnect();
+        dialog.removeEventListener('focusin', onFocus);
       }
     },
   );
@@ -161,14 +155,15 @@ describe('AWS dialog refusal announcements', () => {
       </Area>,
     );
     const dialog = await screen.findByRole('dialog');
-    const region = regionOf(dialog);
-    expect(region).toBeEmptyDOMElement();
+    expect(within(dialog).queryByRole('group', { name: /choose|loading|changes apply/i })).not.toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Show focused refusal' }));
-    expect(within(dialog).getByText('The first request was refused.')).toHaveFocus();
+    const focused = within(dialog).getByText('The first request was refused.');
+    expect(focused).toHaveFocus();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Show live refusal' }));
     expect(within(dialog).getByRole('status')).toHaveTextContent('The second request was refused.');
-    expect(region).toBeEmptyDOMElement();
+    expect(focused).toHaveFocus();
+    expect(within(dialog).queryByRole('group', { name: /request was refused/i })).not.toBeInTheDocument();
   });
 
   it('keeps a refusal that closes the dialog in the page feedback only', async () => {
@@ -188,11 +183,9 @@ describe('AWS dialog refusal announcements', () => {
       </Area>,
     );
     const dialog = await screen.findByRole('dialog');
-    const region = regionOf(dialog);
-    expect(region).toBeEmptyDOMElement();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(region).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(REFUSAL);
+    expect(screen.getAllByText(REFUSAL)).toHaveLength(1);
   });
 });
