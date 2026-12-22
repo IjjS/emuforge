@@ -62,12 +62,14 @@ export function useAreaFlash(
       items: result.map((item, index) => ({ key: `${String(id)}-${String(index)}`, item })),
       ...(handOver && { handOver }),
     });
+    return id;
   }, []);
 
   const pageFlash = useMemo<PageFlash>(
     () => ({
-      show: (result) => {
-        hold(routeChanges, pathname, result);
+      show: (result, receiveRetirement) => {
+        const id = hold(routeChanges, pathname, result);
+        receiveRetirement?.(() => setHeld((current) => (current?.id === id ? null : current)));
       },
       handOver: (to, result, note) => {
         const path = pathOf(to);
