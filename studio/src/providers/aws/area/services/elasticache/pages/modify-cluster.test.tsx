@@ -446,6 +446,7 @@ it('reconciles versions and groups across engine changes, ignores late pages, re
   await choose('Engine', 'redis');
   expect(save()).toBeDisabled();
   expect(input(COUNT)).toHaveAttribute('readonly');
+  expect(input(COUNT)).toHaveAccessibleDescription('Changing the engine keeps the current node count.');
   await choose('Engine', 'valkey');
   await screen.findByText('Choose an engine version for valkey.');
   await act(async () => obsolete.resolve({ CacheEngineVersions: [version('redis', '1.6', 'redis7')] }));
@@ -454,6 +455,8 @@ it('reconciles versions and groups across engine changes, ignores late pages, re
   await waitFor(() => expect(chosen(VERSION)).toContain('1.6'));
   expect(chosen(PARAMETER)).toContain('custom-memcached');
   expect(save()).toBeDisabled();
+  expect(input(COUNT)).not.toHaveAttribute('readonly');
+  expect(input(COUNT)).toHaveAccessibleDescription('Enter a whole number of at least 1.');
 
   await choose('Engine', 'redis');
   await screen.findByText('Choose an engine version for redis.');
@@ -599,13 +602,15 @@ it('uses the held subnet and its VPC, treats reordered security groups as unchan
   );
   await open();
   const held = field(SECURITY);
-  expect(held.getElement()).toHaveTextContent('Resolve subnet group east to change security groups.');
-  expect(held.getElement()).toHaveTextContent('sg-a, sg-b');
+  const loading = within(held.getElement() as HTMLElement).getByRole('status');
+  expect(loading).toHaveTextContent('Reading subnet group east. Security groups can be changed once it loads.');
+  expect(held.findStatusIndicator()).not.toBeNull();
+  expect(held.getElement()).toHaveTextContent('Current: sg-a, sg-b');
   expect(held.findMultiselect()).toBeNull();
   expect(ec2).not.toHaveBeenCalled();
   await act(async () => subnetRead.resolve({ CacheSubnetGroups: [], Marker: 'second' }));
   await waitFor(() => expect(multi(SECURITY).findTrigger().getElement()).toBeEnabled());
-  expect(screen.queryByText('Resolve subnet group east to change security groups.')).not.toBeInTheDocument();
+  expect(loading).not.toBeInTheDocument();
   deselect(SECURITY, 'sg-a');
   deselect(SECURITY, 'sg-b');
   expect(save()).toBeDisabled();
@@ -647,10 +652,11 @@ it.each([{ network: 'dual_stack' as const }, { network: undefined }])(
         : replyCache(command, signal),
     );
     await open();
-    await screen.findByText('Subnet lookup failed.', { exact: false });
-    expect(screen.getByText('Resolve subnet group east to change security groups.')).toBeInTheDocument();
     const security = field(SECURITY);
-    expect(security.getElement()).toHaveTextContent('sg-a');
+    const alert = await within(security.getElement() as HTMLElement).findByRole('alert');
+    expect(alert).toHaveTextContent('Could not read subnet group east.');
+    expect(alert).toHaveTextContent('SubnetLookupFailed: Subnet lookup failed.');
+    expect(security.getElement()).toHaveTextContent('Current: sg-a');
     expect(security.findMultiselect()).toBeNull();
     expect(screen.queryByText('Loading security groups')).not.toBeInTheDocument();
 
@@ -672,6 +678,63 @@ it.each([{ network: 'dual_stack' as const }, { network: undefined }])(
     expect(ec2).not.toHaveBeenCalled();
   },
 );
+
+it('explains a failed subnet read inside security groups and restores the picker on retry', async () => {
+  read.mockResolvedValue(reply({ CacheSubnetGroupName: 'east', SecurityGroups: [{ SecurityGroupId: 'sg-a' }] }));
+  const retryRead = deferred();
+  const subnetRead = vi
+    .fn()
+    .mockRejectedValueOnce(refused('AccessDenied', 'The subnet group policy refused the read.', 403))
+    .mockReturnValueOnce(retryRead.promise);
+  cache.mockImplementation((command, signal) =>
+    command instanceof DescribeCacheSubnetGroupsCommand && command.input.Marker === undefined
+      ? subnetRead()
+      : replyCache(command, signal),
+  );
+  await open();
+  const security = field(SECURITY);
+  const held = within(security.getElement() as HTMLElement);
+  const failure = await held.findByRole('alert');
+  expect(failure).toHaveTextContent('Could not read subnet group east.');
+  expect(failure).toHaveTextContent('Access denied');
+  expect(failure).toHaveTextContent('DescribeCacheSubnetGroups was refused: The subnet group policy refused the read.');
+  expect(security.getElement()).toHaveTextContent('Current: sg-a');
+  expect(security.findMultiselect()).toBeNull();
+
+  const retry = held.getByRole('button', { name: 'Retry' });
+  expect(retry).toHaveAccessibleDescription('Could not read subnet group east.');
+  fireEvent.click(retry);
+  expect(await held.findByRole('status')).toHaveTextContent('Reading subnet group east.');
+  expect(security.getElement()).toHaveTextContent('Current: sg-a');
+  expect(subnetRead).toHaveBeenCalledTimes(2);
+  expect(write).not.toHaveBeenCalled();
+  expect(ec2).not.toHaveBeenCalled();
+
+  await act(async () => retryRead.resolve({ CacheSubnetGroups: [], Marker: 'second' }));
+  await waitFor(() => expect(multi(SECURITY).findTrigger().getElement()).toBeEnabled());
+  expect(screen.getByRole('button', { name: 'Remove sg-a' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  expect(ec2).not.toHaveBeenCalled();
+});
+
+it('reports an absent subnet group without treating it as loading or a read error', async () => {
+  read.mockResolvedValue(reply({ CacheSubnetGroupName: 'east', SecurityGroups: [{ SecurityGroupId: 'sg-a' }] }));
+  cache.mockImplementation((command, signal) =>
+    command instanceof DescribeCacheSubnetGroupsCommand
+      ? Promise.resolve({ CacheSubnetGroups: [] })
+      : replyCache(command, signal),
+  );
+  await open();
+  await screen.findByText("Subnet group east is absent from the emulator's list.");
+  const security = field(SECURITY);
+  const held = within(security.getElement() as HTMLElement);
+  expect(security.getElement()).toHaveTextContent('Current: sg-a');
+  expect(security.findMultiselect()).toBeNull();
+  expect(held.queryByRole('status')).not.toBeInTheDocument();
+  expect(held.queryByRole('alert')).not.toBeInTheDocument();
+  expect(held.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  expect(ec2).not.toHaveBeenCalled();
+});
 
 it('keeps a security replacement in a single VPC when no subnet group is set', async () => {
   await open();
