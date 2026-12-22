@@ -292,7 +292,14 @@ it('offers Start for NONE and copies the exact KMS reference after Refresh', asy
   const user = userEvent.setup();
   open();
   expect(await screen.findByRole('button', { name: 'Start encryption' })).toBeEnabled();
-  expect(screen.getAllByText('None').some((text) => text.closest('[class*="key-value-pairs"]') !== null)).toBe(true);
+  const encryptionValue = createWrapper()
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === 'Encryption')
+    ?.findValue()
+    ?.getElement();
+  if (encryptionValue === undefined) throw new Error('Encryption value is missing');
+  expect(within(encryptionValue).getByText('None')).toBeVisible();
   const reference = `${kmsNamespace}${alias}`;
   read.mockResolvedValueOnce(found({ type: 'KMS', reference }));
   fireEvent.click(button('Refresh'));
