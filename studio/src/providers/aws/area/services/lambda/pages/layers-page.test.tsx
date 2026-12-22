@@ -338,7 +338,7 @@ it.each([
 
 it('replaces an earlier publication success with a refusal while the draft remains editable', async () => {
   const user = userEvent.setup();
-  publish.mockResolvedValueOnce({ name: 'beta', version: 2 }).mockRejectedValueOnce(
+  publish.mockResolvedValueOnce({ name: 'beta', version: 2 }).mockRejectedValue(
     new RequestError({
       kind: 'other',
       operation: PUBLISH_LAYER_VERSION,
@@ -358,6 +358,9 @@ it('replaces an earlier publication success with a refusal while the draft remai
   fireEvent.change(name, { target: { value: 'invalid.name' } });
   chooseZip(dialog);
   const submit = submitButton(dialog);
+  const announcement = required(dialog.findContent().find('[role="alert"]')).getElement();
+  expect(announcement).toBeEmptyDOMElement();
+  expect(announcement.closest('[aria-hidden="true"], [inert]')).toBeNull();
   act(() => submit.focus());
   await user.keyboard('{Enter}');
   const refusal = 'PublishLayerVersion returned InvalidParameterValueException. Invalid layer name.';
@@ -371,7 +374,6 @@ it('replaces an earlier publication success with a refusal while the draft remai
     const inline = required(dialog.findContent().findAlert());
     expect(inline.findHeader()?.getElement()).toHaveTextContent('Could not publish layer version.');
     expect(inline.findContent().getElement().textContent).toBe(refusal);
-    const announcement = required(dialog.findContent().find('[role="alert"]')).getElement();
     expect(announcement).toHaveTextContent(refusal);
     expect(announcement).toHaveAttribute('aria-atomic', 'true');
   });
@@ -391,6 +393,18 @@ it('replaces an earlier publication success with a refusal while the draft remai
   expect(upload.findNativeInput().getElement()).toBeEnabled();
   expect(submitButton(dialog)).toBeEnabled();
   expect(publish).toHaveBeenCalledTimes(2);
+  const firstRefusal = announcement.firstElementChild;
+  expect(firstRefusal).not.toBeNull();
+  fireEvent.change(name, { target: { value: 'invalid.name' } });
+  expect(announcement.firstElementChild).toBe(firstRefusal);
+  act(() => submit.focus());
+  await user.keyboard('{Enter}');
+  await waitFor(() => {
+    expect(announcement.firstElementChild).not.toBe(firstRefusal);
+    expect(announcement).toHaveTextContent(refusal);
+  });
+  expect(required(dialog.findContent().find('[role="alert"]')).getElement()).toBe(announcement);
+  expect(publish).toHaveBeenCalledTimes(3);
 });
 
 it.each([
