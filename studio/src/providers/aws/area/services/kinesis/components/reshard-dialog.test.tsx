@@ -156,12 +156,19 @@ it('shows loading and an exhausted list without choosing a closed shard', async 
 it('validates exact split bounds and revalidates when the range changes', async () => {
   const tiny = shard('too-small', 90n, 92n);
   list.mockResolvedValue({ items: [middle, right, tiny] });
-  const { choose, scope, enter, key, submit } = await open('split');
+  const { dialog, choose, scope, enter, key, submit } = await open('split');
+  const keyField = createWrapper(dialog).findAllFormFields()[1];
+  if (!keyField) throw new Error('Missing hash key field.');
   expect(
     scope.getByText('This shard closes and two new shards take its place. The second starts at this key.'),
   ).toBeVisible();
+  expect(key()).toBeDisabled();
+  expect(key()).toHaveAccessibleDescription('Choose a shard first.');
+  expect(keyField.findConstraint()?.getElement()).toHaveTextContent('Choose a shard first.');
   await choose(middle.id);
+  expect(key()).toBeEnabled();
   expect(key()).toHaveAccessibleDescription(splitRule);
+  expect(keyField.findConstraint()?.getElement()).toHaveTextContent(splitRule);
   for (const invalid of [
     '',
     '+1',
@@ -176,15 +183,25 @@ it('validates exact split bounds and revalidates when the range changes', async 
     enter(invalid);
     fireEvent.click(submit);
     expect(key()).toHaveAttribute('aria-invalid', 'true');
-    expect(scope.getAllByText(splitRule)).toHaveLength(2);
+    expect(key()).toHaveAccessibleDescription(splitRule);
+    expect(scope.getByText(splitRule)).toBeVisible();
+    expect(keyField.findError()?.getElement()).toHaveTextContent(splitRule);
+    expect(keyField.findConstraint()).toBeNull();
   }
   enter(String(base + 12n));
   expect(key()).not.toHaveAttribute('aria-invalid', 'true');
+  expect(key()).toHaveAccessibleDescription(splitRule);
+  expect(keyField.findError()).toBeNull();
+  expect(keyField.findConstraint()?.getElement()).toHaveTextContent(splitRule);
+  expect(scope.getByText(splitRule)).toBeVisible();
+
   await choose(right.id);
+  const rightRule = `Enter a whole number from ${base + 22n} to ${base + 28n} without leading zeros.`;
   expect(key()).toHaveAttribute('aria-invalid', 'true');
-  expect(
-    scope.getAllByText(`Enter a whole number from ${base + 22n} to ${base + 28n} without leading zeros.`),
-  ).toHaveLength(2);
+  expect(key()).toHaveAccessibleDescription(rightRule);
+  expect(scope.getByText(rightRule)).toBeVisible();
+  expect(keyField.findError()?.getElement()).toHaveTextContent(rightRule);
+  expect(keyField.findConstraint()).toBeNull();
   await choose(tiny.id);
   expect(scope.getByText('This range is too small to split.')).toBeVisible();
   expect(submit).toBeDisabled();
