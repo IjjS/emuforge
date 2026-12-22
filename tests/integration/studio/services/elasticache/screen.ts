@@ -6,6 +6,9 @@ import { formField, openSelect } from '../../support/form-choices';
 import { rowReading } from '../../support/service-screens';
 
 const ui = createWrapper();
+export const modal = (page: Page) => page.locator(ui.findModal().toSelector()).filter({ visible: true });
+export const modalHeader = (page: Page) =>
+  page.locator(ui.findModal().findHeader().toSelector()).filter({ visible: true });
 export const list = '/aws/elasticache/cache-clusters';
 export const button = (root: Page | Locator, name: string) => root.getByRole('button', { name, exact: true });
 export const table = (page: Page) => page.locator(ui.findTable().toSelector());

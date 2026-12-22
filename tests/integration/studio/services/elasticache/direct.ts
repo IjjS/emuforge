@@ -22,13 +22,18 @@ export const marked = (c: CacheCluster) => c.CacheParameterGroup?.CacheNodeIdsTo
 export const zones = (c: CacheCluster) => c.CacheNodes!.map((n) => n.CustomerAvailabilityZone);
 export const nodeType = 'cache.t3.small';
 
+// Query can give a wire code different from the SDK exception class name.
+function serviceCode(error: Error) {
+  return 'Code' in error && typeof error.Code === 'string' && error.Code ? error.Code : error.name;
+}
+
 export async function failure(call: Promise<unknown>) {
   try {
     await call;
   } catch (error) {
     if (error instanceof Error && '$metadata' in error) {
       const status = (error.$metadata as { httpStatusCode: number }).httpStatusCode;
-      if (status >= 400) return { status, code: error.name, message: error.message };
+      if (status >= 400) return { status, code: serviceCode(error), message: error.message };
     }
     throw error;
   }
@@ -90,7 +95,7 @@ export function given(ctx: Ctx, port = ctx.emulatorPort) {
         await describe(name);
         return undefined;
       } catch (error) {
-        if (!(error instanceof Error) || error.name !== missing.code) throw error;
+        if (!(error instanceof Error) || serviceCode(error) !== missing.code) throw error;
         return true;
       }
     });

@@ -1,6 +1,6 @@
 import { expect, expectLine, startStack, test } from './support';
 import { formField, openMultiselect } from './support/form-choices';
-import { modalDialog, rowReading } from './support/service-screens';
+import { rowReading } from './support/service-screens';
 import { given, marked, nodeIds, nodeType, tags } from './services/elasticache/direct';
 import {
   button,
@@ -12,6 +12,8 @@ import {
   follow,
   list,
   loading,
+  modal,
+  modalHeader,
   refresh,
   rows,
   success,
@@ -26,7 +28,10 @@ test('studio.elasticache-list', async ({ ctx, page }) => {
   expect(pairs).toEqual(tags);
   const group = await g.group();
   await page.goto('/aws/elasticache');
-  await page.getByRole('main').getByRole('link', { name: 'Cache clusters', exact: true }).click();
+  await page
+    .getByRole('region', { name: 'Amazon ElastiCache' })
+    .getByRole('link', { name: 'Cache clusters', exact: true })
+    .click();
   for (const id of group.MemberClusters!) {
     const { row } = await rowReading(table(page), 1, id);
     await expect(row.getByRole('link', { name: id, exact: true })).toBeVisible();
@@ -93,13 +98,13 @@ test('studio.elasticache-change', async ({ ctx, page }) => {
   const rebootIds = button(main, 'Copy Node needing reboot');
   await expect(rebootIds).toHaveCount(ids.length);
   await button(main, 'Reboot nodes').click();
-  const dialog = modalDialog(page);
-  await expect(dialog).toHaveAccessibleName('Reboot nodes');
+  const dialog = modal(page);
+  await expect(modalHeader(page)).toHaveText('Reboot nodes');
   const options = await openMultiselect(formField(dialog, 'Cache nodes'));
   for (const id of ids) await options.option(id).click();
   await options.close();
   await button(dialog, 'Review reboot').click();
-  await expect(dialog).toHaveAccessibleName(
+  await expect(modalHeader(page)).toHaveText(
     'Reboot nodes ' + ids.join(', ') + ' on ' + g.id + ' in your local emulator?',
   );
   await button(dialog, 'Reboot nodes').click();
@@ -121,8 +126,8 @@ test('studio.elasticache-delete', async ({ ctx, page }) => {
   await page.goto(list);
   await follow(page, g.id);
   await button(page.getByRole('main'), 'Delete').click();
-  const dialog = modalDialog(page);
-  await expect(dialog).toHaveAccessibleName('Delete cache cluster ' + g.id + '?');
+  const dialog = modal(page);
+  await expect(modalHeader(page)).toHaveText('Delete cache cluster ' + g.id + '?');
   await dialog.getByRole('textbox', { name: 'Type ' + g.id + ' to confirm.' }).fill(g.id);
   await button(dialog, 'Delete').click();
   await expect(dialog).toBeHidden();
