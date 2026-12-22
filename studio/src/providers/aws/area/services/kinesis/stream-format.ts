@@ -21,7 +21,11 @@ export function encryptionDetails(type: string | undefined, key: string | undefi
 }
 
 export function shardMetricsText(metrics: readonly string[] | undefined): string {
-  return metrics?.length ? metrics.join(', ') : 'None';
+  return metrics === undefined ? '-' : metrics.join(', ') || 'None';
+}
+
+export function warmThroughputText(throughput: number | undefined): string {
+  return throughput === undefined ? '-' : `${throughput} MiB/s`;
 }
 
 export function hasEmptyTagKey(tag: Tag): boolean {

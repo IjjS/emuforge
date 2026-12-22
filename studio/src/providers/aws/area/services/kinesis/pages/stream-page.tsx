@@ -1,3 +1,4 @@
+import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
@@ -8,24 +9,49 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { actionFailureItem } from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { ConsumersSection } from '../components/consumers-section';
+import {
+  EncryptionActions,
+  encryptionUnavailableReason,
+  type EncryptionAction,
+  type EncryptionFailures,
+} from '../components/encryption-actions';
+import { EncryptionKeyDialog, StopEncryptionDialog } from '../components/encryption-dialog';
+import { MetricsDialog } from '../components/metrics-dialog';
+import { DeletePolicyDialog, PolicyEditor } from '../components/policy-dialogs';
+import { PolicySection } from '../components/policy-section';
 import { PutRecordDialog } from '../components/put-record-dialog';
+import { RecordSizeDialog } from '../components/record-size-dialog';
 import { RecordsSection } from '../components/records-section';
 import { ShardsTable } from '../components/shards-table';
 import { StreamActions } from '../components/stream-actions';
 import { StreamDetails, StreamReadFailure } from '../components/stream-details';
 import { TagsTable } from '../components/tags-table';
+import { WarmDialog } from '../components/warm-dialog';
 import { useConsumerListing } from '../consumer-queries';
 import { isInBetween, isReady } from '../format';
 import { STREAMS_PATH, streamName } from '../paths';
 import { useStream } from '../queries';
+import { settingUnavailableReason, type StreamSetting } from '../settings-state';
 import { useShardListing, useStreamTags } from '../stream-queries';
+import { isMissingKinesisResource } from '../streams-api';
+import { usePolicyChanges } from './policy-changes';
+import { useSettingsChanges, useStreamPropertyEdits } from './settings-changes';
+
+type SettingEdit =
+  | { setting: 'recordSize'; arn: string; initial: number }
+  | { setting: 'metrics'; arn: string }
+  | { setting: 'warm'; arn: string; initial: number };
+
+type EncryptionEdit = { action: EncryptionAction; arn: string; reference: string | undefined };
 
 function NotFound() {
   const follow = useFollow();
@@ -60,6 +86,11 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const displayedRead = keepSummary ? recordsRead : reading.value;
   const recordsStream = recordsRead?.found === true ? recordsRead.stream : undefined;
   const displayedStream = displayedRead?.found === true ? displayedRead.stream : undefined;
+  const [encryption, setEncryption] = useState<EncryptionEdit>();
+  const [encryptionFailures, setEncryptionFailures] = useState<EncryptionFailures>({});
+  const [edit, setEdit] = useState<SettingEdit>();
+  const [settingFailures, setSettingFailures] = useState<Partial<Record<StreamSetting, RequestFailure>>>({});
+  const [missingRefusal, setMissingRefusal] = useState<RequestFailure>();
   const [putOpen, setPutOpen] = useState(false);
   const [putUnavailable, setPutUnavailable] = useState(false);
 
@@ -81,12 +112,77 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     setTagGeneration((current) => current + 1);
   }
 
-  function refresh() {
+  function refreshStream() {
     reading.refresh();
     setShardGeneration((current) => current + 1);
     refreshTags();
     consumers.refresh();
   }
+
+  const settings = useSettingsChanges(name, refreshStream);
+  const propertyEdits = useStreamPropertyEdits(stream);
+  const policy = usePolicyChanges({
+    endpoint,
+    stream,
+    lastArn: recordsStream?.arn,
+    summaryLoading: reading.loading,
+    refreshSummary: reading.refresh,
+    onMissingRefusal: setMissingRefusal,
+    onSaved: settings.onSaved,
+  });
+
+  function refresh() {
+    refreshStream();
+    policy.read.refresh();
+  }
+
+  const encryptionReason = encryptionUnavailableReason(stream);
+  const currentReference = stream?.encryptionType === 'KMS' ? stream.keyId : undefined;
+  const streamMissing = reading.value?.found === false;
+  if (streamMissing) {
+    if (encryption !== undefined) setEncryption(undefined);
+    if (edit !== undefined) setEdit(undefined);
+    if (policy.edit !== undefined) policy.dismiss();
+  }
+
+  function handleOpenSetting(setting: StreamSetting) {
+    if (stream === undefined || !stream.arn || settingUnavailableReason(setting, stream) !== undefined) return;
+    const { arn, maxRecordSizeInKiB, warmThroughput } = stream;
+    setMissingRefusal(undefined);
+    if (setting === 'metrics') setEdit({ setting, arn });
+    if (setting === 'recordSize' && maxRecordSizeInKiB !== undefined) {
+      setEdit({ setting, arn, initial: maxRecordSizeInKiB });
+    }
+    if (setting === 'warm' && warmThroughput?.target !== undefined) {
+      setEdit({ setting, arn, initial: warmThroughput.target });
+    }
+  }
+
+  function handleSettingFailure(failure: RequestFailure) {
+    if (edit !== undefined && failure.kind === 'not-implemented') {
+      setSettingFailures((current) => ({ ...current, [edit.setting]: failure }));
+    }
+    if (isMissingKinesisResource(failure)) setMissingRefusal(failure);
+    settings.onFailure(failure);
+  }
+
+  function handleOpenEncryption(action: EncryptionAction) {
+    if (!stream?.arn || encryptionReason !== undefined) return;
+    setMissingRefusal(undefined);
+    setEncryption({ action, arn: stream.arn, reference: currentReference });
+  }
+
+  function handleEncryptionFailure(failure: RequestFailure) {
+    if (failure.kind === 'not-implemented') {
+      const kind = encryption?.action === 'stop' ? 'stop' : 'key';
+      setEncryptionFailures((current) => ({ ...current, [kind]: failure }));
+    }
+    if (isMissingKinesisResource(failure)) setMissingRefusal(failure);
+    settings.onFailure(failure);
+  }
+
+  const missingItem =
+    missingRefusal === undefined ? undefined : actionFailureItem(missingRefusal, missingRefusal.operation, endpoint);
 
   let content;
   if (reading.failure !== undefined) {
@@ -104,27 +200,147 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
       </Container>
     );
   } else if (displayedStream === undefined) {
-    content = <NotFound />;
-  } else {
     content = (
-      <SpaceBetween size="l">
-        <StreamDetails stream={displayedStream} />
-        <ShardsTable connection={connection} ready={isReady(displayedStream.status)} listing={shards} />
-        <ConsumersSection
-          connection={connection}
-          streamName={name}
-          status={displayedStream.status}
-          listing={consumers}
-          onDeregistered={(consumer) => {
-            flash.show([{ type: 'success', content: `Consumer ${consumer} deregistered.` }]);
-            setKeepSummary(true);
-            consumers.refresh();
-            reading.refresh();
-          }}
-        />
-        <TagsTable connection={connection} state={tags} onRetry={refreshTags} />
+      <SpaceBetween size="s">
+        {streamMissing && missingItem !== undefined && (
+          <Alert type="error" header={missingItem.header}>
+            {missingItem.content}
+          </Alert>
+        )}
+        <NotFound />
       </SpaceBetween>
     );
+  } else {
+    content = (
+      <StreamDetails
+        stream={displayedStream}
+        propertyEdits={propertyEdits}
+        settingControls={{ failures: settingFailures, onOpen: handleOpenSetting }}
+        encryptionActions={
+          <EncryptionActions stream={displayedStream} failures={encryptionFailures} onOpen={handleOpenEncryption} />
+        }
+      />
+    );
+  }
+
+  const otherSections = displayedStream !== undefined && (
+    <SpaceBetween size="l">
+      <ShardsTable connection={connection} ready={isReady(displayedStream.status)} listing={shards} />
+      <ConsumersSection
+        connection={connection}
+        streamName={name}
+        status={displayedStream.status}
+        listing={consumers}
+        onDeregistered={(consumer) => {
+          flash.show([{ type: 'success', content: `Consumer ${consumer} deregistered.` }]);
+          setKeepSummary(true);
+          consumers.refresh();
+          reading.refresh();
+        }}
+      />
+      <TagsTable connection={connection} state={tags} onRetry={refreshTags} />
+    </SpaceBetween>
+  );
+
+  const policyDialog =
+    policy.edit !== undefined && !streamMissing
+      ? {
+          endpoint,
+          name,
+          arn: policy.edit.arn,
+          unavailableReason: policy.dialogReason,
+          onFailure: policy.onFailure,
+          onSaved: policy.onSaved,
+          onDismiss: policy.dismiss,
+        }
+      : undefined;
+
+  const encryptionDialog =
+    encryption === undefined || streamMissing
+      ? undefined
+      : {
+          name,
+          connection,
+          arn: encryption.arn,
+          unavailableReason:
+            encryptionReason ??
+            (stream?.arn !== encryption.arn || currentReference !== encryption.reference
+              ? 'Encryption settings changed. Reopen the dialog to edit the current settings.'
+              : undefined),
+          onSaved: (message: string) => {
+            setMissingRefusal(undefined);
+            setEncryption(undefined);
+            settings.onSaved(message);
+          },
+          onFailure: handleEncryptionFailure,
+          onDismiss: () => setEncryption(undefined),
+        };
+
+  let changeDialog;
+  if (edit !== undefined && !streamMissing) {
+    const reason = settingUnavailableReason(edit.setting, stream);
+    const arnChanged = stream?.arn !== edit.arn;
+    const dialog = {
+      name,
+      arn: edit.arn,
+      onDismiss: () => setEdit(undefined),
+      onSaved: (message: string) => {
+        setMissingRefusal(undefined);
+        setEdit(undefined);
+        settings.onSaved(message);
+      },
+      onFailure: handleSettingFailure,
+    };
+
+    switch (edit.setting) {
+      case 'recordSize':
+        changeDialog = (
+          <RecordSizeDialog
+            {...dialog}
+            endpoint={endpoint}
+            size={edit.initial}
+            unavailableReason={
+              reason ??
+              (arnChanged || stream?.maxRecordSizeInKiB !== edit.initial
+                ? 'Largest record size changed. Reopen the dialog to edit the current size.'
+                : undefined)
+            }
+          />
+        );
+        break;
+      case 'metrics':
+        changeDialog = (
+          <MetricsDialog
+            {...dialog}
+            connection={connection}
+            current={stream?.shardLevelMetrics}
+            unavailableReason={
+              reason ?? (arnChanged ? 'The stream changed. Reopen the dialog to edit the current metrics.' : undefined)
+            }
+            reading={reading.loading}
+            readFailure={reading.failure}
+            onRetry={refresh}
+            onPartialSave={settings.onPartialSave}
+          />
+        );
+        break;
+      case 'warm':
+        changeDialog = (
+          <WarmDialog
+            {...dialog}
+            connection={connection}
+            target={edit.initial}
+            unavailableReason={
+              reason ??
+              (arnChanged || stream?.warmThroughput?.target !== edit.initial
+                ? 'Target throughput changed. Reopen the dialog to edit the current target.'
+                : undefined)
+            }
+            onLookupUnavailable={handleSettingFailure}
+          />
+        );
+        break;
+    }
   }
 
   return (
@@ -137,8 +353,10 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
               stream={stream}
               connection={connection}
               tags={tags}
+              propertyEdits={propertyEdits}
               flash={flash}
               refresh={refresh}
+              refreshing={reading.loading && lastRead?.found === true}
               refreshTags={refreshTags}
               onDeleted={(deleted) =>
                 flash.handOver(STREAMS_PATH, [{ type: 'success', content: `Stream ${deleted} is being deleted.` }])
@@ -153,6 +371,16 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
       <SpaceBetween size="l">
         {content}
         {recordsStream !== undefined && (
+          <PolicySection
+            connection={connection}
+            policy={policy.read}
+            failures={policy.failures}
+            unavailableReason={policy.unavailableReason}
+            onOpen={policy.open}
+          />
+        )}
+        {otherSections}
+        {recordsStream !== undefined && (
           <RecordsSection
             connection={connection}
             name={recordsStream.name}
@@ -162,6 +390,23 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
           />
         )}
       </SpaceBetween>
+      {encryptionDialog !== undefined && encryption?.action === 'stop' && encryption.reference !== undefined && (
+        <StopEncryptionDialog {...encryptionDialog} reference={encryption.reference} />
+      )}
+      {encryptionDialog !== undefined && encryption?.action !== 'stop' && (
+        <EncryptionKeyDialog
+          {...encryptionDialog}
+          reference={encryption?.reference}
+          onLookupUnavailable={(failure) => setEncryptionFailures((current) => ({ ...current, key: failure }))}
+        />
+      )}
+      {changeDialog}
+      {policyDialog !== undefined && policy.edit?.action === 'Delete policy' && (
+        <DeletePolicyDialog {...policyDialog} />
+      )}
+      {policyDialog !== undefined && policy.edit !== undefined && policy.edit.action !== 'Delete policy' && (
+        <PolicyEditor {...policyDialog} title={policy.edit.action} initial={policy.edit.initial} />
+      )}
       {putOpen && (
         <PutRecordDialog
           connection={connection}
@@ -183,5 +428,5 @@ export function StreamPage({ connection }: ScreenPageProps) {
   useShowsResources('streams');
   const [query] = useSearchParams();
   const name = streamName(query);
-  return <StreamView key={name} connection={connection} name={name} />;
+  return <StreamView key={JSON.stringify([connection.engineOrigin, name])} connection={connection} name={name} />;
 }

@@ -118,12 +118,24 @@ export async function detailsNow(page: Page): Promise<Record<string, string>> {
   const first = items.get(1);
   const part = (selector: string) => selector.slice(first.toSelector().length).trim();
   const pairs = await page.locator(items.toSelector()).evaluateAll(
-    (found, { label, value }) =>
-      found.map((item) => [
-        (item.querySelector<HTMLElement>(label)?.innerText ?? '').trim(),
-        (item.querySelector<HTMLElement>(value)?.innerText ?? '').trim(),
-      ]),
-    { label: part(first.findLabel().toSelector()), value: part(first.findValue().toSelector()) },
+    (found, { label, value, button }) =>
+      found.map((item) => {
+        const name = (item.querySelector<HTMLElement>(label)?.innerText ?? '').trim();
+        const cell = item.querySelector<HTMLElement>(value);
+        let text = cell?.innerText ?? '';
+        // Keep the displayed value, including a missing-value dash, apart from its inline edit control.
+        if (cell && ['Capacity mode', 'Open shards', 'Retention', 'Largest record size'].includes(name)) {
+          for (const control of cell.querySelectorAll<HTMLElement>(button)) {
+            text = text.replace(control.innerText, '');
+          }
+        }
+        return [name, text.trim()];
+      }),
+    {
+      label: part(first.findLabel().toSelector()),
+      value: part(first.findValue().toSelector()),
+      button: ui.findButton().toSelector().replace(/^body /, ''),
+    },
   );
   return Object.fromEntries(pairs) as Record<string, string>;
 }
