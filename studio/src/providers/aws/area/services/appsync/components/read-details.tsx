@@ -35,7 +35,12 @@ function Identity({ api }: { api: GraphqlApi }) {
 function Endpoints({ dns, uris }: Pick<GraphqlApi, 'dns' | 'uris'>) {
   const uriEntries = new Map(Object.entries(uris ?? {}));
   const dnsEntries = new Map(Object.entries(dns ?? {}));
-  const kinds = [...new Set([...uriEntries.keys(), ...dnsEntries.keys()])];
+  const returnedKinds = new Set([...uriEntries.keys(), ...dnsEntries.keys()]);
+  const primaryKinds = ['GRAPHQL', 'REALTIME'];
+  const kinds = [
+    ...primaryKinds.filter((kind) => returnedKinds.has(kind)),
+    ...[...returnedKinds].filter((kind) => !primaryKinds.includes(kind)).sort(),
+  ];
   return (
     <Container header={<Header variant="h2">Endpoints</Header>}>
       {kinds.length === 0 ? (
