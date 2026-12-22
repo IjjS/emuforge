@@ -744,7 +744,7 @@ it('names an unimplemented profile list while retaining the existing selection',
   mount();
   const dialog = await openSave();
   openPicker(picker(dialog));
-  expect(await within(dialog).findByText(/ListSigningProfiles is unavailable/)).toBeVisible();
+  expect(await within(dialog).findByText('ListSigningProfiles is not implemented by the emulator.')).toBeVisible();
   expect(within(dialog).getByText(address(first.arn))).toBeVisible();
   expect(picker(dialog).findTrigger().getElement()).toBeDisabled();
 });
