@@ -62,10 +62,11 @@ it.each([false, true])(
       },
     );
     renderApp(clusterPath(id));
-    const opener = await screen.findByRole('button', { name: 'Delete' });
-    await waitFor(() => {
-      expect(opener).toBeEnabled();
-      expect(opener).not.toHaveAttribute('aria-disabled', 'true');
+    const opener = await waitFor(() => {
+      const deleteButton = screen.getByRole('button', { name: 'Delete' });
+      expect(deleteButton).toBeEnabled();
+      expect(deleteButton).not.toHaveAttribute('aria-disabled', 'true');
+      return deleteButton;
     });
     fireEvent.click(opener);
     const dialog = await screen.findByRole('dialog');
