@@ -19,6 +19,8 @@ import {
   expectWrite,
   failed,
   openForm,
+  applicationControl,
+  required,
   reply,
   send,
   storedRead,
@@ -37,13 +39,12 @@ it('starts empty and creates from the prefix alone, announcing the returned pref
   expect(resources).toHaveBeenCalledWith({ word: 'repository creation templates' });
   expect(radio('Encryption', 'AES256')).toBeChecked();
   expect(radio('Image tag mutability', 'MUTABLE')).toBeChecked();
-  for (const application of applications) expect(screen.getByRole('checkbox', { name: application })).not.toBeChecked();
+  for (const application of applications) expect(applicationControl(application)).not.toBeChecked();
   check('REPLICATION');
   check('REPLICATION');
   enter('Prefix', `${PREFIX}/`);
   submitCreate();
-  await waitFor(() => expect(address()).toHaveTextContent(TEMPLATES_PATH));
-  expect(address().textContent).toBe(TEMPLATES_PATH);
+  await waitFor(() => expect(address().textContent).toBe(TEMPLATES_PATH));
   expect(screen.getByRole('status', { name: 'Action result' })).toHaveTextContent(`Created template ${PREFIX}.`);
   expectWrite({ prefix: `${PREFIX}/`, appliedFor: [] });
 });
@@ -66,8 +67,8 @@ const raw = '  not JSON\nsecond line  ';
 
 function tag(key: string, value: string) {
   fireEvent.click(button('Add tag'));
-  change(screen.getAllByRole('textbox', { name: 'Key' }).at(-1)!, key);
-  change(screen.getAllByRole('textbox', { name: 'Value - optional' }).at(-1)!, value);
+  change(required(screen.getAllByRole('textbox', { name: 'Key' }).at(-1)), key);
+  change(required(screen.getAllByRole('textbox', { name: 'Value - optional' }).at(-1)), value);
 }
 
 function filter(app: App, mode: string) {
@@ -229,7 +230,7 @@ it.each([
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
   expect(button('Cancel')).toHaveFocus();
   if (kind === 'text') expect(text('Description')).toHaveValue('draft');
-  if (kind === 'choice') expect(screen.getByRole('checkbox', { name: 'REPLICATION' })).toBeChecked();
+  if (kind === 'choice') expect(applicationControl('REPLICATION')).toBeChecked();
   if (kind === 'row') expect(button('Remove tag 1')).toBeVisible();
   fireEvent.click(button('Cancel'));
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }));
@@ -256,7 +257,7 @@ it.each([
   expect(address().textContent).toBe(CREATE_TEMPLATE_PATH);
   expect(text('Description')).toHaveValue('draft');
   if (message === 'Not implemented by the emulator') {
-    expect(button('Create template')).toHaveAttribute('aria-disabled', 'true');
+    expect(button('Create template')).toBeDisabled();
     submitCreate();
   }
   expectWrite({ prefix: PREFIX, appliedFor: [], description: 'draft' });
@@ -274,7 +275,7 @@ it.each(['leave', 'retarget'])(
     submitCreate();
     expect(submit).toHaveFocus();
     expect(submit).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.submit(submit.closest('form')!);
+    fireEvent.submit(required(submit.closest('form')));
     expectWrite({ prefix: PREFIX, appliedFor: [] });
     if (departure === 'retarget') {
       app.retarget();
@@ -322,13 +323,14 @@ it.each(['old first', 'new first', 'new fails'])(
     expect(address().textContent).toBe(TEMPLATES_PATH);
     const exact = send.mock.calls.find(([command]) => storedRead(command) === PREFIX);
     const submitted = send.mock.calls.find(([command]) => storedRead(command) === `${PREFIX}/`);
-    const lists = send.mock.calls.filter(
-      ([command]) => command instanceof DescribeRepositoryCreationTemplatesCommand && command.input.maxResults === 25,
-    );
+    const listReads = () =>
+      send.mock.calls.filter(
+        ([command]) => command instanceof DescribeRepositoryCreationTemplatesCommand && command.input.maxResults === 25,
+      );
     expect(exact?.[1].abortSignal.aborted).toBe(true);
     expect(submitted?.[1].abortSignal.aborted).toBe(false);
-    expect(lists[0]?.[1].abortSignal.aborted).toBe(true);
-    expect(lists).toHaveLength(2);
+    expect(listReads()[0]?.[1].abortSignal.aborted).toBe(true);
+    await waitFor(() => expect(listReads()).toHaveLength(2));
     const finishOld = () =>
       act(async () => {
         oldList.resolve(reply({ prefix: 'old' }));
@@ -336,11 +338,8 @@ it.each(['old first', 'new first', 'new fails'])(
       });
     if (order === 'old first') await finishOld();
     await act(async () => {
-      newList.resolve(
-        order === 'new fails'
-          ? Promise.reject(failed('AccessDeniedException', 'Cannot list.'))
-          : reply({ prefix: PREFIX }),
-      );
+      if (order === 'new fails') newList.reject(failed('AccessDeniedException', 'Cannot list.'));
+      else newList.resolve(reply({ prefix: PREFIX }));
     });
     if (order !== 'old first') await finishOld();
     await waitFor(() =>

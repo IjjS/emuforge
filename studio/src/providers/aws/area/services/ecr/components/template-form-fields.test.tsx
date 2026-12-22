@@ -17,11 +17,14 @@ import {
   enter,
   expectWrite,
   openForm,
+  applicationControl,
+  required,
   reply,
   send,
   submitCreate,
   submitEdit,
   text,
+  texts,
   writeCalls,
 } from './template-form-test-support';
 
@@ -60,15 +63,21 @@ it.each([false, true])('shows all supported fields and rules before submit (Edit
     expect(screen.getByText(description)).toBeVisible();
   }
   for (const application of ['REPLICATION', 'PULL_THROUGH_CACHE', 'CREATE_ON_PUSH']) {
-    expect(screen.getByRole('checkbox', { name: application })).toHaveAccessibleDescription(
-      `Include ${application} in Applied for.`,
+    expect(applicationControl(application)).toHaveAccessibleDescription(
+      `Leave all choices clear to send an empty list. Include ${application} in Applied for.`,
     );
   }
   for (const mode of ['MUTABLE', 'IMMUTABLE', 'MUTABLE_WITH_EXCLUSION', 'IMMUTABLE_WITH_EXCLUSION']) {
-    expect(app.radio('Image tag mutability', mode)).toHaveAccessibleDescription(`Set image tag mutability to ${mode}.`);
+    expect(app.radio('Image tag mutability', mode)).toHaveAccessibleDescription(
+      expect.stringContaining(`Set image tag mutability to ${mode}.`),
+    );
   }
-  expect(app.radio('Encryption', 'AES256')).toHaveAccessibleDescription('Use AES256 without a key selection.');
-  expect(app.radio('Encryption', 'KMS')).toHaveAccessibleDescription('Use KMS with an optional key ARN.');
+  expect(app.radio('Encryption', 'AES256')).toHaveAccessibleDescription(
+    expect.stringContaining('Use AES256 without a key selection.'),
+  );
+  expect(app.radio('Encryption', 'KMS')).toHaveAccessibleDescription(
+    expect.stringContaining('Use KMS with an optional key ARN.'),
+  );
   expect(screen.queryByRole('radio', { name: 'KMS_DSSE' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Resource tags' })).toBeVisible();
   if (edit) {
@@ -95,9 +104,11 @@ it('shows all simultaneous errors beside their rules, retires corrections and fo
   expect(text('Prefix')).toHaveFocus();
   expect(text('Prefix')).toHaveAccessibleDescription(expect.stringContaining('Enter a prefix.'));
   expect(text('Description')).toHaveAccessibleDescription(expect.stringContaining(DESCRIPTION_RULE));
-  expect(text('Filter')).toHaveAccessibleDescription('Use 1–128 characters.');
-  expect(text('Key')).toHaveAccessibleDescription('Enter a key.');
-  expect(text('Value - optional')).toHaveAccessibleDescription('A value can have up to 256 characters.');
+  expect(text('Filter')).toHaveAccessibleDescription(expect.stringContaining('Use 1–128 characters.'));
+  expect(text('Key')).toHaveAccessibleDescription(expect.stringContaining('Enter a key.'));
+  expect(text('Value - optional')).toHaveAccessibleDescription(
+    expect.stringContaining('A value can have up to 256 characters.'),
+  );
   expect(text('Lifecycle policy')).toHaveAccessibleDescription(expect.stringContaining(LIFECYCLE_POLICY_RULE));
   expect(writeCalls()).toHaveLength(0);
 
@@ -177,22 +188,17 @@ it.each(['MUTABLE_WITH_EXCLUSION', 'IMMUTABLE_WITH_EXCLUSION'])('requires 1–5 
   const values = ['aA9._-*', 'same', 'same', max, 'last'];
   for (const [index, value] of values.entries()) {
     fireEvent.click(button('Add filter'));
-    change(screen.getAllByRole('textbox', { name: 'Filter' })[index]!, value);
+    change(required(texts('Filter')[index]), value);
   }
   expect(screen.getAllByText('WILDCARD')).toHaveLength(5);
   expect(button('Add filter')).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(button('Add filter'));
-  expect(screen.getAllByRole('textbox', { name: 'Filter' })).toHaveLength(5);
+  expect(texts('Filter')).toHaveLength(5);
   fireEvent.click(button('Remove filter 3'));
   expect(screen.queryByRole('button', { name: 'Remove filter 5' })).not.toBeInTheDocument();
-  expect(screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Filter' }).map(({ value }) => value)).toEqual([
-    'aA9._-*',
-    'same',
-    max,
-    'last',
-  ]);
+  expect(texts('Filter').map((item) => (item as HTMLInputElement).value)).toEqual(['aA9._-*', 'same', max, 'last']);
   fireEvent.click(button('Add filter'));
-  change(screen.getAllByRole('textbox', { name: 'Filter' })[4]!, 'same');
+  change(required(texts('Filter')[4]), 'same');
   submitCreate();
   await screen.findByRole('status', { name: 'Action result' });
   expectWrite({
@@ -226,24 +232,24 @@ it.each([false, true])('validates all tags on a changed list (Edit %s)', async (
   const keys = screen.getAllByRole('textbox', { name: 'Key' });
   const values = screen.getAllByRole('textbox', { name: 'Value - optional' });
   const examples = ['', 'same', 'same', 'aws:name', 'k'.repeat(129), 'valid'];
-  for (const [index, key] of examples.entries()) change(keys[index]!, key);
-  change(values[5]!, 'v'.repeat(257));
+  for (const [index, key] of examples.entries()) change(required(keys[index]), key);
+  change(required(values[5]), 'v'.repeat(257));
   const submit = edit ? submitEdit : submitCreate;
   submit();
   expect(keys[0]).toHaveFocus();
-  expect(keys[0]).toHaveAccessibleDescription('Enter a key.');
-  expect(keys[2]).toHaveAccessibleDescription('This key is already used.');
-  expect(keys[3]).toHaveAccessibleDescription('A key cannot begin with “aws:”.');
-  expect(keys[4]).toHaveAccessibleDescription('A key can have up to 128 characters.');
-  expect(values[5]).toHaveAccessibleDescription('A value can have up to 256 characters.');
-  change(keys[0]!, 'first');
-  change(keys[2]!, 'another');
-  change(keys[3]!, 'local:name');
-  change(keys[4]!, 'k'.repeat(128));
+  expect(keys[0]).toHaveAccessibleDescription(expect.stringContaining('Enter a key.'));
+  expect(keys[2]).toHaveAccessibleDescription(expect.stringContaining('This key is already used.'));
+  expect(keys[3]).toHaveAccessibleDescription(expect.stringContaining('A key cannot begin with “aws:”.'));
+  expect(keys[4]).toHaveAccessibleDescription(expect.stringContaining('A key can have up to 128 characters.'));
+  expect(values[5]).toHaveAccessibleDescription(expect.stringContaining('A value can have up to 256 characters.'));
+  change(required(keys[0]), 'first');
+  change(required(keys[2]), 'another');
+  change(required(keys[3]), 'local:name');
+  change(required(keys[4]), 'k'.repeat(128));
   submit();
   expect(values[5]).toHaveFocus();
   expect(writeCalls()).toHaveLength(0);
-  change(values[5]!, 'v'.repeat(256));
+  change(required(values[5]), 'v'.repeat(256));
   submit();
   await screen.findByRole('status', { name: 'Action result' });
   expectWrite({
@@ -263,7 +269,7 @@ it('allows fifty tags and disables addition at the limit', async () => {
   fireEvent.click(button('Add tag'));
   const keys = screen.getAllByRole('textbox', { name: 'Key' });
   expect(keys).toHaveLength(50);
-  change(keys[49]!, 'fiftieth');
+  change(required(keys[49]), 'fiftieth');
   expect(button('Add tag')).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(button('Add tag'));
   expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);

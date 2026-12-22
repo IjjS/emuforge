@@ -20,6 +20,7 @@ import {
   failed,
   keyMetadata,
   openForm,
+  required,
   reply,
   send,
   sendChoices,
@@ -173,8 +174,8 @@ it('restores the original key after switching to AES256 and back to starting KMS
   fireEvent.click(app.radio('Encryption', 'AES256'));
   expect(app.select('KMS key').isDisabled()).toBe(true);
   fireEvent.click(app.radio('Encryption', 'KMS'));
-  expect(app.select('KMS key').findTrigger().getElement()).toHaveTextContent(KEY_ARN);
-  expect(screen.getByRole('button', { name: 'Save changes' })).toHaveAttribute('aria-disabled', 'true');
+  expect(app.select('KMS key').findTrigger().getElement()).toHaveAccessibleDescription(KEY_ARN);
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   fireEvent.click(app.radio('Encryption', 'AES256'));
   submitEdit();
   await screen.findByRole('status', { name: 'Action result' });
@@ -250,7 +251,7 @@ const failures = [
 it.each(failures)(
   'reports a failed $operation with the reason and retries without changing other fields',
   async ({ operation, failure, message }) => {
-    const original = sendChoices.getMockImplementation()!;
+    const original = required(sendChoices.getMockImplementation());
     let refused = false;
     sendChoices.mockImplementation((command, options) => {
       if (!refused && command.constructor.name === `${operation}Command`) {
@@ -281,7 +282,7 @@ it.each(failures)(
 it.each(['ListRoles', 'ListAliases', 'ListKeys', 'DescribeKey'])(
   'visibly disables the action after a 501 from %s',
   async (operation) => {
-    const original = sendChoices.getMockImplementation()!;
+    const original = required(sendChoices.getMockImplementation());
     sendChoices.mockImplementation((command, options) =>
       command.constructor.name === `${operation}Command`
         ? Promise.reject(failed('NotImplemented', 'Operation unavailable.', 501))

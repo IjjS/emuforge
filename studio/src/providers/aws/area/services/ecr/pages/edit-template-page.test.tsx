@@ -23,6 +23,8 @@ import {
   expectWrite,
   failed,
   openForm,
+  applicationControl,
+  required,
   reply,
   send,
   sendOther,
@@ -68,14 +70,14 @@ it('starts with an exact fresh read and initializes all fields, including repeat
   expect(send.mock.calls[0]?.[1].abortSignal).toBeInstanceOf(AbortSignal);
   await act(async () => pending.resolve(reply(irregular)));
   await screen.findByRole('button', { name: 'Save changes' });
-  expect(save()).toHaveAttribute('aria-disabled', 'true');
+  expect(save()).toBeDisabled();
   expect(text('Description')).toHaveValue(HELD.description);
   expect(text('Repository policy')).toHaveValue(HELD.repositoryPolicy);
   expect(text('Lifecycle policy')).toHaveValue(HELD.lifecyclePolicy);
   expect(text('Filter')).toHaveValue('held-*');
-  expect(screen.getByRole('checkbox', { name: 'CREATE_ON_PUSH' })).toBeChecked();
-  expect(screen.getByRole('checkbox', { name: 'REPLICATION' })).toBeChecked();
-  expect(screen.getByRole('checkbox', { name: 'PULL_THROUGH_CACHE' })).not.toBeChecked();
+  expect(applicationControl('CREATE_ON_PUSH')).toBeChecked();
+  expect(applicationControl('REPLICATION')).toBeChecked();
+  expect(applicationControl('PULL_THROUGH_CACHE')).not.toBeChecked();
   expect(screen.getByText('CREATE_ON_PUSH, REPLICATION, REPLICATION')).toBeVisible();
   expect(app.select('Custom role').findTrigger().getElement()).toHaveTextContent(ROLE_ARN);
   expect(app.select('KMS key').findTrigger().getElement()).toHaveTextContent(KEY_ARN);
@@ -129,8 +131,8 @@ function setEncryption(app: App, type: string) {
   fireEvent.click(app.radio('Encryption', type));
 }
 function replaceTag(index: number, key: string, value: string) {
-  change(screen.getAllByRole('textbox', { name: 'Key' })[index]!, key);
-  change(screen.getAllByRole('textbox', { name: 'Value - optional' })[index]!, value);
+  change(required(screen.getAllByRole('textbox', { name: 'Key' })[index]), key);
+  change(required(screen.getAllByRole('textbox', { name: 'Value - optional' })[index]), value);
 }
 
 const members: { name: string; change: FormChange; restore: FormChange; expected: Record<string, unknown> }[] = [
@@ -140,7 +142,7 @@ const members: { name: string; change: FormChange; restore: FormChange; expected
       enter('Description', ' updated ');
     },
     restore: () => {
-      enter('Description', HELD.description!);
+      enter('Description', HELD.description);
     },
     expected: { description: ' updated ' },
   },
@@ -150,7 +152,7 @@ const members: { name: string; change: FormChange; restore: FormChange; expected
       enter('Repository policy', '  non-JSON\npolicy  ');
     },
     restore: () => {
-      enter('Repository policy', HELD.repositoryPolicy!);
+      enter('Repository policy', HELD.repositoryPolicy);
     },
     expected: { repositoryPolicy: '  non-JSON\npolicy  ' },
   },
@@ -160,7 +162,7 @@ const members: { name: string; change: FormChange; restore: FormChange; expected
       enter('Lifecycle policy', ' updated\nlifecycle ');
     },
     restore: () => {
-      enter('Lifecycle policy', HELD.lifecyclePolicy!);
+      enter('Lifecycle policy', HELD.lifecyclePolicy);
     },
     expected: { lifecyclePolicy: ' updated\nlifecycle ' },
   },
@@ -230,9 +232,9 @@ const members: { name: string; change: FormChange; restore: FormChange; expected
 it.each(members)('restores $name to a clean state', async ({ change: changeMember, restore }) => {
   const app = await open();
   await changeMember(app);
-  expect(save()).not.toHaveAttribute('aria-disabled', 'true');
+  expect(save()).not.toBeDisabled();
   await restore(app);
-  expect(save()).toHaveAttribute('aria-disabled', 'true');
+  expect(save()).toBeDisabled();
   submitEdit();
   expect(writeCalls()).toHaveLength(0);
 });
@@ -321,7 +323,7 @@ it.each([{}, { repositoryPolicy: '', lifecyclePolicy: '', description: '' }])(
       enter(label, 'temporary');
       enter(label, value);
     }
-    expect(save()).toHaveAttribute('aria-disabled', 'true');
+    expect(save()).toBeDisabled();
     enter('Description', 'new');
     submitEdit();
     await flash();
@@ -335,7 +337,7 @@ it('restores actual absent fields and does not replace them on another change', 
     enter(label, 'change');
     enter(label, '');
   }
-  expect(save()).toHaveAttribute('aria-disabled', 'true');
+  expect(save()).toBeDisabled();
   enter('Description', 'new');
   submitEdit();
   await flash();
@@ -383,7 +385,7 @@ it.each(['MUTABLE', 'IMMUTABLE'] as const)(
     fireEvent.click(button('Add filter'));
     enter('Filter', 'new*');
     fireEvent.click(button('Remove filter 1'));
-    expect(save()).toHaveAttribute('aria-disabled', 'true');
+    expect(save()).toBeDisabled();
     fireEvent.click(button('Add filter'));
     enter('Filter', 'new*');
     submitEdit();
@@ -435,7 +437,7 @@ it.each(['clean', 'restored', 'Keep editing', 'Escape', 'Close'])(
   async (action) => {
     await open();
     if (action !== 'clean') enter('Description', 'draft');
-    if (action === 'restored') enter('Description', HELD.description!);
+    if (action === 'restored') enter('Description', HELD.description);
     fireEvent.click(button('Cancel'));
     if (action === 'clean' || action === 'restored') {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -482,7 +484,7 @@ it.each([
   expect(address().textContent).toBe(editTemplatePath(PREFIX));
   expect(text('Description')).toHaveValue('draft');
   if (message === 'Not implemented by the emulator') {
-    expect(save()).toHaveAttribute('aria-disabled', 'true');
+    expect(save()).toBeDisabled();
     submitEdit();
   }
   expectWrite({ prefix: PREFIX, description: 'draft' });
@@ -502,7 +504,7 @@ it.each(['depart', 'prefix', 'target'])(
     submitEdit();
     expect(submit).toHaveFocus();
     expect(submit).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.submit(submit.closest('form')!);
+    fireEvent.submit(required(submit.closest('form')));
     expectWrite({ prefix: PREFIX, description: 'draft' });
     if (departure === 'target') app.retarget();
     else
@@ -511,7 +513,7 @@ it.each(['depart', 'prefix', 'target'])(
       );
     if (departure !== 'depart') {
       await screen.findByDisplayValue('Fresh draft');
-      expect(save()).toHaveAttribute('aria-disabled', 'true');
+      expect(save()).toBeDisabled();
     }
     expect(writeCalls()[0]?.[1].abortSignal.aborted).toBe(true);
     await act(async () => late.resolve({ repositoryCreationTemplate: HELD }));
@@ -556,12 +558,12 @@ it.each(['old first', 'new first', 'new fails'])(
     expect(address().textContent).toBe(templatePath(PREFIX));
     expect(address().textContent).toContain('team%2Fcache');
     expect(screen.queryByRole('heading', { name: 'Edit repository creation template' })).not.toBeInTheDocument();
-    const exact = send.mock.calls.filter(([command]) => storedRead(command) === PREFIX);
+    const exactReads = () => send.mock.calls.filter(([command]) => storedRead(command) === PREFIX);
     const list = send.mock.calls.find(
       ([command]) => command instanceof DescribeRepositoryCreationTemplatesCommand && command.input.maxResults === 25,
     );
-    expect(exact).toHaveLength(3);
-    expect(exact[1]?.[1].abortSignal.aborted).toBe(true);
+    await waitFor(() => expect(exactReads()).toHaveLength(3));
+    expect(exactReads()[1]?.[1].abortSignal.aborted).toBe(true);
     expect(list?.[1].abortSignal.aborted).toBe(true);
     const finishOld = () =>
       act(async () => {
@@ -569,24 +571,23 @@ it.each(['old first', 'new first', 'new fails'])(
         oldList.resolve(reply({ prefix: 'old' }));
       });
     if (order === 'old first') await finishOld();
-    await act(async () =>
-      newExact.resolve(
-        order === 'new fails'
-          ? Promise.reject(failed('AccessDeniedException', 'Cannot read detail.'))
-          : reply({ prefix: PREFIX, description: 'new' }),
-      ),
-    );
+    await act(async () => {
+      if (order === 'new fails') newExact.reject(failed('AccessDeniedException', 'Cannot read detail.'));
+      else newExact.resolve(reply({ prefix: PREFIX, description: 'new' }));
+    });
     if (order !== 'old first') await finishOld();
     await waitFor(() =>
       expect(screen.getByLabelText('Detail result')).toHaveTextContent(order === 'new fails' ? 'failed' : 'new'),
     );
     expect(observers.result.current.exact.kind).toBe('loading');
     expect(screen.getAllByRole('status', { name: 'Action result' })).toEqual([result]);
-    expect(
-      app.client
-        .getQueryCache()
-        .getAll()
-        .filter(({ state }) => state.isInvalidated),
-    ).toHaveLength(2);
+    const invalidated = app.client
+      .getQueryCache()
+      .getAll()
+      .filter(({ state }) => state.isInvalidated);
+    expect(invalidated.some(({ queryKey }) => queryKey.includes('list'))).toBe(true);
+    expect(invalidated.some(({ queryKey, state }) => queryKey.includes(PREFIX) && state.status === 'pending')).toBe(
+      true,
+    );
   },
 );

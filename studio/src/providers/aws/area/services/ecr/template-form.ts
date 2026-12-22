@@ -79,7 +79,7 @@ function sameTags(a: TemplateFormValue, b: TemplateFormValue): boolean {
   return sameRows(a.tags, b.tags, (left, right) => left.key === right.key && left.value === right.value);
 }
 
-function selectedApplications(value: TemplateFormValue): string[] {
+function selectedApplications(value: TemplateFormValue): (typeof APPLICATIONS)[number][] {
   return APPLICATIONS.filter((application) => value.appliedFor.includes(application));
 }
 

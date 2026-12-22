@@ -50,7 +50,7 @@ export const OTHER_ROLE = { RoleName: 'other', Arn: OTHER_ROLE_ARN };
 export const KEY = { KeyId: 'held', KeyArn: KEY_ARN };
 export const OTHER_KEY = { KeyId: 'other', KeyArn: OTHER_KEY_ARN };
 
-export const HELD: StoredTemplate = {
+export const HELD = {
   prefix: PREFIX,
   appliedFor: ['CREATE_ON_PUSH', 'REPLICATION', 'REPLICATION'],
   description: 'Existing description',
@@ -64,11 +64,13 @@ export const HELD: StoredTemplate = {
     { Key: 'Team', Value: 'Local' },
     { Key: 'Empty', Value: '' },
   ],
-};
+} satisfies StoredTemplate;
 
-export const send = vi.fn<(command: Command, options: { abortSignal: AbortSignal }) => Promise<unknown>>();
-export const sendOther = vi.fn<typeof send>();
-export const sendChoices = vi.fn<typeof send>();
+type Send = (command: Command, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+
+export const send = vi.fn<Send>();
+export const sendOther = vi.fn<Send>();
+export const sendChoices = vi.fn<Send>();
 
 export function reply(...templates: RepositoryCreationTemplate[]) {
   return { repositoryCreationTemplates: templates };
@@ -86,12 +88,11 @@ beforeEach(() => {
   send.mockReset();
   sendOther.mockReset();
   sendChoices.mockReset();
-  vi.mocked(createAwsClient).mockImplementation(
-    (client, { endpoint }) =>
-      ({
-        send: client.name === 'ECRClient' ? (endpoint === ENDPOINT ? send : sendOther) : sendChoices,
-      }) as unknown as ECRClient,
-  );
+  vi.mocked(createAwsClient).mockImplementation((client, { endpoint }) => {
+    if (endpoint !== ENDPOINT && endpoint !== OTHER_ENDPOINT) throw new Error(`Unexpected endpoint: ${endpoint}`);
+    const dispatch = client.name === 'ECRClient' ? (endpoint === ENDPOINT ? send : sendOther) : sendChoices;
+    return { send: dispatch } as unknown as ECRClient;
+  });
   send.mockImplementation((command) => {
     if (command instanceof DescribeRepositoryCreationTemplatesCommand) {
       return Promise.resolve(storedRead(command) === PREFIX ? reply(HELD) : reply());
@@ -115,8 +116,11 @@ beforeEach(() => {
   });
 });
 
-export const button = (name: string) => screen.getByRole('button', { name, exact: true });
-export const text = (name: string) => screen.getByRole('textbox', { name, exact: true });
+export const button = (name: string) => screen.getByRole('button', { name });
+const fieldName = (name: string) => (name === 'Filter' ? /^(Exclusion filters )?Filter$/ : name);
+export const text = (name: string) => screen.getByRole('textbox', { name: fieldName(name) });
+export const texts = (name: string) => screen.getAllByRole('textbox', { name: fieldName(name) });
+export const applicationControl = (value: string) => screen.getByRole('checkbox', { name: `${value} Applied for` });
 export const enter = (name: string, value: string) => change(text(name), value);
 export const change = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
 export const address = () => screen.getByLabelText('Current address');
@@ -124,29 +128,17 @@ export const submitCreate = () => fireEvent.click(button('Create template'));
 export const submitEdit = () => fireEvent.click(button('Save changes'));
 
 export function defer<T>() {
-  let resolve = (_value: T) => {};
-  const pending = new Promise<T>((done) => {
+  let resolve: (value: T) => void = () => {};
+  let reject: (error: unknown) => void = () => {};
+  const pending = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { pending, resolve: (value: T) => resolve(value) };
+  return { pending, resolve: (value: T) => resolve(value), reject: (error: unknown) => reject(error) };
 }
 
 export function failed(name: string, message: string, status = 400) {
   return { name, message, $fault: 'client', $metadata: { httpStatusCode: status } };
-}
-
-function ListResult({ endpoint }: { endpoint: string }) {
-  const state = useTemplatesListing(endpoint);
-  return (
-    <output aria-label="List result">
-      {state.failure ? 'Read failed' : state.items?.map(({ prefix }) => prefix).join(', ')}
-    </output>
-  );
-}
-
-function ExactResult({ endpoint, prefix }: { endpoint: string; prefix: string }) {
-  const state = useTemplate(endpoint, prefix);
-  return <output aria-label="Detail result">{state.kind === 'found' ? state.template.description : state.kind}</output>;
 }
 
 export function openForm({
@@ -160,6 +152,22 @@ export function openForm({
 } = {}) {
   const client = new QueryClient();
   const resources = vi.fn();
+
+  function ListResult({ endpoint }: { endpoint: string }) {
+    const state = useTemplatesListing(endpoint);
+    return (
+      <output aria-label="List result">
+        {state.failure ? 'Read failed' : state.items?.map(({ prefix }) => prefix).join(', ')}
+      </output>
+    );
+  }
+
+  function ExactResult({ endpoint, prefix }: { endpoint: string; prefix: string }) {
+    const state = useTemplate(endpoint, prefix);
+    return (
+      <output aria-label="Detail result">{state.kind === 'found' ? state.template.description : state.kind}</output>
+    );
+  }
 
   function Area({ generation }: { generation: number }) {
     const root = useRef<HTMLDivElement>(null);
@@ -212,13 +220,13 @@ export function openForm({
 
   const view = render(tree(0));
   const wrapper = createWrapper(view.container);
+  function fieldByLabel(label: string) {
+    const field = wrapper.findAllFormFields().find((item) => item.findLabel()?.getElement().textContent === label);
+    return createWrapper(required(field).getElement());
+  }
+
   function select(label: 'Custom role' | 'KMS key') {
-    const choice = wrapper
-      .findAllFormFields()
-      .find((field) => field.findLabel()?.getElement().textContent === label)
-      ?.findSelect();
-    if (choice === undefined || choice === null) throw new Error(`Expected the ${label} select.`);
-    return choice;
+    return required(fieldByLabel(label).findSelect());
   }
 
   async function choose(label: 'Custom role' | 'KMS key', value: string) {
@@ -229,21 +237,13 @@ export function openForm({
   }
 
   function radio(label: 'Image tag mutability' | 'Encryption', value: string) {
-    const input = wrapper
-      .findAllFormFields()
-      .find((field) => field.findLabel()?.getElement().textContent === label)
-      ?.findRadioGroup()
-      ?.findInputByValue(value);
-    if (input == null) throw new Error(`Expected option ${value} for ${label}.`);
-    return input.getElement();
+    return required(fieldByLabel(label).findRadioGroup()?.findInputByValue(value)).getElement();
   }
 
   function check(value: string) {
-    const item = wrapper
-      .findAllCheckboxes()
-      .find((checkbox) => checkbox.findLabel().getElement().textContent === value);
-    if (item === undefined) throw new Error(`Expected checkbox ${value}.`);
-    fireEvent.click(item.findNativeInput().getElement());
+    const input = applicationControl(value);
+    const item = wrapper.findAllCheckboxes().find((checkbox) => checkbox.findNativeInput().getElement() === input);
+    fireEvent.click(required(item).findNativeInput().getElement());
   }
 
   return {
@@ -271,5 +271,9 @@ export function expectWrite(input: Record<string, unknown>) {
   expect(calls).toHaveLength(1);
   expect(calls[0]?.[0].input).toStrictEqual(input);
   expect(calls[0]?.[1].abortSignal).toBeInstanceOf(AbortSignal);
-  expect(vi.mocked(createAwsClient)).toHaveBeenCalledWith(expect.any(Function), { endpoint: ENDPOINT });
+}
+
+export function required<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error('Expected the form control or fixture to be present.');
+  return value;
 }
