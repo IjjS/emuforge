@@ -13,6 +13,8 @@ import type { useCluster } from '../queries';
 import { ActionModal, ReplicationGroup, type ActionDialogState } from './action-modal';
 import { ClusterReadFailure } from './read-failure';
 
+const SELECTION_RULE = 'Select at least one node to reboot.';
+
 interface ActionRebootProps extends ActionDialogState {
   cluster: CacheCluster;
   reading: ReturnType<typeof useCluster>;
@@ -104,6 +106,7 @@ export function ActionReboot({ cluster, reading, connection, onConfirm, ...dialo
     setConfirming(false);
   }
   const ready = available && choices.length === selected.length && choices.length > 0;
+  const selectionError = attempted && selected.length === 0;
   const confirm = confirming && (ready || reading.loading || dialog.pending);
   const id = cluster.CacheClusterId;
   const selectedOptions = reading.loading
@@ -152,7 +155,8 @@ export function ActionReboot({ cluster, reading, connection, onConfirm, ...dialo
       ) : (
         <FormField
           label="Cache nodes"
-          errorText={attempted && selected.length === 0 ? 'Select at least one node to reboot.' : undefined}
+          constraintText={selectionError ? undefined : SELECTION_RULE}
+          errorText={selectionError ? SELECTION_RULE : undefined}
         >
           <RebootNodePicker
             options={options}
