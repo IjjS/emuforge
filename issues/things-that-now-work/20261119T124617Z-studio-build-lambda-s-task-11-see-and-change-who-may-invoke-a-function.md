@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|lambda.resource-policy|task
-Issue-Check-Ids:
+Issue-Check-Ids: studio.lambda-function-permissions studio.lambda-request-policy-read studio.lambda-request-policy-empty studio.lambda-request-policy-gone studio.lambda-request-permission-first studio.lambda-request-permission-revision studio.lambda-request-permission-source studio.lambda-request-permission-conditions studio.lambda-request-permission-url studio.lambda-request-permission-duplicate studio.lambda-request-permission-invalid studio.lambda-request-permission-stale-add studio.lambda-request-permission-remove studio.lambda-request-permission-stale-remove studio.lambda-request-permission-missing studio.lambda-request-permission-gone-add studio.lambda-request-permission-gone-remove
 Issue-Commit: 7b260c508348edd256975ce57d7da11104dc8891
 
 # Build Lambda's task 11: see and change who may invoke a function
