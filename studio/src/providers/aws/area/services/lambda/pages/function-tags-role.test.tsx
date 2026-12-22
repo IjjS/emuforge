@@ -260,16 +260,25 @@ const readDetail = () => engine.count('GET', detailPath('orders'));
 const success = (message: string) => within(screen.getByRole('list', { name: 'Notifications' })).getByText(message);
 
 describe('Lambda function tags', () => {
-  it('reads exact pairs in order and shows externally changed and empty data after Refresh', async () => {
+  it('keeps exact pairs in stable key order across refreshes and shows empty and external data', async () => {
+    const sorted = [
+      [' release / one ', ''],
+      ['Alpha', 'capitalized'],
+      ['alpha', 'lowercase'],
+      ['beta', 'second'],
+      ['release / one', 'production'],
+      ['Zeta', 'last'],
+    ];
+    engine.tags.set('orders', Object.fromEntries([...sorted].reverse()));
     open();
     await screen.findByRole('button', { name: ADD });
-    await waitFor(() =>
-      expect(pairs()).toEqual([
-        [' release / one ', ''],
-        ['release / one', 'production'],
-      ]),
-    );
+    await waitFor(() => expect(pairs()).toEqual(sorted));
     expect(readTags()).toBe(1);
+
+    const refreshed = sorted.map(([key, value]) => [key, key === 'beta' ? 'updated' : value]);
+    engine.tags.set('orders', Object.fromEntries(refreshed));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(pairs()).toEqual(refreshed));
 
     engine.tags.set('orders', {});
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -279,7 +288,7 @@ describe('Lambda function tags', () => {
     engine.tags.set('orders', { outside: 'updated outside Studio' });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(pairs()).toEqual([['outside', 'updated outside Studio']]));
-    expect(readTags()).toBe(3);
+    expect(readTags()).toBe(4);
   });
 
   it('adds one exact pair, rereads before and after the write, and retains unrelated entries', async () => {
@@ -289,9 +298,9 @@ describe('Lambda function tags', () => {
     submit(dialog);
     await waitFor(() =>
       expect(pairs()).toEqual([
+        [' cost + operations / west ', ''],
         [' release / one ', ''],
         ['release / one', 'production'],
-        [' cost + operations / west ', ''],
       ]),
     );
     expect(engine.additions).toEqual([
@@ -647,7 +656,7 @@ describe.each(['add', 'remove', 'role'] as const)('rereads after %s', (action) =
         fireEvent.click(retry);
       }
       const expected = action === 'remove' ? [] : [['release / one', 'production']];
-      if (action === 'add') expected.push(['new', '']);
+      if (action === 'add') expected.unshift(['new', '']);
       await waitFor(() => expect(pairs()).toEqual(expected));
       expect(success(message)).toBeVisible();
     },

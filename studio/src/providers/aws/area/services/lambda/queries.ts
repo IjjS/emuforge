@@ -492,10 +492,17 @@ export function useFunctionTags(endpoint: string | undefined, name: string, arn:
   const query = useQuery({
     queryKey: [...functionTagsKey(endpoint, name), arn, scope],
     enabled: endpoint !== undefined && arn !== undefined,
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       if (endpoint === undefined || arn === undefined)
         throw new Error('The engine endpoint or function ARN is unknown.');
-      return listFunctionTags(endpoint, arn, signal);
+      const tags = await listFunctionTags(endpoint, arn, signal);
+      return tags.sort(({ key: first }, { key: second }) => {
+        const foldedFirst = first.toLowerCase();
+        const foldedSecond = second.toLowerCase();
+        if (foldedFirst !== foldedSecond) return foldedFirst < foldedSecond ? -1 : 1;
+        if (first === second) return 0;
+        return first < second ? -1 : 1;
+      });
     },
     retry: false,
     gcTime: 0,
