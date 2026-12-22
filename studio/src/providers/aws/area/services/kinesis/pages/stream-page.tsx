@@ -44,7 +44,7 @@ import { isActive, isInBetween, isReady } from '../format';
 import { useAccountLimits } from '../limits-queries';
 import { isStreamName, STREAMS_PATH, streamName } from '../paths';
 import { useStream } from '../queries';
-import type { PutBatchEntry } from '../records-api';
+import { isMissingPutResult, type PutBatchEntry } from '../records-api';
 import type { ReshardAction } from '../reshard-api';
 import { reshardUnavailableReason } from '../shard-choices';
 import { settingUnavailableReason, type StreamSetting } from '../settings-state';
@@ -507,12 +507,13 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
             setPutOpen(undefined);
             setPutResults(entries);
             const noun = entries.length === 1 ? 'record' : 'records';
-            const failed =
-              (failedCount ?? 0) > 0 || entries.some(({ errorCode, errorMessage }) => errorCode || errorMessage);
+            const warn =
+              (failedCount ?? 0) > 0 ||
+              entries.some((entry) => entry.errorCode || entry.errorMessage || isMissingPutResult(entry));
             flash.show(
               [
                 {
-                  type: failed ? 'warning' : 'success',
+                  type: warn ? 'warning' : 'success',
                   content: `${entries.length} ${noun} submitted. Failed records: ${failedCount ?? 'Not reported'}.`,
                 },
               ],

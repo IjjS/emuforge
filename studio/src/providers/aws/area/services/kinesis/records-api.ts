@@ -55,6 +55,10 @@ export interface PutBatchResult {
   entries: PutBatchEntry[];
 }
 
+export function isMissingPutResult({ shardId, sequenceNumber, errorCode, errorMessage }: PutBatchEntry): boolean {
+  return !shardId && !sequenceNumber && !errorCode && !errorMessage;
+}
+
 function unreadableAnswer(operation: string, message: string): RequestError {
   return new RequestError({ kind: 'other', operation, code: UNREADABLE_ANSWER, message });
 }

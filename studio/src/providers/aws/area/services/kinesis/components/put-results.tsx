@@ -2,7 +2,7 @@ import Header from '@cloudscape-design/components/header';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
 import { ValueText } from '../../../components/value-text';
-import type { PutBatchEntry } from '../records-api';
+import { isMissingPutResult, type PutBatchEntry } from '../records-api';
 
 const COLUMNS: TableProps.ColumnDefinition<PutBatchEntry>[] = [
   {
@@ -26,9 +26,11 @@ const COLUMNS: TableProps.ColumnDefinition<PutBatchEntry>[] = [
   {
     id: 'error',
     header: 'Error',
-    cell: ({ shardId, sequenceNumber, errorCode, errorMessage }) => {
-      if (!shardId && !sequenceNumber && !errorCode && !errorMessage) return 'No result returned';
-      return <ValueText kind="text" value={[errorCode, errorMessage].filter(Boolean).join(': ')} none="-" />;
+    cell: (entry) => {
+      if (isMissingPutResult(entry)) return 'No result returned';
+      return (
+        <ValueText kind="text" value={[entry.errorCode, entry.errorMessage].filter(Boolean).join(': ')} none="-" />
+      );
     },
   },
 ];
