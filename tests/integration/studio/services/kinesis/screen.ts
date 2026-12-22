@@ -118,12 +118,24 @@ export async function detailsNow(page: Page): Promise<Record<string, string>> {
   const first = items.get(1);
   const part = (selector: string) => selector.slice(first.toSelector().length).trim();
   const pairs = await page.locator(items.toSelector()).evaluateAll(
-    (found, { label, value }) =>
-      found.map((item) => [
-        (item.querySelector<HTMLElement>(label)?.innerText ?? '').trim(),
-        (item.querySelector<HTMLElement>(value)?.innerText ?? '').trim(),
-      ]),
-    { label: part(first.findLabel().toSelector()), value: part(first.findValue().toSelector()) },
+    (found, { label, value, button }) =>
+      found.map((item) => {
+        const name = (item.querySelector<HTMLElement>(label)?.innerText ?? '').trim();
+        const cell = item.querySelector<HTMLElement>(value);
+        // These settings display a fixed value and an adjacent edit button with its own fixed text.
+        if (cell && ['Capacity mode', 'Open shards', 'Retention', 'Largest record size'].includes(name)) {
+          const values = [...cell.querySelectorAll<HTMLElement>('.aws-area-value-fixed')].filter(
+            (element) => !element.closest(button),
+          );
+          return [name, values.map((element) => element.innerText).join('\n').trim()];
+        }
+        return [name, (cell?.innerText ?? '').trim()];
+      }),
+    {
+      label: part(first.findLabel().toSelector()),
+      value: part(first.findValue().toSelector()),
+      button: ui.findButton().toSelector().replace(/^body /, ''),
+    },
   );
   return Object.fromEntries(pairs) as Record<string, string>;
 }
