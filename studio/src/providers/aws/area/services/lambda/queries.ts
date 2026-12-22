@@ -20,6 +20,7 @@ import {
   DELETE_FUNCTION_URL_CONFIG,
   GET_FUNCTION_CONCURRENCY,
   GET_FUNCTION_CONFIGURATION,
+  GET_FUNCTION_EVENT_INVOKE_CONFIG,
   INVOKE,
   invoke,
   isFunctionNotFound,
@@ -27,6 +28,7 @@ import {
   listFunctions,
   listFunctionTags,
   LIST_TAGS,
+  readAsyncInvocation,
   readFunction,
   readFunctionConcurrency,
   readFunctionLayers,
@@ -535,6 +537,33 @@ export function useFunctionConcurrency(endpoint: string | undefined, name: strin
     reservation: query.data,
     loading: query.isFetching || query.isPending,
     failure: query.isError ? requestFailure(GET_FUNCTION_CONCURRENCY, query.error) : undefined,
+    refresh,
+  };
+}
+
+export function useAsyncInvocation(endpoint: string | undefined, name: string, scope: string, enabled: boolean) {
+  const client = useQueryClient();
+  const queryKey = [...lambdaKey(endpoint), 'async-invocation', name, enabled ? scope : null];
+  const query = useQuery({
+    queryKey,
+    enabled: enabled && endpoint !== undefined,
+    queryFn: ({ signal }) => {
+      if (endpoint === undefined) throw new Error('The engine endpoint is unknown.');
+      return readAsyncInvocation(endpoint, name, signal);
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const refresh = async () => {
+    const filter = { queryKey, exact: true };
+    await client.cancelQueries(filter);
+    await client.invalidateQueries(filter);
+  };
+  return {
+    settings: query.data,
+    loading: query.isFetching || query.isPending,
+    failure: query.isError ? requestFailure(GET_FUNCTION_EVENT_INVOKE_CONFIG, query.error) : undefined,
     refresh,
   };
 }

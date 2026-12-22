@@ -9,6 +9,7 @@ import {
   GetFunctionCommand,
   GetFunctionConcurrencyCommand,
   GetFunctionConfigurationCommand,
+  GetFunctionEventInvokeConfigCommand,
   type GetFunctionCommandOutput,
   GetFunctionUrlConfigCommand,
   type GetFunctionUrlConfigCommandOutput,
@@ -18,11 +19,13 @@ import {
   type ListFunctionsCommandOutput,
   ListTagsCommand,
   PutFunctionConcurrencyCommand,
+  PutFunctionEventInvokeConfigCommand,
   TagResourceCommand,
   UntagResourceCommand,
   UpdateFunctionCodeCommand,
   UpdateFunctionConfigurationCommand,
   type UpdateFunctionConfigurationCommandInput,
+  UpdateFunctionEventInvokeConfigCommand,
 } from '@aws-sdk/client-lambda';
 
 import { createAwsClient, EngineSessionError } from '../../../../../lib/aws/client-factory';
@@ -171,6 +174,9 @@ export const UNTAG_RESOURCE = 'UntagResource';
 export const GET_FUNCTION_CONCURRENCY = 'GetFunctionConcurrency';
 export const PUT_FUNCTION_CONCURRENCY = 'PutFunctionConcurrency';
 export const DELETE_FUNCTION_CONCURRENCY = 'DeleteFunctionConcurrency';
+export const GET_FUNCTION_EVENT_INVOKE_CONFIG = 'GetFunctionEventInvokeConfig';
+export const PUT_FUNCTION_EVENT_INVOKE_CONFIG = 'PutFunctionEventInvokeConfig';
+export const UPDATE_FUNCTION_EVENT_INVOKE_CONFIG = 'UpdateFunctionEventInvokeConfig';
 export const GET_FUNCTION_URL_CONFIG = 'GetFunctionUrlConfig';
 export const CREATE_FUNCTION_URL_CONFIG = 'CreateFunctionUrlConfig';
 export const DELETE_FUNCTION_URL_CONFIG = 'DeleteFunctionUrlConfig';
@@ -987,6 +993,76 @@ export async function deleteFunctionConcurrency(endpoint: string, name: string, 
     (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
     signal,
   );
+}
+
+export interface AsyncInvocationSettings {
+  maximumRetryAttempts?: number;
+  maximumEventAgeInSeconds?: number;
+}
+
+/** Null means the function exists and has no asynchronous invocation settings. */
+export async function readAsyncInvocation(
+  endpoint: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<AsyncInvocationSettings | null> {
+  const command = new GetFunctionEventInvokeConfigCommand({ FunctionName: name });
+  try {
+    const answer = await sendRequest(
+      GET_FUNCTION_EVENT_INVOKE_CONFIG,
+      (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+      signal,
+    );
+    const { MaximumRetryAttempts, MaximumEventAgeInSeconds } = answer;
+    return {
+      ...(MaximumRetryAttempts == null ? {} : { maximumRetryAttempts: MaximumRetryAttempts }),
+      ...(MaximumEventAgeInSeconds == null ? {} : { maximumEventAgeInSeconds: MaximumEventAgeInSeconds }),
+    };
+  } catch (error) {
+    if (!(error instanceof RequestError && isFunctionNotFound(error.failure))) throw error;
+    const confirm = new GetFunctionCommand({ FunctionName: name });
+    await sendRequest(GET_FUNCTION, (abortSignal) => lambdaClient(endpoint).send(confirm, { abortSignal }), signal);
+    return null;
+  }
+}
+
+export async function putAsyncInvocation(
+  endpoint: string,
+  name: string,
+  settings: AsyncInvocationSettings,
+  signal: AbortSignal,
+): Promise<void> {
+  const command = new PutFunctionEventInvokeConfigCommand(asyncInvocationInput(name, settings));
+  await sendRequest(
+    PUT_FUNCTION_EVENT_INVOKE_CONFIG,
+    (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+    signal,
+  );
+}
+
+export async function updateAsyncInvocation(
+  endpoint: string,
+  name: string,
+  changes: AsyncInvocationSettings,
+  signal: AbortSignal,
+): Promise<void> {
+  const command = new UpdateFunctionEventInvokeConfigCommand(asyncInvocationInput(name, changes));
+  await sendRequest(
+    UPDATE_FUNCTION_EVENT_INVOKE_CONFIG,
+    (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+    signal,
+  );
+}
+
+function asyncInvocationInput(
+  name: string,
+  { maximumRetryAttempts, maximumEventAgeInSeconds }: AsyncInvocationSettings,
+) {
+  return {
+    FunctionName: name,
+    ...(maximumRetryAttempts === undefined ? {} : { MaximumRetryAttempts: maximumRetryAttempts }),
+    ...(maximumEventAgeInSeconds === undefined ? {} : { MaximumEventAgeInSeconds: maximumEventAgeInSeconds }),
+  };
 }
 
 /** Replaces the code of the function `name` with `zipFile`, a .zip file's bytes: one `UpdateFunctionCode`. */

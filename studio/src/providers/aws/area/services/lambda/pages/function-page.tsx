@@ -42,6 +42,7 @@ import { invocationAnnouncement, invokeOutcome } from '../invoke-result';
 import { useFunctionPolicy } from '../policy-queries';
 import {
   isChanging,
+  useAsyncInvocation,
   useCreateFunctionUrl,
   useDeleteFunctionUrl,
   useFunctionConcurrency,
@@ -78,6 +79,7 @@ interface FunctionTabsProps {
   layerChanges: FunctionLayerChanges;
   tags: ConfigurationTabProps['tags'];
   concurrency: ConfigurationTabProps['concurrency'];
+  asyncInvocation: ConfigurationTabProps['asyncInvocation'];
   testScope: string;
   test: Omit<TestTabProps, 'functionName' | 'connection' | 'versions' | 'aliases'>;
   releases: Pick<VersionsTabProps, 'versions' | 'aliases' | 'mutation' | 'onAliasConfirmationChange'>;
@@ -104,6 +106,7 @@ function FunctionTabs({
   layerChanges,
   tags,
   concurrency,
+  asyncInvocation,
   testScope,
   test,
   releases,
@@ -181,6 +184,7 @@ function FunctionTabs({
           layerChanges={layerChanges}
           tags={tags}
           concurrency={concurrency}
+          asyncInvocation={asyncInvocation}
         />
       ),
     },
@@ -386,6 +390,12 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     verificationScope,
   );
   const concurrency = useFunctionConcurrency(
+    connection.engineOrigin,
+    name,
+    verificationScope,
+    active === 'configuration' && fn !== undefined && connected,
+  );
+  const asyncInvocation = useAsyncInvocation(
     connection.engineOrigin,
     name,
     verificationScope,
@@ -767,7 +777,10 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     if (active === 'configuration') {
       attachedLayers.refresh();
       if (fn?.arn !== undefined) tags.refresh();
-      if (fn !== undefined) void concurrency.refresh();
+      if (fn !== undefined) {
+        void concurrency.refresh();
+        void asyncInvocation.refresh();
+      }
     }
     if (active === 'versions' || active === 'test') {
       releases.versions.refresh();
@@ -817,6 +830,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
           }}
           tags={tags}
           concurrency={concurrency}
+          asyncInvocation={asyncInvocation}
           testScope={verificationScope}
           test={{
             invoke,
