@@ -178,7 +178,12 @@ it.each([
   for (const name of ['Split shard', 'Merge shards']) {
     const action = screen.getByRole('button', { name });
     if (reason === undefined) expect(action).toBeEnabled();
-    else expect(action).toHaveAttribute('aria-disabled', 'true');
+    else {
+      expect(action).toHaveAttribute('aria-disabled', 'true');
+      expect(action).toHaveAccessibleDescription(reason);
+    }
   }
-  if (reason !== undefined) expect(screen.getByText(reason)).toBeVisible();
+  if (reason !== undefined) {
+    expect(screen.getByText(reason, { selector: ':not([hidden])' })).toBeVisible();
+  }
 });

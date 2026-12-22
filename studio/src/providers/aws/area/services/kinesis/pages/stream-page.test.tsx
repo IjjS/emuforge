@@ -867,7 +867,7 @@ async function reshardForm(action: ReshardAction) {
   await pick(0, parentShard.id);
   if (action === 'merge') await pick(1, adjacentShard.id);
   else fireEvent.change(scope.getByRole('textbox', { name: 'New starting hash key' }), { target: { value: '50' } });
-  return { scope, confirm: () => fireEvent.click(scope.getByRole('button', { name: title })) };
+  return { modal, scope, confirm: () => fireEvent.click(scope.getByRole('button', { name: title })) };
 }
 
 it.each(['split', 'merge'] as const)(
@@ -903,7 +903,7 @@ it.each(['split', 'merge'] as const)(
       action === 'split' ? 'Split requested for orders-shard.' : 'Merge requested for orders-shard and adjacent-shard.';
     await findFlash(notice);
     await waitFor(() => expectVisibleCell('Shard ID', 1, childShard.id));
-    expect(await screen.findByText('6 of 90')).toBeVisible();
+    await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
     expect(shardListingRead).toHaveBeenCalledTimes(2);
     expect(read).toHaveBeenCalledTimes(2);
     expect(limits).toHaveBeenCalledTimes(2);
@@ -948,7 +948,7 @@ it('refreshes once more on settlement with the same count and drops late previou
   limits.mockResolvedValue(updatedUsage);
   await poll();
   await waitFor(() => expectVisibleCell('Shard ID', 1, finalChild.id));
-  expect(await screen.findByText('6 of 90')).toBeVisible();
+  await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
   expect(shardListingRead).toHaveBeenCalledTimes(4);
   expect(recordsFirstPageRead).toHaveBeenCalledTimes(3);
   expect(limits).toHaveBeenCalledTimes(3);
@@ -959,8 +959,7 @@ it('refreshes once more on settlement with the same count and drops late previou
   });
   await findFlash('Split requested for orders-shard.');
   expectVisibleCell('Shard ID', 1, finalChild.id);
-  expect(screen.queryByText('5 of 90')).not.toBeInTheDocument();
-  expect(screen.getByText('6 of 90')).toBeVisible();
+  expectUsage(SHARD_USAGE, '6 of 90');
 });
 
 it('refreshes Records choices with a closed parent and children while continuing the same read', async () => {
@@ -998,7 +997,7 @@ it('keeps resharding available when the limits read has failed and when usage is
   expect(await dialog.scope.findByText('DescribeLimits failed')).toBeVisible();
   limits.mockResolvedValueOnce({ ...accountUsage, shards: { used: 90, limit: 90 } });
   fireEvent.click(dialog.scope.getByRole('button', { name: 'Retry' }));
-  expect(await dialog.scope.findByText('90 of 90')).toBeVisible();
+  await waitFor(() => expectUsage(SHARD_USAGE, '90 of 90', dialog.modal));
   dialog.confirm();
   await findFlash('Split requested for orders-shard.');
 });
@@ -1032,7 +1031,7 @@ it('drops an in-flight reshard refresh when switching streams', async () => {
   limits.mockResolvedValue(updatedUsage);
   await act(() => router.navigate(`${streamPath}?name=payments`));
   await waitFor(() => expectVisibleCell('Shard ID', 1, 'payments-shard'));
-  expect(await screen.findByText('6 of 90')).toBeVisible();
+  await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
   await act(() => {
     summary.resolve(found());
     staleShards.resolve({ items: [childShard] });
@@ -1040,7 +1039,7 @@ it('drops an in-flight reshard refresh when switching streams', async () => {
   });
   expectVisibleCell('Shard ID', 1, 'payments-shard');
   expect(screen.queryByText('Split requested for orders-shard.')).not.toBeInTheDocument();
-  expect(screen.queryByText('5 of 90')).not.toBeInTheDocument();
+  expectUsage(SHARD_USAGE, '6 of 90');
   const recordShard = createWrapper().findSelect()?.findTrigger().getElement();
   await waitFor(() => expect(recordShard).toHaveTextContent('payments-shard'));
 });
