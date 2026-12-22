@@ -1,9 +1,4 @@
-import {
-  iamPrincipalOption,
-  LIST_ROLES,
-  readIamPrincipals,
-  type IamPrincipalChoice,
-} from '../../components/iam-principal-choices';
+import { iamPrincipalOption, LIST_ROLES, readIamPrincipals } from '../../components/iam-principal-choices';
 import type { ChoiceSource } from '../../components/use-paged-choices';
 
 export { LIST_ROLES, LIST_USERS, PRINCIPALS_PAGE_SIZE } from '../../components/iam-principal-choices';
@@ -48,6 +43,6 @@ export function principalChoices(
     optionOf: (principal) =>
       principal.kind === 'account'
         ? { value: principal.arn, label: principal.name, description: principal.arn, tags: [principal.arn] }
-        : iamPrincipalOption(principal as IamPrincipalChoice),
+        : iamPrincipalOption({ ...principal, kind: principal.kind }),
   };
 }
