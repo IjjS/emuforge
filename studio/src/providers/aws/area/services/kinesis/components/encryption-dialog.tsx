@@ -69,7 +69,6 @@ export function EncryptionKeyDialog({
                     source={choices.source}
                     connection={connection}
                     things="keys"
-                    ariaLabel="KMS key"
                     placeholder="Choose a KMS key."
                     none="No enabled keys found."
                     value={value}
