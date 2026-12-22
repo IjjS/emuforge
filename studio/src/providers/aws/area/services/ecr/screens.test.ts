@@ -8,8 +8,9 @@ import { POLICY_SCREENS } from './screens/policies';
 import { REPOSITORIES_SCREENS } from './screens/repositories';
 import { REPOSITORY_SCREENS } from './screens/repository';
 import { RULE_SCREENS } from './screens/rules';
+import { TEMPLATE_SCREENS } from './screens/templates';
 
-it('collects screens in the order of repositories, repository detail, forms, policy editors, image detail and pull through cache rules', () => {
+it('collects screens in the order of repositories, repository detail, forms, policy editors, image detail, pull through cache rules and repository creation templates', () => {
   expect(SCREENS).toEqual([
     ...REPOSITORIES_SCREENS,
     ...REPOSITORY_SCREENS,
@@ -17,6 +18,7 @@ it('collects screens in the order of repositories, repository detail, forms, pol
     ...POLICY_SCREENS,
     IMAGE_SCREEN,
     ...RULE_SCREENS,
+    ...TEMPLATE_SCREENS,
   ]);
 });
 
