@@ -159,19 +159,13 @@ function selector(modal: HTMLElement) {
   return control;
 }
 
-function nodeOptions(modal: HTMLElement) {
-  const control = selector(modal);
-  fireEvent.click(control.findTrigger().getElement());
-  return control.findDropdown();
-}
-
 function chooseNodes(modal: HTMLElement, ...ids: string[]) {
-  const dropdown = nodeOptions(modal);
+  const control = selector(modal);
+  control.openDropdown();
   for (const id of ids) {
-    const option = dropdown.findOptionByValue(id);
-    if (option === null) throw new Error(`Missing cache node ${id}.`);
-    fireEvent.click(option.getElement());
+    control.selectOptionByValue(id);
   }
+  control.closeDropdown();
 }
 
 async function reviewReboot(modal: HTMLElement, ...ids: string[]) {
@@ -207,7 +201,7 @@ it('blocks writes while detail evidence loads, fails, changes status or is super
   }
   const stale = describeClusters.mock.calls[0]?.[1];
   press('Refresh');
-  expect(await screen.findByText(`Could not load cache cluster ${ID}.`)).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent(`Could not load cache cluster ${ID}.`);
   expect(button('Delete')).toBeDisabled();
   expect(button('Reboot nodes')).toBeDisabled();
   await act(() => loading.resolve(cluster()));
@@ -259,13 +253,13 @@ it('reloads reboot choices by ID and cannot submit empty, failed or replaced cho
   expect(button('Review reboot', modal)).toBeDisabled();
   press('Retry', modal);
   await waitFor(() => expect(button('Review reboot', modal)).toBeEnabled());
-  const dropdown = nodeOptions(modal);
-  expect(dropdown.findOptionByValue('0002')?.getElement()).toHaveTextContent(
+  const control = selector(modal);
+  control.openDropdown();
+  expect(control.findDropdown().findOptionByValue('0002')?.getElement()).toHaveTextContent(
     /0002.*Zone: us-east-1b.*Status: modifying/,
   );
-  const first = dropdown.findOptionByValue('0001')?.getElement();
-  if (first === undefined) throw new Error('Expected node 0001.');
-  fireEvent.click(first);
+  control.selectOptionByValue('0001');
+  control.closeDropdown();
   press('Review reboot', modal);
   await dialog(`Reboot nodes 0001 on ${ID} in your local emulator?`);
   fireEvent.click(refresh);
@@ -405,6 +399,7 @@ it.each(['missing first', 'late stale'] as const)(
     press('Next page');
     fireEvent.click(await screen.findByRole('link', { name: ID }));
     await screen.findByRole('button', { name: 'Add tag' });
+    const detailContent = screen.getByRole('region', { name: ID });
     const refresh = button('Refresh');
     const modal = await confirmDelete();
     press('Delete', modal);
@@ -416,7 +411,7 @@ it.each(['missing first', 'late stale'] as const)(
 
     if (order === 'missing first') {
       await act(() => old.resolve({ $metadata: {}, CacheClusters: [] }));
-      expect(await screen.findByText(`Cache cluster ${ID} was not found.`)).toBeInTheDocument();
+      await waitFor(() => expect(detailContent).toHaveTextContent(`Cache cluster ${ID} was not found.`));
     }
     await act(() => accepting.resolve({}));
     const result = await flashResult(`Deletion requested for ${ID}.`);
