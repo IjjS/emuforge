@@ -73,17 +73,29 @@ async function repeat(dialog: HTMLElement, action: string, operation: string, re
   const submit = within(dialog).getByRole('button', { name: action });
   const name = (label: string) =>
     label.startsWith('Access denied') && label.includes(operation) && label.includes(DETAIL);
+  const focused: HTMLElement[] = [];
+  dialog.addEventListener('focusin', ({ target }) => {
+    if (target instanceof HTMLElement && target.matches('[role="group"][tabindex="-1"]')) focused.push(target);
+  });
   fireEvent.click(submit);
-  const first = await within(dialog).findByRole('group', { name });
-  expect(first).toHaveFocus();
+  const first = await waitFor(() => {
+    const refusal = within(dialog).getByRole('group', { name });
+    expect(refusal).toHaveFocus();
+    return refusal;
+  });
+  expect(focused).toEqual([first]);
   const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
   act(() => cancel.focus());
   rerender();
   expect(cancel).toHaveFocus();
+  expect(focused).toEqual([first]);
   fireEvent.click(submit);
-  const second = await within(dialog).findByRole('group', { name });
-  expect(second).toHaveFocus();
-  expect(second).not.toBe(first);
+  const second = await waitFor(() => {
+    const refusal = within(dialog).getByRole('group', { name });
+    expect(refusal).toHaveFocus();
+    return refusal;
+  });
+  expect(focused).toEqual([first, second]);
   expect(within(dialog).queryByRole('alert')).toBeNull();
   fireEvent.click(cancel);
 }

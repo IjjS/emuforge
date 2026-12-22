@@ -65,24 +65,33 @@ function click(dialog: HTMLElement, name: string) {
 }
 
 async function announced(dialog: HTMLElement, heading: string, detail: string) {
-  const refusal = await within(dialog).findByRole('group', {
-    name: (name) => name.startsWith(heading) && name.includes(detail),
+  const refusal = await waitFor(() => {
+    const feedback = within(dialog).getByRole('group', {
+      name: (name) => name.startsWith(heading) && name.includes(detail),
+    });
+    expect(feedback).toHaveFocus();
+    return feedback;
   });
-  expect(refusal).toHaveFocus();
   expect(within(dialog).queryByRole('alert')).toBeNull();
   return refusal;
 }
 
 async function repeat(dialog: HTMLElement, action: string, rerender: () => void) {
+  const focused: HTMLElement[] = [];
+  dialog.addEventListener('focusin', ({ target }) => {
+    if (target instanceof HTMLElement && target.matches('[role="group"][tabindex="-1"]')) focused.push(target);
+  });
   click(dialog, action);
   const first = await announced(dialog, 'Access denied', DETAIL);
+  expect(focused).toEqual([first]);
   const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
   cancel.focus();
   rerender();
   expect(cancel).toHaveFocus();
+  expect(focused).toEqual([first]);
   click(dialog, action);
   const second = await announced(dialog, 'Access denied', DETAIL);
-  expect(second).not.toBe(first);
+  expect(focused).toEqual([first, second]);
 }
 
 beforeEach(() => vi.resetAllMocks());

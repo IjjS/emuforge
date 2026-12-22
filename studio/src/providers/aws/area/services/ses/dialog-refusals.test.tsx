@@ -50,16 +50,28 @@ async function repeat(
   const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
   prepare(dialog);
   const name = (label: string) => label.startsWith(heading) && label.includes(detail);
+  const focused: HTMLElement[] = [];
+  dialog.addEventListener('focusin', ({ target }) => {
+    if (target instanceof HTMLElement && target.matches('[role="group"][tabindex="-1"]')) focused.push(target);
+  });
   fireEvent.click(action);
-  const first = await within(dialog).findByRole('group', { name });
-  expect(first).toHaveFocus();
+  const first = await waitFor(() => {
+    const refusal = within(dialog).getByRole('group', { name });
+    expect(refusal).toHaveFocus();
+    return refusal;
+  });
+  expect(focused).toEqual([first]);
   act(() => cancel.focus());
   view.rerender(<Area>{cloneElement(content)}</Area>);
   expect(cancel).toHaveFocus();
+  expect(focused).toEqual([first]);
   fireEvent.click(action);
-  const second = await within(dialog).findByRole('group', { name });
-  expect(second).toHaveFocus();
-  expect(second).not.toBe(first);
+  const second = await waitFor(() => {
+    const refusal = within(dialog).getByRole('group', { name });
+    expect(refusal).toHaveFocus();
+    return refusal;
+  });
+  expect(focused).toEqual([first, second]);
   expect(within(dialog).queryByRole('alert')).toBeNull();
   return { dialog, cancel };
 }
@@ -113,7 +125,7 @@ describe('SES open dialog refusals', () => {
     const refusal = await within(dialog).findByRole('group', {
       name: /Not implemented by the emulator.*DeleteEmailIdentity/,
     });
-    expect(refusal).toHaveFocus();
+    await waitFor(() => expect(refusal).toHaveFocus());
     expect(remove).toBeDisabled();
   });
 

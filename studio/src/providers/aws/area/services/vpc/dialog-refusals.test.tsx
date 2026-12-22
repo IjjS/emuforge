@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -104,16 +104,28 @@ describe.each(cases)('$description deletion refusals', ({ description, operation
     const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
     const name = (label: string) =>
       label.startsWith(`Deleting ${description}`) && label.includes('DependencyViolation') && label.includes(DETAIL);
+    const focused: HTMLElement[] = [];
+    dialog.addEventListener('focusin', ({ target }) => {
+      if (target instanceof HTMLElement && target.matches('[role="group"][tabindex="-1"]')) focused.push(target);
+    });
     fireEvent.click(action);
-    const first = await within(dialog).findByRole('group', { name });
-    expect(first).toHaveFocus();
+    const first = await waitFor(() => {
+      const refusal = within(dialog).getByRole('group', { name });
+      expect(refusal).toHaveFocus();
+      return refusal;
+    });
+    expect(focused).toEqual([first]);
     act(() => confirmation.focus());
     rerender();
     expect(confirmation).toHaveFocus();
+    expect(focused).toEqual([first]);
     fireEvent.click(action);
-    const second = await within(dialog).findByRole('group', { name });
-    expect(second).toHaveFocus();
-    expect(second).not.toBe(first);
+    const second = await waitFor(() => {
+      const refusal = within(dialog).getByRole('group', { name });
+      expect(refusal).toHaveFocus();
+      return refusal;
+    });
+    expect(focused).toEqual([first, second]);
     expect(within(dialog).queryByRole('alert')).toBeNull();
     expect(confirmation).toHaveValue('delete');
     expect(remove).toHaveBeenCalledTimes(2);
@@ -129,7 +141,7 @@ describe.each(cases)('$description deletion refusals', ({ description, operation
     const refusal = await within(dialog).findByRole('group', {
       name: (label) => label.startsWith('Not implemented by the emulator') && label.includes(operation),
     });
-    expect(refusal).toHaveFocus();
+    await waitFor(() => expect(refusal).toHaveFocus());
     expect(within(dialog).queryByRole('alert')).toBeNull();
     expect(onDeleted).not.toHaveBeenCalled();
   });

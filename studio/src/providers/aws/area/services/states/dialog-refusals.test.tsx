@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { cloneElement, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,8 +49,11 @@ function open(content: ReactElement) {
 
 async function announce(dialog: HTMLElement, action: string, name: RegExp) {
   fireEvent.click(within(dialog).getByRole('button', { name: action }));
-  const refusal = await within(dialog).findByRole('group', { name });
-  expect(refusal).toHaveFocus();
+  const refusal = await waitFor(() => {
+    const feedback = within(dialog).getByRole('group', { name });
+    expect(feedback).toHaveFocus();
+    return feedback;
+  });
   expect(within(dialog).queryByRole('alert')).toBeNull();
   return refusal;
 }
@@ -66,6 +69,7 @@ async function repeat(dialog: HTMLElement, action: string, name: RegExp, rerende
   act(() => cancel.focus());
   rerender();
   expect(cancel).toHaveFocus();
+  expect(focused).toEqual([first]);
   const second = await announce(dialog, action, name);
   expect(focused).toEqual([first, second]);
 }
