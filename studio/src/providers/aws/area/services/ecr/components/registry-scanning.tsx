@@ -157,35 +157,37 @@ function ScanningReadout({
         <Box>No scanning rules</Box>
       ) : (
         rules.map(({ scanFrequency, repositoryFilters }, index) => (
-          <SpaceBetween key={index} size="xs">
-            <Box variant="h3">Rule {index + 1}</Box>
-            <KeyValuePairs
-              columns={2}
-              items={[
-                { label: 'Scan frequency', value: <ValueText kind="fixed" value={scanFrequency} none="-" /> },
-                {
-                  label: 'Repository filters',
-                  value: repositoryFilters?.length ? (
-                    <SpaceBetween size="xxxs">
-                      {repositoryFilters.map(({ filter, filterType }, position) => (
-                        <div key={position}>
-                          <ValueText kind="name" value={filter} none="-" />
-                          {filterType && (
-                            <>
-                              {' '}
-                              (<ValueText kind="fixed" value={filterType} />)
-                            </>
-                          )}
-                        </div>
-                      ))}
-                    </SpaceBetween>
-                  ) : (
-                    'No repository filters'
-                  ),
-                },
-              ]}
-            />
-          </SpaceBetween>
+          <section key={index} aria-label={`Rule ${index + 1}`}>
+            <SpaceBetween size="xs">
+              <Box variant="h3">Rule {index + 1}</Box>
+              <KeyValuePairs
+                columns={2}
+                items={[
+                  { label: 'Scan frequency', value: <ValueText kind="fixed" value={scanFrequency} none="-" /> },
+                  {
+                    label: 'Repository filters',
+                    value: repositoryFilters?.length ? (
+                      <SpaceBetween size="xxxs">
+                        {repositoryFilters.map(({ filter, filterType }, position) => (
+                          <div key={position}>
+                            <ValueText kind="name" value={filter} none="-" />
+                            {filterType && (
+                              <>
+                                {' '}
+                                (<ValueText kind="fixed" value={filterType} />)
+                              </>
+                            )}
+                          </div>
+                        ))}
+                      </SpaceBetween>
+                    ) : (
+                      'No repository filters'
+                    ),
+                  },
+                ]}
+              />
+            </SpaceBetween>
+          </section>
         ))
       )}
     </SpaceBetween>

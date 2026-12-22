@@ -109,7 +109,11 @@ export function RegistryScanningEditor({
         ) : (
           <RegistryScanningFields draft={value} startingType={start.scanType} pending={pending} onChange={setDraft} />
         )}
-        {saveFailure && <ScanningSaveFailure failure={saveFailure} connection={connection} />}
+        {saveFailure && (
+          <div role="alert">
+            <ScanningSaveFailure failure={saveFailure} connection={connection} />
+          </div>
+        )}
       </SpaceBetween>
     </AreaModal>
   );
