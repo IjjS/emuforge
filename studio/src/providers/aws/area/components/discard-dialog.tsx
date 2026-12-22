@@ -14,6 +14,8 @@ export type DiscardAnswer = 'keep' | 'discard';
 
 interface DiscardDialogProps {
   visible: boolean;
+  /** Use dialog wording for a draft entered in a modal. */
+  variant?: 'page' | 'dialog' | undefined;
   /** Called once per answer: "Keep editing", Esc and "Close" answer "keep"; "Discard" answers "discard". */
   onAnswer: (answer: DiscardAnswer) => void;
 }
@@ -22,7 +24,7 @@ interface DiscardDialogProps {
  * The dialog "Discard what you entered?", an `AreaModal` inside the area's root. Cloudscape's `Modal` traps focus while
  * it is open and gives it back to what had it, the form's "Cancel", when it closes.
  */
-export function DiscardDialog({ visible, onAnswer }: DiscardDialogProps) {
+export function DiscardDialog({ visible, variant = 'page', onAnswer }: DiscardDialogProps) {
   // The form around the dialog re-renders while it is open (the connection's check every 5 seconds); the dialog takes
   // the latest handler without re-rendering, so `AreaModal` keeps its root and focus stays where it is.
   const latest = useRef(onAnswer);
@@ -32,10 +34,10 @@ export function DiscardDialog({ visible, onAnswer }: DiscardDialogProps) {
   const handleAnswer = useCallback((answer: DiscardAnswer) => {
     latest.current(answer);
   }, []);
-  return <Dialog visible={visible} onAnswer={handleAnswer} />;
+  return <Dialog visible={visible} variant={variant} onAnswer={handleAnswer} />;
 }
 
-const Dialog = memo(function Dialog({ visible, onAnswer }: DiscardDialogProps) {
+const Dialog = memo(function Dialog({ visible, variant, onAnswer }: DiscardDialogProps) {
   const handleKeep = useCallback(() => {
     onAnswer('keep');
   }, [onAnswer]);
@@ -61,7 +63,9 @@ const Dialog = memo(function Dialog({ visible, onAnswer }: DiscardDialogProps) {
         </Box>
       }
     >
-      What you entered on this page is not kept.
+      {variant === 'dialog'
+        ? 'What you entered in this dialog is not kept.'
+        : 'What you entered on this page is not kept.'}
     </AreaModal>
   );
 });
