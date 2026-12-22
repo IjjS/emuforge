@@ -151,6 +151,7 @@ function ReplicationSection({ connection }: { connection: AreaConnection }) {
                 onClick={read.refresh}
               />
               <Button
+                ariaLabel="Edit replication"
                 disabled={read.data === undefined || writeUnavailable}
                 disabledReason={
                   writeUnavailable
