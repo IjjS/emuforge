@@ -38,12 +38,13 @@ import { INVOKE_TARGET_RESET, InvocationResult, TestTab, type TestTabProps } fro
 import { VersionsTab, type VersionsTabProps } from '../components/versions-tab';
 import { useEventSources } from '../event-source-queries';
 import { FUNCTIONS_PATH, functionTabHref, releaseSuccessText, TAB_PARAMETER, tabOf } from '../format';
-import { invokeOutcome } from '../invoke-result';
+import { invocationAnnouncement, invokeOutcome } from '../invoke-result';
 import { useFunctionPolicy } from '../policy-queries';
 import {
   isChanging,
   useCreateFunctionUrl,
   useDeleteFunctionUrl,
+  useFunctionConcurrency,
   useFunctionLayersReading,
   useFunctionLayersUpdate,
   useFunctionReading,
@@ -76,6 +77,7 @@ interface FunctionTabsProps {
   urlChanges: FunctionUrlChanges;
   layerChanges: FunctionLayerChanges;
   tags: ConfigurationTabProps['tags'];
+  concurrency: ConfigurationTabProps['concurrency'];
   testScope: string;
   test: Omit<TestTabProps, 'functionName' | 'connection' | 'versions' | 'aliases'>;
   releases: Pick<VersionsTabProps, 'versions' | 'aliases' | 'mutation' | 'onAliasConfirmationChange'>;
@@ -101,6 +103,7 @@ function FunctionTabs({
   urlChanges,
   layerChanges,
   tags,
+  concurrency,
   testScope,
   test,
   releases,
@@ -177,6 +180,7 @@ function FunctionTabs({
           urlChanges={urlChanges}
           layerChanges={layerChanges}
           tags={tags}
+          concurrency={concurrency}
         />
       ),
     },
@@ -380,6 +384,12 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     name,
     active === 'configuration' ? fn?.arn : undefined,
     verificationScope,
+  );
+  const concurrency = useFunctionConcurrency(
+    connection.engineOrigin,
+    name,
+    verificationScope,
+    active === 'configuration' && fn !== undefined && connected,
   );
   const invoke = useInvoke(connection.engineOrigin, name, reading.session, network.revision);
   const invocationPanel = useRef<HTMLDivElement>(null);
@@ -741,7 +751,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
       const words =
         invoke.error?.kind === 'not-implemented' && invoke.qualifier !== undefined
           ? 'Not implemented by the emulator'
-          : invokeOutcome(invoke.data, invoke.error)?.words;
+          : invocationAnnouncement(invokeOutcome(invoke.data, invoke.error, invoke.reservationExplanations));
       if (words !== undefined) {
         toSay.push(words);
       }
@@ -757,6 +767,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     if (active === 'configuration') {
       attachedLayers.refresh();
       if (fn?.arn !== undefined) tags.refresh();
+      if (fn !== undefined) void concurrency.refresh();
     }
     if (active === 'versions' || active === 'test') {
       releases.versions.refresh();
@@ -805,6 +816,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
             submit: submitLayers,
           }}
           tags={tags}
+          concurrency={concurrency}
           testScope={verificationScope}
           test={{
             invoke,
