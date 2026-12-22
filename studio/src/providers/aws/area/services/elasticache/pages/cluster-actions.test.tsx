@@ -132,6 +132,10 @@ function enter(label: string, value: string, root: HTMLElement) {
   fireEvent.change(within(root).getByRole('textbox', { name: label }), { target: { value } });
 }
 
+function flashResult(text: string) {
+  return screen.findByText(text, { selector: '[data-flash-text]' });
+}
+
 function dialog(name: string) {
   return screen.findByRole('dialog', { name });
 }
@@ -293,7 +297,7 @@ it('confirms the cluster, group and exact nonconsecutive reboot IDs once', async
     ]),
   );
   await act(() => response.resolve({}));
-  expect(await screen.findByText(`Reboot requested for 0001, 0003 on ${ID}.`)).toBeInTheDocument();
+  expect(await flashResult(`Reboot requested for 0001, 0003 on ${ID}.`)).toBeInTheDocument();
 });
 
 it.each(['detail', 'tags'] as const)('keeps reboot acceptance when %s settles first', async (first) => {
@@ -308,7 +312,7 @@ it.each(['detail', 'tags'] as const)('keeps reboot acceptance when %s settles fi
   const { modal } = await openReboot();
   const confirmation = await reviewReboot(modal, '0001', '0003');
   press('Reboot nodes', confirmation);
-  const result = await screen.findByText(`Reboot requested for 0001, 0003 on ${ID}.`);
+  const result = await flashResult(`Reboot requested for 0001, 0003 on ${ID}.`);
   await waitFor(() => {
     expect(listTags).toHaveBeenCalledTimes(2);
     expect(describeClusters).toHaveBeenCalledTimes(3);
@@ -339,7 +343,7 @@ it('offers a retry of the reboot follow-up read without repeating the write', as
   await detailReady();
   const { modal } = await openReboot();
   press('Reboot nodes', await reviewReboot(modal, '0003'));
-  const result = await screen.findByText(`Reboot requested for 0003 on ${ID}.`);
+  const result = await flashResult(`Reboot requested for 0003 on ${ID}.`);
   const failure = await screen.findByRole('alert');
   expect(failure).toHaveTextContent(`Could not load cache cluster ${ID}.`);
   press('Retry', failure);
@@ -415,7 +419,7 @@ it.each(['missing first', 'late stale'] as const)(
       expect(await screen.findByText(`Cache cluster ${ID} was not found.`)).toBeInTheDocument();
     }
     await act(() => accepting.resolve({}));
-    const result = await screen.findByText(`Deletion requested for ${ID}.`);
+    const result = await flashResult(`Deletion requested for ${ID}.`);
     if (order === 'late stale') {
       expect(await screen.findByRole('alert')).toHaveTextContent('Could not load cache clusters.');
       await act(() => old.resolve(cluster({ EngineVersion: 'superseded detail' })));
@@ -452,7 +456,7 @@ it('saves a new pair with an empty value and keeps duplicate and whitespace keys
   const add = await dialog('Add tag');
   enter('Key', 'new key', add);
   press('Save tag', add);
-  expect(await screen.findByText('Tag new key saved.')).toBeInTheDocument();
+  expect(await flashResult('Tag new key saved.')).toBeInTheDocument();
   const second = await within(await screen.findByRole('row', { name: /second duplicate/ })).findByRole('button', {
     name: 'Edit tag team',
   });
@@ -462,7 +466,7 @@ it('saves a new pair with an empty value and keeps duplicate and whitespace keys
   expect(within(edit).getByRole('textbox', { name: 'Value - optional' })).toHaveValue('second duplicate');
   enter('Value - optional', 'replacement', edit);
   press('Save tag', edit);
-  expect(await screen.findByText('Tag team saved.')).toBeInTheDocument();
+  expect(await flashResult('Tag team saved.')).toBeInTheDocument();
 
   fireEvent.click(await screen.findByRole('button', { name: 'Add tag' }));
   const overwrite = await dialog('Add tag');
@@ -470,7 +474,7 @@ it('saves a new pair with an empty value and keeps duplicate and whitespace keys
   expect(overwrite).toHaveTextContent(String.raw`(\u0020team\u0020)`);
   enter('Value - optional', 'exact identity', overwrite);
   press('Save tag', overwrite);
-  expect(await screen.findByText(String.raw`Tag \u0020team\u0020 saved.`)).toBeInTheDocument();
+  expect(await flashResult(String.raw`Tag \u0020team\u0020 saved.`)).toBeInTheDocument();
   expect(writes()).toEqual([
     { operation: 'AddTagsToResourceCommand', input: { ...TAG_INPUT, Tags: [{ Key: 'new key', Value: '' }] } },
     { operation: 'AddTagsToResourceCommand', input: { ...TAG_INPUT, Tags: [{ Key: 'team', Value: 'replacement' }] } },
@@ -497,7 +501,7 @@ it('requires the exact tag key with cluster and group context and sends only one
   enter(label, ' owner ', modal);
   press('Remove tag', modal);
   press('Remove tag', modal);
-  expect(await screen.findByText(`Tag ${key} removed.`)).toBeInTheDocument();
+  expect(await flashResult(`Tag ${key} removed.`)).toBeInTheDocument();
   expect(writes()).toEqual([
     { operation: 'RemoveTagsFromResourceCommand', input: { ...TAG_INPUT, TagKeys: [' owner '] } },
   ]);
@@ -530,7 +534,7 @@ it.each(['save', 'remove'] as const)(
     fireEvent.click(refresh);
     await waitFor(() => expect(listTags).toHaveBeenCalledTimes(2));
     await act(() => response.resolve({}));
-    const result = await screen.findByText(`Tag owner ${action === 'save' ? 'saved' : 'removed'}.`);
+    const result = await flashResult(`Tag owner ${action === 'save' ? 'saved' : 'removed'}.`);
     await waitFor(() => expect(listTags).toHaveBeenCalledTimes(3));
     const resolveOld = () => old.resolve(tags({ Key: 'obsolete', Value: 'old receipt' }));
     if (action === 'save') await act(resolveOld);
@@ -563,7 +567,7 @@ it.each(['save', 'remove'] as const)(
       enter('Type owner to confirm.', 'owner', modal);
       press('Remove tag', modal);
     }
-    const result = await screen.findByText(`Tag owner ${action === 'save' ? 'saved' : 'removed'}.`);
+    const result = await flashResult(`Tag owner ${action === 'save' ? 'saved' : 'removed'}.`);
     const failure = await screen.findByRole('alert');
     expect(failure).toHaveTextContent('Could not load tags.');
     expect(result).toBeInTheDocument();
