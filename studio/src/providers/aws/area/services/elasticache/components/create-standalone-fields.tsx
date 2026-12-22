@@ -18,7 +18,7 @@ import { changeCount, changeSubnet, reconcileNetwork, setOrderedZone } from '../
 import type { useStandaloneFields } from '../create-validation';
 import { EngineField, ParameterGroupField, VersionField } from './choice-engine-fields';
 import { DiscoveryField, NetworkTypeField, SecurityGroupsField, SubnetGroupField } from './form-network-fields';
-import { USE_DEFAULT } from '../form-options';
+import { CREATE_USE_DEFAULT, NONE, USE_DEFAULT } from '../form-options';
 import { FormOptionField } from './form-option-field';
 import { AzModeField, OrderedZoneFields, PlacementField, ZoneField } from './form-placement-fields';
 import { SecretField } from './form-secret-field';
@@ -72,6 +72,10 @@ export function CreateStandaloneFields({
 
   return (
     <>
+      <Box variant="p">
+        <strong>{USE_DEFAULT.label}.</strong> {USE_DEFAULT.description} <strong>{NONE.label}.</strong>{' '}
+        {NONE.description}
+      </Box>
       <Container header={<Header variant="h2">Engine and nodes</Header>}>
         <SpaceBetween size="m">
           <EngineField
@@ -179,7 +183,7 @@ export function CreateStandaloneFields({
             perNode={memcached}
             onChange={(placement) => change({ placement, zone: undefined, zones: {} })}
           />
-          {memcached && <AzModeField value={form.azMode} onChange={(azMode) => change({ azMode })} />}
+          {memcached && <AzModeField creating value={form.azMode} onChange={(azMode) => change({ azMode })} />}
           {form.placement === 'single' && (
             <ZoneField
               connection={connection}
@@ -224,7 +228,7 @@ export function CreateStandaloneFields({
           <FormOptionField
             label="Transit encryption - optional"
             options={ENCRYPTION}
-            fixed={USE_DEFAULT}
+            fixed={CREATE_USE_DEFAULT}
             value={form.encryption}
             onChange={(encryption) => change({ encryption })}
           />

@@ -10,7 +10,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import type { AvailabilityZone } from '../../../lib/ec2-availability-zones';
 import type { SubnetGroupChoice } from '../choice-api';
 import { clusterZoneChoices } from '../choice-sources';
-import { USE_DEFAULT } from '../form-options';
+import { CREATE_USE_DEFAULT, USE_DEFAULT } from '../form-options';
 import { FormOptionField } from './form-option-field';
 
 const AZ_MODES = [
@@ -30,14 +30,16 @@ export type OrderedZones = Partial<Record<number, AvailabilityZone>>;
 export function AzModeField({
   value,
   onChange,
+  creating = false,
 }: {
   value: AZMode | undefined;
+  creating?: boolean;
   onChange: (value: AZMode | undefined) => void;
 }) {
   return (
     <FormOptionField
       label="Availability zone mode - optional"
-      fixed={USE_DEFAULT}
+      fixed={creating ? CREATE_USE_DEFAULT : USE_DEFAULT}
       options={AZ_MODES}
       value={value}
       onChange={onChange}
