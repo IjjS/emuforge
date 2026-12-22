@@ -154,7 +154,7 @@ function follow(from: string, to: string, href: string) {
 }
 
 function refreshReplication() {
-  fireEvent.click(headerControls('Replication').getByRole('button', { name: 'Refresh' }));
+  fireEvent.click(headerControls('Replication').getByRole('button', { name: 'Refresh replication' }));
 }
 
 function deferred<T>() {

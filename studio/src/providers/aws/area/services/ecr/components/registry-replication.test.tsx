@@ -121,7 +121,7 @@ function mount() {
 
 const editor = () => within(screen.getByRole('dialog', { name: editTitle }));
 const save = () => editor().getByRole('button', { name: 'Save changes' });
-const refresh = () => fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+const refresh = () => fireEvent.click(screen.getByRole('button', { name: 'Refresh replication' }));
 
 async function openEditor() {
   const edit = screen.getByRole('button', { name: 'Edit' });
@@ -409,7 +409,7 @@ it('names an unavailable read and leaves Refresh disabled on 501', async () => {
   mount();
   expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
   expect(screen.getByText(/501 Not Implemented for DescribeRegistry/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: 'Refresh replication' })).toHaveAttribute('aria-disabled', 'true');
   expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-disabled', 'true');
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 });
