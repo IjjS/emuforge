@@ -14,6 +14,7 @@ export interface TagsFieldRef {
 interface TagsFieldProps {
   header?: string;
   addButtonText?: string;
+  numberRemoveButtons?: boolean;
   rows: readonly TagRow[];
   onChange: (rows: TagRow[]) => void;
   errors?: readonly (TagRowError | undefined)[] | undefined;
@@ -32,6 +33,7 @@ interface TagsFieldProps {
 export function TagsField({
   header = 'Tags - optional',
   addButtonText = 'Add tag',
+  numberRemoveButtons = false,
   rows,
   onChange,
   errors,
@@ -56,14 +58,18 @@ export function TagsField({
     onChange(rows.map((row, rowIndex) => (index === rowIndex ? { ...row, ...changes } : row)));
   };
 
+  const items = numberRemoveButtons ? rows.map((row) => ({ ...row })) : rows;
   const atLimit = maxRows !== undefined && rows.length >= maxRows;
 
   return (
     <Container header={<Header variant="h2">{header}</Header>}>
       <AttributeEditor
-        items={rows}
+        items={items}
         addButtonText={addButtonText}
         removeButtonText="Remove"
+        {...(numberRemoveButtons && {
+          removeButtonAriaLabel: (row: TagRow) => `Remove tag ${String(items.indexOf(row) + 1)}`,
+        })}
         disableAddButton={disabled === true || atLimit}
         {...(atLimit && maxRowsReason !== undefined && { additionalInfo: maxRowsReason })}
         isItemRemovable={() => disabled !== true}
