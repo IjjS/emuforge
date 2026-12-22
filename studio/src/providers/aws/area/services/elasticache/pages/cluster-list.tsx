@@ -32,7 +32,12 @@ export function ClusterListPage({ connection }: ScreenPageProps) {
         </Link>
       ),
     },
-    { id: 'status', header: 'Status', cell: ({ CacheClusterStatus }) => <ReadStatus value={CacheClusterStatus} /> },
+    {
+      id: 'status',
+      header: 'Status',
+      minWidth: '28ch',
+      cell: ({ CacheClusterStatus }) => <ReadStatus value={CacheClusterStatus} />,
+    },
     { id: 'engine', header: 'Engine', cell: ({ Engine }) => <ReadValue value={Engine} /> },
     { id: 'version', header: 'Engine version', cell: ({ EngineVersion }) => <ReadValue value={EngineVersion} /> },
     { id: 'type', header: 'Node type', cell: ({ CacheNodeType }) => <ReadValue value={CacheNodeType} /> },
