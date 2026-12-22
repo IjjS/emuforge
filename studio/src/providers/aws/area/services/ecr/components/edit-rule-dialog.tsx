@@ -22,6 +22,8 @@ interface EditRuleDialogProps {
   prefix: string;
   connection: AreaConnection;
   onDismiss: () => void;
+  /** Reports dispatch so the list can retire an earlier validation. */
+  onSubmitting?: () => void;
   /** Closes the dialog, announces success and starts the list again from page one. */
   onUpdated: (prefix: string) => void;
   /** Keeps Edit unavailable on the list after a 501 for its read or write. */
@@ -37,7 +39,7 @@ export function EditRuleDialog(props: EditRuleDialogProps) {
   return <EditRule key={JSON.stringify([props.connection.engineOrigin, props.prefix])} {...props} />;
 }
 
-function EditRule({ prefix, connection, onDismiss, onUpdated, onUnavailable }: EditRuleDialogProps) {
+function EditRule({ prefix, connection, onDismiss, onSubmitting, onUpdated, onUnavailable }: EditRuleDialogProps) {
   const endpoint = connection.engineOrigin;
   const queryClient = useQueryClient();
   const pageSignal = usePageSignal();
@@ -83,6 +85,7 @@ function EditRule({ prefix, connection, onDismiss, onUpdated, onUnavailable }: E
     setPending(true);
     setProblem(undefined);
     try {
+      onSubmitting?.();
       const result = await updateRule(endpoint, input, signal);
       if (signal.aborted) return;
       if (result.kind !== 'updated') {
