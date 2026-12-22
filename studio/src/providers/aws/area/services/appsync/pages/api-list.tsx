@@ -12,7 +12,7 @@ import type { ScreenPageProps } from '../../../screens';
 import type { ListedGraphqlApi } from '../api';
 import { AppSyncReadFailure } from '../components/read-failure';
 import { ApiName, ReadValue } from '../components/read-value';
-import { GRAPHQL_APIS_TITLE, graphqlApiPath } from '../paths';
+import { CREATE_API_PATH, CREATE_API_TITLE, GRAPHQL_APIS_TITLE, graphqlApiPath } from '../paths';
 import { useGraphqlApiListing } from '../queries';
 
 export function ApiListPage({ connection }: ScreenPageProps) {
@@ -82,12 +82,17 @@ export function ApiListPage({ connection }: ScreenPageProps) {
         <Header
           variant="awsui-h1-sticky"
           actions={
-            <Button
-              iconName="refresh"
-              ariaLabel="Refresh"
-              onClick={listing.refreshFromStart}
-              disabled={listing.failure?.kind === 'not-implemented'}
-            />
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                onClick={listing.refreshFromStart}
+                disabled={listing.failure?.kind === 'not-implemented'}
+              />
+              <Button variant="primary" href={CREATE_API_PATH} onFollow={follow}>
+                {CREATE_API_TITLE}
+              </Button>
+            </SpaceBetween>
           }
         >
           {GRAPHQL_APIS_TITLE}
