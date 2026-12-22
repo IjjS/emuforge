@@ -202,6 +202,10 @@ export function StreamDetails({
                   </SettingValue>
                 ),
               },
+            ]}
+          />
+          <KeyValuePairs
+            items={[
               {
                 label: 'Encryption',
                 value: (
@@ -212,10 +216,6 @@ export function StreamDetails({
                   </SettingValue>
                 ),
               },
-            ]}
-          />
-          <KeyValuePairs
-            items={[
               {
                 label: 'Shard-level metrics',
                 value: (
