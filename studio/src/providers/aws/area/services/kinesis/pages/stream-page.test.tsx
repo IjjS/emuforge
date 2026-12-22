@@ -11,10 +11,12 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import AwsArea from '../../../index';
 import { deregisterConsumer, listConsumers } from '../consumer-api';
+import { DESCRIBE_LIMITS, describeLimits, type AccountUsage } from '../limits-api';
 import { KINESIS_KEY, READ_AGAIN_MS } from '../queries';
 import { putRecord, readRecords, startRead, type PutRecordResult } from '../records-api';
 import { listShards, listStreamTags } from '../stream-api';
 import { deleteStream, listStreams, readStream, type StreamRead } from '../streams-api';
+import { updateShardCount, updateStreamMode } from '../update-api';
 
 vi.mock('../streams-api', async (load) => ({
   ...(await load<typeof import('../streams-api')>()),
@@ -41,6 +43,15 @@ vi.mock('../stream-api', async (load) => ({
   ...(await load<typeof import('../stream-api')>()),
   listShards: vi.fn(),
   listStreamTags: vi.fn(),
+}));
+vi.mock('../limits-api', async (load) => ({
+  ...(await load<typeof import('../limits-api')>()),
+  describeLimits: vi.fn(),
+}));
+vi.mock('../update-api', async (load) => ({
+  ...(await load<typeof import('../update-api')>()),
+  updateShardCount: vi.fn(),
+  updateStreamMode: vi.fn(),
 }));
 vi.mock('../screens/create', () => ({
   CREATE_SCREENS: [
@@ -88,6 +99,12 @@ vi.mock('../screens/create', () => ({
 }));
 
 const read = vi.mocked(readStream);
+const limits = vi.mocked(describeLimits);
+const accountUsage: AccountUsage = {
+  shards: { used: 5, limit: 90 },
+  onDemandStreams: { used: 2, limit: 40 },
+  channels: { used: 3, limit: 50 },
+};
 const remove = vi.mocked(deleteStream);
 const shards = vi.mocked(listShards);
 const tags = vi.mocked(listStreamTags);
@@ -151,6 +168,7 @@ beforeEach(() => {
     removeEventListener: () => undefined,
   }));
   read.mockResolvedValue(found());
+  limits.mockResolvedValue(accountUsage);
   remove.mockResolvedValue(undefined);
   vi.mocked(listConsumers).mockResolvedValue({ items: [] });
   vi.mocked(deregisterConsumer).mockResolvedValue(undefined);
@@ -461,6 +479,141 @@ it('reads the summary, shards and tags again when refreshed', async () => {
   });
   expectRecordNumber();
   expect(readRecords).toHaveBeenCalledTimes(1);
+});
+
+function expectUsage(label: string, value: string, scope = document.body) {
+  const pair = createWrapper(scope)
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === label);
+  expect(pair?.findValue()?.getElement()).toHaveTextContent(value);
+}
+
+const SHARD_USAGE = 'Open shards in the account';
+const MODE_USAGE = 'On-demand streams in the account';
+
+async function openCapacityDialog(title: 'Change shard count' | 'Change mode') {
+  fireEvent.click(await screen.findByRole('button', { name: title }));
+  return screen.findByRole('dialog', { name: title });
+}
+
+it('loads limits independently and shares the page refresh with the capacity dialogs', async () => {
+  const summary = deferred<StreamRead>();
+  read.mockReturnValueOnce(summary.promise);
+  open();
+  expect(screen.getByText('Loading stream')).toBeVisible();
+  await waitFor(() => expectUsage(SHARD_USAGE, '5 of 90'));
+  expect(limits).toHaveBeenCalledExactlyOnceWith(engineOrigin, expect.any(AbortSignal));
+  await act(() => summary.resolve(found()));
+  await screen.findByRole('heading', { name: 'Settings' });
+  expectUsage('Open shards', '1');
+
+  limits.mockResolvedValueOnce({ ...accountUsage, shards: { used: 6, limit: 90 } });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  await waitFor(() => {
+    expectUsage(SHARD_USAGE, '6 of 90');
+    expectUsage('Open shards', '1');
+  });
+  expect(limits).toHaveBeenCalledTimes(2);
+  for (const title of ['Change shard count', 'Change mode'] as const) {
+    const dialog = await openCapacityDialog(title);
+    expect(within(dialog).getByRole('heading', { name: 'Account limits' })).toBeVisible();
+    expectUsage(SHARD_USAGE, '6 of 90', dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  }
+  expect(limits).toHaveBeenCalledTimes(2);
+});
+
+it('refreshes limits on a shard count write and again when the stream becomes active', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const acceptance = deferred<undefined>();
+  const nextSummary = deferred<StreamRead>();
+  vi.mocked(updateShardCount).mockReturnValueOnce(acceptance.promise);
+  read.mockResolvedValueOnce(found()).mockReturnValueOnce(nextSummary.promise);
+  limits
+    .mockResolvedValueOnce(accountUsage)
+    .mockResolvedValueOnce({ ...accountUsage, shards: { used: 6, limit: 90 } })
+    .mockResolvedValueOnce({ ...accountUsage, shards: { used: 7, limit: 90 } });
+  open();
+  const dialog = await openCapacityDialog('Change shard count');
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shard count' }), { target: { value: '2' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(updateShardCount).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', 2, expect.any(AbortSignal));
+  expect(limits).toHaveBeenCalledTimes(1);
+
+  await act(() => acceptance.resolve(undefined));
+  await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
+  expect(screen.getByText('Loading stream')).toBeVisible();
+  await act(() => nextSummary.resolve(found('UPDATING')));
+  expect(await screen.findByText('Updating')).toBeVisible();
+  await poll();
+  await waitFor(() => expectUsage(SHARD_USAGE, '7 of 90'));
+  expect(limits).toHaveBeenCalledTimes(3);
+  await findFlash('The shard count of orders is changing to 2.');
+});
+
+it.each(['UPDATING', 'ACTIVE'])('refreshes limits after a mode save with an immediate %s summary', async (status) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const previousLimits = deferred<AccountUsage>();
+  const acceptedLimits = deferred<AccountUsage>();
+  read.mockResolvedValueOnce(found()).mockResolvedValueOnce(found(status));
+  limits
+    .mockReturnValueOnce(previousLimits.promise)
+    .mockReturnValueOnce(acceptedLimits.promise)
+    .mockResolvedValueOnce({ ...accountUsage, onDemandStreams: { used: 4, limit: 40 } });
+  open();
+
+  const dialog = await openCapacityDialog('Change mode');
+  expect(within(dialog).getByText('Loading account limits')).toBeVisible();
+  const choice = createWrapper(dialog).findRadioGroup()?.findInputByValue('ON_DEMAND')?.getElement();
+  if (choice === undefined) throw new Error('Missing On-demand mode');
+  fireEvent.click(choice);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(updateStreamMode).toHaveBeenCalledExactlyOnceWith(
+    engineOrigin,
+    streamArn,
+    'ON_DEMAND',
+    expect.any(AbortSignal),
+  );
+
+  await waitFor(() => {
+    expect(limits).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(status === 'UPDATING' ? 'Updating' : 'Active')).toBeVisible();
+    expect(screen.getByText('Loading account limits')).toBeVisible();
+  });
+  await act(() => acceptedLimits.resolve({ ...accountUsage, onDemandStreams: { used: 3, limit: 40 } }));
+  await waitFor(() => expectUsage(MODE_USAGE, '3 of 40'));
+  if (status === 'UPDATING') {
+    await poll();
+    await waitFor(() => expectUsage(MODE_USAGE, '4 of 40'));
+    expectUsage('Open shards', '1');
+  }
+  await act(() => previousLimits.resolve(accountUsage));
+  expectUsage(MODE_USAGE, status === 'UPDATING' ? '4 of 40' : '3 of 40');
+  expect(limits).toHaveBeenCalledTimes(status === 'UPDATING' ? 3 : 2);
+  await findFlash('The mode of orders is changing to On-demand.');
+});
+
+it('keeps capacity editing usable after a limits refusal and keeps the missing stream outcome', async () => {
+  limits.mockRejectedValue(
+    new RequestError({
+      kind: 'access-denied',
+      operation: DESCRIBE_LIMITS,
+      message: 'Limits permission denied.',
+    }),
+  );
+  const router = open();
+  expect(await screen.findByText(/Limits permission denied/)).toBeVisible();
+  const dialog = await openCapacityDialog('Change shard count');
+  expect(within(dialog).getByText(/Limits permission denied/)).toBeVisible();
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shard count' }), { target: { value: '2' } });
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await findShardRow();
+
+  read.mockResolvedValueOnce({ found: false });
+  await act(async () => router.navigate(`${streamPath}?name=missing`));
+  expect(await screen.findByText('Stream not found')).toBeVisible();
 });
 
 async function confirmDelete() {
