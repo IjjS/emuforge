@@ -81,7 +81,7 @@ export function ApiTags({
           id: 'key',
           header: 'Key',
           isRowHeader: true,
-          minWidth: '28ch',
+          minWidth: '26ch',
           cell: ({ key }) => <NameText name={key} none="Empty" />,
         },
         {
@@ -92,10 +92,12 @@ export function ApiTags({
         {
           id: 'actions',
           header: 'Actions',
+          minWidth: '16ch',
           cell: (tag) => (
             <SpaceBetween direction="horizontal" size="xs">
               <Button
                 variant="inline-link"
+                wrapText={false}
                 ariaLabel={`Edit tag ${nameIdentity(tag.key)}`}
                 disabled={!canUseTags || saveUnavailable}
                 disabledReason={saveReason}
@@ -105,6 +107,7 @@ export function ApiTags({
               </Button>
               <Button
                 variant="inline-link"
+                wrapText={false}
                 ariaLabel={`Remove tag ${nameIdentity(tag.key)}`}
                 disabled={!canUseTags || removeUnavailable}
                 disabledReason={removeReason}
