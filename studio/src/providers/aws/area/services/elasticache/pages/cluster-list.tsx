@@ -12,7 +12,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import type { CacheCluster } from '../api';
 import { ClusterReadEmpty, ClusterReadFailure } from '../components/read-failure';
-import { ReadValue } from '../components/read-value';
+import { ReadStatus, ReadValue } from '../components/read-value';
 import { CREATE_CLUSTER_PATH, CREATE_CLUSTER_TITLE, clusterPath } from '../paths';
 import { useClusterListing } from '../queries';
 
@@ -25,13 +25,14 @@ export function ClusterListPage({ connection }: ScreenPageProps) {
       id: 'cluster-id',
       header: 'Cluster ID',
       isRowHeader: true,
+      minWidth: '30ch',
       cell: ({ CacheClusterId }) => (
         <Link href={clusterPath(CacheClusterId)} onFollow={follow}>
           <NameText name={CacheClusterId} />
         </Link>
       ),
     },
-    { id: 'status', header: 'Status', cell: ({ CacheClusterStatus }) => <ReadValue value={CacheClusterStatus} /> },
+    { id: 'status', header: 'Status', cell: ({ CacheClusterStatus }) => <ReadStatus value={CacheClusterStatus} /> },
     { id: 'engine', header: 'Engine', cell: ({ Engine }) => <ReadValue value={Engine} /> },
     { id: 'version', header: 'Engine version', cell: ({ EngineVersion }) => <ReadValue value={EngineVersion} /> },
     { id: 'type', header: 'Node type', cell: ({ CacheNodeType }) => <ReadValue value={CacheNodeType} /> },
@@ -96,17 +97,19 @@ export function ClusterListPage({ connection }: ScreenPageProps) {
         </Header>
       }
       pagination={
-        <Pagination
-          currentPageIndex={listing.currentPage}
-          pagesCount={listing.pagesCount}
-          openEnd={listing.openEnd}
-          onChange={({ detail }) => listing.goToPage(detail.currentPageIndex)}
-          ariaLabels={{
-            nextPageLabel: 'Next page',
-            previousPageLabel: 'Previous page',
-            pageLabel: (page) => `Page ${String(page)}`,
-          }}
-        />
+        listing.pagesCount > 1 || listing.openEnd ? (
+          <Pagination
+            currentPageIndex={listing.currentPage}
+            pagesCount={listing.pagesCount}
+            openEnd={listing.openEnd}
+            onChange={({ detail }) => listing.goToPage(detail.currentPageIndex)}
+            ariaLabels={{
+              nextPageLabel: 'Next page',
+              previousPageLabel: 'Previous page',
+              pageLabel: (page) => `Page ${String(page)}`,
+            }}
+          />
+        ) : undefined
       }
     />
   );

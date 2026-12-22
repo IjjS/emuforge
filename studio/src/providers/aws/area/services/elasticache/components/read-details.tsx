@@ -7,17 +7,17 @@ import Table from '@cloudscape-design/components/table';
 
 import { creationDateText } from '../../../components/format-date';
 import type { CacheCluster } from '../api';
-import { ReadCopy, ReadFields, ReadValue, type ReadField } from './read-value';
+import { ReadCopy, ReadFields, ReadStatus, ReadValue, type ReadField } from './read-value';
 
 function RebootIds({ ids }: { ids: string[] | undefined }) {
-  return ids?.length ? (
+  if (ids === undefined) return '-';
+  if (ids.length === 0) return 'None';
+  return (
     <SpaceBetween size="xxs">
       {ids.map((id, index) => (
         <ReadCopy key={index} label="Node needing reboot" value={id} />
       ))}
     </SpaceBetween>
-  ) : (
-    '-'
   );
 }
 
@@ -28,7 +28,7 @@ export function ClusterDetails({ cluster }: { cluster: CacheCluster }) {
         <ReadFields
           fields={[
             { label: 'Cluster ID', value: cluster.CacheClusterId, copy: true },
-            { label: 'Status', value: cluster.CacheClusterStatus },
+            { label: 'Status', value: cluster.CacheClusterStatus, status: true },
             { label: 'Created', value: creationDateText(cluster.CacheClusterCreateTime) },
             { label: 'Engine', value: cluster.Engine },
             { label: 'Engine version', value: cluster.EngineVersion },
@@ -105,7 +105,7 @@ export function ClusterDetails({ cluster }: { cluster: CacheCluster }) {
             isRowHeader: true,
             cell: (node) => <ReadCopy label="Node ID" value={node.CacheNodeId} />,
           },
-          { id: 'status', header: 'Status', cell: (node) => <ReadValue value={node.CacheNodeStatus} /> },
+          { id: 'status', header: 'Status', cell: (node) => <ReadStatus value={node.CacheNodeStatus} /> },
           {
             id: 'zone',
             header: 'Availability Zone',

@@ -27,7 +27,13 @@ export function ClusterTags({
       loading={reading.loading}
       loadingText="Loading tags"
       columnDefinitions={[
-        { id: 'key', header: 'Key', isRowHeader: true, cell: (tag) => <NameText name={tag.Key} none="-" /> },
+        {
+          id: 'key',
+          header: 'Key',
+          isRowHeader: true,
+          minWidth: '30ch',
+          cell: (tag) => <NameText name={tag.Key} none="-" />,
+        },
         {
           id: 'value',
           header: 'Value',
