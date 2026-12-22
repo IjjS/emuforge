@@ -11,6 +11,7 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { NameText } from '../../../components/name-text';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
+import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import type { TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
@@ -22,7 +23,7 @@ import { DeleteApiDialog } from '../components/actions/delete-api-dialog';
 import { RemoveTagDialog, SaveTagDialog } from '../components/actions/tag-dialogs';
 import { GraphqlApiDetails } from '../components/read-details';
 import { AppSyncReadFailure, MissingGraphqlApi } from '../components/read-failure';
-import { GRAPHQL_APIS_PATH, GRAPHQL_APIS_TITLE } from '../paths';
+import { editApiPath, GRAPHQL_APIS_PATH, GRAPHQL_APIS_TITLE } from '../paths';
 import { useGraphqlApi } from '../queries';
 
 type Dialog =
@@ -49,6 +50,7 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
   const canTag = arn !== undefined && tags.fresh;
 
   const flash = usePageFlash();
+  const follow = useFollow();
   const pageSignal = usePageSignal();
   const mutation = useGraphqlApiAction();
   const inFlight = useRef(false);
@@ -146,6 +148,11 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
                 onClick={handleRefresh}
                 disabled={reading.failure?.kind === 'not-implemented' || mutation.pending}
               />
+              {api && (
+                <Button href={editApiPath(id)} onFollow={follow} disabled={mutation.pending}>
+                  Edit
+                </Button>
+              )}
               {api && (
                 <Button
                   disabled={mutation.pending || unavailable.has('delete')}
