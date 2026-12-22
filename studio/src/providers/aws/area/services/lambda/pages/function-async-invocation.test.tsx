@@ -1,0 +1,597 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
+import AwsArea from '../../../index';
+
+const SECTION = 'Asynchronous invocation';
+const SET = 'Set asynchronous invocation settings';
+const EDIT = 'Edit asynchronous invocation settings';
+const SETTINGS_ACTION = /^(Set|Edit) asynchronous invocation settings$/;
+const RETRIES = 'Maximum retry attempts';
+const AGE = 'Maximum event age (seconds)';
+const RETRY_RULE = 'Choose 0, 1 or 2 retries.';
+const AGE_RULE = 'Enter a whole number from 60 to 21600 seconds.';
+const EMPTY = 'No asynchronous invocation settings.';
+const LOADING = 'Loading asynchronous invocation settings…';
+const LOAD_FAILED = 'Could not load asynchronous invocation settings.';
+const SAVED = 'Asynchronous invocation settings saved.';
+const UNAVAILABLE = 'Not implemented by the emulator';
+const NOT_FOUND = 'ResourceNotFoundException';
+const GET = 'GetFunctionEventInvokeConfig';
+const PUT = 'PutFunctionEventInvokeConfig';
+const UPDATE = 'UpdateFunctionEventInvokeConfig';
+
+const functionPath = (name = 'orders') => `/aws/lambda/functions/function/${name}?tab=configuration`;
+const detailPath = (name = 'orders') => `/2015-03-31/functions/${name}`;
+const settingsPath = (name = 'orders') => `/2019-09-25/functions/${name}/event-invoke-config`;
+const functionUrlPath = (name = 'orders') => `/2021-10-31/functions/${name}/url`;
+
+type Answer = Response | Promise<Response>;
+
+interface Settings {
+  MaximumRetryAttempts?: number;
+  MaximumEventAgeInSeconds?: number;
+}
+
+function refusal(status: number, code: string, message: string) {
+  return Response.json({ message }, { status, headers: { 'x-amzn-errortype': code } });
+}
+
+function hold() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { resolve, promise };
+}
+
+class FakeEngine {
+  settings = new Map<string, Settings>();
+  reads: { path: string; search: string; signal: AbortSignal }[] = [];
+  writes: { method: string; path: string; search: string; body: Settings; signal: AbortSignal }[] = [];
+  detailAnswer = (name: string) =>
+    Response.json({
+      Configuration: {
+        FunctionName: name,
+        FunctionArn: `arn:aws:lambda:us-east-1:000000000000:function:${name}`,
+        State: 'Active',
+        LastUpdateStatus: 'Successful',
+      },
+    });
+  detail: (name: string) => Answer = this.detailAnswer;
+  readAnswer = (name: string) => {
+    const stored = this.settings.get(name);
+    return stored === undefined
+      ? refusal(404, NOT_FOUND, 'The function has no invocation settings.')
+      : Response.json(stored);
+  };
+  read: (name: string) => Answer = this.readAnswer;
+  write: () => Answer = () => Response.json({});
+
+  readCount(path: string) {
+    return this.reads.filter((read) => read.path === path).length;
+  }
+
+  fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(String(input), init);
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname);
+    const { method, signal } = request;
+    const { search } = url;
+    if (method === 'GET') this.reads.push({ path, search, signal });
+    if (path === '/__emuforge/session') return Response.json({ token: 'lambda-async-invocation-test' });
+
+    const name = /^\/2019-09-25\/functions\/([^/]+)\/event-invoke-config$/.exec(path)?.[1];
+    if (name !== undefined) {
+      if (method === 'GET') return this.read(name);
+      const body = (await request.json()) as Settings;
+      this.writes.push({ method, path, search, body, signal });
+      const result = await this.write();
+      if (result.ok) {
+        const previous = method === 'POST' ? this.settings.get(name) : undefined;
+        this.settings.set(name, { ...previous, ...body });
+      }
+      return result;
+    }
+
+    const detail = /^\/2015-03-31\/functions\/([^/]+)$/.exec(path)?.[1];
+    if (detail !== undefined) return this.detail(detail);
+    if (path.endsWith('/url')) return refusal(404, NOT_FOUND, 'No function URL.');
+    if (path.endsWith('/configuration')) return Response.json({});
+    if (path.endsWith('/concurrency')) return Response.json({ ReservedConcurrentExecutions: 5 });
+    if (path.includes('/tags/')) return Response.json({ Tags: {} });
+    throw new Error(`Unexpected request ${method} ${path}`);
+  };
+}
+
+let engine: FakeEngine;
+let port = 9860;
+beforeEach(() => {
+  engine = new FakeEngine();
+  vi.stubGlobal('fetch', engine.fetch);
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  Element.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function open() {
+  const client = new QueryClient();
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        element: (
+          <AwsArea
+            headerSelector="#top-bar"
+            onPageTitle={() => undefined}
+            onContentTarget={() => undefined}
+            routeChanges={0}
+            connection={{
+              engineOrigin: engineEndpoint(++port),
+              result: {
+                kind: 'connected',
+                checkedAt: Date.now(),
+                emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
+              },
+            }}
+          />
+        ),
+      },
+    ],
+    { initialEntries: [functionPath()] },
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+function section() {
+  const container = createWrapper(document.body)
+    .findAllContainers()
+    .find((entry) => entry.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === SECTION);
+  if (!container) throw new Error(`Expected the ${SECTION} section.`);
+  return container;
+}
+
+async function checkValues(retries: string, age: string) {
+  await waitFor(() => {
+    const items = createWrapper(section().getElement()).findKeyValuePairs()?.findItems();
+    expect(
+      items
+        ?.find((item) => item.findLabel()?.getElement().textContent === RETRIES)
+        ?.findValue()
+        ?.getElement(),
+    ).toHaveTextContent(new RegExp(`^${retries}$`));
+    expect(
+      items
+        ?.find((item) => item.findLabel()?.getElement().textContent === AGE)
+        ?.findValue()
+        ?.getElement(),
+    ).toHaveTextContent(new RegExp(`^${age}$`));
+  });
+}
+
+async function edit(action = SET) {
+  const opener = await screen.findByRole('button', { name: action });
+  await waitFor(() => expect(opener).toBeEnabled());
+  await userEvent.click(opener);
+  const dialog = await screen.findByRole('dialog', { name: EDIT });
+  const scope = within(dialog);
+  const retry = createWrapper(dialog).findSelect();
+  if (retry === null) throw new Error('Expected retry choices.');
+  return {
+    opener,
+    dialog,
+    scope,
+    retry,
+    age: scope.getByRole('textbox', { name: AGE }),
+    save: scope.getByRole('button', { name: 'Save' }),
+    cancel: scope.getByRole('button', { name: 'Cancel' }),
+  };
+}
+
+function enterAge(field: HTMLElement, value: string) {
+  fireEvent.change(field, { target: { value } });
+}
+
+function refresh() {
+  return userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+}
+
+function chooseRetry(form: Awaited<ReturnType<typeof edit>>, value: string) {
+  act(() => form.retry.openDropdown());
+  act(() => form.retry.selectOptionByValue(value));
+}
+
+describe('Lambda asynchronous invocation settings', () => {
+  it('waits for standalone function confirmation before showing an empty state and edit action', async () => {
+    const confirmation = hold();
+    engine.detail = (name) =>
+      engine.readCount(settingsPath()) === 0 ? engine.detailAnswer(name) : confirmation.promise;
+    open();
+    await waitFor(() => expect(engine.readCount(detailPath())).toBe(2));
+    expect(screen.getByText(LOADING)).toBeVisible();
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
+    expect(engine.readCount(functionUrlPath())).toBe(1);
+    expect(engine.reads.find(({ path }) => path === settingsPath())?.search).toBe('');
+    await act(async () => confirmation.resolve(engine.detailAnswer('orders')));
+    expect(await screen.findByText(EMPTY)).toBeVisible();
+    expect(screen.getByRole('button', { name: SET })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: EDIT })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['missing function', 404, NOT_FOUND, 'The function no longer exists.'],
+    ['refused confirmation', 403, 'AccessDeniedException', 'Missing read permission.'],
+  ])('shows a %s without offering to create settings', async (_case, status, code, message) => {
+    engine.detail = (name) =>
+      engine.readCount(settingsPath()) === 0 ? engine.detailAnswer(name) : refusal(status, code, message);
+    open();
+    expect(await screen.findByText(LOAD_FAILED)).toBeVisible();
+    const failure = within(within(section().getElement()).getByRole('alert'));
+    expect(failure.getByText(code)).toBeVisible();
+    expect(failure.getByText(new RegExp(message))).toBeVisible();
+    expect(failure.getByText(/GetFunction (failed|was refused)/)).toBeVisible();
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
+  });
+
+  it('renders external records after Refresh and initializes the editor with the reported numbers', async () => {
+    const records = [
+      { settings: {}, retries: 'Not set', age: 'Not set' },
+      { settings: { MaximumRetryAttempts: 0 }, retries: '0', age: 'Not set' },
+      { settings: { MaximumEventAgeInSeconds: 60 }, retries: 'Not set', age: '60' },
+      { settings: { MaximumRetryAttempts: 2, MaximumEventAgeInSeconds: 120 }, retries: '2', age: '120' },
+    ];
+    engine.settings.set('orders', {});
+    open();
+    for (const [index, { settings, retries, age }] of records.entries()) {
+      if (index > 0) {
+        engine.settings.set('orders', settings);
+        await refresh();
+      }
+      await checkValues(retries, age);
+      expect(screen.queryByRole('button', { name: SET })).not.toBeInTheDocument();
+      const form = await edit(EDIT);
+      expect(form.save).toBeDisabled();
+      expect(form.scope.getByText(RETRY_RULE)).toBeVisible();
+      expect(form.scope.getByText(AGE_RULE)).toBeVisible();
+      expect(form.retry.findTrigger().getElement()).toHaveTextContent(retries === 'Not set' ? 'Unset' : retries);
+      expect(form.age).toHaveValue(age === 'Not set' ? '' : age);
+      act(() => form.retry.openDropdown());
+      const options = within(form.retry.findDropdown().getElement());
+      expect(options.getByText('The emulator stores 0 retry attempts.')).toBeVisible();
+      expect(options.getByText('The emulator stores 1 retry attempt.')).toBeVisible();
+      expect(options.getByText('The emulator stores 2 retry attempts.')).toBeVisible();
+      expect(options.getAllByRole('option')).toHaveLength(retries === 'Not set' ? 4 : 3);
+      if (retries === 'Not set') expect(options.getByText('Leave the retry count unset.')).toBeVisible();
+      else expect(options.queryByText('Leave the retry count unset.')).not.toBeInTheDocument();
+      act(() => form.retry.closeDropdown());
+      await userEvent.click(form.cancel);
+    }
+    expect(engine.readCount(detailPath())).toBe(4);
+    expect(engine.writes).toHaveLength(0);
+  });
+
+  it('blocks submission while both fields are unset or the age is invalid', async () => {
+    open();
+    const form = await edit();
+    expect(form.save).toBeDisabled();
+    chooseRetry(form, '2');
+    chooseRetry(form, '');
+    expect(form.save).toBeDisabled();
+    for (const age of ['60.5', '59', '21601']) {
+      enterAge(form.age, age);
+      fireEvent.click(form.save);
+      expect(form.age).toBeInvalid();
+      expect(form.age).toHaveFocus();
+      expect(form.scope.getAllByText(AGE_RULE)).toHaveLength(2);
+    }
+    expect(engine.writes).toHaveLength(0);
+  });
+
+  it('keeps a previously set age and submits only the changed retry count', async () => {
+    engine.settings.set('orders', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 120 });
+    open();
+    const form = await edit(EDIT);
+    chooseRetry(form, '0');
+    enterAge(form.age, '');
+    fireEvent.click(form.save);
+    expect(form.age).toBeInvalid();
+    expect(form.scope.getAllByText(AGE_RULE)).toHaveLength(2);
+    expect(engine.writes).toHaveLength(0);
+    enterAge(form.age, '120');
+    fireEvent.click(form.save);
+    await checkValues('0', '120');
+    expect(engine.writes).toEqual([
+      expect.objectContaining({ method: 'POST', path: settingsPath(), search: '', body: { MaximumRetryAttempts: 0 } }),
+    ]);
+  });
+
+  const scenarios = [
+    {
+      label: 'retries alone',
+      retry: '0',
+      age: undefined,
+      body: { MaximumRetryAttempts: 0 },
+      shown: ['0', 'Not set'] as const,
+    },
+    {
+      label: 'age alone',
+      retry: undefined,
+      age: '60',
+      body: { MaximumEventAgeInSeconds: 60 },
+      shown: ['Not set', '60'] as const,
+    },
+    {
+      label: 'both numbers',
+      retry: '2',
+      age: '21600',
+      body: { MaximumRetryAttempts: 2, MaximumEventAgeInSeconds: 21600 },
+      shown: ['2', '21600'] as const,
+    },
+  ];
+  for (const method of ['PUT', 'POST']) {
+    it.each(scenarios)(
+      `${method} sends $label by function name and rereads the settings`,
+      async ({ retry, age, body, shown }) => {
+        if (method === 'POST') engine.settings.set('orders', {});
+        open();
+        const form = await edit(method === 'PUT' ? SET : EDIT);
+        if (retry !== undefined) chooseRetry(form, retry);
+        if (age !== undefined) enterAge(form.age, age);
+        fireEvent.click(form.save);
+        await checkValues(shown[0], shown[1]);
+        expect(await screen.findByText(SAVED)).toBeVisible();
+        expect(screen.getByRole('button', { name: EDIT })).toBeEnabled();
+        expect(screen.queryByRole('button', { name: SET })).not.toBeInTheDocument();
+        expect(engine.writes).toEqual([expect.objectContaining({ method, path: settingsPath(), search: '', body })]);
+        expect(engine.readCount(settingsPath())).toBe(2);
+      },
+    );
+  }
+
+  it('loads independently, retries a failed read, and keeps feedback visible if the post-save read fails', async () => {
+    const initial = hold();
+    const loadRefusal = () => refusal(400, 'InvalidParameterValueException', 'The settings could not be read.');
+    engine.read = () => initial.promise;
+    open();
+    expect(await screen.findByText(LOADING)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit general configuration' })).toBeEnabled();
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+
+    await act(async () => initial.resolve(loadRefusal()));
+    expect(await screen.findByText(LOAD_FAILED)).toBeVisible();
+    expect(screen.getByText('InvalidParameterValueException')).toBeVisible();
+    expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
+    expect(engine.readCount(detailPath())).toBe(1);
+
+    engine.read = engine.readAnswer;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry asynchronous invocation settings' }));
+    expect(await screen.findByText(EMPTY)).toBeVisible();
+    const form = await edit();
+    chooseRetry(form, '1');
+    engine.read = loadRefusal;
+    fireEvent.click(form.save);
+    expect(await screen.findByText(SAVED)).toBeVisible();
+    expect(await screen.findByText(LOAD_FAILED)).toBeVisible();
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
+    expect(engine.settings.get('orders')).toEqual({ MaximumRetryAttempts: 1 });
+  });
+
+  it.each([true, false])(
+    'keeps the updated values and one announcement when settings read finishes first: %s',
+    async (settingsFirst) => {
+      engine.settings.set('orders', { MaximumRetryAttempts: 2 });
+      const settings = hold();
+      const detail = hold();
+      open();
+      const form = await edit(EDIT);
+      engine.read = () => settings.promise;
+      engine.detail = () => detail.promise;
+      enterAge(form.age, '61');
+      fireEvent.click(form.save);
+      expect(await screen.findByText(SAVED)).toBeVisible();
+      await waitFor(() => {
+        expect(engine.readCount(settingsPath())).toBe(2);
+        expect(engine.readCount(detailPath())).toBe(2);
+      });
+      const finishSettings = async () => {
+        await act(async () => settings.resolve(engine.readAnswer('orders')));
+        await checkValues('2', '61');
+      };
+      const finishDetail = async () => act(async () => detail.resolve(engine.detailAnswer('orders')));
+      if (settingsFirst) {
+        await finishSettings();
+        await finishDetail();
+      } else {
+        await finishDetail();
+        expect(screen.getByText(LOADING)).toBeVisible();
+        await finishSettings();
+      }
+      await checkValues('2', '61');
+      expect(screen.getAllByText(SAVED)).toHaveLength(1);
+      expect(engine.writes[0]?.body).toEqual({ MaximumEventAgeInSeconds: 61 });
+    },
+  );
+
+  for (const existing of [false, true]) {
+    const action = existing ? UPDATE : PUT;
+    it(`dismisses ${action} through Cancel or Escape and restores focus`, async () => {
+      if (existing) engine.settings.set('orders', {});
+      open();
+      for (const dismissal of ['Cancel', 'Escape']) {
+        const form = await edit(existing ? EDIT : SET);
+        enterAge(form.age, '300');
+        if (dismissal === 'Cancel') await userEvent.click(form.cancel);
+        else fireEvent.keyDown(form.cancel, { key: 'Escape', keyCode: 27 });
+        await waitFor(() => {
+          expect(form.dialog).not.toBeInTheDocument();
+          expect(form.opener).toHaveFocus();
+        });
+      }
+      expect(engine.writes).toHaveLength(0);
+    });
+
+    it(`keeps focus and suppresses a second ${action}, then shows its refusal with the draft`, async () => {
+      if (existing) engine.settings.set('orders', {});
+      const write = hold();
+      engine.write = () => write.promise;
+      open();
+      const form = await edit(existing ? EDIT : SET);
+      chooseRetry(form, '0');
+      enterAge(form.age, '300');
+      await userEvent.click(form.save);
+      await waitFor(() => expect(engine.writes).toHaveLength(1));
+      expect(form.save).toHaveFocus();
+      fireEvent.click(form.save);
+      fireEvent.keyDown(form.save, { key: 'Escape', keyCode: 27 });
+      expect(form.dialog).toBeVisible();
+      expect(form.save).toHaveFocus();
+      expect(engine.writes).toHaveLength(1);
+
+      await act(async () =>
+        write.resolve(
+          existing
+            ? refusal(404, NOT_FOUND, 'The invocation settings changed externally.')
+            : refusal(400, 'InvalidParameterValueException', 'The invocation settings were refused.'),
+        ),
+      );
+      expect(await form.scope.findByText(`${action} failed`)).toBeVisible();
+      expect(form.scope.getByText(existing ? NOT_FOUND : 'InvalidParameterValueException')).toBeVisible();
+      expect(form.scope.getByText(existing ? /changed externally/ : /were refused/)).toBeVisible();
+      expect(form.retry.findTrigger().getElement()).toHaveTextContent('0');
+      expect(form.age).toHaveValue('300');
+      expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+      expect(engine.writes.map(({ method }) => method)).toEqual([existing ? 'POST' : 'PUT']);
+    });
+  }
+
+  const failures = [
+    {
+      kind: 'denied',
+      answer: () => refusal(403, 'AccessDeniedException', 'Missing asynchronous invocation permission.'),
+      text: /Missing asynchronous invocation permission/,
+      code: 'AccessDeniedException',
+    },
+    {
+      kind: 'engine unreachable',
+      answer: () => Promise.reject(new TypeError('Failed to fetch')),
+      text: /Check that the EmuForge engine is running/,
+    },
+    {
+      kind: 'emulator unreachable',
+      answer: () => refusal(424, 'EmulatorUnavailable', 'The engine could not reach the emulator.'),
+      text: /Check that the emulator is running and connected to the engine/,
+      code: 'EmulatorUnavailable',
+    },
+    {
+      kind: 'unavailable',
+      answer: () => refusal(501, 'NotImplementedException', 'Invocation settings operation unavailable.'),
+      text: UNAVAILABLE,
+      code: 'NotImplementedException',
+    },
+  ];
+
+  for (const action of [GET, PUT, UPDATE]) {
+    it.each(failures)(`${action} displays the $kind state`, async ({ kind, answer, text, code }) => {
+      if (action === UPDATE) engine.settings.set('orders', {});
+      if (action === GET) engine.read = answer;
+      else engine.write = answer;
+      open();
+
+      const form = action === GET ? undefined : await edit(action === UPDATE ? EDIT : SET);
+      if (form !== undefined) {
+        enterAge(form.age, '301');
+        fireEvent.click(form.save);
+      }
+      await waitFor(() => {
+        const alert = (form?.scope ?? within(section().getElement())).getByRole('alert');
+        expect(within(alert).getByText(text)).toBeVisible();
+        expect(alert).toHaveTextContent(action);
+        if (code !== undefined) expect(alert).toHaveTextContent(code);
+      });
+      expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+      if (form === undefined) {
+        expect(engine.readCount(detailPath())).toBe(1);
+        expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
+        if (kind === 'unavailable') {
+          expect(screen.getByRole('button', { name: 'Retry asynchronous invocation settings' })).toBeDisabled();
+        }
+      } else {
+        expect(form.age).toHaveValue('301');
+        if (kind === 'unavailable') {
+          expect(form.save).toHaveAttribute('aria-disabled', 'true');
+          await userEvent.click(form.cancel);
+          expect(form.opener).toHaveAttribute('aria-disabled', 'true');
+        }
+      }
+    });
+  }
+
+  it('discards the draft on navigation between functions', async () => {
+    engine.settings.set('invoices', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 90 });
+    const router = open();
+    const previous = await edit();
+    chooseRetry(previous, '0');
+    enterAge(previous.age, '90');
+    await act(async () => router.navigate(functionPath('invoices')));
+    await checkValues('1', '90');
+    expect(previous.dialog).not.toBeInTheDocument();
+    expect(engine.writes).toHaveLength(0);
+    const current = await edit(EDIT);
+    expect(current.retry.findTrigger().getElement()).toHaveTextContent('1');
+    expect(current.age).toHaveValue('90');
+    expect(current.save).toBeDisabled();
+  });
+
+  it('cancels superseded settings reads and ignores their late result', async () => {
+    const answer = hold();
+    engine.settings.set('invoices', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 90 });
+    engine.read = (name) => (name === 'orders' ? answer.promise : engine.readAnswer(name));
+    const router = open();
+    expect(await screen.findByText(LOADING)).toBeVisible();
+    await waitFor(() => expect(engine.readCount(settingsPath())).toBe(1));
+    const oldRead = engine.reads.find(({ path }) => path === settingsPath());
+    await act(async () => router.navigate(functionPath('invoices')));
+    await checkValues('1', '90');
+    expect(oldRead?.signal.aborted).toBe(true);
+    await act(async () => answer.resolve(Response.json({ MaximumRetryAttempts: 2, MaximumEventAgeInSeconds: 300 })));
+    await checkValues('1', '90');
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+  });
+
+  it('cancels a pending write on navigation and does not announce its late success', async () => {
+    const answer = hold();
+    engine.write = () => answer.promise;
+    engine.settings.set('invoices', { MaximumRetryAttempts: 2 });
+    const router = open();
+    const previous = await edit();
+    enterAge(previous.age, '300');
+    fireEvent.click(previous.save);
+    await waitFor(() => expect(engine.writes).toHaveLength(1));
+    await act(async () => router.navigate(functionPath('invoices')));
+    await checkValues('2', 'Not set');
+    expect(previous.dialog).not.toBeInTheDocument();
+    expect(engine.writes[0]?.signal.aborted).toBe(true);
+    await act(async () => answer.resolve(Response.json({})));
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+    await checkValues('2', 'Not set');
+  });
+});
