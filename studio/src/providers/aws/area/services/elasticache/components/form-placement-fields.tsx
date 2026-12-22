@@ -63,7 +63,7 @@ export function PlacementField({
   return (
     <FormOptionField
       label={newNodes ? 'Placement for new nodes' : 'Placement'}
-      placeholder={newNodes ? 'Choose placement' : undefined}
+      placeholder={newNodes ? 'Choose placement (optional)' : undefined}
       options={PLACEMENTS.filter(
         ({ value }) => value === 'automatic' || (value === 'single' && single) || (value === 'per-node' && perNode),
       )}
