@@ -14,6 +14,7 @@ import { AreaModal } from './area-modal';
 export interface ConfirmDialogProps {
   visible: boolean;
   header: ReactNode;
+  /** Wrap a refused submission shown here in DialogRefusal with as="span". */
   body: ReactNode;
   /** The word the field must hold, exactly, and the action's button. */
   word: string;

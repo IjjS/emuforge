@@ -5,6 +5,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
@@ -118,9 +119,11 @@ export function EditTrustPolicyDialog({ role, document, engineOrigin, onClose }:
             disabled={pending}
           />
           {failure !== undefined && (
-            <Alert type={failure.type} header={failure.header}>
-              {failure.content}
-            </Alert>
+            <DialogRefusal occurrence={failure}>
+              <Alert type={failure.type} header={failure.header}>
+                {failure.content}
+              </Alert>
+            </DialogRefusal>
           )}
         </SpaceBetween>
       </AreaModal>

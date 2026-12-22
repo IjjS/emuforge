@@ -2,6 +2,7 @@ import Modal, { type ModalProps } from '@cloudscape-design/components/modal';
 import { useContext, useMemo } from 'react';
 
 import { AreaRootContext, createModalContainer } from '../area-root';
+import { DialogRefusalScope } from './dialog-refusal';
 
 export type AreaModalProps = Omit<ModalProps, 'modalRoot' | 'getModalRoot' | 'removeModalRoot'>;
 
@@ -21,7 +22,7 @@ export interface AreaModalRoot {
  */
 export function AreaModal(props: AreaModalProps) {
   const modalRoot = useAreaModalRoot();
-  return props.visible ? <Modal {...props} {...modalRoot} /> : null;
+  return <DialogRefusalScope>{props.visible && <Modal {...props} {...modalRoot} />}</DialogRefusalScope>;
 }
 
 /**

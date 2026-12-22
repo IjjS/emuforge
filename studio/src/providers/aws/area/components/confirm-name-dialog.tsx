@@ -12,6 +12,7 @@ import { normalizeLineBreaks } from './name-segment';
 interface ConfirmNameDialogProps {
   visible: boolean;
   header: ReactNode;
+  /** Wrap a refused submission shown here in DialogRefusal with as="span". */
   body: ReactNode;
   label: string;
   name: string;
@@ -19,7 +20,9 @@ interface ConfirmNameDialogProps {
   pending: boolean;
   multiline?: boolean;
   nameCopy?: ReactNode;
+  /** An unavailable result of a submission can use DialogRefusal here. */
   unavailable?: ReactNode;
+  /** A refused submission can use DialogRefusal here. */
   feedback?: ReactNode;
   onConfirm: () => void;
   onDismiss: () => void;

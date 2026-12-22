@@ -6,6 +6,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState, type ReactNode } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import type { IamFailure, Policy } from '../api';
@@ -170,7 +171,11 @@ export function AttachPoliciesDialog({ role, attached, connection, onClose }: At
           )}
         />
         {nothingChosen && <Alert type="error">{NOTHING_CHOSEN}</Alert>}
-        {refusal !== undefined && <RefusalAlert refusal={refusal} engineOrigin={engineOrigin} />}
+        {refusal !== undefined && (
+          <DialogRefusal occurrence={refusal}>
+            <RefusalAlert refusal={refusal} engineOrigin={engineOrigin} />
+          </DialogRefusal>
+        )}
       </SpaceBetween>
     </AreaModal>
   );
