@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { assert, beforeEach, expect, it, vi } from 'vitest';
 
 import { listRules, readRule, type RuleRead } from './rules-api';
 import { invalidateRuleQueries, useRule, useRulesListing } from './rules-queries';
@@ -135,12 +135,12 @@ it('invalidates the list and matching exact read without an intervening fetch', 
     .getQueryCache()
     .getAll()
     .find(({ queryKey }) => queryKey.includes('list') && queryKey.includes(endpoint))?.queryKey;
+  assert.isDefined(readKey, 'The selected rule has an exact read.');
+  assert.isDefined(listReadKey, 'The current endpoint has a rules listing.');
   const unrelated = client
     .getQueryCache()
     .getAll()
     .filter(({ queryKey }) => queryKey !== readKey && queryKey !== listReadKey);
-  expect(readKey).toBeDefined();
-  expect(listReadKey).toBeDefined();
   expect(unrelated).toHaveLength(2);
 
   vi.mocked(listRules).mockReturnValueOnce(new Promise(() => {}));
@@ -161,7 +161,7 @@ it('invalidates the list and matching exact read without an intervening fetch', 
   expect(exactSignal?.aborted).toBe(true);
   expect(listRules).toHaveBeenCalledTimes(3);
   expect(readRule).toHaveBeenCalledTimes(3);
-  expect(client.getQueryState(readKey ?? [])?.isInvalidated).toBe(true);
-  expect(client.getQueryState(listReadKey ?? [])?.isInvalidated).toBe(true);
+  expect(client.getQueryState(readKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(listReadKey)?.isInvalidated).toBe(true);
   expect(unrelated.map(({ state }) => state.isInvalidated)).toEqual([false, false]);
 });
