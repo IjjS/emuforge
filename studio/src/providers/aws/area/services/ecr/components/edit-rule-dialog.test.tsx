@@ -21,7 +21,7 @@ const prefix = 'team/app/';
 const connection = { engineOrigin: endpoint, result: undefined };
 const firstSecret = {
   Name: 'ecr-pullthroughcache/first',
-  ARN: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:ecr-pullthroughcache/first',
+  ARN: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:ecr-pullthroughcache/first-Aa1Bb2',
 };
 const secondSecret = {
   Name: 'ecr-pullthroughcache/second',
@@ -146,8 +146,12 @@ it('reads exactly the selected prefix and initializes from the matching fresh an
   resolve();
   expect(await withinModal().findByText('fresh.example')).toBeInTheDocument();
   expect(withinModal().getByText(prefix)).toBeInTheDocument();
-  expect(choice(0).findTrigger().getElement()).toHaveTextContent(firstSecret.ARN);
-  expect(choice(1).findTrigger().getElement()).toHaveTextContent(firstRole.Arn);
+  const credential = choice(0).findTrigger().getElement();
+  const role = choice(1).findTrigger().getElement();
+  expect(credential.textContent).toBe(firstSecret.Name);
+  expect(role.textContent).toBe(firstRole.RoleName);
+  expect(credential).toHaveAccessibleDescription(firstSecret.ARN);
+  expect(role).toHaveAccessibleDescription(firstRole.Arn);
   expect(action()).toBeDisabled();
   expect(save).not.toHaveBeenCalled();
 });
@@ -282,8 +286,8 @@ it('keeps changed choices across a generic refusal and puts a missing secret bes
   const field = await withinModal().findByRole('button', { name: /Credential ARN/ });
   await waitFor(() => expect(field).toHaveAccessibleDescription(expect.stringContaining('<missing credential>')));
   expect(field).toHaveAccessibleDescription(expect.stringContaining(UPDATE_RULE));
-  expect(choice(0).findTrigger().getElement()).toHaveTextContent(secondSecret.ARN);
-  expect(choice(1).findTrigger().getElement()).toHaveTextContent(secondRole.Arn);
+  expect(field).toHaveAccessibleDescription(expect.stringContaining(secondSecret.ARN));
+  expect(choice(1).findTrigger().getElement()).toHaveAccessibleDescription(secondRole.Arn);
   expect(action()).toBeEnabled();
 });
 

@@ -136,7 +136,7 @@ const field = (name: string) => screen.getByRole('textbox', { name });
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const prefixLabel = 'ECR repository prefix';
 const hostLabel = 'Upstream registry URL';
-const upstreamLabel = 'Upstream repository prefix';
+const upstreamLabel = 'Upstream repository prefix - optional';
 const address = () => screen.getByLabelText('Current address');
 
 function fillRequired() {
@@ -144,9 +144,17 @@ function fillRequired() {
   type(hostLabel, 'Custom.azurecr.io');
 }
 
-it('states the constraints before submission and focuses the first invalid field in input order', () => {
+it('marks optional fields, states constraints and focuses the first invalid field in input order', () => {
   const { resources } = open();
   expect(resources).toHaveBeenCalledWith({ word: 'pull through cache rules' });
+  for (const label of [
+    'Upstream registry - optional',
+    upstreamLabel,
+    'Credential ARN - optional',
+    'Custom role ARN - optional',
+  ]) {
+    expect(screen.getByText(label)).toBeVisible();
+  }
   expect(field(prefixLabel)).toHaveAccessibleDescription(PREFIX_RULE);
   expect(field(upstreamLabel)).toHaveAccessibleDescription(PREFIX_RULE);
   expect(field(hostLabel)).toHaveAccessibleDescription('Enter a registry host such as public.ecr.aws.');
@@ -184,8 +192,8 @@ it('offers the nine described registry types and leaves the host and authenticat
   }
   act(() => registry.selectOptionByValue('docker-hub'));
   expect(field(hostLabel)).toHaveValue('Custom.azurecr.io');
-  expect(select(1).findTrigger().getElement()).toHaveTextContent(secret.arn);
-  expect(select(2).findTrigger().getElement()).toHaveTextContent(role.arn);
+  expect(select(1).findTrigger().getElement()).toHaveAccessibleDescription(secret.arn);
+  expect(select(2).findTrigger().getElement()).toHaveAccessibleDescription(role.arn);
 });
 
 const subsets = Array.from({ length: 16 }, (_, index) => ({

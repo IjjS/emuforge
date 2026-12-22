@@ -172,7 +172,7 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                     onChange={({ detail }) => setForm((current) => ({ ...current, host: detail.value }))}
                   />
                 </FormField>
-                <FormField label="Upstream registry">
+                <FormField label="Upstream registry - optional">
                   <Select
                     options={REGISTRY_OPTIONS}
                     selectedOption={REGISTRY_OPTIONS.find(({ value }) => value === form.registry) ?? URL_ONLY}
@@ -185,7 +185,7 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                   />
                 </FormField>
                 <FormField
-                  label="Upstream repository prefix"
+                  label="Upstream repository prefix - optional"
                   constraintText={PREFIX_RULE}
                   errorText={shown?.upstreamPrefix}
                 >

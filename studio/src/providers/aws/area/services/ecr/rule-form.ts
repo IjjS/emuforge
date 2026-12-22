@@ -72,10 +72,21 @@ export function createRuleInput(form: RuleForm): CreateRuleInput {
 
 export type StoredAuthentication = Pick<PullThroughCacheRule, 'credentialArn' | 'customRoleArn'>;
 
+const SECRET_ARN = /^arn:[^:]+:secretsmanager:[^:]+:[^:]+:secret:(.+)$/;
+const ROLE_ARN = /^arn:[^:]+:iam::[^:]+:role\/(?:.*\/)?([^/]+)$/;
+
 export function startingRuleAuthentication({ credentialArn, customRoleArn }: StoredAuthentication): RuleAuthentication {
+  const secretResource = credentialArn?.match(SECRET_ARN)?.[1];
+  // Secrets Manager appends six characters to the name in the ARN.
+  const secretName = secretResource?.replace(/-[A-Za-z0-9]{6}$/, '');
+  const roleName = customRoleArn?.match(ROLE_ARN)?.[1];
   return {
-    credential: credentialArn === undefined ? undefined : { name: credentialArn, arn: credentialArn },
-    role: customRoleArn === undefined || customRoleArn === '' ? undefined : { name: customRoleArn, arn: customRoleArn },
+    credential:
+      credentialArn === undefined ? undefined : { name: secretName || 'Stored credential', arn: credentialArn },
+    role:
+      customRoleArn === undefined || customRoleArn === ''
+        ? undefined
+        : { name: roleName ?? 'Stored role', arn: customRoleArn },
   };
 }
 
