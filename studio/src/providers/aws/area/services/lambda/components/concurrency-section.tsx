@@ -1,3 +1,4 @@
+import Alert from '@cloudscape-design/components/alert';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
@@ -85,7 +86,7 @@ export function FunctionConcurrency({ name, connection, ready, reading }: Functi
               },
             ]}
           />
-          {reservation === 0 && <StatusIndicator type="warning">{ZERO_RESERVATION_WARNING}</StatusIndicator>}
+          {reservation === 0 && <Alert type="warning">{ZERO_RESERVATION_WARNING}</Alert>}
         </SpaceBetween>
       )}
       {action !== undefined && endpoint !== undefined && (
