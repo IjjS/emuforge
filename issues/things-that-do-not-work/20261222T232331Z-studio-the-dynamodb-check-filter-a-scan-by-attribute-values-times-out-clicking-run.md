@@ -41,6 +41,10 @@ issues' checks and unit runs were going at the time). No second run was made (is
       - waiting for element to be visible, enabled and stable
   ```
 
+- The same check passed (14.3 s) on the same emulator version 1.0.1358 in the run of the push of `02ca99e8` on GitHub
+  Actions, https://github.com/IjjS/emuforge/actions/runs/51187166268, which points away from a changed answer of the
+  emulator and toward a wait that depends on the machine's speed.
+
 ## Steps to Reproduce
 
 With the emulator image 1.0.1358, run the check `studio.dynamodb-filter-a-scan-by-attribute-values`; if it passes
