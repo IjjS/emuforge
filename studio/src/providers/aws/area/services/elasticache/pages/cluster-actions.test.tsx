@@ -303,6 +303,7 @@ it.each(['detail', 'tags'] as const)('keeps reboot acceptance when %s settles fi
     .mockReturnValueOnce(detailReply.pending);
   listTags.mockResolvedValueOnce(tags({ Key: 'owner', Value: 'team' })).mockReturnValueOnce(tagsReply.pending);
   await detailReady();
+  const details = createWrapper(screen.getByRole('region', { name: ID }));
   const { modal } = await openReboot();
   const confirmation = await reviewReboot(modal, '0001', '0003');
   press('Reboot nodes', confirmation);
@@ -322,10 +323,20 @@ it.each(['detail', 'tags'] as const)('keeps reboot acceptance when %s settles fi
   await act(first === 'detail' ? resolveDetail : resolveTags);
   expect(result).toBeInTheDocument();
   await act(first === 'detail' ? resolveTags : resolveDetail);
-  expect(await screen.findByText('rebooting cluster nodes')).toBeInTheDocument();
-  expect(await screen.findByText('fresh tag')).toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: 'Copy Node needing reboot' })).toHaveLength(1);
-  expect(screen.queryByText('0001, 0002, 0003')).toBeNull();
+  await waitFor(() => {
+    const status = details
+      .findKeyValuePairs()
+      ?.findItems()
+      .find((field) => field.findLabel()?.getElement().textContent === 'Status');
+    expect(status?.findValue()?.getElement()).toHaveTextContent(/^rebooting cluster nodes$/);
+  });
+  const tagsTable = await screen.findByRole('table', { name: 'Tags' });
+  expect(await within(tagsTable).findByText('fresh tag')).toBeInTheDocument();
+  const rebootIds = details
+    .findAllCopyToClipboards()
+    .filter((copy) => copy.findCopyButton().getElement().getAttribute('aria-label') === 'Copy Node needing reboot')
+    .map((copy) => copy.findDisplayedText()?.getElement().textContent);
+  expect(rebootIds).toEqual(['0002']);
   expect(result).toBeInTheDocument();
 });
 
