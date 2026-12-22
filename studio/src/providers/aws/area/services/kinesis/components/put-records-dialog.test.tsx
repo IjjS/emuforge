@@ -212,6 +212,7 @@ it.each(failures)('retains a one-row request after $kind $code', async (failure)
   const alert = alerts[0]?.getElement();
   expect(alert).toBeVisible();
   expect(alert).toHaveTextContent('PutRecords');
+  expect(within(dialog).getByRole('group', { name: /PutRecords/ })).toHaveFocus();
   if ('message' in failure) {
     expect(alert).toHaveTextContent(failure.message);
     expect(alert?.querySelector('b')).toBeNull();
@@ -238,6 +239,7 @@ it('shows the unsupported operation and leaves its submit visible and disabled',
   fireEvent.click(submit);
   expect(await modal.findByText('Not implemented by the emulator')).toBeVisible();
   expect(modal.getByText('The emulator answered 501 Not Implemented for PutRecords.')).toBeVisible();
+  expect(modal.getByRole('group', { name: /Not implemented by the emulator.*PutRecords/ })).toHaveFocus();
   expect(submit).toBeVisible();
   expect(submit).toBeDisabled();
   expect(onPut).not.toHaveBeenCalled();

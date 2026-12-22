@@ -1,5 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -74,6 +74,9 @@ it.each([
   fireEvent.click(action.getElement());
   await waitFor(() => expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent(operation));
   expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent('Denied: Removal refused');
+  expect(
+    within(dialog.getElement()).getByRole('group', { name: /RemoveTargets failed.*Removal refused/ }),
+  ).toHaveFocus();
   expect(onRemoved).not.toHaveBeenCalled();
 });
 

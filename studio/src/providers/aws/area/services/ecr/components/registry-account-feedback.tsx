@@ -3,6 +3,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 
 import { reportedServiceCode, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
 
 function recovery(failure: RequestFailure) {
@@ -48,18 +49,19 @@ export function AccountReadFeedback({ subject, loading, failure, connection, onR
 }
 
 export function AccountWriteFeedback({
-  failure,
+  refusal,
   subject,
   endpoint,
 }: {
-  failure: RequestFailure;
+  refusal: { failure: RequestFailure };
   subject: string;
   endpoint: string | undefined;
 }) {
+  const { failure } = refusal;
   const item = actionFailureItem(failure, failure.operation, endpoint);
   const denialCode = failure.kind === 'access-denied' ? reportedServiceCode(failure) : undefined;
   return (
-    <div role="alert">
+    <DialogRefusal occurrence={refusal}>
       <Alert
         type={item.type}
         header={failure.kind === 'not-implemented' ? item.header : `Could not save ${subject.toLowerCase()}.`}
@@ -75,6 +77,6 @@ export function AccountWriteFeedback({
           </div>
         )}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
 }

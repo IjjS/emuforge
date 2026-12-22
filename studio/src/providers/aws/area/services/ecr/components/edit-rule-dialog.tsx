@@ -9,6 +9,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -61,7 +62,8 @@ function EditRule({ prefix, connection, onDismiss, onSubmitting, onUpdated, onUn
   const readFailure = read.isError ? failureOf(read.error, DESCRIBE_RULES) : undefined;
   const refused = problem?.kind === 'refused' ? problem.failure : undefined;
   const feedback = refused && actionFailureItem(refused, UPDATE_RULE, endpoint);
-  const missing = read.data?.kind === 'not-found' || problem?.kind === 'not-found';
+  const missingSubmission = problem?.kind === 'not-found' ? problem : undefined;
+  const missing = read.data?.kind === 'not-found' || missingSubmission !== undefined;
   const unavailableRead = readFailure?.kind === 'not-implemented';
   const unavailableSave = refused?.kind === 'not-implemented';
   const unchanged =
@@ -92,7 +94,7 @@ function EditRule({ prefix, connection, onDismiss, onSubmitting, onUpdated, onUn
       const result = await updateRule(endpoint, input, signal);
       if (signal.aborted) return;
       if (result.kind !== 'updated') {
-        setProblem(result);
+        setProblem({ ...result });
         return;
       }
       await invalidateRuleQueries(queryClient, endpoint, storedPrefix);
@@ -125,6 +127,19 @@ function EditRule({ prefix, connection, onDismiss, onSubmitting, onUpdated, onUn
         {UPDATE_RULE} failed. <CodeAndMessage code={problem.failure.code} message={problem.failure.message} />
       </>
     ) : undefined;
+
+  const missingAlert = (
+    <Alert
+      type="error"
+      header={
+        <>
+          Rule <ValueText kind="name" value={prefix} /> not found
+        </>
+      }
+    >
+      Close this dialog, then refresh the list.
+    </Alert>
+  );
 
   return (
     <AreaModal
@@ -209,28 +224,20 @@ function EditRule({ prefix, connection, onDismiss, onSubmitting, onUpdated, onUn
             }}
           />
         )}
-        {missing && (
-          <div role="alert">
-            <Alert
-              type="error"
-              header={
-                <>
-                  Rule <ValueText kind="name" value={prefix} /> not found
-                </>
-              }
-            >
-              Close this dialog, then refresh the list.
-            </Alert>
-          </div>
-        )}
+        {missing &&
+          (missingSubmission === undefined ? (
+            <div role="alert">{missingAlert}</div>
+          ) : (
+            <DialogRefusal occurrence={missingSubmission}>{missingAlert}</DialogRefusal>
+          ))}
         {feedback && (
-          <div role="alert">
+          <DialogRefusal occurrence={problem}>
             <Alert type={feedback.type} header={feedback.header}>
               {refused.kind === 'engine-did-not-answer' && `${UPDATE_RULE} failed. Check the engine.`}
               {refused.kind === 'emulator-did-not-answer' && `${UPDATE_RULE} failed. Check the emulator. `}
               {feedback.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

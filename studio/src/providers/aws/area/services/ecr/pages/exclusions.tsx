@@ -99,7 +99,7 @@ function ExclusionsList({ connection, registrySettingsPath }: ExclusionsPageProp
   const handleFollow = useFollow();
   const [selectedArn, setSelectedArn] = useState<string>();
   const [action, setAction] = useState<ExclusionAction>();
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [failure, setFailure] = useState<{ failure: RequestFailure }>();
   const [unavailable, setUnavailable] = useState<Partial<Record<ExclusionAction['kind'], boolean>>>({});
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
@@ -154,7 +154,7 @@ function ExclusionsList({ connection, registrySettingsPath }: ExclusionsPageProp
     } catch (error) {
       if (signal.aborted) return;
       const failed = failureOf(error, operation);
-      setFailure(failed);
+      setFailure({ failure: failed });
       if (failed.kind === 'not-implemented') setUnavailable((current) => ({ ...current, [action.kind]: true }));
     } finally {
       inFlight.current = false;
@@ -255,7 +255,7 @@ function ExclusionsList({ connection, registrySettingsPath }: ExclusionsPageProp
           endpoint={endpoint}
           connection={connection}
           pending={pending}
-          failure={failure}
+          refusal={failure}
           onSubmit={(arn) => void handleSubmit(arn)}
           onDismiss={handleDismiss}
         />

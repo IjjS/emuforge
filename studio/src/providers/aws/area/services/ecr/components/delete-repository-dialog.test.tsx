@@ -122,7 +122,8 @@ it.each(['RepositoryNotFoundException', 'ServerException'])(
     drop.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code, message }));
     const { dialog, action, field, confirm, onDeleted } = await open();
     confirm();
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: (name) => name.includes(operation) });
+    expect(alert).toHaveFocus();
     expect(alert).toHaveTextContent(operation);
     expect(alert).toHaveTextContent(code);
     expect(alert).toHaveTextContent(message);
@@ -136,7 +137,8 @@ it('keeps the dialog open and leaves Delete unavailable after a 501', async () =
   drop.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
   const { dialog, action, confirm, onDeleted } = await open();
   confirm();
-  const alert = await within(dialog).findByRole('alert');
+  const alert = await within(dialog).findByRole('group', { name: /Not implemented by the emulator/ });
+  expect(alert).toHaveFocus();
   expect(alert).toHaveTextContent('Not implemented by the emulator');
   expect(alert).toHaveTextContent(operation);
   expect(action).toBeDisabled();

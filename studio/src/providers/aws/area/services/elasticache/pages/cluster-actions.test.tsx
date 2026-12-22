@@ -407,7 +407,8 @@ it('requires the exact cluster ID to delete and retains context after a primary 
   modal = await confirmDelete();
   press('Delete', modal);
   press('Delete', modal);
-  const error = await within(modal).findByRole('alert');
+  const error = await within(modal).findByRole('group', { name: /Could not delete cache cluster/ });
+  expect(error).toHaveFocus();
   expect(error).toHaveTextContent(`Could not delete cache cluster ${ID}.`);
   expect(error).toHaveTextContent('InvalidCacheClusterState: The primary cannot be deleted.');
   expect(within(modal).getByRole('textbox', { name: `Type ${ID} to confirm.` })).toHaveValue(ID);
@@ -629,13 +630,19 @@ it('shows a refused reboot with the selected nodes and disables only the named u
   const { modal } = await openReboot();
   const confirm = await reviewReboot(modal, '0003');
   press('Reboot nodes', confirm);
-  const error = await within(confirm).findByRole('alert');
+  const error = await within(confirm).findByRole('group', { name: /Could not reboot nodes/ });
+  expect(error).toHaveFocus();
   expect(error).toHaveTextContent(`Could not reboot nodes 0003 on ${ID}.`);
   expect(error).toHaveTextContent('InvalidParameterValue: The selected node is gone.');
   expect(write).toHaveBeenCalledTimes(1);
   press('Reboot nodes', confirm);
   await within(confirm).findByText('Not implemented by the emulator');
-  expect(within(confirm).getByRole('alert')).toHaveTextContent('RebootCacheCluster');
+  expect(within(confirm).getByRole('group', { name: /Not implemented by the emulator/ })).toHaveTextContent(
+    'RebootCacheCluster',
+  );
+  expect(
+    within(confirm).getByRole('group', { name: /Not implemented by the emulator.*RebootCacheCluster/ }),
+  ).toHaveFocus();
   expect(button('Reboot nodes', confirm)).toBeDisabled();
   press('Cancel', confirm);
   expect(button('Reboot nodes')).toBeDisabled();
@@ -655,7 +662,7 @@ it('keeps tag edits after denial and keeps the typed key after a missing-tag res
   const edit = await dialog('Edit tag owner');
   enter('Value - optional', 'keep this value', edit);
   press('Save tag', edit);
-  expect(await within(edit).findByRole('alert')).toHaveTextContent(
+  expect(await within(edit).findByRole('group', { name: /AddTagsToResource was refused/ })).toHaveTextContent(
     'AddTagsToResource was refused: The policy denied tag writes.',
   );
   expect(within(edit).getByRole('textbox', { name: 'Value - optional' })).toHaveValue('keep this value');
@@ -665,7 +672,8 @@ it('keeps tag edits after denial and keeps the typed key after a missing-tag res
   const remove = await confirmRemove();
   enter('Type owner to confirm.', 'owner', remove);
   press('Remove tag', remove);
-  const error = await within(remove).findByRole('alert');
+  const error = await within(remove).findByRole('group', { name: /Could not remove tag owner/ });
+  expect(error).toHaveFocus();
   expect(error).toHaveTextContent('Could not remove tag owner.');
   expect(error).toHaveTextContent('TagNotFound: The tag is no longer present.');
   expect(within(remove).getByRole('textbox', { name: 'Type owner to confirm.' })).toHaveValue('owner');

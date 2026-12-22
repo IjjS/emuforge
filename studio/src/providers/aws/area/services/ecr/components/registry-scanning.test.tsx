@@ -393,6 +393,11 @@ it.each([
   const failure = await fields().findByText('Could not save registry scanning.');
   expect(failure).toBeInTheDocument();
   expect(dialog()).toHaveTextContent(`${code}: ${reason}`);
+  expect(
+    fields().getByRole('group', {
+      name: (name) => name.includes('Could not save registry scanning.') && name.includes(reason),
+    }),
+  ).toHaveFocus();
   expect(filterField(1)).toHaveValue('UPPERCASE');
   expect(save()).toBeEnabled();
   expect(screen.queryByText('Registry scanning saved.')).toBeNull();
@@ -407,6 +412,9 @@ it('names a write 501, preserves the draft, and leaves Save changes and Edit una
   fireEvent.click(save());
   await fields().findByText('Not implemented by the emulator');
   expect(dialog()).toHaveTextContent(put);
+  expect(
+    fields().getByRole('group', { name: /Not implemented by the emulator.*PutRegistryScanningConfiguration/ }),
+  ).toHaveFocus();
   expect(filterField(1)).toHaveValue('draft');
   expect(save()).toBeDisabled();
   click('Cancel');

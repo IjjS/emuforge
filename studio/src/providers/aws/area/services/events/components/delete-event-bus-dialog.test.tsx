@@ -1,5 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -78,6 +78,9 @@ it('keeps an emulator refusal in the open dialog', async () => {
   confirm();
   await waitFor(() => expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent(operation));
   expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent(message);
+  expect(
+    within(dialog.getElement()).getByRole('group', { name: /DeleteEventBus failed.*since it has rules/ }),
+  ).toHaveFocus();
   expect(dialog.getElement()).toBeVisible();
   expect(action.getElement()).toBeEnabled();
   expect(onDeleted).not.toHaveBeenCalled();

@@ -90,7 +90,8 @@ it.each([
   const app = await open();
   send.mockRejectedValueOnce(failure);
   app.confirm();
-  const feedback = await app.fields.findByRole('alert');
+  const feedback = await app.fields.findByRole('group', { name: /DeleteRepositoryCreationTemplate/ });
+  expect(feedback).toHaveFocus();
   expect(feedback).toHaveTextContent('DeleteRepositoryCreationTemplate');
   expect(feedback).toHaveTextContent(reason);
   if (kind === 'engine') expect(feedback).toHaveTextContent('Check the engine connection.');

@@ -32,10 +32,10 @@ function ScanningSection({ connection }: { connection: AreaConnection }) {
   const flash = usePageFlash();
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
-  const [saveFailure, setSaveFailure] = useState<RequestFailure>();
+  const [saveFailure, setSaveFailure] = useState<{ failure: RequestFailure }>();
   const inFlight = useRef(false);
   const readUnavailable = failure?.kind === 'not-implemented';
-  const saveUnavailable = saveFailure?.kind === 'not-implemented';
+  const saveUnavailable = saveFailure?.failure.kind === 'not-implemented';
   const editUnavailableReason =
     readUnavailable || saveUnavailable
       ? 'Not implemented by the emulator'
@@ -61,7 +61,7 @@ function ScanningSection({ connection }: { connection: AreaConnection }) {
       await putScanning(endpoint, input, signal);
     } catch (error) {
       if (!signal.aborted) {
-        setSaveFailure(failureOf(error, PUT_REGISTRY_SCANNING));
+        setSaveFailure({ failure: failureOf(error, PUT_REGISTRY_SCANNING) });
         inFlight.current = false;
         setPending(false);
       }
@@ -127,7 +127,7 @@ function ScanningSection({ connection }: { connection: AreaConnection }) {
           connection={connection}
           data={data}
           readFailure={failure}
-          saveFailure={saveFailure}
+          saveRefusal={saveFailure}
           pending={pending}
           onRetry={refresh}
           onDismiss={() => setEditing(false)}

@@ -7,6 +7,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState, type ReactNode } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { DocumentField } from '../../../components/document-field';
 import type { FlashItem } from '../../../components/page-flash';
 
@@ -82,11 +83,11 @@ export function RegistryPolicyDialog({
     >
       <SpaceBetween size="m">
         {feedback && (
-          <div role="alert">
+          <DialogRefusal occurrence={feedback}>
             <Alert type={feedback.type} header={feedback.header}>
               {feedback.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         {deleting ? (
           <>

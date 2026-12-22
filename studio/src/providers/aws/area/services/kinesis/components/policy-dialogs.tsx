@@ -94,7 +94,7 @@ export function DeletePolicyDialog({ arn, name, unavailableReason, ...dialog }: 
       action="Delete policy"
       pending={change.pending}
       unavailable={unavailable}
-      feedback={change.failure && <StreamChangeFailure failure={change.failure} endpoint={dialog.endpoint} />}
+      feedback={change.refusal && <StreamChangeFailure refusal={change.refusal} endpoint={dialog.endpoint} />}
       onConfirm={() => void change.submit()}
       onDismiss={change.dismiss}
     />

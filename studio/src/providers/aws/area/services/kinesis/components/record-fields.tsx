@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { actionFailureItem } from '../../../components/failure-states';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { HASH_KEY_RULE, PARTITION_KEY_RULE, type RecordErrors, type RecordInput } from '../record-input';
 
 export function RecordFields({
@@ -68,14 +69,23 @@ export function RecordFields({
   );
 }
 
-export function RecordWriteFailure({ failure, endpoint }: { failure: RequestFailure; endpoint: string | undefined }) {
+export function RecordWriteFailure({
+  refusal,
+  endpoint,
+}: {
+  refusal: { failure: RequestFailure };
+  endpoint: string | undefined;
+}) {
+  const { failure } = refusal;
   const item = actionFailureItem(failure, failure.operation, endpoint);
   return (
-    <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
-      {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') && (
-        <>{failure.operation} got no answer. </>
-      )}
-      {item.content}
-    </Alert>
+    <DialogRefusal occurrence={refusal}>
+      <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
+        {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') && (
+          <>{failure.operation} got no answer. </>
+        )}
+        {item.content}
+      </Alert>
+    </DialogRefusal>
   );
 }
