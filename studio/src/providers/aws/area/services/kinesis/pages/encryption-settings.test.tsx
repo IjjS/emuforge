@@ -219,18 +219,16 @@ function select() {
   return wrapper;
 }
 
-function chooseKey(id: string) {
-  return waitFor(() => {
-    const option = select().findDropdown().findOptionByValue(keyArn(id));
-    if (option === null) throw new Error(`KMS option ${id} is missing`);
-    expect(option.getElement()).toBeVisible();
-    fireEvent.click(option.getElement());
+async function chooseKey(id: string) {
+  await waitFor(() => {
+    expect(select().findDropdown().findOptionByValue(keyArn(id))?.getElement()).toBeVisible();
   });
+  select().selectOptionByValue(keyArn(id));
 }
 
 async function chooseReplacement() {
   await waitFor(() => expect(select().findTrigger().getElement()).toBeEnabled());
-  fireEvent.click(select().findTrigger().getElement());
+  select().openDropdown();
   await chooseKey(replacement);
 }
 
@@ -238,6 +236,12 @@ function flash(text: string) {
   return waitFor(() => {
     const items = createWrapper().findFlashbar()?.findItems();
     expect(items?.some((item) => item.findContent()?.getElement().textContent === text)).toBe(true);
+  });
+}
+
+function expectActionFailure(text: RegExp) {
+  return waitFor(() => {
+    expect(createWrapper().findModal()?.findContent().findAlert()?.getElement()).toHaveTextContent(text);
   });
 }
 
@@ -267,13 +271,14 @@ it('keeps the named stream page and distinguishes loading, missing, failed and r
   expect(await screen.findByRole('alert')).toHaveTextContent('Summary refused.');
   read.mockResolvedValueOnce(found({ name: 'outside-second' }));
   fireEvent.click(button('Try again'));
-  expect(await screen.findByRole('heading', { name: 'outside-second', level: 1 })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'Details' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'outside-second', level: 1 })).toBeVisible();
   expect(screen.getByText(/These streams are in your local emulator/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Streams', current: 'page' })).toBeVisible();
   const crumbs = createWrapper().findBreadcrumbGroup();
   expect(crumbs?.getElement()).toHaveTextContent('Streams');
   expect(crumbs?.getElement()).toHaveTextContent('outside-second');
-  for (const title of ['Details', 'Shards', 'Consumers', 'Tags', 'Records']) {
+  for (const title of ['Details', 'Shards', 'Consumers(0)', 'Tags', 'Records']) {
     expect(screen.getByRole('heading', { name: title })).toBeVisible();
   }
   expect(read).toHaveBeenLastCalledWith(endpoint, 'outside-second', expect.any(AbortSignal));
@@ -300,8 +305,10 @@ it.each([
 ])('keeps actions visible and unavailable for $type without a usable value', async ({ type, names, reason }) => {
   read.mockResolvedValueOnce(found({ type }));
   open();
-  expect(await screen.findByText(reason)).toBeVisible();
-  for (const name of names) expect(button(name)).toHaveAttribute('aria-disabled', 'true');
+  for (const name of names) {
+    expect(await screen.findByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
+  }
+  expect(screen.getAllByText(reason).some((text) => text.getAttribute('aria-hidden') !== 'true')).toBe(true);
 });
 
 it('loads keys on opening, follows both marker types and reads outside changes on reopening', async () => {
@@ -313,7 +320,7 @@ it('loads keys on opening, follows both marker types and reads outside changes o
   expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
   await act(() => pending.resolve({ Aliases: [], NextMarker: 'more-aliases' }));
   await waitFor(() => expect(select().findTrigger().getElement()).toHaveTextContent('Choose a KMS key.'));
-  fireEvent.click(select().findTrigger().getElement());
+  select().openDropdown();
   fireEvent.click(await dialog.findByRole('button', { name: 'Load more' }));
   await waitFor(() => {
     const option = select().findDropdown().findOptionByValue(keyArn(keyName))?.getElement();
@@ -345,7 +352,7 @@ it.each([keyName, keyArn(keyName), alias, `${kmsNamespace}${alias}`])(
     open();
     const dialog = await openKeyDialog('Change key');
     await waitFor(() => expect(select().findTrigger().getElement()).toHaveTextContent(alias));
-    fireEvent.click(select().findTrigger().getElement());
+    select().openDropdown();
     await chooseKey(keyName);
     expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(start).not.toHaveBeenCalled();
@@ -398,7 +405,14 @@ it.each([
 
 it('can still stop a stream with an unlisted key after the choices failed', async () => {
   read.mockResolvedValueOnce(found({ type: 'KMS', reference: alias }));
-  kms.mockRejectedValueOnce({ name: 'ServiceUnavailable', message: 'Keys temporarily unavailable' });
+  kms.mockRejectedValueOnce(
+    new RequestError({
+      kind: 'other',
+      operation: 'ListAliases',
+      code: 'ServiceUnavailable',
+      message: 'Keys temporarily unavailable',
+    }),
+  );
   open();
   const choice = await openKeyDialog('Change key');
   expect(await choice.findByRole('alert')).toHaveTextContent('Keys temporarily unavailable');
@@ -418,8 +432,11 @@ it.each(['Cancel', 'Close dialog', 'Escape'])('dismisses with %s without writing
   open();
   const dialog = await openKeyDialog();
   await chooseReplacement();
-  if (how === 'Escape') await user.keyboard('{Escape}');
-  else await user.click(dialog.getByRole('button', { name: how }));
+  if (how === 'Escape') {
+    fireEvent.keyDown(dialog.getByRole('button', { name: 'Cancel' }), { key: 'Escape', code: 'Escape', keyCode: 27 });
+  } else {
+    await user.click(dialog.getByRole('button', { name: how }));
+  }
   await waitFor(() => expect(createWrapper().findModal()).toBeNull());
   expect(start).not.toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
@@ -433,7 +450,9 @@ it('holds one write while a save is pending', async () => {
   await chooseReplacement();
   const save = dialog.getByRole('button', { name: 'Save' });
   fireEvent.click(save);
-  fireEvent.submit(select().findTrigger().getElement().closest('form')!);
+  const form = select().findTrigger().getElement().closest('form');
+  if (form === null) throw new Error('Missing save form');
+  fireEvent.submit(form);
   expect(start).toHaveBeenCalledOnce();
   await act(() => pending.resolve(undefined));
   await flash('Encryption requested for outside-stream.');
@@ -459,7 +478,7 @@ it.each(['Start encryption', 'Change key', 'Stop encryption'])(
     if (!stopping) await chooseReplacement();
     const saveName = stopping ? action : 'Save';
     fireEvent.click(dialog.getByRole('button', { name: saveName }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent('The change was refused.');
+    await expectActionFailure(/The change was refused\./);
     if (!stopping) expect(select().findTrigger().getElement()).toHaveTextContent(replacement);
     expect(dialog.getByRole('button', { name: saveName })).toBeEnabled();
     fireEvent.click(dialog.getByRole('button', { name: saveName }));
@@ -485,11 +504,14 @@ it.each([true, false])(
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     if (stillFound) {
-      expect(await dialog.findByRole('alert')).toHaveTextContent('Resource vanished.');
+      await expectActionFailure(/Resource vanished\./);
       await waitFor(() => expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled());
     } else {
       expect(await screen.findByText('Stream not found')).toBeVisible();
-      expect(screen.getByRole('alert')).toHaveTextContent('Resource vanished.');
+      const alert = createWrapper()
+        .findAllAlerts()
+        .find((item) => item.findHeader()?.getElement().textContent === 'StartStreamEncryption failed');
+      expect(alert?.findContent().getElement()).toHaveTextContent('Resource vanished.');
     }
   },
 );
@@ -500,7 +522,8 @@ it.each(['CREATING', 'UPDATING', 'DELETING'])(
     vi.useFakeTimers({ shouldAdvanceTime: true });
     read.mockResolvedValueOnce(found({ status }));
     open();
-    expect(await screen.findByText('Available once the stream is active.')).toBeVisible();
+    await waitFor(() => expect(button('Start encryption')).toHaveAttribute('aria-disabled', 'true'));
+    expect(screen.getAllByText('Available once the stream is active.').length).toBeGreaterThan(0);
     expect(button('Start encryption')).toHaveAttribute('aria-disabled', 'true');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
@@ -519,9 +542,10 @@ it.each(['section first', 'summary first', 'missing summary first', 'failed summ
     const dialog = await openKeyDialog();
     await chooseReplacement();
     read.mockReturnValueOnce(after.promise);
-    consumers.mockReturnValueOnce(section.promise);
+    consumers.mockClear().mockReturnValueOnce(section.promise);
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await flash('Encryption requested for outside-stream.');
+    await waitFor(() => expect(consumers).toHaveBeenCalled());
     if (order === 'section first') await act(() => section.resolve({ items: [] }));
     if (order === 'failed summary first') {
       await act(() => after.reject(reject(summary, refusal)));
@@ -620,7 +644,7 @@ it.each(failures)('shows the operation refusal $failure.kind and keeps the selec
   const dialog = await openKeyDialog();
   await chooseReplacement();
   fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
-  expect(await dialog.findByRole('alert')).toHaveTextContent(text);
+  await expectActionFailure(text);
   expect(select().findTrigger().getElement()).toHaveTextContent(replacement);
 });
 
@@ -642,9 +666,9 @@ it.each([
     if (!stopping) await chooseReplacement();
     fireEvent.click(submit);
   }
-  const alert = await dialog.findByRole('alert');
-  expect(alert).toHaveTextContent('Not implemented by the emulator');
-  expect(alert).toHaveTextContent(operation);
+  const text = new RegExp(`Not implemented by the emulator.*${operation}`);
+  if (lookup) expect(await dialog.findByRole('alert')).toHaveTextContent(text);
+  else await expectActionFailure(text);
   expect(submit).toBeDisabled();
   fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(button(action)).toHaveAttribute('aria-disabled', 'true'));

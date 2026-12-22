@@ -41,7 +41,12 @@ it.each([
   ['KMSNotFoundException', false],
   ['InvalidArgumentException', false],
 ])('distinguishes %s from a missing stream', async (code, missing) => {
-  send.mockRejectedValue({ name: code, message: 'Operation refused.', $metadata: { httpStatusCode: 400 } });
+  send.mockRejectedValue({
+    name: code,
+    message: 'Operation refused.',
+    $fault: 'client',
+    $metadata: { httpStatusCode: 400 },
+  });
   const error: unknown = await startStreamEncryption(endpoint, stream, keyArn, new AbortController().signal).catch(
     (failure: unknown) => failure,
   );
