@@ -458,12 +458,15 @@ it.each([
   const sequence = screen.getByRole('textbox', { name: 'Sequence number' });
   change(sequence, '1');
   click('Read records');
-  const alert = await screen.findByRole('alert');
-  expect(alert).toHaveTextContent(failure.message);
-  expect(alert.querySelector('b')).toBeNull();
+  await waitFor(() => {
+    const alert = createWrapper().findAlert()?.findContent().getElement();
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent(failure.message);
+    expect(alert?.querySelector('b')).toBeNull();
+  });
   expect(read).not.toHaveBeenCalled();
   change(sequence, '2');
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(createWrapper().findAlert()).toBeNull();
   click('Read records');
   await waitFor(() => expectVisibleRecordCell(1, 1, '101'));
   expect(start).toHaveBeenLastCalledWith(

@@ -821,7 +821,7 @@ it('preserves ordered full batch results after dismissing the success flash and 
   open();
   await showRecords();
   const modal = await submitBatch(['first', 'second']);
-  expect(modal.getElement()).not.toBeInTheDocument();
+  await waitFor(() => expect(modal.getElement()).not.toBeInTheDocument());
   const message = '2 records submitted. Failed records: 0.';
   await findFlash(message);
   const flash = createWrapper().findFlashbar()?.findItemsByType('success')[0];

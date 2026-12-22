@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -104,7 +105,9 @@ it('starts with one numbered row and keeps entries and errors with their rows wh
 
 it('caps the editor at 500 records', async () => {
   const { modal, add } = await open();
-  for (let count = 1; count < 500; count++) fireEvent.click(add);
+  act(() => {
+    for (let count = 1; count < 500; count++) fireEvent.click(add);
+  });
   expect(modal.getByRole('group', { name: 'Record 500' })).toBeVisible();
   expect(add).toBeDisabled();
   fireEvent.click(add);
@@ -177,18 +180,22 @@ const failures = [
 
 it.each(failures)('retains a one-row request after $kind $code', async (failure) => {
   put.mockRejectedValueOnce(new RequestError(failure));
-  const { modal, submit, onPut } = await open();
+  const { dialog, submit, onPut } = await open();
   const { key, data, hash } = row(1);
   change(key, 'partition');
   change(data, 'payload');
   change(hash, '0');
-  fireEvent.click(submit);
-  const alert = await modal.findByRole('alert');
-  expect(modal.getAllByRole('alert')).toHaveLength(1);
+  await act(async () => {
+    fireEvent.click(submit);
+  });
+  const alerts = createWrapper(dialog).findAllAlerts();
+  expect(alerts).toHaveLength(1);
+  const alert = alerts[0]?.getElement();
+  expect(alert).toBeVisible();
   expect(alert).toHaveTextContent('PutRecords');
   if ('message' in failure) {
     expect(alert).toHaveTextContent(failure.message);
-    expect(alert.querySelector('b')).toBeNull();
+    expect(alert?.querySelector('b')).toBeNull();
   } else {
     expect(alert).toHaveTextContent(/The EmuForge engine at .* did not answer/);
   }

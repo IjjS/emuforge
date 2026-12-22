@@ -3,7 +3,7 @@ import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -94,10 +94,16 @@ export function PutRecordsDialog({
   const inFlight = useRef(false);
   const nextRow = useRef(1);
   const [rows, setRows] = useState(() => [newRow(0)]);
+  const previousRowCount = useRef(rows.length);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
   const unsupported = failure?.kind === 'not-implemented';
   const unavailable = !ready || endpoint === undefined || unsupported;
+
+  useLayoutEffect(() => {
+    if (rows.length > previousRowCount.current) focusRow(editor.current, rows.length - 1);
+    previousRowCount.current = rows.length;
+  }, [rows.length]);
 
   async function handlePut() {
     if (unavailable || inFlight.current) return;
@@ -135,8 +141,7 @@ export function PutRecordsDialog({
   function handleAdd() {
     if (inFlight.current || rows.length >= MAX_BATCH_RECORDS) return;
     const row = newRow(nextRow.current++);
-    flushSync(() => setRows((current) => [...current, row]));
-    focusRow(editor.current, rows.length);
+    setRows((current) => (current.length < MAX_BATCH_RECORDS ? [...current, row] : current));
   }
 
   const handleRemove = useCallback((index: number) => {
