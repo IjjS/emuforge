@@ -4,9 +4,12 @@ import {
   CreateFunctionCommand,
   CreateFunctionUrlConfigCommand,
   DeleteFunctionCommand,
+  DeleteFunctionConcurrencyCommand,
   DeleteFunctionUrlConfigCommand,
   GetFunctionCommand,
+  GetFunctionConcurrencyCommand,
   GetFunctionConfigurationCommand,
+  GetFunctionEventInvokeConfigCommand,
   type GetFunctionCommandOutput,
   GetFunctionUrlConfigCommand,
   type GetFunctionUrlConfigCommandOutput,
@@ -15,20 +18,25 @@ import {
   ListFunctionsCommand,
   type ListFunctionsCommandOutput,
   ListTagsCommand,
+  PutFunctionConcurrencyCommand,
+  PutFunctionEventInvokeConfigCommand,
   TagResourceCommand,
   UntagResourceCommand,
   UpdateFunctionCodeCommand,
   UpdateFunctionConfigurationCommand,
   type UpdateFunctionConfigurationCommandInput,
+  UpdateFunctionEventInvokeConfigCommand,
 } from '@aws-sdk/client-lambda';
 
 import { createAwsClient, EngineSessionError } from '../../../../../lib/aws/client-factory';
 import {
   assertAwsRequestAuthorized,
   AwsMutationInterrupted,
+  RequestError,
   sendRequest,
   type RequestFailure,
 } from '../../../../../lib/aws/request';
+import { sendLambda } from '../../lib/lambda-client';
 import type { TagRow } from '../../lib/tag-rows';
 import { canMatch, readRun } from './marker';
 import { starterCode } from './starter-code';
@@ -163,6 +171,12 @@ export const GET_FUNCTION = 'GetFunction';
 export const LIST_TAGS = 'ListTags';
 export const TAG_RESOURCE = 'TagResource';
 export const UNTAG_RESOURCE = 'UntagResource';
+export const GET_FUNCTION_CONCURRENCY = 'GetFunctionConcurrency';
+export const PUT_FUNCTION_CONCURRENCY = 'PutFunctionConcurrency';
+export const DELETE_FUNCTION_CONCURRENCY = 'DeleteFunctionConcurrency';
+export const GET_FUNCTION_EVENT_INVOKE_CONFIG = 'GetFunctionEventInvokeConfig';
+export const PUT_FUNCTION_EVENT_INVOKE_CONFIG = 'PutFunctionEventInvokeConfig';
+export const UPDATE_FUNCTION_EVENT_INVOKE_CONFIG = 'UpdateFunctionEventInvokeConfig';
 export const GET_FUNCTION_URL_CONFIG = 'GetFunctionUrlConfig';
 export const CREATE_FUNCTION_URL_CONFIG = 'CreateFunctionUrlConfig';
 export const DELETE_FUNCTION_URL_CONFIG = 'DeleteFunctionUrlConfig';
@@ -861,6 +875,14 @@ export interface InvokeAnswer {
   functionError?: string;
 }
 
+/** The original invocation refusal corroborated by a fresh read of the function's zero reservation. */
+export class ReservedConcurrencyRefusal extends RequestError {
+  readonly explanations = [
+    'The function reached its reserved concurrency limit.',
+    'Reserved concurrency is set to 0.',
+  ] as const;
+}
+
 const UTF8 = new TextDecoder('utf-8');
 
 /** The payload's bytes as UTF-8 text; `''` for none (the client gives no bytes for an empty body). */
@@ -895,7 +917,6 @@ export async function invoke(
   signal: AbortSignal,
   qualifier?: string,
 ): Promise<InvokeAnswer> {
-  const client = lambdaClient(endpoint);
   const command = new InvokeCommand({
     FunctionName: name,
     Qualifier: qualifier,
@@ -903,7 +924,28 @@ export async function invoke(
     LogType: 'Tail',
     Payload: new TextEncoder().encode(eventText),
   });
-  const output = await sendRequest(INVOKE, (abortSignal) => client.send(command, { abortSignal }), signal);
+  const output = await sendLambda(
+    endpoint,
+    INVOKE,
+    (client, abortSignal) => client.send(command, { abortSignal }),
+    signal,
+    true,
+  ).catch(async (error: unknown) => {
+    if (
+      !(error instanceof RequestError) ||
+      error.failure.kind !== 'other' ||
+      error.failure.code !== 'TooManyRequestsException'
+    ) {
+      throw error;
+    }
+    const reservation = await readFunctionConcurrency(endpoint, name, signal).catch(() => {
+      signal.throwIfAborted();
+      return undefined;
+    });
+    signal.throwIfAborted();
+    if (reservation === 0) throw new ReservedConcurrencyRefusal(error.failure);
+    throw error;
+  });
   const answer: InvokeAnswer = {
     payload: payloadText(output.Payload),
     log: decodeLog(output.LogResult),
@@ -913,6 +955,114 @@ export async function invoke(
     answer.functionError = functionError;
   }
   return answer;
+}
+
+/** Reads a function's unqualified reservation. Null is a successful read of no reservation. */
+export async function readFunctionConcurrency(
+  endpoint: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<number | null> {
+  const command = new GetFunctionConcurrencyCommand({ FunctionName: name });
+  const answer = await sendRequest(
+    GET_FUNCTION_CONCURRENCY,
+    (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+    signal,
+  );
+  return answer.ReservedConcurrentExecutions ?? null;
+}
+
+export async function putFunctionConcurrency(
+  endpoint: string,
+  name: string,
+  value: number,
+  signal: AbortSignal,
+): Promise<void> {
+  const command = new PutFunctionConcurrencyCommand({ FunctionName: name, ReservedConcurrentExecutions: value });
+  await sendRequest(
+    PUT_FUNCTION_CONCURRENCY,
+    (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+    signal,
+  );
+}
+
+export async function deleteFunctionConcurrency(endpoint: string, name: string, signal: AbortSignal): Promise<void> {
+  const command = new DeleteFunctionConcurrencyCommand({ FunctionName: name });
+  await sendRequest(
+    DELETE_FUNCTION_CONCURRENCY,
+    (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+    signal,
+  );
+}
+
+export interface AsyncInvocationSettings {
+  maximumRetryAttempts?: number;
+  maximumEventAgeInSeconds?: number;
+}
+
+/** Null means the function exists and has no asynchronous invocation settings. */
+export async function readAsyncInvocation(
+  endpoint: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<AsyncInvocationSettings | null> {
+  const command = new GetFunctionEventInvokeConfigCommand({ FunctionName: name });
+  try {
+    const answer = await sendRequest(
+      GET_FUNCTION_EVENT_INVOKE_CONFIG,
+      (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+      signal,
+    );
+    const { MaximumRetryAttempts, MaximumEventAgeInSeconds } = answer;
+    return {
+      ...(MaximumRetryAttempts == null ? {} : { maximumRetryAttempts: MaximumRetryAttempts }),
+      ...(MaximumEventAgeInSeconds == null ? {} : { maximumEventAgeInSeconds: MaximumEventAgeInSeconds }),
+    };
+  } catch (error) {
+    if (!(error instanceof RequestError && isFunctionNotFound(error.failure))) throw error;
+    const confirm = new GetFunctionCommand({ FunctionName: name });
+    await sendRequest(GET_FUNCTION, (abortSignal) => lambdaClient(endpoint).send(confirm, { abortSignal }), signal);
+    return null;
+  }
+}
+
+export async function putAsyncInvocation(
+  endpoint: string,
+  name: string,
+  settings: AsyncInvocationSettings,
+  signal: AbortSignal,
+): Promise<void> {
+  const command = new PutFunctionEventInvokeConfigCommand(asyncInvocationInput(name, settings));
+  await sendRequest(
+    PUT_FUNCTION_EVENT_INVOKE_CONFIG,
+    (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+    signal,
+  );
+}
+
+export async function updateAsyncInvocation(
+  endpoint: string,
+  name: string,
+  changes: AsyncInvocationSettings,
+  signal: AbortSignal,
+): Promise<void> {
+  const command = new UpdateFunctionEventInvokeConfigCommand(asyncInvocationInput(name, changes));
+  await sendRequest(
+    UPDATE_FUNCTION_EVENT_INVOKE_CONFIG,
+    (abortSignal) => lambdaClient(endpoint).send(command, { abortSignal }),
+    signal,
+  );
+}
+
+function asyncInvocationInput(
+  name: string,
+  { maximumRetryAttempts, maximumEventAgeInSeconds }: AsyncInvocationSettings,
+) {
+  return {
+    FunctionName: name,
+    ...(maximumRetryAttempts === undefined ? {} : { MaximumRetryAttempts: maximumRetryAttempts }),
+    ...(maximumEventAgeInSeconds === undefined ? {} : { MaximumEventAgeInSeconds: maximumEventAgeInSeconds }),
+  };
 }
 
 /** Replaces the code of the function `name` with `zipFile`, a .zip file's bytes: one `UpdateFunctionCode`. */

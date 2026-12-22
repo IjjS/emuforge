@@ -18,7 +18,9 @@ import {
   deleteFunctions,
   deleteFunctionUrl,
   DELETE_FUNCTION_URL_CONFIG,
+  GET_FUNCTION_CONCURRENCY,
   GET_FUNCTION_CONFIGURATION,
+  GET_FUNCTION_EVENT_INVOKE_CONFIG,
   INVOKE,
   invoke,
   isFunctionNotFound,
@@ -26,8 +28,11 @@ import {
   listFunctions,
   listFunctionTags,
   LIST_TAGS,
+  readAsyncInvocation,
   readFunction,
+  readFunctionConcurrency,
   readFunctionLayers,
+  ReservedConcurrencyRefusal,
   UPDATE_FUNCTION_CODE,
   UPDATE_FUNCTION_CONFIGURATION,
   updateFunctionCode,
@@ -516,6 +521,60 @@ export function useFunctionTags(endpoint: string | undefined, name: string, arn:
   };
 }
 
+export function useFunctionConcurrency(endpoint: string | undefined, name: string, scope: string, enabled: boolean) {
+  const client = useQueryClient();
+  const queryKey = [...lambdaKey(endpoint), 'function-concurrency', name, scope];
+  const query = useQuery({
+    queryKey,
+    enabled: enabled && endpoint !== undefined,
+    queryFn: ({ signal }) => {
+      if (endpoint === undefined) throw new Error('The engine endpoint is unknown.');
+      return readFunctionConcurrency(endpoint, name, signal);
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const refresh = async () => {
+    const filter = { queryKey, exact: true };
+    await client.cancelQueries(filter);
+    await client.invalidateQueries(filter);
+  };
+  return {
+    reservation: query.data,
+    loading: query.isFetching || query.isPending,
+    failure: query.isError ? requestFailure(GET_FUNCTION_CONCURRENCY, query.error) : undefined,
+    refresh,
+  };
+}
+
+export function useAsyncInvocation(endpoint: string | undefined, name: string, scope: string, enabled: boolean) {
+  const client = useQueryClient();
+  const queryKey = [...lambdaKey(endpoint), 'async-invocation', name, enabled ? scope : null];
+  const query = useQuery({
+    queryKey,
+    enabled: enabled && endpoint !== undefined,
+    queryFn: ({ signal }) => {
+      if (endpoint === undefined) throw new Error('The engine endpoint is unknown.');
+      return readAsyncInvocation(endpoint, name, signal);
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const refresh = async () => {
+    const filter = { queryKey, exact: true };
+    await client.cancelQueries(filter);
+    await client.invalidateQueries(filter);
+  };
+  return {
+    settings: query.data,
+    loading: query.isFetching || query.isPending,
+    failure: query.isError ? requestFailure(GET_FUNCTION_EVENT_INVOKE_CONFIG, query.error) : undefined,
+    refresh,
+  };
+}
+
 // Delete
 
 /**
@@ -682,6 +741,7 @@ export interface Invocation {
   /** The last completed request, kept until the next answer or failure replaces it. */
   data: InvokeAnswer | undefined;
   error: RequestFailure | undefined;
+  reservationExplanations?: readonly string[] | undefined;
   qualifier: string | undefined;
   /** One more per answer or failure, so a screen says each outcome once. */
   answers: number;
@@ -730,6 +790,7 @@ export function useInvoke(endpoint: string | undefined, name: string, session = 
         scope,
         data,
         error: failure,
+        reservationExplanations: error instanceof ReservedConcurrencyRefusal ? error.explanations : undefined,
         qualifier,
         answers: current.answers + 1,
         unsupported:
@@ -757,6 +818,7 @@ export function useInvoke(endpoint: string | undefined, name: string, session = 
     isPending: mutation.isPending && mutation.variables.scope === scope && !mutation.variables.signal.aborted,
     data: last.data,
     error: last.error,
+    reservationExplanations: last.reservationExplanations,
     qualifier: last.qualifier,
     answers: last.answers,
     isUnsupported,
@@ -768,6 +830,7 @@ function emptyInvocation(scope: string) {
     scope,
     data: undefined as InvokeAnswer | undefined,
     error: undefined as RequestFailure | undefined,
+    reservationExplanations: undefined as readonly string[] | undefined,
     qualifier: undefined as string | undefined,
     answers: 0,
     unsupported: new Set<boolean>(),

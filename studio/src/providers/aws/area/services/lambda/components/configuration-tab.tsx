@@ -13,7 +13,9 @@ import { ValueText } from '../../../components/value-text';
 import type { EnvironmentVariable, LambdaFunction } from '../api';
 import { NOT_READY } from '../configuration-form';
 import { memoryText, NONE, timeoutText } from '../format';
-import type { useFunctionTags } from '../queries';
+import type { useAsyncInvocation, useFunctionConcurrency, useFunctionTags } from '../queries';
+import { AsyncInvocationSection } from './async-invocation-section';
+import { FunctionConcurrency } from './concurrency-section';
 import { EditGeneralDialog } from './edit-general-dialog';
 import type { EditDialogProps } from './edit-runtime-dialog';
 import { EditVariablesDialog } from './edit-variables-dialog';
@@ -35,6 +37,8 @@ export interface ConfigurationTabProps {
   ready: boolean;
   urlChanges: FunctionUrlChanges;
   tags: ReturnType<typeof useFunctionTags>;
+  concurrency?: ReturnType<typeof useFunctionConcurrency> | undefined;
+  asyncInvocation?: ReturnType<typeof useAsyncInvocation> | undefined;
   layerChanges?: FunctionLayerChanges | undefined;
 }
 
@@ -185,6 +189,22 @@ export function ConfigurationTab(props: ConfigurationTabProps) {
         changes={props.layerChanges}
       />
       <FunctionTags reading={props.tags} connection={props.connection} name={props.name} arn={props.fn.arn} />
+      {props.concurrency !== undefined && (
+        <FunctionConcurrency
+          name={props.name}
+          connection={props.connection}
+          ready={props.ready}
+          reading={props.concurrency}
+        />
+      )}
+      {props.asyncInvocation !== undefined && (
+        <AsyncInvocationSection
+          name={props.name}
+          connection={props.connection}
+          ready={props.ready}
+          reading={props.asyncInvocation}
+        />
+      )}
     </SpaceBetween>
   );
 }
