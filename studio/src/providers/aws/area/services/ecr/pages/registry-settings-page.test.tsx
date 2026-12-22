@@ -208,7 +208,8 @@ it('opens both settings pages through their content links and reads their curren
   const arn = `arn:aws:iam::${registryId}:role/team/build`;
   exclusions.mockResolvedValue({ items: [arn] });
   follow(settingsTitle, exclusionsTitle, exclusionsPath);
-  expect(await screen.findByRole('cell', { name: arn })).toBeVisible();
+  const table = createWrapper().findTable();
+  await waitFor(() => expect(table?.findBodyCell(1, 2)?.getElement()).toHaveTextContent(arn));
   expect(exclusions.mock.calls).toEqual([
     [endpoint, undefined, expect.any(AbortSignal)],
     [endpoint, undefined, expect.any(AbortSignal)],
@@ -249,16 +250,19 @@ it('keeps sibling reads, refreshes and a successful write independent', async ()
   expect(await screen.findByRole('button', { name: 'Create signing configuration' })).toBeEnabled();
   expect(flash).toBeVisible();
 
+  refreshReplication();
+  expect(await screen.findByText('No replication rules')).toBeVisible();
+  expect(screen.queryByText('The replication configuration could not be read')).not.toBeInTheDocument();
   replication.mockResolvedValue({ registryId, rules: [{ destinations: [{ region: 'us-west-2', registryId }] }] });
   refreshReplication();
   expect(await screen.findByRole('cell', { name: 'us-west-2' })).toBeVisible();
-  expect(screen.queryByText('The replication configuration could not be read')).not.toBeInTheDocument();
+  expect(screen.queryByText('No replication rules')).not.toBeInTheDocument();
   expect(screen.getByText(savedPolicy)).toBeVisible();
   expect(screen.getByText('No scanning rules')).toBeVisible();
   expect(screen.getByText('No signing configuration')).toBeVisible();
   expect(screen.getByText('AWS_NATIVE')).toBeVisible();
   expect(flash).toBeVisible();
-  expect(replication).toHaveBeenCalledTimes(2);
+  expect(replication).toHaveBeenCalledTimes(3);
   expect(policy).toHaveBeenCalledTimes(3);
   expect(scanning).toHaveBeenCalledTimes(1);
   expect(signing).toHaveBeenCalledTimes(1);
