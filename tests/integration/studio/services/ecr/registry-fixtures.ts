@@ -106,8 +106,7 @@ export async function registry(ctx: Ctx, port: number) {
     expect(JSON.parse(direct.policyText!)).toEqual(JSON.parse(policyText));
     return direct.policyText!;
   }
-  async function seedPolicy() {
-    const policyText = policy();
+  async function seedPolicy(policyText = policy()) {
     await ecr.putRegistryPolicy({ policyText });
     return saved(policyText);
   }

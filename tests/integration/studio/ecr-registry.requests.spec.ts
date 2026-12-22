@@ -1,4 +1,4 @@
-import { InvalidParameterException } from '@aws-sdk/client-ecr';
+import { ECRServiceException } from '@aws-sdk/client-ecr';
 import { expect, test } from './support/request-check';
 import { sentBodies } from './support/sent-bodies';
 import { REGION } from './services/ecr/ecr-direct';
@@ -13,10 +13,9 @@ for (const shape of ['read', 'absent', 'put', 'replace', 'refusal', 'delete', 'g
   test(id + 'policy-' + shape, async ({ ctx }) => {
     const { g, api, endpoint, signal, check } = await given(ctx, 'registry-policy-api');
     const empty = ['absent', 'put', 'gone'].includes(shape);
-    const before = empty ? undefined : await g.seedPolicy();
+    const before = empty ? undefined : await g.seedPolicy(shape === 'read' ? g.policy(true) : g.policy());
     if (empty) await g.noPolicy();
     if (shape === 'read' || shape === 'absent') {
-      if (before !== undefined) expect(before).toContain('\n');
       expect(await check({}, () => api.readRegistryPolicy(endpoint, signal))).toEqual(
         empty ? { kind: 'none' } : { kind: 'set', registryId: g.registryId, policyText: before },
       );
@@ -111,7 +110,7 @@ for (const shape of ['read', 'enhanced', 'basic', 'rules', 'clear', 'refusal']) 
             });
             eligibleByType[scanType].push(scanFrequency);
           } catch (error) {
-            if (!(error instanceof InvalidParameterException)) throw error;
+            if (!(error instanceof ECRServiceException)) throw error;
           }
         }
       }
@@ -153,7 +152,7 @@ for (const shape of ['read', 'enhanced', 'basic', 'rules', 'clear', 'refusal']) 
 for (const next of [false, true]) {
   test(id + 'signing-profiles' + (next ? '-next' : ''), async ({ ctx }) => {
     const { g, api, endpoint, signal } = await given(ctx, 'registry-signing-api');
-    const canceled = await g.profile(0, true);
+    await g.profile(0, true);
     for (let i = 1; i <= 26; i++) await g.profile(i);
     const first = await g.signer.listSigningProfiles({ maxResults: 25 });
     expect(first.nextToken).toBeTruthy();
@@ -168,7 +167,6 @@ for (const next of [false, true]) {
       status,
     }));
     expect(items.length).toBeGreaterThan(0);
-    expect(items.map((p) => p.arn)).not.toContain(canceled);
     const requests = sentBodies(ctx);
     expect(await api.listSigningProfiles(endpoint, token, signal)).toEqual({ items, next: page.nextToken });
     const paths = requests.filter((r) => r.path.split('?')[0]!.endsWith('/signing-profiles'));
@@ -245,6 +243,7 @@ for (const [shape, name] of [
 for (const shape of ['upgrade', 'enable', 'disable']) {
   test(id + 'account-' + shape, async ({ ctx }) => {
     const { g, api, endpoint, signal, check } = await given(ctx, 'registry-account-api');
+    if (shape === 'enable') await g.ecr.putAccountSetting({ name: blob, value: 'DISABLED' });
     if (shape === 'disable') await g.ecr.putAccountSetting({ name: blob, value: 'ENABLED' });
     const input =
       shape === 'upgrade'

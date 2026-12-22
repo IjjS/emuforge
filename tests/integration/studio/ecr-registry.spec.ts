@@ -1,7 +1,7 @@
 import { expect, test } from './support';
 import { resourceKinds } from './support/aws-entries';
 import { ACTION } from './support/frame';
-import { button, confirmField, dialogOf, expectSuccess, open, selectRow } from './services/ecr/ecr';
+import { button, confirmField, dialogOf, expectSuccess, NEXT_PAGE, open, selectRow } from './services/ecr/ecr';
 import { chooseArn } from './services/ecr/rule-screen';
 import { scope, blob, scanning, signing } from './services/ecr/registry-fixtures';
 import {
@@ -10,7 +10,6 @@ import {
   inspect,
   settings,
   title,
-  next,
   listed,
   exclusionTable,
   documentShown,
@@ -51,7 +50,10 @@ for (const mode of ['create', 'edit', 'delete']) {
       await button(section, before ? 'Edit registry policy' : 'Create registry policy').click(ACTION);
       const editor = dialog.content.getByRole('textbox', { name: 'Registry policy', exact: true });
       await expect(editor).toHaveValue(before);
-      const policyText = g.policy(mode === 'edit');
+      const policyText = before
+        ? (await editor.inputValue()).replace('ecr:ReplicateImage', 'ecr:BatchImportUpstreamImage')
+        : g.policy();
+      expect(JSON.parse(policyText)).toEqual(JSON.parse(g.policy(mode === 'edit')));
       await editor.fill(policyText);
       await dialog.action('Save changes').click(ACTION);
       await expectSuccess(page, 'Registry policy saved.');
@@ -68,7 +70,7 @@ test('studio.ecr-exclusions-list', async ({ ctx, page }) => {
   const first = await g.ecr.listPullTimeUpdateExclusions({ maxResults: 25 });
   expect(first.nextToken).toBeTruthy();
   await listed(page, first.pullTimeUpdateExclusions!);
-  await page.getByRole('main').locator(next).click(ACTION);
+  await page.getByRole('main').locator(NEXT_PAGE).click(ACTION);
   const last = await g.ecr.listPullTimeUpdateExclusions({ maxResults: 25, nextToken: first.nextToken });
   expect(last.nextToken).toBeUndefined();
   await listed(page, last.pullTimeUpdateExclusions!);

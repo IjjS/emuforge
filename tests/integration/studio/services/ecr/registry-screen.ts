@@ -12,11 +12,6 @@ export function headerLink(page: Page, name: string) {
 }
 export const settings = '/aws/ecr/registry-settings';
 export const title = 'Pull time update exclusions';
-export const next = ui
-  .findPagination()
-  .findNextPageButton()
-  .toSelector()
-  .replace(/^body /, '');
 export const policySection = (page: Page) => sectionOf(page.getByRole('main'), 'Registry policy');
 export const exclusionTable = (page: Page) => tableOf(page.getByRole('main'), title);
 
