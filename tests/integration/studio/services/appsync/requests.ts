@@ -75,6 +75,18 @@ export function retained({ apiType, visibility, tags, ...values }: Input, apiId:
 export async function update(g: Given, s: StudioCode, before: GraphqlApi, input: UpdateGraphqlApiRequest) {
   const tags = await g.tags(before.arn!);
   const baseline = await g.seed(g.minimal);
+  // A provider with only a Lambda ARN acquires a default TTL. Read nested defaults
+  // from the same replacement made independently on the reference API.
+  let providers = input.additionalAuthenticationProviders;
+  if (
+    providers?.some(
+      (p) => p.lambdaAuthorizerConfig && p.lambdaAuthorizerConfig.authorizerResultTtlInSeconds === undefined,
+    )
+  ) {
+    await g.client.updateGraphqlApi({ ...input, apiId: baseline.apiId });
+    providers = (await g.get(baseline.apiId!)).additionalAuthenticationProviders;
+    expect(providers).toMatchObject(input.additionalAuthenticationProviders!);
+  }
   await expect((await forms(s)).updateGraphqlApi(s.endpoint, input, s.signal)).resolves.toBeUndefined();
   const actual = await inspect(g, s, before.apiId!);
   expect(actual).toEqual({
@@ -87,6 +99,7 @@ export async function update(g: Given, s: StudioCode, before: GraphqlApi, input:
     visibility: before.visibility,
     tags,
     ...input,
+    additionalAuthenticationProviders: providers,
   });
   expect(await g.tags(before.arn!)).toEqual(tags);
   return actual;

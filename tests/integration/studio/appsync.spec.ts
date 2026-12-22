@@ -46,7 +46,7 @@ test('studio.appsync-create', async ({ ctx, page }) => {
   const role = await g.role(),
     pool = await g.pool();
   await page.goto(list);
-  await button(main(page), 'Create GraphQL API').click();
+  await main(page).getByRole('link', { name: 'Create GraphQL API', exact: true }).click();
   await nameField(page).fill(g.name);
   await choose(page, 'API type', 'MERGED');
   await choose(page, 'Visibility', 'PRIVATE');
@@ -83,7 +83,7 @@ test('studio.appsync-change', async ({ ctx, page }) => {
   const api = await g.seed(await g.populated());
   const tags = await g.tags(api.arn!);
   await page.goto(list + '/' + api.apiId);
-  await button(main(page), 'Edit').click();
+  await main(page).getByRole('link', { name: 'Edit', exact: true }).click();
   const name = g.name + 'changed';
   await expect(nameField(page)).toHaveValue(g.name);
   await nameField(page).fill(name);
