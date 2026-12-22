@@ -25,8 +25,9 @@ export interface PageFlash {
   /**
    * Shows `result` in the area's flash, in place of every item shown (R5.3). It stays while the address's path stays
    * the same, a change of the query alone included, and is gone after any change of path (R5.5).
+   * The optional receiver gets a function that removes only this result.
    */
-  show: (result: FlashResult) => void;
+  show: (result: FlashResult, receiveRetirement?: (retire: () => void) => void) => void;
   /**
    * Leads to `to`, an address of the area, and shows `result` on the page there after that one route change (R5.6).
    * If the next change of path goes anywhere else the result is dropped; once shown, it lasts as `show` says. `to` is

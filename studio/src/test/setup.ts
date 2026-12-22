@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import process from 'node:process';
 import { cleanup, configure } from '@testing-library/react';
-import { afterEach, beforeEach } from 'vitest';
+import { afterEach, beforeAll, beforeEach } from 'vitest';
 
 // Under Vitest the SDK clients take their Node configuration, which reads the shared files AWS_CONFIG_FILE and
 // AWS_SHARED_CREDENTIALS_FILE name, or $HOME/.aws/config and $HOME/.aws/credentials when they are unset. Every test
@@ -37,6 +37,82 @@ beforeEach(() => {
   redirectSharedFiles();
 });
 
-afterEach(() => {
-  cleanup();
+const pendingFlashbarEntries = new Set<() => void>();
+// Vitest may map the shipped JavaScript to Cloudscape's original source path.
+const flashbarEntryCaller =
+  /\bonEntering\b[^\n]*[/\\]node_modules[/\\](?:@cloudscape-design[/\\]components|src)[/\\]internal[/\\]components[/\\]transition[/\\]index\.[jt]sx?:/;
+
+function cancelFlashbarEntries(): void {
+  for (const cancel of pendingFlashbarEntries) cancel();
+  pendingFlashbarEntries.clear();
+}
+
+function trackFlashbarEntries(): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'setTimeout');
+  const originals = new WeakMap<typeof setTimeout, typeof setTimeout>();
+
+  function wrap(schedule: typeof setTimeout): typeof setTimeout {
+    if (originals.has(schedule)) return schedule;
+    const wrapped = new Proxy(schedule, {
+      apply(target, receiver, args: Parameters<typeof setTimeout>) {
+        const [callback, delay] = args;
+        // Cloudscape's non-collapsible Flashbar schedules this entry update without an unmount cleanup.
+        // Its react-transition-group timers can use the same delay, so also check the scheduling stack.
+        if (delay !== 115 || !flashbarEntryCaller.test(new Error().stack ?? '')) {
+          return Reflect.apply(target, receiver, args);
+        }
+
+        const clear = globalThis.clearTimeout;
+        const handle = Reflect.apply(target, receiver, [
+          function (this: unknown, ...callbackArgs: unknown[]) {
+            pendingFlashbarEntries.delete(cancel);
+            Reflect.apply(callback, this, callbackArgs);
+          },
+          ...args.slice(1),
+        ]);
+        // Use the clock that scheduled the timer even if the test restores real timers before cleanup.
+        const cancel = () => clear(handle);
+        pendingFlashbarEntries.add(cancel);
+        return handle;
+      },
+    });
+    originals.set(wrapped, schedule);
+    return wrapped;
+  }
+
+  // Vitest swaps the global function when switching clocks. Track either clock and forward its timer API.
+  let schedule = wrap(globalThis.setTimeout);
+  Object.defineProperty(globalThis, 'setTimeout', {
+    configurable: true,
+    enumerable: descriptor?.enumerable ?? false,
+    get: () => schedule,
+    set: (replacement: typeof setTimeout) => {
+      schedule = wrap(replacement);
+    },
+  });
+  return () => {
+    Object.defineProperty(globalThis, 'setTimeout', { ...descriptor, value: originals.get(schedule) });
+  };
+}
+
+beforeAll(() => {
+  if (typeof document === 'undefined') return;
+  const restore = trackFlashbarEntries();
+  return () => {
+    try {
+      cancelFlashbarEntries();
+    } finally {
+      restore();
+    }
+  };
 });
+
+export function cleanupStudioTest(): void {
+  try {
+    cleanup();
+  } finally {
+    cancelFlashbarEntries();
+  }
+}
+
+afterEach(cleanupStudioTest);

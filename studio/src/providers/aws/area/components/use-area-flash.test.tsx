@@ -156,3 +156,40 @@ it('only gives the note to the frame that handed it over', () => {
   expect(first.note).toBe('received');
   expect(second.note).toBeNull();
 });
+
+it('retires its own result and announcement', () => {
+  const frame = mount();
+  let retire: (() => void) | undefined;
+  act(() => {
+    frame.state.pageFlash.show(warning, (remove) => {
+      retire = remove;
+    });
+  });
+  expect(frame.status()).toBe('Warning Operation unavailable');
+  act(() => retire?.());
+  expect(frame.flashbar()).toBeNull();
+  expect(frame.status()).toBe('');
+});
+
+it.each(['action', 'hand-over', 'target notice'])('an old retirement leaves the later %s in place', (later) => {
+  const frame = mount();
+  let retire: (() => void) | undefined;
+  const result: FlashResult = [{ type: 'info', content: 'New result' }];
+  act(() => {
+    frame.state.pageFlash.show(warning, (remove) => {
+      retire = remove;
+    });
+    if (later === 'hand-over') frame.state.pageFlash.handOver(to, result, note);
+    else if (later === 'action') frame.state.pageFlash.show(result);
+  });
+  if (later === 'hand-over') frame.route(to);
+  if (later === 'target notice') {
+    frame.route(from, 0, 1);
+    act(() => {
+      frame.state.pageFlash.show([{ type: 'info', content: 'The target is now test.' }]);
+    });
+  }
+  act(() => retire?.());
+  expect(frame.status()).toBe(later === 'target notice' ? 'Info The target is now test.' : 'Info New result');
+  if (later === 'hand-over') expect(frame.note).toBe('received');
+});

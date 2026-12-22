@@ -110,9 +110,7 @@ export async function listRecords(
   return { items, next: JSON.stringify(next) };
 }
 
-export function editBlock({ set }: RecordRow): 'alias' | 'routing' | 'traffic policy instance' | undefined {
-  if (set.AliasTarget !== undefined) return 'alias';
-  if (set.SetIdentifier !== undefined) return 'routing';
+export function editBlock({ set }: RecordRow): 'traffic policy instance' | undefined {
   if (set.TrafficPolicyInstanceId !== undefined) return 'traffic policy instance';
   return undefined;
 }
