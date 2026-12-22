@@ -67,6 +67,7 @@ export async function create(g: Given, s: StudioCode, input: Input) {
   expect(configuration(actual)).toEqual(configuration(reference));
   expect(await g.tags(actual.arn!)).toEqual(input.tags ?? {});
   expect(await g.get(reference.apiId!)).toEqual(reference);
+  return actual;
 }
 
 export function retained({ apiType, visibility, tags, ...values }: Input, apiId: string) {

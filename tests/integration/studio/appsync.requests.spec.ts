@@ -295,12 +295,13 @@ test('studio.appsync-request-create-refused', async ({ ctx, studio: s }) => {
 });
 test('studio.appsync-request-create-pool', async ({ ctx, studio }) => {
   const g = given(ctx);
-  await create(g, studio, {
+  const api = await create(g, studio, {
     name: g.name,
     apiType: 'MERGED',
     authenticationType: 'AMAZON_COGNITO_USER_POOLS',
     userPoolConfig: { ...(await g.pool()), defaultAction: 'ALLOW' },
   });
+  expect(api.mergedApiExecutionRoleArn).toBeUndefined();
 });
 test('studio.appsync-request-create-function-minimal', async ({ ctx, studio }) => {
   const g = given(ctx);

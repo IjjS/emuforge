@@ -1,4 +1,5 @@
-import { expect, expectLine, startStack, test } from './support';
+import { expect, startStack, test } from './support';
+import { connectedAt, expectLine, notStartedOn } from './support/aws-area';
 import { addTag, formField } from './support/form-choices';
 import { given, remaining } from './services/appsync/direct';
 import {
@@ -127,8 +128,9 @@ test('studio.appsync-restart', async ({ ctx, page }) => {
   await listed(page, api);
   await emulator.stop();
   g.restart();
+  await expectLine(page, notStartedOn(emulator.port));
   await emulator.startAgain();
-  await expectLine(page, /Connected/, 60000);
+  await expectLine(page, connectedAt(emulator.port), 60000);
   expect(await given(ctx, emulator.port).list()).toEqual([]);
   await button(main(page), 'Refresh').click();
   await expect(empty(page)).toContainText('No GraphQL APIs', { timeout: 60000 });
