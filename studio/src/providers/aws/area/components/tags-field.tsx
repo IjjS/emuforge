@@ -20,6 +20,8 @@ interface TagsFieldProps {
   errors?: readonly (TagRowError | undefined)[] | undefined;
   valueErrors?: readonly (TagValueError | undefined)[] | undefined;
   disabled?: boolean | undefined;
+  /** Lock the rows while keeping their inputs focusable. */
+  readOnly?: boolean | undefined;
   /** The most rows the field takes; with that many "Add tag" is unavailable and `maxRowsReason` says why. */
   maxRows?: number | undefined;
   maxRowsReason?: string | undefined;
@@ -39,6 +41,7 @@ export function TagsField({
   errors,
   valueErrors,
   disabled,
+  readOnly = false,
   maxRows,
   maxRowsReason,
   ref,
@@ -55,10 +58,12 @@ export function TagsField({
   );
 
   const changeRow = (index: number, changes: Partial<TagRow>) => {
+    if (readOnly) return;
     onChange(rows.map((row, rowIndex) => (index === rowIndex ? { ...row, ...changes } : row)));
   };
 
   const items = numberRemoveButtons ? rows.map((row) => ({ ...row })) : rows;
+  const locked = disabled === true || readOnly;
   const atLimit = maxRows !== undefined && rows.length >= maxRows;
 
   return (
@@ -70,9 +75,9 @@ export function TagsField({
         {...(numberRemoveButtons && {
           removeButtonAriaLabel: (row: TagRow) => `Remove tag ${String(items.indexOf(row) + 1)}`,
         })}
-        disableAddButton={disabled === true || atLimit}
+        disableAddButton={locked || atLimit}
         {...(atLimit && maxRowsReason !== undefined && { additionalInfo: maxRowsReason })}
-        isItemRemovable={() => disabled !== true}
+        isItemRemovable={() => !locked}
         onAddButtonClick={() => onChange([...rows, { key: '', value: '' }])}
         onRemoveButtonClick={({ detail }) => onChange(rows.filter((_, index) => index !== detail.itemIndex))}
         definition={[
@@ -90,6 +95,7 @@ export function TagsField({
                 }}
                 value={row.key}
                 disabled={disabled === true}
+                readOnly={readOnly}
                 onChange={({ detail }) => changeRow(index, { key: detail.value })}
               />
             ),
@@ -108,6 +114,7 @@ export function TagsField({
                 }}
                 value={row.value}
                 disabled={disabled === true}
+                readOnly={readOnly}
                 onChange={({ detail }) => changeRow(index, { value: detail.value })}
               />
             ),

@@ -20,6 +20,7 @@ interface HeldChoiceProps<T> {
   optionalValue?: boolean | undefined;
   onChange: (value: string | undefined) => void;
   disabled: boolean;
+  pending: boolean;
   error?: string | undefined;
   description?: string | undefined;
   selectRef: (control: SelectProps.Ref | null) => void;
@@ -53,6 +54,7 @@ export function HeldChoice<T>({
   optionalValue,
   onChange,
   disabled,
+  pending,
   error,
   description,
   selectRef,
@@ -119,6 +121,7 @@ export function HeldChoice<T>({
           placeholder={`Choose ${label.toLowerCase()}`}
           invalid={error !== undefined}
           disabled={disabled}
+          readOnly={pending}
           selectedOption={selected ?? null}
           options={shown}
           triggerVariant={value === undefined ? 'label' : 'option'}
@@ -131,7 +134,7 @@ export function HeldChoice<T>({
               })}
           onChange={({ detail }) => {
             const option = options.find((item) => item.value === detail.selectedOption.value && !item.disabled);
-            if (option?.value === undefined || disabled) return;
+            if (option?.value === undefined || disabled || pending) return;
             if (option.value === '') {
               onChange(undefined);
             } else {

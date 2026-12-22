@@ -24,6 +24,8 @@ interface AppSyncFieldsProps {
   value: AppSyncDraft;
   initial: AppSyncDraft;
   disabled?: boolean;
+  /** Lock edits while keeping the input that submitted the form focusable. */
+  pending?: boolean;
   validation?: DraftValidation | undefined;
   connection: AreaConnection;
   onChange: (value: AppSyncDraft) => void;
@@ -36,6 +38,7 @@ export function AppSyncFields({
   value,
   initial,
   disabled = false,
+  pending = false,
   validation,
   connection,
   onChange,
@@ -45,7 +48,9 @@ export function AppSyncFields({
   const tags = useRef<TagsFieldRef>(null);
   const nextRowId = useRef(Math.max(-1, ...value.additional.map(({ id }) => id)) + 1);
   const create = mode === 'create';
-  const patch = (changes: Partial<AppSyncDraft>) => onChange({ ...value, ...changes });
+  const patch = (changes: Partial<AppSyncDraft>) => {
+    if (!pending) onChange({ ...value, ...changes });
+  };
 
   useImperativeHandle(
     ref,
@@ -65,6 +70,7 @@ export function AppSyncFields({
 
   const state: FieldState = {
     disabled,
+    pending,
     errors: validation?.fields ?? {},
     bind: (path) => (control) => {
       if (control === null) controls.current.delete(path);
@@ -81,6 +87,11 @@ export function AppSyncFields({
   };
   const handleRemoveProvider = (id: number) => {
     patch({ additional: value.additional.filter((row) => row.id !== id) });
+  };
+
+  const rowActionState = {
+    disabled: disabled || pending,
+    ...(pending && !disabled ? { disabledReason: 'Wait for the request to finish.' } : {}),
   };
 
   return (
@@ -155,7 +166,7 @@ export function AppSyncFields({
             <Header
               variant="h3"
               actions={
-                <Button formAction="none" disabled={disabled} onClick={handleAddProvider}>
+                <Button formAction="none" {...rowActionState} onClick={handleAddProvider}>
                   Add provider
                 </Button>
               }
@@ -172,7 +183,7 @@ export function AppSyncFields({
                       <Button
                         formAction="none"
                         ariaLabel={`Remove provider ${index + 1}`}
-                        disabled={disabled}
+                        {...rowActionState}
                         onClick={() => handleRemoveProvider(id)}
                       >
                         Remove
@@ -201,6 +212,7 @@ export function AppSyncFields({
           rows={value.tags}
           onChange={(rows) => patch({ tags: rows })}
           disabled={disabled}
+          readOnly={pending}
           errors={validation?.tags.errors}
           valueErrors={validation?.tags.valueErrors}
           maxRows={TAG_LIMIT}

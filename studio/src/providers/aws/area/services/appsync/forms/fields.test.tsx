@@ -61,7 +61,7 @@ function open(api?: GraphqlApi, preset?: Partial<AppSyncDraft>, disabled = false
   const mode = api === undefined ? 'create' : 'edit';
   const initial = api === undefined ? createDraft() : editDraft(api);
   const sent = vi.fn<(input: unknown) => void>();
-  function Form() {
+  function Form({ pending }: { pending: boolean }) {
     const [draft, setDraft] = useState({ ...initial, ...preset });
     const [submitted, setSubmitted] = useState(false);
     const ref = useRef<AppSyncFieldsRef>(null);
@@ -77,6 +77,7 @@ function open(api?: GraphqlApi, preset?: Partial<AppSyncDraft>, disabled = false
           validation={validation}
           ref={ref}
           disabled={disabled}
+          pending={pending}
         />
         <output aria-label="Draft status">{draftChanged(draft, initial) ? 'Changed' : 'Unchanged'}</output>
         <button
@@ -92,12 +93,15 @@ function open(api?: GraphqlApi, preset?: Partial<AppSyncDraft>, disabled = false
       </>
     );
   }
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Form />
-    </QueryClientProvider>,
+  const client = new QueryClient();
+  const form = (pending: boolean) => (
+    <QueryClientProvider client={client}>
+      <Form pending={pending} />
+    </QueryClientProvider>
   );
+  const view = render(form(false));
   return {
+    setPending: (pending: boolean) => view.rerender(form(pending)),
     sent,
     submit: () => fireEvent.click(screen.getByRole('button', { name: 'Submit draft' })),
   };
@@ -677,6 +681,67 @@ it('disables visible inputs, selectors and add actions when asked', () => {
 });
 
 const addTag = () => fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+
+it.each([
+  ['Name', 'Catalog'],
+  ['Query depth limit', '0'],
+  ['Key', 'stage'],
+  ['Value - optional', 'local'],
+])('keeps the focused %s field read-only until the pending request finishes', (label, starting) => {
+  const { setPending } = open(undefined, {
+    name: 'Catalog',
+    queryDepthLimit: '0',
+    tags: [{ key: 'stage', value: 'local' }],
+  });
+  const textbox = input(label);
+  act(() => {
+    textbox.focus();
+  });
+  setPending(true);
+  expect(textbox).toHaveFocus();
+  expect(textbox).toBeEnabled();
+  expect(textbox).toHaveAttribute('readonly');
+  enter(label, 'attempted edit');
+  expect(textbox).toHaveValue(starting);
+
+  setPending(false);
+  expect(textbox).toHaveFocus();
+  expect(textbox).not.toHaveAttribute('readonly');
+  enter(label, '3');
+  expect(textbox).toHaveValue('3');
+});
+
+it('makes pending choices, toggles and row actions unavailable without changing the draft', () => {
+  const { setPending } = open(undefined, {
+    additional: [{ id: 0, fields: { authenticationType: 'AWS_IAM' } }],
+    tags: [{ key: 'stage', value: 'local' }],
+  });
+  setPending(true);
+
+  for (const label of ['Primary authentication mode', 'Merged API execution role']) {
+    const trigger = select(label).findTrigger().getElement();
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(trigger);
+    expect(trigger).not.toHaveAttribute('aria-expanded', 'true');
+  }
+  const logging = screen.getByRole('checkbox', { name: 'Configure logging' });
+  expect(logging).toHaveAttribute('aria-disabled', 'true');
+  toggle('Configure logging');
+  expect(logging).not.toBeChecked();
+  for (const name of ['Add provider', 'Remove provider 1', 'Add tag']) {
+    const action = screen.getByRole('button', { name });
+    expect(action).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(action);
+  }
+  expect(screen.queryByRole('button', { name: 'Remove tag 1' })).not.toBeInTheDocument();
+  expect(screen.getAllByRole('heading', { name: /^Provider / })).toHaveLength(1);
+  expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(1);
+
+  setPending(false);
+  choose('Primary authentication mode', 'OPENID_CONNECT');
+  expect(input('Issuer')).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Remove tag 1' })).toBeEnabled();
+});
 
 it('adds and removes tag rows while keeping their data and no extra constraint text', () => {
   const { submit, sent } = open();
