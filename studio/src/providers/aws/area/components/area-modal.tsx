@@ -1,7 +1,8 @@
 import Modal, { type ModalProps } from '@cloudscape-design/components/modal';
-import { useContext, useMemo } from 'react';
+import { useContext, useMemo, useRef } from 'react';
 
 import { AreaRootContext, createModalContainer } from '../area-root';
+import { DialogRefusalAnnouncer, type DialogRefusalOccurrence } from './dialog-refusal';
 
 export type AreaModalProps = Omit<ModalProps, 'modalRoot' | 'getModalRoot' | 'removeModalRoot'>;
 
@@ -19,9 +20,15 @@ export interface AreaModalRoot {
  * it is in the area's root, and each opening starts from what its content renders. Cloudscape gives focus back to what
  * opened it, and the page its scrolling, when an open `Modal` unmounts as when it is hidden.
  */
-export function AreaModal(props: AreaModalProps) {
+export function AreaModal({ children, ...props }: AreaModalProps) {
   const modalRoot = useAreaModalRoot();
-  return props.visible ? <Modal {...props} {...modalRoot} /> : null;
+  // A draft can temporarily hide its dialog while a discard confirmation is open.
+  const lastRefusalRef = useRef<DialogRefusalOccurrence>(undefined);
+  return props.visible ? (
+    <Modal {...props} {...modalRoot}>
+      <DialogRefusalAnnouncer lastRefusalRef={lastRefusalRef}>{children}</DialogRefusalAnnouncer>
+    </Modal>
+  ) : null;
 }
 
 /**
