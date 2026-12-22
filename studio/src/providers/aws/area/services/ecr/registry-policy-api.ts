@@ -9,8 +9,7 @@ export const DELETE_REGISTRY_POLICY = 'DeleteRegistryPolicy';
 
 type RegistryPolicyFailure = Extract<RequestFailure, { kind: 'other' }>;
 export type RegistryPolicyRead =
-  | { kind: 'set'; registryId: string | undefined; policyText: string | undefined }
-  | { kind: 'none' };
+  { kind: 'set'; registryId: string | undefined; policyText: string | undefined } | { kind: 'none' };
 export type RegistryPolicyDeletion = { kind: 'deleted' } | { kind: 'missing'; failure: RegistryPolicyFailure };
 
 function isRegistryPolicyMissing(
