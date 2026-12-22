@@ -2,7 +2,8 @@ import Box from '@cloudscape-design/components/box';
 import FormField from '@cloudscape-design/components/form-field';
 import Multiselect, { type MultiselectProps } from '@cloudscape-design/components/multiselect';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { nameIdentity } from '../../../components/name-identity';
@@ -21,6 +22,61 @@ interface ActionRebootProps extends ActionDialogState {
 
 interface NodeOption extends MultiselectProps.Option {
   value: string;
+}
+
+interface RebootNodePickerProps {
+  options: NodeOption[];
+  selectedOptions: NodeOption[];
+  loading: boolean;
+  pending: boolean;
+  onOpen: () => void;
+  onChange: (ids: string[]) => void;
+}
+
+function RebootNodePicker({ options, selectedOptions, loading, pending, onOpen, onChange }: RebootNodePickerProps) {
+  const field = useRef<HTMLDivElement>(null);
+  const handleOpening = useEffectEvent(() => flushSync(onOpen));
+
+  useEffect(() => {
+    const trigger = field.current?.querySelector('button[aria-haspopup][aria-expanded]');
+    if (!trigger) return;
+
+    // Cloudscape deduplicates onLoadItems by filter text. Its trigger reports every opening.
+    const observer = new MutationObserver((records) => {
+      const expanded = trigger.getAttribute('aria-expanded');
+      for (const [index, record] of records.entries()) {
+        const next = index + 1 < records.length ? records[index + 1]?.oldValue : expanded;
+        if (record.oldValue !== 'true' && next === 'true') handleOpening();
+      }
+    });
+    observer.observe(trigger, { attributes: true, attributeOldValue: true, attributeFilter: ['aria-expanded'] });
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={field}>
+      <Multiselect
+        options={options}
+        selectedOptions={selectedOptions}
+        onChange={({ detail }) => {
+          if (!loading && !pending) {
+            onChange(detail.selectedOptions.flatMap(({ value }) => (value === undefined ? [] : [value])));
+          }
+        }}
+        placeholder="Select cache nodes"
+        selectedAriaLabel="Selected"
+        deselectAriaLabel={(option) => `Remove node ${option.label ?? ''}`}
+        empty="No cache nodes available"
+        filteringType="auto"
+        filteringPlaceholder="Find cache nodes"
+        filteringAriaLabel="Find cache nodes"
+        filteringClearAriaLabel="Clear cache node filter"
+        statusType={loading ? 'loading' : 'finished'}
+        loadingText="Loading cache nodes"
+        disabled={pending}
+      />
+    </div>
+  );
 }
 
 export function ActionReboot({ cluster, reading, connection, onConfirm, ...dialog }: ActionRebootProps) {
@@ -50,6 +106,9 @@ export function ActionReboot({ cluster, reading, connection, onConfirm, ...dialo
   const ready = available && choices.length === selected.length && choices.length > 0;
   const confirm = confirming && (ready || reading.loading || dialog.pending);
   const id = cluster.CacheClusterId;
+  const selectedOptions = reading.loading
+    ? selected.map((value) => ({ value, label: nameIdentity(value), disabled: true }))
+    : choices;
 
   function handleConfirm() {
     if (dialog.blocked || dialog.pending || !available) return;
@@ -78,9 +137,7 @@ export function ActionReboot({ cluster, reading, connection, onConfirm, ...dialo
       blocked={dialog.blocked || !available || (confirm && !ready)}
       onConfirm={handleConfirm}
     >
-      {reading.loading ? (
-        <StatusIndicator type="loading">Loading cache nodes</StatusIndicator>
-      ) : reading.failure !== undefined ? (
+      {reading.failure !== undefined ? (
         <ClusterReadFailure
           failure={reading.failure}
           connection={connection}
@@ -88,30 +145,24 @@ export function ActionReboot({ cluster, reading, connection, onConfirm, ...dialo
           title="Could not load cache nodes."
           onRetry={reading.refresh}
         />
-      ) : !available ? (
+      ) : !available && !reading.loading ? (
         <Box>Refresh to check the cluster status.</Box>
-      ) : confirm ? null : (
+      ) : confirm ? (
+        reading.loading && <StatusIndicator type="loading">Loading cache nodes</StatusIndicator>
+      ) : (
         <FormField
           label="Cache nodes"
           errorText={attempted && selected.length === 0 ? 'Select at least one node to reboot.' : undefined}
         >
-          <Multiselect
+          <RebootNodePicker
             options={options}
-            selectedOptions={choices}
-            onChange={({ detail }) =>
-              setSelected(detail.selectedOptions.flatMap(({ value }) => (value === undefined ? [] : [value])))
-            }
-            placeholder="Select cache nodes"
-            selectedAriaLabel="Selected"
-            deselectAriaLabel={(option) => `Remove node ${option.label ?? ''}`}
-            empty="No cache nodes available"
-            filteringType="auto"
-            filteringPlaceholder="Find cache nodes"
-            filteringAriaLabel="Find cache nodes"
-            filteringClearAriaLabel="Clear cache node filter"
-            disabled={dialog.pending || options.length === 0}
+            selectedOptions={selectedOptions}
+            loading={reading.loading}
+            pending={dialog.pending}
+            onOpen={reading.refresh}
+            onChange={setSelected}
           />
-          {options.length === 0 && <Box color="text-status-inactive">No cache nodes available</Box>}
+          {!reading.loading && options.length === 0 && <Box color="text-status-inactive">No cache nodes available</Box>}
         </FormField>
       )}
       <ReplicationGroup name={(current ?? cluster).ReplicationGroupId} />

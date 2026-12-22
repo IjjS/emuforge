@@ -159,17 +159,20 @@ function selector(modal: HTMLElement) {
   return control;
 }
 
-function chooseNodes(modal: HTMLElement, ...ids: string[]) {
+async function chooseNodes(modal: HTMLElement, ...ids: string[]) {
   const control = selector(modal);
+  const readCount = describeClusters.mock.calls.length;
   control.openDropdown();
+  await waitFor(() => expect(describeClusters).toHaveBeenCalledTimes(readCount + 1));
   for (const id of ids) {
+    await waitFor(() => expect(control.findDropdown().findOptionByValue(id)).not.toBeNull());
     control.selectOptionByValue(id);
   }
   control.closeDropdown();
 }
 
 async function reviewReboot(modal: HTMLElement, ...ids: string[]) {
-  chooseNodes(modal, ...ids);
+  await chooseNodes(modal, ...ids);
   press('Review reboot', modal);
   return dialog(`Reboot nodes ${ids.join(', ')} on ${ID} in your local emulator?`);
 }
@@ -235,12 +238,15 @@ it('keeps a tag read failure local and restores tag actions after Retry', async 
 });
 
 it('reloads reboot choices by ID and cannot submit empty, failed or replaced choices', async () => {
+  const changedNodes = hold<DescribeCacheClustersCommandOutput>();
   describeClusters
     .mockResolvedValueOnce(cluster())
     .mockResolvedValueOnce(cluster({ CacheNodes: [] }))
     .mockRejectedValueOnce(other('DescribeCacheClusters', 'ReadFailed', 'The nodes could not be read.'))
     .mockResolvedValueOnce(cluster())
-    .mockResolvedValueOnce(cluster({ CacheNodes: NODES.slice(1) }));
+    .mockResolvedValueOnce(cluster())
+    .mockReturnValueOnce(changedNodes.pending)
+    .mockResolvedValueOnce(cluster({ CacheNodes: NODES.slice(2) }));
   await detailReady();
   const refresh = button('Refresh');
   press('Reboot nodes');
@@ -248,27 +254,39 @@ it('reloads reboot choices by ID and cannot submit empty, failed or replaced cho
   expect(await within(modal).findByText('No cache nodes available')).toBeInTheDocument();
   press('Review reboot', modal);
   expect(within(modal).getByText('Select at least one node to reboot.')).toBeInTheDocument();
-  fireEvent.click(refresh);
+  selector(modal).openDropdown();
   expect(await within(modal).findByText('Could not load cache nodes.')).toBeInTheDocument();
   expect(button('Review reboot', modal)).toBeDisabled();
   press('Retry', modal);
   await waitFor(() => expect(button('Review reboot', modal)).toBeEnabled());
   const control = selector(modal);
+  await chooseNodes(modal, '0001', '0002');
+  expect(within(modal).getByRole('button', { name: 'Remove node 0001' })).toBeEnabled();
+  expect(within(modal).getByRole('button', { name: 'Remove node 0002' })).toBeEnabled();
   control.openDropdown();
+  await waitFor(() => expect(button('Review reboot', modal)).toBeDisabled());
+  expect(control.findDropdown().findOptionByValue('0001')).toBeNull();
+  press('Review reboot', modal);
+  expect(write).not.toHaveBeenCalled();
+
+  await act(() => changedNodes.resolve(cluster({ CacheNodes: NODES.slice(1) })));
+  await waitFor(() => expect(control.findDropdown().findOptionByValue('0002')).not.toBeNull());
   expect(control.findDropdown().findOptionByValue('0002')?.getElement()).toHaveTextContent(
     /0002.*Zone: us-east-1b.*Status: modifying/,
   );
-  control.selectOptionByValue('0001');
+  expect(control.findDropdown().findOptionByValue('0001')).toBeNull();
+  expect(within(modal).queryByRole('button', { name: 'Remove node 0001' })).toBeNull();
+  expect(within(modal).getByRole('button', { name: 'Remove node 0002' })).toBeEnabled();
   control.closeDropdown();
   press('Review reboot', modal);
-  await dialog(`Reboot nodes 0001 on ${ID} in your local emulator?`);
+  await dialog(`Reboot nodes 0002 on ${ID} in your local emulator?`);
   fireEvent.click(refresh);
   await dialog('Reboot nodes');
   await waitFor(() => expect(button('Review reboot', modal)).toBeEnabled());
-  expect(within(modal).queryByRole('button', { name: 'Remove node 0001' })).toBeNull();
+  expect(within(modal).queryByRole('button', { name: 'Remove node 0002' })).toBeNull();
   press('Review reboot', modal);
   expect(within(modal).getByText('Select at least one node to reboot.')).toBeInTheDocument();
-  expect(describeClusters.mock.calls.map(([input]) => input)).toEqual(Array(5).fill(DETAIL_INPUT));
+  expect(describeClusters.mock.calls.map(([input]) => input)).toEqual(Array(7).fill(DETAIL_INPUT));
   expect(write).not.toHaveBeenCalled();
 });
 
@@ -300,6 +318,7 @@ it.each(['detail', 'tags'] as const)('keeps reboot acceptance when %s settles fi
   describeClusters
     .mockResolvedValueOnce(cluster())
     .mockResolvedValueOnce(cluster())
+    .mockResolvedValueOnce(cluster())
     .mockReturnValueOnce(detailReply.pending);
   listTags.mockResolvedValueOnce(tags({ Key: 'owner', Value: 'team' })).mockReturnValueOnce(tagsReply.pending);
   await detailReady();
@@ -310,7 +329,7 @@ it.each(['detail', 'tags'] as const)('keeps reboot acceptance when %s settles fi
   const result = await flashResult(`Reboot requested for 0001, 0003 on ${ID}.`);
   await waitFor(() => {
     expect(listTags).toHaveBeenCalledTimes(2);
-    expect(describeClusters).toHaveBeenCalledTimes(3);
+    expect(describeClusters).toHaveBeenCalledTimes(4);
   });
   const resolveDetail = () =>
     detailReply.resolve(
@@ -342,6 +361,7 @@ it.each(['detail', 'tags'] as const)('keeps reboot acceptance when %s settles fi
 
 it('offers a retry of the reboot follow-up read without repeating the write', async () => {
   describeClusters
+    .mockResolvedValueOnce(cluster())
     .mockResolvedValueOnce(cluster())
     .mockResolvedValueOnce(cluster())
     .mockRejectedValueOnce(other('DescribeCacheClusters', 'ReadFailed', 'Refresh refused.'));
