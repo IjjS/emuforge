@@ -1,6 +1,6 @@
 import { UpdateRepositoryCreationTemplateCommand } from '@aws-sdk/client-ecr';
 import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { creationDateText } from '../../../components/format-date';
 import type { StoredTemplate } from '../template-api';
@@ -22,6 +22,8 @@ import {
   send,
   sendOther,
 } from './template-page-support.test';
+
+vi.mock('../../../../../../lib/aws/client-factory', () => ({ createAwsClient: vi.fn() }));
 
 const registryId = '123456789012';
 const role = 'arn:aws:iam::123456789012:role/team/Build';
@@ -52,8 +54,6 @@ const template = {
   createdAt,
   updatedAt,
 } satisfies StoredTemplate;
-
-afterEach(() => vi.unstubAllGlobals());
 
 it('opens the decoded prefix, names the surrounding crumbs and reads afresh on Refresh', async () => {
   const first = defer();

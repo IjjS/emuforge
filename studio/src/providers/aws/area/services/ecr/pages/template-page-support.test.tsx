@@ -8,16 +8,14 @@ import {
 } from '@aws-sdk/client-ecr';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
-import { beforeEach, expect, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import { createAwsClient } from '../../../../../../lib/aws/client-factory';
 import { AreaLayout } from '../../../area-layout';
 import { TEMPLATES_PATH, templatePath } from '../template-paths';
-
-vi.mock('../../../../../../lib/aws/client-factory', () => ({ createAwsClient: vi.fn() }));
 
 type Command =
   | CreateRepositoryCreationTemplateCommand
@@ -37,6 +35,14 @@ export const send = vi.fn<Send>();
 export const sendOther = vi.fn<Send>();
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+  }));
   send.mockReset();
   sendOther.mockReset();
   vi.mocked(createAwsClient).mockImplementation((_client, { endpoint }) => {
@@ -44,6 +50,8 @@ beforeEach(() => {
     return { send: endpoint === ENDPOINT ? send : sendOther } as unknown as ECRClient;
   });
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 export function page(templates: RepositoryCreationTemplate[] = [], nextToken?: string) {
   return { repositoryCreationTemplates: templates, nextToken };
@@ -122,8 +130,9 @@ export function openTemplates(path = TEMPLATES_PATH) {
 }
 
 export async function notice() {
-  fireEvent.click(screen.getByRole('button', { name: 'About the local emulator' }));
-  expect(await screen.findByText('These repository creation templates are in your local emulator')).toBeVisible();
+  const region = await screen.findByRole('region', { name: 'Local emulator notice' });
+  expect(region).toBeVisible();
+  expect(region).toHaveTextContent('These repository creation templates are in your local emulator');
 }
 
 export async function announced(text: string) {

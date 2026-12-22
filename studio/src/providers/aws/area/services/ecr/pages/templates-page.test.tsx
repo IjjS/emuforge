@@ -1,6 +1,6 @@
 import { CreateRepositoryCreationTemplateCommand } from '@aws-sdk/client-ecr';
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { creationDateText } from '../../../components/format-date';
 import { CREATE_TEMPLATE_PATH, TEMPLATES_PATH, templatePath } from '../template-paths';
@@ -19,6 +19,8 @@ import {
   send,
   sendOther,
 } from './template-page-support.test';
+
+vi.mock('../../../../../../lib/aws/client-factory', () => ({ createAwsClient: vi.fn() }));
 
 const tableName = { name: LIST_TITLE };
 const readInputs = () => send.mock.calls.map(([command]) => command.input);
@@ -85,9 +87,9 @@ it('replaces the continuation on Refresh, goes back from the empty last page and
     .mockResolvedValueOnce(page([{ prefix: 'before-retarget' }]));
   sendOther.mockResolvedValueOnce(page([{ prefix: 'other-target' }]));
   const app = openTemplates();
-  const table = required(app.wrapper.findTable());
-  const next = () => required(table.findPagination()).findNextPageButton().getElement();
-  const previous = () => required(table.findPagination()).findPreviousPageButton().getElement();
+  const pagination = () => required(app.wrapper.findTable()?.findPagination());
+  const next = () => pagination().findNextPageButton().getElement();
+  const previous = () => pagination().findPreviousPageButton().getElement();
   const row = (name: string) => within(screen.getByRole('table', tableName)).findByRole('link', { name });
 
   await row('first');
@@ -97,11 +99,13 @@ it('replaces the continuation on Refresh, goes back from the empty last page and
   await row('updated-second');
   fireEvent.click(next());
   expect(await screen.findByText('No more repository creation templates')).toBeVisible();
-  expect(next()).toBeDisabled();
-  expect(previous()).toBeEnabled();
+  expect(next()).toHaveAttribute('aria-disabled', 'true');
+  expect(previous()).not.toHaveAttribute('aria-disabled');
+  fireEvent.click(next());
+  expect(send).toHaveBeenCalledTimes(4);
   fireEvent.click(previous());
   await row('previous-second');
-  expect(next()).toBeDisabled();
+  expect(next()).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(previous());
   await row('previous-first');
 
@@ -112,7 +116,7 @@ it('replaces the continuation on Refresh, goes back from the empty last page and
   await row('before-retarget');
   app.retarget();
   await row('other-target');
-  expect(previous()).toBeDisabled();
+  expect(previous()).toHaveAttribute('aria-disabled', 'true');
 
   expect(readInputs()).toEqual([
     { maxResults: 25 },

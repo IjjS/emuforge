@@ -1,6 +1,6 @@
 import { DeleteRepositoryCreationTemplateCommand } from '@aws-sdk/client-ecr';
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import {
   announced,
@@ -16,6 +16,8 @@ import {
 } from '../pages/template-page-support.test';
 import { TEMPLATES_PATH, templatePath } from '../template-paths';
 import { useTemplate } from '../template-queries';
+
+vi.mock('../../../../../../lib/aws/client-factory', () => ({ createAwsClient: vi.fn() }));
 
 const template = { prefix: PREFIX, description: 'Existing template' };
 const writes = () => send.mock.calls.filter(([command]) => command instanceof DeleteRepositoryCreationTemplateCommand);
