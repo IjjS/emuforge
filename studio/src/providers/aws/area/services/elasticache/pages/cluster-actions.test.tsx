@@ -257,8 +257,13 @@ it('reloads reboot choices by ID and cannot submit empty, failed or replaced cho
   press('Reboot nodes');
   const modal = await dialog('Reboot nodes');
   expect(await within(modal).findByText('No cache nodes available')).toBeInTheDocument();
+  const rule = 'Select at least one node to reboot.';
+  const field = createWrapper(modal).findFormField();
+  expect(field?.findConstraint()?.getElement()).toHaveTextContent(rule);
+  expect(field?.findError()).toBeNull();
   press('Review reboot', modal);
-  expect(within(modal).getByText('Select at least one node to reboot.')).toBeInTheDocument();
+  expect(field?.findError()?.getElement()).toHaveTextContent(rule);
+  expect(within(modal).getAllByText(rule)).toHaveLength(1);
   selector(modal).openDropdown();
   expect(await within(modal).findByText('Could not load cache nodes.')).toBeInTheDocument();
   expect(button('Review reboot', modal)).toBeDisabled();
@@ -472,16 +477,22 @@ it.each(['missing first', 'late stale'] as const)(
 );
 
 it('saves a new pair with an empty value and keeps duplicate and whitespace keys distinct for overwrites', async () => {
+  const longKey = 'production-environment-x';
   const original = tags(
     { Key: 'team', Value: 'first duplicate' },
     { Key: 'team', Value: 'second duplicate' },
     { Key: ' team ', Value: 'whitespace identity' },
+    { Key: longKey, Value: 'development' },
   );
   listTags.mockResolvedValue(original);
   await detailReady();
   const table = screen.getByRole('table', { name: 'Tags' });
   expect(within(table).getAllByRole('button', { name: 'Edit tag team' })).toHaveLength(2);
   expect(within(table).getByRole('button', { name: String.raw`Edit tag \u0020team\u0020` })).toBeInTheDocument();
+  const keyCell = within(table).getByRole('rowheader', { name: /production-environment-x/ });
+  expect(within(keyCell).getByText(longKey)).toBeVisible();
+  expect(within(keyCell).getByRole('button', { name: `Edit tag ${longKey}` })).toBeEnabled();
+  expect(within(keyCell).getByRole('button', { name: `Remove tag ${longKey}` })).toBeEnabled();
 
   press('Add tag');
   const add = await dialog('Add tag');
