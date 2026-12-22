@@ -25,17 +25,19 @@ export function ClusterListPage({ connection }: ScreenPageProps) {
       id: 'cluster-id',
       header: 'Cluster ID',
       isRowHeader: true,
-      minWidth: '30ch',
+      minWidth: '26ch',
       cell: ({ CacheClusterId }) => (
         <Link href={clusterPath(CacheClusterId)} onFollow={follow}>
-          <NameText name={CacheClusterId} />
+          <span style={CacheClusterId.length <= 24 ? { display: 'inline-block', minWidth: 'max-content' } : undefined}>
+            <NameText name={CacheClusterId} />
+          </span>
         </Link>
       ),
     },
     {
       id: 'status',
       header: 'Status',
-      minWidth: '28ch',
+      minWidth: '16ch',
       cell: ({ CacheClusterStatus }) => <ReadStatus value={CacheClusterStatus} />,
     },
     { id: 'engine', header: 'Engine', cell: ({ Engine }) => <ReadValue value={Engine} /> },

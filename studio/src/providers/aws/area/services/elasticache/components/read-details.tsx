@@ -105,7 +105,12 @@ export function ClusterDetails({ cluster }: { cluster: CacheCluster }) {
             isRowHeader: true,
             cell: (node) => <ReadCopy label="Node ID" value={node.CacheNodeId} />,
           },
-          { id: 'status', header: 'Status', cell: (node) => <ReadStatus value={node.CacheNodeStatus} /> },
+          {
+            id: 'status',
+            header: 'Status',
+            minWidth: '16ch',
+            cell: (node) => <ReadStatus value={node.CacheNodeStatus} />,
+          },
           {
             id: 'zone',
             header: 'Availability Zone',
