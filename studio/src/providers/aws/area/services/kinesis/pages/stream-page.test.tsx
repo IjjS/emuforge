@@ -837,6 +837,25 @@ it('preserves ordered full batch results after dismissing the success flash and 
   expect(readRecords).toHaveBeenCalledTimes(1);
 });
 
+it('warns for a missing batch result even when the emulator reports zero failures', async () => {
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 0,
+    entries: [{ record: 1, shardId: 'shard-5', sequenceNumber: '991' }, { record: 2 }],
+  });
+  open();
+  await submitBatch(['first', 'second']);
+  const message = '2 records submitted. Failed records: 0.';
+  await findFlash(message);
+  const warnings = createWrapper().findFlashbar()?.findItemsByType('warning');
+  expect(warnings).toHaveLength(1);
+  expect(warnings?.[0]?.findContent()?.getElement()).toHaveTextContent(message);
+  const results = within(screen.getByRole('table', { name: 'Put results' }));
+  const [, first, second] = results.getAllByRole('row');
+  expect(first).toHaveTextContent('1shard-5991');
+  expect(second).toHaveTextContent('2--No result returned');
+  expect(putRecords).toHaveBeenCalledTimes(1);
+});
+
 it('keeps a mixed response and the missing position, uses the reported failure count, and clears on stream switch', async () => {
   vi.mocked(putRecords).mockResolvedValueOnce({
     failedCount: 2,
