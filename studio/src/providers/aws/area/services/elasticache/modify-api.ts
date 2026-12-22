@@ -4,7 +4,7 @@ import {
   type ModifyCacheClusterCommandInput,
 } from '@aws-sdk/client-elasticache';
 
-import { RequestError, sendRequest } from '../../../../../lib/aws/request';
+import { sendRequest } from '../../../../../lib/aws/request';
 import { elasticacheClient, type CacheCluster } from './api';
 import { redactTokenFailure } from './create-api';
 
@@ -40,19 +40,17 @@ export async function listNodeTypes(endpoint: string, id: string, signal: AbortS
   return [...types.values()];
 }
 
-export async function modifyCluster(endpoint: string, input: ModifyCacheClusterCommandInput, signal: AbortSignal) {
+type ModifyClusterInput = ModifyCacheClusterCommandInput & { CacheClusterId: string };
+
+export async function modifyCluster(endpoint: string, input: ModifyClusterInput, signal: AbortSignal) {
   const command = new ModifyCacheClusterCommand(input);
   try {
-    const result = await sendRequest(
+    await sendRequest(
       MODIFY_CLUSTER,
       (abortSignal) => elasticacheClient(endpoint).send(command, { abortSignal }),
       signal,
     );
-    const id = result.CacheCluster?.CacheClusterId;
-    if (!id || id !== input.CacheClusterId) {
-      throw new RequestError({ kind: 'other', operation: MODIFY_CLUSTER, code: 'Unexpected cluster ID' });
-    }
-    return id;
+    return input.CacheClusterId;
   } catch (error) {
     throw redactTokenFailure(error, input.AuthToken);
   }
@@ -138,11 +136,7 @@ export function clusterChanges(
   return changes;
 }
 
-export function modifyRequest(
-  cluster: CacheCluster,
-  changes: ClusterEdits,
-  token: string,
-): ModifyCacheClusterCommandInput {
+export function modifyRequest(cluster: CacheCluster, changes: ClusterEdits, token: string): ModifyClusterInput {
   const strategy = changes.AuthTokenUpdateStrategy;
   return {
     CacheClusterId: cluster.CacheClusterId,

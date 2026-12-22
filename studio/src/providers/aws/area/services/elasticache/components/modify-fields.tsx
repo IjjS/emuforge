@@ -11,6 +11,7 @@ import { ChoiceMultiselect } from '../../../components/choice-multiselect';
 import { ChoiceSelect, optional } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { creationDateText } from '../../../components/format-date';
+import { nameIdentity } from '../../../components/name-identity';
 import { useHeldChoice } from '../../../components/held-choice';
 import { OPERATIONS, type CacheCluster } from '../api';
 import { clusterChoiceSource } from '../choice-sources';
@@ -274,7 +275,12 @@ export function ModifyNodes({
 }
 
 export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
-  const { subnet, subnetCheck, subnetBlocked, groupCheck } = fields;
+  const { subnet, subnetCheck, subnetBlocked, discoveryBlocked, groupCheck } = fields;
+  const subnetName = cluster.CacheSubnetGroupName;
+  const securityHold =
+    subnetBlocked && subnetName !== undefined
+      ? `Resolve subnet group ${nameIdentity(subnetName)} to change security groups.`
+      : undefined;
   return (
     <Container header={<Header variant="h2">Network and security</Header>}>
       <SpaceBetween size="m">
@@ -305,7 +311,7 @@ export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
             vpcId={subnet?.VpcId}
             value={fields.groups}
             error={fields.groupError}
-            lockedBy={subnetBlocked ? 'subnet group' : undefined}
+            held={securityHold}
             onChange={fields.setGroups}
           />
         </ComparedField>
@@ -321,7 +327,7 @@ export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
             network={cluster.NetworkType}
             subnet={subnet}
             value={fields.discovery}
-            disabled={subnetBlocked}
+            disabled={discoveryBlocked}
             onChange={fields.setDiscovery}
           />
         </ComparedField>

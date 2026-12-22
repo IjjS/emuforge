@@ -40,6 +40,7 @@ export function useModifyFields(endpoint: string | undefined, start: CacheCluste
   const subnetCheck = useHeldSubnet(endpoint, start.CacheSubnetGroupName);
   const subnet = subnetCheck.data ?? undefined;
   const subnetBlocked = start.CacheSubnetGroupName !== undefined && subnet === undefined;
+  const discoveryBlocked = subnetBlocked && start.NetworkType === undefined;
   const explicit = added > 0 && placement === 'per-node';
   const zoneCheck = useGrowthZones(endpoint, subnet, explicit && !subnetBlocked);
 
@@ -142,6 +143,7 @@ export function useModifyFields(endpoint: string | undefined, start: CacheCluste
     subnet,
     subnetCheck,
     subnetBlocked,
+    discoveryBlocked,
     groups: effectiveGroups,
     setGroups,
     groupCheck,
@@ -161,6 +163,7 @@ export function useModifyFields(endpoint: string | undefined, start: CacheCluste
       groupError !== undefined ||
       groupCheck.checking ||
       groupCheck.failure !== undefined ||
-      (subnetBlocked && (securityChanged || discovery !== start.IpDiscovery)),
+      (subnetBlocked && securityChanged) ||
+      (discoveryBlocked && discovery !== start.IpDiscovery),
   };
 }
