@@ -1,4 +1,4 @@
-import { expect, type Ctx } from '../../support/check';
+import { EnvError, expect, type Ctx } from '../../support/check';
 import { deleteFunctionDirect, getFunctionDirect, lambdaDirect, type Direct } from './lambda';
 import { seeded } from './lambda-requests';
 
@@ -30,6 +30,12 @@ export const permission = (StatementId: string, Principal = account): Fields => 
   Action: 'lambda:InvokeFunction',
 });
 
+function given(answer: Direct, status: number, operation: string): string {
+  if ('error' in answer) throw new EnvError(operation + ': ' + answer.error);
+  if (answer.status !== status) throw new EnvError(operation + ': ' + answer.status + ' ' + answer.body);
+  return answer.body;
+}
+
 function body(answer: Direct, status: number): string {
   if ('error' in answer) throw new Error(answer.error);
   expect(answer.status, answer.body).toBe(status);
@@ -59,7 +65,7 @@ export async function policyFixture(ctx: Ctx, tag: string) {
   }
 
   async function add(fields: Fields) {
-    body(await post(fields), 201);
+    given(await post(fields), 201, 'AddPermission');
     return read();
   }
 
@@ -68,7 +74,7 @@ export async function policyFixture(ctx: Ctx, tag: string) {
     const sibling = prefix + '-ref';
     await seed.function(sibling);
     return async (fields: Fields): Promise<Statement> => {
-      const answer = JSON.parse(body(await post(fields, undefined, sibling), 201));
+      const answer = JSON.parse(given(await post(fields, undefined, sibling), 201, 'AddPermission reference'));
       return { ...JSON.parse(answer.Statement), Resource: fn.FunctionArn };
     };
   }
@@ -89,11 +95,11 @@ export async function policyFixture(ctx: Ctx, tag: string) {
     reference,
     gone,
     async erase() {
-      body(await deleteFunctionDirect(ctx, port, name), 204);
+      given(await deleteFunctionDirect(ctx, port, name), 204, 'DeleteFunction');
       await gone();
     },
     async drop(id: string, revision: string) {
-      body(await remove(id, revision), 204);
+      given(await remove(id, revision), 204, 'RemovePermission');
       await absent();
     },
   };

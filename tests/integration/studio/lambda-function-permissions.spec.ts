@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Page } from '@playwright/test';
 import { expect, startStack, test } from './support';
+import { modalDialog } from './support/service-screens';
 import { functionPage, openFunction } from './services/lambda/lambda-page';
 import { success } from './services/lambda/lambda-releases';
 import { permission, policyFixture, type Statement } from './services/lambda/lambda-policy';
@@ -39,7 +40,7 @@ test('studio.lambda-function-permissions', async ({ ctx, page }) => {
   await functionPage(page, fn.name).tab('Permissions').click();
   await shown(page, original);
   const panel = page.getByRole('tabpanel');
-  const modal = page.locator(createWrapper().findModal().toSelector());
+  const modal = modalDialog(page);
   await panel.getByRole('button', { name: 'Add permission', exact: true }).click();
   await modal.getByRole('textbox', { name: 'Statement ID', exact: true }).fill(service.StatementId);
   await modal.getByRole('textbox', { name: 'Principal', exact: true }).fill(service.Principal);
