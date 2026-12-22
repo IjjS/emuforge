@@ -28,10 +28,21 @@ const notStarted = {
   message: '',
 } as const;
 const operation = 'ListShards';
-const first = { id: 'z-shard', startHashKey: '10', endHashKey: '99', parentId: 'parent', closed: true };
+const first = {
+  id: 'z-shard',
+  startHashKey: '10',
+  endHashKey: '99',
+  parentId: 'parent',
+  adjacentParentId: 'other-parent',
+  closed: true,
+};
 const second = { id: 'a-shard', startHashKey: '0', endHashKey: '9', parentId: undefined, closed: false };
 
-function open(status = 'ACTIVE', result?: AreaConnection['result']) {
+function open(
+  status: string | undefined = 'ACTIVE',
+  result?: AreaConnection['result'],
+  mode: string | undefined = 'PROVISIONED',
+) {
   const connection = { engineOrigin: endpoint, result };
   const stream: StreamRead = {
     found: true,
@@ -39,7 +50,7 @@ function open(status = 'ACTIVE', result?: AreaConnection['result']) {
       name: 'orders',
       status,
       arn: undefined,
-      mode: undefined,
+      mode,
       createdAt: undefined,
       openShardCount: undefined,
       retentionHours: undefined,
@@ -55,7 +66,15 @@ function open(status = 'ACTIVE', result?: AreaConnection['result']) {
     return (
       <>
         <div>Stream details</div>
-        <ShardsTable connection={connection} ready={isReady(status)} listing={listing} />
+        <ShardsTable
+          connection={connection}
+          ready={isReady(status)}
+          listing={listing}
+          status={status}
+          mode={mode}
+          unavailable={{}}
+          onOpen={() => undefined}
+        />
       </>
     );
   }
@@ -89,7 +108,7 @@ it('loads and shows shards in the emulator order, with status, range and parent'
       shards.findColumnHeaders().map((_, column) => shards.findBodyCell(row + 1, column + 1)?.getElement().textContent),
     ),
   ).toEqual([
-    ['z-shard', 'Closed', '10 to 99', 'parent'],
+    ['z-shard', 'Closed', '10 to 99', 'parent, other-parent'],
     ['a-shard', 'Open', '0 to 9', '-'],
   ]);
 });
@@ -143,7 +162,23 @@ it.each<[RequestFailure, AreaConnection['result'], RegExp]>([
   const part = within(table().getElement());
   expect(await part.findByRole('alert')).toHaveTextContent(message);
   expect(screen.getByText('Stream details')).toBeVisible();
-  fireEvent.click(part.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(part.getByRole('button', { name: 'Retry' }));
   expect(await part.findByText(first.id)).toBeVisible();
   expect(list).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['ACTIVE', 'PROVISIONED', undefined],
+  ['UPDATING', 'PROVISIONED', 'Available once the stream is active.'],
+  ['FUTURE_STATUS', 'PROVISIONED', 'Available once the stream is active.'],
+  ['ACTIVE', 'FUTURE_MODE', 'Available on provisioned streams.'],
+  ['ACTIVE', 'ON_DEMAND', 'An on-demand stream manages its own shards.'],
+])('requires an active provisioned stream for both actions (%s %s)', (status, mode, reason) => {
+  open(status, undefined, mode);
+  for (const name of ['Split shard', 'Merge shards']) {
+    const action = screen.getByRole('button', { name });
+    if (reason === undefined) expect(action).toBeEnabled();
+    else expect(action).toHaveAttribute('aria-disabled', 'true');
+  }
+  if (reason !== undefined) expect(screen.getByText(reason)).toBeVisible();
 });

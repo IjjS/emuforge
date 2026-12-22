@@ -24,8 +24,8 @@ import { isReady } from '../format';
 import { KINESIS_KEY } from '../queries';
 import type { RecordStart, ShardRecord } from '../records-api';
 import { useRecordsReader } from '../records-reader';
-import { listShards, STREAM_OPERATIONS, type StreamShard } from '../stream-api';
-import { shardStatusText } from '../stream-format';
+import { recordShardChoices } from '../shard-choices';
+import { listShards, type StreamShard } from '../stream-api';
 import { RecordDataView } from './record-data-view';
 
 const STARTS = [
@@ -138,12 +138,14 @@ export function RecordsSection({
   connection,
   name,
   status,
+  shardGeneration = 0,
   putUnavailable,
   onOpenPut,
 }: {
   connection: AreaConnection;
   name: string;
   status: string | undefined;
+  shardGeneration?: number;
   putUnavailable: boolean;
   onOpenPut: () => void;
 }) {
@@ -152,13 +154,14 @@ export function RecordsSection({
   const mount = useId();
   const reader = useRecordsReader(endpoint, name);
   const [chosen, setChosen] = useState<StreamShard>();
+  const [autoShard, setAutoShard] = useState<StreamShard | null>();
   const [start, setStart] = useState<(typeof STARTS)[number]>(STARTS[0]);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [fieldError, setFieldError] = useState<'shard' | 'date' | 'time'>();
   const shardSelectRef = useRef<SelectProps.Ref>(null);
   const firstPage = useQuery({
-    queryKey: [...KINESIS_KEY, 'records-first-shard-page', endpoint, name, mount],
+    queryKey: [...KINESIS_KEY, 'records-first-shard-page', endpoint, name, mount, shardGeneration],
     queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : listShards(endpoint, name, undefined, signal)),
     enabled: ready && endpoint !== undefined,
     staleTime: Infinity,
@@ -167,9 +170,12 @@ export function RecordsSection({
     refetchOnReconnect: false,
     refetchOnWindowFocus: false,
   });
-  const autoShard =
-    firstPage.data?.items.length === 1 && firstPage.data.next === undefined ? firstPage.data.items[0] : undefined;
-  const shard = chosen ?? autoShard;
+  // A refresh can change the only open shard. Keep the original read identity, including a closed parent.
+  if (autoShard === undefined && firstPage.data !== undefined) {
+    const { items, next } = firstPage.data;
+    setAutoShard(items.length === 1 && next === undefined ? (items[0] ?? null) : null);
+  }
+  const shard = chosen ?? autoShard ?? undefined;
 
   function resetRead() {
     setFieldError(undefined);
@@ -221,14 +227,7 @@ export function RecordsSection({
                   ariaLabel="Shard"
                   invalid={fieldError === 'shard' && !shard}
                   selectRef={shardSelectRef}
-                  source={{
-                    key: [...KINESIS_KEY, 'record-shard-choices', name],
-                    endpoint,
-                    operation: STREAM_OPERATIONS.listShards,
-                    readAgainOnOpen: true,
-                    read: (at, _text, token, signal) => listShards(at, name, token, signal),
-                    optionOf: ({ id, closed }) => ({ label: id, value: id, description: shardStatusText(closed) }),
-                  }}
+                  source={recordShardChoices(endpoint, name, shardGeneration)}
                   connection={connection}
                   things="shards"
                   placeholder="Choose a shard"
