@@ -422,18 +422,8 @@ it('reconciles versions and groups across engine changes, ignores late pages, re
 });
 
 it('describes allowed type directions and leaves unrelated edits usable when the type read fails', async () => {
-  cache.mockImplementation((command, signal) =>
-    command instanceof ListAllowedNodeTypeModificationsCommand
-      ? Promise.reject(refused('TypeLookupFailed', 'Type catalogue is unavailable'))
-      : replyCache(command, signal),
-  );
   await open();
   const dropdown = select(TYPE);
-  await act(async () => dropdown.openDropdown());
-  await screen.findByText(/Type catalogue is unavailable/);
-  await act(async () => dropdown.closeDropdown());
-  expect(chosen(TYPE)).toContain('cache.obsolete');
-  cache.mockImplementation(replyCache);
   await act(async () => dropdown.openDropdown());
   await waitFor(() =>
     expect(dropdown.findDropdown().findOptionByValue('cache.shared')?.getElement()).toHaveTextContent(
@@ -446,6 +436,15 @@ it('describes allowed type directions and leaves unrelated edits usable when the
     cache.mock.calls.find(([command]) => command instanceof ListAllowedNodeTypeModificationsCommand)?.[0].input,
   ).toEqual({ CacheClusterId: ID });
   await act(async () => dropdown.closeDropdown());
+  cache.mockImplementation((command, signal) =>
+    command instanceof ListAllowedNodeTypeModificationsCommand
+      ? Promise.reject(refused('TypeLookupFailed', 'Type catalogue is unavailable'))
+      : replyCache(command, signal),
+  );
+  await act(async () => dropdown.openDropdown());
+  await screen.findByText(/Type catalogue is unavailable/);
+  await act(async () => dropdown.closeDropdown());
+  expect(chosen(TYPE)).toContain('cache.obsolete');
   await choose(TOKEN_ACTION, 'SET');
   fill(TOKEN, 'synthetic-test-value');
   fireEvent.click(save());
