@@ -1,3 +1,4 @@
+import Box from '@cloudscape-design/components/box';
 import Header from '@cloudscape-design/components/header';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
@@ -9,7 +10,12 @@ const COLUMNS: TableProps.ColumnDefinition<PutBatchEntry>[] = [
     id: 'record',
     header: 'Record',
     isRowHeader: true,
-    cell: ({ record }) => <ValueText kind="fixed" value={String(record)} />,
+    cell: (entry) => (
+      <>
+        <ValueText kind="fixed" value={String(entry.record)} />
+        {isMissingPutResult(entry) && <Box color="text-status-warning">No result returned</Box>}
+      </>
+    ),
   },
   {
     id: 'shard',
@@ -26,12 +32,9 @@ const COLUMNS: TableProps.ColumnDefinition<PutBatchEntry>[] = [
   {
     id: 'error',
     header: 'Error',
-    cell: (entry) => {
-      if (isMissingPutResult(entry)) return 'No result returned';
-      return (
-        <ValueText kind="text" value={[entry.errorCode, entry.errorMessage].filter(Boolean).join(': ')} none="-" />
-      );
-    },
+    cell: ({ errorCode, errorMessage }) => (
+      <ValueText kind="text" value={[errorCode, errorMessage].filter(Boolean).join(': ')} none="-" />
+    ),
   },
 ];
 

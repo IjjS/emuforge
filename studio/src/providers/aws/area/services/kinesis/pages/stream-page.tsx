@@ -507,14 +507,21 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
             setPutOpen(undefined);
             setPutResults(entries);
             const noun = entries.length === 1 ? 'record' : 'records';
+            const missingCount = entries.filter(isMissingPutResult).length;
             const warn =
               (failedCount ?? 0) > 0 ||
-              entries.some((entry) => entry.errorCode || entry.errorMessage || isMissingPutResult(entry));
+              missingCount > 0 ||
+              entries.some((entry) => entry.errorCode || entry.errorMessage);
+            const summary = `${entries.length} ${noun} submitted. Failed records: ${failedCount ?? 'Not reported'}.`;
+            const missingSubject = missingCount === 1 ? 'record has' : 'records have';
             flash.show(
               [
                 {
                   type: warn ? 'warning' : 'success',
-                  content: `${entries.length} ${noun} submitted. Failed records: ${failedCount ?? 'Not reported'}.`,
+                  content:
+                    missingCount === 0
+                      ? summary
+                      : `${summary} ${missingCount} ${missingSubject} no result. See Put results.`,
                 },
               ],
               (retire) => {
