@@ -5,6 +5,7 @@ import { POLICY_SCREENS } from './screens/policies';
 import { REPOSITORIES_SCREENS } from './screens/repositories';
 import { REPOSITORY_SCREENS } from './screens/repository';
 import { RULE_SCREENS } from './screens/rules';
+import { TEMPLATE_SCREENS } from './screens/templates';
 
 export { NAVIGATION } from './screens/repositories';
 
@@ -15,4 +16,5 @@ export const SCREENS: readonly ServiceScreen[] = [
   ...POLICY_SCREENS,
   IMAGE_SCREEN,
   ...RULE_SCREENS,
+  ...TEMPLATE_SCREENS,
 ];
