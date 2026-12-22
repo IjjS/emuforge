@@ -15,6 +15,7 @@
   "dependencies": {
     "@aws-sdk/client-api-gateway": "3.1161.0",
     "@aws-sdk/client-apigatewayv2": "3.1161.0",
+    "@aws-sdk/client-appsync": "3.1161.0",
     "@aws-sdk/client-cloudformation": "3.1161.0",
     "@aws-sdk/client-cloudwatch": "3.1161.0",
     "@aws-sdk/client-cloudwatch-logs": "3.1161.0",
