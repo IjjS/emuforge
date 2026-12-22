@@ -340,7 +340,7 @@ it('removes by lookup and tag only, reloads the digest, and refreshes the listin
       .filter(([operation]) => operation === 'DescribeImages' || operation === 'BatchDeleteImage')
       .slice(1),
   ).toEqual([
-    ['DescribeImages', { repositoryName: name, imageIds: [{ ...imageId, imageTag: 'two' }] }],
+    ['DescribeImages', { repositoryName: name, imageIds: [imageId] }],
     ['BatchDeleteImage', { repositoryName: name, imageIds: [{ imageTag: 'two' }] }],
     ['DescribeImages', { repositoryName: name, imageIds: [imageId] }],
   ]);
@@ -417,21 +417,35 @@ it.each(['before', 'after'] as const)(
   },
 );
 
-it('keeps the moved-tag dialog open, skips deletion, and refreshes the tags', async () => {
-  readImage
-    .mockResolvedValueOnce(row())
-    .mockRejectedValueOnce(notFound)
-    .mockResolvedValueOnce(row(['one']));
-  open();
-  const dialog = await openRemoval();
-  confirm(dialog);
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-    'Tag two no longer names this image. Nothing was removed.',
-  );
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove tag two' })).not.toBeInTheDocument());
-  expect(deleteTag).not.toHaveBeenCalled();
-  expect(readImage).toHaveBeenCalledTimes(3);
-});
+it.each([
+  ['the tag is absent', () => Promise.resolve(row(['one']))],
+  ['the digest is not found', () => Promise.reject(notFound)],
+] as const)(
+  'keeps the moved-tag dialog open, skips deletion, and refreshes the tags when %s',
+  async (_case, lookup) => {
+    readImage
+      .mockResolvedValueOnce(row())
+      .mockImplementationOnce(lookup)
+      .mockResolvedValueOnce(row(['one']));
+    open();
+    const dialog = await openRemoval();
+    confirm(dialog);
+    await waitFor(() =>
+      expect(createWrapper(dialog).findAlert()?.findContent().getElement()).toHaveTextContent(
+        'Tag two no longer names this image. Nothing was removed.',
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove tag two' })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Remove tag one' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Remove tag two?' })).toBe(dialog);
+    expect(deleteTag).not.toHaveBeenCalled();
+    expect(commands().filter(([operation]) => operation === 'DescribeImages')).toEqual([
+      ['DescribeImages', { repositoryName: name, imageIds: [imageId] }],
+      ['DescribeImages', { repositoryName: name, imageIds: [imageId] }],
+      ['DescribeImages', { repositoryName: name, imageIds: [imageId] }],
+    ]);
+  },
+);
 
 it.each([
   ['lookup', 'DescribeImages', unavailable, 'Not implemented by the emulator', true],
