@@ -144,7 +144,7 @@ function ReplicationSection({ connection }: { connection: AreaConnection }) {
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button
-                ariaLabel="Refresh"
+                ariaLabel="Refresh replication"
                 iconName="refresh"
                 disabled={readUnavailable}
                 disabledReason={readUnavailable ? 'DescribeRegistry is unavailable.' : undefined}
