@@ -837,23 +837,43 @@ it('preserves ordered full batch results after dismissing the success flash and 
   expect(readRecords).toHaveBeenCalledTimes(1);
 });
 
-it('warns for a missing batch result even when the emulator reports zero failures', async () => {
+it.each([
+  [1, '2 records submitted. Failed records: 0. 1 record has no result. See Put results.'],
+  [2, '3 records submitted. Failed records: 0. 2 records have no result. See Put results.'],
+])('announces %i missing batch results while preserving the reported zero failures', async (missing, message) => {
+  const missingEntries = Array.from({ length: missing }, (_, index) => ({ record: index + 2 }));
   vi.mocked(putRecords).mockResolvedValueOnce({
     failedCount: 0,
-    entries: [{ record: 1, shardId: 'shard-5', sequenceNumber: '991' }, { record: 2 }],
+    entries: [{ record: 1, shardId: 'shard-5', sequenceNumber: '991' }, ...missingEntries],
   });
   open();
-  await submitBatch(['first', 'second']);
-  const message = '2 records submitted. Failed records: 0.';
+  await submitBatch(['first', ...missingEntries.map(({ record }) => `record-${record}`)]);
   await findFlash(message);
   const warnings = createWrapper().findFlashbar()?.findItemsByType('warning');
   expect(warnings).toHaveLength(1);
   expect(warnings?.[0]?.findContent()?.getElement()).toHaveTextContent(message);
   const results = within(screen.getByRole('table', { name: 'Put results' }));
-  const [, first, second] = results.getAllByRole('row');
+  const [, first, ...missingRows] = results.getAllByRole('row');
   expect(first).toHaveTextContent('1shard-5991');
-  expect(second).toHaveTextContent('2--No result returned');
+  expect(missingRows).toHaveLength(missing);
+  for (const [index, row] of missingRows.entries()) {
+    expect(row.firstElementChild).toHaveTextContent(`${index + 2}No result returned`);
+  }
   expect(putRecords).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the base warning for a complete batch response with a failed entry', async () => {
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 1,
+    entries: [{ record: 1, errorCode: 'Throttled', errorMessage: 'Try later' }],
+  });
+  open();
+  await submitBatch(['first']);
+  await findFlash('1 record submitted. Failed records: 1.');
+  expect(createWrapper().findFlashbar()?.findItemsByType('warning')).toHaveLength(1);
+  const results = within(screen.getByRole('table', { name: 'Put results' }));
+  expect(results.getByText('Throttled: Try later')).toBeVisible();
+  expect(results.queryByText('No result returned')).not.toBeInTheDocument();
 });
 
 it('keeps a mixed response and the missing position, uses the reported failure count, and clears on stream switch', async () => {
@@ -867,7 +887,7 @@ it('keeps a mixed response and the missing position, uses the reported failure c
   });
   const router = open();
   await submitBatch(['first', 'second', 'third']);
-  const message = '3 records submitted. Failed records: 2.';
+  const message = '3 records submitted. Failed records: 2. 1 record has no result. See Put results.';
   await findFlash(message);
   expect(createWrapper().findFlashbar()?.findItemsByType('warning')).toHaveLength(1);
   const results = within(screen.getByRole('table', { name: 'Put results' }));
@@ -875,7 +895,7 @@ it('keeps a mixed response and the missing position, uses the reported failure c
   expect(first).toHaveTextContent('1shard-5991');
   expect(second).toHaveTextContent('2--Throttled: <b>Try later</b>');
   expect(second?.querySelector('b')).toBeNull();
-  expect(third).toHaveTextContent('3--No result returned');
+  expect(third?.firstElementChild).toHaveTextContent('3No result returned');
   expect(putRecords).toHaveBeenCalledTimes(1);
   await act(() => router.navigate(`${streamPath}?name=payments`));
   expect(screen.queryByRole('table', { name: 'Put results' })).not.toBeInTheDocument();
