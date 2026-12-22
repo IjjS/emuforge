@@ -23,6 +23,7 @@ import {
 import { DEPTH, RESOLVERS } from './validation';
 
 interface SettingsProps {
+  create: boolean;
   state: FieldState;
   connection: AreaConnection;
   value: AppSyncDraft;
@@ -33,14 +34,21 @@ interface SettingsProps {
 const booleanOption = (value: boolean | undefined) => (value === undefined ? undefined : value ? 'true' : 'false');
 const booleanValue = (option: 'true' | 'false' | undefined) => (option === undefined ? undefined : option === 'true');
 
-export function SettingsFields({ state, connection, value, initial, onChange }: SettingsProps) {
+export function SettingsFields({ create, state, connection, value, initial, onChange }: SettingsProps) {
   const { logConfig, enhancedMetricsConfig } = value;
   const roles = appSyncRoleChoices(connection.engineOrigin);
   return (
     <>
       <Container
         header={
-          <Header variant="h2" description={OMIT_EMPTY_SETTINGS}>
+          <Header
+            variant="h2"
+            description={
+              create
+                ? OMIT_EMPTY_SETTINGS
+                : 'The update omits cleared settings, removing the execution role or restoring the defaults for tracing, introspection, and limits.'
+            }
+          >
             Execution and query settings
           </Header>
         }
@@ -107,7 +115,14 @@ export function SettingsFields({ state, connection, value, initial, onChange }: 
 
       <Container
         header={
-          <Header variant="h2" description={OMIT_EMPTY_SETTINGS}>
+          <Header
+            variant="h2"
+            description={
+              create
+                ? OMIT_EMPTY_SETTINGS
+                : 'The update omits cleared logging settings. Turning off logging removes its configuration, and clearing verbose content restores its default.'
+            }
+          >
             Logging
           </Header>
         }

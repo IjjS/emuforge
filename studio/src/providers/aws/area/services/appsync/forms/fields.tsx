@@ -206,7 +206,14 @@ export function AppSyncFields({
           </SpaceBetween>
         </SpaceBetween>
       </Container>
-      <SettingsFields state={state} connection={connection} value={value} initial={initial} onChange={patch} />
+      <SettingsFields
+        create={create}
+        state={state}
+        connection={connection}
+        value={value}
+        initial={initial}
+        onChange={patch}
+      />
       {create && (
         <TagsField
           rows={value.tags}
