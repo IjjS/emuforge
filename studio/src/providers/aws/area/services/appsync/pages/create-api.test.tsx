@@ -430,7 +430,7 @@ it('resets on a target change and ignores the old completion', async () => {
   expect(create.mock.calls[0]?.[1].aborted).toBe(true);
   await act(() => pending.resolve(graphqlApi()));
   expect(router.state.location.pathname).toBe(CREATE_API_PATH);
-  expect(screen.queryByRole('list', { name: 'Notifications' })?.textContent).not.toContain(
+  expect(screen.queryByRole('list', { name: 'Notifications' })?.textContent ?? '').not.toContain(
     'GraphQL API Catalog created.',
   );
   expect(get).not.toHaveBeenCalled();
@@ -471,7 +471,7 @@ it.each(failures)('retains the form on create failure %#', async (failure, heade
   expect(field('Key')).toHaveValue('key');
   expect(dropdown('Visibility').findTrigger().getElement()).toHaveTextContent('PRIVATE');
   expect(router.state.location.pathname).toBe(CREATE_API_PATH);
-  expect(screen.queryByRole('list', { name: 'Notifications' })?.textContent).not.toContain(
+  expect(screen.queryByRole('list', { name: 'Notifications' })?.textContent ?? '').not.toContain(
     'GraphQL API Catalog created.',
   );
   expect(get).not.toHaveBeenCalled();

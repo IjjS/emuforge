@@ -187,7 +187,7 @@ async function expectUpdated() {
 }
 
 function expectNoUpdateResult() {
-  expect(screen.queryByRole('list', { name: 'Notifications' })?.textContent).not.toContain(SUCCESS);
+  expect(screen.queryByRole('list', { name: 'Notifications' })?.textContent ?? '').not.toContain(SUCCESS);
 }
 
 function expectEditFrame() {
@@ -427,7 +427,9 @@ it('replaces modes, provider order and held choices while clearing optional sett
   pick('Primary authentication mode', 'API_KEY');
   pick('Primary authentication mode', 'AWS_IAM');
   pick('Primary authentication mode', 'OPENID_CONNECT');
-  enter('Issuer', 'inactive');
+  const [primaryIssuer, additionalIssuer] = screen.getAllByRole('textbox', { name: 'Issuer' });
+  expect(additionalIssuer).toBe(field('Issuer', provider(1)));
+  fireEvent.change(present(primaryIssuer, 'primary issuer'), { target: { value: 'inactive' } });
   pick('Primary authentication mode', 'AWS_LAMBDA');
   await pickHeld('Lambda authorizer', FUNCTION);
   pick('Primary authentication mode', 'AMAZON_COGNITO_USER_POOLS');
