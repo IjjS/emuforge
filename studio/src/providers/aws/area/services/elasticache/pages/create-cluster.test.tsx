@@ -391,6 +391,10 @@ it.each([
   const { router } = await open();
   await required(engine, version);
   fill(LABELS.id, id);
+  expect(screen.getAllByText('Leave this setting out of the request.', { exact: false })).toHaveLength(1);
+  expect(screen.getAllByText('Do not send a value.', { exact: false })).toHaveLength(1);
+  expect(chosen(LABELS.param)).toBe('Use default');
+  expect(chosen(LABELS.subnet)).toBe('None');
   press();
   await screen.findByText(`Creation requested for ${id.toLowerCase()}.`);
   expect(router.state.location.pathname).toBe(clusterPath(id.toLowerCase()));

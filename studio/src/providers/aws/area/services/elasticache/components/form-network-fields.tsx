@@ -7,7 +7,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import type { SecurityGroupChoice } from '../../../components/security-group-choices';
 import { discoveryTypesFor, networkTypesFor, securityGroupsShareVpc, type SubnetGroupChoice } from '../choice-api';
 import { clusterSecurityGroupChoices, subnetGroupChoices } from '../choice-sources';
-import { NONE, USE_DEFAULT } from '../form-options';
+import { CREATE_USE_DEFAULT, NONE } from '../form-options';
 import { FormOptionField } from './form-option-field';
 
 const NETWORK = [
@@ -38,7 +38,6 @@ export function SubnetGroupField({
         things="subnet groups"
         none="No subnet groups available"
         fixed={NONE.label}
-        fixedDescription={NONE.description}
         value={value}
         onChange={onChange}
       />
@@ -109,7 +108,7 @@ export function NetworkTypeField({
     <FormOptionField
       label="Network type - optional"
       options={NETWORK.filter(({ value }) => networkTypesFor(subnet).includes(value))}
-      fixed={USE_DEFAULT}
+      fixed={CREATE_USE_DEFAULT}
       value={value}
       onChange={onChange}
     />
@@ -138,7 +137,7 @@ export function DiscoveryField({
       keepUnlisted={!creating}
       placeholder={creating ? undefined : 'Choose IP discovery'}
       options={DISCOVERY.filter(({ value }) => discoveryTypesFor(network, subnet).includes(value))}
-      {...(creating ? { fixed: USE_DEFAULT } : {})}
+      {...(creating ? { fixed: CREATE_USE_DEFAULT } : {})}
       value={value}
       onChange={onChange}
     />
