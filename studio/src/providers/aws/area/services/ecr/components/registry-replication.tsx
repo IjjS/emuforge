@@ -15,7 +15,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
-import { PUT_REPLICATION, putReplication, type ReplicationRead } from '../registry-replication-api';
+import { DESCRIBE_REGISTRY, PUT_REPLICATION, putReplication, type ReplicationRead } from '../registry-replication-api';
 import { invalidateReplication, useReplication } from '../registry-replication-queries';
 import { ReplicationDialog } from './registry-replication-dialog';
 import { ReplicationReadFeedback } from './registry-replication-feedback';
@@ -147,7 +147,9 @@ function ReplicationSection({ connection }: { connection: AreaConnection }) {
                 ariaLabel="Refresh replication"
                 iconName="refresh"
                 disabled={readUnavailable}
-                disabledReason={readUnavailable ? 'DescribeRegistry is unavailable.' : undefined}
+                disabledReason={
+                  readUnavailable ? `${DESCRIBE_REGISTRY} is not implemented by the emulator.` : undefined
+                }
                 onClick={read.refresh}
               />
               <Button
@@ -155,7 +157,7 @@ function ReplicationSection({ connection }: { connection: AreaConnection }) {
                 disabled={read.data === undefined || writeUnavailable}
                 disabledReason={
                   writeUnavailable
-                    ? 'PutReplicationConfiguration is unavailable.'
+                    ? `${PUT_REPLICATION} is not implemented by the emulator.`
                     : 'Replication settings must load first.'
                 }
                 onClick={handleEdit}

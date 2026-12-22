@@ -409,7 +409,9 @@ it('names an unavailable read and leaves Refresh disabled on 501', async () => {
   mount();
   expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
   expect(screen.getByText(/501 Not Implemented for DescribeRegistry/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Refresh replication' })).toHaveAttribute('aria-disabled', 'true');
+  const refreshAction = screen.getByRole('button', { name: 'Refresh replication' });
+  expect(refreshAction).toHaveAttribute('aria-disabled', 'true');
+  expect(refreshAction).toHaveAccessibleDescription('DescribeRegistry is not implemented by the emulator.');
   expect(screen.getByRole('button', { name: 'Edit replication' })).toHaveAttribute('aria-disabled', 'true');
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 });
@@ -482,12 +484,33 @@ it('names the write operation on 501 and leaves its action unavailable', async (
   fireEvent.click(save());
   expect(await body.findByRole('alert')).toHaveTextContent(/501 Not Implemented for PutReplicationConfiguration/);
   expect(save()).toHaveAttribute('aria-disabled', 'true');
+  expect(save()).toHaveAccessibleDescription('PutReplicationConfiguration is not implemented by the emulator.');
   fireEvent.click(save());
   expect(put).toHaveBeenCalledTimes(1);
   fireEvent.click(body.getByRole('button', { name: 'Cancel' }));
   expect(screen.getByRole('button', { name: 'Edit replication' })).toHaveAccessibleDescription(
-    'PutReplicationConfiguration is unavailable.',
+    'PutReplicationConfiguration is not implemented by the emulator.',
   );
+});
+
+it('names the unavailable write on the clear rules confirmation', async () => {
+  read.mockResolvedValue(registry([rule([destination()])]));
+  put.mockRejectedValueOnce(refusal('NotImplemented', 501, 'Unavailable'));
+  mount();
+  const body = await openEditor();
+  fireEvent.click(body.getByRole('button', { name: 'Remove rule 1' }));
+  fireEvent.click(save());
+  const confirmation = within(screen.getByRole('dialog', { name: clearTitle }));
+  enter(textField('To confirm, type “clear” in the field.', confirmation), 'clear');
+  const clear = confirmation.getByRole('button', { name: 'Clear rules' });
+  fireEvent.click(clear);
+  expect(await confirmation.findByRole('alert')).toHaveTextContent(
+    /501 Not Implemented for PutReplicationConfiguration/,
+  );
+  expect(clear).toHaveAttribute('aria-disabled', 'true');
+  expect(clear).toHaveAccessibleDescription('PutReplicationConfiguration is not implemented by the emulator.');
+  fireEvent.click(clear);
+  expectWrite([]);
 });
 
 it.each(['stale first', 'fresh first', 'read failure'])(
