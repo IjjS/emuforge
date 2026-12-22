@@ -12,7 +12,12 @@ type Timer = ReturnType<typeof setTimeout>;
 
 function withReplacement(
   clock: Clock,
-  verify: (timers: { entry: Timer[]; independent: Timer; cancelled: unknown[] }) => void,
+  verify: (timers: {
+    entry: Timer[];
+    independent: Timer;
+    onIndependentTimeout: () => void;
+    cancelled: unknown[];
+  }) => void,
 ): void {
   if (clock === 'held') vi.useFakeTimers();
   vi.stubGlobal('matchMedia', (media: string) => ({
@@ -37,7 +42,8 @@ function withReplacement(
     expect(replacement?.findItemById('replacement')?.findContent()?.getElement()).toHaveTextContent(
       'Replacement result',
     );
-    const independent = setTimeout(() => {}, entryDelay);
+    const onIndependentTimeout = vi.fn();
+    const independent = setTimeout(onIndependentTimeout, entryDelay);
 
     // The exit timer can have the same delay. Identify the entry callback by the state it sets.
     const entry = schedule.mock.calls.flatMap(([callback, delay], index) => {
@@ -53,7 +59,7 @@ function withReplacement(
     // Keep the whole observation synchronous so elapsed time cannot dispose of a timer.
     cleanupStudioTest();
     expect(wrapper.findFlashbar()).toBeNull();
-    verify({ entry, independent, cancelled: cancel.mock.calls.map(([handle]) => handle) });
+    verify({ entry, independent, onIndependentTimeout, cancelled: cancel.mock.calls.map(([handle]) => handle) });
   } finally {
     try {
       cleanupStudioTest();
@@ -77,7 +83,12 @@ it.each(clocks)('cancels a replacement Flashbar entry on the %s clock during cle
 });
 
 it.each(clocks)('leaves an independent timeout live on the %s clock during cleanup', (clock) => {
-  withReplacement(clock, ({ independent, cancelled }) => {
+  withReplacement(clock, ({ independent, onIndependentTimeout, cancelled }) => {
     expect(cancelled).not.toContain(independent);
+    expect(onIndependentTimeout).not.toHaveBeenCalled();
+    if (clock === 'held') {
+      vi.advanceTimersByTime(entryDelay);
+      expect(onIndependentTimeout).toHaveBeenCalledTimes(1);
+    }
   });
 });
