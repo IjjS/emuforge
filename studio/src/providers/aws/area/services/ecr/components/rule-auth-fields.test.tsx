@@ -234,10 +234,10 @@ it('keeps both starting values through later pages and only marks an unlisted va
     credentialArn: anotherSecret.ARN,
     customRoleArn: missingRole,
   });
-  expect(trigger(secrets())).toHaveTextContent(anotherSecret.Name);
+  expect(trigger(secrets()).textContent).toBe('Stored credential');
   expect(trigger(secrets())).not.toHaveTextContent(anotherSecret.ARN);
   expect(selectedArn(0)).toBe(anotherSecret.ARN);
-  expect(trigger(roles())).toHaveTextContent('not-listed');
+  expect(trigger(roles()).textContent).toBe('Stored role');
   expect(trigger(roles())).not.toHaveTextContent(missingRole);
   expect(selectedArn(1)).toBe(missingRole);
   expect(details(1)?.querySelector('wbr')).toBeInTheDocument();
@@ -245,10 +245,14 @@ it('keeps both starting values through later pages and only marks an unlisted va
   expect(sendRoles).not.toHaveBeenCalled();
 
   secrets().openDropdown();
-  fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+  const moreSecrets = await screen.findByRole('button', { name: 'Load more' });
+  expect(trigger(secrets()).textContent).toBe('Stored credential');
+  expect(details(0)).not.toHaveTextContent(NOT_IN_LIST);
+  fireEvent.click(moreSecrets);
   expect(selectedArn(0)).toBe(anotherSecret.ARN);
   expect(option(secrets(), '')).toBeUndefined();
   await waitFor(() => expect(option(secrets(), anotherSecret.ARN)).toBeInTheDocument());
+  await waitFor(() => expect(trigger(secrets()).textContent).toBe(anotherSecret.Name));
   expect(selectedArn(0)).toBe(anotherSecret.ARN);
   await selectValue(secrets(), anotherSecret.ARN);
   expect(selectedArn(0)).toBe(anotherSecret.ARN);
@@ -261,8 +265,28 @@ it('keeps both starting values through later pages and only marks an unlisted va
   const unlisted = await screen.findByText(NOT_IN_LIST);
   expect(details(1)).toContainElement(unlisted);
   expect(selectedArn(1)).toBe(missingRole);
-  expect(trigger(roles())).toHaveTextContent('not-listed');
+  expect(trigger(roles()).textContent).toBe('Stored role');
   await selectValue(roles(), anotherRole.Arn);
   expect(selectedArn(1)).toBe(anotherRole.Arn);
   expect(details(1)).not.toHaveTextContent(NOT_IN_LIST);
+});
+
+it('keeps the literal ARN and a neutral label for an unheld credential ending in my-secret', async () => {
+  const arn = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:ecr-pullthroughcache/my-secret';
+  sendSecrets.mockResolvedValueOnce({ SecretList: [secret], NextToken: 'next' }).mockResolvedValueOnce({
+    SecretList: [anotherSecret],
+  });
+  const { secrets, details, selectedArn } = open({ credentialArn: arn });
+  expect(trigger(secrets()).textContent).toBe('Stored credential');
+  expect(selectedArn(0)).toBe(arn);
+
+  secrets().openDropdown();
+  const more = await screen.findByRole('button', { name: 'Load more' });
+  expect(details(0)).not.toHaveTextContent(NOT_IN_LIST);
+  fireEvent.click(more);
+  const unlisted = await screen.findByText(NOT_IN_LIST);
+  expect(details(0)).toContainElement(unlisted);
+  expect(details(0)?.querySelector('wbr')).toBeInTheDocument();
+  expect(trigger(secrets()).textContent).toBe('Stored credential');
+  expect(selectedArn(0)).toBe(arn);
 });

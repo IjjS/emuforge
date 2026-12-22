@@ -128,7 +128,11 @@ function open() {
     await waitFor(() => expect(choice.findDropdown().findOptionByValue(value)).not.toBeNull());
     act(() => choice.selectOptionByValue(value));
   }
-  return { resources, select, choose, retarget: () => view.rerender(tree(1)) };
+  const labels = () =>
+    createWrapper(view.container)
+      .findAllFormFields()
+      .map((field) => field.findLabel()?.getElement());
+  return { resources, select, choose, labels, retarget: () => view.rerender(tree(1)) };
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -145,7 +149,7 @@ function fillRequired() {
 }
 
 it('marks optional fields, states constraints and reveals the first invalid field in input order', () => {
-  const { resources, select } = open();
+  const { resources, select, labels } = open();
   const trackReveal = (name: string) => {
     const input = field(name);
     const scroll = vi.fn(() => expect(input).toHaveFocus());
@@ -158,13 +162,13 @@ it('marks optional fields, states constraints and reveals the first invalid fiel
   const revealOptions = { block: 'center', inline: 'nearest', behavior: 'instant' };
   expect(resources).toHaveBeenCalledWith({ word: 'pull through cache rules' });
   const optionalMarkers = screen.getAllByText('- optional');
+  expect(optionalMarkers).toHaveLength(4);
   for (const marker of optionalMarkers) expect(marker).toBeVisible();
-  expect(optionalMarkers.map((marker) => marker.closest('label')?.textContent)).toEqual([
-    'Upstream registry - optional',
-    upstreamLabel,
-    'Credential ARN - optional',
-    'Custom role ARN - optional',
-  ]);
+  expect(
+    labels()
+      .map((label) => label?.textContent)
+      .filter((text) => text?.endsWith(' - optional')),
+  ).toEqual(['Upstream registry - optional', upstreamLabel, 'Credential ARN - optional', 'Custom role ARN - optional']);
   expect(select(0).findTrigger().getElement()).toHaveAccessibleName(
     expect.stringMatching(/^Upstream registry - optional /),
   );
