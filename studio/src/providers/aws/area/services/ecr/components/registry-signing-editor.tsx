@@ -67,7 +67,7 @@ export function RegistrySigningEditor({
   }, [clearing]);
 
   const valid = draft.every(
-    ({ profile, filters }) => profile !== undefined && filters.every((filter) => filter.trim() !== ''),
+    ({ profile, filters }) => profile !== undefined && filters.every((filter) => filter !== ''),
   );
   const changed =
     mode === 'create' ||

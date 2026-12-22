@@ -7,7 +7,6 @@ import {
   DELETE_SIGNING,
   deleteSigning,
   GET_SIGNING,
-  isSigningConfigurationMissing,
   PUT_SIGNING,
   putSigning,
   readSigning,
@@ -58,11 +57,9 @@ export function useChangeSigning(
       if (change.kind === 'save') {
         await putSigning(endpoint, change.rules, signal);
       } else {
-        try {
-          await deleteSigning(endpoint, signal);
-        } catch (error) {
-          const failure = failureOf(error, DELETE_SIGNING);
-          if (!isSigningConfigurationMissing(failure) || failure.kind !== 'other') throw error;
+        const deletion = await deleteSigning(endpoint, signal);
+        if (deletion.kind === 'missing') {
+          const { failure } = deletion;
           return { signal, missingReason: failure.message ?? failure.code };
         }
       }
