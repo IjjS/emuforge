@@ -147,7 +147,7 @@ it.each([
   const { dialog, field, submit } = await controls();
   type(field);
   fireEvent.click(submit);
-  const alert = await dialog.findByRole('alert');
+  const alert = await dialog.findByRole('group', { name: /ChangeResourceRecordSets/ });
   expect(alert).toHaveTextContent(CHANGE_RECORDS);
   expect(alert).toHaveTextContent(code);
   expect(alert).toHaveTextContent(message);
@@ -161,7 +161,7 @@ it('shows a 501 with the operation and prevents a second request', async () => {
   const { dialog, field, submit, cancel } = await controls();
   type(field);
   fireEvent.click(submit);
-  const alert = await dialog.findByRole('alert');
+  const alert = await dialog.findByRole('group', { name: /ChangeResourceRecordSets/ });
   expect(alert).toHaveTextContent('Not implemented by the emulator');
   expect(alert).toHaveTextContent(CHANGE_RECORDS);
   expect(submit).toBeDisabled();

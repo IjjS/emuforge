@@ -1,5 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -86,6 +86,9 @@ it('keeps an ordinary RemoveTargets refusal in the dialog without asking for a r
   confirm();
   await waitFor(() => expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent('RemoveTargets failed'));
   expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent('Removal refused');
+  expect(
+    within(dialog.getElement()).getByRole('group', { name: /RemoveTargets failed.*Removal refused/ }),
+  ).toHaveFocus();
   expect(onTargetsChanged).not.toHaveBeenCalled();
   expect(onDeleted).not.toHaveBeenCalled();
 });
@@ -107,6 +110,11 @@ it('shows one line per failed target and keeps the dialog open', async () => {
       ?.findAll('li')
       .map((entry) => entry.getElement().textContent),
   ).toEqual(['queue Denied: Queue target refused', 'topic Busy: Topic target busy']);
+  expect(
+    within(dialog.getElement()).getByRole('group', {
+      name: /RemoveTargets failed.*Queue target refused.*Topic target busy/,
+    }),
+  ).toHaveFocus();
   expect(onTargetsChanged).toHaveBeenCalledOnce();
   expect(onDeleted).not.toHaveBeenCalled();
 });
@@ -120,6 +128,9 @@ it('explains that the targets went when DeleteRule is refused', async () => {
     "The rule's targets were removed, but the rule was not deleted.",
   );
   expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent('Delete refused');
+  expect(
+    within(dialog.getElement()).getByRole('group', { name: /DeleteRule failed.*targets were removed.*Delete refused/ }),
+  ).toHaveFocus();
   expect(onTargetsChanged).toHaveBeenCalledOnce();
   expect(onDeleted).not.toHaveBeenCalled();
 });

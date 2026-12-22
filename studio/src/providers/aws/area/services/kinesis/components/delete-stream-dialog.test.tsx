@@ -221,6 +221,7 @@ it.each(['ResourceInUseException', 'ResourceNotFoundException', 'ValidationExcep
       expect(header).toBeVisible();
     });
     expect(content.findAlert()?.findContent().getElement()).toHaveTextContent(`${code}: The delete was refused.`);
+    expect(screen.getByRole('group', { name: /DeleteStream failed.*The delete was refused/ })).toHaveFocus();
     expect(field).toHaveValue('delete');
     expect(action).toBeEnabled();
     expect(deleted).not.toHaveBeenCalled();

@@ -7,6 +7,7 @@ import { useState } from 'react';
 
 import { refusalMessage, reportedServiceCode, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -22,25 +23,26 @@ interface ExclusionDialogProps {
   connection: AreaConnection;
   endpoint: string;
   pending: boolean;
-  failure: RequestFailure | undefined;
+  refusal: { failure: RequestFailure } | undefined;
   onSubmit: (arn: string) => void;
   onDismiss: () => void;
 }
 
 function ExclusionFailure({
-  failure,
+  refusal,
   endpoint,
   action,
 }: {
-  failure: RequestFailure;
+  refusal: { failure: RequestFailure };
   endpoint: string;
   action: ExclusionAction['kind'];
 }) {
+  const { failure } = refusal;
   const verb = action === 'register' ? 'register exclusion' : 'remove exclusion';
   const item = actionFailureItem(failure, verb, endpoint);
   const denied = failure.kind === 'access-denied';
   return (
-    <div role="alert">
+    <DialogRefusal occurrence={refusal}>
       <Alert type={item.type} header={failure.kind === 'not-implemented' ? item.header : `Could not ${verb}.`}>
         {denied ? (
           <CodeAndMessage code={reportedServiceCode(failure) ?? 'AccessDenied'} message={refusalMessage(failure)} />
@@ -52,7 +54,7 @@ function ExclusionFailure({
           </>
         )}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
 }
 
@@ -61,13 +63,13 @@ export function ExclusionsDialog({
   connection,
   endpoint,
   pending,
-  failure,
+  refusal,
   onSubmit,
   onDismiss,
 }: ExclusionDialogProps) {
   const [principal, setPrincipal] = useState<IamPrincipalChoice>();
-  const unavailable = failure?.kind === 'not-implemented';
-  const feedback = failure && <ExclusionFailure failure={failure} endpoint={endpoint} action={action.kind} />;
+  const unavailable = refusal?.failure.kind === 'not-implemented';
+  const feedback = refusal && <ExclusionFailure refusal={refusal} endpoint={endpoint} action={action.kind} />;
 
   if (action.kind === 'remove') {
     const arn = action.arn;

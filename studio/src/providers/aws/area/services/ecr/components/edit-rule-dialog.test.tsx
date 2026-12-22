@@ -296,8 +296,10 @@ it('keeps changed choices across a generic refusal and puts a missing secret bes
   await choose(0, secondSecret.ARN);
   await choose(1, secondRole.Arn);
   fireEvent.click(action());
-  expect(await withinModal().findByRole('alert')).toHaveTextContent(`${UPDATE_RULE} failed`);
-  expect(withinModal().getByRole('alert')).toHaveTextContent('<bad combination>');
+  expect(await withinModal().findByRole('group', { name: (name) => name.includes(UPDATE_RULE) })).toHaveTextContent(
+    `${UPDATE_RULE} failed`,
+  );
+  expect(withinModal().getByRole('group', { name: /<bad combination>/ })).toHaveTextContent('<bad combination>');
   fireEvent.click(action());
   const field = await withinModal().findByRole('button', { name: /Credential ARN/ });
   await waitFor(() => expect(field).toHaveAccessibleDescription(expect.stringContaining('<missing credential>')));
@@ -312,7 +314,9 @@ it('keeps a missing rule on save distinct from a missing credential', async () =
   open();
   await choose(0, secondSecret.ARN);
   fireEvent.click(action());
-  expect(await withinModal().findByRole('alert')).toHaveTextContent(`Rule ${prefix} not found`);
+  expect(
+    await withinModal().findByRole('group', { name: (name) => name.includes(`Rule ${prefix} not found`) }),
+  ).toHaveTextContent(`Rule ${prefix} not found`);
   expect(action()).toBeDisabled();
   expect(cancel()).toBeEnabled();
 });
@@ -327,9 +331,11 @@ it.each([DESCRIBE_RULES, UPDATE_RULE])('reports %s when the emulator returns 501
     await choose(0, secondSecret.ARN);
     fireEvent.click(action());
   }
-  expect(await withinModal().findByRole('alert')).toHaveTextContent(
-    `The emulator answered 501 Not Implemented for ${operation}`,
-  );
+  expect(
+    await (operation === DESCRIBE_RULES
+      ? withinModal().findByRole('alert')
+      : withinModal().findByRole('group', { name: /Not implemented by the emulator/ })),
+  ).toHaveTextContent(`The emulator answered 501 Not Implemented for ${operation}`);
   expect(action()).toBeDisabled();
   expect(cancel()).toBeEnabled();
   expect(unavailable).toHaveBeenCalledExactlyOnceWith(operation);
@@ -415,6 +421,65 @@ it('reports only a real submit before dispatch, even when the write is refused',
   fireEvent.click(action());
   expect(submitted).toHaveBeenCalledTimes(1);
   expect(submitted.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[0] ?? 0);
-  expect(await withinModal().findByRole('alert')).toHaveTextContent(`Rule ${prefix} not found`);
+  expect(
+    await withinModal().findByRole('group', { name: (name) => name.includes(`Rule ${prefix} not found`) }),
+  ).toHaveTextContent(`Rule ${prefix} not found`);
   expect(updated).not.toHaveBeenCalled();
+});
+
+it('announces each identical credential refusal through the field live region', async () => {
+  const failure = new RequestError({
+    kind: 'other',
+    operation: UPDATE_RULE,
+    code: 'SecretNotFoundException',
+    message: 'The selected credential no longer exists.',
+  });
+  save.mockRejectedValue(failure);
+  open();
+  await choose(0, secondSecret.ARN);
+  const dialog = await modal();
+  const field = choice(0).findTrigger().getElement();
+  const submit = action();
+  const refusal =
+    /UpdatePullThroughCacheRule failed.*SecretNotFoundException.*The selected credential no longer exists/;
+  const liveRegions = () => Array.from(document.querySelectorAll('[aria-live="assertive"]'));
+  const initialRegions = liveRegions();
+
+  vi.useFakeTimers();
+  try {
+    for (const submission of [1, 2]) {
+      await act(async () => {
+        submit.focus();
+        fireEvent.click(submit);
+      });
+      const region = liveRegions().find((element) => !initialRegions.includes(element));
+      expect(region).toBeDefined();
+      if (!region) throw new Error('Missing the field announcement region.');
+      expect(region).toBeEmptyDOMElement();
+      expect(region.closest('[aria-hidden="true"], [inert]')).toBeNull();
+      expect(dialog.closest('[aria-modal="true"]') === null || dialog.contains(region)).toBe(true);
+      await act(async () => vi.runOnlyPendingTimersAsync());
+      expect(liveRegions().filter((element) => refusal.test(element.textContent ?? ''))).toEqual([region]);
+      expect(submit).toHaveFocus();
+      expect(save).toHaveBeenCalledTimes(submission);
+      expect(field).toHaveAccessibleDescription(expect.stringMatching(refusal));
+      expect(field).toHaveAccessibleDescription(expect.stringContaining(secondSecret.ARN));
+    }
+    const previous = liveRegions().find((element) => refusal.test(element.textContent ?? ''));
+    const updates = vi.fn();
+    const observer = new MutationObserver(updates);
+    if (!previous) throw new Error('Missing the last field announcement.');
+    observer.observe(previous, { subtree: true, childList: true, characterData: true });
+    try {
+      act(() => choice(1).openDropdown());
+      act(() => choice(1).closeDropdown());
+      await act(async () => vi.runOnlyPendingTimersAsync());
+      expect(updates).not.toHaveBeenCalled();
+      expect(liveRegions().filter((element) => refusal.test(element.textContent ?? ''))).toEqual([previous]);
+    } finally {
+      observer.disconnect();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });

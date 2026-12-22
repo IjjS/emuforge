@@ -4,6 +4,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import { refusalMessage, reportedNotImplementedMessage, type RequestFailure } from '../../../../../lib/aws/request';
 import { Code, CodeAndMessage, ReadFailure } from '../../components/failure-states';
+import { DialogRefusal } from '../../components/dialog-refusal';
 import type { FlashItem } from '../../components/page-flash';
 import { useFollow } from '../../components/use-follow';
 import { TEMPLATES_PATH } from './template-paths';
@@ -124,13 +125,16 @@ export function templateActionFailureItem({ failure, action, missing }: Template
   };
 }
 
-export function TemplateActionFailure(props: TemplateActionFailureProps) {
+export function TemplateActionFailure({ occurrence, ...props }: TemplateActionFailureProps & { occurrence?: object }) {
   const item = templateActionFailureItem(props);
-  return (
-    <div role="alert">
-      <Alert type={item.type} header={item.header}>
-        {item.content}
-      </Alert>
-    </div>
+  const alert = (
+    <Alert type={item.type} header={item.header}>
+      {item.content}
+    </Alert>
+  );
+  return occurrence === undefined ? (
+    <div role="alert">{alert}</div>
+  ) : (
+    <DialogRefusal occurrence={occurrence}>{alert}</DialogRefusal>
   );
 }

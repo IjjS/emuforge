@@ -147,7 +147,8 @@ it.each([
   drop.mockResolvedValueOnce(result);
   const { dialog, action, field, confirm } = await open();
   confirm();
-  const alert = await within(dialog).findByRole('alert');
+  const alert = await within(dialog).findByRole('group', { name: /BatchDeleteImage/ });
+  expect(alert).toHaveFocus();
   expect(alert).toHaveTextContent(operation);
   for (const message of messages) expect(alert).toHaveTextContent(message);
   expect(field).toHaveValue('delete');
@@ -166,7 +167,8 @@ it.each([
   drop.mockRejectedValueOnce(new RequestError(failure));
   const { dialog, action, field, confirm } = await open();
   confirm();
-  const alert = await within(dialog).findByRole('alert');
+  const alert = await within(dialog).findByRole('group', { name: /BatchDeleteImage/ });
+  expect(alert).toHaveFocus();
   expect(alert).toHaveTextContent(operation);
   for (const message of messages) expect(alert).toHaveTextContent(message);
   expect(field).toHaveValue('delete');

@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
@@ -28,19 +29,20 @@ export function DeleteEventBusDialog({
   const pageSignal = usePageSignal();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
-  const [refusal, setRefusal] = useState<RequestFailure>();
+  const [submission, setRefusal] = useState<{ failure: RequestFailure }>();
+  const refusal = submission?.failure;
   const operation = BUS_CHANGE_OPERATIONS.delete;
   const failure: RequestFailure | undefined = writeUnavailable ? { kind: 'not-implemented', operation } : refusal;
   const unavailable = failure?.kind === 'not-implemented';
   const item = failure && actionFailureItem(failure, operation, endpoint);
   const feedback = item && (
-    <div role="alert">
+    <DialogRefusal occurrence={submission}>
       <Alert type={item.type} header={item.header}>
         {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
           `${operation} failed. `}
         {item.content}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
 
   async function handleConfirm() {
@@ -54,7 +56,7 @@ export function DeleteEventBusDialog({
     } catch (error) {
       if (signal.aborted) return;
       const refusal = failureOf(error, operation);
-      setRefusal(refusal);
+      setRefusal({ failure: refusal });
       if (refusal.kind === 'not-implemented') onUnavailable();
       inFlight.current = false;
       setPending(false);

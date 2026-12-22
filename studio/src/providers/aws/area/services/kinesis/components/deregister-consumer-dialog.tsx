@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -34,7 +35,8 @@ export function DeregisterConsumerDialog({
   const pageSignal = usePageSignal();
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const unavailable = endpoint === undefined || failure?.kind === 'not-implemented';
   const operation = CONSUMER_OPERATIONS.deregisterConsumer;
   const item = failure === undefined ? undefined : actionFailureItem(failure, operation, endpoint);
@@ -44,13 +46,13 @@ export function DeregisterConsumerDialog({
 
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     const signal = pageSignal();
     try {
       await deregisterConsumer(endpoint, consumerArn, signal);
       if (!signal.aborted) onDeregistered(consumerName);
     } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, operation));
+      if (!signal.aborted) setRefusal({ failure: failureOf(error, operation) });
     } finally {
       inFlight.current = false;
       if (!signal.aborted) setPending(false);
@@ -90,12 +92,14 @@ export function DeregisterConsumerDialog({
           <ValueText kind="name" value={streamName} /> in your local emulator.
         </Box>
         {item !== undefined && (
-          <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
-            {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
-              <>{operation} got no answer. </>
-            )}
-            {item.content}
-          </Alert>
+          <DialogRefusal occurrence={refusal}>
+            <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
+              {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
+                <>{operation} got no answer. </>
+              )}
+              {item.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

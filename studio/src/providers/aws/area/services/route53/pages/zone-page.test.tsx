@@ -584,7 +584,7 @@ it('keeps the selected row and the existing reads after an edit refusal and Canc
   const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }));
   fireEvent.change(dialog.getByRole('textbox', { name: 'Value' }), { target: { value: '192.0.2.5' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
-  expect(await dialog.findByRole('alert')).toHaveTextContent(refusal.message);
+  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent(refusal.message));
   fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByText('192.0.2.2')).toBeVisible();

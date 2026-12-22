@@ -472,7 +472,7 @@ it.each(['edit', 'delete'] as const)(
     if (action === 'edit') await submitEdit();
     else await confirmDelete();
     const element = await dialog(action === 'edit' ? editName : deleteName);
-    expect(await within(element).findByRole('alert')).toHaveTextContent('Write refused');
+    expect(await within(element).findByRole('group', { name: /Write refused/ })).toHaveTextContent('Write refused');
     await act(async () => old.resolve({ kind: 'valid' }));
     expect(flashStatus()).not.toHaveTextContent('is valid.');
     expect(checked()).toHaveAccessibleName(prefix);
@@ -540,7 +540,11 @@ it.each([DESCRIBE_RULES, UPDATE_RULE, DELETE_RULE])(
     else if (operation === UPDATE_RULE) await submitEdit();
     else click('Edit');
     const element = await dialog(operation === DELETE_RULE ? deleteName : editName);
-    expect(await within(element).findByRole('alert')).toHaveTextContent(operation);
+    expect(
+      await (operation === DESCRIBE_RULES
+        ? within(element).findByRole('alert')
+        : within(element).findByRole('group', { name: /Not implemented by the emulator/ })),
+    ).toHaveTextContent(operation);
     fireEvent.click(within(element).getByRole('button', { name: 'Cancel' }));
     expect(button(operation === DELETE_RULE ? 'Delete' : 'Edit')).toHaveAttribute('aria-disabled', 'true');
     expect(button(operation === DELETE_RULE ? 'Edit' : 'Delete')).not.toHaveAttribute('aria-disabled', 'true');

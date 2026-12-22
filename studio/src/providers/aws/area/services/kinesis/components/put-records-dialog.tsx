@@ -96,7 +96,8 @@ export function PutRecordsDialog({
   const [rows, setRows] = useState(() => [newRow(0)]);
   const previousRowCount = useRef(rows.length);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const unsupported = failure?.kind === 'not-implemented';
   const unavailable = !ready || endpoint === undefined || unsupported;
 
@@ -117,7 +118,7 @@ export function PutRecordsDialog({
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       const result = await putRecords(
         endpoint,
@@ -129,7 +130,7 @@ export function PutRecordsDialog({
     } catch (error) {
       if (!signal.aborted) {
         const rejected = failureOf(error, OPERATION);
-        setFailure(rejected);
+        setRefusal({ failure: rejected });
         if (rejected.kind === 'not-implemented') onUnavailable();
       }
     } finally {
@@ -188,7 +189,7 @@ export function PutRecordsDialog({
       }
     >
       <SpaceBetween size="m">
-        {failure !== undefined && <RecordWriteFailure failure={failure} endpoint={endpoint} />}
+        {refusal !== undefined && <RecordWriteFailure refusal={refusal} endpoint={endpoint} />}
         <Box>Send 1 to 500 records in one request.</Box>
         <div ref={editor}>
           <SpaceBetween size="m">

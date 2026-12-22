@@ -7,6 +7,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf } from '../../../components/use-token-listing';
@@ -28,6 +29,7 @@ export function DeleteRestStageDialog({
   onSuccess: (stageName: string) => void;
 }) {
   const [typed, setTyped] = useState('');
+  const [submission, setSubmission] = useState(0);
   const remove = useDeleteRestStage(apiId, connection.engineOrigin, onSuccess);
   const failure = remove.isError ? failureOf(remove.error, DELETE_STAGE) : undefined;
   const alert = failure && actionFailureItem(failure, failure.operation, connection.engineOrigin);
@@ -39,6 +41,7 @@ export function DeleteRestStageDialog({
   };
   const handleDelete = () => {
     if (unavailable || remove.isPending) return;
+    setSubmission((previous) => previous + 1);
     remove.mutate(stageName);
   };
 
@@ -84,12 +87,14 @@ export function DeleteRestStageDialog({
           />
         </FormField>
         {alert && (
-          <Alert type={alert.type} header={alert.header}>
-            {(failure?.kind === 'emulator-did-not-answer' || failure?.kind === 'engine-did-not-answer') && (
-              <Box variant="strong">{failure.operation}</Box>
-            )}
-            {alert.content}
-          </Alert>
+          <DialogRefusal occurrence={submission}>
+            <Alert type={alert.type} header={alert.header}>
+              {(failure?.kind === 'emulator-did-not-answer' || failure?.kind === 'engine-did-not-answer') && (
+                <Box variant="strong">{failure.operation}</Box>
+              )}
+              {alert.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

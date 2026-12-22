@@ -248,7 +248,8 @@ describe('"Update service"', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(countInput(), { target: { value: '4' } });
     update(dialog);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: /The emulator did not update the service/ });
+    expect(alert).toHaveFocus();
     expect(text(alert)).toContain('The emulator did not update the service.');
     expect(text(alert)).toContain('UpdateService');
     expect(text(alert)).toContain('InvalidParameterException');

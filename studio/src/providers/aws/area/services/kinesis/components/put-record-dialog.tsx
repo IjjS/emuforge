@@ -32,7 +32,8 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
   const [value, setValue] = useState(EMPTY_RECORD);
   const [errors, setErrors] = useState<RecordErrors>({});
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const unavailable = !ready || endpoint === undefined || failure?.kind === 'not-implemented';
 
   const sizeRefused = failure?.kind === 'other' && failure.code === 'ValidationException';
@@ -49,7 +50,7 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       const { partitionKey, data, explicitHashKey } = value;
       const { shardId, sequenceNumber } = await putRecord(endpoint, name, partitionKey, data, signal, explicitHashKey);
@@ -57,7 +58,7 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
     } catch (error) {
       if (!signal.aborted) {
         const rejected = failureOf(error, OPERATION);
-        setFailure(rejected);
+        setRefusal({ failure: rejected });
         if (rejected.kind === 'not-implemented') onUnavailable();
       }
     } finally {
@@ -90,7 +91,7 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
       }
     >
       <SpaceBetween size="m">
-        {failure !== undefined && !sizeRefused && <RecordWriteFailure failure={failure} endpoint={endpoint} />}
+        {refusal !== undefined && !sizeRefused && <RecordWriteFailure refusal={refusal} endpoint={endpoint} />}
         <div ref={fields}>
           <RecordFields
             value={value}
@@ -100,7 +101,7 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
             onChange={(field: keyof RecordInput, next) => {
               setValue((current) => ({ ...current, [field]: next }));
               setErrors((current) => ({ ...current, [field]: undefined }));
-              if (field === 'data' && sizeRefused) setFailure(undefined);
+              if (field === 'data' && sizeRefused) setRefusal(undefined);
             }}
             onSubmit={() => void handlePut()}
           />

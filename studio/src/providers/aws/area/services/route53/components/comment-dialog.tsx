@@ -8,6 +8,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { updateZoneComment, UPDATE_ZONE_COMMENT } from '../zone-changes-api';
@@ -24,7 +25,8 @@ export function CommentDialog({ zoneId, comment, endpoint, onSaved, onDismiss }:
   const [value, setValue] = useState(comment ?? '');
   const [submitted, setSubmitted] = useState(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const inFlight = useRef(false);
   const field = useRef<TextareaProps.Ref>(null);
   const pageSignal = usePageSignal();
@@ -48,11 +50,11 @@ export function CommentDialog({ zoneId, comment, endpoint, onSaved, onDismiss }:
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       await updateZoneComment(endpoint, zoneId, value, signal);
     } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, operation));
+      if (!signal.aborted) setRefusal({ failure: failureOf(error, operation) });
       return;
     } finally {
       inFlight.current = false;
@@ -95,9 +97,11 @@ export function CommentDialog({ zoneId, comment, endpoint, onSaved, onDismiss }:
           <Textarea ref={field} value={value} readOnly={pending} onChange={({ detail }) => setValue(detail.value)} />
         </FormField>
         {item !== undefined && (
-          <Alert type={unavailable ? 'info' : 'error'} header={item.header}>
-            {item.content}
-          </Alert>
+          <DialogRefusal occurrence={refusal}>
+            <Alert type={unavailable ? 'info' : 'error'} header={item.header}>
+              {item.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

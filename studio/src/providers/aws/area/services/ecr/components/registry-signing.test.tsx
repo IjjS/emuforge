@@ -684,11 +684,17 @@ it.each(['save', 'delete'] as const)(
     fireEvent.click(submit);
     expect(await within(dialog).findByText('AccessDeniedException')).toBeVisible();
     expect(within(dialog).getByText(/Changes to this registry are denied/)).toBeVisible();
+    expect(
+      within(dialog).getByRole('group', {
+        name: /Could not .* signing configuration.*Changes to this registry are denied/,
+      }),
+    ).toHaveFocus();
     if (action === 'save') expect(within(dialog).getByText(address(first.arn))).toBeVisible();
     else expect(confirmText(dialog, 'delete')).toHaveValue('delete');
     fireEvent.click(submit);
     expect(await within(dialog).findByText('Not implemented by the emulator')).toBeVisible();
     expect(within(dialog).getByText(new RegExp(operation))).toBeVisible();
+    expect(within(dialog).getByRole('group', { name: /Not implemented by the emulator/ })).toHaveFocus();
     expect(submit).toBeDisabled();
     fireEvent.click(button('Cancel', dialog));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmDialog } from '../../../components/confirm-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -29,14 +30,15 @@ const SENTENCE =
 
 /** The failure in the dialog: inline elements only, since the dialog's body is a paragraph. */
 function Failure({
-  failure,
+  refusal,
   cluster,
   engineOrigin,
 }: {
-  failure: RequestFailure;
+  refusal: { failure: RequestFailure };
   cluster: string;
   engineOrigin?: string;
 }) {
+  const { failure } = refusal;
   const item =
     failure.kind === 'other'
       ? {
@@ -47,10 +49,10 @@ function Failure({
       : actionFailureItem(failure, `Deleting cluster ${cluster}`, engineOrigin);
   return (
     <Box variant="span" display="block" margin={{ top: 's' }}>
-      <span role="alert">
+      <DialogRefusal occurrence={refusal} as="span">
         <StatusIndicator type={item.type === 'info' ? 'info' : 'error'}>{item.header}</StatusIndicator>
         {item.content !== undefined && <> {item.content}</>}
-      </span>
+      </DialogRefusal>
     </Box>
   );
 }
@@ -64,7 +66,7 @@ function Dialog({
   const remove = useDeleteCluster(connection.engineOrigin);
   const pageSignal = usePageSignal();
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
   const [deleted, setDeleted] = useState(false);
 
   const handleConfirm = () => {
@@ -73,7 +75,7 @@ function Dialog({
     }
     const signal = pageSignal();
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     remove(cluster, signal).then(
       () => {
         if (signal.aborted) return;
@@ -84,7 +86,7 @@ function Dialog({
       (error: unknown) => {
         if (signal.aborted) return;
         setPending(false);
-        setFailure(failureOf(error, OPERATIONS.deleteCluster));
+        setRefusal({ failure: failureOf(error, OPERATIONS.deleteCluster) });
       },
     );
   };
@@ -96,9 +98,9 @@ function Dialog({
       body={
         <>
           {SENTENCE}
-          {failure !== undefined && (
+          {refusal !== undefined && (
             <Failure
-              failure={failure}
+              refusal={refusal}
               cluster={cluster}
               {...(connection.engineOrigin === undefined ? {} : { engineOrigin: connection.engineOrigin })}
             />

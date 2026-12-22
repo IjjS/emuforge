@@ -9,6 +9,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 
 import { reportedNotImplementedMessage, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ReadFailure, readFailureState } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
@@ -155,11 +156,11 @@ function UserDataDialog({
     >
       <SpaceBetween size="m">
         {refusal !== undefined && (
-          <div role="alert">
+          <DialogRefusal occurrence={refusal}>
             <Alert type="error" header={refusal.header} statusIconAriaLabel="Error">
               {refusal.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         {requiresStop && <Alert type="info">{STOP_REASON}</Alert>}
         {field}

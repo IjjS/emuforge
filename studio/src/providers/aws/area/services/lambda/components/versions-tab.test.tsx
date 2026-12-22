@@ -593,7 +593,7 @@ describe('Release actions', () => {
   it.each(actions)('%s shows the refusal and leaves the listings intact', async (operation) => {
     engine.handlers[operation] = () =>
       json({ message: 'The emulator refused the change' }, 409, 'ResourceConflictException');
-    renderTab();
+    const { replaceHealth } = renderTab();
     await waitForBothLists();
     const submit = await prepareAction(operation, 'live');
     submit.focus();
@@ -612,6 +612,16 @@ describe('Release actions', () => {
       if (operation === 'CreateAlias' || operation === 'UpdateAlias') {
         expect(targetSelect(dialog).findTrigger().getElement()).toHaveTextContent('2');
       }
+      submit.focus();
+      replaceHealth();
+      expect(submit).toHaveFocus();
+      fireEvent.click(submit);
+      await waitFor(() => {
+        expect(engine.count(operation)).toBe(2);
+        const repeated = expectInlineRefusal(dialog, operation, 'The emulator refused the change');
+        expect(repeated?.getElement()).toContainElement(document.activeElement as HTMLElement);
+      });
+      expectNoPageFlash();
       fireEvent.click(dialogButton('cancel', 'Cancel'));
       expect(PAGE.findModal()).toBeNull();
     }
