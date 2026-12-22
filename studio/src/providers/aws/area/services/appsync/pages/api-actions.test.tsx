@@ -223,7 +223,7 @@ it('starts both reads on overall refresh and keeps actions off until the new API
   await act(() => newTags.resolve(tagReply({ stage: 'new tag' })));
   expect(screen.queryByRole('button', { name: ADD })).not.toBeInTheDocument();
   await act(() => newDetail.resolve(detail({ ...API, name: 'New name' })));
-  expect(await screen.findByText('New name')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'New name', level: 1 })).toBeInTheDocument();
   expect(screen.getByText('new tag')).toBeInTheDocument();
 });
 
@@ -259,7 +259,7 @@ it('switches target while a delete is pending and discards its late result', asy
   await advance();
   expect(removeApi).toHaveBeenCalledTimes(1);
   await advance(5_000);
-  expect(screen.getByText('Second target API')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Second target API', level: 1 })).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await act(() => pending.resolve(EMPTY));
   expect(removeApi.mock.calls[0]?.[1].aborted).toBe(true);
@@ -289,7 +289,7 @@ it('keeps Delete usable during a pending and failed tag read, and retries tags i
   const failed = await screen.findByRole('alert');
   expect(button(ADD)).toBeDisabled();
   expect(button('Delete')).toBeEnabled();
-  expect(screen.getByText('Catalog')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Catalog', level: 1 })).toBeInTheDocument();
   press(ADD);
   expectNoWrites();
   press('Retry', failed);

@@ -34,6 +34,10 @@ function fieldValue(field: ReadField) {
 
 export function ReadFields({ fields }: { fields: ReadField[] }) {
   return (
-    <KeyValuePairs columns={2} items={fields.map((field) => ({ label: field.label, value: fieldValue(field) }))} />
+    <KeyValuePairs
+      columns={2}
+      minColumnWidth={220}
+      items={fields.map((field) => ({ label: field.label, value: fieldValue(field) }))}
+    />
   );
 }

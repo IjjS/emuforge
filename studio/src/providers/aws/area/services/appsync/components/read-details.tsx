@@ -17,10 +17,9 @@ function Identity({ api }: { api: GraphqlApi }) {
   return (
     <Container header={<Header variant="h2">API details</Header>}>
       <SpaceBetween size="m">
-        <KeyValuePairs columns={1} items={[{ label: 'API name', value: <ApiName name={api.name} /> }]} />
+        {!api.name && <KeyValuePairs columns={1} items={[{ label: 'API name', value: <ApiName name={api.name} /> }]} />}
         <ReadFields
           fields={[
-            { label: 'API ID', value: api.apiId, kind: 'name', copy: true },
             { label: 'ARN', value: api.arn, kind: 'address', copy: true },
             { label: 'API type', value: api.apiType },
             { label: 'Visibility', value: api.visibility },
@@ -42,6 +41,7 @@ function Endpoints({ dns, uris }: Pick<GraphqlApi, 'dns' | 'uris'>) {
       {kinds.length === 0 ? (
         <KeyValuePairs
           columns={2}
+          minColumnWidth={220}
           items={[
             { label: 'URIs', value: uris === undefined ? '-' : 'None' },
             { label: 'DNS records', value: dns === undefined ? '-' : 'None' },

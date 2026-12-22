@@ -117,17 +117,27 @@ it('returns to the landing when the navigation header is chosen', async () => {
 });
 
 it.each([
-  [GRAPHQL_APIS_PATH, 'GraphQL APIs'],
-  [graphqlApiPath('api-827'), 'api-827'],
-])('opens %s directly with the GraphQL APIs context', async (path, heading) => {
+  [GRAPHQL_APIS_PATH, 'GraphQL APIs', undefined],
+  [graphqlApiPath('api-827'), 'Catalog', 'Catalog'],
+  [graphqlApiPath('api-827'), 'api-827', ''],
+  [graphqlApiPath('api-827'), 'api-827', undefined],
+])('opens %s with heading and title %s (stored name %j)', async (path, heading, name) => {
   send.mockImplementation((command) =>
     Promise.resolve(
       command instanceof GetGraphqlApiCommand
-        ? { $metadata: {}, graphqlApi: { apiId: command.input.apiId } }
+        ? { $metadata: {}, graphqlApi: { apiId: command.input.apiId, name } }
         : { $metadata: {}, graphqlApis: [] },
     ),
   );
   renderApp(path);
+  if (path !== GRAPHQL_APIS_PATH) {
+    await screen.findByRole('heading', { name: 'API details' });
+    const detail = screen.getByRole('region', { name: heading });
+    const description = createWrapper(detail).findHeader()?.findDescription()?.getElement();
+    const identity = within(present(description, 'detail header description'));
+    expect(identity.getByText('api-827')).toBeInTheDocument();
+    expect(identity.getByRole('button', { name: 'Copy API ID' })).toBeInTheDocument();
+  }
   await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument());
   await waitFor(() => expect(document.title).toBe(`${heading} | EmuForge Studio`));
   const list = ['EmuForge', 'AWS', 'AppSync', 'GraphQL APIs'];

@@ -393,7 +393,7 @@ it('keeps creation success through tag and API refresh answers in reverse order'
   expect(screen.getByRole('list', { name: 'Notifications' })).toHaveTextContent('GraphQL API Catalog created.');
   await act(() => nextApi.resolve(graphqlApi('Updated externally')));
   expect(await screen.findByText('after refresh')).toBeInTheDocument();
-  expect(screen.getByText('Updated externally')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Updated externally', level: 1 })).toBeInTheDocument();
   expect(screen.getByRole('list', { name: 'Notifications' })).toHaveTextContent('GraphQL API Catalog created.');
 });
 
