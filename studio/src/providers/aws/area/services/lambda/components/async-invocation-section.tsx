@@ -46,7 +46,7 @@ export function AsyncInvocationSection({ name, connection, ready, reading }: Asy
                 disabledReason={editUnavailable ? 'Not implemented by the emulator' : undefined}
                 onClick={() => setInitial(settings)}
               >
-                {EDIT_ASYNC_INVOCATION}
+                {settings === null ? 'Set asynchronous invocation settings' : EDIT_ASYNC_INVOCATION}
               </Button>
             )
           }
