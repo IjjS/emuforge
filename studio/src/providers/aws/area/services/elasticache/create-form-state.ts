@@ -1,4 +1,4 @@
-import type { AZMode, CreateCacheClusterCommandInput, IpDiscovery, NetworkType } from '@aws-sdk/client-elasticache';
+import type { AZMode, IpDiscovery, NetworkType } from '@aws-sdk/client-elasticache';
 
 import type { SecurityGroupChoice } from '../../components/security-group-choices';
 import type { AvailabilityZone } from '../../lib/ec2-availability-zones';
@@ -16,7 +16,7 @@ import {
   type VersionChoice,
 } from './choice-api';
 import type { OrderedZones, Placement } from './components/form-placement-fields';
-import { clusterPort, positiveInteger } from './create-api';
+import { clusterPort, positiveInteger, type CreateClusterInput } from './create-api';
 
 export type CreateMode = 'standalone' | 'membership';
 
@@ -118,7 +118,7 @@ export function standaloneRequest(
   form: StandaloneFields,
   tags: readonly TagRow[],
   token: string,
-): CreateCacheClusterCommandInput {
+): CreateClusterInput {
   const memcached = isMemcached(form.engine?.Engine);
   const port = clusterPort(form.port);
   return {
@@ -148,6 +148,6 @@ export function standaloneRequest(
   };
 }
 
-export function membershipRequest(id: string, group: ReplicationGroupChoice): CreateCacheClusterCommandInput {
+export function membershipRequest(id: string, group: ReplicationGroupChoice): CreateClusterInput {
   return { CacheClusterId: id, ReplicationGroupId: group.ReplicationGroupId };
 }

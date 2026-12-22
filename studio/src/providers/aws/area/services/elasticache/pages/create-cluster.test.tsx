@@ -46,9 +46,11 @@ const catalog = [
   engineVersion('valkey', '8.0', 'valkey8', 'Valkey'),
 ];
 
+const customRedisGroup = 'custom  redis';
+
 const parameters = [
   { CacheParameterGroupName: 'extra-redis', CacheParameterGroupFamily: 'redis7', Description: 'Custom Redis group' },
-  { CacheParameterGroupName: 'custom-redis', CacheParameterGroupFamily: 'redis7' },
+  { CacheParameterGroupName: customRedisGroup, CacheParameterGroupFamily: 'redis7' },
   { CacheParameterGroupName: 'default.redis7.cluster.on', CacheParameterGroupFamily: 'redis7' },
   { CacheParameterGroupName: 'memcached-settings', CacheParameterGroupFamily: 'memcached1.6' },
   { CacheParameterGroupName: 'valkey-settings', CacheParameterGroupFamily: 'valkey8' },
@@ -575,8 +577,10 @@ it('checks each selected Redis parameter group by name across pages and blocks f
   expect(await screen.findByText('Checking parameter group')).toBeInTheDocument();
   press();
   expect(create).not.toHaveBeenCalled();
-  await choose(LABELS.param, 'custom-redis');
-  expect(await screen.findByText('Could not check parameter group custom-redis.')).toBeInTheDocument();
+  await choose(LABELS.param, customRedisGroup);
+  expect(
+    await screen.findByText(String.raw`Could not check parameter group custom\u0020\u0020redis.`),
+  ).toBeInTheDocument();
   await act(() => outdated.resolve({ Parameters: [{ ParameterName: 'cluster-enabled', ParameterValue: 'no' }] }));
   expect(screen.getByRole('button', { name: CREATE_CLUSTER_TITLE })).toBeDisabled();
   press('Retry');
@@ -587,10 +591,10 @@ it('checks each selected Redis parameter group by name across pages and blocks f
     cache.mock.calls.flatMap(([command]) => (command instanceof DescribeCacheParametersCommand ? [command.input] : [])),
   ).toEqual([
     { CacheParameterGroupName: 'extra-redis' },
-    { CacheParameterGroupName: 'custom-redis' },
-    { CacheParameterGroupName: 'custom-redis', Marker: 'params-next' },
-    { CacheParameterGroupName: 'custom-redis' },
-    { CacheParameterGroupName: 'custom-redis', Marker: 'params-next' },
+    { CacheParameterGroupName: customRedisGroup },
+    { CacheParameterGroupName: customRedisGroup, Marker: 'params-next' },
+    { CacheParameterGroupName: customRedisGroup },
+    { CacheParameterGroupName: customRedisGroup, Marker: 'params-next' },
   ]);
   await choose(LABELS.param, '');
   press();
@@ -961,7 +965,14 @@ it('announces acceptance at the returned ID through late list, detail, and rever
   ]);
 });
 
-it('keeps the accepted write visible when the returned cluster detail cannot be read', async () => {
+it.each([
+  { response: { CacheCluster: { CacheClusterId: 'demo' } }, target: 'demo' },
+  { response: { CacheCluster: { CacheClusterId: 'service-assigned' } }, target: 'service-assigned' },
+  { response: { CacheCluster: { CacheClusterId: '' } }, target: 'Demo' },
+  { response: { CacheCluster: {} }, target: 'Demo' },
+  { response: {}, target: 'Demo' },
+])('keeps the accepted write for $target visible when its detail cannot be read', async ({ response, target }) => {
+  create.mockResolvedValueOnce(response);
   cache.mockImplementation((command) =>
     command instanceof DescribeCacheClustersCommand
       ? Promise.reject(refusal('ReadFailed', 'Could not read the stored result.'))
@@ -970,8 +981,13 @@ it('keeps the accepted write visible when the returned cluster detail cannot be 
   const { router } = await open();
   await required();
   press();
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load cache cluster demo.');
-  expect(screen.getByText('Creation requested for demo.')).toBeInTheDocument();
-  expect(router.state.location.pathname).toBe(clusterPath('demo'));
-  expect(create).toHaveBeenCalledTimes(1);
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(`Could not load cache cluster ${target}.`);
+  expect(screen.getByText(`Creation requested for ${target}.`)).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(clusterPath(target));
+  expect(screen.queryByRole('button', { name: CREATE_CLUSTER_TITLE })).not.toBeInTheDocument();
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ CacheClusterId: 'Demo' }));
+  expect(
+    cache.mock.calls.flatMap(([command]) => (command instanceof DescribeCacheClustersCommand ? [command.input] : [])),
+  ).toEqual([{ CacheClusterId: target, ShowCacheNodeInfo: true }]);
 });

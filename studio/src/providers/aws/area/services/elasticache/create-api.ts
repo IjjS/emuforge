@@ -4,6 +4,7 @@ import { RequestError, sendRequest } from '../../../../../lib/aws/request';
 import { elasticacheClient } from './api';
 
 export const CREATE_CLUSTER = 'CreateCacheCluster';
+export type CreateClusterInput = CreateCacheClusterCommandInput & { CacheClusterId: string };
 
 export function isClusterId(value: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9-]{0,49}$/.test(value) && !value.endsWith('-') && !value.includes('--');
@@ -19,7 +20,7 @@ export function clusterPort(value: string): number | undefined {
   return port !== undefined && port <= 65535 ? port : undefined;
 }
 
-export async function createCluster(endpoint: string, input: CreateCacheClusterCommandInput, signal: AbortSignal) {
+export async function createCluster(endpoint: string, input: CreateClusterInput, signal: AbortSignal) {
   const command = new CreateCacheClusterCommand(input);
   try {
     const result = await sendRequest(
@@ -27,11 +28,7 @@ export async function createCluster(endpoint: string, input: CreateCacheClusterC
       (abortSignal) => elasticacheClient(endpoint).send(command, { abortSignal }),
       signal,
     );
-    const id = result.CacheCluster?.CacheClusterId;
-    if (!id || id.toLowerCase() !== input.CacheClusterId?.toLowerCase()) {
-      throw new RequestError({ kind: 'other', operation: CREATE_CLUSTER, code: 'Unexpected cluster ID' });
-    }
-    return id;
+    return result.CacheCluster?.CacheClusterId || input.CacheClusterId;
   } catch (error) {
     throw redactTokenFailure(error, input.AuthToken);
   }
