@@ -11,6 +11,7 @@ export interface Focusable {
 
 export interface FieldState {
   disabled: boolean;
+  pending: boolean;
   errors: Readonly<Record<string, string>>;
   bind: (path: string) => (element: Focusable | null) => void;
 }
@@ -45,6 +46,7 @@ export function TextField({
         ref={state.bind(path)}
         value={value ?? ''}
         disabled={state.disabled}
+        readOnly={state.pending}
         inputMode={numeric ? 'numeric' : 'text'}
         {...optional({ placeholder })}
         onChange={({ detail }) => onChange(detail.value)}
@@ -87,6 +89,7 @@ export function FixedField<T extends string>({
         selectedOption={selected}
         placeholder={`Choose ${label.toLowerCase()}`}
         disabled={state.disabled}
+        readOnly={state.pending}
         invalid={state.errors[path] !== undefined}
         triggerVariant={value === undefined ? 'label' : 'option'}
         onChange={({ detail }) => {

@@ -53,6 +53,7 @@ export function SettingsFields({ state, connection, value, initial, onChange }: 
             source={roles}
             selectRef={state.bind('mergedApiExecutionRoleArn')}
             disabled={state.disabled}
+            pending={state.pending}
             value={value.mergedApiExecutionRoleArn}
             starting={initial.mergedApiExecutionRoleArn}
             onChange={(mergedApiExecutionRoleArn) => onChange({ mergedApiExecutionRoleArn })}
@@ -115,6 +116,7 @@ export function SettingsFields({ state, connection, value, initial, onChange }: 
           <Toggle
             checked={logConfig !== undefined}
             disabled={state.disabled}
+            readOnly={state.pending}
             onChange={({ detail }) => onChange({ logConfig: detail.checked ? {} : undefined })}
           >
             Configure logging
@@ -136,6 +138,7 @@ export function SettingsFields({ state, connection, value, initial, onChange }: 
                 source={roles}
                 selectRef={state.bind('cloudWatchLogsRoleArn')}
                 disabled={state.disabled}
+                pending={state.pending}
                 error={state.errors.cloudWatchLogsRoleArn}
                 value={logConfig.cloudWatchLogsRoleArn}
                 starting={initial.logConfig?.cloudWatchLogsRoleArn}
@@ -163,6 +166,7 @@ export function SettingsFields({ state, connection, value, initial, onChange }: 
           <Toggle
             checked={enhancedMetricsConfig !== undefined}
             disabled={state.disabled}
+            readOnly={state.pending}
             onChange={({ detail }) => onChange({ enhancedMetricsConfig: detail.checked ? {} : undefined })}
           >
             Configure enhanced metrics

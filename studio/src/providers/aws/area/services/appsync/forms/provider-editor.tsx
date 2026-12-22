@@ -47,6 +47,7 @@ export function ProviderEditor({ path, primary, value, starting, onChange, state
             source={appSyncPoolChoices(connection.engineOrigin)}
             selectRef={state.bind(field('userPoolId'))}
             disabled={state.disabled}
+            pending={state.pending}
             error={state.errors[field('userPoolId')]}
             value={value.userPoolId}
             starting={start?.userPoolId}
@@ -123,6 +124,7 @@ export function ProviderEditor({ path, primary, value, starting, onChange, state
             source={appSyncLambdaChoices(connection.engineOrigin)}
             selectRef={state.bind(field('authorizerUri'))}
             disabled={state.disabled}
+            pending={state.pending}
             error={state.errors[field('authorizerUri')]}
             value={value.authorizerUri}
             starting={start?.authorizerUri}
