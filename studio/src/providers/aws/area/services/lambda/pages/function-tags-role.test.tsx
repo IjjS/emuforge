@@ -498,7 +498,8 @@ describe('Lambda tag refusals', () => {
 
 describe('Lambda execution role', () => {
   it('shows the copyable current ARN and fresh paged trusted choices with paths and descriptions', async () => {
-    const untrusted = role('untrusted', `arn:aws:iam::${ACCOUNT}:role/untrusted`, 'Used by EC2', 'ec2.amazonaws.com');
+    const untrustedArn = `arn:aws:iam::${ACCOUNT}:role/untrusted`;
+    const untrusted = role('untrusted', untrustedArn, 'Used by EC2', 'ec2.amazonaws.com');
     const [original, next] = engine.roles;
     engine.readRoles = (marker) =>
       marker === null
@@ -511,20 +512,26 @@ describe('Lambda execution role', () => {
     await waitFor(() => expect(engine.roleMarkers).toEqual([null]));
     const picker = rolePicker(dialog);
     picker.openDropdown();
-    expect(await within(dialog).findByRole('option', { name: /original/ })).toHaveTextContent(
-      `${ORIGINAL_ROLE} · Runs orders`,
+    await waitFor(() =>
+      expect(picker.findDropdown().findOptionByValue(ORIGINAL_ROLE)?.getElement()).toHaveTextContent(
+        `${ORIGINAL_ROLE} · Runs orders`,
+      ),
     );
-    expect(within(dialog).queryByRole('option', { name: /untrusted/ })).toBeNull();
+    expect(picker.findDropdown().findOptionByValue(untrustedArn)).toBeNull();
     fireEvent.click(within(dialog).getByText('Load more'));
-    expect(await within(dialog).findByRole('option', { name: /next/ })).toHaveTextContent(
-      `${NEXT_ROLE} · Processes events`,
+    await waitFor(() =>
+      expect(picker.findDropdown().findOptionByValue(NEXT_ROLE)?.getElement()).toHaveTextContent(
+        `${NEXT_ROLE} · Processes events`,
+      ),
     );
     expect(engine.roleMarkers).toEqual([null, null, 'second']);
     picker.closeDropdown();
     engine.readRoles = () => rolesPage([role('original', ORIGINAL_ROLE, 'Changed outside Studio')]);
     picker.openDropdown();
     await waitFor(() =>
-      expect(within(dialog).getByRole('option', { name: /original/ })).toHaveTextContent('Changed outside Studio'),
+      expect(picker.findDropdown().findOptionByValue(ORIGINAL_ROLE)?.getElement()).toHaveTextContent(
+        `${ORIGINAL_ROLE} · Changed outside Studio`,
+      ),
     );
   });
 
