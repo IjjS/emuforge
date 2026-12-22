@@ -271,8 +271,8 @@ it('reloads reboot choices by ID and cannot submit empty, failed or replaced cho
   await waitFor(() => expect(button('Review reboot', modal)).toBeEnabled());
   const control = selector(modal);
   await chooseNodes(modal, '0001', '0002');
-  expect(within(modal).getByRole('button', { name: 'Remove node 0001' })).toBeEnabled();
-  expect(within(modal).getByRole('button', { name: 'Remove node 0002' })).toBeEnabled();
+  expect(within(modal).getByRole('button', { name: 'Remove 0001' })).toBeEnabled();
+  expect(within(modal).getByRole('button', { name: 'Remove 0002' })).toBeEnabled();
   control.openDropdown();
   await waitFor(() => expect(button('Review reboot', modal)).toBeDisabled());
   expect(control.findDropdown().findOptionByValue('0001')).toBeNull();
@@ -285,15 +285,15 @@ it('reloads reboot choices by ID and cannot submit empty, failed or replaced cho
     /0002.*Zone: us-east-1b.*Status: modifying/,
   );
   expect(control.findDropdown().findOptionByValue('0001')).toBeNull();
-  expect(within(modal).queryByRole('button', { name: 'Remove node 0001' })).toBeNull();
-  expect(within(modal).getByRole('button', { name: 'Remove node 0002' })).toBeEnabled();
+  expect(within(modal).queryByRole('button', { name: 'Remove 0001' })).toBeNull();
+  expect(within(modal).getByRole('button', { name: 'Remove 0002' })).toBeEnabled();
   control.closeDropdown();
   press('Review reboot', modal);
   await dialog(`Reboot nodes 0002 on ${ID} in your local emulator?`);
   fireEvent.click(refresh);
   await dialog('Reboot nodes');
   await waitFor(() => expect(button('Review reboot', modal)).toBeEnabled());
-  expect(within(modal).queryByRole('button', { name: 'Remove node 0002' })).toBeNull();
+  expect(within(modal).queryByRole('button', { name: 'Remove 0002' })).toBeNull();
   press('Review reboot', modal);
   expect(within(modal).getByText('Select at least one node to reboot.')).toBeInTheDocument();
   expect(describeClusters.mock.calls.map(([input]) => input)).toEqual(Array(7).fill(DETAIL_INPUT));
