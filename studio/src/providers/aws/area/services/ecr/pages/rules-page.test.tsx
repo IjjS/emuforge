@@ -145,12 +145,7 @@ function renderPage(initialPath = RULES_PATH) {
     </MemoryRouter>
   );
   const view = render(viewAt(0));
-  return { resources, switchTarget: () => view.rerender(viewAt(1)) };
-}
-
-function rowValues(name: string) {
-  const row = screen.getByRole('row', { name: new RegExp(name) });
-  return [...row.querySelectorAll('td, th')].slice(-6).map((cell) => cell.textContent);
+  return { resources, wrapper: createWrapper(view.container), switchTarget: () => view.rerender(viewAt(1)) };
 }
 
 function expectRead(token?: string, engine = endpoint) {
@@ -184,17 +179,19 @@ async function submitEdit() {
 it('reports the resource notice, loads and shows six full values in API order', async () => {
   const answer = deferred<typeof first>();
   read.mockReturnValueOnce(answer.promise);
-  const { resources } = renderPage();
+  const { resources, wrapper } = renderPage();
   expect(resources).toHaveBeenCalledWith({ word: 'pull through cache rules' });
   expect(screen.getByText('Loading pull through cache rules…')).toBeVisible();
   expectRead();
   await act(async () => answer.resolve(first));
   await screen.findByRole('radio', { name: prefix });
+  const table = wrapper.findTable();
+  if (!table) throw new Error('Expected the rules table');
   expect(
-    screen
-      .getAllByRole('columnheader')
+    table
+      .findColumnHeaders()
       .slice(1)
-      .map(({ textContent }) => textContent),
+      .map((cell) => cell.getElement().textContent),
   ).toEqual([
     'ECR repository prefix',
     'Upstream registry URL',
@@ -204,7 +201,10 @@ it('reports the resource notice, loads and shows six full values in API order', 
     'Custom role ARN',
   ]);
   expect(screen.getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual([prefix, 'ROOT']);
-  expect(rowValues(prefix)).toEqual([
+  const [ruleValues, rootValues] = table
+    .findRows()
+    .map((_, row) => [2, 3, 4, 5, 6, 7].map((column) => table.findBodyCell(row + 1, column)?.getElement().textContent));
+  expect(ruleValues).toEqual([
     prefix,
     firstRow.upstreamRegistryUrl,
     expect.stringMatching(/December 1, 2026, \d\d:\d\d:\d\d \(UTC[+-]\d\d:\d\d\)/),
@@ -212,7 +212,7 @@ it('reports the resource notice, loads and shows six full values in API order', 
     credential,
     role,
   ]);
-  expect(rowValues('ROOT')).toEqual(['ROOT', '–', '–', '–', '–', '–']);
+  expect(rootValues).toEqual(['ROOT', '–', '–', '–', '–', '–']);
   expect(screen.queryByRole('link', { name: firstRow.upstreamRegistryUrl })).toBeNull();
 });
 
@@ -259,11 +259,11 @@ it('shows a selection hint while the rule actions need a selection', async () =>
 
 it('offers the create route from the empty first page', async () => {
   read.mockResolvedValueOnce({ items: [] });
-  renderPage();
-  const empty = await screen.findByText('No pull through cache rules');
-  const cell = empty.closest('td');
-  if (!cell) throw new Error('Expected the table empty state');
-  const link = within(cell).getByRole('link', { name: createLabel });
+  const { wrapper } = renderPage();
+  await screen.findByText('No pull through cache rules');
+  const empty = wrapper.findTable()?.findEmptySlot();
+  if (!empty) throw new Error('Expected the table empty state');
+  const link = within(empty.getElement()).getByRole('link', { name: createLabel });
   expect(link).toHaveAttribute('href', CREATE_RULE_PATH);
   expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
