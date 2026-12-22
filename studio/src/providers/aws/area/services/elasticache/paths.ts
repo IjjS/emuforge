@@ -1,0 +1,17 @@
+import { nameFromSegment, nameSegment } from '../../components/name-segment';
+
+export const ELASTICACHE_PATH = '/aws/elasticache';
+export const CLUSTERS_PATH = `${ELASTICACHE_PATH}/cache-clusters`;
+const CLUSTER_PREFIX = `${CLUSTERS_PATH}/cluster`;
+export const CLUSTER_PATH = `${CLUSTER_PREFIX}/{cluster_id}`;
+
+export function clusterPath(id: string): string {
+  // Escape a literal asterisk before applying the area's special-name encoding.
+  const segment = id.startsWith('*') ? `**${encodeURIComponent(encodeURIComponent(id))}` : nameSegment(id);
+  return `${CLUSTER_PREFIX}/${segment}`;
+}
+
+/** The area has already percent-decoded the parameter once. */
+export function clusterIdFromParam(segment: string | undefined): string | undefined {
+  return segment === undefined ? undefined : nameFromSegment(segment);
+}
