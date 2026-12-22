@@ -4,6 +4,7 @@ import {
   type GetGraphqlApiCommandOutput,
   type GraphqlApi,
 } from '@aws-sdk/client-appsync';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -61,9 +62,33 @@ function hold() {
   return { pending, resolve };
 }
 
-function field(label: string, scope: HTMLElement = document.body) {
-  const term = within(scope).getByText(label, { selector: 'dt > div' }).closest('dt');
-  return term?.nextElementSibling;
+function section(heading: string) {
+  const container = createWrapper()
+    .findAllContainers()
+    .find((wrapper) => wrapper.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === heading);
+  return present(container, heading).findContent().getElement();
+}
+
+function fieldReader(sections: HTMLElement[], exclude?: HTMLElement) {
+  const items = sections
+    .flatMap((content) => createWrapper(content).findAllKeyValuePairs())
+    .filter((pairs) => !exclude?.contains(pairs.getElement()))
+    .flatMap((pairs) => pairs.findItems());
+  return (label: string) =>
+    items
+      .find((item) => item.findLabel()?.getElement().textContent === label)
+      ?.findValue()
+      ?.getElement();
+}
+
+function additionalProviders(authorization: HTMLElement) {
+  const collection = createWrapper(authorization)
+    .findAllSpaceBetweens()
+    .reverse()
+    .find((layout) =>
+      within(layout.getElement()).queryByRole('heading', { name: 'Additional authentication providers' }),
+    );
+  return present(collection, 'additional authentication providers').getElement();
 }
 
 function press(name: string) {
@@ -95,6 +120,7 @@ it('loads GetGraphqlApi using the exact decoded ID and displays identity and ine
   await screen.findByRole('heading', { name: 'API details' });
   expect(screen.getByRole('heading', { name: 'Catalog', level: 1 })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Copy API ID' })).toBeInTheDocument();
+  const field = fieldReader([section('API details'), section('Endpoints')]);
   for (const [label, value] of [
     ['ARN', ARN],
     ['Owner', '000000000000'],
@@ -169,36 +195,38 @@ it.each(['GRAPHQL', 'MERGED'] as const)('shows all stored providers and settings
   get.mockResolvedValue(reply(api));
   renderApp(graphqlApiPath('graph'));
   await screen.findByRole('heading', { name: 'Authorization' });
-  const auth = within(screen.getByRole('region', { name: 'graph' }));
-  const primary = present(
-    auth.getByRole('heading', { name: 'Primary authorization' }).parentElement,
-    'primary authorization',
-  );
-  expect(field('Authentication type', primary)).toHaveTextContent(/^AMAZON_COGNITO_USER_POOLS$/);
-  expect(field('Default action', primary)).toHaveTextContent(/^DENY$/);
-  expect(field('User pool ID', primary)).toHaveTextContent(/^us-east-1_primary$/);
-  expect(field('User pool region', primary)).toHaveTextContent(/^us-east-1$/);
-  expect(field('App client ID regex', primary)?.textContent).toBe('^primary$');
-  const extra = auth.getAllByRole('listitem');
-  expect(extra.map((row) => field('Authentication type', row)?.textContent)).toEqual([
+  const authorization = section('Authorization');
+  const providers = additionalProviders(authorization);
+  expect(within(authorization).getByRole('heading', { name: 'Primary authorization' })).toBeInTheDocument();
+  const primary = fieldReader([authorization], providers);
+  expect(primary('Authentication type')).toHaveTextContent(/^AMAZON_COGNITO_USER_POOLS$/);
+  expect(primary('Default action')).toHaveTextContent(/^DENY$/);
+  expect(primary('User pool ID')).toHaveTextContent(/^us-east-1_primary$/);
+  expect(primary('User pool region')).toHaveTextContent(/^us-east-1$/);
+  expect(primary('App client ID regex')?.textContent).toBe('^primary$');
+  const extra = within(providers).getAllByRole('listitem');
+  expect(extra.map((row) => fieldReader([row])('Authentication type')?.textContent)).toEqual([
     'API_KEY',
     'OPENID_CONNECT',
     'AWS_IAM',
     'AWS_LAMBDA',
     'AMAZON_COGNITO_USER_POOLS',
   ]);
-  expect(field('OpenID Connect issuer')).toHaveTextContent('https://oidc.example.test');
-  expect(field('Client ID')).toHaveTextContent(/^client$/);
-  expect(field('Issued at TTL (ms)')).toHaveTextContent(/^0$/);
-  expect(field('Authentication TTL (ms)')).toHaveTextContent(/^123$/);
-  expect(field('Lambda authorizer ARN')).toHaveTextContent(functionArn);
-  expect(field('Identity validation expression')?.textContent).toBe('^lambda$');
-  expect(field('Authorizer result TTL (seconds)')).toHaveTextContent(/^14$/);
+  const additional = fieldReader([providers]);
+  expect(additional('OpenID Connect issuer')).toHaveTextContent('https://oidc.example.test');
+  expect(additional('Client ID')).toHaveTextContent(/^client$/);
+  expect(additional('Issued at TTL (ms)')).toHaveTextContent(/^0$/);
+  expect(additional('Authentication TTL (ms)')).toHaveTextContent(/^123$/);
+  expect(additional('Lambda authorizer ARN')).toHaveTextContent(functionArn);
+  expect(additional('Identity validation expression')?.textContent).toBe('^lambda$');
+  expect(additional('Authorizer result TTL (seconds)')).toHaveTextContent(/^14$/);
   const additionalPool = present(extra[4], 'additional Cognito pool');
-  expect(field('User pool ID', additionalPool)).toHaveTextContent(/^us-west-2_additional$/);
-  expect(field('User pool region', additionalPool)).toHaveTextContent(/^us-west-2$/);
-  expect(field('App client ID regex', additionalPool)?.textContent).toBe('^additional$');
+  const pool = fieldReader([additionalPool]);
+  expect(pool('User pool ID')).toHaveTextContent(/^us-west-2_additional$/);
+  expect(pool('User pool region')).toHaveTextContent(/^us-west-2$/);
+  expect(pool('App client ID regex')?.textContent).toBe('^additional$');
   expect(within(additionalPool).queryByText('Default action')).not.toBeInTheDocument();
+  const field = fieldReader([section('Settings')]);
   for (const [label, value] of [
     ['Merged API execution role ARN', role],
     ['CloudWatch Logs role ARN', logRole],
@@ -253,6 +281,7 @@ it('distinguishes absent, empty, unknown, whitespace, zero and boolean values', 
   );
   renderApp(graphqlApiPath('graph'));
   await screen.findByText('Unnamed API');
+  const field = fieldReader([section('API details'), section('Endpoints'), section('Settings')]);
   for (const [label, value] of [
     ['ARN', '-'],
     ['Owner contact', 'Empty'],
@@ -267,9 +296,10 @@ it('distinguishes absent, empty, unknown, whitespace, zero and boolean values', 
     expect(field(label)?.textContent).toBe(value);
   }
   expect(field('Owner')?.textContent).toBe(' \t owner ');
-  const auth = within(screen.getByRole('region', { name: 'graph' }));
-  expect(field('Authentication type', auth.getByRole('listitem'))).toHaveTextContent(/^-$/);
-  expect(auth.getByRole('button', { name: 'Copy API ID' })).toBeInTheDocument();
+  const provider = within(additionalProviders(section('Authorization'))).getByRole('listitem');
+  expect(fieldReader([provider])('Authentication type')).toHaveTextContent(/^-$/);
+  const detail = within(screen.getByRole('region', { name: 'graph' }));
+  expect(detail.getByRole('button', { name: 'Copy API ID' })).toBeInTheDocument();
   for (const label of ['Copy ARN', 'Copy CloudWatch Logs role ARN']) {
     expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
   }
@@ -283,8 +313,10 @@ it.each([
     reply({ additionalAuthenticationProviders: providers === undefined ? undefined : [...providers] }),
   );
   renderApp(graphqlApiPath('graph'));
-  const heading = await screen.findByRole('heading', { name: 'Additional authentication providers' });
-  expect(heading.parentElement?.parentElement?.textContent).toBe(`Additional authentication providers${expected}`);
+  await screen.findByRole('heading', { name: 'Additional authentication providers' });
+  expect(additionalProviders(section('Authorization')).textContent).toBe(
+    `Additional authentication providers${expected}`,
+  );
 });
 
 it('refreshes after an external change and reads again on a fresh visit', async () => {
