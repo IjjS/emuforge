@@ -8,6 +8,7 @@ import { useRef, useState, type ReactNode } from 'react';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { CONDITION_FAILED, keyOfItem, NO_SUCH_ITEM, OPERATIONS, type Item, type Table } from '../api';
@@ -149,9 +150,11 @@ function EditorDialog({ table, engineOrigin, editing, onClose }: EditorDialogPro
           />
         </FormField>
         {failed !== undefined && (
-          <Alert type={failed.type} header={failed.header}>
-            {failed.content}
-          </Alert>
+          <DialogRefusal occurrence={failed}>
+            <Alert type={failed.type} header={failed.header}>
+              {failed.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

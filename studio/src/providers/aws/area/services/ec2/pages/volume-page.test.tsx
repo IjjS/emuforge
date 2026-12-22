@@ -628,6 +628,11 @@ describe('attach volume', () => {
     const submit = dialog.button('Attach volume');
     fireEvent.click(submit);
     await expectDialogAlert(dialog, '501 Not Implemented for AttachVolume', 'Not implemented by the emulator');
+    expect(
+      within(dialog.content.getElement()).getByRole('group', {
+        name: 'Info Not implemented by the emulator The emulator answered 501 Not Implemented for AttachVolume.',
+      }),
+    ).toHaveFocus();
     expect(submit).toBeDisabled();
     fireEvent.click(dialog.button('Cancel'));
     await waitFor(() => {
@@ -711,6 +716,11 @@ describe('detach volume', () => {
     const dialog = await openDialog('Detach volume');
     fireEvent.click(dialog.button('Detach volume'));
     await expectDialogAlert(dialog, '501 Not Implemented for DetachVolume', 'Not implemented by the emulator');
+    expect(
+      within(dialog.content.getElement()).getByRole('group', {
+        name: 'Info Not implemented by the emulator The emulator answered 501 Not Implemented for DetachVolume.',
+      }),
+    ).toHaveFocus();
     fireEvent.click(dialog.button('Cancel'));
     await waitFor(() => {
       expect(page.findModal()).toBeNull();
@@ -774,7 +784,7 @@ describe('delete volume', () => {
       const warning = dialog.content.findBox()?.getElement();
       expect(dialog.content.findStatusIndicator()?.getElement()).toBeVisible();
       if (warning === undefined) throw new Error('Missing delete confirmation warning');
-      const alert = within(warning).getByRole('alert');
+      const alert = within(warning).getByRole('group', { name: /Delete volume failed/ });
       expect(alert).toBeVisible();
       expect(alert).toHaveTextContent('VolumeInUse: The volume is attached.');
     });

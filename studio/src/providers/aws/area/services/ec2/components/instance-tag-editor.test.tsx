@@ -166,7 +166,7 @@ it.each([
   const dialog = await open(name);
   if (name === 'Edit tag') enter(dialog, 'Value', 'updated draft');
   submit(dialog, name);
-  const alert = await within(dialog.getElement()).findByRole('alert');
+  const alert = await within(dialog.getElement()).findByRole('group', { name: (name) => name.includes(code) });
   expect(alert).toHaveTextContent(`${code}: ${message}`);
   if (name === 'Edit tag') expect(field(dialog, 'Value')).toHaveValue('updated draft');
   else expect(dialog.findContent().findInput()?.findNativeInput().getElement()).toHaveValue('delete');
@@ -217,7 +217,7 @@ it('keeps an existing key out of Add and preserves the draft while the key is co
   enter(dialog, 'Key', 'aws:probe');
   enter(dialog, 'Value', 'draft');
   fireEvent.click(save(dialog));
-  expect(await within(dialog.getElement()).findByRole('alert')).toHaveTextContent(
+  expect(await within(dialog.getElement()).findByRole('group', { name: /InvalidParameterValue/ })).toHaveTextContent(
     'InvalidParameterValue: This tag key is reserved.',
   );
   expect(field(dialog, 'Key')).toHaveValue('aws:probe');

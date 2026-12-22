@@ -32,6 +32,7 @@ export function CreateResourceDialog({ apiId, root, connection, onCreated, onDis
   const [parent, setParent] = useState(root);
   const [pathPart, setPathPart] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [submission, setSubmission] = useState(0);
   const endpoint = connection.engineOrigin;
   const change = useCreateResource(endpoint, apiId, onCreated);
   const error = pathPartError(pathPart);
@@ -55,7 +56,9 @@ export function CreateResourceDialog({ apiId, root, connection, onCreated, onDis
   function handleCreate() {
     if (!canCreate) return;
     setSubmitted(true);
-    if (parent && !error) change.submit({ parentId: parent.id, parentPath: parent.path, pathPart });
+    if (!parent || error) return;
+    setSubmission((previous) => previous + 1);
+    change.submit({ parentId: parent.id, parentPath: parent.path, pathPart });
   }
 
   function handleDismiss() {
@@ -98,7 +101,7 @@ export function CreateResourceDialog({ apiId, root, connection, onCreated, onDis
         <FormField label="Path part" constraintText={PATH_PART_RULE} errorText={submitted ? error : undefined}>
           <Input value={pathPart} onChange={({ detail }) => setPathPart(detail.value)} readOnly={change.isPending} />
         </FormField>
-        {change.failure && <RestChangeFailure failure={change.failure} endpoint={endpoint} />}
+        {change.failure && <RestChangeFailure failure={change.failure} endpoint={endpoint} submission={submission} />}
       </SpaceBetween>
     </AreaModal>
   );

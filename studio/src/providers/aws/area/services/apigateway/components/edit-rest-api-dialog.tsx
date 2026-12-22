@@ -27,6 +27,7 @@ export function EditRestApiDialog({ apiId, current, endpoint, onSaved, onDismiss
   const [name, setName] = useState(previous.name);
   const [description, setDescription] = useState(previous.description);
   const [submitted, setSubmitted] = useState(false);
+  const [submission, setSubmission] = useState(0);
   const change = useUpdateRestApi(endpoint, apiId, previous, onSaved);
   const changed = name !== previous.name || description !== previous.description;
   const length = Array.from(name).length;
@@ -36,7 +37,9 @@ export function EditRestApiDialog({ apiId, current, endpoint, onSaved, onDismiss
   function handleSave() {
     if (!canSave) return;
     setSubmitted(true);
-    if (validName) change.submit({ name, description });
+    if (!validName) return;
+    setSubmission((previous) => previous + 1);
+    change.submit({ name, description });
   }
 
   function handleDismiss() {
@@ -73,7 +76,7 @@ export function EditRestApiDialog({ apiId, current, endpoint, onSaved, onDismiss
             readOnly={change.isPending}
           />
         </FormField>
-        {change.failure && <RestChangeFailure failure={change.failure} endpoint={endpoint} />}
+        {change.failure && <RestChangeFailure failure={change.failure} endpoint={endpoint} submission={submission} />}
       </SpaceBetween>
     </AreaModal>
   );

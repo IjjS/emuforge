@@ -11,6 +11,7 @@ import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, noEndpoint } from '../../../components/use-token-listing';
@@ -212,12 +213,14 @@ export function DeployDialog({
           <Textarea value={description} onChange={({ detail }) => setDescription(detail.value)} />
         </FormField>
         {alert && (
-          <Alert type={alert.type} header={alert.header}>
-            {(failure?.kind === 'emulator-did-not-answer' || failure?.kind === 'engine-did-not-answer') && (
-              <Box variant="strong">{failure.operation}</Box>
-            )}
-            {alert.content}
-          </Alert>
+          <DialogRefusal occurrence={deploy.variables}>
+            <Alert type={alert.type} header={alert.header}>
+              {(failure?.kind === 'emulator-did-not-answer' || failure?.kind === 'engine-did-not-answer') && (
+                <Box variant="strong">{failure.operation}</Box>
+              )}
+              {alert.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>
