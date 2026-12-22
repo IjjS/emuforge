@@ -1,18 +1,23 @@
 import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
+import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import type { ReactNode } from 'react';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useId, type ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ChoiceMultiselect } from '../../../components/choice-multiselect';
 import { ChoiceSelect, optional } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { readFailureState } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
-import { nameIdentity } from '../../../components/name-identity';
 import { useHeldChoice } from '../../../components/held-choice';
+import { nameIdentity } from '../../../components/name-identity';
+import { useFollow } from '../../../components/use-follow';
 import { OPERATIONS, type CacheCluster } from '../api';
 import { clusterChoiceSource } from '../choice-sources';
 import { LIST_NODE_TYPES, listNodeTypes } from '../modify-api';
@@ -204,7 +209,13 @@ export function ModifyNodes({
         <ComparedField current={cluster.NumCacheNodes} pending={pending?.NumCacheNodes}>
           <FormField
             label="Node count"
-            constraintText={fields.resize ? COUNT_RULE : undefined}
+            constraintText={
+              fields.engine.engineChanged
+                ? 'Changing the engine keeps the current node count.'
+                : fields.resize
+                  ? COUNT_RULE
+                  : undefined
+            }
             errorText={fields.countError}
           >
             <Input
@@ -274,13 +285,87 @@ export function ModifyNodes({
   );
 }
 
+function HeldSubnetFailure({
+  connection,
+  name,
+  failure,
+  onRetry,
+}: {
+  connection: AreaConnection;
+  name: string;
+  failure: RequestFailure;
+  onRetry: () => void;
+}) {
+  const follow = useFollow();
+  const titleId = useId();
+  const state = readFailureState(failure, connection, 'subnet group');
+  const plainFailure = failure.kind === 'other' && !state.recovery;
+  const title = `Could not read subnet group ${name}.`;
+  return (
+    <SpaceBetween size="xs" alignItems="start">
+      <div role="alert">
+        <SpaceBetween size="xxs">
+          <StatusIndicator type={state.type}>
+            <span id={titleId}>{title}</span>
+          </StatusIndicator>
+          {!plainFailure && <Box>{state.first}</Box>}
+          {state.detail !== undefined && <Box variant="p">{state.detail}</Box>}
+        </SpaceBetween>
+      </div>
+      {state.recovery && (
+        <Link href="/" onFollow={follow}>
+          Connection status
+        </Link>
+      )}
+      {failure.kind !== 'not-implemented' && (
+        <Button formAction="none" ariaDescribedby={titleId} onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </SpaceBetween>
+  );
+}
+
+function HeldSecurityGroups({
+  connection,
+  subnetName,
+  current,
+  subnetCheck,
+}: {
+  connection: AreaConnection;
+  subnetName: string;
+  current: string | undefined;
+  subnetCheck: Fields['subnetCheck'];
+}) {
+  const name = nameIdentity(subnetName);
+  return (
+    <FormField label="Security groups">
+      <SpaceBetween size="xs">
+        <Box fontSize="body-s" color="text-body-secondary">
+          Current: <ReadValue value={current} />
+        </Box>
+        {subnetCheck.failure !== undefined ? (
+          <HeldSubnetFailure
+            connection={connection}
+            name={name}
+            failure={subnetCheck.failure}
+            onRetry={subnetCheck.retry}
+          />
+        ) : subnetCheck.checking ? (
+          <StatusIndicator type="loading" nativeAttributes={{ role: 'status' }}>
+            Reading subnet group {name}. Security groups can be changed once it loads.
+          </StatusIndicator>
+        ) : (
+          <StatusIndicator type="info">Subnet group {name} is absent from the emulator's list.</StatusIndicator>
+        )}
+      </SpaceBetween>
+    </FormField>
+  );
+}
+
 export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
   const { subnet, subnetCheck, subnetBlocked, discoveryBlocked, groupCheck } = fields;
   const subnetName = cluster.CacheSubnetGroupName;
-  const securityHold =
-    subnetBlocked && subnetName !== undefined
-      ? `Resolve subnet group ${nameIdentity(subnetName)} to change security groups.`
-      : undefined;
   const securityIds = cluster.SecurityGroups?.map(({ SecurityGroupId }) => SecurityGroupId)
     .filter(Boolean)
     .join(', ');
@@ -292,14 +377,14 @@ export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
           {' · Network type: '}
           <ReadValue value={cluster.NetworkType} />
         </Box>
-        {subnetCheck.data === null && <Box>The current subnet group is absent from the emulator's list.</Box>}
-        <ChoiceFailure
-          connection={connection}
-          failure={subnetCheck.failure}
-          resource="subnet groups"
-          onRetry={subnetCheck.retry}
-        />
-        {securityHold === undefined ? (
+        {subnetBlocked && subnetName !== undefined ? (
+          <HeldSecurityGroups
+            connection={connection}
+            subnetName={subnetName}
+            current={securityIds}
+            subnetCheck={subnetCheck}
+          />
+        ) : (
           <ComparedField current={securityIds}>
             <SecurityGroupsField
               connection={connection}
@@ -310,10 +395,6 @@ export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
               onChange={fields.setGroups}
             />
           </ComparedField>
-        ) : (
-          <FormField label="Security groups" description={securityHold}>
-            <ReadValue value={securityIds} />
-          </FormField>
         )}
         <ChoiceFailure
           connection={connection}
