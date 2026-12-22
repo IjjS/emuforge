@@ -76,7 +76,7 @@ export function ChangeDialog({
     >
       <SpaceBetween size="m">
         {children}
-        <LifecycleFeedback action={action} connection={connection} what={title} />
+        <LifecycleFeedback inDialog action={action} connection={connection} what={title} />
       </SpaceBetween>
     </AreaModal>
   );

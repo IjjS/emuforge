@@ -115,7 +115,7 @@ describe('"Delete route table?"', () => {
     open();
     const dialog = await screen.findByRole('dialog');
     confirmWith(dialog);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: /DependencyViolation/ });
     expect(text(alert)).toContain('DependencyViolation');
     expect(text(alert)).toContain("The routeTable 'rtb-1' has dependencies and cannot be deleted.");
     expect(onDeleted).not.toHaveBeenCalled();
@@ -133,7 +133,7 @@ describe('"Delete route table?"', () => {
     open();
     const dialog = await screen.findByRole('dialog');
     confirmWith(dialog);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: /Not implemented by the emulator/ });
     expect(text(alert)).toMatch(/Not implemented by the emulator/i);
     expect(text(alert)).toContain('DeleteRouteTable');
     expect(screen.getByRole('dialog')).toBeInTheDocument();

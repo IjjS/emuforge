@@ -274,7 +274,7 @@ export function LifecycleDialog({ edit, action, connection, name, details, onClo
           <ValueText kind="name" value={name} />
         </Box>
         {content}
-        <LifecycleFeedback action={action} connection={connection} what={title} />
+        <LifecycleFeedback inDialog action={action} connection={connection} what={title} />
       </SpaceBetween>
     </AreaModal>
   );

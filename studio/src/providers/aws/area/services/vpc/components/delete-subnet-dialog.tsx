@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmDialog } from '../../../components/confirm-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -48,10 +49,10 @@ function Failure({
   const item = actionFailureItem(failure, `Deleting subnet ${subnet}`, engineOrigin);
   return (
     <Box variant="span" display="block" margin={{ top: 's' }}>
-      <span role="alert">
+      <DialogRefusal as="span" occurrence={failure}>
         <StatusIndicator type={item.type === 'info' ? 'info' : 'error'}>{item.header}</StatusIndicator>
         {item.content !== undefined && <> {item.content}</>}
-      </span>
+      </DialogRefusal>
     </Box>
   );
 }

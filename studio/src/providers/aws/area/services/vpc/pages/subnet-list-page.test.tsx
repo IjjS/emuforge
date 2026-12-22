@@ -459,7 +459,7 @@ describe('the subnet list', () => {
     fireEvent.click(action('Delete'));
     await confirmDelete();
     const shown = await dialog();
-    const alert = await within(shown).findByRole('alert');
+    const alert = await within(shown).findByRole('group', { name: /DependencyViolation/ });
     expect(text(alert)).toContain('DependencyViolation');
     expect(text(alert)).toContain("The subnet 'subnet-a' has dependencies and cannot be deleted.");
     await settled();

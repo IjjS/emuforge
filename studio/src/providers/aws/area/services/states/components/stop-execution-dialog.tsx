@@ -9,6 +9,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { NameText } from '../../../components/name-text';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -86,7 +87,7 @@ export function StopExecutionDialog({
     } catch (reason) {
       if (signal.aborted) return;
       const refusal = failureOf(reason, EXECUTION_OPERATIONS.stopExecution);
-      setFailure(refusal);
+      setFailure({ ...refusal });
       if (refusal.kind === 'not-implemented') onUnavailable();
       busy.current = false;
       setPending(false);
@@ -126,12 +127,12 @@ export function StopExecutionDialog({
       <SpaceBetween size="m">
         <Box variant="p">{BODY}</Box>
         {item !== undefined && shown !== undefined && (
-          <div role="alert">
+          <DialogRefusal occurrence={failure}>
             <Alert type={item.type} header={item.header}>
               {namesNoOperation && `${EXECUTION_OPERATIONS.stopExecution} failed. `}
               {item.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         <FormField
           label="Error"

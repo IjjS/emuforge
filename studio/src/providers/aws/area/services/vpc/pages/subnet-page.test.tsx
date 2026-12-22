@@ -532,13 +532,15 @@ describe("a subnet's page", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete subnet' }));
     await confirmDelete();
     const shown = await dialog();
-    const alert = await within(shown).findByRole('alert');
+    const alert = await within(shown).findByRole('group', { name: /DependencyViolation/ });
     expect(text(alert)).toContain('DependencyViolation');
     subnetIs({ found: false });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(await screen.findByText('Subnet not found')).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(text(within(screen.getByRole('dialog')).getByRole('alert'))).toContain('DependencyViolation');
+    expect(text(within(screen.getByRole('dialog')).getByRole('group', { name: /DependencyViolation/ }))).toContain(
+      'DependencyViolation',
+    );
     expect(router.state.location.pathname).toBe(PATH);
   });
 

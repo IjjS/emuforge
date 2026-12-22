@@ -780,7 +780,7 @@ describe("a VPC's page", () => {
     await loaded();
     fireEvent.click(screen.getByRole('button', { name: 'Delete VPC' }));
     await confirmDelete();
-    const alert = await within(await dialog()).findByRole('alert');
+    const alert = await within(await dialog()).findByRole('group', { name: /DependencyViolation/ });
     expect(text(alert)).toContain('DependencyViolation');
     expect(text(alert)).toContain("The vpc 'vpc-a' has dependencies and cannot be deleted.");
 
@@ -788,7 +788,9 @@ describe("a VPC's page", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(await screen.findByText('VPC not found')).toBeInTheDocument();
     await settled();
-    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('DependencyViolation');
+    expect(within(screen.getByRole('dialog')).getByRole('group', { name: /DependencyViolation/ })).toHaveTextContent(
+      'DependencyViolation',
+    );
     expect(router.state.location.pathname).toBe(PAGE_PATH);
     expect(screen.queryByText(/Deleted VPC/)).toBeNull();
   });
