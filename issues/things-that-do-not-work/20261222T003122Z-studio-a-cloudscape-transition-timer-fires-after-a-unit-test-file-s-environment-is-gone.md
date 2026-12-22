@@ -35,10 +35,18 @@ timer or others do too is not confirmed.
   `Timeout._onTimeout node_modules/src/internal/components/transition/index.tsx:91:15`,
   `This error originated in "src/providers/aws/area/services/ec2/pages/key-pair-list-page.test.tsx" test file.`,
   `Test Files 906 passed (906)`, `Tests 13827 passed (13827)`, `Process completed with exit code 1.`
+- Second run, the next push: https://github.com/IjjS/emuforge/actions/runs/50933269004 (push `68cd7c70`, the merge
+  of issue 797, made behind `main` by 86 paths; conclusion `failure`, failed step `studio-unit`). The same error from
+  the same timer, the same file named, `Test Files 910 passed (910)`, `Tests 13973 passed (13973)`, exit code 1.
+  Log: `.pm/run/ci-68cd7c70e.log`. The step `integration` did not run in either run, so the merged result of issues
+  266 and 797 has no run of its integration checks on GitHub Actions yet.
+- The run of the push before them (`5fc84a1f`, run 50828714092) passed. `studio/bun.lock` gained only
+  `@aws-sdk/client-sesv2` between the two; no version Cloudscape or React resolves to changed, and no test setup file.
 
 ## Steps to Reproduce
 
-Not reproduced locally. Seen once, on the hosted Ubuntu runner, in the run above.
+Not reproduced locally (the whole checks of `feat/266`, `feat/797` and `main` passed on this machine). On the hosted
+Ubuntu runner it showed in two runs in a row, the two above: push `main` and read the step `studio-unit`.
 
 ## Expected
 
