@@ -2,6 +2,7 @@ import {
   DeleteStreamCommand,
   DescribeStreamSummaryCommand,
   ListStreamsCommand,
+  type StreamDescriptionSummary,
   type StreamSummary,
 } from '@aws-sdk/client-kinesis';
 
@@ -31,6 +32,7 @@ export interface StreamDetails extends StreamRow {
   consumerCount: number | undefined;
   maxRecordSizeInKiB: number | undefined;
   shardLevelMetrics: string[] | undefined;
+  warmThroughput?: { current: number | undefined; target: number | undefined };
 }
 
 export type StreamRead = { found: true; stream: StreamDetails } | { found: false };
@@ -69,6 +71,16 @@ export async function listStreams(
   };
 }
 
+function shardMetrics(entries: StreamDescriptionSummary['EnhancedMonitoring']): string[] | undefined {
+  if (
+    entries === undefined ||
+    (entries.length > 0 && entries.every((entry) => entry.ShardLevelMetrics === undefined))
+  ) {
+    return undefined;
+  }
+  return entries.flatMap((entry) => entry.ShardLevelMetrics ?? []);
+}
+
 export async function readStream(endpoint: string, name: string, signal: AbortSignal): Promise<StreamRead> {
   const operation = OPERATIONS.describeStreamSummary;
   const command = new DescribeStreamSummaryCommand({ StreamName: name });
@@ -92,6 +104,7 @@ export async function readStream(endpoint: string, name: string, signal: AbortSi
       message: 'No stream summary returned.',
     });
   }
+  const warm = summary.WarmThroughput;
   return {
     found: true,
     stream: {
@@ -102,7 +115,8 @@ export async function readStream(endpoint: string, name: string, signal: AbortSi
       keyId: summary.KeyId,
       consumerCount: summary.ConsumerCount,
       maxRecordSizeInKiB: summary.MaxRecordSizeInKiB,
-      shardLevelMetrics: summary.EnhancedMonitoring?.flatMap((metrics) => metrics.ShardLevelMetrics ?? []),
+      shardLevelMetrics: shardMetrics(summary.EnhancedMonitoring),
+      ...(warm === undefined ? {} : { warmThroughput: { current: warm.CurrentMiBps, target: warm.TargetMiBps } }),
     },
   };
 }
