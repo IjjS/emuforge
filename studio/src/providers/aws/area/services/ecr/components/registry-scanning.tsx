@@ -95,6 +95,7 @@ function ScanningSection({ connection }: { connection: AreaConnection }) {
                   onClick={refresh}
                 />
                 <Button
+                  ariaLabel="Edit registry scanning"
                   disabled={data === undefined || saveUnavailable}
                   disabledReason={editUnavailableReason}
                   onClick={handleEdit}
