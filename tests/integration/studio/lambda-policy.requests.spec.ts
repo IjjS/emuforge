@@ -128,7 +128,7 @@ test('studio.lambda-request-permission-conditions', async ({ ctx, studio }) => {
     { SourceAccount },
     { EventSourceToken },
     { PrincipalOrgID },
-    { SourceArn, SourceAccount, EventSourceToken, PrincipalOrgID },
+    { SourceArn, SourceAccount },
   ];
   await additions(
     fn,
@@ -136,6 +136,14 @@ test('studio.lambda-request-permission-conditions', async ({ ctx, studio }) => {
     conditions.map((values, i) => ({ ...next, StatementId: 'condition-' + i, ...values })),
     true,
   );
+
+  const before = await fn.read();
+  const api = await requests(studio, fn.name);
+  const combined = { ...next, StatementId: 'combined', SourceArn, SourceAccount, EventSourceToken, PrincipalOrgID };
+  await compareRefusal('AddPermission', await fn.post(combined, before.revision), () =>
+    api.add(combined, before.revision),
+  );
+  expect(await fn.read()).toEqual(before);
 });
 
 test('studio.lambda-request-permission-url', async ({ ctx, studio }) => {
