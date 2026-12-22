@@ -1,5 +1,5 @@
-/* A policy document (issue 535, design "Shared parts inside IAM's folder"): exactly as the emulator returned it, its
-   line breaks and spaces kept. Inside it the text is free text of the area's one way of breaking (`value-text.css`),
+/* A policy document keeps its displayed line breaks and spaces. Inside it the text is free text of the area's
+   one way of breaking (`value-text.css`),
    so a long line breaks rather than widening the page. The area's own element inside Cloudscape's `Box` of variant
    `code` keeps the line breaks. The no-document notice wraps within the portion of the Permissions table visible
    after opening the document. Both rules style the area's own elements. */

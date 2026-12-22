@@ -7,13 +7,15 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { InlineDocumentRead, ManagedDocumentRead } from '../api';
+import { documentTextForDisplay } from '../document-text';
 import type { DocumentQuery } from '../queries';
+import { CopyDocument } from './copy-document';
 import { readFailureState } from './failures';
 import { ReadFailure } from './states';
 
 // A policy document shown as text (issue 535, design "Shared parts inside IAM's folder"), in each state of its read:
 // loading, the text, no document, not found, failed with a retry. Used by a role's two tabs and a policy's page.
-// The emulator's document is untrusted and is rendered as text only, character for character.
+// The emulator's document is untrusted and is rendered as text only.
 
 /** What a failed read names (R10.1). */
 const THING = 'policy document';
@@ -33,14 +35,18 @@ interface PolicyDocumentProps {
   connection: AreaConnection;
 }
 
-/** A document's text, its line breaks and spaces kept, broken as free text. */
+/** A document's text and its copy control. */
 export function DocumentText({ text }: { text: string }) {
+  const shown = documentTextForDisplay(text);
   return (
-    <Box variant="code" display="block">
-      <span className="aws-iam-policy-document">
-        <ValueText kind="text" value={text} />
-      </span>
-    </Box>
+    <SpaceBetween size="xs">
+      {shown !== '' && <CopyDocument text={shown} />}
+      <Box variant="code" display="block">
+        <span className="aws-iam-policy-document">
+          <ValueText kind="text" value={shown} />
+        </span>
+      </Box>
+    </SpaceBetween>
   );
 }
 

@@ -56,6 +56,21 @@ describe('indentJson', () => {
     expect(indentJson('not { json')).toBe('not { json');
     expect(indentJson('')).toBe('');
   });
+
+  it('changes only whitespace outside JSON values', () => {
+    const text = String.raw`{"2":9007199254740993,"1":1e+004,"1":"a\"{,]}","empty":{},"list":[]}`;
+    expect(indentJson(text)).toBe(
+      [
+        '{',
+        '  "2": 9007199254740993,',
+        '  "1": 1e+004,',
+        String.raw`  "1": "a\"{,]}",`,
+        '  "empty": {},',
+        '  "list": []',
+        '}',
+      ].join('\n'),
+    );
+  });
 });
 
 describe('POLICY_SKELETON', () => {

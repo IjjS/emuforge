@@ -157,7 +157,10 @@ describe('"Create policy"', () => {
 
     expect(screen.getByText(NAME_CONSTRAINT)).toBeTruthy();
     expect(screen.getByText('Up to 1000 characters.')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Policy document' })).toBeInTheDocument();
     expect(documentField().value).toBe(POLICY_SKELETON);
+    expect(screen.getByRole('button', { name: 'Format JSON' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Copy document' })).toBeEnabled();
     expect(nameField().value).toBe('');
     expect(descriptionField().value).toBe('');
     expect(pathField()).toHaveValue('');
@@ -320,6 +323,36 @@ describe('"Create policy"', () => {
     });
   });
 
+  it('formats and copies without submitting, then submits the entered document and all chosen details', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    open();
+    await opened();
+    type(nameField(), 'p-new');
+    type(pathField(), '/team/');
+    type(descriptionField(), 'made in studio');
+    addTag('team', 'studio');
+    type(documentField(), '{"Statement":[]}');
+    fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+    expect(documentField()).toHaveValue('{\n  "Statement": []\n}');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy document' }));
+    expect(await screen.findByText('Document copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('{\n  "Statement": []\n}');
+    expect(createPolicy).not.toHaveBeenCalled();
+
+    type(documentField(), DOC_A);
+    submit();
+
+    await waitFor(() => expect(createPolicy).toHaveBeenCalledTimes(1));
+    expect(createPolicy.mock.calls[0]?.[1]).toEqual({
+      name: 'p-new',
+      path: '/team/',
+      description: 'made in studio',
+      document: DOC_A,
+      tags: [{ key: 'team', value: 'studio' }],
+    });
+  });
+
   it('says "Creating the policy" with the button unavailable while in flight, and sends nothing more', async () => {
     createPolicy.mockImplementation(() => new Promise(() => undefined));
     open();
@@ -434,6 +467,7 @@ describe('"Create policy"', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Discard what you entered?')).toBeTruthy();
+    expect(within(dialog).getByText('What you entered on this page is not kept.')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
