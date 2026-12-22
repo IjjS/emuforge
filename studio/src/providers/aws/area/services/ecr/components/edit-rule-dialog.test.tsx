@@ -72,7 +72,7 @@ const withinModal = () => within(screen.getByRole('dialog', { name: modalName })
 const action = () => withinModal().getByRole('button', { name: 'Save changes' });
 const cancel = () => withinModal().getByRole('button', { name: 'Cancel' });
 
-function open() {
+function open(onSubmitting?: () => void) {
   const client = new QueryClient();
   const updated = vi.fn();
   const dismissed = vi.fn();
@@ -88,6 +88,7 @@ function open() {
             <EditRuleDialog
               prefix={prefix}
               connection={connection}
+              {...(onSubmitting ? { onSubmitting } : {})}
               onUpdated={(name) => {
                 updated(name);
                 setVisible(false);
@@ -380,4 +381,20 @@ it('cannot initialize a new opening from a read that was pending when the previo
   expect(read).toHaveBeenCalledTimes(2);
   expect(body.getByText('fresh.example')).toBeInTheDocument();
   expect(body.queryByText('old.example')).not.toBeInTheDocument();
+});
+
+it('reports only a real submit before dispatch, even when the write is refused', async () => {
+  const submitted = vi.fn();
+  save.mockRejectedValueOnce(missingFailure(UPDATE_RULE));
+  const { updated } = open(submitted);
+  await within(await modal()).findByText('fresh.example');
+  fireEvent.click(action());
+  expect(submitted).not.toHaveBeenCalled();
+  await choose(0, secondSecret.ARN);
+  fireEvent.click(action());
+  fireEvent.click(action());
+  expect(submitted).toHaveBeenCalledTimes(1);
+  expect(submitted.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[0] ?? 0);
+  expect(await withinModal().findByRole('alert')).toHaveTextContent(`Rule ${prefix} not found`);
+  expect(updated).not.toHaveBeenCalled();
 });
