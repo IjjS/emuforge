@@ -52,7 +52,6 @@ export function SecurityGroupsField({
   onChange,
   creating,
   held,
-  lockedBy,
   error,
   onOpen,
 }: {
@@ -62,7 +61,6 @@ export function SecurityGroupsField({
   onChange: (value: SecurityGroupChoice[]) => void;
   creating: boolean;
   held?: string | undefined;
-  lockedBy?: string | undefined;
   error?: string | undefined;
   onOpen?: (() => void) | undefined;
 }) {
@@ -78,12 +76,14 @@ export function SecurityGroupsField({
     >
       <ChoiceMultiselect
         connection={connection}
-        source={clusterSecurityGroupChoices(connection.engineOrigin, vpcId, value, !creating)}
+        source={{
+          ...clusterSecurityGroupChoices(connection.engineOrigin, vpcId, value, !creating),
+          ready: held === undefined,
+        }}
         things="security groups"
         none="No security groups available"
         placeholder="Choose security groups"
         held={held}
-        lockedBy={lockedBy}
         onOpen={onOpen}
         value={value}
         onChange={(groups) => {

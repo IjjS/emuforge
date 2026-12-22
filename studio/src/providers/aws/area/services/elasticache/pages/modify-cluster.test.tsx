@@ -617,6 +617,49 @@ it('uses the held subnet and its VPC, treats reordered security groups as unchan
   expect(request()).toEqual([{ ...TARGET, IpDiscovery: 'ipv6' }]);
 });
 
+it.each([{ network: 'dual_stack' as const }, { network: undefined }])(
+  'only needs the unresolved subnet for discovery when the current network is absent ($network)',
+  async ({ network }) => {
+    read.mockResolvedValue(
+      reply({
+        CacheSubnetGroupName: 'east',
+        NetworkType: network,
+        IpDiscovery: 'ipv4',
+        SecurityGroups: [{ SecurityGroupId: 'sg-a' }],
+      }),
+    );
+    cache.mockImplementation((command, signal) =>
+      command instanceof DescribeCacheSubnetGroupsCommand
+        ? Promise.reject(refused('SubnetLookupFailed', 'Subnet lookup failed.'))
+        : replyCache(command, signal),
+    );
+    await open();
+    await screen.findByText('Subnet lookup failed.', { exact: false });
+    expect(screen.getByText('Resolve subnet group east to change security groups.')).toBeInTheDocument();
+    expect(field(SECURITY).getElement()).toHaveTextContent('sg-a');
+    const security = multi(SECURITY);
+    await act(async () => security.openDropdown());
+    await act(async () => security.closeDropdown());
+
+    const discovery = select('IP discovery').findTrigger().getElement();
+    expect(chosen('IP discovery')).toContain('ipv4');
+    if (network === undefined) {
+      expect(discovery).toBeDisabled();
+      await choose(TYPE, 'cache.small');
+    } else {
+      expect(discovery).toBeEnabled();
+      await choose('IP discovery', 'ipv6');
+    }
+
+    fireEvent.click(save());
+    await flash();
+    expect(request()).toEqual([
+      { ...TARGET, ...(network === undefined ? { CacheNodeType: 'cache.small' } : { IpDiscovery: 'ipv6' }) },
+    ]);
+    expect(ec2).not.toHaveBeenCalled();
+  },
+);
+
 it('keeps a security replacement in a single VPC when no subnet group is set', async () => {
   await open();
   await pick(SECURITY, 'sg-a');
@@ -736,37 +779,47 @@ it('shows denial and scopes an unavailable modification to its visit', async () 
   expect(save()).toBeEnabled();
 });
 
-it('keeps the accepted flash through failed or superseded detail reads and retries only reads', async () => {
-  await open();
-  await choose(VERSION, '1.7');
-  await choose(PARAMETER, 'new-memcached');
-  const older = deferred();
-  read
-    .mockRejectedValueOnce(refused('FollowUpReadFailed', 'Follow-up read failed'))
-    .mockReturnValueOnce(older.promise)
-    .mockResolvedValueOnce(
-      reply({
-        EngineVersion: '1.7.4',
-        CacheParameterGroup: {
-          CacheParameterGroupName: 'new-memcached',
-          ParameterApplyStatus: 'pending-reboot',
-          CacheNodeIdsToReboot: ['0001'],
-        },
-        CacheNodes: [{ ...NODES[0], ParameterGroupStatus: 'pending-reboot' }],
-        PendingModifiedValues: { CacheNodeType: 'cache.small' },
-      }),
-    );
-  fireEvent.click(save());
-  await flash();
-  await screen.findByText('Follow-up read failed', { exact: false });
-  fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
-  fireEvent.click(button('Refresh'));
-  await screen.findByText('1.7.4');
-  expect(screen.getByText('cache.small')).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: 'Nodes needing reboot' })).toBeInTheDocument();
-  await act(async () => older.resolve(reply({ EngineVersion: 'obsolete-late-version' })));
-  expect(screen.queryByText('obsolete-late-version')).not.toBeInTheDocument();
-  await flash();
-  expect(request()).toEqual([{ ...TARGET, EngineVersion: '1.7', CacheParameterGroupName: 'new-memcached' }]);
-});
+it.each([
+  { responseId: 'another-cluster', response: { CacheCluster: { CacheClusterId: 'another-cluster' } } },
+  { responseId: 'absent', response: {} },
+])(
+  'returns to the stored target and retains acceptance through failed or superseded reads ($responseId)',
+  async ({ response }) => {
+    write.mockResolvedValueOnce(response);
+    const { router } = await open();
+    await choose(VERSION, '1.7');
+    await choose(PARAMETER, 'new-memcached');
+    const older = deferred();
+    read
+      .mockRejectedValueOnce(refused('FollowUpReadFailed', 'Follow-up read failed'))
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(
+        reply({
+          EngineVersion: '1.7.4',
+          CacheParameterGroup: {
+            CacheParameterGroupName: 'new-memcached',
+            ParameterApplyStatus: 'pending-reboot',
+            CacheNodeIdsToReboot: ['0001'],
+          },
+          CacheNodes: [{ ...NODES[0], ParameterGroupStatus: 'pending-reboot' }],
+          PendingModifiedValues: { CacheNodeType: 'cache.small' },
+        }),
+      );
+    fireEvent.click(save());
+    await flash();
+    expect(router.state.location.pathname).toBe(DETAIL);
+    await screen.findByText('Follow-up read failed', { exact: false });
+    expect(screen.queryByText(`Could not modify cache cluster ${ID}.`)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    fireEvent.click(button('Refresh'));
+    await screen.findByText('1.7.4');
+    expect(screen.getByText('cache.small')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Nodes needing reboot' })).toBeInTheDocument();
+    await act(async () => older.resolve(reply({ EngineVersion: 'obsolete-late-version' })));
+    expect(screen.queryByText('obsolete-late-version')).not.toBeInTheDocument();
+    await flash();
+    expect(read.mock.calls.every(([input]) => input.CacheClusterId === ID)).toBe(true);
+    expect(request()).toEqual([{ ...TARGET, EngineVersion: '1.7', CacheParameterGroupName: 'new-memcached' }]);
+  },
+);
