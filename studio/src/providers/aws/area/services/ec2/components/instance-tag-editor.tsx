@@ -9,6 +9,7 @@ import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { ConfirmDialog } from '../../../components/confirm-dialog';
 import type { FlashItem } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
@@ -62,11 +63,11 @@ function TagFields({
     >
       <SpaceBetween size="m">
         {refusal !== undefined && (
-          <div role="alert">
+          <DialogRefusal occurrence={refusal}>
             <Alert type="error" header={refusal.header} statusIconAriaLabel="Error">
               {refusal.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         <FormField
           label="Key"
@@ -190,14 +191,10 @@ export function InstanceTagEditor({
             <>
               Delete the tag <ValueText kind="name" value={action.tag.key} /> from this instance?
               {refusal !== undefined && (
-                <Box
-                  tagOverride="span"
-                  display="block"
-                  margin={{ top: 's' }}
-                  color="text-status-error"
-                  nativeAttributes={{ role: 'alert' }}
-                >
-                  <strong>{refusal.header}</strong> {refusal.content}
+                <Box tagOverride="span" display="block" margin={{ top: 's' }} color="text-status-error">
+                  <DialogRefusal as="span" occurrence={refusal}>
+                    <strong>{refusal.header}</strong> {refusal.content}
+                  </DialogRefusal>
                 </Box>
               )}
             </>
