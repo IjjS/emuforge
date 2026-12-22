@@ -76,6 +76,8 @@ it.each([prefix, 'ROOT'])('requires %s exactly and reports deletion once', async
   );
   const { dialog, action, field, type, confirm, onSubmitting, onDeleted } = await open(target);
   expect(dialog).toHaveTextContent(`Type ${target} to delete this rule.`);
+  expect(dialog).toHaveTextContent('This removes the rule from your local emulator.');
+  expect(dialog).toHaveTextContent('Any referenced secret or role will remain.');
   expect(action).toBeDisabled();
   for (const wrong of ['', target === 'ROOT' ? 'root' : 'Team/app/', ` ${target}`, `${target} `, target.slice(0, -1)]) {
     type(wrong);
