@@ -9,7 +9,9 @@ import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import AwsArea from '../../../index';
 
 const SECTION = 'Asynchronous invocation';
+const SET = 'Set asynchronous invocation settings';
 const EDIT = 'Edit asynchronous invocation settings';
+const SETTINGS_ACTION = /^(Set|Edit) asynchronous invocation settings$/;
 const RETRIES = 'Maximum retry attempts';
 const AGE = 'Maximum event age (seconds)';
 const RETRY_RULE = 'Choose 0, 1 or 2 retries.';
@@ -182,8 +184,8 @@ async function checkValues(retries: string, age: string) {
   });
 }
 
-async function edit() {
-  const opener = await screen.findByRole('button', { name: EDIT });
+async function edit(action = SET) {
+  const opener = await screen.findByRole('button', { name: action });
   await waitFor(() => expect(opener).toBeEnabled());
   await userEvent.click(opener);
   const dialog = await screen.findByRole('dialog', { name: EDIT });
@@ -223,12 +225,13 @@ describe('Lambda asynchronous invocation settings', () => {
     await waitFor(() => expect(engine.readCount(detailPath())).toBe(2));
     expect(screen.getByText(LOADING)).toBeVisible();
     expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: EDIT })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
     expect(engine.readCount(functionUrlPath())).toBe(1);
     expect(engine.reads.find(({ path }) => path === settingsPath())?.search).toBe('');
     await act(async () => confirmation.resolve(engine.detailAnswer('orders')));
     expect(await screen.findByText(EMPTY)).toBeVisible();
-    expect(screen.getByRole('button', { name: EDIT })).toBeEnabled();
+    expect(screen.getByRole('button', { name: SET })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: EDIT })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -244,7 +247,7 @@ describe('Lambda asynchronous invocation settings', () => {
     expect(failure.getByText(new RegExp(message))).toBeVisible();
     expect(failure.getByText(/GetFunction (failed|was refused)/)).toBeVisible();
     expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: EDIT })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
   });
 
   it('renders external records after Refresh and initializes the editor with the reported numbers', async () => {
@@ -262,7 +265,8 @@ describe('Lambda asynchronous invocation settings', () => {
         await refresh();
       }
       await checkValues(retries, age);
-      const form = await edit();
+      expect(screen.queryByRole('button', { name: SET })).not.toBeInTheDocument();
+      const form = await edit(EDIT);
       expect(form.save).toBeDisabled();
       expect(form.scope.getByText(RETRY_RULE)).toBeVisible();
       expect(form.scope.getByText(AGE_RULE)).toBeVisible();
@@ -303,7 +307,7 @@ describe('Lambda asynchronous invocation settings', () => {
   it('keeps a previously set age and submits only the changed retry count', async () => {
     engine.settings.set('orders', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 120 });
     open();
-    const form = await edit();
+    const form = await edit(EDIT);
     chooseRetry(form, '0');
     enterAge(form.age, '');
     fireEvent.click(form.save);
@@ -347,12 +351,14 @@ describe('Lambda asynchronous invocation settings', () => {
       async ({ retry, age, body, shown }) => {
         if (method === 'POST') engine.settings.set('orders', {});
         open();
-        const form = await edit();
+        const form = await edit(method === 'PUT' ? SET : EDIT);
         if (retry !== undefined) chooseRetry(form, retry);
         if (age !== undefined) enterAge(form.age, age);
         fireEvent.click(form.save);
         await checkValues(shown[0], shown[1]);
         expect(await screen.findByText(SAVED)).toBeVisible();
+        expect(screen.getByRole('button', { name: EDIT })).toBeEnabled();
+        expect(screen.queryByRole('button', { name: SET })).not.toBeInTheDocument();
         expect(engine.writes).toEqual([expect.objectContaining({ method, path: settingsPath(), search: '', body })]);
         expect(engine.readCount(settingsPath())).toBe(2);
       },
@@ -371,7 +377,7 @@ describe('Lambda asynchronous invocation settings', () => {
     await act(async () => initial.resolve(loadRefusal()));
     expect(await screen.findByText(LOAD_FAILED)).toBeVisible();
     expect(screen.getByText('InvalidParameterValueException')).toBeVisible();
-    expect(screen.queryByRole('button', { name: EDIT })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
     expect(engine.readCount(detailPath())).toBe(1);
 
     engine.read = engine.readAnswer;
@@ -384,7 +390,7 @@ describe('Lambda asynchronous invocation settings', () => {
     expect(await screen.findByText(SAVED)).toBeVisible();
     expect(await screen.findByText(LOAD_FAILED)).toBeVisible();
     expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: EDIT })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
     expect(engine.settings.get('orders')).toEqual({ MaximumRetryAttempts: 1 });
   });
 
@@ -395,7 +401,7 @@ describe('Lambda asynchronous invocation settings', () => {
       const settings = hold();
       const detail = hold();
       open();
-      const form = await edit();
+      const form = await edit(EDIT);
       engine.read = () => settings.promise;
       engine.detail = () => detail.promise;
       enterAge(form.age, '61');
@@ -430,7 +436,7 @@ describe('Lambda asynchronous invocation settings', () => {
       if (existing) engine.settings.set('orders', {});
       open();
       for (const dismissal of ['Cancel', 'Escape']) {
-        const form = await edit();
+        const form = await edit(existing ? EDIT : SET);
         enterAge(form.age, '300');
         if (dismissal === 'Cancel') await userEvent.click(form.cancel);
         else fireEvent.keyDown(form.cancel, { key: 'Escape', keyCode: 27 });
@@ -447,7 +453,7 @@ describe('Lambda asynchronous invocation settings', () => {
       const write = hold();
       engine.write = () => write.promise;
       open();
-      const form = await edit();
+      const form = await edit(existing ? EDIT : SET);
       chooseRetry(form, '0');
       enterAge(form.age, '300');
       await userEvent.click(form.save);
@@ -509,7 +515,7 @@ describe('Lambda asynchronous invocation settings', () => {
       else engine.write = answer;
       open();
 
-      const form = action === GET ? undefined : await edit();
+      const form = action === GET ? undefined : await edit(action === UPDATE ? EDIT : SET);
       if (form !== undefined) {
         enterAge(form.age, '301');
         fireEvent.click(form.save);
@@ -524,7 +530,7 @@ describe('Lambda asynchronous invocation settings', () => {
       if (form === undefined) {
         expect(engine.readCount(detailPath())).toBe(1);
         expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: EDIT })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: SETTINGS_ACTION })).not.toBeInTheDocument();
         if (kind === 'unavailable') {
           expect(screen.getByRole('button', { name: 'Retry asynchronous invocation settings' })).toBeDisabled();
         }
@@ -549,7 +555,7 @@ describe('Lambda asynchronous invocation settings', () => {
     await checkValues('1', '90');
     expect(previous.dialog).not.toBeInTheDocument();
     expect(engine.writes).toHaveLength(0);
-    const current = await edit();
+    const current = await edit(EDIT);
     expect(current.retry.findTrigger().getElement()).toHaveTextContent('1');
     expect(current.age).toHaveValue('90');
     expect(current.save).toBeDisabled();
