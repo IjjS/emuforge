@@ -21,7 +21,7 @@ const secret = {
   Name: 'ecr-pullthroughcache/one',
   ARN: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:ecr-pullthroughcache/one',
 };
-const anotherSecret = { Name: secret.Name, ARN: `${secret.ARN}-other` };
+const anotherSecret = { Name: secret.Name, ARN: `${secret.ARN}-altA12` };
 const role = { RoleName: 'outside', Arn: 'arn:aws:iam::000000000000:role/outside', AssumeRolePolicyDocument: '{}' };
 const anotherRole = { RoleName: 'second', Arn: 'arn:aws:iam::000000000000:role/second' };
 const secretInput = { MaxResults: 50, Filters: [{ Key: 'name', Values: ['ecr-pullthroughcache/'] }] };
@@ -61,7 +61,9 @@ function open(stored: StoredAuthentication = {}) {
     if (!select) throw new Error('Expected the authentication choice');
     return select;
   }
-  return { secrets: () => choice(0), roles: () => choice(1) };
+  const details = (index: number) =>
+    createWrapper(container).findAllFormFields()[index]?.findConstraint()?.getElement();
+  return { secrets: () => choice(0), roles: () => choice(1), details };
 }
 
 type Select = ReturnType<ReturnType<typeof open>['secrets']>;
@@ -82,7 +84,7 @@ it('reads each opening fresh and follows the exact secret token and role marker 
     .mockResolvedValueOnce({ Roles: [role], IsTruncated: true, Marker: 'roles+next' })
     .mockResolvedValueOnce({ Roles: [anotherRole] })
     .mockResolvedValueOnce({ Roles: [anotherRole] });
-  const { secrets, roles } = open();
+  const { secrets, roles, details } = open();
   expect(sendSecrets).not.toHaveBeenCalled();
   expect(sendRoles).not.toHaveBeenCalled();
 
@@ -91,7 +93,8 @@ it('reads each opening fresh and follows the exact secret token and role marker 
   expect(secrets().findFilteringInput()).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   await selectValue(secrets(), anotherSecret.ARN);
-  expect(trigger(secrets())).toHaveTextContent(anotherSecret.ARN);
+  expect(trigger(secrets())).toHaveTextContent(anotherSecret.Name);
+  expect(details(0)?.textContent).toBe(anotherSecret.ARN);
   secrets().openDropdown();
   await waitFor(() => {
     expect(sendSecrets).toHaveBeenCalledTimes(3);
@@ -112,8 +115,9 @@ it('reads each opening fresh and follows the exact secret token and role marker 
   await selectValue(roles(), role.Arn);
   roles().openDropdown();
   await selectValue(roles(), anotherRole.Arn);
-  expect(trigger(roles())).toHaveTextContent(anotherRole.Arn);
-  expect(trigger(secrets())).toHaveTextContent(anotherSecret.ARN);
+  expect(trigger(roles())).toHaveTextContent(anotherRole.RoleName);
+  expect(details(1)?.textContent).toBe(anotherRole.Arn);
+  expect(details(0)?.textContent).toBe(anotherSecret.ARN);
   expect(sendRoles.mock.calls.map(([command]) => command.input)).toStrictEqual([
     roleInput,
     { ...roleInput, Marker: 'roles+next' },
@@ -164,7 +168,7 @@ it('retries the failed first and further secret page and retains the chosen ARN'
     .mockResolvedValueOnce({ SecretList: [secret], NextToken: 'next-page' })
     .mockRejectedValueOnce(badPage)
     .mockResolvedValueOnce({ SecretList: [anotherSecret] });
-  const { secrets } = open();
+  const { secrets, details } = open();
   secrets().openDropdown();
   await screen.findByText(/ListSecrets was refused: Session cannot list secrets/);
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -173,11 +177,12 @@ it('retries the failed first and further secret page and retains the chosen ARN'
   secrets().openDropdown();
   fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
   await screen.findByText(/InvalidParameter: <token rejected>/);
-  expect(trigger(secrets())).toHaveTextContent(secret.ARN);
+  expect(trigger(secrets())).toHaveTextContent(secret.Name);
+  expect(details(0)).toHaveTextContent(secret.ARN);
   expect(screen.getByText('ListSecrets failed.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(option(secrets(), anotherSecret.ARN)).toBeInTheDocument());
-  expect(trigger(secrets())).toHaveTextContent(secret.ARN);
+  expect(details(0)?.textContent).toBe(secret.ARN);
   expect(sendSecrets.mock.calls.map(([command]) => command.input)).toStrictEqual([
     secretInput,
     secretInput,
@@ -216,31 +221,42 @@ it('keeps an unimplemented choice operation visible and unavailable while the ot
 });
 
 it('keeps both starting values through later pages and only marks an unlisted value at exhaustion', async () => {
-  const missingRole = 'arn:aws:iam::000000000000:role/not-listed';
+  const missingRole = 'arn:aws:iam::000000000000:role/team/nested/not-listed';
   sendSecrets
     .mockResolvedValueOnce({ SecretList: [secret], NextToken: 'next' })
     .mockResolvedValueOnce({ SecretList: [anotherSecret] });
   sendRoles
     .mockResolvedValueOnce({ Roles: [role], IsTruncated: true, Marker: 'next' })
     .mockResolvedValueOnce({ Roles: [anotherRole] });
-  const { secrets, roles } = open({ credentialArn: anotherSecret.ARN, customRoleArn: missingRole });
+  const { secrets, roles, details } = open({ credentialArn: anotherSecret.ARN, customRoleArn: missingRole });
+  expect(trigger(secrets())).toHaveTextContent(anotherSecret.Name);
+  expect(trigger(secrets())).not.toHaveTextContent(anotherSecret.ARN);
+  expect(details(0)?.textContent).toBe(anotherSecret.ARN);
+  expect(trigger(roles())).toHaveTextContent('not-listed');
+  expect(trigger(roles())).not.toHaveTextContent(missingRole);
+  expect(details(1)?.textContent).toBe(missingRole);
+  expect(details(1)?.querySelector('wbr')).toBeInTheDocument();
+  expect(sendSecrets).not.toHaveBeenCalled();
+  expect(sendRoles).not.toHaveBeenCalled();
+
   secrets().openDropdown();
   fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
-  expect(trigger(secrets())).toHaveTextContent(anotherSecret.ARN);
-  expect(trigger(secrets())).not.toHaveTextContent(NOT_IN_LIST);
+  expect(details(0)?.textContent).toBe(anotherSecret.ARN);
   expect(option(secrets(), '')).toBeUndefined();
-  await waitFor(() => expect(trigger(secrets())).toHaveTextContent(anotherSecret.Name + anotherSecret.ARN));
+  await waitFor(() => expect(option(secrets(), anotherSecret.ARN)).toBeInTheDocument());
+  expect(details(0)?.textContent).toBe(anotherSecret.ARN);
   await selectValue(secrets(), anotherSecret.ARN);
-  expect(trigger(secrets())).not.toHaveTextContent(NOT_IN_LIST);
+  expect(details(0)?.textContent).toBe(anotherSecret.ARN);
 
   roles().openDropdown();
   const more = await screen.findByRole('button', { name: 'Load more' });
-  expect(trigger(roles())).toHaveTextContent(missingRole);
-  expect(trigger(roles())).not.toHaveTextContent(NOT_IN_LIST);
+  expect(details(1)?.textContent).toBe(missingRole);
   expect(option(roles(), '')).toHaveTextContent('No roleSend an empty custom role ARN.');
   fireEvent.click(more);
-  await waitFor(() => expect(trigger(roles())).toHaveTextContent(NOT_IN_LIST));
-  expect(trigger(roles())).toHaveTextContent(missingRole);
+  const unlisted = await screen.findByText(NOT_IN_LIST);
+  expect(details(1)).toContainElement(unlisted);
+  expect(details(1)).toHaveTextContent(missingRole);
+  expect(trigger(roles())).toHaveTextContent('not-listed');
   await selectValue(roles(), anotherRole.Arn);
-  expect(trigger(roles())).not.toHaveTextContent(NOT_IN_LIST);
+  expect(details(1)?.textContent).toBe(anotherRole.Arn);
 });
