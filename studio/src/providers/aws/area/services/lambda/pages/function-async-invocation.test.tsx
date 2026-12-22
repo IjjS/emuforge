@@ -27,6 +27,7 @@ const UPDATE = 'UpdateFunctionEventInvokeConfig';
 const functionPath = (name = 'orders') => `/aws/lambda/functions/function/${name}?tab=configuration`;
 const detailPath = (name = 'orders') => `/2015-03-31/functions/${name}`;
 const settingsPath = (name = 'orders') => `/2019-09-25/functions/${name}/event-invoke-config`;
+const functionUrlPath = (name = 'orders') => `/2021-10-31/functions/${name}/url`;
 
 type Answer = Response | Promise<Response>;
 
@@ -223,7 +224,7 @@ describe('Lambda asynchronous invocation settings', () => {
     expect(screen.getByText(LOADING)).toBeVisible();
     expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: EDIT })).not.toBeInTheDocument();
-    expect(engine.readCount(`${detailPath()}/url`)).toBe(1);
+    expect(engine.readCount(functionUrlPath())).toBe(1);
     expect(engine.reads.find(({ path }) => path === settingsPath())?.search).toBe('');
     await act(async () => confirmation.resolve(engine.detailAnswer('orders')));
     expect(await screen.findByText(EMPTY)).toBeVisible();
@@ -350,7 +351,7 @@ describe('Lambda asynchronous invocation settings', () => {
         if (retry !== undefined) chooseRetry(form, retry);
         if (age !== undefined) enterAge(form.age, age);
         fireEvent.click(form.save);
-      await checkValues(shown[0], shown[1]);
+        await checkValues(shown[0], shown[1]);
         expect(await screen.findByText(SAVED)).toBeVisible();
         expect(engine.writes).toEqual([expect.objectContaining({ method, path: settingsPath(), search: '', body })]);
         expect(engine.readCount(settingsPath())).toBe(2);
