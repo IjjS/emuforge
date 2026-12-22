@@ -29,10 +29,23 @@ export function WarmDialog({
     onLookupUnavailable: (failure: RequestFailure) => void;
   }) {
   const account = useWarmAccountSettings(connection.engineOrigin);
-  const eligible = !account.loading && account.failure === undefined && allowsWarmThroughput(account.status);
+  const [checkAgainRequested, setCheckAgainRequested] = useState(false);
+  const checkingAgain = checkAgainRequested && account.loading;
+  const commitmentRead = !account.loading && account.failure === undefined;
+  const eligible = commitmentRead && allowsWarmThroughput(account.status);
+  const commitmentDisabled = commitmentRead && account.status === 'DISABLED';
   const [value, setValue] = useState(String(target));
   const next = Number(value);
   const valid = /^\d+$/.test(value) && Number.isInteger(next);
+  const checkingMessage = (
+    <StatusIndicator type="loading">Checking minimum throughput billing commitment</StatusIndicator>
+  );
+
+  function handleCheckAgain() {
+    setCheckAgainRequested(true);
+    account.retry();
+  }
+
   function handleDismiss() {
     if (account.failure?.kind === 'not-implemented') onLookupUnavailable(account.failure);
     onDismiss();
@@ -53,8 +66,23 @@ export function WarmDialog({
       fields={(pending) => (
         <>
           {unavailableReason !== undefined && <Alert type="info">{unavailableReason}</Alert>}
-          {account.loading ? (
-            <StatusIndicator type="loading">Checking minimum throughput billing commitment</StatusIndicator>
+          {checkingAgain || commitmentDisabled ? (
+            <Alert
+              type="info"
+              action={
+                <Button formAction="none" loading={checkingAgain} onClick={handleCheckAgain}>
+                  Check again
+                </Button>
+              }
+            >
+              <div>Changing warm throughput requires a minimum throughput billing commitment.</div>
+              <div>The commitment is set outside this form.</div>
+              {checkingAgain
+                ? checkingMessage
+                : checkAgainRequested && <div role="status">No commitment was found on this check.</div>}
+            </Alert>
+          ) : account.loading ? (
+            checkingMessage
           ) : account.failure !== undefined ? (
             <StreamReadFailure
               failure={account.failure}
@@ -72,18 +100,6 @@ export function WarmDialog({
               pending={pending}
               onChange={setValue}
             />
-          ) : account.status === 'DISABLED' ? (
-            <Alert
-              type="info"
-              action={
-                <Button formAction="none" onClick={account.retry}>
-                  Check again
-                </Button>
-              }
-            >
-              <div>Changing warm throughput requires a minimum throughput billing commitment.</div>
-              <div>The commitment is set outside this form.</div>
-            </Alert>
           ) : (
             <Alert type="info">Could not confirm the minimum throughput billing commitment.</Alert>
           )}

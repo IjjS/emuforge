@@ -253,6 +253,51 @@ it.each(['ENABLED', 'ENABLED_UNTIL_EARLIEST_ALLOWED_END'])(
   },
 );
 
+it('keeps Check again loading in place and reports a completed check that still finds no commitment', async () => {
+  const pending = deferred<object>();
+  const result = 'No commitment was found on this check.';
+  account.mockResolvedValueOnce(commitment('DISABLED')).mockReturnValueOnce(pending.promise);
+  showStream();
+  const dialog = await edit();
+  const checkAgain = await dialog.findByRole('button', { name: 'Check again' });
+  const control = createWrapper()
+    .findAllButtons()
+    .find((button) => button.getElement() === checkAgain);
+  expect(dialog.queryByText(result)).not.toBeInTheDocument();
+
+  send.mockClear();
+  fireEvent.click(checkAgain);
+  expect(await dialog.findByText('Checking minimum throughput billing commitment')).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Check again' })).toBe(checkAgain);
+  expect(control?.findLoadingIndicator()?.getElement()).toBeVisible();
+  expect(checkAgain).toHaveAttribute('aria-disabled', 'true');
+  expect(save(dialog)).toBeDisabled();
+  expect(dialog.queryByText(result)).not.toBeInTheDocument();
+  fireEvent.click(checkAgain);
+
+  await act(() => pending.resolve(commitment('DISABLED')));
+  expect(await dialog.findByText(result)).toHaveAttribute('role', 'status');
+  expect(checkAgain).toBeEnabled();
+  expect(control?.findLoadingIndicator()).toBeNull();
+  expect(save(dialog)).toBeDisabled();
+  expect(dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  expect(send.mock.calls.map(([command]) => command.constructor.name)).toEqual(['DescribeAccountSettingsCommand']);
+});
+
+it('reports the refusal when Check again cannot read the account status', async () => {
+  account
+    .mockResolvedValueOnce(commitment('DISABLED'))
+    .mockRejectedValueOnce(refusal('AccessDeniedException', 'Account settings are restricted.'));
+  showStream();
+  const dialog = await edit();
+  fireEvent.click(await dialog.findByRole('button', { name: 'Check again' }));
+
+  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Account settings are restricted.'));
+  expect(dialog.queryByText('No commitment was found on this check.')).not.toBeInTheDocument();
+  expect(save(dialog)).toBeDisabled();
+  expect(update).not.toHaveBeenCalled();
+});
+
 it('discards a late eligible response from a closed dialog', async () => {
   const previous = deferred<object>();
   account.mockReturnValueOnce(previous.promise).mockResolvedValueOnce(commitment('DISABLED'));
