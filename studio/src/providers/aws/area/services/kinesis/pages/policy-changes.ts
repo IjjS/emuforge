@@ -48,10 +48,8 @@ export function usePolicyChanges({
   const value = read.value;
   const initial = value?.kind === 'set' ? value.text : value?.kind === 'none' ? '' : undefined;
   let unavailableReason: string | undefined;
-  if (summaryLoading) unavailableReason = 'Loading stream';
-  else if (stream !== undefined && !isActive(stream.status)) unavailableReason = 'Available once the stream is active.';
-  else if (read.loading) unavailableReason = 'Loading resource policy';
-  else if (!arn || initial === undefined) unavailableReason = 'Resource policy is unavailable.';
+  if (stream !== undefined && !isActive(stream.status)) unavailableReason = 'Available once the stream is active.';
+  else if (!arn || summaryLoading || initial === undefined) unavailableReason = 'Resource policy is unavailable.';
 
   function open(action: PolicyAction) {
     const operation = action === 'Delete policy' ? POLICY_OPERATIONS.delete : POLICY_OPERATIONS.put;

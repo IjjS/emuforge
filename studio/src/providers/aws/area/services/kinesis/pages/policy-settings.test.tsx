@@ -204,7 +204,7 @@ it('displays external policy text verbatim and inert, pre-fills Edit, and re-rea
 it('does not offer Add or enable a write when the policy field is missing', async () => {
   get.mockResolvedValue({});
   showStream();
-  expect(await screen.findByText('Resource policy is unavailable.')).toBeVisible();
+  expect(await screen.findByText('Resource policy is unavailable.', { selector: ':not([hidden])' })).toBeVisible();
   expect(button('Edit policy')).toHaveAttribute('aria-disabled', 'true');
   expect(button('Delete policy')).toHaveAttribute('aria-disabled', 'true');
   expect(screen.queryByRole('button', { name: 'Add policy' })).not.toBeInTheDocument();
@@ -277,6 +277,7 @@ it.each(['refresh', 'switch'] as const)('discards a late policy response after %
 });
 
 it('rejects malformed or blank JSON and applies the UTF-8 byte limit', async () => {
+  get.mockResolvedValueOnce({ Policy: '{}' }).mockResolvedValue({ Policy: '{ "stored": true }' });
   showStream();
   const dialog = await openDialog('Add policy');
   for (const text of ['{', '']) {
@@ -296,6 +297,9 @@ it('rejects malformed or blank JSON and applies the UTF-8 byte limit', async () 
     abortSignal: expect.any(AbortSignal),
   });
   await expectFlash(saved);
+  expect(await screen.findByText('{ "stored": true }')).toBeVisible();
+  expect(button('Edit policy')).not.toHaveAttribute('aria-disabled', 'true');
+  expect(button('Delete policy')).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 it('counts formatting alone as an edit and preserves a refused draft for correction', async () => {
@@ -306,7 +310,7 @@ it('counts formatting alone as an edit and preserves a refused draft for correct
   const dialog = await openDialog('Edit policy');
   change(documentField(dialog), formatted);
   fireEvent.click(save(dialog));
-  expect(await dialog.findByText('The emulator rejected the statements.')).toBeVisible();
+  expect(await dialog.findByText(/The emulator rejected the statements\./)).toBeVisible();
   expect(documentField(dialog)).toHaveValue(formatted);
   expect(put).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ input: { ResourceARN: arn, Policy: formatted } }),
@@ -419,7 +423,7 @@ it('rechecks a missing policy after Delete and keeps the held stream and the ref
   const dialog = await openDialog('Delete policy');
   change(confirmField(dialog), name);
   fireEvent.click(deletion(dialog));
-  expect(await dialog.findByText('The policy was already deleted.')).toBeVisible();
+  expect(await dialog.findByText(/The policy was already deleted\./)).toBeVisible();
   expect(await screen.findByText('No resource policy')).toBeInTheDocument();
   expect(deletion(dialog)).toBeDisabled();
   expect(summary).toHaveBeenCalledTimes(2);
@@ -452,7 +456,7 @@ it.each(['read', 'put', 'delete'] as const)(
       fireEvent.click(deletion(dialog));
     }
     expect(await screen.findByText('Stream not found')).toBeVisible();
-    expect(screen.getByText('The stream was deleted elsewhere.')).toBeVisible();
+    expect(screen.getByText(/The stream was deleted elsewhere\./)).toBeVisible();
     expect(
       screen
         .getAllByRole('link', { name: 'Streams' })
