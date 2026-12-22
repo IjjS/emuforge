@@ -212,7 +212,7 @@ it.each(
     delete: remove,
   }),
 )('ends an aborted %s before a response can be used', async (_name, request) => {
-  let finish = (_response: object) => {};
+  let finish: (response: object) => void = () => {};
   const late = new Promise<object>((resolve) => {
     finish = resolve;
   });

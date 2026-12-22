@@ -27,7 +27,7 @@ function page(name: string, nextToken?: string) {
 }
 
 function describeLater() {
-  let finish = (_answer: ReturnType<typeof page>) => {};
+  let finish: (answer: ReturnType<typeof page>) => void = () => {};
   const pending = new Promise<ReturnType<typeof page>>((resolve) => {
     finish = resolve;
   });
@@ -122,11 +122,12 @@ it('drops older list rows and cursors after refresh and restarts pagination on e
 
 it('keeps exact answers scoped to the current endpoint, prefix and visit', async () => {
   const oldExact = describeLater();
+  const beforeSwitch = describeLater();
   const row = { prefix, description: 'freshly read' };
   send
     .mockReturnValueOnce(oldExact.pending)
     .mockResolvedValueOnce({ repositoryCreationTemplates: [row] })
-    .mockResolvedValueOnce(page(nextPrefix))
+    .mockReturnValueOnce(beforeSwitch.pending)
     .mockResolvedValueOnce(page(prefix));
   sendOther.mockResolvedValueOnce({
     repositoryCreationTemplates: [{ prefix: nextPrefix, description: 'on the other target' }],
@@ -148,10 +149,13 @@ it('keeps exact answers scoped to the current endpoint, prefix and visit', async
 
   exact.rerender({ address: endpoint, name: nextPrefix });
   expect(exact.result.current.kind).toBe('loading');
-  await waitFor(() => expect(exact.result.current).toMatchObject({ kind: 'found', template: { prefix: nextPrefix } }));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
   exact.rerender({ address: otherEndpoint, name: nextPrefix });
   expect(exact.result.current.kind).toBe('loading');
   await waitFor(() => expect(exact.result.current).toMatchObject({ template: { description: 'on the other target' } }));
+  await act(async () => beforeSwitch.finish(page(nextPrefix)));
+  expect(send.mock.calls[2]?.[1].abortSignal.aborted).toBe(true);
+  expect(exact.result.current).toMatchObject({ template: { description: 'on the other target' } });
 
   exact.unmount();
   const reopened = renderHook(() => useTemplate(endpoint, prefix), { wrapper });
