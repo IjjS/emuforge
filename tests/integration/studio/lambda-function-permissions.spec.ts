@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { expect, startStack, test } from './support';
 import { functionPage, openFunction } from './services/lambda/lambda-page';
 import { success } from './services/lambda/lambda-releases';
-import { account, permission, policyFixture, type Statement } from './services/lambda/lambda-policy';
+import { permission, policyFixture, type Statement } from './services/lambda/lambda-policy';
 
 async function shown(page: Page, statement: Statement) {
   const heading = page.getByRole('heading', { name: statement.Sid, exact: true });
@@ -14,7 +14,7 @@ async function shown(page: Page, statement: Statement) {
     await expect(card).toContainText(statement.Principal);
   } else {
     for (const [kind, value] of Object.entries(statement.Principal)) {
-      await expect(card).toContainText(kind);
+      await expect(card.getByText(kind, { exact: true })).toBeVisible();
       await expect(card).toContainText(value);
     }
   }
@@ -22,7 +22,7 @@ async function shown(page: Page, statement: Statement) {
     await expect(card).toContainText(operator);
     for (const [key, value] of Object.entries(conditions)) {
       await expect(card).toContainText(key);
-      await expect(card).toContainText(String(value));
+      await expect(card.getByText(String(value), { exact: true })).toBeVisible();
     }
   }
 }
@@ -30,7 +30,7 @@ async function shown(page: Page, statement: Statement) {
 test('studio.lambda-function-permissions', async ({ ctx, page }) => {
   await startStack(ctx);
   const fn = await policyFixture(ctx, 'pol-ui');
-  const { statements } = await fn.add({ ...permission('external'), SourceAccount: account });
+  const { statements } = await fn.add({ ...permission('external'), SourceAccount: '210987654321' });
   const original = statements[0];
   const service = { ...permission('bucket', 's3.amazonaws.com'), SourceArn: 'arn:aws:s3:::' + fn.prefix };
   const expected = await (await fn.reference())(service);
