@@ -88,12 +88,11 @@ export function useModifyFields(endpoint: string | undefined, start: CacheCluste
   }
 
   function changeZone(index: number, zone: AvailabilityZone | undefined) {
-    setChosenZones((previous) => {
-      const next = { ...previous };
-      if (zone === undefined) delete next[index];
-      else next[index] = zone;
-      return next;
-    });
+    setChosenZones((previous) =>
+      zone === undefined
+        ? Object.fromEntries(Object.entries(previous).filter(([key]) => Number(key) !== index))
+        : { ...previous, [index]: zone },
+    );
   }
 
   const changes = clusterChanges(

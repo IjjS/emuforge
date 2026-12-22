@@ -79,7 +79,7 @@ export function SecurityGroupsField({
     >
       <ChoiceMultiselect
         connection={connection}
-        source={clusterSecurityGroupChoices(connection.engineOrigin, vpcId, value)}
+        source={clusterSecurityGroupChoices(connection.engineOrigin, vpcId, value, !creating)}
         things="security groups"
         none="No security groups available"
         placeholder="Choose security groups"

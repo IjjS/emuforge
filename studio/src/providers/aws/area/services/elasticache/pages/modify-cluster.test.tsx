@@ -330,6 +330,11 @@ it('compares against current settings while showing pending values, and submits 
   await open();
   expect(save()).toBeDisabled();
   await waitFor(() => expect(chosen(VERSION)).toContain('1.6'));
+  await choose(VERSION, '1.7');
+  await screen.findByText('Choose a parameter group for memcached1.7.');
+  await choose(VERSION, '1.6');
+  await waitFor(() => expect(chosen(PARAMETER)).toContain('custom-memcached'));
+  expect(save()).toBeDisabled();
   expect(screen.getByText('1.6.17')).toBeInTheDocument();
   expect(screen.getByText('1.7')).toBeInTheDocument();
   expect(screen.getByText('SETTING')).toBeInTheDocument();
@@ -464,7 +469,7 @@ it.each(['automatic', 'explicit'])(
       await choose('Availability zone for new node 3', 'east-b');
       fill(COUNT, '4');
       expect(screen.queryByText('Availability zone for new node 3')).not.toBeInTheDocument();
-      ec2.mockImplementation((command, signal) =>
+      ec2.mockImplementation((command) =>
         command instanceof DescribeAvailabilityZonesCommand
           ? Promise.resolve({ AvailabilityZones: [{ ZoneName: 'east-a', ZoneId: 'az1', State: 'available' }] })
           : replyEc2(command),
@@ -565,8 +570,8 @@ it('uses the held subnet and its VPC, treats reordered security groups as unchan
 it('keeps a security replacement in a single VPC when no subnet group is set', async () => {
   await open();
   await pick(SECURITY, 'sg-a');
-  const unavailable = multi(SECURITY).findDropdown().findOptionByValue('sg-west')?.getElement();
-  expect(unavailable).toHaveAttribute('aria-disabled', 'true');
+  await pick(SECURITY, 'sg-west');
+  expect(screen.queryByRole('button', { name: 'Remove sg-west' })).not.toBeInTheDocument();
   await act(async () => multi(SECURITY).closeDropdown());
   fireEvent.click(save());
   await flash();
@@ -593,9 +598,13 @@ it('combines node removal and enabled token replacement with the member group an
   expect(input(TOKEN)).toHaveAttribute('type', 'password');
   fireEvent.click(save());
   const dialog = await screen.findByRole('dialog', { name: 'Save changes to demo?' });
-  expect(within(dialog).getByText('Remove nodes 0002 from demo in your local emulator?')).toBeInTheDocument();
-  expect(within(dialog).getByText('Replace the token on demo in your local emulator?')).toBeInTheDocument();
-  expect(within(dialog).getByText('Replication group member-group')).toBeInTheDocument();
+  expect(within(dialog).getByText(/Remove nodes 0002 from/)).toHaveTextContent(
+    'Remove nodes 0002 from demo in your local emulator?',
+  );
+  expect(within(dialog).getByText(/Replace the token on/)).toHaveTextContent(
+    'Replace the token on demo in your local emulator?',
+  );
+  expect(within(dialog).getByText('Replication group')).toHaveTextContent('Replication group member-group');
   enterId(dialog);
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
   await flash();
@@ -638,8 +647,9 @@ it('redacts reflected tokens, clears them after a refusal or cancellation, retai
   await choose(TYPE, 'cache.large');
   await choose(TOKEN_ACTION, 'ROTATE');
   fill(TOKEN, 'synthetic-reflected-value');
-  fireEvent.click(save());
-  fireEvent.click(save());
+  const submit = save();
+  fireEvent.click(submit);
+  fireEvent.click(submit);
   expect(write).toHaveBeenCalledTimes(1);
   await act(async () => pending.resolve(undefined));
   await screen.findByText('The provided value [redacted] was refused.', { exact: false });

@@ -110,7 +110,9 @@ export function clusterSecurityGroupChoices(
   endpoint: string | undefined,
   vpcId: string | undefined,
   selected: readonly SecurityGroupChoice[],
+  replacing = false,
 ): ChoiceSource<SecurityGroupChoice> {
+  const known = replacing ? selected.filter(({ vpcId }) => vpcId !== undefined) : selected;
   return clusterChoiceSource(
     endpoint,
     DESCRIBE_SECURITY_GROUPS,
@@ -124,8 +126,7 @@ export function clusterSecurityGroupChoices(
     },
     (row) => ({
       ...option(row.id, row.description, [row.name, row.vpcId]),
-      ...(!selected.some((group) => group.id === row.id) &&
-      !securityGroupsShareVpc([...selected.filter(({ vpcId }) => vpcId !== undefined), row])
+      ...(!selected.some((group) => group.id === row.id) && !securityGroupsShareVpc([...known, row])
         ? { disabled: true, disabledReason: 'Choose security groups in one VPC.' }
         : {}),
     }),

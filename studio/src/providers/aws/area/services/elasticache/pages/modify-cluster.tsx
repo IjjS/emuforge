@@ -47,6 +47,9 @@ function ModifyVisit({ id, connection }: { id: string | undefined; connection: A
   const { search, hash } = useLocation();
   const [start, setStart] = useState<Snapshot>();
   const [reloading, setReloading] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<RequestFailure>();
+  const busy = useRef(false);
   const cluster = reading.value?.found ? reading.value.cluster : undefined;
   const storedId = cluster?.CacheClusterId;
   const isAlias = storedId !== undefined && storedId !== id;
@@ -65,6 +68,7 @@ function ModifyVisit({ id, connection }: { id: string | undefined; connection: A
 
   const stale = start !== undefined && cluster !== undefined && !sameModifyBaseline(start.cluster, cluster);
   function handleRefresh() {
+    if (busy.current) return;
     if (stale) setReloading(true);
     reading.refresh();
   }
@@ -84,7 +88,7 @@ function ModifyVisit({ id, connection }: { id: string | undefined; connection: A
               iconName="refresh"
               ariaLabel="Refresh"
               onClick={handleRefresh}
-              disabled={reading.failure?.kind === 'not-implemented'}
+              disabled={pending || reading.failure?.kind === 'not-implemented'}
             />
           }
         >
@@ -144,6 +148,11 @@ function ModifyVisit({ id, connection }: { id: string | undefined; connection: A
             latest={cluster}
             canWrite={available && !stale && !reloading}
             reading={reading}
+            pending={pending}
+            setPending={setPending}
+            failure={failure}
+            setFailure={setFailure}
+            busy={busy}
           />
         ) : id !== undefined ? (
           <Button variant="link" href={clusterPath(storedId ?? id)} onFollow={follow}>
@@ -161,12 +170,22 @@ function ModifyEditor({
   latest,
   canWrite,
   reading,
+  pending,
+  setPending,
+  failure,
+  setFailure,
+  busy,
 }: {
   connection: AreaConnection;
   start: CacheCluster;
   latest: CacheCluster | undefined;
   canWrite: boolean;
   reading: ClusterReading;
+  pending: boolean;
+  setPending: (value: boolean) => void;
+  failure: RequestFailure | undefined;
+  setFailure: (value: RequestFailure | undefined) => void;
+  busy: { current: boolean };
 }) {
   const navigate = useNavigate();
   const flash = usePageFlash();
@@ -180,9 +199,6 @@ function ModifyEditor({
   const [token, setToken] = useState('');
   const [revealed, setRevealed] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
-  const busy = useRef(false);
   const failureRef = useRef<AlertProps.Ref>(null);
   const title = `Could not modify cache cluster ${nameIdentity(id)}.`;
   const feedback = failure && actionFailureItem(failure, title, endpoint);
@@ -285,7 +301,13 @@ function ModifyEditor({
               </div>
             )}
             <ModifyConfiguration {...props} />
-            <ModifyNodes {...props} readingNodes={!reading.fresh} onReadNodes={reading.refresh} />
+            <ModifyNodes
+              {...props}
+              readingNodes={!reading.fresh}
+              onReadNodes={() => {
+                if (!busy.current) reading.refresh();
+              }}
+            />
             <ModifyNetwork {...props} />
             <ModifyToken
               cluster={display}

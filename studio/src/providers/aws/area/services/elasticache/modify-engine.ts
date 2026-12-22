@@ -33,6 +33,7 @@ interface EngineSettings {
   versionEngine: string | undefined;
   group: ParameterGroupChoice | undefined;
   groupScope: string;
+  groupCleared: boolean;
   visit: number;
 }
 
@@ -51,6 +52,7 @@ export function useModifyEngine(endpoint: string | undefined, cluster: CacheClus
     ...start,
     versionEngine: cluster.Engine,
     groupScope: '',
+    groupCleared: false,
     visit: 0,
   });
   const current = useChoiceCheck(
@@ -117,9 +119,15 @@ export function useModifyEngine(endpoint: string | undefined, cluster: CacheClus
       ...form,
       group: groupCheck.data ?? (atStartFamily ? start.group : undefined),
       groupScope: scope,
+      groupCleared: groupCheck.data === null && !atStartFamily,
     });
-  } else if (!checkingVersion && atStartFamily && form.group === undefined && start.group !== undefined) {
-    setForm({ ...form, group: start.group, groupScope: scope });
+  } else if (
+    !checkingVersion &&
+    atStartFamily &&
+    form.group === undefined &&
+    (start.group !== undefined || form.groupCleared)
+  ) {
+    setForm({ ...form, group: start.group, groupScope: scope, groupCleared: false });
   }
 
   function selectEngine(next: EngineChoice | undefined) {
@@ -140,7 +148,7 @@ export function useModifyEngine(endpoint: string | undefined, cluster: CacheClus
   }
 
   function selectGroup(group: ParameterGroupChoice | undefined) {
-    setForm({ ...form, group, groupScope: scope });
+    setForm({ ...form, group, groupScope: scope, groupCleared: false });
   }
 
   const versionChanged =
@@ -153,7 +161,7 @@ export function useModifyEngine(endpoint: string | undefined, cluster: CacheClus
       ? `Choose an engine version for ${engine ?? 'the selected engine'}.`
       : undefined;
   const groupError =
-    (engineChanged || (versionChanged && !atStartFamily && start.group !== undefined)) &&
+    (engineChanged || form.groupCleared || (versionChanged && !atStartFamily && start.group !== undefined)) &&
     family !== undefined &&
     form.group === undefined
       ? `Choose a parameter group for ${family}.`
