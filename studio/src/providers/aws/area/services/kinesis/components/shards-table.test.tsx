@@ -28,15 +28,16 @@ const notStarted = {
   message: '',
 } as const;
 const operation = 'ListShards';
-const first = {
-  id: 'z-shard',
-  startHashKey: '10',
-  endHashKey: '99',
+const oneParent = { id: 'z-shard', startHashKey: '10', endHashKey: '99', parentId: 'parent', closed: true };
+const twoParents = {
+  id: 'm-shard',
+  startHashKey: '100',
+  endHashKey: '340282366920938463463374607431768211455',
   parentId: 'parent',
   adjacentParentId: 'other-parent',
-  closed: true,
+  closed: false,
 };
-const second = { id: 'a-shard', startHashKey: '0', endHashKey: '9', parentId: undefined, closed: false };
+const noParent = { id: 'a-shard', startHashKey: '0', endHashKey: '9', parentId: undefined, closed: false };
 
 function open(
   status: string | undefined = 'ACTIVE',
@@ -93,24 +94,31 @@ function table() {
   return table;
 }
 
+function expectRows(expected: string[][]) {
+  const shards = table();
+  const rows = shards.findRows();
+  expect(rows).toHaveLength(expected.length);
+  expect(
+    rows.map((_, row) =>
+      shards.findColumnHeaders().map((_, column) => {
+        const cell = shards.findBodyCell(row + 1, column + 1)?.getElement();
+        expect(cell).toBeVisible();
+        return cell?.textContent;
+      }),
+    ),
+  ).toEqual(expected);
+}
+
+const oneParentRow = ['z-shard', 'Closed', '10 to 99', 'parent'];
+const noParentRow = ['a-shard', 'Open', '0 to 9', '-'];
+
 beforeEach(() => list.mockReset().mockResolvedValue({ items: [] }));
 
 it('loads and shows shards in the emulator order, with status, range and parent', async () => {
-  list.mockResolvedValueOnce({ items: [first, second] });
+  list.mockResolvedValueOnce({ items: [oneParent, noParent] });
   open();
   expect(screen.getByText('Loading shards')).toBeVisible();
-  await waitFor(() => expect(table().findBodyCell(1, 1)?.getElement().textContent).toBe(first.id));
-  const shards = table();
-  const rows = shards.findRows();
-  expect(rows).toHaveLength(2);
-  expect(
-    rows.map((_, row) =>
-      shards.findColumnHeaders().map((_, column) => shards.findBodyCell(row + 1, column + 1)?.getElement().textContent),
-    ),
-  ).toEqual([
-    ['z-shard', 'Closed', '10 to 99', 'parent, other-parent'],
-    ['a-shard', 'Open', '0 to 9', '-'],
-  ]);
+  await waitFor(() => expectRows([oneParentRow, noParentRow]));
 });
 
 it('shows No shards for an empty first page', async () => {
@@ -128,16 +136,21 @@ it.each(['CREATING', 'DELETING'])('shows the waiting message and sends no reques
   expect(list).not.toHaveBeenCalled();
 });
 
-it('uses the token from the previous answer when Next is pressed', async () => {
-  list.mockResolvedValueOnce({ items: [first], next: 'more' }).mockResolvedValueOnce({ items: [second] });
+it('uses the previous token and shows every column for shards with one, two and no parents across pages', async () => {
+  list
+    .mockResolvedValueOnce({ items: [oneParent], next: 'more' })
+    .mockResolvedValueOnce({ items: [twoParents, noParent] });
   open();
-  await waitFor(() => expect(table().findBodyCell(1, 1)?.getElement().textContent).toBe(first.id));
-  table().findPagination()?.findNextPageButton().click();
-  await waitFor(() => {
-    const shard = table().findBodyCell(1, 1)?.getElement();
-    expect(shard?.textContent).toBe(second.id);
-    expect(shard).toBeVisible();
-  });
+  await waitFor(() => expectRows([oneParentRow]));
+  const nextPage = table().findPagination()?.findNextPageButton().getElement();
+  if (!nextPage) throw new Error('Missing next page button.');
+  fireEvent.click(nextPage);
+  await waitFor(() =>
+    expectRows([
+      ['m-shard', 'Open', '100 to 340282366920938463463374607431768211455', 'parent, other-parent'],
+      noParentRow,
+    ]),
+  );
   expect(list).toHaveBeenNthCalledWith(2, endpoint, 'orders', 'more', expect.any(AbortSignal));
 });
 
@@ -157,13 +170,13 @@ it.each<[RequestFailure, AreaConnection['result'], RegExp]>([
     /InvalidArgumentException: Bad token/,
   ],
 ])('shows the read failure in the shards part and retries it: %j', async (failure, result, message) => {
-  list.mockRejectedValueOnce(new RequestError(failure)).mockResolvedValueOnce({ items: [first] });
+  list.mockRejectedValueOnce(new RequestError(failure)).mockResolvedValueOnce({ items: [oneParent] });
   open('ACTIVE', result);
   const part = within(table().getElement());
   expect(await part.findByRole('alert')).toHaveTextContent(message);
   expect(screen.getByText('Stream details')).toBeVisible();
   fireEvent.click(part.getByRole('button', { name: 'Retry' }));
-  expect(await part.findByText(first.id)).toBeVisible();
+  expect(await part.findByText(oneParent.id)).toBeVisible();
   expect(list).toHaveBeenCalledTimes(2);
 });
 
