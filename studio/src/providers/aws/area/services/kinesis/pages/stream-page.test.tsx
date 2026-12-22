@@ -254,6 +254,55 @@ function expectNoParts() {
   expect(readRecords).not.toHaveBeenCalled();
 }
 
+it.each([
+  { label: 'Retention', value: '24 hours', action: 'Edit retention', input: '24' },
+  { label: 'Open shards', value: '1', action: 'Change shard count', input: '1' },
+  { label: 'Capacity mode', value: 'Provisioned', action: 'Change mode', input: undefined },
+])('opens the existing $action dialog from the $label detail', async ({ label, value, action, input }) => {
+  open();
+  await screen.findByRole('heading', { name: 'Settings' });
+  const item = createWrapper()
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((pair) => pair.findLabel()?.getElement().textContent === label);
+  const setting = item?.findValue()?.getElement();
+  if (setting === undefined) throw new Error(`Missing detail for ${label}`);
+  expect(setting).toHaveTextContent(value);
+
+  fireEvent.click(within(setting).getByRole('button', { name: action }));
+  const dialog = await screen.findByRole('dialog', { name: action });
+  if (input !== undefined) {
+    expect(within(dialog).getByRole('textbox')).toHaveValue(input);
+  } else {
+    expect(createWrapper(dialog).findRadioGroup()?.findInputByValue('PROVISIONED')?.getElement()).toBeChecked();
+  }
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('shares the Actions availability for retention, shards and mode while the stream is updating', async () => {
+  read.mockResolvedValue(found('UPDATING'));
+  open();
+  for (const action of ['Edit retention', 'Change shard count', 'Change mode']) {
+    const link = await screen.findByRole('button', { name: action });
+    expect(link).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(link);
+  }
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await findTagValue();
+
+  const actions = createWrapper()
+    .findAllButtonDropdowns()
+    .find((menu) => menu.findNativeButton().getElement().textContent?.trim() === 'Actions');
+  if (actions === undefined) throw new Error('Missing Actions menu');
+  act(() => actions.openDropdown());
+  for (const id of ['retention', 'shards', 'mode']) {
+    expect(actions.findItemById(id, { disabled: true })?.getElement()).toBeVisible();
+  }
+  expect(actions.findItemById('tags', { disabled: false })?.getElement()).toBeVisible();
+});
+
 it('loads the named stream, shows Details, Shards, Tags, Records and the streams notice', async () => {
   const summary = deferred<StreamRead>();
   read.mockReturnValueOnce(summary.promise);

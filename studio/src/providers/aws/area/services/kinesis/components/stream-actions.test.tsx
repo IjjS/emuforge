@@ -7,6 +7,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../../../lib/aws/request';
 import type { FlashResult } from '../../../components/page-flash';
+import { useStreamPropertyEdits } from '../pages/settings-changes';
 import type { StreamTagsState } from '../stream-queries';
 import { addStreamTags, increaseRetention, removeStreamTags, UPDATE_OPERATIONS, updateShardCount } from '../update-api';
 import { AreaRootContext } from '../../../area-root';
@@ -68,6 +69,7 @@ function open(initialStream = stream, initialTags = readyTags) {
   function Harness({ read, tags }: { read: StreamDetails; tags: StreamTagsState }) {
     const root = useRef<HTMLDivElement>(null);
     const [result, setResult] = useState<FlashResult>();
+    const propertyEdits = useStreamPropertyEdits(read);
     return (
       <div ref={root}>
         <AreaRootContext value={root}>
@@ -76,6 +78,7 @@ function open(initialStream = stream, initialTags = readyTags) {
             stream={read}
             connection={{ engineOrigin: endpoint, result: undefined }}
             tags={tags}
+            propertyEdits={propertyEdits}
             refresh={refresh}
             refreshTags={refreshTags}
             flash={{

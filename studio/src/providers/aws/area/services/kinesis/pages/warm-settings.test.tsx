@@ -133,12 +133,7 @@ async function edit() {
 }
 
 function detail(label: string) {
-  return createWrapper()
-    .findAllKeyValuePairs()
-    .flatMap((pairs) => pairs.findItems())
-    .find((item) => item.findLabel()?.getElement().textContent === label)
-    ?.findValue()
-    ?.getElement();
+  return screen.queryByText(label)?.nextElementSibling;
 }
 
 function refusal(name: string, message: string, status = 400) {
@@ -228,6 +223,35 @@ it.each([
   expect(update).not.toHaveBeenCalled();
   expect(send.mock.calls.some(([command]) => command.constructor.name === 'UpdateAccountSettingsCommand')).toBe(false);
 });
+
+it.each(['ENABLED', 'ENABLED_UNTIL_EARLIEST_ALLOWED_END'])(
+  'checks the account again in the same dialog and allows edits when %s',
+  async (status) => {
+    const pending = deferred<object>();
+    account.mockResolvedValueOnce(commitment('DISABLED')).mockReturnValueOnce(pending.promise);
+    showStream();
+    const dialog = await edit();
+    expect(await dialog.findByText('The commitment is set outside this form.')).toBeVisible();
+    expect(save(dialog)).toBeDisabled();
+
+    send.mockClear();
+    fireEvent.click(dialog.getByRole('button', { name: 'Check again' }));
+    expect(await dialog.findByText('Checking minimum throughput billing commitment')).toBeVisible();
+    expect(save(dialog)).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    await act(() => pending.resolve(commitment(status)));
+
+    const input = await field(dialog);
+    expect(input).toHaveValue('128');
+    expect(save(dialog)).toBeDisabled();
+    fireEvent.change(input, { target: { value: '256' } });
+    expect(save(dialog)).toBeEnabled();
+    expect(account).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls.map(([command]) => command.constructor.name)).toEqual(['DescribeAccountSettingsCommand']);
+    expect(send.mock.calls[0]?.[0].input).toEqual({});
+    dismiss(dialog, 'Cancel');
+  },
+);
 
 it('discards a late eligible response from a closed dialog', async () => {
   const previous = deferred<object>();

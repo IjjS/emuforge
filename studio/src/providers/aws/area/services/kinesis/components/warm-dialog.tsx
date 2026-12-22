@@ -1,4 +1,5 @@
 import Alert from '@cloudscape-design/components/alert';
+import Button from '@cloudscape-design/components/button';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState, type ComponentProps } from 'react';
 
@@ -32,11 +33,6 @@ export function WarmDialog({
   const [value, setValue] = useState(String(target));
   const next = Number(value);
   const valid = /^\d+$/.test(value) && Number.isInteger(next);
-  const reason =
-    account.status === 'DISABLED'
-      ? 'Changing warm throughput requires a minimum throughput billing commitment.'
-      : 'Could not confirm the minimum throughput billing commitment.';
-
   function handleDismiss() {
     if (account.failure?.kind === 'not-implemented') onLookupUnavailable(account.failure);
     onDismiss();
@@ -76,8 +72,20 @@ export function WarmDialog({
               pending={pending}
               onChange={setValue}
             />
+          ) : account.status === 'DISABLED' ? (
+            <Alert
+              type="info"
+              action={
+                <Button formAction="none" onClick={account.retry}>
+                  Check again
+                </Button>
+              }
+            >
+              <div>Changing warm throughput requires a minimum throughput billing commitment.</div>
+              <div>The commitment is set outside this form.</div>
+            </Alert>
           ) : (
-            <Alert type="info">{reason}</Alert>
+            <Alert type="info">Could not confirm the minimum throughput billing commitment.</Alert>
           )}
         </>
       )}

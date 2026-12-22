@@ -35,3 +35,26 @@ export function settingUnavailableReason(
       break;
   }
 }
+
+export const STREAM_PROPERTY_ACTIONS = {
+  retention: 'Edit retention',
+  shards: 'Change shard count',
+  mode: 'Change mode',
+} as const;
+
+export type StreamProperty = keyof typeof STREAM_PROPERTY_ACTIONS;
+
+export function streamPropertyReasons(stream: StreamDetails | undefined): Record<StreamProperty, string | undefined> {
+  const inactive = isActive(stream?.status) ? undefined : 'Available once the stream is active.';
+  return {
+    retention: inactive ?? (stream?.retentionHours === undefined ? 'Retention is unavailable.' : undefined),
+    shards:
+      inactive ??
+      (isOnDemand(stream?.mode)
+        ? 'An on-demand stream sets its own shard count.'
+        : stream?.openShardCount === undefined
+          ? 'The open shard count is unavailable.'
+          : undefined),
+    mode: inactive ?? (stream?.arn === undefined ? 'The stream ARN is unavailable.' : undefined),
+  };
+}

@@ -25,19 +25,24 @@ it('shows the stream summary and offers to copy the ARN', () => {
   const { container } = render(<StreamDetails stream={stream} />);
   expect(screen.getByRole('button', { name: 'Copy ARN' })).toBeVisible();
   expect(container).toHaveTextContent(stream.arn ?? '');
-  const details = createWrapper().findAllKeyValuePairs()[1];
-  expect(details?.getElement()).toBeVisible();
-  expect(details?.findItems().map((item) => item.findValue()?.getElement().textContent)).toEqual([
-    'Active',
-    'Provisioned',
-    '3',
-    '24 hours',
-    creationDateText(stream.createdAt),
-    '2',
-    '1024 KiB',
-    'OutgoingBytes, IncomingBytes',
-    'None',
-  ]);
+  expect(screen.getByRole('heading', { name: 'Settings', level: 3 })).toBeVisible();
+  const values = Object.fromEntries(
+    createWrapper()
+      .findAllKeyValuePairs()
+      .flatMap((pairs) => pairs.findItems())
+      .map((item) => [item.findLabel()?.getElement().textContent, item.findValue()?.getElement().textContent]),
+  );
+  expect(values).toMatchObject({
+    Status: 'Active',
+    'Capacity mode': 'Provisioned',
+    'Open shards': '3',
+    Retention: '24 hours',
+    Created: creationDateText(stream.createdAt),
+    Consumers: '2',
+    'Largest record size': '1024 KiB',
+    'Shard-level metrics': 'OutgoingBytes, IncomingBytes',
+    Encryption: 'None',
+  });
 });
 
 it('shows KMS with its key and a dash for a value the summary lacks', () => {
