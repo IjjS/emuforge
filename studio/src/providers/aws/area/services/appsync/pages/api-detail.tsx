@@ -8,9 +8,10 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
+import { CopyValue } from '../../../components/copy-value';
 import { NameText } from '../../../components/name-text';
 import { usePageFlash } from '../../../components/page-flash';
-import { useShowsResources } from '../../../components/page-resources';
+import { useLoadedPageTitle, useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import type { TagRow } from '../../../lib/tag-rows';
@@ -41,6 +42,8 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
   const endpoint = connection.engineOrigin;
   const reading = useGraphqlApi(endpoint, id);
   const api = reading.value?.found ? reading.value.api : undefined;
+  const name = api?.name || undefined;
+  useLoadedPageTitle(name);
   const arn = api?.arn || undefined;
   const [lastArn, setLastArn] = useState<string>();
   if (!reading.loading && arn !== lastArn) setLastArn(arn);
@@ -140,6 +143,11 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
       header={
         <Header
           variant="h1"
+          description={
+            <>
+              API ID <CopyValue label="API ID" value={id} kind="name" />
+            </>
+          }
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button
@@ -167,7 +175,7 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
             </SpaceBetween>
           }
         >
-          <NameText name={id} none="GraphQL API" />
+          <NameText name={name ?? id} none="GraphQL API" />
         </Header>
       }
     >

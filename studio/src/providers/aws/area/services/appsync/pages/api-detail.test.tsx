@@ -93,9 +93,9 @@ it('loads GetGraphqlApi using the exact decoded ID and displays identity and ine
     ),
   );
   await screen.findByRole('heading', { name: 'API details' });
+  expect(screen.getByRole('heading', { name: 'Catalog', level: 1 })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Copy API ID' })).toBeInTheDocument();
   for (const [label, value] of [
-    ['API name', 'Catalog'],
-    ['API ID', id],
     ['ARN', ARN],
     ['Owner', '000000000000'],
     ['Owner contact', 'platform@example.test'],
@@ -231,6 +231,7 @@ it.each([
   });
   get.mockResolvedValue(reply({ apiId: 'graph', arn: ARN, uris: { GRAPHQL: URI }, dns: { GRAPHQL: DNS } }));
   renderApp(graphqlApiPath('graph'));
+  await screen.findByRole('heading', { name: 'API details' });
   fireEvent.click(await screen.findByRole('button', { name: `Copy ${label}` }));
   expect(await screen.findByText(`${label} copied`)).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(value);
@@ -253,7 +254,6 @@ it('distinguishes absent, empty, unknown, whitespace, zero and boolean values', 
   renderApp(graphqlApiPath('graph'));
   await screen.findByText('Unnamed API');
   for (const [label, value] of [
-    ['API ID', '-'],
     ['ARN', '-'],
     ['Owner contact', 'Empty'],
     ['API type', 'FUTURE_TYPE'],
@@ -269,7 +269,8 @@ it('distinguishes absent, empty, unknown, whitespace, zero and boolean values', 
   expect(field('Owner')?.textContent).toBe(' \t owner ');
   const auth = within(screen.getByRole('region', { name: 'graph' }));
   expect(field('Authentication type', auth.getByRole('listitem'))).toHaveTextContent(/^-$/);
-  for (const label of ['Copy API ID', 'Copy ARN', 'Copy CloudWatch Logs role ARN']) {
+  expect(auth.getByRole('button', { name: 'Copy API ID' })).toBeInTheDocument();
+  for (const label of ['Copy ARN', 'Copy CloudWatch Logs role ARN']) {
     expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
   }
 });
@@ -287,18 +288,26 @@ it.each([
 });
 
 it('refreshes after an external change and reads again on a fresh visit', async () => {
+  const newVisit = hold();
   get
     .mockResolvedValueOnce(reply({ name: 'before' }))
     .mockResolvedValueOnce(reply({ name: 'outside' }))
-    .mockResolvedValueOnce(reply({ name: 'new visit' }));
+    .mockReturnValueOnce(newVisit.pending);
   const { router } = renderApp(graphqlApiPath('graph'));
-  await screen.findByText('before');
+  await screen.findByRole('heading', { name: 'before', level: 1 });
   press('Refresh');
-  expect(await screen.findByText('outside')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'outside', level: 1 })).toBeInTheDocument();
+  await waitFor(() => expect(document.title).toBe('outside | EmuForge Studio'));
   expect(screen.queryByText('before')).not.toBeInTheDocument();
   await act(() => router.navigate(APPSYNC_PATH));
+  expect(document.title).toBe('AWS AppSync | EmuForge Studio');
   await act(() => router.navigate(graphqlApiPath('graph')));
-  expect(await screen.findByText('new visit')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'graph', level: 1 })).toBeInTheDocument();
+  expect(document.title).toBe('graph | EmuForge Studio');
+  expect(screen.queryByText('outside')).not.toBeInTheDocument();
+  await act(() => newVisit.resolve(reply({ name: 'new visit' })));
+  expect(await screen.findByRole('heading', { name: 'new visit', level: 1 })).toBeInTheDocument();
+  await waitFor(() => expect(document.title).toBe('new visit | EmuForge Studio'));
   expect(get.mock.calls.map(([input]) => input)).toEqual([{ apiId: 'graph' }, { apiId: 'graph' }, { apiId: 'graph' }]);
 });
 
@@ -308,11 +317,12 @@ it('keeps a late ID response off the current detail', async () => {
   const { router } = renderApp(graphqlApiPath('graph'));
   await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
   await act(() => router.navigate(graphqlApiPath('next')));
-  await screen.findByText('current API');
+  await screen.findByRole('heading', { name: 'current API', level: 1 });
   await act(() => obsolete.resolve(reply({ apiId: 'graph', name: 'obsolete API' })));
   expect(get.mock.calls[0]?.[1].aborted).toBe(true);
   expect(screen.queryByText('obsolete API')).not.toBeInTheDocument();
-  expect(screen.getByText('current API')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'current API', level: 1 })).toBeInTheDocument();
+  expect(document.title).toBe('current API | EmuForge Studio');
 });
 
 it('keeps a late target response off the newly mounted detail', async () => {
@@ -324,11 +334,12 @@ it('keeps a late target response off the newly mounted detail', async () => {
   await advance();
   expect(get).toHaveBeenCalledTimes(1);
   await advance(5_000);
-  expect(screen.getByText('new target')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'new target', level: 1 })).toBeInTheDocument();
   await act(() => obsolete.resolve(reply({ apiId: 'graph', name: 'old target' })));
   expect(get.mock.calls[0]?.[1].aborted).toBe(true);
   expect(screen.queryByText('old target')).not.toBeInTheDocument();
-  expect(screen.getByText('new target')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'new target', level: 1 })).toBeInTheDocument();
+  expect(document.title).toBe('new target | EmuForge Studio');
 });
 
 it('removes usable detail throughout a pending or failed refresh', async () => {
@@ -338,9 +349,10 @@ it('removes usable detail throughout a pending or failed refresh', async () => {
   });
   get.mockResolvedValueOnce(reply({ apiId: 'graph', arn: ARN, name: 'before' })).mockReturnValueOnce(pending);
   renderApp(graphqlApiPath('graph'));
-  await screen.findByText('before');
+  await screen.findByRole('heading', { name: 'before', level: 1 });
   press('Refresh');
   expect(await screen.findByText('Loading GraphQL API')).toBeInTheDocument();
+  expect(document.title).toBe('graph | EmuForge Studio');
   expect(screen.queryByRole('button', { name: 'Copy ARN' })).not.toBeInTheDocument();
   await act(() => reject(new RequestError({ kind: 'other', operation: 'GetGraphqlApi', code: 'HTTP 503' })));
   expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 503');
@@ -402,6 +414,6 @@ it('shows the API after refreshing upon recovery', async () => {
   renderApp(graphqlApiPath('graph'));
   await screen.findByRole('alert');
   press('Refresh');
-  expect(await screen.findByText('Recovered API')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Recovered API', level: 1 })).toBeInTheDocument();
   expect(get).toHaveBeenCalledTimes(2);
 });

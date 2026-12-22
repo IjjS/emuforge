@@ -34,6 +34,7 @@ export function ApiListPage({ connection }: ScreenPageProps) {
     {
       id: 'id',
       header: 'API ID',
+      minWidth: '28ch',
       cell: ({ apiId }) => <ReadValue value={apiId} kind="name" />,
     },
     { id: 'type', header: 'Type', cell: ({ apiType }) => <ReadValue value={apiType} /> },

@@ -500,7 +500,7 @@ it('updates by route ID and opens a fresh detail read with DNS', async () => {
   enter('Name', 'Renamed');
   press(SAVE);
   expect(await screen.findByText('new-api.example.test')).toBeInTheDocument();
-  expect(screen.getByText('Read response name')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Read response name', level: 1 })).toBeInTheDocument();
   expect(screen.queryByText('Write response name')).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(DETAIL);
   expect(get.mock.calls.map(([input]) => input)).toEqual([{ apiId: ID }, { apiId: ID }]);
@@ -531,7 +531,7 @@ it('keeps the update result when tag and API refresh answers settle in reverse o
   await expectUpdated();
   await act(() => nextApi.resolve(detail({ ...BASE, name: 'Updated externally' })));
   expect(await screen.findByText('after refresh')).toBeInTheDocument();
-  expect(screen.getByText('Updated externally')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Updated externally', level: 1 })).toBeInTheDocument();
   await expectUpdated();
 });
 
