@@ -271,7 +271,7 @@ describe('"Show document"', () => {
     toggle('inline-one', 'Show document');
 
     await waitFor(() => {
-      expect(documentOf('inline-one')).toBe('{"Sid": "<img src=x onerror=alert(1)>"}');
+      expect(documentOf('inline-one')).toBe('{\n  "Sid": "<img src=x onerror=alert(1)>"\n}');
     });
     expect(document.querySelector('img')).toBeNull();
   });
