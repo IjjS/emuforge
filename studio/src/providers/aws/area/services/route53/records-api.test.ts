@@ -124,10 +124,11 @@ it.each(locations)('reads Geoproximity at $text with and without bias', async ({
 });
 
 const blocks: [Partial<ResourceRecordSet>, ReturnType<typeof editBlock>][] = [
-  [{ AliasTarget: alias }, 'alias'],
-  [{ AliasTarget: alias, SetIdentifier: 'route' }, 'alias'],
-  [{ SetIdentifier: 'route' }, 'routing'],
+  [{ AliasTarget: alias }, undefined],
+  [{ AliasTarget: alias, SetIdentifier: 'route', Weight: 0 }, undefined],
+  [{ SetIdentifier: 'route' }, undefined],
   [{ TrafficPolicyInstanceId: 'policy' }, 'traffic policy instance'],
+  [{ AliasTarget: alias, SetIdentifier: 'route', TrafficPolicyInstanceId: 'policy' }, 'traffic policy instance'],
   [{ HealthCheckId: 'check-123' }, undefined],
   [{}, undefined],
 ];

@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|route53.records|alias-routing-test-answer
-Issue-Check-Ids:
+Issue-Check-Ids: studio.route53-change-routed-alias studio.route53-request-list-records-kinds studio.route53-request-target-choices studio.route53-request-target-records studio.route53-request-health-choices studio.route53-request-geo-choices studio.route53-request-cidr-choices studio.route53-request-location-choices studio.route53-request-routing-regions studio.route53-request-local-zone-groups studio.route53-request-alias-changes studio.route53-request-routed-aliases studio.route53-request-routing-changes studio.route53-request-geographic-changes studio.route53-request-cidr-changes studio.route53-request-health-changes studio.route53-request-record-loss studio.route53-request-test-dns-answer
 Issue-Commit: 678dbf4e3b262d181abc440e02cd78f37334a00c
 
 # Create alias and routed Route 53 records, give a record a health check, and ask what a name answers
