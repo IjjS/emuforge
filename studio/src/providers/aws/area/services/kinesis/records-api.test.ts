@@ -1,12 +1,19 @@
-import { GetRecordsCommand, GetShardIteratorCommand, KinesisClient, PutRecordCommand } from '@aws-sdk/client-kinesis';
+import {
+  GetRecordsCommand,
+  GetShardIteratorCommand,
+  KinesisClient,
+  PutRecordCommand,
+  PutRecordsCommand,
+} from '@aws-sdk/client-kinesis';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { putRecord, readRecords, startRead, type RecordStart } from './records-api';
+import { EMPTY_RECORD } from './record-input';
+import { putRecord, putRecords, readRecords, startRead, type RecordStart } from './records-api';
 
 const endpoint = 'http://127.0.0.1:8300';
 const signal = () => new AbortController().signal;
 const timestamp = new Date('2026-12-04T09:10:11Z');
-type Command = GetRecordsCommand | GetShardIteratorCommand | PutRecordCommand;
+type Command = GetRecordsCommand | GetShardIteratorCommand | PutRecordCommand | PutRecordsCommand;
 
 const mockSend = () =>
   vi
@@ -28,6 +35,8 @@ it.each<[RecordStart, string]>([
   [{ kind: 'oldest' }, 'TRIM_HORIZON'],
   [{ kind: 'new' }, 'LATEST'],
   [{ kind: 'time', timestamp }, 'AT_TIMESTAMP'],
+  [{ kind: 'at-sequence', sequenceNumber: '0' }, 'AT_SEQUENCE_NUMBER'],
+  [{ kind: 'after-sequence', sequenceNumber: '9'.repeat(129) }, 'AFTER_SEQUENCE_NUMBER'],
 ])('starts the selected read with %j', async (start, type) => {
   send.mockResolvedValueOnce({ ShardIterator: 'iterator' });
   const abortSignal = signal();
@@ -38,6 +47,7 @@ it.each<[RecordStart, string]>([
     ShardId: 'shard-1',
     ShardIteratorType: type,
     ...(start.kind === 'time' ? { Timestamp: timestamp } : {}),
+    ...('sequenceNumber' in start ? { StartingSequenceNumber: start.sequenceNumber } : {}),
   });
 });
 
@@ -95,6 +105,58 @@ it.each([
   expect(Array.from(sentData ?? [])).toEqual(Array.from(Data));
 });
 
+it.each(['0', '340282366920938463463374607431768211455'])('puts the explicit hash key %s as given', async (hash) => {
+  send.mockResolvedValueOnce({ ShardId: 'placed', SequenceNumber: '128' });
+  await putRecord(endpoint, 'orders', ' customer ', '', signal(), hash);
+  expect(send.mock.calls[0]?.[0].input).toMatchObject({
+    StreamName: 'orders',
+    PartitionKey: ' customer ',
+    ExplicitHashKey: hash,
+  });
+});
+
+it('puts ordered bytes once and retains every batch reply position', async () => {
+  const abortSignal = signal();
+  const sequenceNumber = '9'.repeat(129);
+  const maxHash = '340282366920938463463374607431768211455';
+  send.mockResolvedValueOnce({
+    FailedRecordCount: 2,
+    Records: [
+      { ShardId: 'placed', SequenceNumber: sequenceNumber },
+      { ErrorCode: 'ProvisionedThroughputExceededException', ErrorMessage: '<b>rate exceeded</b>' },
+    ],
+  });
+  const result = await putRecords(
+    endpoint,
+    'orders',
+    [
+      { partitionKey: ' spaced ', data: ' ✓ ', explicitHashKey: '0' },
+      { partitionKey: 'k2', data: '', explicitHashKey: maxHash },
+      { ...EMPTY_RECORD, partitionKey: 'k3' },
+    ],
+    abortSignal,
+  );
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(PutRecordsCommand), { abortSignal });
+  const client = send.mock.contexts[0] as unknown as KinesisClient;
+  expect(await client.config.maxAttempts()).toBe(1);
+  const command = send.mock.calls[0]?.[0];
+  if (!(command instanceof PutRecordsCommand)) throw new Error('Expected PutRecordsCommand.');
+  expect(command.input.StreamName).toBe('orders');
+  expect(command.input.Records?.map(({ Data, ...fields }) => ({ ...fields, bytes: Array.from(Data ?? []) }))).toEqual([
+    { PartitionKey: ' spaced ', ExplicitHashKey: '0', bytes: [32, 226, 156, 147, 32] },
+    { PartitionKey: 'k2', ExplicitHashKey: maxHash, bytes: [] },
+    { PartitionKey: 'k3', bytes: [] },
+  ]);
+  expect(result).toEqual({
+    failedCount: 2,
+    entries: [
+      { record: 1, shardId: 'placed', sequenceNumber },
+      { record: 2, errorCode: 'ProvisionedThroughputExceededException', errorMessage: '<b>rate exceeded</b>' },
+      { record: 3 },
+    ],
+  });
+});
+
 const requests = [
   {
     operation: 'GetShardIterator',
@@ -102,6 +164,10 @@ const requests = [
   },
   { operation: 'GetRecords', call: (abort: AbortSignal) => readRecords(endpoint, 'iterator', abort) },
   { operation: 'PutRecord', call: (abort: AbortSignal) => putRecord(endpoint, 'orders', 'customer', '', abort) },
+  {
+    operation: 'PutRecords',
+    call: (abort: AbortSignal) => putRecords(endpoint, 'orders', [{ ...EMPTY_RECORD, partitionKey: 'k' }], abort),
+  },
 ];
 
 it.each(requests)('$operation preserves the code and message of a refusal', async ({ operation, call }) => {

@@ -1,20 +1,18 @@
-import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
-import FormField from '@cloudscape-design/components/form-field';
-import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Textarea from '@cloudscape-design/components/textarea';
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
+import { EMPTY_RECORD, recordErrors, type RecordErrors, type RecordInput } from '../record-input';
 import { putRecord, RECORD_OPERATIONS } from '../records-api';
+import { RecordFields, RecordWriteFailure } from './record-fields';
 
-const KEY_RULE = '1 to 256 characters.';
 const OPERATION = RECORD_OPERATIONS.putRecord;
 
 interface PutRecordDialogProps {
@@ -29,23 +27,22 @@ interface PutRecordDialogProps {
 export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable, onDismiss }: PutRecordDialogProps) {
   const endpoint = connection.engineOrigin;
   const pageSignal = usePageSignal();
-  const keyField = useRef<InputProps.Ref>(null);
+  const fields = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
-  const [partitionKey, setPartitionKey] = useState('');
-  const [data, setData] = useState('');
-  const [invalidKey, setInvalidKey] = useState(false);
+  const [value, setValue] = useState(EMPTY_RECORD);
+  const [errors, setErrors] = useState<RecordErrors>({});
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
   const unavailable = !ready || endpoint === undefined || failure?.kind === 'not-implemented';
-  const item = failure === undefined ? undefined : actionFailureItem(failure, OPERATION, endpoint);
+
   const sizeRefused = failure?.kind === 'other' && failure.code === 'ValidationException';
 
   async function handlePut() {
     if (unavailable || inFlight.current) return;
-    const length = Array.from(partitionKey).length;
-    if (length < 1 || length > 256) {
-      setInvalidKey(true);
-      keyField.current?.focus();
+    const checked = recordErrors(value);
+    if (checked.partitionKey || checked.explicitHashKey) {
+      flushSync(() => setErrors(checked));
+      fields.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
       return;
     }
 
@@ -54,7 +51,8 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
     setPending(true);
     setFailure(undefined);
     try {
-      const { shardId, sequenceNumber } = await putRecord(endpoint, name, partitionKey, data, signal);
+      const { partitionKey, data, explicitHashKey } = value;
+      const { shardId, sequenceNumber } = await putRecord(endpoint, name, partitionKey, data, signal, explicitHashKey);
       if (!signal.aborted) onPut(`Record put in shard ${shardId}. Sequence number ${sequenceNumber}.`);
     } catch (error) {
       if (!signal.aborted) {
@@ -92,43 +90,21 @@ export function PutRecordDialog({ name, connection, ready, onPut, onUnavailable,
       }
     >
       <SpaceBetween size="m">
-        {item !== undefined && !sizeRefused && (
-          <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
-            {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
-              <>{OPERATION} got no answer. </>
-            )}
-            {item.content}
-          </Alert>
-        )}
-        <FormField label="Partition key" constraintText={KEY_RULE} errorText={invalidKey ? KEY_RULE : undefined}>
-          <Input
-            ref={keyField}
-            value={partitionKey}
-            readOnly={pending}
-            onChange={({ detail }) => {
-              setPartitionKey(detail.value);
-              setInvalidKey(false);
+        {failure !== undefined && !sizeRefused && <RecordWriteFailure failure={failure} endpoint={endpoint} />}
+        <div ref={fields}>
+          <RecordFields
+            value={value}
+            errors={errors}
+            dataError={sizeRefused ? actionFailureItem(failure, OPERATION, endpoint).content : undefined}
+            pending={pending}
+            onChange={(field: keyof RecordInput, next) => {
+              setValue((current) => ({ ...current, [field]: next }));
+              setErrors((current) => ({ ...current, [field]: undefined }));
+              if (field === 'data' && sizeRefused) setFailure(undefined);
             }}
-            onKeyDown={({ detail }) => {
-              if (detail.key === 'Enter' && !detail.isComposing) void handlePut();
-            }}
+            onSubmit={() => void handlePut()}
           />
-        </FormField>
-        <FormField
-          label="Data"
-          constraintText="Sent as UTF-8 text."
-          errorText={sizeRefused ? item?.content : undefined}
-        >
-          <Textarea
-            value={data}
-            readOnly={pending}
-            rows={5}
-            onChange={({ detail }) => {
-              setData(detail.value);
-              if (sizeRefused) setFailure(undefined);
-            }}
-          />
-        </FormField>
+        </div>
       </SpaceBetween>
     </AreaModal>
   );

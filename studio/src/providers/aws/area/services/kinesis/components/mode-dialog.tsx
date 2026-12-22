@@ -1,7 +1,8 @@
 import type { StreamMode } from '@aws-sdk/client-kinesis';
 import FormField from '@cloudscape-design/components/form-field';
 import RadioGroup from '@cloudscape-design/components/radio-group';
-import { useState } from 'react';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useState, type ReactNode } from 'react';
 
 import { modeText } from '../format';
 import { UPDATE_OPERATIONS, updateStreamMode } from '../update-api';
@@ -16,8 +17,9 @@ export function ModeDialog({
   arn,
   mode,
   name,
+  accountLimits,
   ...dialog
-}: StreamChangeProps & { arn: string; mode: StreamMode | null }) {
+}: StreamChangeProps & { arn: string; mode: StreamMode | null; accountLimits?: ReactNode }) {
   const [value, setValue] = useState(mode);
 
   return (
@@ -32,13 +34,16 @@ export function ModeDialog({
         return `The mode of ${name} is changing to ${modeText(value)}.`;
       }}
       fields={(pending) => (
-        <FormField label="Capacity mode">
-          <RadioGroup
-            value={value}
-            items={MODES.map((item) => ({ ...item, disabled: pending }))}
-            onChange={({ detail }) => setValue(detail.value === 'ON_DEMAND' ? 'ON_DEMAND' : 'PROVISIONED')}
-          />
-        </FormField>
+        <SpaceBetween size="m">
+          <FormField label="Capacity mode">
+            <RadioGroup
+              value={value}
+              items={MODES.map((item) => ({ ...item, disabled: pending }))}
+              onChange={({ detail }) => setValue(detail.value === 'ON_DEMAND' ? 'ON_DEMAND' : 'PROVISIONED')}
+            />
+          </FormField>
+          {accountLimits}
+        </SpaceBetween>
       )}
     />
   );

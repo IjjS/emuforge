@@ -1,4 +1,4 @@
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import createWrapper, { type TableWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -11,10 +11,14 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import AwsArea from '../../../index';
 import { deregisterConsumer, listConsumers } from '../consumer-api';
+import { DESCRIBE_LIMITS, describeLimits, type AccountUsage } from '../limits-api';
 import { KINESIS_KEY, READ_AGAIN_MS } from '../queries';
-import { putRecord, readRecords, startRead, type PutRecordResult } from '../records-api';
+import { putRecord, putRecords, readRecords, startRead, type PutRecordResult } from '../records-api';
+import { mergeShards, splitShard, type ReshardAction } from '../reshard-api';
+import { RESHARD_LABELS } from '../shard-choices';
 import { listShards, listStreamTags } from '../stream-api';
 import { deleteStream, listStreams, readStream, type StreamRead } from '../streams-api';
+import { updateShardCount, updateStreamMode } from '../update-api';
 
 vi.mock('../streams-api', async (load) => ({
   ...(await load<typeof import('../streams-api')>()),
@@ -30,6 +34,7 @@ vi.mock('../consumer-api', async (load) => ({
 vi.mock('../records-api', async (load) => ({
   ...(await load<typeof import('../records-api')>()),
   putRecord: vi.fn(),
+  putRecords: vi.fn(),
   readRecords: vi.fn(),
   startRead: vi.fn(),
 }));
@@ -37,10 +42,24 @@ vi.mock('../policy-api', async (load) => ({
   ...(await load<typeof import('../policy-api')>()),
   readResourcePolicy: async () => ({ kind: 'none' as const }),
 }));
+vi.mock('../reshard-api', async (load) => ({
+  ...(await load<typeof import('../reshard-api')>()),
+  splitShard: vi.fn(),
+  mergeShards: vi.fn(),
+}));
 vi.mock('../stream-api', async (load) => ({
   ...(await load<typeof import('../stream-api')>()),
   listShards: vi.fn(),
   listStreamTags: vi.fn(),
+}));
+vi.mock('../limits-api', async (load) => ({
+  ...(await load<typeof import('../limits-api')>()),
+  describeLimits: vi.fn(),
+}));
+vi.mock('../update-api', async (load) => ({
+  ...(await load<typeof import('../update-api')>()),
+  updateShardCount: vi.fn(),
+  updateStreamMode: vi.fn(),
 }));
 vi.mock('../screens/create', () => ({
   CREATE_SCREENS: [
@@ -88,6 +107,12 @@ vi.mock('../screens/create', () => ({
 }));
 
 const read = vi.mocked(readStream);
+const limits = vi.mocked(describeLimits);
+const accountUsage: AccountUsage = {
+  shards: { used: 5, limit: 90 },
+  onDemandStreams: { used: 2, limit: 40 },
+  channels: { used: 3, limit: 50 },
+};
 const remove = vi.mocked(deleteStream);
 const shards = vi.mocked(listShards);
 const tags = vi.mocked(listStreamTags);
@@ -151,6 +176,9 @@ beforeEach(() => {
     removeEventListener: () => undefined,
   }));
   read.mockResolvedValue(found());
+  vi.mocked(splitShard).mockResolvedValue(undefined);
+  vi.mocked(mergeShards).mockResolvedValue(undefined);
+  limits.mockResolvedValue(accountUsage);
   remove.mockResolvedValue(undefined);
   vi.mocked(listConsumers).mockResolvedValue({ items: [] });
   vi.mocked(deregisterConsumer).mockResolvedValue(undefined);
@@ -463,6 +491,141 @@ it('reads the summary, shards and tags again when refreshed', async () => {
   expect(readRecords).toHaveBeenCalledTimes(1);
 });
 
+function expectUsage(label: string, value: string, scope = document.body) {
+  const pair = createWrapper(scope)
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === label);
+  expect(pair?.findValue()?.getElement()).toHaveTextContent(value);
+}
+
+const SHARD_USAGE = 'Open shards in the account';
+const MODE_USAGE = 'On-demand streams in the account';
+
+async function openCapacityDialog(title: 'Change shard count' | 'Change mode') {
+  fireEvent.click(await screen.findByRole('button', { name: title }));
+  return screen.findByRole('dialog', { name: title });
+}
+
+it('loads limits independently and shares the page refresh with the capacity dialogs', async () => {
+  const summary = deferred<StreamRead>();
+  read.mockReturnValueOnce(summary.promise);
+  open();
+  expect(screen.getByText('Loading stream')).toBeVisible();
+  await waitFor(() => expectUsage(SHARD_USAGE, '5 of 90'));
+  expect(limits).toHaveBeenCalledExactlyOnceWith(engineOrigin, expect.any(AbortSignal));
+  await act(() => summary.resolve(found()));
+  await screen.findByRole('heading', { name: 'Settings' });
+  expectUsage('Open shards', '1');
+
+  limits.mockResolvedValueOnce({ ...accountUsage, shards: { used: 6, limit: 90 } });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  await waitFor(() => {
+    expectUsage(SHARD_USAGE, '6 of 90');
+    expectUsage('Open shards', '1');
+  });
+  expect(limits).toHaveBeenCalledTimes(2);
+  for (const title of ['Change shard count', 'Change mode'] as const) {
+    const dialog = await openCapacityDialog(title);
+    expect(within(dialog).getByRole('heading', { name: 'Account limits' })).toBeVisible();
+    expectUsage(SHARD_USAGE, '6 of 90', dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  }
+  expect(limits).toHaveBeenCalledTimes(2);
+});
+
+it('refreshes limits on a shard count write and again when the stream becomes active', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const acceptance = deferred<undefined>();
+  const nextSummary = deferred<StreamRead>();
+  vi.mocked(updateShardCount).mockReturnValueOnce(acceptance.promise);
+  read.mockResolvedValueOnce(found()).mockReturnValueOnce(nextSummary.promise);
+  limits
+    .mockResolvedValueOnce(accountUsage)
+    .mockResolvedValueOnce({ ...accountUsage, shards: { used: 6, limit: 90 } })
+    .mockResolvedValueOnce({ ...accountUsage, shards: { used: 7, limit: 90 } });
+  open();
+  const dialog = await openCapacityDialog('Change shard count');
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shard count' }), { target: { value: '2' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(updateShardCount).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', 2, expect.any(AbortSignal));
+  expect(limits).toHaveBeenCalledTimes(1);
+
+  await act(() => acceptance.resolve(undefined));
+  await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
+  expect(screen.getByText('Loading stream')).toBeVisible();
+  await act(() => nextSummary.resolve(found('UPDATING')));
+  expect(await screen.findByText('Updating')).toBeVisible();
+  await poll();
+  await waitFor(() => expectUsage(SHARD_USAGE, '7 of 90'));
+  expect(limits).toHaveBeenCalledTimes(3);
+  await findFlash('The shard count of orders is changing to 2.');
+});
+
+it.each(['UPDATING', 'ACTIVE'])('refreshes limits after a mode save with an immediate %s summary', async (status) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const previousLimits = deferred<AccountUsage>();
+  const acceptedLimits = deferred<AccountUsage>();
+  read.mockResolvedValueOnce(found()).mockResolvedValueOnce(found(status));
+  limits
+    .mockReturnValueOnce(previousLimits.promise)
+    .mockReturnValueOnce(acceptedLimits.promise)
+    .mockResolvedValueOnce({ ...accountUsage, onDemandStreams: { used: 4, limit: 40 } });
+  open();
+
+  const dialog = await openCapacityDialog('Change mode');
+  expect(within(dialog).getByText('Loading account limits')).toBeVisible();
+  const choice = createWrapper(dialog).findRadioGroup()?.findInputByValue('ON_DEMAND')?.getElement();
+  if (choice === undefined) throw new Error('Missing On-demand mode');
+  fireEvent.click(choice);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(updateStreamMode).toHaveBeenCalledExactlyOnceWith(
+    engineOrigin,
+    streamArn,
+    'ON_DEMAND',
+    expect.any(AbortSignal),
+  );
+
+  await waitFor(() => {
+    expect(limits).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(status === 'UPDATING' ? 'Updating' : 'Active')).toBeVisible();
+    expect(screen.getByText('Loading account limits')).toBeVisible();
+  });
+  await act(() => acceptedLimits.resolve({ ...accountUsage, onDemandStreams: { used: 3, limit: 40 } }));
+  await waitFor(() => expectUsage(MODE_USAGE, '3 of 40'));
+  if (status === 'UPDATING') {
+    await poll();
+    await waitFor(() => expectUsage(MODE_USAGE, '4 of 40'));
+    expectUsage('Open shards', '1');
+  }
+  await act(() => previousLimits.resolve(accountUsage));
+  expectUsage(MODE_USAGE, status === 'UPDATING' ? '4 of 40' : '3 of 40');
+  expect(limits).toHaveBeenCalledTimes(status === 'UPDATING' ? 3 : 2);
+  await findFlash('The mode of orders is changing to On-demand.');
+});
+
+it('keeps capacity editing usable after a limits refusal and keeps the missing stream outcome', async () => {
+  limits.mockRejectedValue(
+    new RequestError({
+      kind: 'access-denied',
+      operation: DESCRIBE_LIMITS,
+      message: 'Limits permission denied.',
+    }),
+  );
+  const router = open();
+  expect(await screen.findByText(/Limits permission denied/)).toBeVisible();
+  const dialog = await openCapacityDialog('Change shard count');
+  expect(within(dialog).getByText(/Limits permission denied/)).toBeVisible();
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shard count' }), { target: { value: '2' } });
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await findShardRow();
+
+  read.mockResolvedValueOnce({ found: false });
+  await act(async () => router.navigate(`${streamPath}?name=missing`));
+  expect(await screen.findByText('Stream not found')).toBeVisible();
+});
+
 async function confirmDelete() {
   fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
   const modal = await findModal('Delete stream orders?');
@@ -598,6 +761,172 @@ it('keeps the stream page when PutRecord is refused with ResourceNotFoundExcepti
   expect(read).toHaveBeenCalledTimes(1);
 });
 
+async function submitBatch(keys: string[]) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Put records' }));
+  const modal = await findModal('Put records');
+  const dialog = within(modal.getElement());
+  for (let index = 1; index < keys.length; index++) {
+    fireEvent.click(dialog.getByRole('button', { name: 'Add record' }));
+  }
+  for (const [index, key] of keys.entries()) {
+    const row = within(dialog.getByRole('group', { name: `Record ${index + 1}` }));
+    fireEvent.change(row.getByRole('textbox', { name: 'Partition key' }), { target: { value: key } });
+  }
+  fireEvent.click(dialog.getByRole('button', { name: 'Put records' }));
+  return modal;
+}
+
+function putResultsTable() {
+  const table = createWrapper(screen.getByRole('table', { name: 'Put results' })).findClosestTable();
+  if (!table) throw new Error('Missing Put results table.');
+  return table;
+}
+
+function expectPutResultRow(table: TableWrapper, row: number, values: readonly [string, string, string, string]) {
+  for (const [index, value] of values.entries()) {
+    const cell = table.findBodyCell(row, index + 1)?.getElement();
+    expect(cell).toBeVisible();
+    expect(cell?.textContent).toBe(value);
+  }
+}
+
+it.each(['ACTIVE', 'UPDATING'])('offers both writes while %s and sends their own stream and fields', async (status) => {
+  read.mockResolvedValueOnce(found(status));
+  vi.mocked(putRecord).mockResolvedValueOnce({ shardId: 'shard-1', sequenceNumber: '1' });
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 0,
+    entries: [{ record: 1, shardId: 'shard-2', sequenceNumber: '2' }],
+  });
+  open();
+  expect(await screen.findByRole('button', { name: 'Put record' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Put records' })).toBeEnabled();
+  await submitPut();
+  await findFlash('Record put in shard shard-1. Sequence number 1.');
+  expect(putRecord).toHaveBeenCalledExactlyOnceWith(
+    engineOrigin,
+    'orders',
+    'partition',
+    '',
+    expect.any(AbortSignal),
+    '',
+  );
+  await submitBatch([' batch key ']);
+  await findFlash('1 record submitted. Failed records: 0.');
+  expect(putRecords).toHaveBeenCalledExactlyOnceWith(
+    engineOrigin,
+    'orders',
+    [{ partitionKey: ' batch key ', data: '', explicitHashKey: '' }],
+    expect.any(AbortSignal),
+  );
+  const results = putResultsTable();
+  expect(results.findRows()).toHaveLength(1);
+  expectPutResultRow(results, 1, ['1', 'shard-2', '2', '-']);
+});
+
+it('preserves ordered full batch results after dismissing the success flash and while reading', async () => {
+  const sequence = '9'.repeat(129);
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 0,
+    entries: [
+      { record: 1, shardId: 'shard-8', sequenceNumber: sequence },
+      { record: 2, shardId: 'shard-3', sequenceNumber: '882' },
+    ],
+  });
+  open();
+  await showRecords();
+  const modal = await submitBatch(['first', 'second']);
+  await waitFor(() => expect(modal.getElement()).not.toBeInTheDocument());
+  const message = '2 records submitted. Failed records: 0.';
+  await findFlash(message);
+  const flash = createWrapper().findFlashbar()?.findItemsByType('success')[0];
+  const dismiss = flash?.findDismissButton()?.getElement();
+  if (dismiss === undefined) throw new Error('Missing success dismissal.');
+  fireEvent.click(dismiss);
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+  const results = putResultsTable();
+  expect(results.findRows()).toHaveLength(2);
+  expectPutResultRow(results, 1, ['1', 'shard-8', sequence, '-']);
+  expectPutResultRow(results, 2, ['2', 'shard-3', '882', '-']);
+  expectRecordNumber();
+  expect(readRecords).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [1, '2 records submitted. Failed records: 0. 1 record has no result. See Put results.'],
+  [2, '3 records submitted. Failed records: 0. 2 records have no result. See Put results.'],
+])('announces %i missing batch results while preserving the reported zero failures', async (missing, message) => {
+  const missingEntries = Array.from({ length: missing }, (_, index) => ({ record: index + 2 }));
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 0,
+    entries: [{ record: 1, shardId: 'shard-5', sequenceNumber: '991' }, ...missingEntries],
+  });
+  open();
+  await submitBatch(['first', ...missingEntries.map(({ record }) => `record-${record}`)]);
+  await findFlash(message);
+  const warnings = createWrapper().findFlashbar()?.findItemsByType('warning');
+  expect(warnings).toHaveLength(1);
+  expect(warnings?.[0]?.findContent()?.getElement()).toHaveTextContent(message);
+  const results = putResultsTable();
+  expect(results.findRows()).toHaveLength(missing + 1);
+  expectPutResultRow(results, 1, ['1', 'shard-5', '991', '-']);
+  for (const { record } of missingEntries) {
+    expectPutResultRow(results, record, [`${record}No result returned`, '-', '-', '-']);
+  }
+  expect(putRecords).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the base warning for a complete batch response with a failed entry', async () => {
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 1,
+    entries: [{ record: 1, errorCode: 'Throttled', errorMessage: 'Try later' }],
+  });
+  open();
+  await submitBatch(['first']);
+  await findFlash('1 record submitted. Failed records: 1.');
+  expect(createWrapper().findFlashbar()?.findItemsByType('warning')).toHaveLength(1);
+  const results = putResultsTable();
+  expect(results.findRows()).toHaveLength(1);
+  expectPutResultRow(results, 1, ['1', '-', '-', 'Throttled: Try later']);
+});
+
+it('keeps a mixed response and the missing position, uses the reported failure count, and clears on stream switch', async () => {
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 2,
+    entries: [
+      { record: 1, shardId: 'shard-5', sequenceNumber: '991' },
+      { record: 2, errorCode: 'Throttled', errorMessage: '<b>Try later</b>' },
+      { record: 3 },
+    ],
+  });
+  const router = open();
+  await submitBatch(['first', 'second', 'third']);
+  const message = '3 records submitted. Failed records: 2. 1 record has no result. See Put results.';
+  await findFlash(message);
+  expect(createWrapper().findFlashbar()?.findItemsByType('warning')).toHaveLength(1);
+  const results = putResultsTable();
+  const rows = results.findRows();
+  expect(rows).toHaveLength(3);
+  expectPutResultRow(results, 1, ['1', 'shard-5', '991', '-']);
+  expectPutResultRow(results, 2, ['2', '-', '-', 'Throttled: <b>Try later</b>']);
+  expect(rows[1]?.getElement().querySelector('b')).toBeNull();
+  expectPutResultRow(results, 3, ['3No result returned', '-', '-', '-']);
+  expect(putRecords).toHaveBeenCalledTimes(1);
+  await act(() => router.navigate(`${streamPath}?name=payments`));
+  expect(screen.queryByRole('table', { name: 'Put results' })).not.toBeInTheDocument();
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+});
+
+it('keeps PutRecords visible after a 501 and leaves the single write available', async () => {
+  vi.mocked(putRecords).mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'PutRecords' }));
+  open();
+  const modal = await submitBatch(['first']);
+  expect(await within(modal.getElement()).findByText('Not implemented by the emulator')).toBeVisible();
+  fireEvent.click(within(modal.getElement()).getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByText('Not implemented by the emulator: PutRecords.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Put records' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Put record' })).toBeEnabled();
+});
+
 it('shows Consumers immediately after Shards with the rows of the stream ARN', async () => {
   vi.mocked(listConsumers).mockResolvedValueOnce({ items: [consumer] });
   open();
@@ -682,4 +1011,202 @@ it('jumps from the consumer count to the Consumers section on keyboard activatio
 
   expect(heading).toHaveFocus();
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'center', behavior: 'instant' });
+});
+
+const parentShard = { id: 'orders-shard', startHashKey: '0', endHashKey: '99', parentId: undefined, closed: false };
+const adjacentShard = { ...parentShard, id: 'adjacent-shard', startHashKey: '100', endHashKey: '199' };
+const childShard = { ...parentShard, id: 'child-shard', endHashKey: '49', parentId: parentShard.id };
+const updatedUsage = { ...accountUsage, shards: { used: 6, limit: 90 } };
+
+async function reshardForm(action: ReshardAction) {
+  const title = RESHARD_LABELS[action];
+  fireEvent.click(await screen.findByRole('button', { name: title }));
+  const modal = await screen.findByRole('dialog', { name: title });
+  const scope = within(modal);
+  const selects = createWrapper(modal).findAllSelects();
+  async function pick(index: number, value: string) {
+    const select = selects[index];
+    if (!select) throw new Error('Missing reshard select.');
+    select.openDropdown();
+    await waitFor(() => expect(select.findDropdown().findOptionByValue(value)).not.toBeNull());
+    select.selectOptionByValue(value);
+  }
+  await pick(0, parentShard.id);
+  if (action === 'merge') await pick(1, adjacentShard.id);
+  else fireEvent.change(scope.getByRole('textbox', { name: 'New starting hash key' }), { target: { value: '50' } });
+  return { modal, scope, confirm: () => fireEvent.click(scope.getByRole('button', { name: title })) };
+}
+
+it.each(['split', 'merge'] as const)(
+  'refreshes summary, limits, and shards immediately after %s even when active',
+  async (action) => {
+    shards.mockResolvedValue({ items: [parentShard, adjacentShard] });
+    open();
+    const dialog = await reshardForm(action);
+    const summary = deferred<StreamRead>();
+    read.mockReturnValueOnce(summary.promise);
+    limits.mockResolvedValue(updatedUsage);
+    shards.mockResolvedValue({ items: [childShard] });
+
+    dialog.confirm();
+    if (action === 'split') {
+      expect(splitShard).toHaveBeenCalledExactlyOnceWith(
+        engineOrigin,
+        'orders',
+        parentShard.id,
+        '50',
+        expect.any(AbortSignal),
+      );
+    } else {
+      expect(mergeShards).toHaveBeenCalledExactlyOnceWith(
+        engineOrigin,
+        'orders',
+        parentShard.id,
+        adjacentShard.id,
+        expect.any(AbortSignal),
+      );
+    }
+    const notice =
+      action === 'split' ? 'Split requested for orders-shard.' : 'Merge requested for orders-shard and adjacent-shard.';
+    await findFlash(notice);
+    await waitFor(() => expectVisibleCell('Shard ID', 1, childShard.id));
+    await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
+    expect(shardListingRead).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(limits).toHaveBeenCalledTimes(2);
+
+    await act(() => summary.resolve(found('ACTIVE')));
+    await findFlash(notice);
+    expectVisibleCell('Shard ID', 1, childShard.id);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shardListingRead).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('refreshes once more on settlement with the same count and drops late previous pages', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const old = deferred<Awaited<ReturnType<typeof listShards>>>();
+  let refreshing = false;
+  shards.mockImplementation(async (_endpoint, _name, token) => {
+    if (token === 'old-token') return old.promise;
+    return refreshing ? { items: [childShard] } : { items: [parentShard], next: 'old-token' };
+  });
+  read.mockResolvedValueOnce(found()).mockResolvedValueOnce(found('UPDATING'));
+  open();
+  await findShardRow();
+  const dialog = await reshardForm('split');
+  table('Shard ID')?.findPagination()?.findNextPageButton().click();
+  await waitFor(() =>
+    expect(shards).toHaveBeenLastCalledWith(engineOrigin, 'orders', 'old-token', expect.any(AbortSignal)),
+  );
+
+  refreshing = true;
+  const usage = deferred<AccountUsage>();
+  limits.mockReturnValueOnce(usage.promise);
+  dialog.confirm();
+  expect(await screen.findByText('Updating')).toBeVisible();
+  await waitFor(() => expectVisibleCell('Shard ID', 1, childShard.id));
+  expect(shardListingRead).toHaveBeenCalledTimes(3);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Loading account limits')).toBeVisible();
+
+  const finalChild = { ...childShard, id: 'final-child' };
+  shards.mockResolvedValue({ items: [finalChild] });
+  limits.mockResolvedValue(updatedUsage);
+  await poll();
+  await waitFor(() => expectVisibleCell('Shard ID', 1, finalChild.id));
+  await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
+  expect(shardListingRead).toHaveBeenCalledTimes(4);
+  expect(recordsFirstPageRead).toHaveBeenCalledTimes(3);
+  expect(limits).toHaveBeenCalledTimes(3);
+
+  await act(() => {
+    old.resolve({ items: [{ ...parentShard, id: 'stale-shard' }], next: 'stale-token' });
+    usage.resolve(accountUsage);
+  });
+  await findFlash('Split requested for orders-shard.');
+  expectVisibleCell('Shard ID', 1, finalChild.id);
+  expectUsage(SHARD_USAGE, '6 of 90');
+});
+
+it('refreshes Records choices with a closed parent and children while continuing the same read', async () => {
+  open();
+  await findShardRow();
+  await showRecords();
+  const dialog = await reshardForm('split');
+  shards.mockImplementation(async (_at, _name, token) =>
+    token === undefined ? { items: [{ ...parentShard, closed: true }], next: 'child' } : { items: [childShard] },
+  );
+  dialog.confirm();
+  await findFlash('Split requested for orders-shard.');
+  await waitFor(() => expectVisibleCell('Shard ID', 2, 'Closed'));
+
+  const select = createWrapper().findSelect();
+  if (!select) throw new Error('Missing Records shard select.');
+  expect(select.findTrigger().getElement()).toHaveTextContent(parentShard.id);
+  select.openDropdown();
+  const dropdown = select.findDropdown();
+  await waitFor(() => expect(dropdown.findOptionByValue(parentShard.id)?.getElement()).toHaveTextContent('Closed'));
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await waitFor(() => expect(dropdown.findOptionByValue(childShard.id)?.getElement()).toHaveTextContent('Open'));
+  act(() => select.closeDropdown());
+
+  fireEvent.click(screen.getByRole('button', { name: 'Read more' }));
+  expect(startRead).toHaveBeenCalledTimes(1);
+  expect(readRecords).toHaveBeenLastCalledWith(engineOrigin, 'next', expect.any(AbortSignal));
+  expect(select.findTrigger().getElement()).toHaveTextContent(parentShard.id);
+});
+
+it('keeps resharding available when the limits read has failed and when usage is at the ceiling', async () => {
+  limits.mockRejectedValueOnce(new RequestError({ kind: 'other', operation: DESCRIBE_LIMITS, code: 'Unavailable' }));
+  open();
+  const dialog = await reshardForm('split');
+  expect(await dialog.scope.findByText('DescribeLimits failed')).toBeVisible();
+  limits.mockResolvedValueOnce({ ...accountUsage, shards: { used: 90, limit: 90 } });
+  fireEvent.click(dialog.scope.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expectUsage(SHARD_USAGE, '90 of 90', dialog.modal));
+  dialog.confirm();
+  await findFlash('Split requested for orders-shard.');
+});
+
+it('leaves an unsupported reshard action visible and unavailable after dismissing its refusal', async () => {
+  vi.mocked(splitShard).mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'SplitShard' }));
+  open();
+  const dialog = await reshardForm('split');
+  dialog.confirm();
+  expect(await dialog.scope.findByText('Not implemented by the emulator')).toBeVisible();
+  fireEvent.click(dialog.scope.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('button', { name: 'Split shard' })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: 'Merge shards' })).toBeEnabled();
+});
+
+it('drops an in-flight reshard refresh when switching streams', async () => {
+  const summary = deferred<StreamRead>();
+  const staleShards = deferred<Awaited<ReturnType<typeof listShards>>>();
+  const staleUsage = deferred<AccountUsage>();
+  const router = open();
+  const dialog = await reshardForm('split');
+  read.mockReturnValueOnce(summary.promise);
+  limits.mockReturnValueOnce(staleUsage.promise);
+  shards.mockImplementation(async (_at, name) =>
+    name === 'orders' ? staleShards.promise : { items: [{ ...parentShard, id: 'payments-shard' }] },
+  );
+  dialog.confirm();
+  await findFlash('Split requested for orders-shard.');
+  expect(await screen.findByText('Loading account limits')).toBeVisible();
+  read.mockResolvedValue(found('ACTIVE', 'payments'));
+  limits.mockResolvedValue(updatedUsage);
+  await act(() => router.navigate(`${streamPath}?name=payments`));
+  await waitFor(() => expectVisibleCell('Shard ID', 1, 'payments-shard'));
+  await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
+  await act(() => {
+    summary.resolve(found());
+    staleShards.resolve({ items: [childShard] });
+    staleUsage.resolve(accountUsage);
+  });
+  expectVisibleCell('Shard ID', 1, 'payments-shard');
+  expect(screen.queryByText('Split requested for orders-shard.')).not.toBeInTheDocument();
+  expectUsage(SHARD_USAGE, '6 of 90');
+  const recordShard = createWrapper().findSelect()?.findTrigger().getElement();
+  await waitFor(() => expect(recordShard).toHaveTextContent('payments-shard'));
 });
