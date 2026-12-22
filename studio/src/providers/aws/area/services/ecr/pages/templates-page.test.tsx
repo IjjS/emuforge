@@ -116,7 +116,7 @@ it('replaces the continuation on Refresh, goes back from the empty last page and
   await row('before-retarget');
   app.retarget();
   await row('other-target');
-  expect(previous()).toHaveAttribute('aria-disabled', 'true');
+  expect(app.wrapper.findTable()?.findPagination()).toBeNull();
 
   expect(readInputs()).toEqual([
     { maxResults: 25 },

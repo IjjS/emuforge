@@ -60,6 +60,7 @@ export function TemplateDetails({
       <Container header={<Header variant="h2">Details</Header>}>
         <KeyValuePairs
           columns={2}
+          minColumnWidth={260}
           items={[
             { label: 'Prefix', value: <TemplateValue kind="name" value={template.prefix} /> },
             { label: 'Registry ID', value: <TemplateValue kind="name" value={registryId} copyLabel="Registry ID" /> },

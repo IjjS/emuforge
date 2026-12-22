@@ -54,7 +54,7 @@ export function TemplatesPage({ connection }: ScreenPageProps) {
   useShowsResources('repository creation templates');
   const handleFollow = useFollow();
   const listing = useTemplatesListing(connection.engineOrigin);
-  const emptyFirstPage = listing.currentPage === 1 && listing.items?.length === 0 && !listing.openEnd;
+  const hasPagination = listing.pagesCount > 1 || listing.openEnd;
   const create = (
     <Button variant="primary" href={CREATE_TEMPLATE_PATH} onFollow={handleFollow}>
       Create template
@@ -84,7 +84,7 @@ export function TemplatesPage({ connection }: ScreenPageProps) {
         </Header>
       }
       pagination={
-        !emptyFirstPage && (
+        hasPagination && (
           <Pagination
             currentPageIndex={listing.currentPage}
             pagesCount={listing.pagesCount}
