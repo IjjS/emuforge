@@ -29,6 +29,9 @@ it in a slow one:
 | 50988204156 | `c4bf53cb` | 29 min 10 s, passed |
 | 51021731611 | `68da120e` | ended at 30 min, failed |
 | 51028160988 | `8df72496` | 20 min 19 s, passed |
+| 51035082854 | `ed4ba432` | 18 min 20 s, passed |
+| 51065442101 | `1906d114` | 28 min 58 s, passed |
+| 51086596493 | `eb4a8bdd` | ended at 30 min, failed |
 
 Not established: why two runs took half as long again as their neighbours (a slow hosted runner, or tests that
 wait on something); the log of the cut run names no test as hanging.
@@ -39,6 +42,7 @@ wait on something); the log of the cut run names no test as hanging.
   `studio-unit`: `The action 'studio-unit' has timed out after 30 minutes.`). Its step `services` selected every
   service (a shared component changed).
 - Failed step's log, kept on the PM's machine: `.pm/run/ci-68da120e3.log`.
+- Second run cut by the bound: https://github.com/IjjS/emuforge/actions/runs/51086596493 (push `eb4a8bdd`, the merge of issue 761, made behind `main` by 17 paths; conclusion `failure`, failed step `studio-unit`, the same line). Log: `.pm/run/ci-eb4a8bddc.log`. Its step `integration` did not run, so the merged result of issue 761 has no run of its integration checks on GitHub Actions yet.
 - The step times above, read with `gh run view <id> --json jobs`.
 
 ## Steps to Reproduce
