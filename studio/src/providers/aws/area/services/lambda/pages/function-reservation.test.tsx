@@ -1,0 +1,592 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
+import AwsArea from '../../../index';
+
+const SET = 'Set reserved concurrency';
+const EDIT = 'Edit reserved concurrency';
+const REMOVE = 'Remove reservation';
+const RULE = 'Enter a whole number from 0 to 2147483647.';
+const ZERO_WARNING = 'With 0 reserved, synchronous invocations are refused.';
+const LIMIT = 'The function reached its reserved concurrency limit.';
+const ZERO_CONFIRMED = 'Reserved concurrency is set to 0.';
+const THROTTLED = 'TooManyRequestsException';
+const RATE = 'Rate Exceeded.';
+const UNAVAILABLE = 'Not implemented by the emulator';
+const GET = 'GetFunctionConcurrency';
+const PUT = 'PutFunctionConcurrency';
+const DELETE = 'DeleteFunctionConcurrency';
+
+const functionPath = (name = 'orders', tab = 'configuration') =>
+  `/aws/lambda/functions/function/${name}${tab === 'test' ? '' : `?tab=${tab}`}`;
+const detailPath = (name = 'orders') => `/2015-03-31/functions/${name}`;
+const concurrencyPath = (method: string, name = 'orders') =>
+  `/${method === 'GET' ? '2019-09-30' : '2017-10-31'}/functions/${name}/concurrency`;
+
+type Answer = Response | Promise<Response>;
+
+function refusal(status: number, code: string, message: string) {
+  return Response.json({ message }, { status, headers: { 'x-amzn-errortype': code } });
+}
+
+function hold() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { resolve, promise };
+}
+
+function reservationAnswer(value: number | null) {
+  return Response.json({ ReservedConcurrentExecutions: value });
+}
+
+class FakeEngine {
+  reservations = new Map<string, number>();
+  requests: { method: string; path: string }[] = [];
+  writes: { method: string; path: string; search: string; body: unknown }[] = [];
+  invocations: { path: string; search: string; type: string | null; log: string | null; event: string }[] = [];
+  read: (name: string) => Answer = (name) => reservationAnswer(this.reservations.get(name) ?? null);
+  write: (method: string) => Answer = (method) =>
+    method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({});
+  invoke: () => Answer = () => refusal(429, THROTTLED, RATE);
+  detailAnswer = (name: string) =>
+    Response.json({
+      Configuration: {
+        FunctionName: name,
+        FunctionArn: `arn:aws:lambda:us-east-1:000000000000:function:${name}`,
+        State: 'Active',
+        LastUpdateStatus: 'Successful',
+      },
+    });
+  detail: (name: string) => Answer = this.detailAnswer;
+
+  count(method: string, path: string) {
+    return this.requests.filter((request) => request.method === method && request.path === path).length;
+  }
+
+  fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(String(input), init);
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname);
+    const { method } = request;
+    this.requests.push({ method, path });
+    if (path === '/__emuforge/session') return Response.json({ token: 'lambda-concurrency-test' });
+
+    const concurrency = /^\/(?:2019-09-30|2017-10-31)\/functions\/([^/]+)\/concurrency$/.exec(path);
+    const name = concurrency?.[1];
+    if (name !== undefined) {
+      if (method === 'GET') return this.read(name);
+      const body = method === 'PUT' ? ((await request.json()) as { ReservedConcurrentExecutions: number }) : null;
+      this.writes.push({ method, path, search: url.search, body });
+      const result = await this.write(method);
+      if (result.ok) {
+        if (body === null) this.reservations.delete(name);
+        else this.reservations.set(name, body.ReservedConcurrentExecutions);
+      }
+      return result;
+    }
+
+    const detail = /^\/2015-03-31\/functions\/([^/]+)$/.exec(path);
+    if (detail?.[1] !== undefined) return this.detail(detail[1]);
+    if (path.endsWith('/configuration')) return Response.json({});
+    if (path.includes('/tags/')) return Response.json({ Tags: {} });
+    if (path.endsWith('/url')) return refusal(404, 'ResourceNotFoundException', 'No function URL.');
+    if (path.endsWith('/versions'))
+      return Response.json({ Versions: [{ Version: '$LATEST' }, { Version: '4', Description: 'Published' }] });
+    if (path.endsWith('/aliases')) return Response.json({ Aliases: [{ Name: 'live', FunctionVersion: '4' }] });
+    if (path.endsWith('/invocations')) {
+      this.invocations.push({
+        path,
+        search: url.search,
+        type: request.headers.get('x-amz-invocation-type'),
+        log: request.headers.get('x-amz-log-type'),
+        event: await request.text(),
+      });
+      return this.invoke();
+    }
+    throw new Error(`Unexpected request ${method} ${path}`);
+  };
+}
+
+let engine: FakeEngine;
+let port = 9850;
+beforeEach(() => {
+  engine = new FakeEngine();
+  vi.stubGlobal('fetch', engine.fetch);
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  Element.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function open(tab = 'configuration') {
+  const client = new QueryClient();
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        element: (
+          <AwsArea
+            headerSelector="#top-bar"
+            onPageTitle={() => undefined}
+            onContentTarget={() => undefined}
+            routeChanges={0}
+            connection={{
+              engineOrigin: engineEndpoint(++port),
+              result: {
+                kind: 'connected',
+                checkedAt: Date.now(),
+                emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
+              },
+            }}
+          />
+        ),
+      },
+    ],
+    { initialEntries: [functionPath('orders', tab)] },
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+function section(title = 'Reserved concurrency') {
+  const container = createWrapper(document.body)
+    .findAllContainers()
+    .find((entry) => entry.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  if (!container) throw new Error(`Expected the ${title} section.`);
+  return within(container.getElement());
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+const checkValue = async (value: string) => {
+  await waitFor(() => expect(section().getByText(value, { exact: true })).toBeVisible());
+};
+
+async function openDialog(title: string) {
+  const opener = await screen.findByRole('button', { name: title });
+  await waitFor(() => expect(opener).toBeEnabled());
+  await userEvent.click(opener);
+  const dialog = await screen.findByRole('dialog', { name: title });
+  return { opener, dialog, scope: within(dialog) };
+}
+
+function reservationField(dialog: HTMLElement) {
+  return within(dialog).getByRole('textbox', { name: 'Reserved concurrency' });
+}
+
+function enter(dialog: HTMLElement, value: string) {
+  fireEvent.change(reservationField(dialog), { target: { value } });
+}
+
+function getTargetSelect() {
+  const select = createWrapper(document.body).findSelect();
+  if (select === null) throw new Error('Expected the invoke target selector.');
+  return select;
+}
+
+async function selectTarget(target: string) {
+  getTargetSelect().openDropdown();
+  await waitFor(() => expect(getTargetSelect().findDropdown().findOptionByValue(target)?.getElement()).toBeVisible());
+  getTargetSelect().selectOptionByValue(target);
+}
+
+function submitWrite(scope: ReturnType<typeof within>, name: string) {
+  fireEvent.click(scope.getByRole('button', { name }));
+}
+
+describe('Reserved concurrency', () => {
+  it('reads by unqualified name, shows absence and refreshes externally changed zero and positive values', async () => {
+    open();
+    await checkValue('Not reserved');
+    expect(engine.count('GET', concurrencyPath('GET'))).toBe(1);
+    expect(screen.queryByRole('button', { name: REMOVE })).not.toBeInTheDocument();
+    const first = await openDialog(SET);
+    expect(reservationField(first.dialog)).toHaveValue('');
+    await userEvent.click(first.scope.getByRole('button', { name: 'Cancel' }));
+
+    for (const value of [0, 12]) {
+      engine.reservations.set('orders', value);
+      await userEvent.click(button('Refresh'));
+      await checkValue(String(value));
+      expect(button(REMOVE)).toBeEnabled();
+      const { dialog, scope } = await openDialog(EDIT);
+      expect(reservationField(dialog)).toHaveValue(String(value));
+      await userEvent.click(scope.getByRole('button', { name: 'Cancel' }));
+    }
+    expect(engine.count('GET', concurrencyPath('GET'))).toBe(3);
+    expect(engine.writes).toEqual([]);
+  });
+
+  it('shows the rule and zero warning before saving and rejects blank, fractional, negative and overflowing input', async () => {
+    open();
+    const { dialog, scope } = await openDialog(SET);
+    expect(scope.getByText(RULE)).toBeVisible();
+    expect(scope.getByText(ZERO_WARNING)).toBeVisible();
+    for (const value of ['', '0.5', '-1', '2147483648']) {
+      enter(dialog, value);
+      submitWrite(scope, 'Save');
+      expect(reservationField(dialog)).toBeInvalid();
+      expect(reservationField(dialog)).toHaveFocus();
+      expect(scope.getAllByText(RULE)).toHaveLength(2);
+    }
+    expect(engine.writes).toEqual([]);
+    enter(dialog, '2147483647');
+    submitWrite(scope, 'Save');
+    await checkValue('2147483647');
+    expect(engine.writes[0]?.body).toEqual({ ReservedConcurrentExecutions: 2147483647 });
+    const unchanged = await openDialog(EDIT);
+    expect(unchanged.scope.getByRole('button', { name: 'Save' })).toBeDisabled();
+    submitWrite(unchanged.scope, 'Save');
+    expect(engine.writes).toHaveLength(1);
+  });
+
+  it('sets zero, edits to a positive number, and removes only after confirmation', async () => {
+    open();
+    const zero = await openDialog(SET);
+    enter(zero.dialog, '0');
+    submitWrite(zero.scope, 'Save');
+    await checkValue('0');
+    expect(screen.getByText('Reserved concurrency set to 0.')).toBeVisible();
+
+    const positive = await openDialog(EDIT);
+    enter(positive.dialog, '14');
+    submitWrite(positive.scope, 'Save');
+    await checkValue('14');
+    expect(screen.getByText('Reserved concurrency set to 14.')).toBeVisible();
+
+    const cancelled = await openDialog(REMOVE);
+    expect(cancelled.dialog).toHaveTextContent('Remove the reservation for orders?');
+    await userEvent.click(cancelled.scope.getByRole('button', { name: 'Cancel' }));
+    await checkValue('14');
+
+    const removal = await openDialog(REMOVE);
+    submitWrite(removal.scope, REMOVE);
+    await checkValue('Not reserved');
+    expect(screen.getByText('Reservation removed.')).toBeVisible();
+    expect(engine.writes).toEqual([
+      { method: 'PUT', path: concurrencyPath('PUT'), search: '', body: { ReservedConcurrentExecutions: 0 } },
+      { method: 'PUT', path: concurrencyPath('PUT'), search: '', body: { ReservedConcurrentExecutions: 14 } },
+      { method: 'DELETE', path: concurrencyPath('DELETE'), search: '', body: null },
+    ]);
+    await waitFor(() => expect(engine.count('GET', detailPath())).toBe(4));
+    expect(engine.count('GET', concurrencyPath('GET'))).toBe(4);
+  });
+
+  it('loads and retries independently, and preserves a successful save when its follow-up read fails', async () => {
+    const initial = hold();
+    const loadRefusal = () => refusal(400, 'InvalidParameterValueException', 'The reservation could not be read.');
+    engine.read = () => initial.promise;
+    open();
+    const loading = await screen.findByText('Loading reserved concurrency…');
+    expect(loading).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit general configuration' })).toBeEnabled();
+    expect(screen.queryByText('Not reserved')).not.toBeInTheDocument();
+
+    await act(async () => initial.resolve(loadRefusal()));
+    expect(await screen.findByText('Could not load reserved concurrency.')).toBeVisible();
+    expect(section().getByText('InvalidParameterValueException')).toBeVisible();
+    expect(screen.queryByRole('button', { name: SET })).not.toBeInTheDocument();
+
+    engine.read = () => reservationAnswer(null);
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await checkValue('Not reserved');
+
+    const { dialog, scope } = await openDialog(SET);
+    engine.read = loadRefusal;
+    enter(dialog, '11');
+    submitWrite(scope, 'Save');
+    expect(await screen.findByText('Reserved concurrency set to 11.')).toBeVisible();
+    expect(await screen.findByText('Could not load reserved concurrency.')).toBeVisible();
+    expect(screen.queryByText('Not reserved')).not.toBeInTheDocument();
+    expect(button(SET)).toBeDisabled();
+  });
+
+  it.each(['reservation first', 'function first'])('keeps success when refreshed data arrives %s', async (order) => {
+    const deferredReservation = hold();
+    const deferredFunction = hold();
+    open();
+    const { dialog, scope } = await openDialog(SET);
+    engine.read = () => deferredReservation.promise;
+    engine.detail = () => deferredFunction.promise;
+
+    enter(dialog, '6');
+    submitWrite(scope, 'Save');
+    expect(await screen.findByText('Reserved concurrency set to 6.')).toBeVisible();
+    await waitFor(() => {
+      expect(engine.count('GET', concurrencyPath('GET'))).toBe(2);
+      expect(engine.count('GET', detailPath())).toBe(2);
+    });
+
+    const settleReservation = async () => {
+      await act(async () => deferredReservation.resolve(reservationAnswer(6)));
+      await checkValue('6');
+    };
+    const settleFunction = async () => {
+      await act(async () => deferredFunction.resolve(engine.detailAnswer('orders')));
+      await waitFor(() => expect(button('Refresh')).toBeEnabled());
+    };
+    if (order === 'reservation first') {
+      await settleReservation();
+      await settleFunction();
+    } else {
+      await settleFunction();
+      expect(screen.getByText('Loading reserved concurrency…')).toBeVisible();
+      await settleReservation();
+    }
+    expect(screen.getAllByText('Reserved concurrency set to 6.')).toHaveLength(1);
+    await checkValue('6');
+  });
+
+  it.each([SET, EDIT, REMOVE])('dismisses %s through Cancel or Escape and restores focus', async (action) => {
+    if (action !== SET) engine.reservations.set('orders', 0);
+    open();
+    for (const dismissal of ['Cancel', 'Escape']) {
+      const { dialog, opener, scope } = await openDialog(action);
+      if (action !== REMOVE) enter(dialog, '10');
+      if (dismissal === 'Cancel') await userEvent.click(scope.getByRole('button', { name: 'Cancel' }));
+      else await userEvent.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(dialog).not.toBeInTheDocument();
+        expect(opener).toHaveFocus();
+      });
+    }
+    expect(engine.writes).toEqual([]);
+  });
+
+  it.each([SET, EDIT, REMOVE])('keeps focus and sends a single request while %s is pending', async (action) => {
+    if (action !== SET) engine.reservations.set('orders', 4);
+    const answer = hold();
+    engine.write = () => answer.promise;
+    open();
+    const { dialog, scope } = await openDialog(action);
+    if (action !== REMOVE) enter(dialog, '10');
+    const confirm = scope.getByRole('button', { name: action === REMOVE ? REMOVE : 'Save' });
+    await userEvent.click(confirm);
+    await waitFor(() => expect(engine.writes).toHaveLength(1));
+    expect(confirm).toHaveFocus();
+    fireEvent.click(confirm);
+    await userEvent.keyboard('{Escape}');
+    expect(dialog).toBeVisible();
+    expect(confirm).toHaveFocus();
+    expect(engine.writes).toHaveLength(1);
+
+    await act(async () =>
+      answer.resolve(refusal(400, 'InvalidParameterValueException', 'The capacity is unavailable.')),
+    );
+    expect(await scope.findByText(action === REMOVE ? `${DELETE} failed` : `${PUT} failed`)).toBeVisible();
+    expect(scope.getByText('InvalidParameterValueException')).toBeVisible();
+    expect(scope.getByText(/The capacity is unavailable/)).toBeVisible();
+    expect(
+      screen.queryByText(action === REMOVE ? 'Reservation removed.' : 'Reserved concurrency set to 10.'),
+    ).not.toBeInTheDocument();
+    if (action === REMOVE) expect(dialog).toHaveTextContent('Remove the reservation for orders?');
+    else expect(reservationField(dialog)).toHaveValue('10');
+  });
+
+  const failures = [
+    {
+      kind: 'denied',
+      answer: () => refusal(403, 'AccessDeniedException', 'Missing reservation permission.'),
+      text: /Missing reservation permission/,
+    },
+    {
+      kind: 'engine unreachable',
+      answer: () => Promise.reject(new TypeError('Failed to fetch')),
+      text: /Check that the EmuForge engine is running/,
+    },
+    {
+      kind: 'emulator unreachable',
+      answer: () => refusal(424, 'EmulatorUnavailable', 'The engine could not reach the emulator.'),
+      text: /Check that the emulator is running and connected to the engine/,
+    },
+    {
+      kind: 'unavailable',
+      answer: () => refusal(501, 'NotImplementedException', 'Reservation operation unavailable.'),
+      text: UNAVAILABLE,
+    },
+  ];
+
+  for (const operation of [GET, PUT, DELETE]) {
+    it.each(failures)(`${operation} shows the $kind failure and recovery`, async ({ kind, answer, text }) => {
+      const checkingRead = operation === GET;
+      const removing = operation === DELETE;
+      if (removing) engine.reservations.set('orders', 1);
+      if (checkingRead) engine.read = answer;
+      else engine.write = answer;
+
+      open();
+      if (!checkingRead) {
+        const { dialog, scope } = await openDialog(removing ? REMOVE : SET);
+        if (!removing) enter(dialog, '7');
+        submitWrite(scope, removing ? REMOVE : 'Save');
+      }
+
+      await waitFor(() => {
+        const failure = checkingRead ? section() : screen;
+        expect(failure.getByText(text)).toBeVisible();
+        expect(failure.getByText(new RegExp(operation))).toBeVisible();
+      });
+      expect(screen.queryByText('Reserved concurrency set to 7.')).not.toBeInTheDocument();
+      expect(screen.queryByText('Reservation removed.')).not.toBeInTheDocument();
+      if (kind === 'unavailable') {
+        if (checkingRead) {
+          expect(section().getByRole('button', { name: 'Retry' })).toBeDisabled();
+        } else {
+          const dialog = screen.getByRole('dialog', { name: removing ? REMOVE : SET });
+          await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+          expect(button(removing ? REMOVE : SET)).toHaveAttribute('aria-disabled', 'true');
+        }
+      }
+    });
+  }
+
+  it.each(['draft', 'write', 'read'])('discards prior function %s on navigation', async (previous) => {
+    const pending = hold();
+    engine.reservations.set('invoices', 3);
+    if (previous === 'read') engine.read = (name) => (name === 'orders' ? pending.promise : reservationAnswer(3));
+    if (previous === 'write') engine.write = () => pending.promise;
+
+    const router = open();
+    if (previous === 'read') {
+      await screen.findByText('Loading reserved concurrency…');
+      await waitFor(() => expect(engine.count('GET', concurrencyPath('GET'))).toBe(1));
+    } else {
+      const { dialog, scope } = await openDialog(SET);
+      enter(dialog, '20');
+      if (previous === 'write') {
+        submitWrite(scope, 'Save');
+        await waitFor(() => expect(engine.writes).toHaveLength(1));
+      }
+    }
+    await act(() => router.navigate(functionPath('invoices')));
+    await checkValue('3');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await act(async () => pending.resolve(reservationAnswer(20)));
+    expect(section().queryByText('20')).not.toBeInTheDocument();
+    expect(screen.queryByText('Reserved concurrency set to 20.')).not.toBeInTheDocument();
+    expect(engine.count('GET', concurrencyPath('GET', 'invoices'))).toBe(1);
+  });
+});
+
+describe('Test reservation refusals', () => {
+  const event = '{"order":17}';
+
+  async function invokeEvent() {
+    const invoke = await screen.findByRole('button', { name: 'Invoke' });
+    await waitFor(() => expect(invoke).toBeEnabled());
+    fireEvent.change(screen.getByRole('textbox', { name: 'Event JSON' }), { target: { value: event } });
+    await userEvent.click(invoke);
+  }
+
+  it.each([undefined, '4', 'live'])('confirms zero afresh for target %s without repeating Invoke', async (target) => {
+    engine.reservations.set('orders', 8);
+    const router = open();
+    await checkValue('8');
+    engine.reservations.set('orders', 0);
+    await act(() => router.navigate(functionPath('orders', 'test')));
+    if (target !== undefined) {
+      await screen.findByText('Not invoked yet');
+      await selectTarget(target);
+    }
+
+    await invokeEvent();
+    await waitFor(() => {
+      const result = section('Result');
+      expect(result.getByText(LIMIT)).toBeVisible();
+      expect(result.getByText(ZERO_CONFIRMED)).toBeVisible();
+      expect(result.getByText(THROTTLED)).toBeVisible();
+      expect(result.getByText(/Rate Exceeded\./)).toBeVisible();
+      expect(result.getByText(/Submitted target/)).toHaveTextContent(target ?? '$LATEST');
+    });
+    const announcement = screen.getByText(
+      `The invocation was refused. ${THROTTLED}. ${RATE} ${LIMIT} ${ZERO_CONFIRMED}`,
+    );
+    expect(announcement.closest('[aria-live="polite"]')).toBeInTheDocument();
+    expect(engine.invocations).toEqual([
+      {
+        path: `${detailPath()}/invocations`,
+        search: target === undefined ? '' : `?Qualifier=${target}`,
+        type: 'RequestResponse',
+        log: 'Tail',
+        event,
+      },
+    ]);
+    expect(engine.count('GET', concurrencyPath('GET'))).toBe(2);
+    const invocation = engine.requests.findIndex(({ path }) => path.endsWith('/invocations'));
+    expect(engine.requests.slice(invocation + 1)).toContainEqual({ method: 'GET', path: concurrencyPath('GET') });
+  });
+
+  it.each(['positive', 'absent', 'failed'])(
+    'keeps only the throttling refusal when the fresh lookup is %s',
+    async (read) => {
+      engine.read = () =>
+        read === 'failed'
+          ? refusal(403, 'AccessDeniedException', 'Diagnostic read denied.')
+          : reservationAnswer(read === 'positive' ? 7 : null);
+      open('test');
+      await invokeEvent();
+      await waitFor(() => expect(section('Result').getByText(THROTTLED)).toBeVisible());
+      expect(section('Result').getByText(/Rate Exceeded\./)).toBeVisible();
+      expect(section('Result').queryByText(LIMIT)).not.toBeInTheDocument();
+      expect(section('Result').queryByText(ZERO_CONFIRMED)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Diagnostic read denied/)).not.toBeInTheDocument();
+      expect(engine.count('GET', concurrencyPath('GET'))).toBe(1);
+      expect(engine.invocations).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    {
+      outcome: 'another refusal',
+      response: () => refusal(400, 'InvalidRequestContentException', 'Bad JSON.'),
+      text: 'InvalidRequestContentException',
+    },
+    {
+      outcome: 'a handler error',
+      response: () => Response.json({ reason: 'Oops' }, { headers: { 'x-amz-function-error': 'Unhandled' } }),
+      text: /The function returned an error/,
+    },
+    { outcome: 'a success', response: () => Response.json({ result: 'sent' }), text: 'Succeeded' },
+  ])('keeps $outcome distinct without reading the reservation', async ({ response, text }) => {
+    engine.invoke = response;
+    open('test');
+    await invokeEvent();
+    await waitFor(() => expect(section('Result').getByText(text)).toBeVisible());
+    expect(section('Result').queryByText(LIMIT)).not.toBeInTheDocument();
+    expect(engine.count('GET', concurrencyPath('GET'))).toBe(0);
+    expect(engine.invocations).toHaveLength(1);
+  });
+
+  it('binds the late confirmation to the submitted target after selecting another target', async () => {
+    const pending = hold();
+    engine.read = () => pending.promise;
+    open('test');
+    await screen.findByText('Not invoked yet');
+    await selectTarget('4');
+    await invokeEvent();
+    await waitFor(() => expect(engine.count('GET', concurrencyPath('GET'))).toBe(1));
+    await selectTarget('live');
+    await act(async () => pending.resolve(reservationAnswer(0)));
+    await waitFor(() => expect(section('Result').getByText(LIMIT)).toBeVisible());
+    expect(section('Result').getByText(/Submitted target/)).toHaveTextContent('Submitted target 4');
+    expect(screen.getByRole('button', { name: /Invoke target/ })).toHaveTextContent('live');
+    expect(engine.invocations).toHaveLength(1);
+  });
+});
