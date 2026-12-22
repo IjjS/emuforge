@@ -7,9 +7,10 @@ export const DESCRIBE_AVAILABILITY_ZONES = 'DescribeAvailabilityZones';
 export interface AvailabilityZone {
   name: string;
   id?: string;
+  state?: string;
 }
 
-/** Zone names and their IDs, in the answer's order. */
+/** Zone names, IDs and states, in the answer's order. */
 export async function listAvailabilityZoneDetails(endpoint: string, signal: AbortSignal): Promise<AvailabilityZone[]> {
   const output = await sendEc2(
     endpoint,
@@ -20,7 +21,10 @@ export async function listAvailabilityZoneDetails(endpoint: string, signal: Abor
   return (output.AvailabilityZones ?? []).flatMap((zone) => {
     const name = text(zone.ZoneName);
     const id = text(zone.ZoneId);
-    return name === undefined ? [] : [id === undefined ? { name } : { name, id }];
+    const state = text(zone.State);
+    return name === undefined
+      ? []
+      : [{ name, ...(id === undefined ? {} : { id }), ...(state === undefined ? {} : { state }) }];
   });
 }
 

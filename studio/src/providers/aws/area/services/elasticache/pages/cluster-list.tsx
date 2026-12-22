@@ -2,6 +2,7 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import Pagination from '@cloudscape-design/components/pagination';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
@@ -12,7 +13,7 @@ import { useFollow } from '../../../components/use-follow';
 import type { CacheCluster } from '../api';
 import { ClusterReadEmpty, ClusterReadFailure } from '../components/read-failure';
 import { ReadValue } from '../components/read-value';
-import { clusterPath } from '../paths';
+import { CREATE_CLUSTER_PATH, CREATE_CLUSTER_TITLE, clusterPath } from '../paths';
 import { useClusterListing } from '../queries';
 
 export function ClusterListPage({ connection }: ScreenPageProps) {
@@ -78,12 +79,17 @@ export function ClusterListPage({ connection }: ScreenPageProps) {
         <Header
           variant="awsui-h1-sticky"
           actions={
-            <Button
-              iconName="refresh"
-              ariaLabel="Refresh"
-              onClick={listing.refreshFromStart}
-              disabled={listing.failure?.kind === 'not-implemented'}
-            />
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                onClick={listing.refreshFromStart}
+                disabled={listing.failure?.kind === 'not-implemented'}
+              />
+              <Button variant="primary" href={CREATE_CLUSTER_PATH} onFollow={follow}>
+                {CREATE_CLUSTER_TITLE}
+              </Button>
+            </SpaceBetween>
           }
         >
           Cache clusters
