@@ -393,7 +393,7 @@ test('studio.elasticache-request-placed', async ({ ctx, studio }) => {
 test('studio.elasticache-request-membership', async ({ ctx, studio: s }) => {
   const g = given(ctx);
   const group = await g.group();
-  const input = { CacheClusterId: g.id, ReplicationGroupId: group.ReplicationGroupId };
+  const input = { CacheClusterId: g.track(), ReplicationGroupId: group.ReplicationGroupId };
   const api = await creation(s);
   expect((await failure(g.client.createCacheCluster(input))).status).toBe(501);
   await expect(api.createCluster(s.endpoint, input, s.signal)).rejects.toMatchObject({

@@ -4,6 +4,7 @@ import {
   type CacheCluster,
   type CreateCacheClusterCommandInput,
   type ModifyCacheClusterCommandInput,
+  type ReplicationGroup,
 } from '@aws-sdk/client-elasticache';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -157,13 +158,13 @@ export function given(ctx: Ctx, port = ctx.emulatorPort) {
     ctx.own({
       dispose: async () => {
         await client.deleteReplicationGroup(groupKey);
-        const gone = await waitFor(30000, async () =>
-          !(await client.describeReplicationGroups({})).ReplicationGroups?.some(
-            (r) => r.ReplicationGroupId === groupKey.ReplicationGroupId,
-          )
-            ? true
-            : undefined,
-        );
+        const gone = await waitFor(30000, async () => {
+          const groups = await collect<ReplicationGroup>(async (Marker) => {
+            const page = await client.describeReplicationGroups({ Marker });
+            return [page.ReplicationGroups, page.Marker];
+          });
+          return groups.some((r) => r.ReplicationGroupId === groupKey.ReplicationGroupId) ? undefined : true;
+        });
         expect(gone).toBe(true);
       },
     });

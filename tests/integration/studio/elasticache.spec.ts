@@ -29,7 +29,7 @@ test('studio.elasticache-list', async ({ ctx, page }) => {
   const group = await g.group();
   await page.goto('/aws/elasticache');
   await page
-    .getByRole('region', { name: 'Amazon ElastiCache' })
+    .getByRole('region', { name: 'Amazon ElastiCache', exact: true })
     .getByRole('link', { name: 'Cache clusters', exact: true })
     .click();
   for (const id of group.MemberClusters!) {
@@ -63,10 +63,10 @@ test('studio.elasticache-create', async ({ ctx, page }) => {
   await page.goto(list);
   const main = page.getByRole('main');
   await main.getByRole('link', { name: 'Create cache cluster', exact: true }).click();
-  await main.getByRole('textbox', { name: 'Cluster ID' }).fill('Ef' + name.slice(2));
+  await main.getByRole('textbox', { name: 'Cluster ID', exact: true }).fill('Ef' + name.slice(2));
   await choose(main, 'Engine', v.Engine!);
   await choose(main, 'Engine version', v.EngineVersion!);
-  await main.getByRole('textbox', { name: 'Node type' }).fill(nodeType);
+  await main.getByRole('textbox', { name: 'Node type', exact: true }).fill(nodeType);
   await button(main, 'Create cache cluster').click();
   await expect(page).toHaveURL(new RegExp(list + '/cluster/[^/]+$'));
   const c = await g.ready(name);
@@ -131,7 +131,7 @@ test('studio.elasticache-delete', async ({ ctx, page }) => {
   await button(page.getByRole('main'), 'Delete').click();
   const dialog = modal(page);
   await expect(modalHeader(page)).toHaveText('Delete cache cluster ' + g.id + '?');
-  await dialog.getByRole('textbox', { name: 'Type ' + g.id + ' to confirm.' }).fill(g.id);
+  await dialog.getByRole('textbox', { name: 'Type ' + g.id + ' to confirm.', exact: true }).fill(g.id);
   await button(dialog, 'Delete').click();
   await expect(dialog).toBeHidden();
   await success(page, 'Deletion requested for ' + g.id + '.');
