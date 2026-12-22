@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { preloadArea } from '../../../../../../test/area-preload';
-import { advance, connectedTo, FakeEngine, renderApp } from '../../../../../../test/home-test-kit';
+import { advance, connectedTo, FakeEngine, present, renderApp } from '../../../../../../test/home-test-kit';
 import { GRAPHQL_APIS_PATH } from '../paths';
 
 await preloadArea(() => import('../../../index'));
@@ -21,6 +21,12 @@ const list =
 let engine: FakeEngine;
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   engine = new FakeEngine();
   engine.healthAnswers = [connectedTo('local')];
   vi.stubGlobal('fetch', engine.fetch);
@@ -126,9 +132,8 @@ it.each([
   );
   const { router } = renderApp(GRAPHQL_APIS_PATH);
   const idCell = await screen.findByRole('cell', { name: id });
-  const row = idCell.closest('tr');
-  expect(row).not.toBeNull();
-  const link = within(row!).getByRole('link', { name: label });
+  const row = present(idCell.closest('tr'), 'API row');
+  const link = within(row).getByRole('link', { name: label });
   const path = `${GRAPHQL_APIS_PATH}/${encodeURIComponent(id)}`;
   expect(link).toHaveAttribute('href', path);
   fireEvent.click(link);

@@ -5,11 +5,11 @@ import {
   type GraphqlApi,
 } from '@aws-sdk/client-appsync';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { preloadArea } from '../../../../../../test/area-preload';
-import { advance, connectedTo, FakeEngine, renderApp } from '../../../../../../test/home-test-kit';
+import { advance, connectedTo, FakeEngine, present, renderApp } from '../../../../../../test/home-test-kit';
 import { APPSYNC_PATH, GRAPHQL_APIS_PATH, graphqlApiPath } from '../paths';
 
 await preloadArea(() => import('../../../index'));
@@ -22,6 +22,12 @@ const DNS = 'graphql.example.test';
 let engine: FakeEngine;
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   engine = new FakeEngine();
   engine.healthAnswers = [connectedTo('local')];
   vi.stubGlobal('fetch', engine.fetch);
@@ -162,8 +168,12 @@ it.each(['GRAPHQL', 'MERGED'] as const)('shows all stored providers and settings
   };
   get.mockResolvedValue(reply(api));
   renderApp(graphqlApiPath('graph'));
-  const auth = within(await screen.findByRole('region', { name: 'Authorization' }));
-  const primary = auth.getByRole('heading', { name: 'Primary authorization' }).parentElement!;
+  await screen.findByRole('heading', { name: 'Authorization' });
+  const auth = within(screen.getByRole('region', { name: 'graph' }));
+  const primary = present(
+    auth.getByRole('heading', { name: 'Primary authorization' }).parentElement,
+    'primary authorization',
+  );
   expect(field('Authentication type', primary)).toHaveTextContent(/^AMAZON_COGNITO_USER_POOLS$/);
   expect(field('Default action', primary)).toHaveTextContent(/^DENY$/);
   expect(field('User pool ID', primary)).toHaveTextContent(/^us-east-1_primary$/);
@@ -184,7 +194,7 @@ it.each(['GRAPHQL', 'MERGED'] as const)('shows all stored providers and settings
   expect(field('Lambda authorizer ARN')).toHaveTextContent(functionArn);
   expect(field('Identity validation expression')?.textContent).toBe('^lambda$');
   expect(field('Authorizer result TTL (seconds)')).toHaveTextContent(/^14$/);
-  const additionalPool = extra[4]!;
+  const additionalPool = present(extra[4], 'additional Cognito pool');
   expect(field('User pool ID', additionalPool)).toHaveTextContent(/^us-west-2_additional$/);
   expect(field('User pool region', additionalPool)).toHaveTextContent(/^us-west-2$/);
   expect(field('App client ID regex', additionalPool)?.textContent).toBe('^additional$');
@@ -213,7 +223,12 @@ it.each([
   ['GRAPHQL DNS', DNS],
 ])('copies the original %s value', async (label, value) => {
   const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  onTestFinished(() => {
+    if (previous === undefined) Reflect.deleteProperty(navigator, 'clipboard');
+    else Object.defineProperty(navigator, 'clipboard', previous);
+  });
   get.mockResolvedValue(reply({ apiId: 'graph', arn: ARN, uris: { GRAPHQL: URI }, dns: { GRAPHQL: DNS } }));
   renderApp(graphqlApiPath('graph'));
   fireEvent.click(await screen.findByRole('button', { name: `Copy ${label}` }));
@@ -252,7 +267,7 @@ it('distinguishes absent, empty, unknown, whitespace, zero and boolean values', 
     expect(field(label)?.textContent).toBe(value);
   }
   expect(field('Owner')?.textContent).toBe(' \t owner ');
-  const auth = within(screen.getByRole('region', { name: 'Authorization' }));
+  const auth = within(screen.getByRole('region', { name: 'graph' }));
   expect(field('Authentication type', auth.getByRole('listitem'))).toHaveTextContent(/^-$/);
   for (const label of ['Copy API ID', 'Copy ARN', 'Copy CloudWatch Logs role ARN']) {
     expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();

@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { preloadArea } from '../../../../../test/area-preload';
-import { connected, FakeEngine, renderApp } from '../../../../../test/home-test-kit';
+import { connected, FakeEngine, present, renderApp } from '../../../../../test/home-test-kit';
 import { APPSYNC_PATH, GRAPHQL_APIS_PATH, graphqlApiPath } from './paths';
 
 await preloadArea(() => import('../../index'));
@@ -23,6 +23,12 @@ const entries = [
 const send = vi.fn<(command: ListGraphqlApisCommand | GetGraphqlApiCommand) => Promise<unknown>>();
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   const engine = new FakeEngine();
   engine.healthAnswers = [connected()];
   vi.stubGlobal('fetch', engine.fetch);
@@ -58,7 +64,8 @@ function expectNoResourceControls() {
 
 it('opens the AppSync landing from the service list with its introduction and ordered entries', async () => {
   renderApp('/aws');
-  const service = await within(screen.getByRole('main')).findByRole('link', { name: 'AWS AppSync' });
+  const index = await screen.findByRole('region', { name: 'Amazon Web Services' });
+  const service = within(index).getByRole('link', { name: 'AWS AppSync' });
   fireEvent.click(service);
   const page = within(await screen.findByRole('region', { name: 'AWS AppSync' }));
   expect(page.getByRole('heading', { level: 1, name: 'AWS AppSync' })).toBeInTheDocument();
@@ -89,8 +96,9 @@ it.each(entries.slice(1))('shows the unbuilt %s entry and its placement', async 
     expect(page.getByText('Listed inside')).toBeInTheDocument();
     expect(page.getByText(parent, { exact: true })).toBeInTheDocument();
   }
-  const parentPath = parent === 'APIs' ? `${APPSYNC_PATH}/apis` : GRAPHQL_APIS_PATH;
-  expect(page.getByRole('link', { name: `Go to ${parent ?? 'GraphQL APIs'}` })).toHaveAttribute('href', parentPath);
+  const parentPath =
+    parent === undefined ? APPSYNC_PATH : parent === 'APIs' ? `${APPSYNC_PATH}/apis` : GRAPHQL_APIS_PATH;
+  expect(page.getByRole('link', { name: `Go to ${parent ?? 'AppSync'}` })).toHaveAttribute('href', parentPath);
   const current = sideNavigation()?.findActiveLink()?.getElement();
   expect(current).toHaveAccessibleDescription('No screen yet');
   expect(current).toHaveAttribute('href', path);
@@ -103,7 +111,7 @@ it('returns to the landing when the navigation header is chosen', async () => {
   await screen.findByRole('heading', { level: 1, name: 'APIs' });
   const header = sideNavigation()?.findHeaderLink()?.getElement();
   expect(header).toHaveAttribute('href', APPSYNC_PATH);
-  fireEvent.click(header!);
+  fireEvent.click(present(header, 'navigation header'));
   expect(await screen.findByRole('heading', { level: 1, name: 'AWS AppSync' })).toBeInTheDocument();
   expect(sideNavigation()?.findHeaderLink()?.getElement()).toHaveAttribute('aria-current', 'page');
 });
@@ -120,7 +128,7 @@ it.each([
     ),
   );
   renderApp(path);
-  expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument());
   await waitFor(() => expect(document.title).toBe(`${heading} | EmuForge Studio`));
   const list = ['EmuForge', 'AWS', 'AppSync', 'GraphQL APIs'];
   expect(crumbs()?.map((link) => link.textContent)).toEqual(path === GRAPHQL_APIS_PATH ? list : [...list, heading]);
