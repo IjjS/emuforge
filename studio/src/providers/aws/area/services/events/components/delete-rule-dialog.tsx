@@ -3,6 +3,7 @@ import Box from '@cloudscape-design/components/box';
 import { useRef, useState } from 'react';
 
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
@@ -56,7 +57,7 @@ export function DeleteRuleDialog({
   const afterRemoval = error?.cause instanceof DeleteAfterRemovalError ? error.cause : undefined;
   const partialRemoval = error?.cause instanceof RemoveTargetsError ? error.cause : undefined;
   const feedback = item && (
-    <div role="alert">
+    <DialogRefusal occurrence={error}>
       <Alert type={item.type} header={item.header}>
         {afterRemoval && <Box variant="p">{afterRemoval.message}</Box>}
         {partialRemoval ? (
@@ -81,7 +82,7 @@ export function DeleteRuleDialog({
           </>
         )}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
 
   async function handleConfirm() {

@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { useFollow } from '../../../components/use-follow';
@@ -138,7 +139,7 @@ export function TargetAccessDialog({
       if (result.kind === 'refused' && result.failure.kind === 'not-implemented') {
         setUnavailableWrite(result.failure);
       }
-      setSubmission(result);
+      setSubmission({ ...result });
     } catch (error) {
       if (!signal.aborted) setSubmission({ kind: 'check-failed', failure: failureOf(error, 'Check access') });
     } finally {
@@ -221,9 +222,20 @@ export function TargetAccessDialog({
       <SpaceBetween size="s">
         {read.loading && <StatusIndicator type="loading">Checking access</StatusIndicator>}
         {saving && <StatusIndicator type="loading">Saving permission</StatusIndicator>}
-        {verdict && verdict !== 'saving' && verdict !== 'refused' && verdict !== 'unconfirmed' && (
-          <TargetAccessStatus verdict={verdict} />
-        )}
+        {verdict &&
+          verdict !== 'saving' &&
+          verdict !== 'refused' &&
+          verdict !== 'unconfirmed' &&
+          (submission !== undefined &&
+          submission.kind === verdict &&
+          verdict !== 'check-failed' &&
+          verdict !== 'allowed' ? (
+            <DialogRefusal occurrence={submission}>
+              <TargetAccessStatus verdict={verdict} />
+            </DialogRefusal>
+          ) : (
+            <TargetAccessStatus verdict={verdict} />
+          ))}
         <Box variant="p">This checks the target policy. It does not confirm delivery.</Box>
         <SpaceBetween size="xxs">
           <Box variant="h3">Target and rule</Box>
@@ -255,18 +267,26 @@ export function TargetAccessDialog({
             />
           </SpaceBetween>
         )}
-        {refused && (
-          <Alert type="error">
-            Could not save permission for <ValueText kind="name" value={target.targetId} />.
-          </Alert>
+        {refused || accepted || (submission?.kind === 'check-failed' && failure) ? (
+          <DialogRefusal occurrence={submission}>
+            <SpaceBetween size="s">
+              {refused && (
+                <Alert type="error">
+                  Could not save permission for <ValueText kind="name" value={target.targetId} />.
+                </Alert>
+              )}
+              {accepted && (
+                <Alert type="warning">The write succeeded, but Studio could not confirm access. Check again.</Alert>
+              )}
+              {accepted && 'access' in submission && submission.access.kind !== 'missing' && (
+                <Box variant="p">{verdictText[submission.access.kind]}</Box>
+              )}
+              {failure && <AccessFailure failure={failure} endpoint={endpoint} />}
+            </SpaceBetween>
+          </DialogRefusal>
+        ) : (
+          failure && <AccessFailure failure={failure} endpoint={endpoint} />
         )}
-        {accepted && (
-          <Alert type="warning">The write succeeded, but Studio could not confirm access. Check again.</Alert>
-        )}
-        {accepted && 'access' in submission && submission.access.kind !== 'missing' && (
-          <Box variant="p">{verdictText[submission.access.kind]}</Box>
-        )}
-        {failure && <AccessFailure failure={failure} endpoint={endpoint} />}
         {grant && unavailableWrite && <AccessFailure failure={unavailableWrite} endpoint={endpoint} />}
         {grant && <Box variant="p">Add a statement for this rule and keep the existing statements.</Box>}
       </SpaceBetween>

@@ -299,6 +299,9 @@ it('keeps the partial warning, waits for a successful fresh read and recomputes 
 
   expect(await dialog.findByText(warning)).toBeVisible();
   expect(await dialog.findByText(/Remove refused/)).toBeVisible();
+  expect(
+    dialog.getByRole('group', { name: (name) => name.includes(warning) && name.includes('Remove refused.') }),
+  ).toHaveFocus();
   expect(await dialog.findByText(/Summary refused/)).toBeVisible();
   expect(save(dialog)).toBeDisabled();
   expect(screen.queryByText(success)).not.toBeInTheDocument();
@@ -333,6 +336,9 @@ it('reports the partial result with the unavailable removal and retires an earli
   await waitFor(() =>
     expect(dialog.getByText(/The emulator answered 501 Not Implemented for DisableEnhancedMonitoring/)).toBeVisible(),
   );
+  expect(
+    dialog.getByRole('group', { name: (name) => name.includes(warning) && name.includes('DisableEnhancedMonitoring') }),
+  ).toHaveFocus();
   expect(dialog.getByText('Not implemented by the emulator')).toBeVisible();
   expect(save(dialog)).toBeDisabled();
   await waitFor(() => expect(detail('Shard-level metrics')).toHaveTextContent('IncomingBytes, OutgoingBytes'));

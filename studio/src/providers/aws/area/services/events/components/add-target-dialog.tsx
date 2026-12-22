@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -51,7 +52,8 @@ export function AddTargetDialog({
   const [validated, setValidated] = useState(false);
   const [duplicate, setDuplicate] = useState<string>();
   const [full, setFull] = useState(false);
-  const [localFailure, setFailure] = useState<RequestFailure>();
+  const [submission, setFailure] = useState<{ failure: RequestFailure }>();
+  const localFailure = submission?.failure;
   const failure =
     localFailure ?? (operationUnavailable ? { kind: 'not-implemented', operation: PUT_TARGETS } : undefined);
   const unavailable = failure?.kind === 'not-implemented' && failure.operation === PUT_TARGETS;
@@ -93,7 +95,7 @@ export function AddTargetDialog({
     } catch (error) {
       if (signal.aborted) return;
       const refusal = failureOf(error, operation);
-      setFailure(refusal);
+      setFailure({ failure: refusal });
       if (operation === PUT_TARGETS && refusal.kind === 'not-implemented') onUnavailable();
     } finally {
       inFlight.current = false;
@@ -142,13 +144,13 @@ export function AddTargetDialog({
         />
         {full && <Alert type="error">{TARGET_LIMIT_TEXT}</Alert>}
         {item && (
-          <div role="alert">
+          <DialogRefusal occurrence={submission}>
             <Alert type={item.type} header={item.header}>
               {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') &&
                 `${failure.operation} failed. `}
               {item.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

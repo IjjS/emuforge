@@ -249,11 +249,14 @@ it('reports a partial save and retries the addition against the tags read again'
     expect(createWrapper().findModal()?.findContent().findAlert()?.findContent().getElement().textContent).toBe(result),
   );
   expect(partial).toHaveBeenCalledExactlyOnceWith(result);
+  expect(screen.getByRole('group', { name: result })).toHaveFocus();
   expect(saved).not.toHaveBeenCalled();
   expect(editor.findRows()).toHaveLength(1);
   expect(field(1, 2)).toHaveValue('new');
 
+  field(1, 2).focus();
   read({ kind: 'ready', tags: [{ key: 'a', value: '1' }] });
+  expect(field(1, 2)).toHaveFocus();
   fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith('Tags of orders saved.'));
   expect(remove).toHaveBeenCalledOnce();

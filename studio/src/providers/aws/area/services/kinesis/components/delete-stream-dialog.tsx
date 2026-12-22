@@ -9,6 +9,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -31,7 +32,8 @@ function Dialog({ name, connection, onDeleted, onDismiss }: DeleteStreamDialogPr
   const [typed, setTyped] = useState('');
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const consumerCount = read.value?.found ? (read.value.stream.consumerCount ?? 0) : 0;
   const canDelete = typed === 'delete' && read.value?.found === true && !pending && failure?.kind !== 'not-implemented';
   const readFailure = read.failure === undefined ? undefined : readFailureState(read.failure, connection, 'stream');
@@ -43,7 +45,7 @@ function Dialog({ name, connection, onDeleted, onDismiss }: DeleteStreamDialogPr
 
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     const signal = pageSignal();
     try {
       await deleteStream(endpoint, name, consumerCount > 0, signal);
@@ -52,7 +54,7 @@ function Dialog({ name, connection, onDeleted, onDismiss }: DeleteStreamDialogPr
         onDeleted(name);
       }
     } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, operation));
+      if (!signal.aborted) setRefusal({ failure: failureOf(error, operation) });
     } finally {
       inFlight.current = false;
       if (!signal.aborted) setPending(false);
@@ -113,12 +115,14 @@ function Dialog({ name, connection, onDeleted, onDismiss }: DeleteStreamDialogPr
           />
         </FormField>
         {item !== undefined && (
-          <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
-            {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
-              <>{operation} got no answer. </>
-            )}
-            {item.content}
-          </Alert>
+          <DialogRefusal occurrence={refusal}>
+            <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
+              {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
+                <>{operation} got no answer. </>
+              )}
+              {item.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

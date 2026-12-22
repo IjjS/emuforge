@@ -7,6 +7,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { tagChanges, tagsToRecord, validateTags } from '../../../components/tags';
@@ -149,16 +150,18 @@ export function ManageTagsDialog({
       }
     >
       <SpaceBetween size="m">
-        {partial && <Alert type="warning">{partial}</Alert>}
         {feedback && (
-          <div role="alert">
-            <Alert type={feedback.type} header={feedback.header}>
-              {(shownFailure.reason.kind === 'engine-did-not-answer' ||
-                shownFailure.reason.kind === 'emulator-did-not-answer') &&
-                `${shownFailure.operation} failed. `}
-              {feedback.content}
-            </Alert>
-          </div>
+          <DialogRefusal occurrence={failure}>
+            <SpaceBetween size="m">
+              {partial && <Alert type="warning">{partial}</Alert>}
+              <Alert type={feedback.type} header={feedback.header}>
+                {(shownFailure.reason.kind === 'engine-did-not-answer' ||
+                  shownFailure.reason.kind === 'emulator-did-not-answer') &&
+                  `${shownFailure.operation} failed. `}
+                {feedback.content}
+              </Alert>
+            </SpaceBetween>
+          </DialogRefusal>
         )}
         {tags.loading && <StatusIndicator type="loading">Reading tags again</StatusIndicator>}
         {readFailure && (
