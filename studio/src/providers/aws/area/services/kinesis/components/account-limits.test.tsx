@@ -119,13 +119,13 @@ it.each<{ failure: RequestFailure; text: RegExp; at?: AreaConnection }>([
 ])('shows the $failure.kind state and retries only the account request', async ({ failure, text, at }) => {
   send.mockRejectedValueOnce(new RequestError(failure));
   open(at);
-  const error = await screen.findByRole('alert');
+  const error = await screen.findByRole('status');
   expect(error).toHaveTextContent(text);
   expect(error.querySelector('img')).toBeNull();
   if (at !== undefined) expect(screen.getByRole('link', { name: 'Connection status' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(values()?.[0]).toEqual(['Open shards in the account', '0 of 84']));
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
   expect(send).toHaveBeenCalledTimes(2);
   for (const [command, options] of send.mock.calls) {
     expect(command).toBeInstanceOf(DescribeLimitsCommand);
@@ -137,7 +137,7 @@ it.each<{ failure: RequestFailure; text: RegExp; at?: AreaConnection }>([
 it('names the unavailable operation and keeps its refresh action visible', async () => {
   send.mockRejectedValueOnce({ $metadata: { httpStatusCode: 501 } });
   open();
-  const state = within(await screen.findByRole('alert'));
+  const state = within(await screen.findByRole('status'));
   expect(state.getByText('Not implemented by the emulator')).toBeVisible();
   expect(state.getByText(/501 Not Implemented for DescribeLimits/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Refresh account limits' })).toBeDisabled();

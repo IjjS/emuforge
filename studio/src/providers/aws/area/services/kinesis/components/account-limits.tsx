@@ -26,7 +26,7 @@ function LimitsBody({ connection, limits }: { connection: AreaConnection; limits
     const state = readFailureState(failure, connection, 'account limits');
     return (
       <SpaceBetween size="xs">
-        <div role="alert">
+        <div role="status">
           <StatusIndicator type={state.type}>
             {failure.kind === 'other' && !state.recovery ? `${failure.operation} failed` : state.first}
           </StatusIndicator>

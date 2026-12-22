@@ -526,7 +526,7 @@ it('loads limits independently and shares the page refresh with the capacity dia
 
 it('refreshes limits on a shard count write and again when the stream becomes active', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  const acceptance = deferred<void>();
+  const acceptance = deferred<undefined>();
   const nextSummary = deferred<StreamRead>();
   vi.mocked(updateShardCount).mockReturnValueOnce(acceptance.promise);
   read.mockResolvedValueOnce(found()).mockReturnValueOnce(nextSummary.promise);
@@ -541,7 +541,7 @@ it('refreshes limits on a shard count write and again when the stream becomes ac
   expect(updateShardCount).toHaveBeenCalledExactlyOnceWith(engineOrigin, 'orders', 2, expect.any(AbortSignal));
   expect(limits).toHaveBeenCalledTimes(1);
 
-  await act(() => acceptance.resolve());
+  await act(() => acceptance.resolve(undefined));
   await waitFor(() => expectUsage(SHARD_USAGE, '6 of 90'));
   expect(screen.getByText('Loading stream')).toBeVisible();
   await act(() => nextSummary.resolve(found('UPDATING')));
@@ -555,10 +555,11 @@ it('refreshes limits on a shard count write and again when the stream becomes ac
 it.each(['UPDATING', 'ACTIVE'])('refreshes limits after a mode save with an immediate %s summary', async (status) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const previousLimits = deferred<AccountUsage>();
+  const acceptedLimits = deferred<AccountUsage>();
   read.mockResolvedValueOnce(found()).mockResolvedValueOnce(found(status));
   limits
     .mockReturnValueOnce(previousLimits.promise)
-    .mockResolvedValueOnce({ ...accountUsage, onDemandStreams: { used: 3, limit: 40 } })
+    .mockReturnValueOnce(acceptedLimits.promise)
     .mockResolvedValueOnce({ ...accountUsage, onDemandStreams: { used: 4, limit: 40 } });
   open();
 
@@ -575,7 +576,12 @@ it.each(['UPDATING', 'ACTIVE'])('refreshes limits after a mode save with an imme
     expect.any(AbortSignal),
   );
 
-  expect(await screen.findByText(status === 'UPDATING' ? 'Updating' : 'Active')).toBeVisible();
+  await waitFor(() => {
+    expect(limits).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(status === 'UPDATING' ? 'Updating' : 'Active')).toBeVisible();
+    expect(screen.getByText('Loading account limits')).toBeVisible();
+  });
+  await act(() => acceptedLimits.resolve({ ...accountUsage, onDemandStreams: { used: 3, limit: 40 } }));
   await waitFor(() => expectUsage(MODE_USAGE, '3 of 40'));
   if (status === 'UPDATING') {
     await poll();
