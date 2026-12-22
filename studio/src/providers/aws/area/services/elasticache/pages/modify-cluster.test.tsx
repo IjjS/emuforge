@@ -591,8 +591,21 @@ it('uses the held subnet and its VPC, treats reordered security groups as unchan
       SecurityGroups: [{ SecurityGroupId: 'sg-a' }, { SecurityGroupId: 'sg-b' }],
     }),
   );
+  const subnetRead = deferred();
+  cache.mockImplementation((command, signal) =>
+    command instanceof DescribeCacheSubnetGroupsCommand && command.input.Marker === undefined
+      ? subnetRead.promise
+      : replyCache(command, signal),
+  );
   await open();
+  const held = field(SECURITY);
+  expect(held.getElement()).toHaveTextContent('Resolve subnet group east to change security groups.');
+  expect(held.getElement()).toHaveTextContent('sg-a, sg-b');
+  expect(held.findMultiselect()).toBeNull();
+  expect(ec2).not.toHaveBeenCalled();
+  await act(async () => subnetRead.resolve({ CacheSubnetGroups: [], Marker: 'second' }));
   await waitFor(() => expect(multi(SECURITY).findTrigger().getElement()).toBeEnabled());
+  expect(screen.queryByText('Resolve subnet group east to change security groups.')).not.toBeInTheDocument();
   deselect(SECURITY, 'sg-a');
   deselect(SECURITY, 'sg-b');
   expect(save()).toBeDisabled();
@@ -636,10 +649,10 @@ it.each([{ network: 'dual_stack' as const }, { network: undefined }])(
     await open();
     await screen.findByText('Subnet lookup failed.', { exact: false });
     expect(screen.getByText('Resolve subnet group east to change security groups.')).toBeInTheDocument();
-    expect(field(SECURITY).getElement()).toHaveTextContent('sg-a');
-    const security = multi(SECURITY);
-    await act(async () => security.openDropdown());
-    await act(async () => security.closeDropdown());
+    const security = field(SECURITY);
+    expect(security.getElement()).toHaveTextContent('sg-a');
+    expect(security.findMultiselect()).toBeNull();
+    expect(screen.queryByText('Loading security groups')).not.toBeInTheDocument();
 
     const discovery = select('IP discovery').findTrigger().getElement();
     expect(chosen('IP discovery')).toContain('ipv4');

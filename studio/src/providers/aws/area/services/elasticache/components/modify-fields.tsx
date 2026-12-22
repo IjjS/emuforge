@@ -281,6 +281,9 @@ export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
     subnetBlocked && subnetName !== undefined
       ? `Resolve subnet group ${nameIdentity(subnetName)} to change security groups.`
       : undefined;
+  const securityIds = cluster.SecurityGroups?.map(({ SecurityGroupId }) => SecurityGroupId)
+    .filter(Boolean)
+    .join(', ');
   return (
     <Container header={<Header variant="h2">Network and security</Header>}>
       <SpaceBetween size="m">
@@ -296,25 +299,22 @@ export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
           resource="subnet groups"
           onRetry={subnetCheck.retry}
         />
-        <ComparedField
-          current={
-            cluster.SecurityGroups === undefined
-              ? undefined
-              : cluster.SecurityGroups.map((group) => group.SecurityGroupId)
-                  .filter(Boolean)
-                  .join(', ')
-          }
-        >
-          <SecurityGroupsField
-            connection={connection}
-            creating={false}
-            vpcId={subnet?.VpcId}
-            value={fields.groups}
-            error={fields.groupError}
-            held={securityHold}
-            onChange={fields.setGroups}
-          />
-        </ComparedField>
+        {securityHold === undefined ? (
+          <ComparedField current={securityIds}>
+            <SecurityGroupsField
+              connection={connection}
+              creating={false}
+              vpcId={subnet?.VpcId}
+              value={fields.groups}
+              error={fields.groupError}
+              onChange={fields.setGroups}
+            />
+          </ComparedField>
+        ) : (
+          <FormField label="Security groups" description={securityHold}>
+            <ReadValue value={securityIds} />
+          </FormField>
+        )}
         <ChoiceFailure
           connection={connection}
           failure={groupCheck.failure}
