@@ -1,0 +1,712 @@
+import { DescribeAvailabilityZonesCommand, DescribeSecurityGroupsCommand, EC2Client } from '@aws-sdk/client-ec2';
+import {
+  DescribeCacheClustersCommand,
+  DescribeCacheEngineVersionsCommand,
+  DescribeCacheParameterGroupsCommand,
+  DescribeCacheSubnetGroupsCommand,
+  ElastiCacheClient,
+  ListAllowedNodeTypeModificationsCommand,
+  ListTagsForResourceCommand,
+  ModifyCacheClusterCommand,
+  type CacheCluster,
+  type ModifyCacheClusterCommandInput,
+} from '@aws-sdk/client-elasticache';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { preloadArea } from '../../../../../../test/area-preload';
+import { connected, FakeEngine, renderApp } from '../../../../../../test/home-test-kit';
+import { CLUSTERS_PATH, MODIFY_CLUSTER_TITLE, clusterPath, modifyClusterPath } from '../paths';
+
+await preloadArea(() => import('../../../index'));
+
+const ID = 'demo';
+const DETAIL = clusterPath(ID);
+const MODIFY = modifyClusterPath(ID);
+const TARGET = { CacheClusterId: ID, ApplyImmediately: true };
+const NODES = [
+  { CacheNodeId: '0001', CustomerAvailabilityZone: 'east-a', CacheNodeStatus: 'available' },
+  { CacheNodeId: '0002', CustomerAvailabilityZone: 'east-b', CacheNodeStatus: 'rebooting' },
+] as const;
+const VERSION = 'Engine version';
+const PARAMETER = 'Parameter group';
+const TYPE = 'Node type';
+const COUNT = 'Node count';
+const SECURITY = 'Security groups';
+const REMOVE = 'Nodes to remove';
+const TOKEN_ACTION = 'Auth token action';
+const TOKEN = 'New auth token';
+
+type CacheCommand =
+  | DescribeCacheClustersCommand
+  | DescribeCacheEngineVersionsCommand
+  | DescribeCacheParameterGroupsCommand
+  | DescribeCacheSubnetGroupsCommand
+  | ListAllowedNodeTypeModificationsCommand
+  | ListTagsForResourceCommand
+  | ModifyCacheClusterCommand;
+type Ec2Command = DescribeAvailabilityZonesCommand | DescribeSecurityGroupsCommand;
+
+const read = vi.fn<(input: DescribeCacheClustersCommand['input'], signal: AbortSignal) => Promise<unknown>>();
+const write = vi.fn<(input: ModifyCacheClusterCommandInput, signal: AbortSignal) => Promise<unknown>>();
+const cache = vi.fn<(command: CacheCommand, signal: AbortSignal) => Promise<unknown>>();
+const ec2 = vi.fn<(command: Ec2Command, signal: AbortSignal) => Promise<unknown>>();
+
+function deferred() {
+  let resolve!: (answer: unknown) => void;
+  const promise = new Promise<unknown>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function reply(overrides: CacheCluster = {}) {
+  return {
+    CacheClusters: [
+      {
+        CacheClusterId: ID,
+        CacheClusterStatus: 'available',
+        Engine: 'memcached',
+        EngineVersion: '1.6.17',
+        CacheNodeType: 'cache.obsolete',
+        NumCacheNodes: 1,
+        CacheParameterGroup: { CacheParameterGroupName: 'custom-memcached' },
+        CacheNodes: [NODES[0]],
+        ...overrides,
+      },
+    ],
+  };
+}
+
+function version(Engine: string, EngineVersion: string, CacheParameterGroupFamily: string) {
+  return { Engine, EngineVersion, CacheParameterGroupFamily, CacheEngineDescription: `${Engine} engine` };
+}
+
+const catalogue = [
+  version('memcached', '1.6', 'memcached1.6'),
+  version('memcached', '1.7', 'memcached1.7'),
+  version('redis', '7.0', 'redis7'),
+  version('redis', '7.1', 'redis7'),
+  version('valkey', '8.0', 'valkey8'),
+];
+
+const parameters = [
+  { CacheParameterGroupName: 'custom-memcached', CacheParameterGroupFamily: 'memcached1.6' },
+  { CacheParameterGroupName: 'new-memcached', CacheParameterGroupFamily: 'memcached1.7' },
+  { CacheParameterGroupName: 'default.redis7.cluster.on', CacheParameterGroupFamily: 'redis7' },
+  { CacheParameterGroupName: 'valkey-parameters', CacheParameterGroupFamily: 'valkey8' },
+];
+
+const securityGroups = [
+  { GroupId: 'sg-a', GroupName: 'web', VpcId: 'vpc-east' },
+  { GroupId: 'sg-b', GroupName: 'work', VpcId: 'vpc-east' },
+  { GroupId: 'sg-c', GroupName: 'extra', VpcId: 'vpc-east' },
+  { GroupId: 'sg-west', GroupName: 'outside', VpcId: 'vpc-west' },
+];
+
+function refused(name: string, message: string, httpStatusCode = 400) {
+  return { name, message, $fault: 'client', $metadata: { httpStatusCode } };
+}
+
+async function replyCache(command: CacheCommand, signal: AbortSignal) {
+  if (command instanceof DescribeCacheClustersCommand) return read(command.input, signal);
+  if (command instanceof ModifyCacheClusterCommand) return write(command.input, signal);
+  if (command instanceof DescribeCacheEngineVersionsCommand) {
+    return {
+      CacheEngineVersions: catalogue.filter(({ Engine }) => !command.input.Engine || Engine === command.input.Engine),
+    };
+  }
+  if (command instanceof DescribeCacheParameterGroupsCommand) {
+    if (!command.input.Marker) return { CacheParameterGroups: [], Marker: 'second' };
+    return { CacheParameterGroups: parameters };
+  }
+  if (command instanceof ListAllowedNodeTypeModificationsCommand)
+    return {
+      ScaleUpModifications: ['cache.large', 'cache.shared'],
+      ScaleDownModifications: ['cache.small', 'cache.shared'],
+    };
+  if (command instanceof DescribeCacheSubnetGroupsCommand) {
+    if (!command.input.Marker) return { CacheSubnetGroups: [], Marker: 'second' };
+    return {
+      CacheSubnetGroups: [
+        {
+          CacheSubnetGroupName: 'east',
+          VpcId: 'vpc-east',
+          SupportedNetworkTypes: ['dual_stack'],
+          Subnets: [{ SubnetAvailabilityZone: { Name: 'east-a' } }, { SubnetAvailabilityZone: { Name: 'east-b' } }],
+        },
+      ],
+    };
+  }
+  return { TagList: [] };
+}
+
+async function replyEc2(command: Ec2Command) {
+  if (command instanceof DescribeAvailabilityZonesCommand) {
+    return {
+      AvailabilityZones: [
+        { ZoneName: 'east-a', ZoneId: 'az1', State: 'available' },
+        { ZoneName: 'east-b', ZoneId: 'az2', State: 'available' },
+        { ZoneName: 'outside', ZoneId: 'az3', State: 'available' },
+      ],
+    };
+  }
+  const vpc = command.input.Filters?.find(({ Name }) => Name === 'vpc-id')?.Values?.[0];
+  if (!command.input.NextToken) return { SecurityGroups: [], NextToken: 'groups' };
+  return { SecurityGroups: securityGroups.filter(({ VpcId }) => vpc === undefined || vpc === VpcId) };
+}
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  const engine = new FakeEngine();
+  engine.healthAnswers = [connected()];
+  vi.stubGlobal('fetch', engine.fetch);
+  read.mockReset().mockResolvedValue(reply());
+  write.mockReset().mockResolvedValue({ CacheCluster: { CacheClusterId: ID } });
+  cache.mockReset().mockImplementation(replyCache);
+  ec2.mockReset().mockImplementation(replyEc2);
+  vi.spyOn(
+    ElastiCacheClient.prototype as {
+      send: (command: CacheCommand, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+    },
+    'send',
+  ).mockImplementation((command, { abortSignal }) => cache(command, abortSignal));
+  vi.spyOn(
+    EC2Client.prototype as { send: (command: Ec2Command, options: { abortSignal: AbortSignal }) => Promise<unknown> },
+    'send',
+  ).mockImplementation((command, { abortSignal }) => ec2(command, abortSignal));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const page = createWrapper(document.body);
+const button = (name: string) => screen.getByRole('button', { name });
+const save = () => button('Save changes');
+const flash = () => screen.findByText(`Changes requested for ${ID}.`, { selector: '[data-flash-text]' });
+
+function field(label: string) {
+  const wrapper = page
+    .findAllFormFields()
+    .find((field) => field.findLabel()?.getElement().textContent?.trim() === label);
+  if (wrapper === undefined) throw new Error(`No field labeled ${label}`);
+  return createWrapper(wrapper.getElement());
+}
+
+function select(label: string) {
+  const control = field(label).findSelect();
+  if (control === null) throw new Error(`No select labeled ${label}`);
+  return control;
+}
+
+function multi(label: string) {
+  const control = field(label).findMultiselect();
+  if (control === null) throw new Error(`No multiselect labeled ${label}`);
+  return control;
+}
+
+function input(label: string) {
+  const element = field(label).getElement().querySelector('input');
+  if (element === null) throw new Error(`No input labeled ${label}`);
+  return element;
+}
+
+function fill(label: string, value: string) {
+  fireEvent.change(input(label), { target: { value } });
+}
+
+function chosen(label: string) {
+  return select(label).findTrigger().getElement().textContent;
+}
+
+async function choose(label: string, value: string) {
+  const control = select(label);
+  if (control.findTrigger().getElement().getAttribute('aria-expanded') !== 'true') {
+    await act(async () => control.openDropdown());
+  }
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
+  await act(async () => control.selectOptionByValue(value));
+}
+
+async function pick(label: string, value: string) {
+  const control = multi(label);
+  if (control.findTrigger().getElement().getAttribute('aria-expanded') !== 'true') {
+    await act(async () => control.openDropdown());
+  }
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
+  await act(async () => control.selectOptionByValue(value));
+}
+
+function deselect(label: string, value: string) {
+  const remove = within(field(label).getElement() as HTMLElement).getByRole('button', { name: `Remove ${value}` });
+  fireEvent.click(remove);
+}
+
+async function open() {
+  const app = renderApp(MODIFY);
+  await screen.findByText('This requests immediate changes. Check pending changes before saving.');
+  return app;
+}
+
+function enterId(dialog: HTMLElement, value = ID) {
+  fireEvent.change(within(dialog).getByRole('textbox', { name: `Type ${ID} to confirm.` }), { target: { value } });
+}
+
+function request() {
+  return write.mock.calls.map(([body]) => body);
+}
+
+it('opens from fresh detail, registers notice, breadcrumbs and active list, and cancels to fresh detail', async () => {
+  const { router } = renderApp(DETAIL);
+  const modify = await screen.findByRole('link', { name: 'Modify' });
+  fireEvent.click(modify);
+  await screen.findByRole('heading', { name: MODIFY_CLUSTER_TITLE, level: 1 });
+  await screen.findByText('Change a setting to save.');
+  expect(router.state.location.pathname).toBe(MODIFY);
+  expect(
+    page
+      .findBreadcrumbGroup()
+      ?.findBreadcrumbLinks()
+      .map((entry) => entry.getElement().textContent),
+  ).toEqual(['EmuForge', 'AWS', 'ElastiCache', 'Cache clusters', ID, MODIFY_CLUSTER_TITLE]);
+  expect(page.findSideNavigation()?.findActiveLink()?.getElement()).toHaveAttribute('href', CLUSTERS_PATH);
+  expect(screen.getByText('These cache clusters are in your local emulator')).toBeInTheDocument();
+  expect(read.mock.calls.map(([body]) => body)).toEqual([
+    { CacheClusterId: ID, ShowCacheNodeInfo: true },
+    { CacheClusterId: ID, ShowCacheNodeInfo: true },
+  ]);
+  fireEvent.click(button('Cancel'));
+  expect(router.state.location.pathname).toBe(DETAIL);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+});
+
+it('distinguishes missing, failed and transitioning reads, and never saves against a stale starting cluster', async () => {
+  read
+    .mockResolvedValueOnce({ CacheClusters: [] })
+    .mockRejectedValueOnce(refused('UnexpectedError', 'Read refused'))
+    .mockResolvedValueOnce(reply({ CacheClusterStatus: 'modifying' }));
+  renderApp(MODIFY);
+  await screen.findByText(/was not found/);
+  expect(screen.getByRole('link', { name: 'Back to cache clusters' })).toHaveAttribute('href', CLUSTERS_PATH);
+  expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+  fireEvent.click(button('Refresh'));
+  await screen.findByText('Read refused', { exact: false });
+  fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+  await screen.findByText('Refresh to check the cluster status.');
+  expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+  fireEvent.click(button('Refresh'));
+  await screen.findByText('Change a setting to save.');
+  await choose(TYPE, 'cache.large');
+  expect(save()).toBeEnabled();
+  const fresh = deferred();
+  read.mockReturnValueOnce(fresh.promise);
+  fireEvent.click(button('Refresh'));
+  expect(save()).toBeDisabled();
+  await act(async () => fresh.resolve(reply({ CacheNodeType: 'cache.changed-elsewhere' })));
+  await screen.findByText('The current settings changed. Refresh to start editing the new settings.');
+  expect(save()).toBeDisabled();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('compares against current settings while showing pending values, and submits a differing pending value explicitly', async () => {
+  read.mockResolvedValue(
+    reply({
+      PendingModifiedValues: {
+        EngineVersion: '1.7',
+        NumCacheNodes: 3,
+        CacheNodeType: 'cache.large',
+        AuthTokenStatus: 'SETTING',
+      },
+    }),
+  );
+  await open();
+  expect(save()).toBeDisabled();
+  await waitFor(() => expect(chosen(VERSION)).toContain('1.6'));
+  expect(screen.getByText('1.6.17')).toBeInTheDocument();
+  expect(screen.getByText('1.7')).toBeInTheDocument();
+  expect(screen.getByText('SETTING')).toBeInTheDocument();
+  await choose(TYPE, 'cache.small');
+  expect(save()).toBeEnabled();
+  const dropdown = select(TYPE);
+  await act(async () => dropdown.openDropdown());
+  await waitFor(() => expect(dropdown.findDropdown().findOptionByValue('cache.large')).not.toBeNull());
+  read.mockResolvedValue(reply({ CacheNodeType: 'cache.large' }));
+  await act(async () => dropdown.selectOptionByValue('cache.large'));
+  fireEvent.click(save());
+  await flash();
+  expect(request()).toEqual([{ ...TARGET, CacheNodeType: 'cache.large' }]);
+});
+
+it('matches a full patch across pages, prefers exact matches, and keeps absent or unlisted starting selections', async () => {
+  cache.mockImplementation((command, signal) => {
+    if (command instanceof DescribeCacheEngineVersionsCommand && command.input.Engine === 'memcached') {
+      return Promise.resolve(
+        command.input.Marker === 'exact'
+          ? { CacheEngineVersions: [version('memcached', '1.6.17', 'memcached1.6')] }
+          : { CacheEngineVersions: catalogue.slice(0, 1), Marker: 'exact' },
+      );
+    }
+    return replyCache(command, signal);
+  });
+  await open();
+  await waitFor(() => expect(chosen(VERSION)).toBe('1.6.17'));
+  expect(input(COUNT)).toHaveValue('1');
+  expect(chosen('IP discovery')).toContain('Choose IP discovery');
+  const dropdown = select(TYPE);
+  await act(async () => dropdown.openDropdown());
+  await waitFor(() => expect(chosen(TYPE)).toContain("Not in the emulator's list"));
+  await act(async () => dropdown.closeDropdown());
+  await act(async () => dropdown.openDropdown());
+  await waitFor(() =>
+    expect(
+      cache.mock.calls.filter(([command]) => command instanceof ListAllowedNodeTypeModificationsCommand),
+    ).toHaveLength(2),
+  );
+  expect(chosen(TYPE)).toContain('cache.obsolete');
+  expect(save()).toBeDisabled();
+});
+
+it('reconciles versions and groups across engine changes, ignores late pages, restores starting values and fixes count', async () => {
+  const obsolete = deferred();
+  const lookup = vi.fn();
+  cache.mockImplementation((command, signal) => {
+    if (
+      command instanceof DescribeCacheEngineVersionsCommand &&
+      command.input.Engine === 'redis' &&
+      lookup() === undefined
+    ) {
+      lookup.mockReturnValue(true);
+      return obsolete.promise;
+    }
+    return replyCache(command, signal);
+  });
+  await open();
+  await choose('Engine', 'redis');
+  expect(save()).toBeDisabled();
+  expect(input(COUNT)).toHaveAttribute('readonly');
+  await choose('Engine', 'valkey');
+  await screen.findByText('Choose an engine version for valkey.');
+  await act(async () => obsolete.resolve({ CacheEngineVersions: [version('redis', '1.6', 'redis7')] }));
+  expect(screen.getByText('Choose an engine version for valkey.')).toBeInTheDocument();
+  await choose('Engine', 'memcached');
+  await waitFor(() => expect(chosen(VERSION)).toContain('1.6'));
+  expect(chosen(PARAMETER)).toContain('custom-memcached');
+  expect(save()).toBeDisabled();
+
+  await choose('Engine', 'redis');
+  await screen.findByText('Choose an engine version for redis.');
+  await choose(VERSION, '7.0');
+  await screen.findByText('Choose a parameter group for redis7.');
+  await choose(PARAMETER, 'default.redis7.cluster.on');
+  await choose(VERSION, '7.1');
+  await waitFor(() => expect(save()).toBeEnabled());
+  expect(chosen(PARAMETER)).toContain('default.redis7.cluster.on');
+  fireEvent.click(save());
+  await flash();
+  expect(request()).toEqual([
+    { ...TARGET, Engine: 'redis', EngineVersion: '7.1', CacheParameterGroupName: 'default.redis7.cluster.on' },
+  ]);
+});
+
+it('describes allowed type directions and leaves unrelated edits usable when the type read fails', async () => {
+  cache.mockImplementation((command, signal) =>
+    command instanceof ListAllowedNodeTypeModificationsCommand
+      ? Promise.reject(refused('TypeLookupFailed', 'Type catalogue is unavailable'))
+      : replyCache(command, signal),
+  );
+  await open();
+  const dropdown = select(TYPE);
+  await act(async () => dropdown.openDropdown());
+  await screen.findByText(/Type catalogue is unavailable/);
+  await act(async () => dropdown.closeDropdown());
+  expect(chosen(TYPE)).toContain('cache.obsolete');
+  cache.mockImplementation(replyCache);
+  await act(async () => dropdown.openDropdown());
+  await waitFor(() =>
+    expect(dropdown.findDropdown().findOptionByValue('cache.shared')?.getElement()).toHaveTextContent(
+      'Scale up · Scale down',
+    ),
+  );
+  expect(dropdown.findDropdown().findOptionByValue('cache.small')?.getElement()).toHaveTextContent('Scale down');
+  expect(dropdown.findDropdown().findOptionByValue('cache.large')?.getElement()).toHaveTextContent('Scale up');
+  expect(
+    cache.mock.calls.find(([command]) => command instanceof ListAllowedNodeTypeModificationsCommand)?.[0].input,
+  ).toEqual({ CacheClusterId: ID });
+  await act(async () => dropdown.closeDropdown());
+  await choose(TOKEN_ACTION, 'SET');
+  fill(TOKEN, 'synthetic-test-value');
+  fireEvent.click(save());
+  await flash();
+  expect(request()).toEqual([{ ...TARGET, AuthTokenUpdateStrategy: 'SET', AuthToken: 'synthetic-test-value' }]);
+});
+
+it.each(['automatic', 'explicit'])(
+  'grows Memcached with %s placement and only the new node settings',
+  async (placement) => {
+    read.mockResolvedValue(reply({ NumCacheNodes: 2, CacheNodes: [...NODES], CacheSubnetGroupName: 'east' }));
+    await open();
+    expect(screen.getByText('Engine changes require one cache node.')).toBeInTheDocument();
+    fill(COUNT, placement === 'explicit' ? '5' : '4');
+    if (placement === 'explicit') {
+      await choose('Placement for new nodes', 'per-node');
+      await choose('Availability zone mode - optional', 'cross-az');
+      expect(save()).toBeDisabled();
+      await choose('Availability zone for new node 1', 'east-b');
+      await choose('Availability zone for new node 2', 'east-a');
+      await choose('Availability zone for new node 3', 'east-b');
+      fill(COUNT, '4');
+      expect(screen.queryByText('Availability zone for new node 3')).not.toBeInTheDocument();
+      ec2.mockImplementation((command, signal) =>
+        command instanceof DescribeAvailabilityZonesCommand
+          ? Promise.resolve({ AvailabilityZones: [{ ZoneName: 'east-a', ZoneId: 'az1', State: 'available' }] })
+          : replyEc2(command),
+      );
+      const first = select('Availability zone for new node 1');
+      await act(async () => first.openDropdown());
+      await waitFor(() => expect(chosen('Availability zone for new node 1')).not.toContain('east-b'));
+      expect(save()).toBeDisabled();
+      expect(first.findDropdown().findOptionByValue('outside')).toBeNull();
+      await choose('Availability zone for new node 1', 'east-a');
+    }
+    await waitFor(() => expect(save()).toBeEnabled());
+    fireEvent.click(save());
+    await flash();
+    expect(request()).toEqual([
+      {
+        ...TARGET,
+        NumCacheNodes: 4,
+        ...(placement === 'explicit' ? { AZMode: 'cross-az', NewAvailabilityZones: ['east-a', 'east-a'] } : {}),
+      },
+    ]);
+  },
+);
+
+it.each(['redis', 'valkey'])('keeps the node count fixed for %s', async (engine) => {
+  read.mockResolvedValue(reply({ Engine: engine, EngineVersion: engine === 'redis' ? '7.0.7' : '8.0.1' }));
+  await open();
+  expect(input(COUNT)).toHaveAttribute('readonly');
+  expect(screen.queryByText('Placement for new nodes')).not.toBeInTheDocument();
+  expect(save()).toBeDisabled();
+});
+
+it('shrinks only with actual fresh nodes and exact confirmation, dropping an obsolete selection', async () => {
+  read.mockResolvedValue(reply({ NumCacheNodes: 2, CacheNodes: [...NODES] }));
+  await open();
+  fill(COUNT, '1');
+  expect(save()).toBeDisabled();
+  await pick(REMOVE, '0002');
+  expect(multi(REMOVE).findDropdown().findOptionByValue('0002')?.getElement()).toHaveTextContent('east-b · rebooting');
+  await act(async () => multi(REMOVE).closeDropdown());
+  read.mockResolvedValue(reply({ NumCacheNodes: 2, CacheNodes: [NODES[0], { ...NODES[1], CacheNodeId: '0003' }] }));
+  await act(async () => multi(REMOVE).openDropdown());
+  await waitFor(() => expect(multi(REMOVE).findDropdown().findOptionByValue('0003')).not.toBeNull());
+  expect(save()).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Remove 0002' })).not.toBeInTheDocument();
+  await pick(REMOVE, '0003');
+  await act(async () => multi(REMOVE).closeDropdown());
+  fireEvent.click(save());
+  const dialog = await screen.findByRole('dialog', { name: 'Remove nodes 0003 from demo in your local emulator?' });
+  enterId(dialog, 'Demo');
+  expect(within(dialog).getByRole('button', { name: 'Remove nodes' })).toBeDisabled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(write).not.toHaveBeenCalled();
+  fireEvent.click(save());
+  const confirmed = await screen.findByRole('dialog', { name: 'Remove nodes 0003 from demo in your local emulator?' });
+  enterId(confirmed);
+  fireEvent.click(within(confirmed).getByRole('button', { name: 'Remove nodes' }));
+  await flash();
+  expect(request()).toEqual([{ ...TARGET, NumCacheNodes: 1, CacheNodeIdsToRemove: ['0003'] }]);
+  expect(read.mock.calls.every(([input]) => input.ShowCacheNodeInfo)).toBe(true);
+});
+
+it('uses the held subnet and its VPC, treats reordered security groups as unchanged and sends changed discovery separately', async () => {
+  read.mockResolvedValue(
+    reply({
+      CacheSubnetGroupName: 'east',
+      NetworkType: 'dual_stack',
+      IpDiscovery: 'ipv4',
+      SecurityGroups: [{ SecurityGroupId: 'sg-a' }, { SecurityGroupId: 'sg-b' }],
+    }),
+  );
+  await open();
+  await waitFor(() => expect(multi(SECURITY).findTrigger().getElement()).toBeEnabled());
+  deselect(SECURITY, 'sg-a');
+  deselect(SECURITY, 'sg-b');
+  expect(save()).toBeDisabled();
+  expect(field(SECURITY).getElement()).toHaveTextContent(
+    'Choose at least one security group to replace the current selection.',
+  );
+  await pick(SECURITY, 'sg-b');
+  await pick(SECURITY, 'sg-a');
+  expect(multi(SECURITY).findDropdown().findOptionByValue('sg-west')).toBeNull();
+  expect(
+    ec2.mock.calls.some(
+      ([command]) =>
+        command instanceof DescribeSecurityGroupsCommand &&
+        command.input.Filters?.some(({ Name, Values }) => Name === 'vpc-id' && Values?.includes('vpc-east')),
+    ),
+  ).toBe(true);
+  expect(save()).toBeDisabled();
+  await act(async () => multi(SECURITY).closeDropdown());
+  await choose('IP discovery', 'ipv6');
+  fireEvent.click(save());
+  await flash();
+  expect(request()).toEqual([{ ...TARGET, IpDiscovery: 'ipv6' }]);
+});
+
+it('keeps a security replacement in a single VPC when no subnet group is set', async () => {
+  await open();
+  await pick(SECURITY, 'sg-a');
+  const unavailable = multi(SECURITY).findDropdown().findOptionByValue('sg-west')?.getElement();
+  expect(unavailable).toHaveAttribute('aria-disabled', 'true');
+  await act(async () => multi(SECURITY).closeDropdown());
+  fireEvent.click(save());
+  await flash();
+  expect(request()).toEqual([{ ...TARGET, SecurityGroupIds: ['sg-a'] }]);
+});
+
+it('combines node removal and enabled token replacement with the member group and one typed ID', async () => {
+  read.mockResolvedValue(
+    reply({ NumCacheNodes: 2, CacheNodes: [...NODES], AuthTokenEnabled: true, ReplicationGroupId: 'member-group' }),
+  );
+  await open();
+  expect(chosen(TOKEN_ACTION)).toContain('Keep current');
+  expect(screen.queryByLabelText(TOKEN)).not.toBeInTheDocument();
+  fill(COUNT, '1');
+  await pick(REMOVE, '0002');
+  await act(async () => multi(REMOVE).closeDropdown());
+  await choose(TOKEN_ACTION, 'SET');
+  expect(input(TOKEN)).toHaveAttribute('type', 'password');
+  expect(save()).toBeDisabled();
+  fill(TOKEN, 'synthetic-new-value');
+  fireEvent.click(button('Show token'));
+  expect(input(TOKEN)).toHaveAttribute('type', 'text');
+  fireEvent.click(button('Hide token'));
+  expect(input(TOKEN)).toHaveAttribute('type', 'password');
+  fireEvent.click(save());
+  const dialog = await screen.findByRole('dialog', { name: 'Save changes to demo?' });
+  expect(within(dialog).getByText('Remove nodes 0002 from demo in your local emulator?')).toBeInTheDocument();
+  expect(within(dialog).getByText('Replace the token on demo in your local emulator?')).toBeInTheDocument();
+  expect(within(dialog).getByText('Replication group member-group')).toBeInTheDocument();
+  enterId(dialog);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+  await flash();
+  expect(request()).toEqual([
+    {
+      ...TARGET,
+      NumCacheNodes: 1,
+      CacheNodeIdsToRemove: ['0002'],
+      AuthTokenUpdateStrategy: 'SET',
+      AuthToken: 'synthetic-new-value',
+    },
+  ]);
+});
+
+it('abandons a masked ROTATE value when switching to DELETE and sends no token after confirmation', async () => {
+  read.mockResolvedValue(reply({ AuthTokenEnabled: true }));
+  await open();
+  await choose(TOKEN_ACTION, 'ROTATE');
+  expect(save()).toBeDisabled();
+  fill(TOKEN, 'synthetic-abandoned-value');
+  expect(save()).toBeEnabled();
+  await choose(TOKEN_ACTION, 'DELETE');
+  expect(screen.queryByLabelText(TOKEN)).not.toBeInTheDocument();
+  fireEvent.click(save());
+  const dialog = await screen.findByRole('dialog', { name: 'Remove the token from demo in your local emulator?' });
+  expect(within(dialog).getByRole('button', { name: 'Remove token' })).toBeDisabled();
+  enterId(dialog);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Remove token' }));
+  await flash();
+  expect(request()).toEqual([{ ...TARGET, AuthTokenUpdateStrategy: 'DELETE' }]);
+});
+
+it('redacts reflected tokens, clears them after a refusal or cancellation, retains ordinary edits and prevents duplicates', async () => {
+  const pending = deferred();
+  write.mockImplementationOnce(async () => {
+    await pending.promise;
+    throw refused('Refused', 'The provided value synthetic-reflected-value was refused.');
+  });
+  const { router } = await open();
+  await choose(TYPE, 'cache.large');
+  await choose(TOKEN_ACTION, 'ROTATE');
+  fill(TOKEN, 'synthetic-reflected-value');
+  fireEvent.click(save());
+  fireEvent.click(save());
+  expect(write).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve(undefined));
+  await screen.findByText('The provided value [redacted] was refused.', { exact: false });
+  expect(screen.queryByText(/synthetic-reflected-value/)).not.toBeInTheDocument();
+  expect(input(TOKEN)).toHaveValue('');
+  expect(chosen(TYPE)).toContain('cache.large');
+  expect(write).toHaveBeenCalledTimes(1);
+  fill(TOKEN, 'synthetic-cancelled-value');
+  fireEvent.click(button('Cancel'));
+  expect(router.state.location.pathname).toBe(DETAIL);
+  await act(async () => router.navigate(MODIFY));
+  await screen.findByText('Change a setting to save.');
+  await choose(TOKEN_ACTION, 'ROTATE');
+  expect(input(TOKEN)).toHaveValue('');
+});
+
+it('shows denial and scopes an unavailable modification to its visit', async () => {
+  write
+    .mockRejectedValueOnce(refused('AccessDenied', 'Modification policy denied', 403))
+    .mockRejectedValueOnce(refused('NotImplemented', 'Modify is unavailable', 501));
+  const { router } = await open();
+  await choose(TYPE, 'cache.small');
+  fireEvent.click(save());
+  await screen.findByText(/Modification policy denied/);
+  expect(save()).toBeEnabled();
+  fireEvent.click(save());
+  await screen.findByText('Not implemented by the emulator');
+  expect(save()).toBeDisabled();
+  expect(request()).toHaveLength(2);
+  fireEvent.click(button('Cancel'));
+  await act(async () => router.navigate(MODIFY));
+  await screen.findByText('Change a setting to save.');
+  await choose(TYPE, 'cache.small');
+  expect(save()).toBeEnabled();
+});
+
+it('keeps the accepted flash through failed or superseded detail reads and retries only reads', async () => {
+  await open();
+  await choose(VERSION, '1.7');
+  await choose(PARAMETER, 'new-memcached');
+  const older = deferred();
+  read
+    .mockRejectedValueOnce(refused('FollowUpReadFailed', 'Follow-up read failed'))
+    .mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce(
+      reply({
+        EngineVersion: '1.7.4',
+        CacheParameterGroup: {
+          CacheParameterGroupName: 'new-memcached',
+          ParameterApplyStatus: 'pending-reboot',
+          CacheNodeIdsToReboot: ['0001'],
+        },
+        CacheNodes: [{ ...NODES[0], ParameterGroupStatus: 'pending-reboot' }],
+        PendingModifiedValues: { CacheNodeType: 'cache.small' },
+      }),
+    );
+  fireEvent.click(save());
+  await flash();
+  await screen.findByText('Follow-up read failed', { exact: false });
+  fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  fireEvent.click(button('Refresh'));
+  await screen.findByText('1.7.4');
+  expect(screen.getByText('cache.small')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Nodes needing reboot' })).toBeInTheDocument();
+  await act(async () => older.resolve(reply({ EngineVersion: 'obsolete-late-version' })));
+  expect(screen.queryByText('obsolete-late-version')).not.toBeInTheDocument();
+  await flash();
+  expect(request()).toEqual([{ ...TARGET, EngineVersion: '1.7', CacheParameterGroupName: 'new-memcached' }]);
+});
