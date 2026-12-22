@@ -147,10 +147,11 @@ function ScanningReadout({
     <SpaceBetween size="m">
       <KeyValuePairs
         columns={2}
+        minColumnWidth={160}
         items={[
           {
             label: 'Registry ID',
-            value: <CopyValue label="Registry ID" kind="name" value={registryId} none="-" />,
+            value: <CopyValue label="Registry ID" kind="fixed" value={registryId} none="-" />,
           },
           {
             label: 'Scan type',
