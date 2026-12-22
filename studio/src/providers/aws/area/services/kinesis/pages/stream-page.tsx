@@ -1,3 +1,4 @@
+import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
@@ -8,13 +9,22 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { actionFailureItem } from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { ConsumersSection } from '../components/consumers-section';
+import {
+  EncryptionActions,
+  encryptionUnavailableReason,
+  type EncryptionAction,
+  type EncryptionFailures,
+} from '../components/encryption-actions';
+import { EncryptionKeyDialog, StopEncryptionDialog } from '../components/encryption-dialog';
 import { PutRecordDialog } from '../components/put-record-dialog';
 import { RecordsSection } from '../components/records-section';
 import { ShardsTable } from '../components/shards-table';
@@ -26,6 +36,10 @@ import { isInBetween, isReady } from '../format';
 import { STREAMS_PATH, streamName } from '../paths';
 import { useStream } from '../queries';
 import { useShardListing, useStreamTags } from '../stream-queries';
+import { isMissingKinesisResource } from '../streams-api';
+import { useSettingsChanges } from './settings-changes';
+
+type EncryptionEdit = { action: EncryptionAction; arn: string; reference: string | undefined };
 
 function NotFound() {
   const follow = useFollow();
@@ -60,6 +74,9 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const displayedRead = keepSummary ? recordsRead : reading.value;
   const recordsStream = recordsRead?.found === true ? recordsRead.stream : undefined;
   const displayedStream = displayedRead?.found === true ? displayedRead.stream : undefined;
+  const [encryption, setEncryption] = useState<EncryptionEdit>();
+  const [encryptionFailures, setEncryptionFailures] = useState<EncryptionFailures>({});
+  const [missingRefusal, setMissingRefusal] = useState<RequestFailure>();
   const [putOpen, setPutOpen] = useState(false);
   const [putUnavailable, setPutUnavailable] = useState(false);
 
@@ -88,6 +105,30 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     consumers.refresh();
   }
 
+  const settings = useSettingsChanges(name, refresh);
+  const encryptionReason = encryptionUnavailableReason(stream);
+  const currentReference = stream?.encryptionType === 'KMS' ? stream.keyId : undefined;
+  const streamMissing = reading.value?.found === false;
+  if (encryption !== undefined && streamMissing) setEncryption(undefined);
+
+  function handleOpenEncryption(action: EncryptionAction) {
+    if (!stream?.arn || encryptionReason !== undefined) return;
+    setMissingRefusal(undefined);
+    setEncryption({ action, arn: stream.arn, reference: currentReference });
+  }
+
+  function handleEncryptionFailure(failure: RequestFailure) {
+    if (failure.kind === 'not-implemented') {
+      const kind = encryption?.action === 'stop' ? 'stop' : 'key';
+      setEncryptionFailures((current) => ({ ...current, [kind]: failure }));
+    }
+    if (isMissingKinesisResource(failure)) setMissingRefusal(failure);
+    settings.onFailure(failure);
+  }
+
+  const missingItem =
+    missingRefusal === undefined ? undefined : actionFailureItem(missingRefusal, missingRefusal.operation, endpoint);
+
   let content;
   if (reading.failure !== undefined) {
     content = (
@@ -104,11 +145,25 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
       </Container>
     );
   } else if (displayedStream === undefined) {
-    content = <NotFound />;
+    content = (
+      <SpaceBetween size="s">
+        {streamMissing && missingItem !== undefined && (
+          <Alert type="error" header={missingItem.header}>
+            {missingItem.content}
+          </Alert>
+        )}
+        <NotFound />
+      </SpaceBetween>
+    );
   } else {
     content = (
       <SpaceBetween size="l">
-        <StreamDetails stream={displayedStream} />
+        <StreamDetails
+          stream={displayedStream}
+          encryptionActions={
+            <EncryptionActions stream={displayedStream} failures={encryptionFailures} onOpen={handleOpenEncryption} />
+          }
+        />
         <ShardsTable connection={connection} ready={isReady(displayedStream.status)} listing={shards} />
         <ConsumersSection
           connection={connection}
@@ -127,6 +182,27 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     );
   }
 
+  const encryptionDialog =
+    encryption === undefined || streamMissing
+      ? undefined
+      : {
+          name,
+          connection,
+          arn: encryption.arn,
+          unavailableReason:
+            encryptionReason ??
+            (stream?.arn !== encryption.arn || currentReference !== encryption.reference
+              ? 'Encryption settings changed. Reopen the dialog to edit the current settings.'
+              : undefined),
+          onSaved: (message: string) => {
+            setMissingRefusal(undefined);
+            setEncryption(undefined);
+            settings.onSaved(message);
+          },
+          onFailure: handleEncryptionFailure,
+          onDismiss: () => setEncryption(undefined),
+        };
+
   return (
     <ContentLayout
       header={
@@ -139,6 +215,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
               tags={tags}
               flash={flash}
               refresh={refresh}
+              refreshing={reading.loading && lastRead?.found === true}
               refreshTags={refreshTags}
               onDeleted={(deleted) =>
                 flash.handOver(STREAMS_PATH, [{ type: 'success', content: `Stream ${deleted} is being deleted.` }])
@@ -162,6 +239,16 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
           />
         )}
       </SpaceBetween>
+      {encryptionDialog !== undefined && encryption?.action === 'stop' && encryption.reference !== undefined && (
+        <StopEncryptionDialog {...encryptionDialog} reference={encryption.reference} />
+      )}
+      {encryptionDialog !== undefined && encryption?.action !== 'stop' && (
+        <EncryptionKeyDialog
+          {...encryptionDialog}
+          reference={encryption?.reference}
+          onLookupUnavailable={(failure) => setEncryptionFailures((current) => ({ ...current, key: failure }))}
+        />
+      )}
       {putOpen && (
         <PutRecordDialog
           connection={connection}
@@ -183,5 +270,5 @@ export function StreamPage({ connection }: ScreenPageProps) {
   useShowsResources('streams');
   const [query] = useSearchParams();
   const name = streamName(query);
-  return <StreamView key={name} connection={connection} name={name} />;
+  return <StreamView key={JSON.stringify([connection.engineOrigin, name])} connection={connection} name={name} />;
 }

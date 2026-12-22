@@ -21,6 +21,7 @@ interface StreamActionsProps {
   connection: AreaConnection;
   tags: StreamTagsState;
   refresh: () => void;
+  refreshing?: boolean;
   refreshTags: () => void;
   flash: PageFlash;
   onDeleted: (name: string) => void;
@@ -63,6 +64,7 @@ export function StreamActions({
   connection,
   tags,
   refresh,
+  refreshing = false,
   refreshTags,
   flash,
   onDeleted,
@@ -105,13 +107,17 @@ export function StreamActions({
 
   return (
     <>
-      {stream !== undefined && (
+      {(stream !== undefined || refreshing) && (
         <SpaceBetween direction="horizontal" size="xs">
           <Button iconName="refresh" ariaLabel="Refresh" onClick={refresh} />
-          <ButtonDropdown items={changeActions(stream, tags)} onItemClick={({ detail }) => handleOpen(detail.id)}>
-            Actions
-          </ButtonDropdown>
-          <Button onClick={() => setOpenDialog({ kind: 'delete', name: stream.name })}>Delete</Button>
+          {stream !== undefined && (
+            <>
+              <ButtonDropdown items={changeActions(stream, tags)} onItemClick={({ detail }) => handleOpen(detail.id)}>
+                Actions
+              </ButtonDropdown>
+              <Button onClick={() => setOpenDialog({ kind: 'delete', name: stream.name })}>Delete</Button>
+            </>
+          )}
         </SpaceBetween>
       )}
       {openDialog?.kind === 'delete' && (

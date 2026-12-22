@@ -5,7 +5,7 @@ import {
   type StreamSummary,
 } from '@aws-sdk/client-kinesis';
 
-import { RequestError, UNREADABLE_ANSWER, sendRequest } from '../../../../../lib/aws/request';
+import { RequestError, UNREADABLE_ANSWER, sendRequest, type RequestFailure } from '../../../../../lib/aws/request';
 import type { TokenPage } from '../../components/use-token-listing';
 import { kinesisClient } from './client';
 
@@ -34,6 +34,10 @@ export interface StreamDetails extends StreamRow {
 }
 
 export type StreamRead = { found: true; stream: StreamDetails } | { found: false };
+
+export function isMissingKinesisResource(failure: RequestFailure): boolean {
+  return failure.kind === 'other' && failure.code === 'ResourceNotFoundException';
+}
 
 function rowOf(summary: StreamSummary, name: string): StreamRow {
   return {
@@ -73,11 +77,7 @@ export async function readStream(endpoint: string, name: string, signal: AbortSi
     (abortSignal) => kinesisClient(endpoint).send(command, { abortSignal }),
     signal,
   ).catch((error: unknown) => {
-    if (
-      error instanceof RequestError &&
-      error.failure.kind === 'other' &&
-      error.failure.code === 'ResourceNotFoundException'
-    ) {
+    if (error instanceof RequestError && isMissingKinesisResource(error.failure)) {
       return undefined;
     }
     throw error;
