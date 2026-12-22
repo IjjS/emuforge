@@ -80,6 +80,8 @@ function open(initialStream = stream, initialTags = readyTags) {
             tags={tags}
             propertyEdits={propertyEdits}
             refresh={refresh}
+            refreshLimits={vi.fn()}
+            accountLimits={null}
             refreshTags={refreshTags}
             flash={{
               show: (next) => {

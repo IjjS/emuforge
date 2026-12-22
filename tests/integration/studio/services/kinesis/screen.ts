@@ -193,3 +193,13 @@ export function recordSelects(page: Page): Locator {
     .filter({ has: page.getByRole('heading', { name: 'Records', exact: true }) });
   return records.locator(within(ui.findSelect().findTrigger()));
 }
+
+export function modalSelects(page: Page): Locator {
+  return modal(page).locator(within(ui.findSelect().findTrigger()));
+}
+
+export async function choose(page: Page, trigger: Locator, value: string) {
+  await trigger.click();
+  const option = ui.findSelect().findDropdown().findOptionByValue(value);
+  await page.locator(option.toSelector()).filter({ visible: true }).click();
+}

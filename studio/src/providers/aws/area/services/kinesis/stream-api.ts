@@ -15,6 +15,7 @@ export interface StreamShard {
   startHashKey: string | undefined;
   endHashKey: string | undefined;
   parentId: string | undefined;
+  adjacentParentId?: string;
   closed: boolean;
 }
 
@@ -42,6 +43,7 @@ export async function listShards(
             startHashKey: shard.HashKeyRange?.StartingHashKey,
             endHashKey: shard.HashKeyRange?.EndingHashKey,
             parentId: shard.ParentShardId,
+            ...(shard.AdjacentParentShardId === undefined ? {} : { adjacentParentId: shard.AdjacentParentShardId }),
             closed: shard.SequenceNumberRange?.EndingSequenceNumber !== undefined,
           },
         ],

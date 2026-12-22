@@ -142,6 +142,7 @@ const FUNCTION_PATH = /^\/2015-03-31\/functions\/([^/]+)$/;
 const URL_PATH = /^\/2021-10-31\/functions\/([^/]+)\/url$/;
 const RELEASE_PATH = /^\/2015-03-31\/functions\/([^/]+)\/(versions|aliases)$/;
 const ALIAS_PATH = /^\/2015-03-31\/functions\/([^/]+)\/aliases\/([^/]+)$/;
+const POLICY_PATH = /^\/2015-03-31\/functions\/([^/]+)\/policy(?:\/([^/]+))?$/;
 const EVENT_SOURCE_PATH = '/2015-03-31/event-source-mappings';
 const INVOKE_PATH = /^\/2015-03-31\/functions\/([^/]+)\/invocations$/;
 
@@ -169,6 +170,7 @@ class FakeEngine {
   readonly invocationBodies: string[] = [];
   readonly urlCreateBodies: unknown[] = [];
   readonly configurationUpdates: unknown[] = [];
+  readonly policyAdds: unknown[] = [];
   readonly urlMutationRedirects: RequestRedirect[] = [];
   sessionRequests = 0;
   answerSession: () => Answer | Promise<Answer> = () => json(200, { token: 'emuforge-test-token-84' });
@@ -186,6 +188,8 @@ class FakeEngine {
     return json(200, url.pathname.endsWith('/versions') ? { Versions: [{ Version: '$LATEST' }] } : { Aliases: [] });
   };
   answerEventSources: (request: SentRequest) => Answer | Promise<Answer> = () => json(200, { EventSourceMappings: [] });
+  answerPolicy: (request: SentRequest) => Answer | Promise<Answer> = () =>
+    errorAnswer(404, 'ResourceNotFoundException', 'No policy.');
   /** The invocations answered so far. */
   invocations = 0;
   /** The answers to function URL operations, by default the emulator's. */
@@ -209,6 +213,7 @@ class FakeEngine {
       return json(200, {
         Configuration: {
           FunctionName: fn.name,
+          RevisionId: 'function-revision',
           FunctionArn: `${ACCOUNT_ARN}:${fn.name}`,
           Description: fn.description ?? '',
           MemorySize: fn.memorySize,
@@ -309,6 +314,14 @@ class FakeEngine {
       // An old read can answer even after the browser has canceled it.
       const answer = await this.answerEventSources(sent);
       return new Response(answer.body, { status: answer.status, headers: answer.headers ?? {} });
+    }
+    if (POLICY_PATH.test(url.pathname)) {
+      if (request.method === 'POST') this.policyAdds.push(await request.json());
+      const answer = await this.answerPolicy(sent);
+      return new Response(answer.status === 204 ? null : answer.body, {
+        status: answer.status,
+        headers: answer.headers ?? {},
+      });
     }
     if (RELEASE_PATH.test(url.pathname) || ALIAS_PATH.test(url.pathname)) {
       const answer = await this.answerRelease(sent);
@@ -545,6 +558,7 @@ function tabLink(id: FunctionTab): HTMLElement {
     configuration: 'Configuration',
     versions: 'Versions and aliases',
     'event-sources': 'Event sources',
+    permissions: 'Permissions',
   };
   const tab = tabs()?.findTabLinkById(id)?.getElement();
   if (!tab) {
@@ -652,13 +666,21 @@ async function openLoaded(fn: FakeFunction = ORDERS) {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('a function loaded', () => {
-  it('the h1 its name, "Refresh", "Delete", "Function overview" with its fields in order, and the tabs "Test", "Code", "Monitor", "Configuration", "Versions and aliases", and "Event sources", "Test" selected', async () => {
+  it('the h1 its name, "Refresh", "Delete", "Function overview" with its fields in order, and the tabs "Test", "Code", "Monitor", "Configuration", "Versions and aliases", "Event sources", and "Permissions", "Test" selected', async () => {
     await openLoaded();
 
     expect(headingText()).toBe('orders');
     expect(within(header()).getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
     expect(within(header()).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
-    expect(tabLabels()).toEqual(['Test', 'Code', 'Monitor', 'Configuration', 'Versions and aliases', 'Event sources']);
+    expect(tabLabels()).toEqual([
+      'Test',
+      'Code',
+      'Monitor',
+      'Configuration',
+      'Versions and aliases',
+      'Event sources',
+      'Permissions',
+    ]);
     expect(activeTab()).toBe('Test');
     expect(pairs().map(([label]) => label)).toEqual(['Description', 'Last modified', 'Function ARN', 'Function URL']);
     expect(value('Description')).toBe('Takes the orders');
@@ -2833,7 +2855,15 @@ describe('the tabs by ?tab=', () => {
     open(`${pagePath('orders')}${query}`);
     await screen.findByRole('heading', { level: 2, name: 'Function overview' });
 
-    expect(tabLabels()).toEqual(['Test', 'Code', 'Monitor', 'Configuration', 'Versions and aliases', 'Event sources']);
+    expect(tabLabels()).toEqual([
+      'Test',
+      'Code',
+      'Monitor',
+      'Configuration',
+      'Versions and aliases',
+      'Event sources',
+      'Permissions',
+    ]);
     expect(activeTab()).toBe(label);
     expect(tabs()?.findTabContent()?.getElement()).toContainElement(screen.getByTestId(testId));
   });
@@ -3888,5 +3918,245 @@ describe('the function’s tags alongside changes', () => {
       expect(within(tags.getElement()).getByText(/ListTags/)).toBeVisible();
     });
     expect(configurationPairs('General configuration')).toContainEqual(['Memory', '128 MB']);
+  });
+});
+
+describe('the function Permissions tab', () => {
+  const policyPath = (name: string) => `${pagePath(name)}?tab=permissions`;
+  const policyRequests = () => engine.aws.filter(({ url }) => POLICY_PATH.test(url.pathname));
+  const policyReads = () => policyRequests().filter(({ method }) => method === 'GET');
+  const empty = 'This function has no resource-based policy.';
+  const policy = (revisionId: string, ...ids: string[]) =>
+    json(200, {
+      RevisionId: revisionId,
+      Policy: JSON.stringify({
+        Statement: ids.map((Sid) => ({
+          Sid,
+          Effect: 'Allow',
+          Principal: '*',
+          Action: 'lambda:InvokeFunction',
+          Resource: `${ACCOUNT_ARN}:orders`,
+        })),
+      }),
+    });
+  const add = async (id: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Add permission' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add permission' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Statement ID' }), { target: { value: id } });
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Principal' }), { target: { value: '*' } });
+    return dialog;
+  };
+  const remove = async (id: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `Remove permission ${id}` }));
+    return within(await screen.findByRole('dialog', { name: 'Remove permission' }));
+  };
+
+  it('reads only when chosen, follows its link, and refreshes the policy independently', async () => {
+    const { router } = await openLoaded();
+    expect(policyReads()).toHaveLength(0);
+    expect(tabLink('permissions')).toHaveAttribute('href', policyPath('orders'));
+    fireEvent.click(tabLink('permissions'));
+    await screen.findByText(empty);
+    expect(activeTab()).toBe('Permissions');
+    expect(router.state.location.search).toBe('?tab=permissions');
+    expect(policyReads().map(({ url }) => url.pathname)).toEqual(['/2015-03-31/functions/orders/policy']);
+    expect(engine.gets).toHaveLength(2);
+    expect(engine.urlGets).toHaveLength(1);
+    engine.answerPolicy = () => policy('rev-2', 'seen-after-refresh');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh policy' }));
+    await screen.findByRole('heading', { name: 'seen-after-refresh' });
+    expect(engine.gets).toHaveLength(2);
+    expect(engine.urlGets).toHaveLength(1);
+    expect(policyReads()).toHaveLength(2);
+  });
+
+  it('waits for the function read on a direct link and blocks changes while the function is updating', async () => {
+    engine.functions = [{ ...ORDERS, moments: [{ state: 'Pending' }] }];
+    const verification = deferredAnswer();
+    engine.answerFunction = () => verification.promise;
+    connection.value = { ...connection.value, result: undefined };
+    open(policyPath('orders'));
+    await screen.findByText('Loading function');
+    expect(policyReads()).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Add permission' })).toBeNull();
+    const sent = { method: 'GET', url: new URL('/2015-03-31/functions/orders', engineOrigin) };
+    engine.answerPolicy = () => policy('rev-1', 'existing');
+    connection.set(connectedResult());
+    await act(async () => {
+      verification.resolve(engine.emulator(sent));
+    });
+    await screen.findByRole('heading', { name: 'existing' });
+    expect(activeTab()).toBe('Permissions');
+    expect(screen.getByRole('button', { name: 'Add permission' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove permission existing' })).toBeDisabled();
+  });
+
+  it('waits for current connection health before rereading after a browser reconnect', async () => {
+    engine.functions = [ORDERS];
+    engine.answerPolicy = () => policy('first-revision', 'old-permission');
+    const network = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    try {
+      open(policyPath('orders'));
+      await screen.findByRole('heading', { name: 'old-permission' });
+      network.mockReturnValue(false);
+      fireEvent(window, new Event('offline'));
+      await screen.findByText('Permissions are unavailable until the emulator reconnects.');
+      network.mockReturnValue(true);
+      fireEvent(window, new Event('online'));
+      await screen.findByText('Waiting for function verification');
+      expect(policyReads()).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: 'Add permission' })).toBeNull();
+      engine.answerPolicy = () => policy('fresh-revision', 'new-permission');
+      connection.set(connectedResult());
+      await screen.findByRole('heading', { name: 'new-permission' });
+      expect(policyReads()).toHaveLength(2);
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it('drops statements and confirmation on loss of verification and reads again after verifying', async () => {
+    engine.functions = [ORDERS];
+    engine.answerPolicy = () => policy('rev-1', 'before');
+    open(policyPath('orders'));
+    await screen.findByRole('heading', { name: 'before' });
+    await remove('before');
+    connection.set(notStartedResult());
+    await screen.findByText('Permissions are unavailable until the emulator reconnects.');
+    expect(screen.queryByRole('heading', { name: 'before' })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const fresh = deferredAnswer();
+    engine.answerFunction = () => fresh.promise;
+    connection.set(connectedResult());
+    await screen.findByText('Loading function');
+    expect(policyReads()).toHaveLength(1);
+    engine.answerPolicy = () => policy('rev-2', 'after');
+    await act(async () =>
+      fresh.resolve(
+        engine.emulator({
+          method: 'GET',
+          url: new URL('/2015-03-31/functions/orders', engineOrigin),
+        }),
+      ),
+    );
+    await screen.findByRole('heading', { name: 'after' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    connection.set(notStartedResult());
+    engine.answerFunction = () => errorAnswer(404, 'ResourceNotFoundException', 'Gone');
+    connection.set(connectedResult());
+    await screen.findByText('Function not found');
+    expect(screen.queryByRole('button', { name: 'Add permission' })).toBeNull();
+    expect(policyReads()).toHaveLength(2);
+  });
+
+  it('discards an old function read and pending target write, including its draft and result', async () => {
+    engine.functions = [ORDERS, { name: 'returns' }];
+    const oldRead = deferredAnswer();
+    const oldWrite = deferredAnswer();
+    let targetChanged = false;
+    engine.answerPolicy = ({ method, url }) => {
+      if (method === 'POST') return oldWrite.promise;
+      if (url.pathname.includes('/orders/')) return oldRead.promise;
+      return targetChanged ? policy('rev-3', 'new-target') : policy('rev-2', 'returns-policy');
+    };
+    const { router } = open(policyPath('orders'));
+    await waitFor(() => expect(policyReads()).toHaveLength(1));
+    await act(async () => router.navigate(policyPath('returns')));
+    await screen.findByRole('heading', { name: 'returns-policy' });
+    await act(async () => oldRead.resolve(policy('rev-1', 'old-function')));
+    expect(screen.queryByRole('heading', { name: 'old-function' })).toBeNull();
+
+    const dialog = await add('pending-old-target');
+    fireEvent.click(dialog.getByRole('button', { name: 'Add permission' }));
+    await waitFor(() => expect(engine.policyAdds).toHaveLength(1));
+    targetChanged = true;
+    connection.targetGeneration += 1;
+    connection.set(connectedResult());
+    await screen.findByRole('heading', { name: 'new-target' });
+    await act(async () => oldWrite.resolve(json(201, {})));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Added statement pending-old-target.')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'returns-policy' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add permission' }));
+    expect(within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Statement ID' })).toHaveValue('');
+  });
+
+  it('uses the displayed policy revision, never the function revision, and rereads independently of success', async () => {
+    engine.functions = [ORDERS];
+    let document = errorAnswer(404, 'ResourceNotFoundException', 'No policy.');
+    const afterAdd = deferredAnswer();
+    const removalRead = deferredAnswer();
+    engine.answerPolicy = ({ method }) => {
+      if (method === 'POST') {
+        document =
+          engine.policyAdds.length === 1 ? policy('policy-revision', 'first') : policy('second-revision', 'second');
+        return json(201, { Statement: '{}' });
+      }
+      if (method === 'DELETE') return { status: 204, body: '' };
+      if (policyReads().length === 2) return afterAdd.promise;
+      if (policyReads().length === 4) return removalRead.promise;
+      return document;
+    };
+    open(policyPath('orders'));
+    await screen.findByText(empty);
+    const first = await add('first');
+    fireEvent.click(first.getByRole('button', { name: 'Add permission' }));
+    await screen.findByText('Added statement first.');
+    expect(await screen.findByText('Loading policy')).toBeInTheDocument();
+    await act(async () => afterAdd.resolve(document));
+    await screen.findByRole('heading', { name: 'first' });
+    expect(engine.policyAdds[0]).toStrictEqual({
+      StatementId: 'first',
+      Principal: '*',
+      Action: 'lambda:InvokeFunction',
+    });
+
+    const second = await add('second');
+    fireEvent.click(second.getByRole('button', { name: 'Add permission' }));
+    await screen.findByRole('heading', { name: 'second' });
+    expect(screen.getByText('Added statement second.')).toBeInTheDocument();
+    expect(engine.policyAdds[1]).toMatchObject({ StatementId: 'second', RevisionId: 'policy-revision' });
+    expect(policyRequests().every(({ url }) => !url.searchParams.has('Qualifier'))).toBe(true);
+
+    const confirmation = await remove('second');
+    expect(confirmation.getByText(/Remove statement/)).toHaveTextContent(
+      'Remove statement second from the resource-based policy of orders?',
+    );
+    fireEvent.click(confirmation.getByRole('button', { name: 'Remove permission' }));
+    await screen.findByText('Removed statement second.');
+    const request = policyRequests().find(({ method }) => method === 'DELETE')?.url;
+    expect(request?.pathname).toBe('/2015-03-31/functions/orders/policy/second');
+    expect(request?.searchParams.get('RevisionId')).toBe('second-revision');
+    await act(async () => removalRead.resolve(errorAnswer(400, 'InvalidParameterValueException', 'Read was refused.')));
+    await screen.findByText('Could not load policy.');
+    expect(screen.getByText('Removed statement second.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add permission' })).toBeDisabled();
+    document = errorAnswer(404, 'ResourceNotFoundException', 'No policy.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByText(empty);
+    expect(screen.getByText('Removed statement second.')).toBeInTheDocument();
+  });
+
+  it('keeps a successful write and fresh policy when the earlier session read resolves last', async () => {
+    engine.functions = [ORDERS];
+    const earlier = deferredAnswer();
+    let session = 0;
+    engine.answerPolicy = ({ method }) => {
+      if (method === 'POST') return json(201, {});
+      if (session === 0) return earlier.promise;
+      return engine.policyAdds.length > 0 ? policy('current-revision', 'current') : policy('base-revision', 'base');
+    };
+    open(policyPath('orders'));
+    await waitFor(() => expect(policyReads()).toHaveLength(1));
+    connection.set(notStartedResult());
+    session += 1;
+    connection.set(connectedResult());
+    await screen.findByRole('heading', { name: 'base' });
+    const dialog = await add('current');
+    fireEvent.click(dialog.getByRole('button', { name: 'Add permission' }));
+    await screen.findByRole('heading', { name: 'current' });
+    await act(async () => earlier.resolve(policy('old-revision', 'obsolete')));
+    expect(screen.getByText('Added statement current.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'obsolete' })).toBeNull();
   });
 });

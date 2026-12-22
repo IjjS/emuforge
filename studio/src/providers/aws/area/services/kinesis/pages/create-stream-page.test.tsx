@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { createMemoryRouter, Outlet, RouterProvider, useLocation } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -13,11 +13,16 @@ import { PageFlashContext } from '../../../components/page-flash';
 import { PageResourcesContext } from '../../../components/page-resources';
 import { useAreaFlash } from '../../../components/use-area-flash';
 import { createStream } from '../create-api';
+import { DESCRIBE_LIMITS, describeLimits, type AccountUsage } from '../limits-api';
 import { CreateStreamPage } from './create-stream-page';
 
 vi.mock('../create-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../create-api')>()),
   createStream: vi.fn(),
+}));
+vi.mock('../limits-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../limits-api')>()),
+  describeLimits: vi.fn(),
 }));
 
 const ENGINE = 'http://127.0.0.1:8311';
@@ -26,12 +31,19 @@ const NAME = 'Stream name';
 const SHARDS = 'Shard count';
 const SIZE = 'Largest record size - optional';
 const create = vi.mocked(createStream);
+const limits = vi.mocked(describeLimits);
+const usage: AccountUsage = {
+  shards: { used: 1, limit: 9 },
+  onDemandStreams: { used: 3, limit: 7 },
+  channels: { used: 4, limit: 8 },
+};
 const resources = vi.fn();
 const page = createWrapper(document.body);
 
 beforeEach(() => {
   vi.resetAllMocks();
   create.mockResolvedValue({ kind: 'created' });
+  limits.mockResolvedValue(usage);
 });
 
 function Frame() {
@@ -149,6 +161,77 @@ it('names streams as the page resources', () => {
   open();
   expect(resources).toHaveBeenLastCalledWith({ word: 'streams' });
 });
+
+function expectShardUsage(value: string) {
+  const pair = page.findKeyValuePairs()?.findItems()[0];
+  expect(pair?.findLabel()?.getElement()).toHaveTextContent('Open shards in the account');
+  expect(pair?.findValue()?.getElement()).toHaveTextContent(value);
+}
+
+it('loads account limits, then refreshes the account without altering or submitting the entered form', async () => {
+  open();
+  expect(await screen.findByRole('heading', { name: 'Account limits' })).toBeVisible();
+  await waitFor(() => expectShardUsage('1 of 9'));
+  expect(limits).toHaveBeenCalledExactlyOnceWith(ENGINE, expect.any(AbortSignal));
+
+  enter(NAME, 'orders');
+  enter(SHARDS, '2');
+  limits.mockResolvedValueOnce({ ...usage, shards: { used: 5, limit: 9 } });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh account limits' }));
+  await waitFor(() => expectShardUsage('5 of 9'));
+  expect(limits).toHaveBeenCalledTimes(2);
+  expect(input(NAME)).toHaveValue('orders');
+  expect(input(SHARDS)).toHaveValue('2');
+  expect(create).not.toHaveBeenCalled();
+});
+
+it.each(['pending', 'failed', 'exhausted'])(
+  'creates with the chosen capacity while account limits are %s',
+  async (state) => {
+    let resolveLimits!: (value: AccountUsage) => void;
+    if (state === 'pending') {
+      limits.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveLimits = resolve;
+        }),
+      );
+    }
+    if (state === 'failed') {
+      limits.mockRejectedValueOnce(
+        new RequestError({ kind: 'access-denied', operation: DESCRIBE_LIMITS, message: 'Denied.' }),
+      );
+    }
+    if (state === 'exhausted') limits.mockResolvedValueOnce({ ...usage, shards: { used: 9, limit: 9 } });
+
+    const router = open();
+    if (state === 'pending') expect(screen.getByText('Loading account limits')).toBeVisible();
+    if (state === 'failed') {
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      enter(NAME, 'orders');
+      fireEvent.click(retry);
+      await waitFor(() => expectShardUsage('1 of 9'));
+      expect(create).not.toHaveBeenCalled();
+      limits.mockRejectedValueOnce(
+        new RequestError({ kind: 'access-denied', operation: DESCRIBE_LIMITS, message: 'Denied.' }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh account limits' }));
+      expect(await screen.findByText(/DescribeLimits was refused: Denied/)).toBeVisible();
+    }
+    if (state === 'exhausted') await waitFor(() => expectShardUsage('9 of 9'));
+    enter(NAME, 'orders');
+    enter(SHARDS, '2');
+    submit();
+    expect(await screen.findByRole('heading', { name: 'Stream details' })).toBeVisible();
+    if (state === 'pending') await act(() => resolveLimits(usage));
+    expect(router.state.location).toMatchObject({ pathname: `${PATH}/stream`, search: '?name=orders' });
+    expect(page.findFlashbar()?.getElement()).toHaveTextContent('Stream orders is being created.');
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      ENGINE,
+      { StreamName: 'orders', StreamModeDetails: { StreamMode: 'PROVISIONED' }, ShardCount: 2 },
+      expect.any(AbortSignal),
+    );
+  },
+);
 
 it('hides the shard count in On-demand and restores its value in Provisioned', () => {
   open();

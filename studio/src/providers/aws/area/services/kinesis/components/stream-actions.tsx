@@ -1,7 +1,7 @@
 import Button from '@cloudscape-design/components/button';
 import ButtonDropdown from '@cloudscape-design/components/button-dropdown';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { PageFlash } from '../../../components/page-flash';
@@ -23,6 +23,8 @@ interface StreamActionsProps {
   tags: StreamTagsState;
   propertyEdits: ReturnType<typeof useStreamPropertyEdits>;
   refresh: () => void;
+  refreshLimits: () => void;
+  accountLimits: ReactNode;
   refreshing?: boolean;
   refreshTags: () => void;
   flash: PageFlash;
@@ -52,6 +54,8 @@ export function StreamActions({
   tags,
   propertyEdits,
   refresh,
+  refreshLimits,
+  accountLimits,
   refreshing = false,
   refreshTags,
   flash,
@@ -81,11 +85,13 @@ export function StreamActions({
 
   function handleSaved(message: string) {
     const tagsChanged = openDialog?.kind === 'tags';
+    const capacityChanged = propertyEdits.dialog?.kind === 'shards' || propertyEdits.dialog?.kind === 'mode';
     if (tagsChanged) handleDismiss();
     else propertyEdits.dismiss();
     flash.show([{ type: 'success', content: message }]);
     if (tagsChanged) refreshTags();
     else refresh();
+    if (capacityChanged) refreshLimits();
   }
 
   const propertyDialog = propertyEdits.dialog;
@@ -95,7 +101,14 @@ export function StreamActions({
     <>
       {(stream !== undefined || refreshing) && (
         <SpaceBetween direction="horizontal" size="xs">
-          <Button iconName="refresh" ariaLabel="Refresh" onClick={refresh} />
+          <Button
+            iconName="refresh"
+            ariaLabel="Refresh"
+            onClick={() => {
+              refresh();
+              refreshLimits();
+            }}
+          />
           {stream !== undefined && (
             <>
               <ButtonDropdown
@@ -121,8 +134,12 @@ export function StreamActions({
         />
       )}
       {propertyDialog?.kind === 'retention' && <RetentionDialog {...propertyDialogProps} {...propertyDialog} />}
-      {propertyDialog?.kind === 'shards' && <ShardCountDialog {...propertyDialogProps} {...propertyDialog} />}
-      {propertyDialog?.kind === 'mode' && <ModeDialog {...propertyDialogProps} {...propertyDialog} />}
+      {propertyDialog?.kind === 'shards' && (
+        <ShardCountDialog {...propertyDialogProps} {...propertyDialog} accountLimits={accountLimits} />
+      )}
+      {propertyDialog?.kind === 'mode' && (
+        <ModeDialog {...propertyDialogProps} {...propertyDialog} accountLimits={accountLimits} />
+      )}
       {openDialog?.kind === 'tags' && (
         <ManageTagsDialog
           endpoint={endpoint}

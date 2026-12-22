@@ -20,8 +20,10 @@ import { MAX_TAGS, TAG_LIMIT_MESSAGE } from '../../../components/tags';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { AccountLimits } from '../components/account-limits';
 import { CREATE_STREAM, createStream } from '../create-api';
 import { modeText } from '../format';
+import { useAccountLimits } from '../limits-queries';
 import { STREAMS_PATH, streamPath } from '../paths';
 import { useInvalidateStreamReads } from '../queries';
 import {
@@ -48,6 +50,7 @@ export function CreateStreamPage({ connection }: ScreenPageProps) {
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
   const invalidate = useInvalidateStreamReads();
+  const limits = useAccountLimits(engineOrigin);
   const [form, setForm] = useState(INITIAL_STREAM_FORM);
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
@@ -241,6 +244,7 @@ export function CreateStreamPage({ connection }: ScreenPageProps) {
                 </FormField>
               </SpaceBetween>
             </Container>
+            <AccountLimits connection={connection} limits={limits} />
             <TagsField
               ref={tagsInput}
               rows={form.tags}

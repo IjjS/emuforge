@@ -32,12 +32,14 @@ import { FunctionOverview, FunctionStatusLine } from '../components/function-sec
 import type { FunctionUrlChanges } from '../components/function-url-actions';
 import { functionStatus } from '../components/function-status';
 import { MonitorTab } from '../components/monitor-tab';
+import { PermissionsTab } from '../components/permissions-tab';
 import { quoting } from '../components/quoting';
 import { INVOKE_TARGET_RESET, InvocationResult, TestTab, type TestTabProps } from '../components/test-tab';
 import { VersionsTab, type VersionsTabProps } from '../components/versions-tab';
 import { useEventSources } from '../event-source-queries';
 import { FUNCTIONS_PATH, functionTabHref, releaseSuccessText, TAB_PARAMETER, tabOf } from '../format';
 import { invokeOutcome } from '../invoke-result';
+import { useFunctionPolicy } from '../policy-queries';
 import {
   isChanging,
   useCreateFunctionUrl,
@@ -80,6 +82,7 @@ interface FunctionTabsProps {
   releaseViewRef: Ref<HTMLDivElement>;
   waitingForVerification: boolean;
   eventSources: ReturnType<typeof useEventSources>;
+  policy: ReturnType<typeof useFunctionPolicy>;
   createEventSourceDraft: EventSourceDraft | undefined;
   onCreateEventSourceDraftChange: (draft: EventSourceDraft | undefined) => void;
   active: ReturnType<typeof tabOf>;
@@ -104,6 +107,7 @@ function FunctionTabs({
   releaseViewRef,
   waitingForVerification,
   eventSources,
+  policy,
   createEventSourceDraft,
   onCreateEventSourceDraftChange,
   active,
@@ -216,6 +220,24 @@ function FunctionTabs({
               {waitingForVerification
                 ? 'Waiting for function verification'
                 : 'Event sources are unavailable until the emulator reconnects.'}
+            </StatusIndicator>
+          </Box>
+        </Container>
+      ),
+    },
+    {
+      id: 'permissions',
+      label: 'Permissions',
+      href: functionTabHref(name, 'permissions'),
+      content: test.verified ? (
+        <PermissionsTab key={testScope} name={name} connection={connection} policy={policy} />
+      ) : (
+        <Container>
+          <Box textAlign="center">
+            <StatusIndicator type={waitingForVerification ? 'loading' : 'stopped'}>
+              {waitingForVerification
+                ? 'Waiting for function verification'
+                : 'Permissions are unavailable until the emulator reconnects.'}
             </StatusIndicator>
           </Box>
         </Container>
@@ -469,6 +491,14 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     name,
     scope: verificationScope,
     active: active === 'event-sources' && verified,
+  });
+  const policy = useFunctionPolicy({
+    endpoint: connection.engineOrigin,
+    name,
+    scope: verificationScope,
+    active: active === 'permissions',
+    verified,
+    ready,
   });
   const [savedAliasConfirmation, setAliasConfirmation] = useState<{ functionScope: string; open: boolean }>();
   let aliasConfirmation = savedAliasConfirmation;
@@ -796,6 +826,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
           releaseViewRef={captureAliasFocus}
           waitingForVerification={network.online && (result === undefined || connected)}
           eventSources={eventSources}
+          policy={policy}
           createEventSourceDraft={eventSourceDraft.scope === functionScope ? eventSourceDraft.draft : undefined}
           onCreateEventSourceDraftChange={(draft) => setEventSourceDraft({ scope: functionScope, draft })}
           active={active}

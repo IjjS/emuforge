@@ -13,7 +13,7 @@ export { CREATE_FUNCTION_PATH, FUNCTIONS_PATH, LAMBDA_PATH, functionPath };
 export const NONE = '-';
 
 /** The tabs of a function's page, each addressed by the query of the function's one address (issue 516, design). */
-export type FunctionTab = 'test' | 'code' | 'monitor' | 'configuration' | 'versions' | 'event-sources';
+export type FunctionTab = 'test' | 'code' | 'monitor' | 'configuration' | 'versions' | 'event-sources' | 'permissions';
 
 /** The query parameter that names a function's tab. */
 export const TAB_PARAMETER = 'tab';
@@ -24,7 +24,8 @@ export function tabOf(value: string | null | undefined): FunctionTab {
     value === 'monitor' ||
     value === 'configuration' ||
     value === 'versions' ||
-    value === 'event-sources'
+    value === 'event-sources' ||
+    value === 'permissions'
     ? value
     : 'test';
 }

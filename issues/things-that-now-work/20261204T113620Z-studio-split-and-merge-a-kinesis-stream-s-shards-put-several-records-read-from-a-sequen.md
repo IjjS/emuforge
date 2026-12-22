@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|kinesis|shards-and-bulk-records
-Issue-Check-Ids:
+Issue-Check-Ids: studio.kinesis-split-and-merge-shards studio.kinesis-route-and-read-a-batch studio.kinesis-request-describe-limits studio.kinesis-request-split-shard studio.kinesis-request-split-closed-shard studio.kinesis-request-merge-shards studio.kinesis-request-merge-stale-shards studio.kinesis-request-list-merged-shards studio.kinesis-request-put-record-explicit studio.kinesis-request-put-record-explicit-empty studio.kinesis-request-put-records-default studio.kinesis-request-put-records-explicit studio.kinesis-request-put-records-mixed studio.kinesis-request-put-records-missing-stream studio.kinesis-request-start-read-at-sequence studio.kinesis-request-start-read-after-sequence studio.kinesis-request-start-read-wrong-shard
 Issue-Commit: 4af58c43b7ac249b11925a5e5cbf66424c4e869e
 
 # Split and merge a Kinesis stream's shards, put several records, read from a sequence number, show the account's limits

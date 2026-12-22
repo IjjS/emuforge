@@ -20,7 +20,11 @@ export function useShardListing(
     endpoint,
     enabled: stream?.found === true && isReady(stream.stream.status),
     operation: STREAM_OPERATIONS.listShards,
-    read: (at, token, signal) => listShards(at, name, token, signal),
+    read: async (at, token, signal) => {
+      const page = await listShards(at, name, token, signal);
+      signal.throwIfAborted();
+      return page;
+    },
   });
 }
 
