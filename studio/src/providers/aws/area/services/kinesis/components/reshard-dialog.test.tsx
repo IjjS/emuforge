@@ -109,7 +109,7 @@ it.each(['split', 'merge'] as const)(
     list.mockImplementation(async (_endpoint, _name, token) =>
       token === undefined ? { items: [closed], next: 'open' } : { items: [current] },
     );
-    const { control, submit, scope } = await open(action);
+    const { control, submit, dialog } = await open(action);
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     for (const choice of [middle, right]) {
       current = choice;
@@ -132,7 +132,9 @@ it.each(['split', 'merge'] as const)(
       ]).flat(),
     );
     await act(() => fireEvent.click(submit));
-    expect(scope.getByText('Choose a shard.')).toBeVisible();
+    const shardError = createWrapper(dialog).findAllFormFields()[0]?.findError()?.getElement();
+    expect(shardError).toBeVisible();
+    expect(shardError).toHaveTextContent(/^Choose a shard\.$/);
     expect(split).not.toHaveBeenCalled();
     expect(merge).not.toHaveBeenCalled();
   },
@@ -223,12 +225,14 @@ it('filters both exact neighbors across pages and retains only a choice that sti
     if (token === 'closed-only') return { items: [closed], next: 'right' };
     return { items: [right, last] };
   });
-  const { control, choose, scope, submit } = await open('merge');
+  const { control, choose, dialog, scope, submit } = await open('merge');
   expect(scope.getByText('Choose a shard first.', { exact: true })).toBeVisible();
   expect(control(1).findTrigger().getElement()).toBeDisabled();
   await choose(middle.id);
   fireEvent.click(submit);
-  expect(scope.getByText('Choose an adjacent shard.', { exact: true })).toBeVisible();
+  const adjacentError = createWrapper(dialog).findAllFormFields()[1]?.findError()?.getElement();
+  expect(adjacentError).toBeVisible();
+  expect(adjacentError).toHaveTextContent(/^Choose an adjacent shard\.$/);
 
   const select = control(1);
   select.openDropdown();
