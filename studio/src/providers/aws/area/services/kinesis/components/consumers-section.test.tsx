@@ -20,6 +20,10 @@ vi.mock('../consumer-api', async (load) => ({
   listConsumers: vi.fn(),
   deregisterConsumer: vi.fn(),
 }));
+vi.mock('../policy-api', async (load) => ({
+  ...(await load<typeof import('../policy-api')>()),
+  readResourcePolicy: async () => ({ kind: 'none' as const }),
+}));
 vi.mock('../stream-api', async (load) => ({
   ...(await load<typeof import('../stream-api')>()),
   listShards: vi.fn(),

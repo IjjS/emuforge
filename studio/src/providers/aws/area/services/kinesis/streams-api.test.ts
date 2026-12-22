@@ -92,6 +92,27 @@ it('reads a stream by name and keeps the detail values returned', async () => {
   expect(sent(DescribeStreamSummaryCommand)).toStrictEqual({ StreamName: 'orders' });
 });
 
+it.each([
+  { monitoring: [], metrics: [], warm: { CurrentMiBps: 0 }, throughput: { current: 0, target: undefined } },
+  {
+    monitoring: [{ ShardLevelMetrics: [] }],
+    metrics: [],
+    warm: { TargetMiBps: 0 },
+    throughput: { current: undefined, target: 0 },
+  },
+  { monitoring: [{}], metrics: undefined, warm: undefined, throughput: undefined },
+  { monitoring: undefined, metrics: undefined, warm: undefined, throughput: undefined },
+])('distinguishes empty or absent monitoring and preserves independent throughput values %#', async (row) => {
+  send.mockResolvedValueOnce({
+    StreamDescriptionSummary: { ...orders, EnhancedMonitoring: row.monitoring, WarmThroughput: row.warm },
+  });
+  const answer = await readStream(ENDPOINT, 'orders', signal());
+  expect(answer.found).toBe(true);
+  if (!answer.found) return;
+  expect(answer.stream.shardLevelMetrics).toEqual(row.metrics);
+  expect(answer.stream.warmThroughput).toEqual(row.throughput);
+});
+
 it('returns not found for ResourceNotFoundException', async () => {
   send.mockRejectedValueOnce({
     name: 'ResourceNotFoundException',

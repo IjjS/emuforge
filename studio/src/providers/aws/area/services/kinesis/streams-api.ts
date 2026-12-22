@@ -2,10 +2,11 @@ import {
   DeleteStreamCommand,
   DescribeStreamSummaryCommand,
   ListStreamsCommand,
+  type StreamDescriptionSummary,
   type StreamSummary,
 } from '@aws-sdk/client-kinesis';
 
-import { RequestError, UNREADABLE_ANSWER, sendRequest } from '../../../../../lib/aws/request';
+import { RequestError, UNREADABLE_ANSWER, sendRequest, type RequestFailure } from '../../../../../lib/aws/request';
 import type { TokenPage } from '../../components/use-token-listing';
 import { kinesisClient } from './client';
 
@@ -31,9 +32,14 @@ export interface StreamDetails extends StreamRow {
   consumerCount: number | undefined;
   maxRecordSizeInKiB: number | undefined;
   shardLevelMetrics: string[] | undefined;
+  warmThroughput?: { current: number | undefined; target: number | undefined };
 }
 
 export type StreamRead = { found: true; stream: StreamDetails } | { found: false };
+
+export function isMissingKinesisResource(failure: RequestFailure): boolean {
+  return failure.kind === 'other' && failure.code === 'ResourceNotFoundException';
+}
 
 function rowOf(summary: StreamSummary, name: string): StreamRow {
   return {
@@ -65,6 +71,16 @@ export async function listStreams(
   };
 }
 
+function shardMetrics(entries: StreamDescriptionSummary['EnhancedMonitoring']): string[] | undefined {
+  if (
+    entries === undefined ||
+    (entries.length > 0 && entries.every((entry) => entry.ShardLevelMetrics === undefined))
+  ) {
+    return undefined;
+  }
+  return entries.flatMap((entry) => entry.ShardLevelMetrics ?? []);
+}
+
 export async function readStream(endpoint: string, name: string, signal: AbortSignal): Promise<StreamRead> {
   const operation = OPERATIONS.describeStreamSummary;
   const command = new DescribeStreamSummaryCommand({ StreamName: name });
@@ -73,11 +89,7 @@ export async function readStream(endpoint: string, name: string, signal: AbortSi
     (abortSignal) => kinesisClient(endpoint).send(command, { abortSignal }),
     signal,
   ).catch((error: unknown) => {
-    if (
-      error instanceof RequestError &&
-      error.failure.kind === 'other' &&
-      error.failure.code === 'ResourceNotFoundException'
-    ) {
+    if (error instanceof RequestError && isMissingKinesisResource(error.failure)) {
       return undefined;
     }
     throw error;
@@ -92,6 +104,7 @@ export async function readStream(endpoint: string, name: string, signal: AbortSi
       message: 'No stream summary returned.',
     });
   }
+  const warm = summary.WarmThroughput;
   return {
     found: true,
     stream: {
@@ -102,7 +115,8 @@ export async function readStream(endpoint: string, name: string, signal: AbortSi
       keyId: summary.KeyId,
       consumerCount: summary.ConsumerCount,
       maxRecordSizeInKiB: summary.MaxRecordSizeInKiB,
-      shardLevelMetrics: summary.EnhancedMonitoring?.flatMap((metrics) => metrics.ShardLevelMetrics ?? []),
+      shardLevelMetrics: shardMetrics(summary.EnhancedMonitoring),
+      ...(warm === undefined ? {} : { warmThroughput: { current: warm.CurrentMiBps, target: warm.TargetMiBps } }),
     },
   };
 }

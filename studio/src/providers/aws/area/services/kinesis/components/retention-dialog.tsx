@@ -4,12 +4,12 @@ import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Input from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
 import { actionFailureItem } from '../../../components/failure-states';
-import { failureOf, usePageSignal } from '../../../components/use-token-listing';
+import { useStreamChangeRequest, type StreamChangeRequest } from '../pages/settings-changes';
 import { retentionChange, retentionHours } from '../stream-changes';
 import { decreaseRetention, increaseRetention, UPDATE_OPERATIONS } from '../update-api';
 
@@ -20,70 +20,53 @@ export interface StreamChangeProps {
   onDismiss: () => void;
 }
 
-interface StreamChangeDialogProps extends Omit<StreamChangeProps, 'name'> {
+interface StreamChangeDialogProps extends StreamChangeRequest {
   title: string;
-  operation: string;
-  canSave: boolean;
-  save: (endpoint: string, signal: AbortSignal) => Promise<string | undefined>;
   partialFailure?: string | undefined;
+  showPartialFailureReason?: boolean;
+  partialFailureType?: 'error' | 'warning';
+  submitLabel?: string;
   fields: (pending: boolean) => ReactNode;
 }
 
+export function StreamChangeFailure({ failure, endpoint }: { failure: RequestFailure; endpoint: string | undefined }) {
+  const item = actionFailureItem(failure, failure.operation, endpoint);
+  return (
+    <Alert header={item.header} type={item.type === 'info' ? 'info' : 'error'}>
+      {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') && (
+        <>{failure.operation} got no answer. </>
+      )}
+      {item.content}
+    </Alert>
+  );
+}
+
 export function StreamChangeDialog({
-  endpoint,
-  onSaved,
-  onDismiss,
   title,
-  operation,
-  canSave,
-  save,
   partialFailure,
+  showPartialFailureReason = false,
+  partialFailureType = 'error',
+  submitLabel = 'Save',
   fields,
+  ...request
 }: StreamChangeDialogProps) {
   const formId = useId();
-  const pageSignal = usePageSignal();
-  const inFlight = useRef(false);
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
-  const unavailable = !canSave || endpoint === undefined || pending || failure?.kind === 'not-implemented';
-  const item = failure === undefined ? undefined : actionFailureItem(failure, failure.operation, endpoint);
-
-  async function handleSave() {
-    if (unavailable || endpoint === undefined || inFlight.current) return;
-
-    inFlight.current = true;
-    setPending(true);
-    setFailure(undefined);
-    const signal = pageSignal();
-    try {
-      const message = await save(endpoint, signal);
-      if (!signal.aborted && message !== undefined) onSaved(message);
-    } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, operation));
-    } finally {
-      inFlight.current = false;
-      if (!signal.aborted) setPending(false);
-    }
-  }
-
-  function handleDismiss() {
-    if (!inFlight.current) onDismiss();
-  }
+  const { pending, failure, unavailable, submit, dismiss } = useStreamChangeRequest(request);
 
   return (
     <AreaModal
       visible
       header={title}
       closeAriaLabel="Close dialog"
-      onDismiss={handleDismiss}
+      onDismiss={dismiss}
       footer={
         <Box float="right">
           <SpaceBetween size="xs" direction="horizontal">
-            <Button variant="link" disabled={pending} onClick={handleDismiss}>
+            <Button variant="link" disabled={pending} onClick={dismiss}>
               Cancel
             </Button>
             <Button variant="primary" disabled={unavailable} loading={pending} form={formId} formAction="submit">
-              Save
+              {submitLabel}
             </Button>
           </SpaceBetween>
         </Box>
@@ -93,20 +76,16 @@ export function StreamChangeDialog({
         id={formId}
         onSubmit={(event) => {
           event.preventDefault();
-          void handleSave();
+          void submit();
         }}
       >
         <SpaceBetween size="m">
           {fields(pending)}
-          {partialFailure !== undefined && <Alert type="error">{partialFailure}</Alert>}
-          {item !== undefined && (partialFailure === undefined || failure?.kind === 'not-implemented') && (
-            <Alert header={item.header} type={item.type === 'info' ? 'info' : 'error'}>
-              {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
-                <>{failure.operation} got no answer. </>
-              )}
-              {item.content}
-            </Alert>
-          )}
+          {partialFailure !== undefined && <Alert type={partialFailureType}>{partialFailure}</Alert>}
+          {failure !== undefined &&
+            (partialFailure === undefined || showPartialFailureReason || failure.kind === 'not-implemented') && (
+              <StreamChangeFailure failure={failure} endpoint={request.endpoint} />
+            )}
         </SpaceBetween>
       </form>
     </AreaModal>
@@ -118,13 +97,14 @@ interface NumberFieldProps {
   rule: string;
   value: string;
   invalid: boolean;
+  error?: string;
   pending: boolean;
   onChange: (value: string) => void;
 }
 
-export function ChangeNumberField({ label, rule, value, invalid, pending, onChange }: NumberFieldProps) {
+export function ChangeNumberField({ label, rule, value, invalid, error = rule, pending, onChange }: NumberFieldProps) {
   return (
-    <FormField label={label} constraintText={rule} errorText={invalid ? rule : undefined}>
+    <FormField label={label} constraintText={rule} errorText={invalid ? error : undefined}>
       <Input value={value} inputMode="numeric" readOnly={pending} onChange={({ detail }) => onChange(detail.value)} />
     </FormField>
   );
