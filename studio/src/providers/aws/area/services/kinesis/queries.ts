@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import {
   failureOf,
@@ -10,6 +10,7 @@ import {
 } from '../../components/use-token-listing';
 import { isInBetween } from './format';
 import { isStreamName } from './paths';
+import { POLICY_OPERATIONS, readResourcePolicy } from './policy-api';
 import { readAccountSettings, SETTINGS_OPERATIONS } from './settings-updates';
 import { listStreams, readStream, OPERATIONS, type StreamRow } from './streams-api';
 
@@ -68,6 +69,7 @@ let mounts = 0;
 export function useStream(endpoint: string | undefined, name: string, { poll = true }: { poll?: boolean } = {}) {
   const [mount] = useState(() => (mounts += 1));
   const [generation, setGeneration] = useState(0);
+  const refresh = useCallback(() => setGeneration((current) => current + 1), []);
   const valid = isStreamName(name);
   const query = useQuery({
     queryKey: [...streamKey(name), endpoint, mount, generation],
@@ -85,6 +87,30 @@ export function useStream(endpoint: string | undefined, name: string, { poll = t
     value: query.isError ? undefined : query.data,
     failure: query.isError ? failureOf(query.error, OPERATIONS.describeStreamSummary) : undefined,
     loading: valid && query.isPending,
+    refresh,
+  };
+}
+
+export function useStreamPolicy(endpoint: string | undefined, arn: string | undefined) {
+  const [mount] = useState(() => (mounts += 1));
+  const [generation, setGeneration] = useState(0);
+  const query = useQuery({
+    queryKey: [...KINESIS_KEY, 'resource-policy', endpoint, arn, mount, generation],
+    queryFn: ({ signal }) =>
+      endpoint === undefined || arn === undefined ? noEndpoint() : readResourcePolicy(endpoint, arn, signal),
+    enabled: endpoint !== undefined && arn !== undefined,
+    gcTime: 0,
+    retry: false,
+  });
+  const failure = useMemo(
+    () => (query.error === null ? undefined : failureOf(query.error, POLICY_OPERATIONS.read)),
+    [query.error],
+  );
+
+  return {
+    value: query.isSuccess && !query.isFetching ? query.data : undefined,
+    failure,
+    loading: endpoint !== undefined && arn !== undefined && query.isFetching,
     refresh: () => setGeneration((current) => current + 1),
   };
 }

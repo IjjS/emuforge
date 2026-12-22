@@ -48,6 +48,8 @@ beforeEach(() => {
     switch (command.constructor.name) {
       case 'DescribeStreamSummaryCommand':
         return read();
+      case 'GetResourcePolicyCommand':
+        return { Policy: '{}' };
       case 'ListShardsCommand':
         return { Shards: [] };
       case 'ListTagsForStreamCommand':
