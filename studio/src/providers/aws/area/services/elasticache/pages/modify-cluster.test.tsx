@@ -501,13 +501,15 @@ it('describes allowed type directions and leaves unrelated edits usable when the
   expect(request()).toEqual([{ ...TARGET, AuthTokenUpdateStrategy: 'SET', AuthToken: 'synthetic-test-value' }]);
 });
 
-it.each(['automatic', 'explicit'])(
+it.each(['unset', 'automatic', 'explicit'])(
   'grows Memcached with %s placement and only the new node settings',
   async (placement) => {
     read.mockResolvedValue(reply({ NumCacheNodes: 2, CacheNodes: [...NODES], CacheSubnetGroupName: 'east' }));
     await open();
     expect(screen.getByText('Engine changes require one cache node.')).toBeInTheDocument();
     fill(COUNT, placement === 'explicit' ? '5' : '4');
+    expect(chosen('Placement for new nodes')).toContain('Choose placement (optional)');
+    if (placement === 'automatic') await choose('Placement for new nodes', 'automatic');
     if (placement === 'explicit') {
       await choose('Placement for new nodes', 'per-node');
       await choose('Availability zone mode - optional', 'cross-az');
