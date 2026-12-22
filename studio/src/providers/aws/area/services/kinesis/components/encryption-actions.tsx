@@ -53,13 +53,13 @@ export function EncryptionActions({
   const reason = encryptionUnavailableReason(stream);
   return (
     <SpaceBetween size="xxs">
-      <SpaceBetween direction="horizontal" size="xs">
+      <SpaceBetween size="s">
         {actionsFor(stream.encryptionType).map(([action, label]) => {
           const unavailable = unavailableOperation(action === 'stop' ? failures.stop : failures.key);
           return (
             <Button
               key={action}
-              variant="inline-link"
+              variant={action === 'stop' ? 'normal' : 'inline-link'}
               {...(reason !== undefined || unavailable !== undefined ? { disabledReason: reason ?? unavailable } : {})}
               disabled={reason !== undefined || unavailable !== undefined}
               onClick={() => {

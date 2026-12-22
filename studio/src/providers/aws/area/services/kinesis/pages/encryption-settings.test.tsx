@@ -431,6 +431,24 @@ it('can still stop a stream with an unlisted key after the choices failed', asyn
   expect(await screen.findByRole('button', { name: 'Start encryption' })).toBeEnabled();
 });
 
+it('shows the stream and exact recorded key as text before stopping encryption', async () => {
+  const reference = 'alias/<strong>outside key</strong>';
+  read.mockResolvedValueOnce(found({ type: 'KMS', reference }));
+  open();
+  expect(await screen.findByRole('button', { name: 'Change key' })).toBeEnabled();
+  fireEvent.click(button('Stop encryption'));
+
+  const dialog = await modal('Stop encryption for outside-stream?');
+  const body = createWrapper().findModal()?.findContent().getElement();
+  expect(body?.querySelector('p')?.textContent).toBe(`Stream outside-stream uses KMS key ${reference}.`);
+  expect(body?.querySelector('strong')).toBeNull();
+  expect(dialog.queryByRole('link')).not.toBeInTheDocument();
+  expect(stop).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(createWrapper().findModal()).toBeNull());
+  expect(stop).not.toHaveBeenCalled();
+});
+
 it.each(['Cancel', 'Close dialog', 'Escape'])('dismisses with %s without writing', async (how) => {
   const user = userEvent.setup();
   open();
