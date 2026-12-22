@@ -17,6 +17,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { AccountLimits } from '../components/account-limits';
 import { ConsumersSection } from '../components/consumers-section';
 import {
   EncryptionActions,
@@ -37,8 +38,9 @@ import { StreamDetails, StreamReadFailure } from '../components/stream-details';
 import { TagsTable } from '../components/tags-table';
 import { WarmDialog } from '../components/warm-dialog';
 import { useConsumerListing } from '../consumer-queries';
-import { isInBetween, isReady } from '../format';
-import { STREAMS_PATH, streamName } from '../paths';
+import { isActive, isInBetween, isReady } from '../format';
+import { useAccountLimits } from '../limits-queries';
+import { isStreamName, STREAMS_PATH, streamName } from '../paths';
 import { useStream } from '../queries';
 import { settingUnavailableReason, type StreamSetting } from '../settings-state';
 import { useShardListing, useStreamTags } from '../stream-queries';
@@ -72,6 +74,8 @@ function NotFound() {
 function StreamView({ connection, name }: { connection: AreaConnection; name: string }) {
   const endpoint = connection.engineOrigin;
   const reading = useStream(endpoint, name);
+  const validName = isStreamName(name);
+  const limits = useAccountLimits(endpoint, validName);
   const stream = reading.value?.found === true ? reading.value.stream : undefined;
   const [shardGeneration, setShardGeneration] = useState(0);
   const [tagGeneration, setTagGeneration] = useState(0);
@@ -94,8 +98,9 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const [putOpen, setPutOpen] = useState(false);
   const [putUnavailable, setPutUnavailable] = useState(false);
 
-  if (status !== previousStatus) {
+  if (status !== undefined && status !== previousStatus) {
     setPreviousStatus(status);
+    if (isInBetween(previousStatus) && isActive(status)) limits.refresh();
     if (stream !== undefined && isInBetween(previousStatus) && !isInBetween(status)) {
       // Newly enabled shards already start their first read. Only reset a listing that was enabled.
       if (isReady(previousStatus)) setShardGeneration((current) => current + 1);
@@ -356,6 +361,8 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
               propertyEdits={propertyEdits}
               flash={flash}
               refresh={refresh}
+              refreshLimits={limits.refresh}
+              accountLimits={<AccountLimits connection={connection} limits={limits} inDialog />}
               refreshing={reading.loading && lastRead?.found === true}
               refreshTags={refreshTags}
               onDeleted={(deleted) =>
@@ -370,6 +377,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     >
       <SpaceBetween size="l">
         {content}
+        {validName && !streamMissing && <AccountLimits connection={connection} limits={limits} />}
         {recordsStream !== undefined && (
           <PolicySection
             connection={connection}
