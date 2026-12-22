@@ -22,7 +22,7 @@ export function isTagKey(key: string | undefined): key is string {
 }
 
 export function hasTagKey(tags: readonly Tag[], key: string): boolean {
-  return tags.some((tag) => tag.Key === key);
+  return isTagKey(key) && tags.some((tag) => tag.Key === key);
 }
 
 export function rebootCluster(endpoint: string, id: string, nodes: readonly string[], signal: AbortSignal) {
