@@ -122,14 +122,14 @@ export async function detailsNow(page: Page): Promise<Record<string, string>> {
       found.map((item) => {
         const name = (item.querySelector<HTMLElement>(label)?.innerText ?? '').trim();
         const cell = item.querySelector<HTMLElement>(value);
-        // These settings display a fixed value and an adjacent edit button with its own fixed text.
+        let text = cell?.innerText ?? '';
+        // Keep the displayed value, including a missing-value dash, apart from its inline edit control.
         if (cell && ['Capacity mode', 'Open shards', 'Retention', 'Largest record size'].includes(name)) {
-          const values = [...cell.querySelectorAll<HTMLElement>('.aws-area-value-fixed')].filter(
-            (element) => !element.closest(button),
-          );
-          return [name, values.map((element) => element.innerText).join('\n').trim()];
+          for (const control of cell.querySelectorAll<HTMLElement>(button)) {
+            text = text.replace(control.innerText, '');
+          }
         }
-        return [name, (cell?.innerText ?? '').trim()];
+        return [name, text.trim()];
       }),
     {
       label: part(first.findLabel().toSelector()),
