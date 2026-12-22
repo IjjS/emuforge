@@ -214,7 +214,7 @@ export function ModifyNodes({
           </FormField>
         </ComparedField>
         {fields.added > 0 && (
-          <>
+          <SpaceBetween size="m">
             <AzModeField value={fields.mode} onChange={fields.setMode} />
             <PlacementField single={false} perNode newNodes value={fields.placement} onChange={fields.setPlacement} />
             {fields.explicit && (
@@ -245,7 +245,7 @@ export function ModifyNodes({
                 )}
               </>
             )}
-          </>
+          </SpaceBetween>
         )}
         {(fields.removed > 0 || (pending?.CacheNodeIdsToRemove?.length ?? 0) > 0) && (
           <ComparedField pending={pending?.CacheNodeIdsToRemove?.join(', ')}>
