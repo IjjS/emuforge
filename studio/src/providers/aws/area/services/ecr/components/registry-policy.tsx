@@ -1,6 +1,7 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -197,24 +198,24 @@ function PolicySection({ connection }: { connection: AreaConnection }) {
                 </Button>
               )}
               {actionKind === 'set' && (
-                <>
-                  <Button
-                    ariaLabel="Edit registry policy"
-                    disabled={writeReason !== undefined}
-                    disabledReason={writeReason}
-                    onClick={() => handleOpen('edit')}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    ariaLabel="Delete registry policy"
-                    disabled={deleteReason !== undefined}
-                    disabledReason={deleteReason}
-                    onClick={() => handleOpen('delete')}
-                  >
-                    Delete
-                  </Button>
-                </>
+                <Button
+                  ariaLabel="Edit registry policy"
+                  disabled={writeReason !== undefined}
+                  disabledReason={writeReason}
+                  onClick={() => handleOpen('edit')}
+                >
+                  Edit
+                </Button>
+              )}
+              {actionKind === 'set' && (
+                <Button
+                  ariaLabel="Delete registry policy"
+                  disabled={deleteReason !== undefined}
+                  disabledReason={deleteReason}
+                  onClick={() => handleOpen('delete')}
+                >
+                  Delete
+                </Button>
               )}
             </SpaceBetween>
           }
@@ -238,9 +239,26 @@ function PolicySection({ connection }: { connection: AreaConnection }) {
             />
           )}
           {policy.policyText !== undefined && (
-            <Box variant="pre" nativeAttributes={{ style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }}>
-              {policy.policyText}
-            </Box>
+            <SpaceBetween size="xs">
+              <Header
+                variant="h3"
+                actions={
+                  <CopyToClipboard
+                    textToCopy={policy.policyText}
+                    copyButtonText="Copy"
+                    copyButtonAriaLabel="Copy policy document"
+                    copySuccessText="Policy document copied"
+                    copyErrorText="Policy document could not be copied"
+                    popoverRenderWithPortal={false}
+                  />
+                }
+              >
+                Policy document
+              </Header>
+              <Box variant="pre" nativeAttributes={{ style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }}>
+                {policy.policyText}
+              </Box>
+            </SpaceBetween>
           )}
         </SpaceBetween>
       )}

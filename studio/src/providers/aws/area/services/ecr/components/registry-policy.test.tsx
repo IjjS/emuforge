@@ -135,6 +135,24 @@ it('reads with an empty input and displays the registry ID and exact policy as p
   expect(screen.queryByRole('button', { name: create })).not.toBeInTheDocument();
 });
 
+it('labels the policy and copies its verbatim text from a control outside the document', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  try {
+    const { container } = mount();
+    expect(await screen.findByRole('heading', { name: 'Policy document' })).toBeInTheDocument();
+    const copy = button('Copy policy document');
+    const policyText = container.querySelector('pre');
+    expect(policyText?.textContent).toBe(stored);
+    expect(policyText).not.toContainElement(copy);
+    fireEvent.click(copy);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(stored);
+    expect(await screen.findByText('Policy document copied')).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('opens Create only after the specific absence, starts blank and sends malformed nonempty text unchanged', async () => {
   get.mockRejectedValue(missing);
   put.mockRejectedValueOnce(refusal('InvalidParameterException', 'Policy is not JSON.'));
