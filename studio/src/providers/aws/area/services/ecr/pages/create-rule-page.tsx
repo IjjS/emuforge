@@ -5,11 +5,12 @@ import Container from '@cloudscape-design/components/container';
 import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
-import Input, { type InputProps } from '@cloudscape-design/components/input';
+import Input from '@cloudscape-design/components/input';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -51,9 +52,6 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
   const inFlight = useRef(false);
-  const prefixRef = useRef<InputProps.Ref>(null);
-  const hostRef = useRef<InputProps.Ref>(null);
-  const upstreamPrefixRef = useRef<InputProps.Ref>(null);
   const cancelRef = useRef<ButtonProps.Ref>(null);
   const restoreCancelFocus = useRef(false);
 
@@ -65,17 +63,18 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || unavailable || asking) return;
-    setTried(true);
     setFailure(undefined);
-    const invalidField = [
-      { error: errors.prefix, ref: prefixRef },
-      { error: errors.host, ref: hostRef },
-      { error: errors.upstreamPrefix, ref: upstreamPrefixRef },
-    ].find(({ error }) => error !== undefined);
-    if (invalidField !== undefined) {
-      invalidField.ref.current?.focus();
+    if (Object.values(errors).some((error) => error !== undefined)) {
+      const formElement = event.currentTarget;
+      // Commit the errors before focusing so the input already describes the error.
+      flushSync(() => setTried(true));
+      const firstInvalid = formElement.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+      firstInvalid?.focus({ preventScroll: true });
+      // Center the field so its label clears the sticky header too.
+      firstInvalid?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
       return;
     }
+    setTried(true);
     if (endpoint === undefined) {
       setFailure({ kind: 'engine-did-not-answer', operation: CREATE_RULE });
       return;
@@ -150,7 +149,6 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
               <SpaceBetween size="l">
                 <FormField label="ECR repository prefix" constraintText={PREFIX_RULE} errorText={shown?.prefix}>
                   <Input
-                    ref={prefixRef}
                     value={form.prefix}
                     disabled={pending}
                     autoComplete={false}
@@ -164,7 +162,6 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                   errorText={shown?.host}
                 >
                   <Input
-                    ref={hostRef}
                     value={form.host}
                     disabled={pending}
                     autoComplete={false}
@@ -190,7 +187,6 @@ export function CreateRulePage({ connection }: ScreenPageProps) {
                   errorText={shown?.upstreamPrefix}
                 >
                   <Input
-                    ref={upstreamPrefixRef}
                     value={form.upstreamPrefix}
                     disabled={pending}
                     autoComplete={false}

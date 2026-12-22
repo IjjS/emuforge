@@ -144,8 +144,18 @@ function fillRequired() {
   type(hostLabel, 'Custom.azurecr.io');
 }
 
-it('marks optional fields, states constraints and focuses the first invalid field in input order', () => {
+it('marks optional fields, states constraints and reveals the first invalid field in input order', () => {
   const { resources, select } = open();
+  const trackReveal = (name: string) => {
+    const input = field(name);
+    const scroll = vi.fn(() => expect(input).toHaveFocus());
+    Object.defineProperty(input, 'scrollIntoView', { value: scroll });
+    return scroll;
+  };
+  const revealPrefix = trackReveal(prefixLabel);
+  const revealHost = trackReveal(hostLabel);
+  const revealUpstreamPrefix = trackReveal(upstreamLabel);
+  const revealOptions = { block: 'center', inline: 'nearest', behavior: 'instant' };
   expect(resources).toHaveBeenCalledWith({ word: 'pull through cache rules' });
   const optionalMarkers = screen.getAllByText('- optional');
   for (const marker of optionalMarkers) expect(marker).toBeVisible();
@@ -170,15 +180,21 @@ it('marks optional fields, states constraints and focuses the first invalid fiel
   expect(field(hostLabel)).toHaveAccessibleDescription('Enter a registry host such as public.ecr.aws.');
   fireEvent.click(button('Create rule'));
   expect(field(prefixLabel)).toHaveFocus();
+  expect(revealPrefix).toHaveBeenCalledExactlyOnceWith(revealOptions);
+  expect(revealHost).not.toHaveBeenCalled();
+  expect(revealUpstreamPrefix).not.toHaveBeenCalled();
   expect(screen.getByText('Enter an ECR repository prefix.')).toBeInTheDocument();
   expect(screen.getByText('Enter an upstream registry URL.')).toBeInTheDocument();
   type(prefixLabel, 'team/app/');
   fireEvent.click(button('Create rule'));
   expect(field(hostLabel)).toHaveFocus();
+  expect(revealHost).toHaveBeenCalledExactlyOnceWith(revealOptions);
+  expect(revealUpstreamPrefix).not.toHaveBeenCalled();
   type(hostLabel, 'quay.io');
   type(upstreamLabel, 'a//b');
   fireEvent.click(button('Create rule'));
   expect(field(upstreamLabel)).toHaveFocus();
+  expect(revealUpstreamPrefix).toHaveBeenCalledExactlyOnceWith(revealOptions);
   expect(field(upstreamLabel)).toHaveAccessibleDescription(expect.stringContaining(PREFIX_RULE));
   expect(screen.getByText(/Use lowercase path segments/)).toBeInTheDocument();
   expect(create).not.toHaveBeenCalled();
