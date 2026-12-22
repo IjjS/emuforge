@@ -71,11 +71,7 @@ export function CreateStandaloneFields({
   const tags = checkTagRows(form.tags, undefined, { blankRows: true });
 
   return (
-    <>
-      <Box variant="p">
-        <strong>{USE_DEFAULT.label}.</strong> {USE_DEFAULT.description} <strong>{NONE.label}.</strong>{' '}
-        {NONE.description}
-      </Box>
+    <SpaceBetween size="l">
       <Container header={<Header variant="h2">Engine and nodes</Header>}>
         <SpaceBetween size="m">
           <EngineField
@@ -151,7 +147,21 @@ export function CreateStandaloneFields({
           )}
         </SpaceBetween>
       </Container>
-      <Container header={<Header variant="h2">Network and placement</Header>}>
+      <Container
+        header={
+          <Header
+            variant="h2"
+            description={
+              <>
+                <strong>{USE_DEFAULT.label}.</strong> {USE_DEFAULT.description} <strong>{NONE.label}.</strong>{' '}
+                {NONE.description}
+              </>
+            }
+          >
+            Network and placement
+          </Header>
+        }
+      >
         <SpaceBetween size="m">
           <SubnetGroupField
             connection={connection}
@@ -249,6 +259,6 @@ export function CreateStandaloneFields({
         valueErrors={tried ? tags.valueErrors : undefined}
         onChange={(rows) => change({ tags: rows })}
       />
-    </>
+    </SpaceBetween>
   );
 }
