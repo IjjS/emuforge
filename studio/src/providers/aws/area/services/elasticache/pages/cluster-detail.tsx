@@ -12,6 +12,7 @@ import { useLocation, useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
@@ -178,11 +179,11 @@ function ClusterVisit({ id, connection }: { id: string | undefined; connection: 
 
   const item = failure && actionFailureItem(failure.reason, failure.title, connection.engineOrigin);
   const feedback = item && (
-    <div role="alert">
+    <DialogRefusal occurrence={failure}>
       <Alert type={item.type} header={failure.reason.kind === 'other' ? failure.title : item.header}>
         {item.content}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
   const dialogState = { pending: mutation.pending, feedback, onDismiss: handleDismiss };
   const tagRows = tags.value ?? [];

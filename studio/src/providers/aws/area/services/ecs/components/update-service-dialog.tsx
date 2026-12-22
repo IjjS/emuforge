@@ -10,6 +10,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, Code, CodeAndMessage } from '../../../components/failure-states';
@@ -85,7 +86,16 @@ function revisionSource(endpoint: string | undefined, current: Definition | unde
 }
 
 /** The refusal in the dialog: the emulator's code and message, or the area's words for any other failure. */
-function Failure({ failure, name, engineOrigin }: { failure: RequestFailure; name: string; engineOrigin?: string }) {
+function Failure({
+  refusal,
+  name,
+  engineOrigin,
+}: {
+  refusal: { failure: RequestFailure };
+  name: string;
+  engineOrigin?: string;
+}) {
+  const { failure } = refusal;
   const item =
     failure.kind === 'other'
       ? {
@@ -101,10 +111,10 @@ function Failure({ failure, name, engineOrigin }: { failure: RequestFailure; nam
         }
       : actionFailureItem(failure, `Updating service ${name}`, engineOrigin);
   return (
-    <div role="alert">
+    <DialogRefusal occurrence={refusal}>
       <StatusIndicator type={item.type === 'info' ? 'info' : 'error'}>{item.header}</StatusIndicator>
       {item.content !== undefined && <> {item.content}</>}
-    </div>
+    </DialogRefusal>
   );
 }
 
@@ -121,7 +131,7 @@ function Dialog({
   const [form, setForm] = useState<UpdateFormState>(() => updateFormStart(service));
   const [messages, setMessages] = useState<UpdateFormMessages>({});
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
   const [updated, setUpdated] = useState(false);
   const groupsRef = useRef<MultiselectProps.Ref>(null);
 
@@ -140,7 +150,7 @@ function Dialog({
     }
     const signal = pageSignal();
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     update(service.name, request, signal).then(
       () => {
         if (signal.aborted) return;
@@ -151,7 +161,7 @@ function Dialog({
       (error: unknown) => {
         if (signal.aborted) return;
         setPending(false);
-        setFailure(failureOf(error, SERVICE_CHANGE_OPERATIONS.updateService));
+        setRefusal({ failure: failureOf(error, SERVICE_CHANGE_OPERATIONS.updateService) });
       },
     );
   };
@@ -229,9 +239,9 @@ function Dialog({
           >
             Force a new deployment
           </Checkbox>
-          {failure !== undefined && (
+          {refusal !== undefined && (
             <Failure
-              failure={failure}
+              refusal={refusal}
               name={service.name}
               {...(connection.engineOrigin === undefined ? {} : { engineOrigin: connection.engineOrigin })}
             />
