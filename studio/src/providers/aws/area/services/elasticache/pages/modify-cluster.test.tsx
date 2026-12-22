@@ -33,6 +33,8 @@ const VERSION = 'Engine version';
 const PARAMETER = 'Parameter group';
 const TYPE = 'Node type';
 const COUNT = 'Node count';
+const MULTI_NODE_ENGINE_HINT =
+  'Engine changes need a one-node cluster. Save a node count of 1 first, then change the engine.';
 const SECURITY = 'Security groups';
 const REMOVE = 'Nodes to remove';
 const TOKEN_ACTION = 'Auth token action';
@@ -509,7 +511,7 @@ it.each(['unset', 'automatic', 'explicit'])(
   async (placement) => {
     read.mockResolvedValue(reply({ NumCacheNodes: 2, CacheNodes: [...NODES], CacheSubnetGroupName: 'east' }));
     await open();
-    expect(screen.getByText('Engine changes require one cache node.')).toBeInTheDocument();
+    expect(screen.getByText(MULTI_NODE_ENGINE_HINT)).toBeInTheDocument();
     fill(COUNT, placement === 'explicit' ? '5' : '4');
     expect(chosen('Placement for new nodes')).toContain('Choose placement (optional)');
     if (placement === 'automatic') await choose('Placement for new nodes', 'automatic');
@@ -547,10 +549,37 @@ it.each(['unset', 'automatic', 'explicit'])(
   },
 );
 
+it('points a one-node cluster back to its reported count after an unsaved resize', async () => {
+  await open();
+  const resizeHint = 'Set the node count back to 1 before changing the engine.';
+  fill(COUNT, '2');
+  expect(field('Engine').getElement()).toHaveTextContent(resizeHint);
+  expect(screen.queryByText(MULTI_NODE_ENGINE_HINT)).not.toBeInTheDocument();
+
+  fill(COUNT, '1');
+  expect(screen.queryByText(resizeHint)).not.toBeInTheDocument();
+  await choose('Engine', 'redis');
+  await screen.findByText('Choose an engine version for redis.');
+  expect(input(COUNT)).toHaveAccessibleDescription('Changing the engine keeps the current node count.');
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('explains when the current count is missing without asking the user to resize', async () => {
+  read.mockResolvedValue(reply({ NumCacheNodes: undefined }));
+  await open();
+  const countHint = 'The emulator did not report the current node count. Refresh to check it.';
+  expect(input(COUNT)).toHaveAttribute('readonly');
+  expect(input(COUNT)).toHaveValue('');
+  expect(input(COUNT)).toHaveAccessibleDescription(countHint);
+  expect(field('Engine').getElement()).toHaveTextContent(countHint);
+  expect(screen.queryByText(MULTI_NODE_ENGINE_HINT)).not.toBeInTheDocument();
+});
+
 it.each(['redis', 'valkey'])('keeps the node count fixed for %s', async (engine) => {
   read.mockResolvedValue(reply({ Engine: engine, EngineVersion: engine === 'redis' ? '7.0.7' : '8.0.1' }));
   await open();
   expect(input(COUNT)).toHaveAttribute('readonly');
+  expect(input(COUNT)).toHaveAccessibleDescription('This screen changes the node count of Memcached clusters only.');
   expect(screen.queryByText('Placement for new nodes')).not.toBeInTheDocument();
   expect(save()).toBeDisabled();
 });
@@ -559,6 +588,7 @@ it('shrinks only with actual fresh nodes and exact confirmation, dropping an obs
   read.mockResolvedValue(reply({ NumCacheNodes: 2, CacheNodes: [...NODES] }));
   await open();
   fill(COUNT, '1');
+  expect(field('Engine').getElement()).toHaveTextContent(MULTI_NODE_ENGINE_HINT);
   expect(save()).toBeDisabled();
   await pick(REMOVE, '0002');
   expect(multi(REMOVE).findDropdown().findOptionByValue('0002')?.getElement()).toHaveTextContent('east-b · rebooting');
@@ -664,9 +694,13 @@ it.each([{ network: 'dual_stack' as const }, { network: undefined }])(
     expect(chosen('IP discovery')).toContain('ipv4');
     if (network === undefined) {
       expect(discovery).toBeDisabled();
+      expect(field('IP discovery').getElement()).toHaveTextContent(
+        'Check the subnet status under Security groups to change IP discovery.',
+      );
       await choose(TYPE, 'cache.small');
     } else {
       expect(discovery).toBeEnabled();
+      expect(field('IP discovery').getElement()).not.toHaveTextContent('Check the subnet status');
       await choose('IP discovery', 'ipv6');
     }
 
@@ -679,12 +713,34 @@ it.each([{ network: 'dual_stack' as const }, { network: undefined }])(
   },
 );
 
-it('explains a failed subnet read inside security groups and restores the picker on retry', async () => {
+it('points per-node placement to the subnet status under Security groups while it is blocked', async () => {
+  read.mockResolvedValue(reply({ CacheSubnetGroupName: 'east' }));
+  const subnetRead = deferred();
+  cache.mockImplementation((command, signal) =>
+    command instanceof DescribeCacheSubnetGroupsCommand ? subnetRead.promise : replyCache(command, signal),
+  );
+  await open();
+  fill(COUNT, '2');
+  await choose('Placement for new nodes', 'per-node');
+  expect(
+    screen.getByText('Check the subnet status under Security groups to choose availability zones.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Availability zone for new node 1')).not.toBeInTheDocument();
+  expect(save()).toBeDisabled();
+  expect(ec2).not.toHaveBeenCalled();
+});
+
+it('keeps focus on security groups across an in-flight retry, a repeat failure and recovery', async () => {
   read.mockResolvedValue(reply({ CacheSubnetGroupName: 'east', SecurityGroups: [{ SecurityGroupId: 'sg-a' }] }));
+  const failedRetry = deferred();
   const retryRead = deferred();
   const subnetRead = vi
     .fn()
     .mockRejectedValueOnce(refused('AccessDenied', 'The subnet group policy refused the read.', 403))
+    .mockImplementationOnce(async () => {
+      await failedRetry.promise;
+      throw refused('AccessDenied', 'The subnet group policy refused the read again.', 403);
+    })
     .mockReturnValueOnce(retryRead.promise);
   cache.mockImplementation((command, signal) =>
     command instanceof DescribeCacheSubnetGroupsCommand && command.input.Marker === undefined
@@ -692,28 +748,42 @@ it('explains a failed subnet read inside security groups and restores the picker
       : replyCache(command, signal),
   );
   await open();
-  const security = field(SECURITY);
-  const held = within(security.getElement() as HTMLElement);
-  const failure = await held.findByRole('alert');
-  expect(failure).toHaveTextContent('Could not read subnet group east.');
-  expect(failure).toHaveTextContent('Access denied');
-  expect(failure).toHaveTextContent('DescribeCacheSubnetGroups was refused: The subnet group policy refused the read.');
-  expect(security.getElement()).toHaveTextContent('Current: sg-a');
-  expect(security.findMultiselect()).toBeNull();
+  const group = screen.getByRole('group', { name: SECURITY });
+  const held = within(group);
+  const firstFailure = await held.findByRole('alert');
+  expect(firstFailure).toHaveTextContent('Could not read subnet group east.');
+  expect(firstFailure).toHaveTextContent('Access denied');
+  expect(firstFailure).toHaveTextContent(
+    'DescribeCacheSubnetGroups was refused: The subnet group policy refused the read.',
+  );
+  expect(group).toHaveTextContent('Current: sg-a');
+  expect(field(SECURITY).findMultiselect()).toBeNull();
 
   const retry = held.getByRole('button', { name: 'Retry' });
   expect(retry).toHaveAccessibleDescription('Could not read subnet group east.');
+  retry.focus();
   fireEvent.click(retry);
   expect(await held.findByRole('status')).toHaveTextContent('Reading subnet group east.');
-  expect(security.getElement()).toHaveTextContent('Current: sg-a');
-  expect(subnetRead).toHaveBeenCalledTimes(2);
+  expect(group).toHaveFocus();
+  expect(group).toHaveTextContent('Current: sg-a');
+
+  await act(async () => failedRetry.resolve(undefined));
+  expect(await held.findByRole('alert')).toHaveTextContent('The subnet group policy refused the read again.');
+  expect(group).toHaveFocus();
+  const retryAgain = held.getByRole('button', { name: 'Retry' });
+  retryAgain.focus();
+  fireEvent.click(retryAgain);
+  expect(await held.findByRole('status')).toHaveTextContent('Reading subnet group east.');
+  expect(group).toHaveFocus();
+  expect(subnetRead).toHaveBeenCalledTimes(3);
   expect(write).not.toHaveBeenCalled();
   expect(ec2).not.toHaveBeenCalled();
 
   await act(async () => retryRead.resolve({ CacheSubnetGroups: [], Marker: 'second' }));
   await waitFor(() => expect(multi(SECURITY).findTrigger().getElement()).toBeEnabled());
-  expect(screen.getByRole('button', { name: 'Remove sg-a' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  expect(held.getByRole('button', { name: 'Remove sg-a' })).toBeInTheDocument();
+  expect(held.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  expect(group).toHaveFocus();
   expect(ec2).not.toHaveBeenCalled();
 });
 

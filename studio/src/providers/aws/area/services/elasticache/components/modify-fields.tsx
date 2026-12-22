@@ -7,7 +7,7 @@ import Input from '@cloudscape-design/components/input';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useId, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ChoiceMultiselect } from '../../../components/choice-multiselect';
@@ -19,6 +19,7 @@ import { useHeldChoice } from '../../../components/held-choice';
 import { nameIdentity } from '../../../components/name-identity';
 import { useFollow } from '../../../components/use-follow';
 import { OPERATIONS, type CacheCluster } from '../api';
+import { isMemcached } from '../choice-api';
 import { clusterChoiceSource } from '../choice-sources';
 import { LIST_NODE_TYPES, listNodeTypes } from '../modify-api';
 import { COUNT_RULE, ZONE_RULE, type useModifyFields } from '../modify-fields';
@@ -34,6 +35,27 @@ import { ReadValue } from './read-value';
 type Fields = ReturnType<typeof useModifyFields>;
 type SectionProps = { connection: AreaConnection; cluster: CacheCluster; fields: Fields };
 type ComparableValue = string | boolean | number | undefined;
+
+const NODE_COUNT_NOT_REPORTED = 'The emulator did not report the current node count. Refresh to check it.';
+const RESIZE_SCOPE = 'This screen changes the node count of Memcached clusters only.';
+
+function engineHoldReason(count: number | undefined, fields: Fields): string | undefined {
+  if (count === undefined) return NODE_COUNT_NOT_REPORTED;
+  if (count !== 1) {
+    return fields.resize
+      ? 'Engine changes need a one-node cluster. Save a node count of 1 first, then change the engine.'
+      : `Engine changes need a one-node cluster. ${RESIZE_SCOPE}`;
+  }
+  if (fields.added > 0 || fields.removed > 0) {
+    return 'Set the node count back to 1 before changing the engine.';
+  }
+}
+
+function nodeCountHint(cluster: CacheCluster, fields: Fields): string {
+  if (fields.engine.engineChanged) return 'Changing the engine keeps the current node count.';
+  if (!isMemcached(cluster.Engine)) return RESIZE_SCOPE;
+  return fields.resize ? COUNT_RULE : NODE_COUNT_NOT_REPORTED;
+}
 
 function ComparedField({
   current,
@@ -111,7 +133,7 @@ export function ModifyConfiguration({ connection, cluster, fields }: SectionProp
             connection={connection}
             start={engine.start.engine}
             value={engine.engine}
-            disabled={cluster.NumCacheNodes !== 1 || fields.added > 0 || fields.removed > 0}
+            held={engineHoldReason(cluster.NumCacheNodes, fields)}
             onChange={engine.selectEngine}
           />
         </ComparedField>
@@ -207,17 +229,7 @@ export function ModifyNodes({
     <Container header={<Header variant="h2">Cache nodes</Header>}>
       <SpaceBetween size="m">
         <ComparedField current={cluster.NumCacheNodes} pending={pending?.NumCacheNodes}>
-          <FormField
-            label="Node count"
-            constraintText={
-              fields.engine.engineChanged
-                ? 'Changing the engine keeps the current node count.'
-                : fields.resize
-                  ? COUNT_RULE
-                  : undefined
-            }
-            errorText={fields.countError}
-          >
+          <FormField label="Node count" constraintText={nodeCountHint(cluster, fields)} errorText={fields.countError}>
             <Input
               value={fields.countText}
               onChange={({ detail }) => fields.changeCount(detail.value)}
@@ -233,7 +245,9 @@ export function ModifyNodes({
               <>
                 <Box>{ZONE_RULE}</Box>
                 {fields.subnetBlocked ? (
-                  <Box color="text-body-secondary">Resolve the current subnet group to choose availability zones.</Box>
+                  <Box color="text-body-secondary">
+                    Check the subnet status under Security groups to choose availability zones.
+                  </Box>
                 ) : (
                   <>
                     <OrderedZoneFields
@@ -331,11 +345,13 @@ function HeldSecurityGroups({
   subnetName,
   current,
   subnetCheck,
+  onRetry,
 }: {
   connection: AreaConnection;
   subnetName: string;
   current: string | undefined;
   subnetCheck: Fields['subnetCheck'];
+  onRetry: () => void;
 }) {
   const name = nameIdentity(subnetName);
   return (
@@ -345,12 +361,7 @@ function HeldSecurityGroups({
           Current: <ReadValue value={current} />
         </Box>
         {subnetCheck.failure !== undefined ? (
-          <HeldSubnetFailure
-            connection={connection}
-            name={name}
-            failure={subnetCheck.failure}
-            onRetry={subnetCheck.retry}
-          />
+          <HeldSubnetFailure connection={connection} name={name} failure={subnetCheck.failure} onRetry={onRetry} />
         ) : subnetCheck.checking ? (
           <StatusIndicator type="loading" nativeAttributes={{ role: 'status' }}>
             Reading subnet group {name}. Security groups can be changed once it loads.
@@ -366,6 +377,13 @@ function HeldSecurityGroups({
 export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
   const { subnet, subnetCheck, subnetBlocked, discoveryBlocked, groupCheck } = fields;
   const subnetName = cluster.CacheSubnetGroupName;
+  const securitySection = useRef<HTMLDivElement>(null);
+
+  function handleSubnetRetry() {
+    // The field's contents swap during the read. Its enclosing group is a stable focus target.
+    securitySection.current?.focus({ preventScroll: true });
+    subnetCheck.retry();
+  }
   const securityIds = cluster.SecurityGroups?.map(({ SecurityGroupId }) => SecurityGroupId)
     .filter(Boolean)
     .join(', ');
@@ -377,25 +395,28 @@ export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
           {' · Network type: '}
           <ReadValue value={cluster.NetworkType} />
         </Box>
-        {subnetBlocked && subnetName !== undefined ? (
-          <HeldSecurityGroups
-            connection={connection}
-            subnetName={subnetName}
-            current={securityIds}
-            subnetCheck={subnetCheck}
-          />
-        ) : (
-          <ComparedField current={securityIds}>
-            <SecurityGroupsField
+        <div ref={securitySection} role="group" aria-label="Security groups" tabIndex={-1}>
+          {subnetBlocked && subnetName !== undefined ? (
+            <HeldSecurityGroups
               connection={connection}
-              creating={false}
-              vpcId={subnet?.VpcId}
-              value={fields.groups}
-              error={fields.groupError}
-              onChange={fields.setGroups}
+              subnetName={subnetName}
+              current={securityIds}
+              subnetCheck={subnetCheck}
+              onRetry={handleSubnetRetry}
             />
-          </ComparedField>
-        )}
+          ) : (
+            <ComparedField current={securityIds}>
+              <SecurityGroupsField
+                connection={connection}
+                creating={false}
+                vpcId={subnet?.VpcId}
+                value={fields.groups}
+                error={fields.groupError}
+                onChange={fields.setGroups}
+              />
+            </ComparedField>
+          )}
+        </div>
         <ChoiceFailure
           connection={connection}
           failure={groupCheck.failure}
@@ -408,7 +429,9 @@ export function ModifyNetwork({ connection, cluster, fields }: SectionProps) {
             network={cluster.NetworkType}
             subnet={subnet}
             value={fields.discovery}
-            disabled={discoveryBlocked}
+            blockedReason={
+              discoveryBlocked ? 'Check the subnet status under Security groups to change IP discovery.' : undefined
+            }
             onChange={fields.setDiscovery}
           />
         </ComparedField>

@@ -115,19 +115,20 @@ export function DiscoveryField({
   value,
   onChange,
   creating,
-  disabled = false,
+  blockedReason,
 }: {
   network: NetworkType | undefined;
   subnet?: SubnetGroupChoice | undefined;
   value: IpDiscovery | undefined;
   onChange: (value: IpDiscovery | undefined) => void;
   creating: boolean;
-  disabled?: boolean;
+  blockedReason?: string | undefined;
 }) {
   return (
     <FormOptionField
       label={creating ? 'IP discovery - optional' : 'IP discovery'}
-      disabled={disabled}
+      disabled={blockedReason !== undefined}
+      description={blockedReason}
       keepUnlisted={!creating}
       placeholder={creating ? undefined : 'Choose IP discovery'}
       options={DISCOVERY.filter(({ value }) => discoveryTypesFor(network, subnet).includes(value))}

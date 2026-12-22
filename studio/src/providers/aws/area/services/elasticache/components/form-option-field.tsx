@@ -11,6 +11,7 @@ export function FormOptionField<T extends string>({
   value,
   onChange,
   error,
+  description,
   disabled = false,
   keepUnlisted = false,
   placeholder,
@@ -21,6 +22,7 @@ export function FormOptionField<T extends string>({
   value: T | undefined;
   onChange: (value: T | undefined) => void;
   error?: string | undefined;
+  description?: string | undefined;
   disabled?: boolean;
   keepUnlisted?: boolean;
   placeholder?: string | undefined;
@@ -29,7 +31,7 @@ export function FormOptionField<T extends string>({
     options.find((row) => row.value === value) ??
     (keepUnlisted && value !== undefined ? { value, label: value, description: NOT_IN_LIST } : (fixed ?? null));
   return (
-    <FormField label={label} {...optional({ errorText: error })}>
+    <FormField label={label} description={description} {...optional({ errorText: error })}>
       <SpaceBetween size="xxs">
         <Select
           ariaLabel={label}

@@ -13,17 +13,23 @@ type FieldProps<T> = {
   onChange: (value: T | undefined) => void;
   error?: string | undefined;
   start?: T | undefined;
-  disabled?: boolean | undefined;
 };
 
-export function EngineField({ connection, value, onChange, error, start, disabled }: FieldProps<EngineChoice>) {
+export function EngineField({
+  connection,
+  value,
+  onChange,
+  error,
+  start,
+  held,
+}: FieldProps<EngineChoice> & { held?: string | undefined }) {
   const source = useHeldChoice(engineChoices(connection.engineOrigin), start, value, (a, b) => a.Engine === b.Engine);
   return (
     <FormField label="Engine" {...optional({ errorText: error })}>
       <ChoiceSelect
         connection={connection}
         source={source}
-        held={disabled ? 'Engine changes require one cache node.' : undefined}
+        held={held}
         things="engines"
         none="No engines available"
         placeholder="Choose engine"
