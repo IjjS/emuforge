@@ -10,6 +10,7 @@ import { IAMClient, type ListRolesCommand } from '@aws-sdk/client-iam';
 import { LambdaClient, type ListFunctionsCommand } from '@aws-sdk/client-lambda';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
@@ -410,6 +411,27 @@ it('keeps submit focused and prevents repeated create while pending', async () =
   fireEvent.click(submit);
   expect(submit).toHaveFocus();
   expect(create).toHaveBeenCalledOnce();
+  await act(() => pending.resolve(EMPTY));
+  await expectCreated();
+});
+
+it('keeps Name focused and sends one create when Enter is repeated during submission', async () => {
+  const user = userEvent.setup();
+  const pending = hold();
+  create.mockReturnValueOnce(pending.promise);
+  await openCreate();
+  const name = field('Name');
+  await user.type(name, NAME);
+  expect(name).toHaveFocus();
+
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(name).toHaveAttribute('readonly'));
+  expect(name).toBeEnabled();
+  expect(name).toHaveFocus();
+  await user.keyboard('{Enter}{Enter}');
+  expect(name).toHaveFocus();
+  expect(create).toHaveBeenCalledOnce();
+
   await act(() => pending.resolve(EMPTY));
   await expectCreated();
 });
