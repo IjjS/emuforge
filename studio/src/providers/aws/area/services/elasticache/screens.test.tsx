@@ -161,6 +161,7 @@ it('navigates from the list to an encoded cluster ID and restores the dismissed 
   expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ElastiCache', 'Cache clusters']);
   press('Close the local emulator notice');
   const link = await screen.findByRole('link', { name: id });
+  expect(createWrapper().findPagination()).toBeNull();
   expect(link).toHaveAttribute('href', `${CLUSTERS_PATH}/cluster/west%2Fblue%252F`);
   fireEvent.click(link);
   await screen.findByRole('heading', { level: 1, name: id });
@@ -261,7 +262,7 @@ it('refreshes from the first page and ignores an outstanding later page', async 
   await act(() => later.resolve(page([{ CacheClusterId: 'obsolete' }], 'stale-marker')));
   expect(list.mock.calls[1]?.[1].aborted).toBe(true);
   expect(screen.queryByRole('link', { name: 'obsolete' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Next page' })).toHaveAttribute('aria-disabled', 'true');
+  expect(createWrapper().findPagination()).toBeNull();
   expect(listInputs()).toEqual([{ MaxRecords: 20 }, { MaxRecords: 20, Marker: 'next' }, { MaxRecords: 20 }]);
 });
 
@@ -284,7 +285,7 @@ it('renders the current cluster, nested pending values and actual nodes with cop
       IpDiscovery: 'ipv6',
       TransitEncryptionEnabled: false,
       TransitEncryptionMode: 'preferred',
-      AtRestEncryptionEnabled: false,
+      AtRestEncryptionEnabled: true,
       AuthTokenEnabled: false,
       AuthTokenLastModifiedDate: new Date('2026-12-13T14:00:00Z'),
       CacheParameterGroup: {
@@ -371,7 +372,8 @@ it('renders the current cluster, nested pending values and actual nodes with cop
     expect(content.getByText(value)).toBeInTheDocument();
   expect(fieldValue('Created')).toHaveTextContent(/December 11, 2026/);
   expect(fieldValue('Auth token last changed')).toHaveTextContent(/December 13, 2026/);
-  expect(content.getAllByText('false')).toHaveLength(4);
+  expect(content.getAllByText('Disabled')).toHaveLength(3);
+  expect(fieldValue('At-rest encryption')).toHaveTextContent(/^Enabled$/);
   expect(content.getByRole('table', { name: 'Pending log delivery' })).toHaveTextContent(
     /slow-log.*json.*cloudwatch-logs.*cache-logs.*engine-log.*text.*kinesis-firehose.*cache-stream/,
   );
@@ -388,6 +390,7 @@ it.each(['creating', 'deleting'])('shows %s without inventing nodes, a type, or 
       CacheClusterStatus: status,
       NumCacheNodes: 2,
       ConfigurationEndpoint: { Address: 'cache.demo.test' },
+      CacheParameterGroup: status === 'creating' ? { CacheNodeIdsToReboot: [] } : undefined,
     }),
   );
   renderApp(detail('demo'));
@@ -395,9 +398,11 @@ it.each(['creating', 'deleting'])('shows %s without inventing nodes, a type, or 
   expect(screen.getByText(status)).toBeInTheDocument();
   expect(screen.getByText('No nodes reported')).toBeInTheDocument();
   expect(within(screen.getByRole('table', { name: 'Cache nodes' })).queryAllByRole('rowheader')).toHaveLength(0);
-  for (const label of ['Node type', 'Configuration port']) {
+  for (const label of ['Node type', 'Configuration port', 'Auth token enabled']) {
     expect(fieldValue(label)).toHaveTextContent(/^-$/);
   }
+  const rebootList = screen.getByRole('heading', { name: 'Nodes needing reboot' }).parentElement?.nextElementSibling;
+  expect(rebootList).toHaveTextContent(status === 'creating' ? /^None$/ : /^-$/);
   expect(screen.getByText('Tags are unavailable because the cluster has no ARN.')).toBeInTheDocument();
   expect(tags).not.toHaveBeenCalled();
 });
