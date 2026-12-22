@@ -132,6 +132,7 @@ export function ReshardDialog({
   const parentError = attempted && parent === undefined;
   const neighborError = attempted && parent !== undefined && adjacent === undefined && !checking;
   const keyError = attempted && canSplit && !keyValid;
+  const keyConstraint = parent === undefined ? 'Choose a shard first.' : splitRule;
   const disabled =
     endpoint === undefined ||
     unavailableReason !== undefined ||
@@ -209,7 +210,7 @@ export function ReshardDialog({
           {split ? (
             <FormField
               label="New starting hash key"
-              constraintText={splitRule}
+              constraintText={keyError ? undefined : keyConstraint}
               errorText={keyError ? splitRule : undefined}
             >
               <Input
