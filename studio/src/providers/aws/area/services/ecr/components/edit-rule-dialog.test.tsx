@@ -153,13 +153,16 @@ it('reads exactly the selected prefix and initializes from the matching fresh an
   expect(withinModal().getByText(prefix)).toBeInTheDocument();
   const credential = choice(0).findTrigger().getElement();
   const role = choice(1).findTrigger().getElement();
-  expect(credential.textContent).toBe(firstSecret.Name);
-  expect(role.textContent).toBe(firstRole.RoleName);
+  expect(credential.textContent).toBe('Stored credential');
+  expect(role.textContent).toBe('Stored role');
   expect(credential).toHaveAccessibleDescription(expect.stringContaining(firstSecret.ARN));
   expect(credential).toHaveAccessibleDescription(
     expect.stringContaining('Lists secrets whose names start with ecr-pullthroughcache/.'),
   );
   expect(credential).toHaveAccessibleDescription(expect.stringContaining('A stored credential can only be replaced.'));
+  expect(role).toHaveAccessibleDescription(firstRole.Arn);
+  choice(1).openDropdown();
+  await waitFor(() => expect(role.textContent).toBe(firstRole.RoleName));
   expect(role).toHaveAccessibleDescription(firstRole.Arn);
   expectUnchangedSave();
   expect(save).not.toHaveBeenCalled();
