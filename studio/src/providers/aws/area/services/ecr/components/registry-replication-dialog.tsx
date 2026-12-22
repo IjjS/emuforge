@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { PUT_REPLICATION } from '../registry-replication-api';
 import {
   replicationDraft,
   replicationInput,
@@ -52,6 +53,7 @@ export function ReplicationDialog({
   const changed = JSON.stringify(replicationInput(start)) !== JSON.stringify(input);
   const valid = validReplicationRules(value);
   const unavailable = writeFailure?.kind === 'not-implemented';
+  const unavailableReason = unavailable ? `${PUT_REPLICATION} is not implemented by the emulator.` : undefined;
   const canSave = ready && changed && valid && !unavailable;
 
   useEffect(() => {
@@ -98,7 +100,7 @@ export function ReplicationDialog({
               <Button
                 variant="primary"
                 disabled={word !== 'clear' || !canSave}
-                disabledReason={unavailable ? 'PutReplicationConfiguration is unavailable.' : undefined}
+                disabledReason={unavailableReason}
                 loading={pending}
                 loadingText="Clearing replication rules"
                 onClick={handleClear}
@@ -109,7 +111,7 @@ export function ReplicationDialog({
               <Button
                 variant="primary"
                 disabled={!canSave}
-                disabledReason={unavailable ? 'PutReplicationConfiguration is unavailable.' : undefined}
+                disabledReason={unavailableReason}
                 loading={pending}
                 loadingText="Saving changes"
                 onClick={handleSave}
