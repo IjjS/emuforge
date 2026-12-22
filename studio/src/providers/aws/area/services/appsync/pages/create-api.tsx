@@ -4,7 +4,7 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import Form from '@cloudscape-design/components/form';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -57,6 +57,7 @@ export function ApiForm({
   const unchangedId = useId();
   const inFlight = useRef(false);
   const fields = useRef<AppSyncFieldsRef>(null);
+  const failureFeedback = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState(initial);
   const [tried, setTried] = useState(false);
   const [discard, setDiscard] = useState(false);
@@ -65,6 +66,10 @@ export function ApiForm({
   const unchanged = mode === 'edit' && !changed;
   const unavailable = failure?.kind === 'not-implemented';
   const validation = tried ? validateDraft(draft, initial, mode) : undefined;
+
+  useEffect(() => {
+    if (failure !== undefined) failureFeedback.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+  }, [failure]);
 
   function handleCancel() {
     if (inFlight.current) return;
@@ -149,7 +154,11 @@ export function ApiForm({
             validation={validation}
             onChange={setDraft}
           />
-          {failure && <ActionFeedback failure={failure} />}
+          {failure && (
+            <div ref={failureFeedback}>
+              <ActionFeedback failure={failure} />
+            </div>
+          )}
         </SpaceBetween>
       </Form>
       {mode === 'create' && (
