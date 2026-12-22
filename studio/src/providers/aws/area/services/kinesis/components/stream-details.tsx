@@ -6,6 +6,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import type { ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { CopyValue } from '../../../components/copy-value';
@@ -24,7 +25,7 @@ function fixed(value: string | number | undefined) {
   return <ValueText kind="fixed" value={value?.toString()} none="-" />;
 }
 
-export function StreamDetails({ stream }: { stream: Stream }) {
+export function StreamDetails({ stream, encryptionActions }: { stream: Stream; encryptionActions?: ReactNode }) {
   const { status, consumerCount } = stream;
   const encryption = encryptionDetails(stream.encryptionType, stream.keyId);
   return (
@@ -78,7 +79,8 @@ export function StreamDetails({ stream }: { stream: Stream }) {
               value: (
                 <SpaceBetween size="xxs">
                   {fixed(encryption.label)}
-                  {encryption.key !== undefined && <ValueText kind="address" value={encryption.key} />}
+                  {encryption.key !== undefined && <CopyValue label="key ID" value={encryption.key} />}
+                  {encryptionActions}
                 </SpaceBetween>
               ),
             },

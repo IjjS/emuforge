@@ -26,6 +26,9 @@ interface StreamChangeDialogProps extends Omit<StreamChangeProps, 'name'> {
   canSave: boolean;
   save: (endpoint: string, signal: AbortSignal) => Promise<string | undefined>;
   partialFailure?: string | undefined;
+  showPartialFailureReason?: boolean;
+  submitLabel?: string;
+  onFailure?: (failure: RequestFailure) => void;
   fields: (pending: boolean) => ReactNode;
 }
 
@@ -38,6 +41,9 @@ export function StreamChangeDialog({
   canSave,
   save,
   partialFailure,
+  showPartialFailureReason = false,
+  submitLabel = 'Save',
+  onFailure,
   fields,
 }: StreamChangeDialogProps) {
   const formId = useId();
@@ -59,7 +65,11 @@ export function StreamChangeDialog({
       const message = await save(endpoint, signal);
       if (!signal.aborted && message !== undefined) onSaved(message);
     } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, operation));
+      if (!signal.aborted) {
+        const refusal = failureOf(error, operation);
+        setFailure(refusal);
+        onFailure?.(refusal);
+      }
     } finally {
       inFlight.current = false;
       if (!signal.aborted) setPending(false);
@@ -83,7 +93,7 @@ export function StreamChangeDialog({
               Cancel
             </Button>
             <Button variant="primary" disabled={unavailable} loading={pending} form={formId} formAction="submit">
-              Save
+              {submitLabel}
             </Button>
           </SpaceBetween>
         </Box>
@@ -99,14 +109,15 @@ export function StreamChangeDialog({
         <SpaceBetween size="m">
           {fields(pending)}
           {partialFailure !== undefined && <Alert type="error">{partialFailure}</Alert>}
-          {item !== undefined && (partialFailure === undefined || failure?.kind === 'not-implemented') && (
-            <Alert header={item.header} type={item.type === 'info' ? 'info' : 'error'}>
-              {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
-                <>{failure.operation} got no answer. </>
-              )}
-              {item.content}
-            </Alert>
-          )}
+          {item !== undefined &&
+            (partialFailure === undefined || showPartialFailureReason || failure?.kind === 'not-implemented') && (
+              <Alert header={item.header} type={item.type === 'info' ? 'info' : 'error'}>
+                {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
+                  <>{failure.operation} got no answer. </>
+                )}
+                {item.content}
+              </Alert>
+            )}
         </SpaceBetween>
       </form>
     </AreaModal>
