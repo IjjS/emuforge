@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { NameText } from '../../../components/name-text';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -21,15 +22,16 @@ export function DeleteRecordDialog({ endpoint, zoneId, row, onChanged, onDismiss
   const pageSignal = usePageSignal();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const unavailable = failure?.kind === 'not-implemented';
   const item = failure && actionFailureItem(failure, CHANGE_RECORDS, endpoint);
   const feedback = item && (
-    <div role="alert">
+    <DialogRefusal occurrence={refusal}>
       <Alert type={item.type} header={item.header}>
         {item.content}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
 
   async function handleConfirm() {
@@ -37,14 +39,14 @@ export function DeleteRecordDialog({ endpoint, zoneId, row, onChanged, onDismiss
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       const result = await changeRecord(endpoint, zoneId, 'DELETE', row.set, signal);
       if (signal.aborted) return;
       if (result.kind === 'changed') onChanged(row.name, row.type);
-      else setFailure(result.failure);
+      else setRefusal({ failure: result.failure });
     } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, CHANGE_RECORDS));
+      if (!signal.aborted) setRefusal({ failure: failureOf(error, CHANGE_RECORDS) });
     } finally {
       inFlight.current = false;
       if (!signal.aborted) setPending(false);

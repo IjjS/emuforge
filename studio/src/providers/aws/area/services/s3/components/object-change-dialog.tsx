@@ -1,3 +1,5 @@
+import '../../../styles/emulator-line.css';
+
 import Alert, { type AlertProps } from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
@@ -312,6 +314,13 @@ export function ObjectChangeDialog({
         </Box>
       }
     >
+      <div className="aws-area-announcer" role="status" aria-atomic="true">
+        {feedback?.focus === false && view !== undefined && (
+          <>
+            {view.header} {view.detail}
+          </>
+        )}
+      </div>
       <SpaceBetween size="m">
         {sourceKeyError && <Alert type="error">This object key contains a . or .. path segment.</Alert>}
         {view !== undefined && (

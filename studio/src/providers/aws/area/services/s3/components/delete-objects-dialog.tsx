@@ -7,6 +7,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
@@ -234,12 +235,14 @@ export function DeleteObjectsDialog({
           {FINALITY[finality]}
         </Box>
         {failed !== undefined && (
-          <Alert type="error" header={failed.header}>
-            <SpaceBetween size="xxs">
-              {failed.detail !== undefined && <div>{failed.detail}</div>}
-              <div>{deletedBeforeText(failed.deleted)}</div>
-            </SpaceBetween>
-          </Alert>
+          <DialogRefusal occurrence={failed}>
+            <Alert type="error" header={failed.header}>
+              <SpaceBetween size="xxs">
+                {failed.detail !== undefined && <div>{failed.detail}</div>}
+                <div>{deletedBeforeText(failed.deleted)}</div>
+              </SpaceBetween>
+            </Alert>
+          </DialogRefusal>
         )}
         <FormField label='To confirm, type "delete"'>
           <Input
