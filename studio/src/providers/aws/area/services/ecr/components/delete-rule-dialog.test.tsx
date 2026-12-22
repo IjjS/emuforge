@@ -111,7 +111,9 @@ it('names the missing rule and allows dismissal to refresh', async () => {
   drop.mockResolvedValueOnce({ kind: 'not-found' });
   const { action, body, confirm, dismissed, onDeleted } = await open();
   confirm();
-  expect(await body.findByRole('alert')).toHaveTextContent(`Rule ${prefix} not found`);
+  expect(
+    await body.findByRole('group', { name: (name) => name.includes(`Rule ${prefix} not found`) }),
+  ).toHaveTextContent(`Rule ${prefix} not found`);
   expect(body.getByText('Close this dialog, then refresh the list.')).toBeInTheDocument();
   expect(action).toBeDisabled();
   fireEvent.click(body.getByRole('button', { name: 'Cancel' }));
@@ -125,7 +127,8 @@ it('keeps exact input and renders a literal refusal with the operation', async (
   );
   const { action, body, field, confirm, onDeleted } = await open();
   confirm();
-  const alert = await body.findByRole('alert');
+  const alert = await body.findByRole('group', { name: (name) => name.includes(DELETE_RULE) });
+  expect(alert).toHaveFocus();
   expect(alert).toHaveTextContent(DELETE_RULE);
   expect(alert).toHaveTextContent('ServerException: <refused>');
   expect(field).toHaveValue(prefix);
@@ -137,7 +140,8 @@ it('reports the 501 and disables confirmation', async () => {
   drop.mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: DELETE_RULE }));
   const { action, body, confirm, onUnavailable, onDeleted } = await open();
   confirm();
-  const alert = await body.findByRole('alert');
+  const alert = await body.findByRole('group', { name: /Not implemented by the emulator/ });
+  expect(alert).toHaveFocus();
   expect(alert).toHaveTextContent('Not implemented by the emulator');
   expect(alert).toHaveTextContent(DELETE_RULE);
   expect(action).toBeDisabled();

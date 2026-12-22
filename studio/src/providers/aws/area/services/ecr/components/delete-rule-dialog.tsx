@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
@@ -31,18 +32,19 @@ export function DeleteRuleDialog({
   const client = useQueryClient();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
-  const [missing, setMissing] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [missing, setMissing] = useState<{ kind: 'not-found' }>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const unavailable = failure?.kind === 'not-implemented';
   const item = failure && actionFailureItem(failure, DELETE_RULE, endpoint);
   const feedback = item && (
-    <div role="alert">
+    <DialogRefusal occurrence={refusal}>
       <Alert type={item.type} header={item.header}>
         {failure.kind === 'engine-did-not-answer' && `${DELETE_RULE} failed. Check the engine. `}
         {failure.kind === 'emulator-did-not-answer' && `${DELETE_RULE} failed. Check the emulator. `}
         {item.content}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
 
   async function handleConfirm() {
@@ -50,13 +52,13 @@ export function DeleteRuleDialog({
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       onSubmitting();
       const result = await deleteRule(endpoint, prefix, signal);
       if (signal.aborted) return;
       if (result.kind === 'not-found') {
-        setMissing(true);
+        setMissing(result);
         return;
       }
       await invalidateRuleQueries(client, endpoint, prefix);
@@ -64,7 +66,7 @@ export function DeleteRuleDialog({
     } catch (error) {
       if (signal.aborted) return;
       const refusal = failureOf(error, DELETE_RULE);
-      setFailure(refusal);
+      setRefusal({ failure: refusal });
       if (refusal.kind === 'not-implemented') onUnavailable();
     } finally {
       if (!signal.aborted) {
@@ -75,7 +77,7 @@ export function DeleteRuleDialog({
   }
 
   const missingFeedback = missing ? (
-    <div role="alert">
+    <DialogRefusal occurrence={missing}>
       <Alert
         type="error"
         header={
@@ -86,7 +88,7 @@ export function DeleteRuleDialog({
       >
         Close this dialog, then refresh the list.
       </Alert>
-    </div>
+    </DialogRefusal>
   ) : undefined;
 
   return (

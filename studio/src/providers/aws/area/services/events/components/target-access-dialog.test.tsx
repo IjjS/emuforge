@@ -205,6 +205,7 @@ it('prevents duplicate submit and shows an external grant without claiming a new
 
   await act(async () => pending.resolve({ kind: 'allowed' }));
   expect(dialog.getByText('Allowed for this rule')).toBeVisible();
+  expect(dialog.queryByRole('group', { name: /Allowed for this rule/ })).not.toBeInTheDocument();
   expect(dialog.queryByRole('button', allowName)).toBeNull();
   expect(onConfirmed).not.toHaveBeenCalled();
 });
@@ -225,6 +226,7 @@ it.each([
     fireEvent.click(await dialog.findByRole('button', allowName));
     await dialog.findByText(message === refused ? 'Could not save permission for' : message, { exact: false });
     expect(view).toHaveTextContent(message);
+    expect(dialog.getByRole('group', { name: (name) => name.includes(message) })).toHaveFocus();
     expect(displayedValues(view)['Target ID']).toBe(target.targetId);
     expect(dialog.queryByRole('button', allowName)).toBeNull();
     fireEvent.click(dialog.getByRole('button', checkName));
@@ -235,6 +237,29 @@ it.each([
     expect(onDismiss).not.toHaveBeenCalled();
   },
 );
+
+it('announces an identical permission refusal once after each deliberate save', async () => {
+  allow.mockResolvedValue({ kind: 'refused', failure: denial });
+  const { dialog, view } = await open();
+  let announcements = 0;
+  view.addEventListener('focusin', ({ target }) => {
+    if (target instanceof HTMLElement && target.getAttribute('role') === 'group') announcements++;
+  });
+  for (const count of [1, 2]) {
+    fireEvent.click(await dialog.findByRole('button', allowName));
+    const feedback = await dialog.findByRole('group', {
+      name: /Could not save permission for orders-target.*Access denied.*Target policy refused/,
+    });
+    expect(feedback).toHaveFocus();
+    expect(announcements).toBe(count);
+    expect(allow).toHaveBeenCalledTimes(count);
+    const check = dialog.getByRole('button', checkName);
+    check.focus();
+    fireEvent.click(check);
+    expect(await dialog.findByRole('button', allowName)).toBeEnabled();
+    expect(announcements).toBe(count);
+  }
+});
 
 const failures = [
   [{ kind: 'access-denied', operation: 'GetQueueAttributes', message: 'Policy read blocked' }, 'Policy read blocked'],
@@ -258,6 +283,7 @@ it.each([
   const { dialog, onConfirmed, view } = await open();
   if (phase !== 'read') fireEvent.click(await dialog.findByRole('button', allowName));
   await dialog.findByText(detail, { exact: false });
+  if (phase !== 'read') expect(dialog.getByRole('group', { name: (name) => name.includes(detail) })).toHaveFocus();
   if (phase === 'save') expect(view).toHaveTextContent(refused);
   if (phase === 'verification') expect(view).toHaveTextContent(unconfirmed);
   if (failure.kind === 'not-implemented') {

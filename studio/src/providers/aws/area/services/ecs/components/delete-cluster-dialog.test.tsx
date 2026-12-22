@@ -107,7 +107,8 @@ describe('"Delete cluster {name}?"', () => {
     open();
     const dialog = await screen.findByRole('dialog');
     confirm(dialog);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: /The emulator did not delete the cluster/ });
+    expect(alert).toHaveFocus();
     expect(text(alert)).toContain('The emulator did not delete the cluster.');
     expect(text(alert)).toContain('ClusterContainsTasksException');
     expect(text(alert)).toContain('The Cluster cannot be deleted while Tasks are active.');

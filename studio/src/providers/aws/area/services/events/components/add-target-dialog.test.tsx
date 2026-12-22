@@ -4,7 +4,7 @@ import { LambdaClient, ListFunctionsCommand } from '@aws-sdk/client-lambda';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -209,6 +209,7 @@ it.each(['request', 'entry'])('keeps the entered fields and the reason after a r
   write.mockRejectedValueOnce(error);
   const { dialog, input, onAdded } = await openAndSubmit();
   await waitFor(() => expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent('Write refused'));
+  expect(within(dialog.getElement()).getByRole('group', { name: /PutTargets failed.*Write refused/ })).toHaveFocus();
   expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent('PutTargets');
   expect(input).toHaveValue('delivery');
   expect(dialog.findContent().findAllSelects()[1]?.findTrigger().getElement()).toHaveTextContent('Orders');
@@ -236,6 +237,9 @@ it('keeps the dialog open and skips the write when the save read answers 501', a
     expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent('Not implemented by the emulator'),
   );
   expect(dialog.findContent().findAlert()?.getElement()).toHaveTextContent('ListTargetsByRule');
+  expect(
+    within(dialog.getElement()).getByRole('group', { name: /Not implemented by the emulator.*ListTargetsByRule/ }),
+  ).toHaveFocus();
   expect(input).toHaveValue('delivery');
   expect(write).not.toHaveBeenCalled();
   expect(onUnavailable).not.toHaveBeenCalled();

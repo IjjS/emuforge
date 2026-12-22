@@ -24,6 +24,7 @@ export function DeleteV2StageDialog({
   onClose: () => void;
 }) {
   const [typed, setTyped] = useState('');
+  const [submission, setSubmission] = useState(0);
   const remove = useDeleteV2Stage(apiId, endpoint, onDeleted);
   const canDelete = typed === stageName && remove.available;
 
@@ -33,6 +34,7 @@ export function DeleteV2StageDialog({
 
   function handleDelete() {
     if (!canDelete || remove.isPending) return;
+    setSubmission((previous) => previous + 1);
     remove.submit(stageName);
   }
 
@@ -77,7 +79,7 @@ export function DeleteV2StageDialog({
             }}
           />
         </FormField>
-        {remove.failure && <RestChangeFailure failure={remove.failure} endpoint={endpoint} />}
+        {remove.failure && <RestChangeFailure failure={remove.failure} endpoint={endpoint} submission={submission} />}
       </SpaceBetween>
     </AreaModal>
   );

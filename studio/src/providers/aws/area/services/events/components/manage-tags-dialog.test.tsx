@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -174,6 +174,7 @@ it('keeps the operation and reason in the dialog when removals are refused', asy
   save.click();
   await waitFor(() => expect(modal.findContent().findAlert()?.getElement()).toHaveTextContent('UntagResource failed'));
   expect(modal.findContent().findAlert()?.getElement()).toHaveTextContent('Tags refused');
+  expect(within(modal.getElement()).getByRole('group', { name: /UntagResource failed.*Tags refused/ })).toHaveFocus();
   expect(onSaved).not.toHaveBeenCalled();
   expect(onDismiss).not.toHaveBeenCalled();
 });
@@ -194,6 +195,11 @@ it('shows a partial save and retries only the missing edits alongside outside ch
     );
     expect(alerts[1]?.getElement()).toHaveTextContent('TagResource failed');
     expect(alerts[1]?.getElement()).toHaveTextContent('Tags refused');
+    expect(
+      within(modal.getElement()).getByRole('group', {
+        name: /removed tags were saved.*TagResource failed.*Tags refused/,
+      }),
+    ).toHaveFocus();
     expect(listTags).toHaveBeenCalledTimes(2);
     expect(save.getElement()).toBeEnabled();
   });

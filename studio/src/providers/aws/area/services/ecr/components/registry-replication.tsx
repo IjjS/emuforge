@@ -100,10 +100,10 @@ function ReplicationSection({ connection }: { connection: AreaConnection }) {
   const read = useReplication(endpoint);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
-  const [writeFailure, setWriteFailure] = useState<RequestFailure>();
+  const [writeFailure, setWriteFailure] = useState<{ failure: RequestFailure }>();
   const saving = useRef(false);
   const readUnavailable = read.failure?.kind === 'not-implemented';
-  const writeUnavailable = writeFailure?.kind === 'not-implemented';
+  const writeUnavailable = writeFailure?.failure.kind === 'not-implemented';
 
   function handleEdit() {
     if (read.data === undefined || writeUnavailable || editing) return;
@@ -127,7 +127,7 @@ function ReplicationSection({ connection }: { connection: AreaConnection }) {
       flash.show([{ type: 'success', content: 'Replication saved.' }]);
       read.refresh();
     } catch (error) {
-      if (!signal.aborted) setWriteFailure(failureOf(error, PUT_REPLICATION));
+      if (!signal.aborted) setWriteFailure({ failure: failureOf(error, PUT_REPLICATION) });
     } finally {
       if (!signal.aborted) {
         saving.current = false;
@@ -182,7 +182,7 @@ function ReplicationSection({ connection }: { connection: AreaConnection }) {
           ready={read.data !== undefined}
           rules={read.data?.rules}
           readFailure={read.failure}
-          writeFailure={writeFailure}
+          writeRefusal={writeFailure}
           pending={pending}
           onRetry={read.refresh}
           onDismiss={() => {

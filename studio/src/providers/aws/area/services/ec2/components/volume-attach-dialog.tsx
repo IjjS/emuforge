@@ -7,6 +7,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { FlashItem } from '../../../components/page-flash';
@@ -71,9 +72,11 @@ export function VolumeAttachDialog({
     >
       <SpaceBetween size="m">
         {failure !== undefined && (
-          <Alert type={failure.type} header={failure.header}>
-            {failure.content}
-          </Alert>
+          <DialogRefusal occurrence={failure}>
+            <Alert type={failure.type} header={failure.header}>
+              {failure.content}
+            </Alert>
+          </DialogRefusal>
         )}
         <FormField
           label="Instance"

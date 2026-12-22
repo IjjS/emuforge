@@ -441,7 +441,9 @@ describe('instance attribute editor', () => {
       sdkRefusal(MODIFY_INSTANCE_ATTRIBUTE, code, message, label === PROTECTION ? 403 : 400),
     );
     fireEvent.click(saveButton(dialog));
-    const alert = await within(dialog.findContent().getElement()).findByRole('alert');
+    const alert = await within(dialog.findContent().getElement()).findByRole('group', {
+      name: (name) => name.includes(code),
+    });
     expect(alert).toBeVisible();
     expect(alert).toHaveTextContent(`${code}: ${message}`);
     const flash = PAGE.findFlashbar();

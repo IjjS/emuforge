@@ -2,10 +2,11 @@ import Box from '@cloudscape-design/components/box';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 
-import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmDialog } from '../../../components/confirm-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
+import type { FlashItem } from '../../../components/page-flash';
 import { NameText } from '../../../components/name-text';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
@@ -35,14 +36,13 @@ const SENTENCE =
   " is deleted from the local emulator. This cannot be undone. The emulator refuses while an instance or another group's rule uses it.";
 
 /** The failure in the dialog: inline elements only, since the dialog's body is a paragraph. */
-function Failure({ failure, group, engineOrigin }: { failure: RequestFailure; group: string; engineOrigin?: string }) {
-  const item = actionFailureItem(failure, `Deleting security group ${group}`, engineOrigin);
+function Failure({ item }: { item: FlashItem }) {
   return (
     <Box variant="span" display="block" margin={{ top: 's' }}>
-      <span role="alert">
+      <DialogRefusal as="span" occurrence={item}>
         <StatusIndicator type={item.type === 'info' ? 'info' : 'error'}>{item.header}</StatusIndicator>
         {item.content !== undefined && <> {item.content}</>}
-      </span>
+      </DialogRefusal>
     </Box>
   );
 }
@@ -56,7 +56,7 @@ function Dialog({
   const remove = useDeleteGroup(connection.engineOrigin);
   const pageSignal = usePageSignal();
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [failure, setFailure] = useState<FlashItem>();
 
   const handleConfirm = () => {
     if (pending) {
@@ -74,7 +74,13 @@ function Dialog({
       (error: unknown) => {
         if (signal.aborted) return;
         setPending(false);
-        setFailure(failureOf(error, GROUP_OPERATIONS.deleteSecurityGroup));
+        setFailure(
+          actionFailureItem(
+            failureOf(error, GROUP_OPERATIONS.deleteSecurityGroup),
+            `Deleting security group ${group.name}`,
+            connection.engineOrigin,
+          ),
+        );
       },
     );
   };
@@ -87,13 +93,7 @@ function Dialog({
         <>
           <NameText name={group.name} />
           <ValueText kind="text" value={SENTENCE} />
-          {failure !== undefined && (
-            <Failure
-              failure={failure}
-              group={group.name}
-              {...(connection.engineOrigin === undefined ? {} : { engineOrigin: connection.engineOrigin })}
-            />
-          )}
+          {failure !== undefined && <Failure item={failure} />}
         </>
       }
       word="delete"

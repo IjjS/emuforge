@@ -7,6 +7,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { NameText } from '../../../components/name-text';
 import type { FlashItem } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
@@ -74,11 +75,11 @@ export function RemoveTagDialog({
             : 'The image keeps its other tags.'}
         </Box>
         {feedback && (
-          <div role="alert">
+          <DialogRefusal occurrence={feedback}>
             <Alert type={feedback.type} header={feedback.header}>
               {feedback.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         {onlyTag && (
           <FormField label="To confirm, type delete.">

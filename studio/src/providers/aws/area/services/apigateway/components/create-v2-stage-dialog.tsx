@@ -31,6 +31,7 @@ export function CreateV2StageDialog({
   const [tags, setTags] = useState<TagRow[]>([]);
   const [autoDeploy, setAutoDeploy] = useState(true);
   const [submitted, setSubmitted] = useState(false);
+  const [submission, setSubmission] = useState(0);
   const nameRef = useRef<InputProps.Ref>(null);
   const tagsRef = useRef<TagsFieldRef>(null);
   const create = useCreateV2Stage(apiId, endpoint, onCreated);
@@ -54,6 +55,7 @@ export function CreateV2StageDialog({
       else tagsRef.current?.focusValue(firstInvalid);
       return;
     }
+    setSubmission((previous) => previous + 1);
     create.submit({
       stageName,
       autoDeploy,
@@ -126,7 +128,7 @@ export function CreateV2StageDialog({
           maxRowsReason="A stage can have up to 50 tags."
           disabled={create.isPending}
         />
-        {create.failure && <RestChangeFailure failure={create.failure} endpoint={endpoint} />}
+        {create.failure && <RestChangeFailure failure={create.failure} endpoint={endpoint} submission={submission} />}
       </SpaceBetween>
     </AreaModal>
   );

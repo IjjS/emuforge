@@ -253,6 +253,7 @@ it('keeps the entered values and explains a removed target without adding it aga
   expect(
     await form.findByText('Target delivery is no longer on route. Saving would add it again, so nothing was saved.'),
   ).toBeVisible();
+  expect(form.getByRole('group', { name: /Target delivery is no longer on route.*nothing was saved/ })).toHaveFocus();
   expect(form.getByRole('textbox', { name: 'Input template' })).toHaveValue(template);
   expect(send).toHaveBeenCalledOnce();
   expect(onSaved).not.toHaveBeenCalled();
@@ -277,6 +278,7 @@ it('keeps the emulator’s code and reason for a refused placeholder', async () 
   expect(refusal).toBeVisible();
   expect(form.getByText('PutTargets failed', { exact: true })).toBeVisible();
   expect(form.getByText('ValidationException', { exact: true })).toBeVisible();
+  expect(form.getByRole('group', { name: /PutTargets failed.*invalid placeholder/ })).toHaveFocus();
   expect(onSaved).not.toHaveBeenCalled();
 });
 

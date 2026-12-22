@@ -181,6 +181,9 @@ it.each([
   });
   expect(modal.findContent().findAlert()?.findHeader()?.getElement()).toHaveTextContent('PutRecord failed');
   expect(modal.findContent().findAlert()?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`);
+  expect(
+    screen.getByRole('group', { name: (name) => name.includes('PutRecord failed') && name.includes(message) }),
+  ).toHaveFocus();
   expect(key).toHaveValue('partition');
   expect(data).toHaveValue('first\nsecond');
   expect(onPut).not.toHaveBeenCalled();
@@ -249,3 +252,58 @@ it.each(['Cancel', 'Escape', 'Close dialog'])(
     expect(reopened.data).toHaveValue('');
   },
 );
+
+it('announces each identical size refusal through the field live region', async () => {
+  const size = new RequestError({
+    kind: 'other',
+    operation: 'PutRecord',
+    code: 'ValidationException',
+    message: 'Data is over the stream record size.',
+  });
+  put.mockRejectedValue(size);
+  open();
+  const { modal, key, data, submit, hash } = await controls();
+  const dialog = modal.getElement();
+  change(key, 'partition');
+  change(data, 'keep this data');
+  const refusal = /ValidationException.*Data is over the stream record size/;
+  const liveRegions = () => Array.from(document.querySelectorAll('[aria-live="assertive"]'));
+  const initialRegions = liveRegions();
+
+  vi.useFakeTimers();
+  try {
+    for (const submission of [1, 2]) {
+      await act(async () => {
+        submit.focus();
+        fireEvent.click(submit);
+      });
+      const region = liveRegions().find((element) => !initialRegions.includes(element));
+      expect(region).toBeDefined();
+      if (!region) throw new Error('Missing the field announcement region.');
+      expect(region).toBeEmptyDOMElement();
+      expect(region.closest('[aria-hidden="true"], [inert]')).toBeNull();
+      expect(dialog.closest('[aria-modal="true"]') === null || dialog.contains(region)).toBe(true);
+      await act(async () => vi.runOnlyPendingTimersAsync());
+      expect(liveRegions().filter((element) => refusal.test(element.textContent ?? ''))).toEqual([region]);
+      expect(submit).toHaveFocus();
+      expect(put).toHaveBeenCalledTimes(submission);
+      expect(data).toHaveAccessibleDescription(expect.stringMatching(refusal));
+      expect(data).toHaveValue('keep this data');
+    }
+    const previous = liveRegions().find((element) => refusal.test(element.textContent ?? ''));
+    const updates = vi.fn();
+    const observer = new MutationObserver(updates);
+    if (!previous) throw new Error('Missing the last field announcement.');
+    observer.observe(previous, { subtree: true, childList: true, characterData: true });
+    try {
+      change(hash, '10');
+      await act(async () => vi.runOnlyPendingTimersAsync());
+      expect(updates).not.toHaveBeenCalled();
+      expect(liveRegions().filter((element) => refusal.test(element.textContent ?? ''))).toEqual([previous]);
+    } finally {
+      observer.disconnect();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});

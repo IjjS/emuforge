@@ -176,7 +176,9 @@ it('keeps the original refusal and multiline draft when the instance was started
   fireEvent.change(textarea, { target: { value: draft } });
   fireEvent.click(save(dialog));
   const message = 'IncorrectInstanceState: The instance is running.';
-  expect(await within(dialog.getElement()).findByRole('alert')).toHaveTextContent(message);
+  expect(await within(dialog.getElement()).findByRole('group', { name: /IncorrectInstanceState/ })).toHaveTextContent(
+    message,
+  );
   expect(PAGE.findFlashbar()?.findItemsByType('error')[0]?.findContent()?.getElement()).toHaveTextContent(message);
   expect(textarea).toHaveValue(draft);
   expect(PAGE.findFlashbar()?.findItemsByType('success')).toHaveLength(0);
