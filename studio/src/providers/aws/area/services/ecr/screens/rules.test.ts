@@ -36,9 +36,9 @@ it('keeps both rule routes and lists ECR destinations and marks in navigation or
   expect(links.map(({ text, href, info }) => [text, href, info])).toEqual([
     ['Repositories', '/aws/ecr/repositories', undefined],
     ['Pull through cache rules', path, undefined],
+    ['Pull time update exclusions', '/aws/ecr/pull-time-update-exclusions', undefined],
     ['Repository creation templates', '/aws/ecr/repository-creation-templates', undefined],
     ['Images', '/aws/ecr/images', 'No screen yet'],
-    ['Pull time update exclusions', '/aws/ecr/pull-time-update-exclusions', 'No screen yet'],
   ]);
   expect(areaPage('/aws/ecr')).toMatchObject({ kind: 'landing' });
   const ruleScreens = SCREENS.filter((screen) => screen.paths.some((route) => route.startsWith(path)));

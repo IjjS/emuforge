@@ -27,6 +27,7 @@
         "@aws-sdk/client-secrets-manager": "3.1161.0",
         "@aws-sdk/client-sesv2": "3.1161.0",
         "@aws-sdk/client-sfn": "3.1161.0",
+        "@aws-sdk/client-signer": "3.1161.0",
         "@aws-sdk/client-sns": "3.1161.0",
         "@aws-sdk/client-sqs": "3.1161.0",
         "@aws-sdk/client-ssm": "3.1161.0",
@@ -117,6 +118,8 @@
     "@aws-sdk/client-sesv2": ["@aws-sdk/client-sesv2@3.1161.0", "", { "dependencies": { "@aws-sdk/core": "^3.979.1", "@aws-sdk/credential-provider-node": "^3.972.92", "@aws-sdk/signature-v4-multi-region": "^3.996.51", "@aws-sdk/types": "^3.975.0", "@smithy/core": "^3.38.0", "@smithy/fetch-http-handler": "^5.8.0", "@smithy/node-http-handler": "^4.14.0", "@smithy/types": "^4.19.0", "tslib": "^2.6.2" } }, "sha512-UIaU6OixjkY44nKaJZA2f41vnjj3pk9HbadZTWK2ZoVE81lzX2e+vWpOWWgJCfRxymm9GEiRMtEN/5rfcvDJYQ=="],
 
     "@aws-sdk/client-sfn": ["@aws-sdk/client-sfn@3.1161.0", "", { "dependencies": { "@aws-sdk/core": "^3.979.1", "@aws-sdk/credential-provider-node": "^3.972.92", "@aws-sdk/types": "^3.975.0", "@smithy/core": "^3.38.0", "@smithy/fetch-http-handler": "^5.8.0", "@smithy/node-http-handler": "^4.14.0", "@smithy/types": "^4.19.0", "tslib": "^2.6.2" } }, "sha512-eTCeNuIJLedVFv9knTZjTmEYdWkODhGtIpvYZ0LWgNYX60JwIPHh8fHBdEfJC5KS7++lnixa+Xg83NKlvpCdLQ=="],
+
+    "@aws-sdk/client-signer": ["@aws-sdk/client-signer@3.1161.0", "", { "dependencies": { "@aws-sdk/core": "^3.979.1", "@aws-sdk/credential-provider-node": "^3.972.92", "@aws-sdk/types": "^3.975.0", "@smithy/core": "^3.38.0", "@smithy/fetch-http-handler": "^5.8.0", "@smithy/node-http-handler": "^4.14.0", "@smithy/types": "^4.19.0", "tslib": "^2.6.2" } }, "sha512-Mbazk/xdfS1hRHEuQQaWZQATKl3SV2FjoYPYVCFrYuOHJh4Nhc2hjPI7cjJUYlGoajLvBuOQkMdHUXs1zUvU/w=="],
 
     "@aws-sdk/client-sns": ["@aws-sdk/client-sns@3.1161.0", "", { "dependencies": { "@aws-sdk/core": "^3.979.1", "@aws-sdk/credential-provider-node": "^3.972.92", "@aws-sdk/types": "^3.975.0", "@smithy/core": "^3.38.0", "@smithy/fetch-http-handler": "^5.8.0", "@smithy/node-http-handler": "^4.14.0", "@smithy/types": "^4.19.0", "tslib": "^2.6.2" } }, "sha512-ZvLlpkzhjkv1Ud4L1BJTcMBkh3o9rnZ/BSW7NGLYZiBNGOkH+0c6m5pQRA8sAVqT2p9YDI+Ekx7C2GZxe37ohw=="],
 
