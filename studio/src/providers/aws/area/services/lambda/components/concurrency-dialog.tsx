@@ -1,0 +1,157 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import FormField from '@cloudscape-design/components/form-field';
+import Input, { type InputProps } from '@cloudscape-design/components/input';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useLayoutEffect, useRef, useState } from 'react';
+
+import { bindAwsMutationAuthorization, requestFailure, type RequestFailure } from '../../../../../../lib/aws/request';
+import { AreaModal } from '../../../components/area-modal';
+import { NameText } from '../../../components/name-text';
+import {
+  DELETE_FUNCTION_CONCURRENCY,
+  deleteFunctionConcurrency,
+  PUT_FUNCTION_CONCURRENCY,
+  putFunctionConcurrency,
+} from '../api';
+import { CONCURRENCY_UNAVAILABLE, ConcurrencyFailure } from './concurrency-failure';
+
+export const REMOVE_RESERVATION = 'Remove reservation';
+export const SET_RESERVATION = 'Set reserved concurrency';
+export const EDIT_RESERVATION = 'Edit reserved concurrency';
+const RULE = 'Enter a whole number from 0 to 2147483647.';
+
+export type ConcurrencyAction = { kind: 'edit'; initial: number | null } | { kind: 'remove' };
+
+interface ConcurrencyDialogProps {
+  action: ConcurrencyAction;
+  name: string;
+  endpoint: string;
+  available: boolean;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+  onUnavailable: (kind: ConcurrencyAction['kind']) => void;
+}
+
+export function ConcurrencyDialog({
+  action,
+  name,
+  endpoint,
+  available,
+  onClose,
+  onSaved,
+  onUnavailable,
+}: ConcurrencyDialogProps) {
+  const removing = action.kind === 'remove';
+  const initial = action.kind === 'edit' ? action.initial : null;
+  const title = removing ? REMOVE_RESERVATION : initial === null ? SET_RESERVATION : EDIT_RESERVATION;
+  const [draft, setDraft] = useState(initial?.toString() ?? '');
+  const [invalid, setInvalid] = useState(false);
+  const [failure, setFailure] = useState<RequestFailure>();
+  const [pending, setPending] = useState(false);
+  const request = useRef<AbortController>(null);
+  const input = useRef<InputProps.Ref>(null);
+  useLayoutEffect(
+    () => () => {
+      request.current?.abort();
+      request.current = null;
+    },
+    [],
+  );
+
+  const handleDismiss = () => {
+    if (request.current === null) onClose();
+  };
+  const value = Number(draft);
+  const unchanged = !removing && value === initial && /^\d+$/.test(draft);
+  const unsupported = failure?.kind === 'not-implemented';
+
+  const handleSubmit = async () => {
+    if (request.current !== null || !available || unsupported) return;
+    if (!removing && (!/^\d+$/.test(draft) || value > 2147483647)) {
+      setInvalid(true);
+      input.current?.focus();
+      return;
+    }
+    if (!removing && value === initial) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    const dispose = bindAwsMutationAuthorization(controller, { cancelInFlight: true });
+    request.current = controller;
+    setPending(true);
+    setFailure(undefined);
+    try {
+      if (removing) {
+        await deleteFunctionConcurrency(endpoint, name, signal);
+      } else {
+        await putFunctionConcurrency(endpoint, name, value, signal);
+      }
+      if (!signal.aborted) onSaved(removing ? 'Reservation removed.' : `Reserved concurrency set to ${value}.`);
+    } catch (error) {
+      if (signal.aborted) return;
+      const refused = requestFailure(removing ? DELETE_FUNCTION_CONCURRENCY : PUT_FUNCTION_CONCURRENCY, error);
+      setFailure(refused);
+      if (refused.kind === 'not-implemented') onUnavailable(action.kind);
+    } finally {
+      dispose();
+      if (request.current === controller) {
+        request.current = null;
+        setPending(false);
+      }
+    }
+  };
+
+  return (
+    <AreaModal
+      visible
+      header={title}
+      closeAriaLabel="Close"
+      onDismiss={handleDismiss}
+      footer={
+        <Box float="right">
+          <SpaceBetween direction="horizontal" size="xs">
+            <Button variant="link" onClick={handleDismiss}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={pending}
+              loadingText={removing ? 'Removing reservation' : 'Saving'}
+              disabled={!pending && (!available || unsupported || unchanged)}
+              disabledReason={unsupported ? CONCURRENCY_UNAVAILABLE : undefined}
+              onClick={() => void handleSubmit()}
+            >
+              {removing ? REMOVE_RESERVATION : 'Save'}
+            </Button>
+          </SpaceBetween>
+        </Box>
+      }
+    >
+      <SpaceBetween size="m">
+        {failure !== undefined && <ConcurrencyFailure endpoint={endpoint} failure={failure} />}
+        {removing ? (
+          <Box variant="p">
+            Remove the reservation for <NameText name={name} />?
+          </Box>
+        ) : (
+          <>
+            <FormField label="Reserved concurrency" constraintText={RULE} errorText={invalid ? RULE : undefined}>
+              <Input
+                ref={input}
+                inputMode="numeric"
+                value={draft}
+                readOnly={pending}
+                onChange={({ detail }) => {
+                  setDraft(detail.value);
+                  setInvalid(false);
+                }}
+              />
+            </FormField>
+            <Box variant="p">With 0 reserved, synchronous invocations are refused.</Box>
+          </>
+        )}
+      </SpaceBetween>
+    </AreaModal>
+  );
+}
