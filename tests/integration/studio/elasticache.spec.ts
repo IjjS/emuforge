@@ -49,7 +49,10 @@ test('studio.elasticache-list', async ({ ctx, page }) => {
   }
   await follow(page, g.id);
   await configuration(page, c);
-  for (const [i, pair] of pairs.entries()) await cells(page, 2, i + 1, [pair.Key, pair.Value]);
+  // The key and both inline action buttons share the row header.
+  for (const [i, pair] of pairs.entries()) {
+    await cells(page, 2, i + 1, [pair.Key + 'Edit tagRemove tag', pair.Value]);
+  }
 });
 
 test('studio.elasticache-create', async ({ ctx, page }) => {
