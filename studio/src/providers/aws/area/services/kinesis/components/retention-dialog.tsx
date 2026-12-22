@@ -8,6 +8,7 @@ import { useId, useState, type ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { useStreamChangeRequest, type StreamChangeRequest } from '../pages/settings-changes';
 import { retentionChange, retentionHours } from '../stream-changes';
@@ -29,7 +30,7 @@ interface StreamChangeDialogProps extends StreamChangeRequest {
   fields: (pending: boolean) => ReactNode;
 }
 
-export function StreamChangeFailure({ failure, endpoint }: { failure: RequestFailure; endpoint: string | undefined }) {
+function StreamFailureAlert({ failure, endpoint }: { failure: RequestFailure; endpoint: string | undefined }) {
   const item = actionFailureItem(failure, failure.operation, endpoint);
   return (
     <Alert header={item.header} type={item.type === 'info' ? 'info' : 'error'}>
@@ -38,6 +39,20 @@ export function StreamChangeFailure({ failure, endpoint }: { failure: RequestFai
       )}
       {item.content}
     </Alert>
+  );
+}
+
+export function StreamChangeFailure({
+  refusal,
+  endpoint,
+}: {
+  refusal: { failure: RequestFailure };
+  endpoint: string | undefined;
+}) {
+  return (
+    <DialogRefusal occurrence={refusal}>
+      <StreamFailureAlert failure={refusal.failure} endpoint={endpoint} />
+    </DialogRefusal>
   );
 }
 
@@ -51,7 +66,7 @@ export function StreamChangeDialog({
   ...request
 }: StreamChangeDialogProps) {
   const formId = useId();
-  const { pending, failure, unavailable, submit, dismiss } = useStreamChangeRequest(request);
+  const { pending, failure, refusal, unavailable, submit, dismiss } = useStreamChangeRequest(request);
 
   return (
     <AreaModal
@@ -81,11 +96,19 @@ export function StreamChangeDialog({
       >
         <SpaceBetween size="m">
           {fields(pending)}
-          {partialFailure !== undefined && <Alert type={partialFailureType}>{partialFailure}</Alert>}
-          {failure !== undefined &&
-            (partialFailure === undefined || showPartialFailureReason || failure.kind === 'not-implemented') && (
-              <StreamChangeFailure failure={failure} endpoint={request.endpoint} />
-            )}
+          {partialFailure !== undefined && (
+            <DialogRefusal occurrence={refusal}>
+              <SpaceBetween size="m">
+                <Alert type={partialFailureType}>{partialFailure}</Alert>
+                {failure !== undefined && (showPartialFailureReason || failure.kind === 'not-implemented') && (
+                  <StreamFailureAlert failure={failure} endpoint={request.endpoint} />
+                )}
+              </SpaceBetween>
+            </DialogRefusal>
+          )}
+          {partialFailure === undefined && refusal !== undefined && (
+            <StreamChangeFailure refusal={refusal} endpoint={request.endpoint} />
+          )}
         </SpaceBetween>
       </form>
     </AreaModal>

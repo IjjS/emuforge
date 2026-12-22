@@ -109,5 +109,5 @@ it.each([
 ])('keeps the dialog open and renders feedback: %s', async (content) => {
   openDialog(false, { type: 'error', content });
   const dialog = await screen.findByRole('dialog');
-  expect(within(dialog).getByRole('alert')).toHaveTextContent(content);
+  expect(within(dialog).getByRole('group', { name: content })).toHaveTextContent(content);
 });

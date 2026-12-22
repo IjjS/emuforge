@@ -322,9 +322,9 @@ it.each([
   type(value, valueText);
   act(() => submit.focus());
   fireEvent.click(submit);
-  const alert = await dialog.findByRole('alert');
+  const alert = dialog.getByRole('alert');
+  await waitFor(() => expect(alert).toHaveTextContent('ChangeResourceRecordSets failed'));
   expect(alert).toBeVisible();
-  expect(alert).toHaveTextContent('ChangeResourceRecordSets failed');
   expect(alert.textContent?.split(message)).toHaveLength(2);
   expect(alert.compareDocumentPosition(value) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(alert.querySelector('mark')).toBeNull();
@@ -370,9 +370,9 @@ it.each(failures)('shows the $kind failure inside the open dialog', async ({ kin
   const { dialog, value, submit } = await controls();
   type(value, '192.0.2.1');
   fireEvent.click(submit);
-  const alert = await dialog.findByRole('alert');
+  const alert = dialog.getByRole('alert');
+  await waitFor(() => expect(alert).toHaveTextContent(text));
   expect(alert).toHaveTextContent(CHANGE_RECORDS);
-  expect(alert).toHaveTextContent(text);
   if (message !== undefined) expect(alert).toHaveTextContent(message);
   if (kind === 'not-implemented') expect(submit).toBeDisabled();
   expect(value).toHaveValue('192.0.2.1');
@@ -890,8 +890,8 @@ it.each([
   const submit = dialog.getByRole('button', { name: 'Save' });
   fireEvent.click(toggle('Evaluate target health'));
   fireEvent.click(submit);
-  const alert = await dialog.findByRole('alert');
-  expect(alert).toHaveTextContent(heading);
+  const alert = dialog.getByRole('alert');
+  await waitFor(() => expect(alert).toHaveTextContent(heading));
   expect(alert).toHaveTextContent(message);
   if (Code === 'NoSuchHostedZone') expect(alert).toHaveTextContent(zoneId);
   expect(alert.querySelector('mark')).toBeNull();

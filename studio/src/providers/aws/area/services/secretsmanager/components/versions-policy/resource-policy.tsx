@@ -148,7 +148,12 @@ export function ResourcePolicy({
             >
               <SpaceBetween size="m">
                 <Box>Remove the resource policy from {name} in your local emulator?</Box>
-                <LifecycleFeedback action={action} connection={connection} what="Removing the resource policy" />
+                <LifecycleFeedback
+                  inDialog
+                  action={action}
+                  connection={connection}
+                  what="Removing the resource policy"
+                />
               </SpaceBetween>
             </AreaModal>
           )}

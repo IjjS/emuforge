@@ -7,6 +7,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -149,7 +150,9 @@ function SigningConfiguration({ connection }: { connection: AreaConnection }) {
 
   const feedback =
     failure !== undefined && mutation.variables !== undefined ? (
-      <SigningActionFailure failure={failure} action={mutation.variables.kind} endpoint={endpoint} />
+      <DialogRefusal occurrence={mutation.variables}>
+        <SigningActionFailure failure={failure} action={mutation.variables.kind} endpoint={endpoint} />
+      </DialogRefusal>
     ) : undefined;
 
   return (

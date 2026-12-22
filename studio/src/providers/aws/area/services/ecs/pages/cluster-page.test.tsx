@@ -563,7 +563,8 @@ describe('S3, a cluster', () => {
     const before = pairs();
     const reads = vi.mocked(api.getCluster).mock.calls.length;
     const dialog = await deleteFromThePage();
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: /The emulator did not delete the cluster/ });
+    expect(alert).toHaveFocus();
     expect(text(alert)).toContain('The emulator did not delete the cluster.');
     expect(text(alert)).toContain('ClusterContainsServicesException');
     expect(text(alert)).toContain('The Cluster cannot be deleted while Services are active.');

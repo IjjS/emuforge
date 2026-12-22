@@ -38,7 +38,7 @@ export function useLifecycleAction(connection: AreaConnection) {
     } catch (error) {
       if (!controller.signal.aborted) {
         const failure = failureOf(error, operation);
-        setFailure(failure);
+        setFailure({ ...failure });
         if (failure.kind === 'not-implemented') {
           setUnavailable((current) => new Set([...current, operation]));
         }

@@ -28,7 +28,7 @@ export function DeleteTemplateDialog({ endpoint, prefix, onDismiss, onUnavailabl
   const [pending, setPending] = useState(false);
   const [refusal, setRefusal] = useState<{ failure: RequestFailure; missing?: boolean }>();
   const unavailable = refusal?.failure.kind === 'not-implemented' || refusal?.missing === true;
-  const feedback = refusal && <TemplateActionFailure {...refusal} action="Delete template" />;
+  const feedback = refusal && <TemplateActionFailure {...refusal} occurrence={refusal} action="Delete template" />;
 
   function showFailure(failure: RequestFailure, missing = false) {
     setRefusal({ failure, missing });

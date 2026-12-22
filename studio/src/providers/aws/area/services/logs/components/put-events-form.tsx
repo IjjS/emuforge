@@ -8,6 +8,7 @@ import { useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { eventsAt, PUT_EVENTS_SIZE_RULE, putEventCounts, validateMessages } from '../put-events';
@@ -36,7 +37,8 @@ export function PutEventsForm({
   const [messages, setMessages] = useState(['']);
   const [validate, setValidate] = useState(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const errors = validate ? validateMessages(messages) : undefined;
   const reason = unavailable ? ({ kind: 'not-implemented', operation: PUT_LOG_EVENTS } as const) : failure;
   const alert = reason && actionFailureItem(reason, PUT_LOG_EVENTS, endpoint);
@@ -55,7 +57,7 @@ export function PutEventsForm({
 
     const signal = pageSignal();
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       const bounds = await putLogEvents(endpoint, group, stream, eventsAt(messages, time), signal);
       if (!signal.aborted) onPut(time, putEventCounts(messages.length, bounds));
@@ -63,7 +65,7 @@ export function PutEventsForm({
       if (signal.aborted) return;
       const failed = failureOf(error, PUT_LOG_EVENTS);
       if (failed.kind === 'not-implemented') onUnavailable();
-      else setFailure(failed);
+      setRefusal({ failure: failed });
       setPending(false);
     }
   }
@@ -122,10 +124,12 @@ export function PutEventsForm({
         />
         {errors?.batchError !== undefined && <Alert type="error">{errors.batchError}</Alert>}
         {alert && (
-          <Alert type={alert.type === 'info' ? 'info' : 'error'} header={alert.header}>
-            {connectionFailure && <Box variant="p">{PUT_LOG_EVENTS} failed.</Box>}
-            {alert.content}
-          </Alert>
+          <DialogRefusal occurrence={refusal}>
+            <Alert type={alert.type === 'info' ? 'info' : 'error'} header={alert.header}>
+              {connectionFailure && <Box variant="p">{PUT_LOG_EVENTS} failed.</Box>}
+              {alert.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

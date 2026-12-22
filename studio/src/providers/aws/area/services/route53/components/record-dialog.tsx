@@ -86,7 +86,9 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
   const [draft, setDraft] = useState(initial);
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure; submission: number }>();
+  const submission = useRef(0);
+  const failure = refusal?.failure;
   const inFlight = useRef(false);
   const nameField = useRef<InputProps.Ref>(null);
   const ttlField = useRef<InputProps.Ref>(null);
@@ -139,17 +141,18 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
+    const attempt = ++submission.current;
     try {
       const result = await changeRecord(endpoint, zoneId, editing ? 'UPSERT' : 'CREATE', set, signal);
       if (signal.aborted) return;
       if (result.kind === 'changed') {
         onChanged(set.Name ?? draft.name, set.Type ?? draft.type);
       } else {
-        setFailure(result.failure);
+        setRefusal({ failure: result.failure, submission: attempt });
       }
     } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, CHANGE_RECORDS));
+      if (!signal.aborted) setRefusal({ failure: failureOf(error, CHANGE_RECORDS), submission: attempt });
     } finally {
       inFlight.current = false;
       if (!signal.aborted) setPending(false);
@@ -184,8 +187,19 @@ export function RecordDialog({ connection, zoneId, zoneName, row, onChanged, onD
         </Box>
       }
     >
+      <div role="alert" aria-atomic="true">
+        {refusal !== undefined && (
+          <Box margin={{ bottom: 'm' }}>
+            <RecordSaveFailure
+              key={refusal.submission}
+              failure={refusal.failure}
+              connection={connection}
+              zoneId={zoneId}
+            />
+          </Box>
+        )}
+      </div>
       <SpaceBetween size="m">
-        {failure !== undefined && <RecordSaveFailure failure={failure} connection={connection} zoneId={zoneId} />}
         {editing && (
           <Box color="text-body-secondary">
             {routedEdit
@@ -420,17 +434,15 @@ function RecordSaveFailure({
         ? 'Hosted zone not found'
         : feedback.header;
   return (
-    <div role="alert">
-      <Alert type={feedback.type} header={header}>
-        {missing?.kind === 'missing-zone' && (
-          <>
-            Hosted zone ID <NameText name={missing.zoneId} />.{' '}
-          </>
-        )}
-        {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
-          `${CHANGE_RECORDS} failed. `}
-        {feedback.content}
-      </Alert>
-    </div>
+    <Alert type={feedback.type} header={header}>
+      {missing?.kind === 'missing-zone' && (
+        <>
+          Hosted zone ID <NameText name={missing.zoneId} />.{' '}
+        </>
+      )}
+      {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
+        `${CHANGE_RECORDS} failed. `}
+      {feedback.content}
+    </Alert>
   );
 }

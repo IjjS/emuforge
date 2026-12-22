@@ -2,6 +2,7 @@ import Alert from '@cloudscape-design/components/alert';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { NameText } from '../../../components/name-text';
 import { OPERATIONS } from '../machines-api';
@@ -48,12 +49,12 @@ export function DeleteStateMachineDialog({
   const namesNoOperation = shown?.kind === 'emulator-did-not-answer' || shown?.kind === 'engine-did-not-answer';
   const alert =
     item === undefined ? undefined : (
-      <div role="alert">
+      <DialogRefusal occurrence={failure}>
         <Alert type={item.type} header={item.header}>
           {namesNoOperation && `${OPERATIONS.deleteStateMachine} failed. `}
           {item.content}
         </Alert>
-      </div>
+      </DialogRefusal>
     );
 
   return (

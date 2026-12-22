@@ -5,6 +5,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { ValueText } from '../../../components/value-text';
 import type { AttachmentTarget } from '../volume-api';
 import type { VolumeDialogStatus } from './volume-attach-dialog';
@@ -56,9 +57,11 @@ export function VolumeDetachDialog({
           ]}
         />
         {failure !== undefined && (
-          <Alert type={failure.type} header={failure.header}>
-            {failure.content}
-          </Alert>
+          <DialogRefusal occurrence={failure}>
+            <Alert type={failure.type} header={failure.header}>
+              {failure.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

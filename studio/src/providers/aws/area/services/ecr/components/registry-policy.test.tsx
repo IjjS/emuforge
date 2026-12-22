@@ -373,11 +373,15 @@ it.each([
     expect(await within(dialog).findByText(`Could not ${verb} registry policy.`)).toBeInTheDocument();
     expect(within(dialog).getByText('AccessDeniedException')).toBeInTheDocument();
     expect(dialog).toHaveTextContent('Write permission is missing.');
+    expect(
+      within(dialog).getByRole('group', { name: /Could not .* registry policy.*Write permission is missing/ }),
+    ).toHaveFocus();
     expect(input).toHaveValue(text);
     fireEvent.click(submit);
 
     expect(await within(dialog).findByText('Not implemented by the emulator')).toBeInTheDocument();
     expect(within(dialog).getByText(new RegExp(`501 Not Implemented for ${operation}`, 'u'))).toBeInTheDocument();
+    expect(within(dialog).getByRole('group', { name: /Not implemented by the emulator/ })).toHaveFocus();
     expect(submit).toHaveAttribute('aria-disabled', 'true');
     dismiss(dialog, 'Close');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

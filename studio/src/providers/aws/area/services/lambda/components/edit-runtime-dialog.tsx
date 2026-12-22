@@ -8,6 +8,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import type { FlashItem } from '../../../components/page-flash';
@@ -131,9 +132,11 @@ export function EditRuntimeDialog({ fn, name, engineOrigin, ready, onClose }: Ed
           />
         </FormField>
         {failure !== undefined && (
-          <Alert type={failure.type} header={failure.header}>
-            {failure.content}
-          </Alert>
+          <DialogRefusal occurrence={failure}>
+            <Alert type={failure.type} header={failure.header}>
+              {failure.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

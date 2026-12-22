@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { TagEditor, type TagEditorRef } from '../../../components/tag-editor';
 import { tagChanges, tagsToRecord, validateTags, type Tag, type TagRules } from '../../../components/tags';
@@ -147,13 +148,13 @@ export function ManageTagsDialog({
     >
       <SpaceBetween size="m">
         {item !== undefined && shown !== undefined && (
-          <div role="alert">
+          <DialogRefusal occurrence={failure}>
             <Alert type={item.type} header={item.header}>
               {namesNoOperation && `${shown.operation} failed. `}
               {item.content}
               {shown.partial && <Box variant="p">{PARTIAL}</Box>}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         {unchanged && <Alert type="info">{NOTHING_CHANGED}</Alert>}
         <TagEditor

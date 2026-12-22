@@ -7,6 +7,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { NameText } from '../../../components/name-text';
@@ -83,14 +84,14 @@ export function DeleteApiDialog({ api, endpoint, onDeleted, onDismiss }: DeleteA
           />
         </FormField>
         {item !== undefined && (
-          <div role="alert">
+          <DialogRefusal occurrence={deletion.variables}>
             <Alert type={item.type === 'info' ? 'info' : 'error'} header={item.header}>
               {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
                 <> {operation} got no answer. </>
               )}
               {item.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

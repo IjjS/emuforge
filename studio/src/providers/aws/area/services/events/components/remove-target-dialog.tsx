@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
@@ -35,7 +36,8 @@ export function RemoveTargetDialog({
   const pageSignal = usePageSignal();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
-  const [localFailure, setFailure] = useState<RequestFailure>();
+  const [submission, setFailure] = useState<{ failure: RequestFailure }>();
+  const localFailure = submission?.failure;
   const operation = RULE_CHANGE_OPERATIONS.removeTargets;
   const failure = localFailure ?? (operationUnavailable ? { kind: 'not-implemented', operation } : undefined);
   const unavailable = failure?.kind === 'not-implemented';
@@ -52,7 +54,7 @@ export function RemoveTargetDialog({
     } catch (error) {
       if (signal.aborted) return;
       const refusal = failureOf(error, operation);
-      setFailure(refusal);
+      setFailure({ failure: refusal });
       if (refusal.kind === 'not-implemented') onUnavailable();
       inFlight.current = false;
       setPending(false);
@@ -97,13 +99,13 @@ export function RemoveTargetDialog({
       <SpaceBetween size="m">
         <Box variant="p">The rule stops delivering to it. The resource it points at is not changed.</Box>
         {item && (
-          <div role="alert">
+          <DialogRefusal occurrence={submission}>
             <Alert type={item.type} header={item.header}>
               {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') &&
                 `${operation} failed. `}
               {item.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

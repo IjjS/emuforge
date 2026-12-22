@@ -8,6 +8,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { BUS_DESCRIPTION_RULE, busDescriptionError } from '../bus-form';
@@ -38,7 +39,8 @@ export function EditDescriptionDialog({
   const [draft, setDraft] = useState(description);
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
-  const [refusal, setRefusal] = useState<RequestFailure>();
+  const [submission, setRefusal] = useState<{ failure: RequestFailure }>();
+  const refusal = submission?.failure;
   const operation = BUS_SETTINGS_OPERATIONS.update;
   const failure: RequestFailure | undefined = writeUnavailable ? { kind: 'not-implemented', operation } : refusal;
   const unavailable = failure?.kind === 'not-implemented';
@@ -65,7 +67,7 @@ export function EditDescriptionDialog({
     } catch (error) {
       if (signal.aborted) return;
       const refusal = failureOf(error, operation);
-      setRefusal(refusal);
+      setRefusal({ failure: refusal });
       if (refusal.kind === 'not-implemented') onUnavailable();
       busy.current = false;
       setPending(false);
@@ -106,13 +108,13 @@ export function EditDescriptionDialog({
           <Textarea ref={field} value={draft} readOnly={pending} onChange={({ detail }) => setDraft(detail.value)} />
         </FormField>
         {feedback && (
-          <div role="alert">
+          <DialogRefusal occurrence={submission}>
             <Alert type={feedback.type} header={feedback.header}>
               {(failure.kind === 'engine-did-not-answer' || failure.kind === 'emulator-did-not-answer') &&
                 `${operation} failed. `}
               {feedback.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>
