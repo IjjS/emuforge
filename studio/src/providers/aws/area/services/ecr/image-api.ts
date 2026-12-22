@@ -21,17 +21,14 @@ export type ImageRead =
 export type RemoveTagResult =
   { kind: 'removed' } | { kind: 'moved' } | { kind: 'refused'; code?: string | undefined; reason?: string | undefined };
 
-function describeImage(
-  endpoint: string,
-  name: string,
-  imageId: { imageDigest: string; imageTag?: string },
-  signal: AbortSignal,
-) {
+function describeImage(endpoint: string, name: string, digest: string, signal: AbortSignal) {
   return sendEcr(
     endpoint,
     DESCRIBE_IMAGES,
     (client, abortSignal) =>
-      client.send(new DescribeImagesCommand({ repositoryName: name, imageIds: [imageId] }), { abortSignal }),
+      client.send(new DescribeImagesCommand({ repositoryName: name, imageIds: [{ imageDigest: digest }] }), {
+        abortSignal,
+      }),
     signal,
   );
 }
@@ -43,7 +40,7 @@ export async function readImage(
   signal: AbortSignal,
 ): Promise<ImageRead> {
   try {
-    const output = await describeImage(endpoint, name, { imageDigest: digest }, signal);
+    const output = await describeImage(endpoint, name, digest, signal);
     const row = output.imageDetails?.[0];
     if (row === undefined) return { kind: 'image-not-found' };
 
@@ -72,10 +69,10 @@ export async function removeTag(
   tag: string,
   signal: AbortSignal,
 ): Promise<RemoveTagResult> {
-  const read = await describeImage(endpoint, name, { imageDigest: digest, imageTag: tag }, signal).catch(
-    (error: unknown) => policyNotFound(error, signal, 'ImageNotFoundException'),
+  const read = await describeImage(endpoint, name, digest, signal).catch((error: unknown) =>
+    policyNotFound(error, signal, 'ImageNotFoundException'),
   );
-  if (read?.imageDetails?.[0] === undefined) return { kind: 'moved' };
+  if (!read?.imageDetails?.[0]?.imageTags?.includes(tag)) return { kind: 'moved' };
 
   const output = await sendEcr(
     endpoint,
