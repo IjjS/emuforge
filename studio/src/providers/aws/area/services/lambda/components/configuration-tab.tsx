@@ -184,7 +184,7 @@ export function ConfigurationTab(props: ConfigurationTabProps) {
         ready={props.ready}
         changes={props.layerChanges}
       />
-      <FunctionTags reading={props.tags} connection={props.connection} />
+      <FunctionTags reading={props.tags} connection={props.connection} name={props.name} arn={props.fn.arn} />
     </SpaceBetween>
   );
 }

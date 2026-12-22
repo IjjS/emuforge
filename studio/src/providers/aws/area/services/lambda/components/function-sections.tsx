@@ -1,18 +1,22 @@
 import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
+import { reportedNotImplementedMessage, reportedServiceCode } from '../../../../../../lib/aws/request';
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { Code, ReadFailure, readFailureState } from '../../../components/failure-states';
+import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import type { FunctionUrl, LambdaFunction } from '../api';
-import type { useFunctionTags } from '../queries';
+import { type useFunctionTags, useReadAgain } from '../queries';
 import type { FunctionStatus } from './function-status';
 import { architecturesText, lastModifiedText, NONE, runtimeText } from '../format';
+import { TagDialog, type TagAction } from './tag-dialog';
 
 // The sections of a function's page (issue 84, requirement R5.3, R5.5): "Function overview" and, under the tab
 // "Code", "Runtime settings", in the console's words (`studio/references/console/lambda/function-detail.yaml`).
@@ -101,12 +105,23 @@ export function RuntimeSettings({ fn }: { fn: LambdaFunction }) {
 export function FunctionTags({
   reading,
   connection,
+  name,
+  arn,
 }: {
   reading: ReturnType<typeof useFunctionTags>;
   connection: AreaConnection;
+  name: string;
+  arn: string | undefined;
 }) {
   const { tags, loading, failure, refresh } = reading;
+  const endpoint = connection.engineOrigin;
+  const [action, setAction] = useState<TagAction>();
+  const flash = usePageFlash();
+  const reread = useReadAgain(endpoint, name, true);
+  const available = !loading && failure === undefined;
   const state = failure === undefined ? undefined : readFailureState(failure, connection, 'tags');
+  const code = failure === undefined || failure.kind === 'other' ? undefined : reportedServiceCode(failure);
+  const message = failure?.kind === 'not-implemented' ? reportedNotImplementedMessage(failure) : undefined;
   const detail =
     failure === undefined || failure.kind === 'not-implemented' || failure.kind === 'access-denied' ? (
       state?.detail
@@ -117,9 +132,45 @@ export function FunctionTags({
       </>
     );
   return (
-    <Container header={<Header variant="h2">Tags</Header>}>
+    <Container
+      header={
+        <Header
+          variant="h2"
+          actions={
+            arn !== undefined &&
+            endpoint !== undefined && (
+              <Button disabled={!available} onClick={() => setAction({ kind: 'add' })}>
+                Add tag
+              </Button>
+            )
+          }
+        >
+          Tags
+        </Header>
+      }
+    >
       {state !== undefined ? (
-        <ReadFailure state={{ ...state, detail }} onRetry={refresh} />
+        <ReadFailure
+          state={{
+            ...state,
+            detail:
+              code === undefined && message === undefined ? (
+                detail
+              ) : (
+                <>
+                  {detail}
+                  {code !== undefined && (
+                    <>
+                      {' '}
+                      <Code>{code}</Code>.
+                    </>
+                  )}
+                  {message !== undefined && <> {message}</>}
+                </>
+              ),
+          }}
+          onRetry={refresh}
+        />
       ) : loading ? (
         <StatusIndicator type="loading">Loading tags</StatusIndicator>
       ) : tags.length === 0 ? (
@@ -130,7 +181,32 @@ export function FunctionTags({
           items={tags.map(({ key, value }) => ({
             label: <ValueText kind="name" value={key} />,
             value: <ValueText kind="text" value={value} />,
+            info: arn !== undefined && endpoint !== undefined && key !== '' && (
+              <Button
+                variant="inline-icon"
+                iconName="remove"
+                ariaLabel={`Remove tag ${key}`}
+                onClick={() => setAction({ kind: 'remove', key })}
+              />
+            ),
           }))}
+        />
+      )}
+      {action !== undefined && arn !== undefined && endpoint !== undefined && (
+        <TagDialog
+          action={action}
+          arn={arn}
+          name={name}
+          endpoint={endpoint}
+          tags={tags}
+          available={available}
+          onClose={() => setAction(undefined)}
+          onSaved={(message) => {
+            setAction(undefined);
+            flash.show([{ type: 'success', content: message }]);
+            refresh();
+            void reread();
+          }}
         />
       )}
     </Container>

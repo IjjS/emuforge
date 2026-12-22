@@ -15,6 +15,8 @@ import {
   ListFunctionsCommand,
   type ListFunctionsCommandOutput,
   ListTagsCommand,
+  TagResourceCommand,
+  UntagResourceCommand,
   UpdateFunctionCodeCommand,
   UpdateFunctionConfigurationCommand,
   type UpdateFunctionConfigurationCommandInput,
@@ -159,6 +161,8 @@ export class LambdaRequestError extends Error {
 export const LIST_FUNCTIONS = 'ListFunctions';
 export const GET_FUNCTION = 'GetFunction';
 export const LIST_TAGS = 'ListTags';
+export const TAG_RESOURCE = 'TagResource';
+export const UNTAG_RESOURCE = 'UntagResource';
 export const GET_FUNCTION_URL_CONFIG = 'GetFunctionUrlConfig';
 export const CREATE_FUNCTION_URL_CONFIG = 'CreateFunctionUrlConfig';
 export const DELETE_FUNCTION_URL_CONFIG = 'DeleteFunctionUrlConfig';
@@ -934,6 +938,20 @@ export async function listFunctionTags(endpoint: string, arn: string, signal: Ab
   const command = new ListTagsCommand({ Resource: arn });
   const answer = await sendRequest(LIST_TAGS, (abortSignal) => client.send(command, { abortSignal }), signal);
   return Object.entries(answer.Tags ?? {}).map(([key, value]) => ({ key, value }));
+}
+
+/** Adds one pair to the tags of the unqualified function ARN. */
+export async function tagFunction(endpoint: string, arn: string, tag: TagRow, signal: AbortSignal): Promise<void> {
+  const client = lambdaClient(endpoint);
+  const command = new TagResourceCommand({ Resource: arn, Tags: { [tag.key]: tag.value } });
+  await sendRequest(TAG_RESOURCE, (abortSignal) => client.send(command, { abortSignal }), signal);
+}
+
+/** Removes one key from the tags of the unqualified function ARN. */
+export async function untagFunction(endpoint: string, arn: string, key: string, signal: AbortSignal): Promise<void> {
+  const client = lambdaClient(endpoint);
+  const command = new UntagResourceCommand({ Resource: arn, TagKeys: [key] });
+  await sendRequest(UNTAG_RESOURCE, (abortSignal) => client.send(command, { abortSignal }), signal);
 }
 
 /** Reads the version ARNs in the order the function uses them. */

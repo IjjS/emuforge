@@ -503,7 +503,7 @@ export function useFunctionTags(endpoint: string | undefined, name: string, arn:
   });
   return {
     tags: query.data ?? [],
-    loading: query.isLoading,
+    loading: arn !== undefined && endpoint !== undefined && (query.isFetching || query.isPending),
     failure: query.isError ? requestFailure(LIST_TAGS, query.error) : undefined,
     refresh: () => void query.refetch(),
   };

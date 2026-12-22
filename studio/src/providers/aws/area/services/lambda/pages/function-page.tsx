@@ -169,6 +169,7 @@ function FunctionTabs({
       href: functionTabHref(name, 'configuration'),
       content: (
         <ConfigurationTab
+          key={JSON.stringify([testScope, fn.arn])}
           fn={fn}
           name={name}
           connection={connection}
