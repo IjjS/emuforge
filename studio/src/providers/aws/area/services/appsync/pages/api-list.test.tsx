@@ -5,6 +5,7 @@ import {
   type GraphqlApi,
   type ListGraphqlApisCommandOutput,
 } from '@aws-sdk/client-appsync';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -95,25 +96,21 @@ it('shows five columns for GraphQL and merged APIs', async () => {
     ]),
   );
   renderApp(GRAPHQL_APIS_PATH);
-  const standalone = await screen.findByRole('row', { name: /Catalog/ });
-  const merged = screen.getByRole('row', { name: /Gateway/ });
-  expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
+  await screen.findByRole('row', { name: /Catalog/ });
+  expect(screen.getByRole('row', { name: /Gateway/ })).toBeInTheDocument();
+  const table = present(createWrapper().findTable(), 'GraphQL APIs table');
+  const columns = table.findColumnHeaders();
+  expect(columns.map((cell) => cell.getElement().textContent)).toEqual([
     'API name',
     'API ID',
     'Type',
     'Visibility',
     'Primary authorization',
   ]);
-  expect(
-    within(standalone)
-      .getAllByRole('cell')
-      .map((cell) => cell.textContent),
-  ).toEqual(['standalone', 'GRAPHQL', 'GLOBAL', 'API_KEY']);
-  expect(
-    within(merged)
-      .getAllByRole('cell')
-      .map((cell) => cell.textContent),
-  ).toEqual(['merged', 'MERGED', 'PRIVATE', 'AWS_IAM']);
+  const cells = (row: number) =>
+    columns.map((_, column) => table.findBodyCell(row, column + 1)?.getElement().textContent);
+  expect(cells(1)).toEqual(['Catalog', 'standalone', 'GRAPHQL', 'GLOBAL', 'API_KEY']);
+  expect(cells(2)).toEqual(['Gateway', 'merged', 'MERGED', 'PRIVATE', 'AWS_IAM']);
 });
 
 it.each([
@@ -131,9 +128,14 @@ it.each([
     ]),
   );
   const { router } = renderApp(GRAPHQL_APIS_PATH);
-  const idCell = await screen.findByRole('cell', { name: id });
-  const row = present(idCell.closest('tr'), 'API row');
-  const link = within(row).getByRole('link', { name: label });
+  await screen.findByRole('cell', { name: id });
+  const table = present(createWrapper().findTable(), 'GraphQL APIs table');
+  const row = table
+    .findRows()
+    .findIndex((_, index) => table.findBodyCell(index + 1, 2)?.getElement().textContent === id);
+  expect(row).toBeGreaterThanOrEqual(0);
+  const link = present(table.findBodyCell(row + 1, 1)?.findLink(), 'API name link').getElement();
+  expect(link).toHaveAccessibleName(label);
   const path = `${GRAPHQL_APIS_PATH}/${encodeURIComponent(id)}`;
   expect(link).toHaveAttribute('href', path);
   fireEvent.click(link);
