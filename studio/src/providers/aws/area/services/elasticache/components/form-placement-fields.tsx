@@ -4,6 +4,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import type { AZMode } from '@aws-sdk/client-elasticache';
 import { useState } from 'react';
 
+import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { ChoiceSelect, optional } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { AvailabilityZone } from '../../../lib/ec2-availability-zones';
@@ -49,15 +50,18 @@ export function PlacementField({
   onChange,
   single,
   perNode,
+  newNodes,
 }: {
-  value: Placement;
+  value: Placement | undefined;
   onChange: (value: Placement) => void;
   single: boolean;
   perNode: boolean;
+  newNodes?: boolean;
 }) {
   return (
     <FormOptionField
-      label="Placement"
+      label={newNodes ? 'Placement for new nodes' : 'Placement'}
+      placeholder={newNodes ? 'Choose placement' : undefined}
       options={PLACEMENTS.filter(
         ({ value }) => value === 'automatic' || (value === 'single' && single) || (value === 'per-node' && perNode),
       )}
@@ -70,11 +74,15 @@ export function PlacementField({
 type ZoneProps = {
   connection: AreaConnection;
   subnet: SubnetGroupChoice | undefined;
+  source?: ChoiceSource<AvailabilityZone> | undefined;
+  onOpen?: (() => void) | undefined;
 };
 
 export function ZoneField({
   connection,
   subnet,
+  source,
+  onOpen,
   label,
   value,
   onChange,
@@ -89,7 +97,8 @@ export function ZoneField({
     <FormField label={label} {...optional({ errorText: error })}>
       <ChoiceSelect
         connection={connection}
-        source={clusterZoneChoices(connection.engineOrigin, subnet)}
+        source={source ?? clusterZoneChoices(connection.engineOrigin, subnet)}
+        onOpen={onOpen}
         things="availability zones"
         none="No availability zones available"
         placeholder="Choose availability zone"
@@ -105,14 +114,18 @@ const ZONES_PER_PAGE = 20;
 export function OrderedZoneFields({
   connection,
   subnet,
+  source,
+  onOpen,
   count,
   zones,
   invalid,
+  added,
   onChange,
 }: ZoneProps & {
   count: number;
   zones: OrderedZones;
   invalid: boolean;
+  added?: boolean;
   onChange: (index: number, zone: AvailabilityZone | undefined) => void;
 }) {
   const [page, setPage] = useState(1);
@@ -130,7 +143,9 @@ export function OrderedZoneFields({
             key={index}
             connection={connection}
             subnet={subnet}
-            label={`Availability zone for node ${String(index + 1)}`}
+            source={source}
+            onOpen={onOpen}
+            label={`Availability zone for ${added ? 'new node' : 'node'} ${String(index + 1)}`}
             value={zones[index]}
             onChange={(zone) => onChange(index, zone)}
             error={invalid && zones[index] === undefined ? 'Choose one zone for each node.' : undefined}

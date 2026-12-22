@@ -33,7 +33,7 @@ function option(value: string, description?: string, details: readonly (string |
   return { value, label: value, ...(description ? { description } : {}), ...(tags.length ? { tags } : {}) };
 }
 
-function source<T>(
+export function clusterChoiceSource<T>(
   endpoint: string | undefined,
   operation: string,
   scope: readonly unknown[],
@@ -57,7 +57,7 @@ function source<T>(
 }
 
 export function engineChoices(endpoint: string | undefined): ChoiceSource<EngineChoice> {
-  return source(
+  return clusterChoiceSource(
     endpoint,
     CHOICE_OPERATIONS.engines,
     ['engines'],
@@ -67,7 +67,7 @@ export function engineChoices(endpoint: string | undefined): ChoiceSource<Engine
 }
 
 export function versionChoices(endpoint: string | undefined, engine: string | undefined): ChoiceSource<VersionChoice> {
-  return source<VersionChoice>(
+  return clusterChoiceSource<VersionChoice>(
     endpoint,
     CHOICE_OPERATIONS.engines,
     ['versions', engine],
@@ -82,7 +82,7 @@ export function parameterGroupChoices(
   family: string | undefined,
   creating: boolean,
 ): ChoiceSource<ParameterGroupChoice> {
-  return source(
+  return clusterChoiceSource(
     endpoint,
     CHOICE_OPERATIONS.parameters,
     ['parameters', family, creating],
@@ -95,13 +95,13 @@ export function parameterGroupChoices(
 }
 
 export function subnetGroupChoices(endpoint: string | undefined): ChoiceSource<SubnetGroupChoice> {
-  return source(endpoint, CHOICE_OPERATIONS.subnets, ['subnets'], listSubnetGroups, (row) =>
+  return clusterChoiceSource(endpoint, CHOICE_OPERATIONS.subnets, ['subnets'], listSubnetGroups, (row) =>
     option(row.CacheSubnetGroupName, row.CacheSubnetGroupDescription, [row.VpcId]),
   );
 }
 
 export function replicationGroupChoices(endpoint: string | undefined): ChoiceSource<ReplicationGroupChoice> {
-  return source(endpoint, CHOICE_OPERATIONS.replication, ['replication'], listReplicationGroups, (row) =>
+  return clusterChoiceSource(endpoint, CHOICE_OPERATIONS.replication, ['replication'], listReplicationGroups, (row) =>
     option(row.ReplicationGroupId, row.Description, [row.Status, row.MemberClusters?.join(', ')]),
   );
 }
@@ -110,8 +110,10 @@ export function clusterSecurityGroupChoices(
   endpoint: string | undefined,
   vpcId: string | undefined,
   selected: readonly SecurityGroupChoice[],
+  replacing = false,
 ): ChoiceSource<SecurityGroupChoice> {
-  return source(
+  const known = replacing ? selected.filter(({ vpcId }) => vpcId !== undefined) : selected;
+  return clusterChoiceSource(
     endpoint,
     DESCRIBE_SECURITY_GROUPS,
     ['security-groups', vpcId],
@@ -124,7 +126,7 @@ export function clusterSecurityGroupChoices(
     },
     (row) => ({
       ...option(row.id, row.description, [row.name, row.vpcId]),
-      ...(!selected.some((group) => group.id === row.id) && !securityGroupsShareVpc([...selected, row])
+      ...(!selected.some((group) => group.id === row.id) && !securityGroupsShareVpc([...known, row])
         ? { disabled: true, disabledReason: 'Choose security groups in one VPC.' }
         : {}),
     }),
@@ -135,7 +137,7 @@ export function clusterZoneChoices(
   endpoint: string | undefined,
   subnet: SubnetGroupChoice | undefined,
 ): ChoiceSource<AvailabilityZone> {
-  return source(
+  return clusterChoiceSource(
     endpoint,
     DESCRIBE_AVAILABILITY_ZONES,
     ['zones', subnet?.CacheSubnetGroupName, subnet?.Subnets?.map((row) => row.SubnetAvailabilityZone?.Name)],
