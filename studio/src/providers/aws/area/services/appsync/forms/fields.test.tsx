@@ -178,17 +178,30 @@ function optionDescription(label: string, value: string, description: string, sc
   });
 }
 
-it('opens create with the R6 defaults, omission hint and option descriptions', () => {
+it('shows omission once per section and keeps create defaults in the empty controls', () => {
   open();
-  expect(screen.getByText('Optional settings you leave blank are omitted.')).toBeInTheDocument();
-  expect(screen.getByText('Default: GRAPHQL.')).toBeInTheDocument();
-  expect(screen.getByText('Default: GLOBAL.')).toBeInTheDocument();
-  expect(screen.getByText('Default: false.')).toBeInTheDocument();
-  expect(screen.getByText('Default: ENABLED.')).toBeInTheDocument();
-  expect(screen.getAllByText('Default: 0.')).toHaveLength(2);
+  expect(screen.getAllByText('Optional settings you leave blank are omitted.')).toHaveLength(3);
+  expect(screen.queryByText(/^Default:/)).not.toBeInTheDocument();
+  expect(screen.queryByText('Leave this setting out of the request.')).not.toBeInTheDocument();
+  for (const [label, copy] of [
+    ['API type', 'Not set (default: GRAPHQL)'],
+    ['Visibility', 'Not set (default: GLOBAL)'],
+    ['X-Ray tracing', 'Not set (default: false)'],
+    ['Introspection', 'Not set (default: ENABLED)'],
+    ['Merged API execution role', 'Not set'],
+  ] as const) {
+    expect(select(label).findTrigger().getElement()).toHaveTextContent(copy);
+  }
+  for (const label of ['Query depth limit', 'Resolver count limit']) {
+    expect(input(label)).toHaveValue('');
+    expect(input(label)).toHaveAttribute('placeholder', 'Not set (default: 0)');
+  }
   expect(select('Primary authentication mode').findTrigger().getElement()).toHaveTextContent('API_KEY');
   optionDescription('API type', '', 'Leave this setting out of the request.');
   optionDescription('Primary authentication mode', 'API_KEY', 'Creating the API does not create a key.');
+  toggle('Configure logging');
+  expect(select('Exclude verbose content').findTrigger().getElement()).toHaveTextContent('Not set (default: false)');
+  optionDescription('Exclude verbose content', '', 'Leave this setting out of the request.');
 });
 
 it('blocks a blank name', () => {
@@ -550,9 +563,21 @@ it('identifies every required field in incomplete logging and metrics groups', (
 
 it('omits cleared groups, role, contact and the last provider in a replacement', () => {
   const { submit, sent } = open({ ...POPULATED, ownerContact: 'contact', additionalAuthenticationProviders: [{}] });
+  const tracing = select('X-Ray tracing').findTrigger().getElement();
+  const depth = input('Query depth limit');
+  expect(tracing).toHaveTextContent('false');
+  expect(tracing).not.toHaveTextContent('Not set');
+  expect(depth).toHaveValue('0');
+  choose('X-Ray tracing', '');
+  enter('Query depth limit', '');
+  expect(tracing).toHaveTextContent('Not set (default: false)');
+  expect(depth).toHaveValue('');
+  expect(depth).toHaveAttribute('placeholder', 'Not set (default: 0)');
   toggle('Configure logging');
   toggle('Configure enhanced metrics');
   choose('Merged API execution role', '');
+  expect(select('Merged API execution role').findTrigger().getElement()).toHaveTextContent('Not set');
+  expect(screen.queryByText('Leave this setting out of the request.')).not.toBeInTheDocument();
   enter('Owner contact', '');
   fireEvent.click(screen.getByRole('button', { name: 'Remove provider 1' }));
   submit();
@@ -561,9 +586,7 @@ it('omits cleared groups, role, contact and the last provider in a replacement',
     name: '',
     authenticationType: 'AMAZON_COGNITO_USER_POOLS',
     userPoolConfig: { ...POOL, defaultAction: 'DENY' },
-    xrayEnabled: false,
     introspectionConfig: 'DISABLED',
-    queryDepthLimit: 0,
     resolverCountLimit: 0,
   });
 });

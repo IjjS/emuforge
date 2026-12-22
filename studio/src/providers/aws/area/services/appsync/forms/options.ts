@@ -16,6 +16,16 @@ export interface FixedOption<T> {
   description: string;
 }
 
+export const OMIT_EMPTY_SETTINGS = 'Optional settings you leave blank are omitted.';
+
+export function notSetOption(defaultValue?: string): FixedOption<''> {
+  return {
+    value: '',
+    label: defaultValue === undefined ? 'Not set' : `Not set (default: ${defaultValue})`,
+    description: 'Leave this setting out of the request.',
+  };
+}
+
 function options<T extends string>(descriptions: Record<T, string>): FixedOption<T>[] {
   return (Object.keys(descriptions) as T[]).map((value) => ({ value, label: value, description: descriptions[value] }));
 }
