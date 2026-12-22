@@ -39,9 +39,9 @@ export function RegistrySigningProfile({
       }
     },
     optionOf: ({ arn, name, platformId, platformDisplayName, status }) => ({
-      label: name ?? arn.split('/').at(-1) ?? arn,
+      label: name ?? arn,
       value: arn,
-      description: arn,
+      ...(name === undefined ? {} : { description: arn }),
       tags: [platformDisplayName, platformId, status].filter((tag) => tag !== undefined),
     }),
   };

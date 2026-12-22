@@ -21,6 +21,12 @@ const SIGNING_PROFILES_PAGE_SIZE = 25;
 export type SigningRead =
   { kind: 'absent' } | { kind: 'present'; registryId: string | undefined; rules: SigningRule[] };
 
+type SigningMissingFailure = Extract<RequestFailure, { kind: 'other' }> & {
+  code: 'SigningConfigurationNotFoundException';
+  sessionRefused?: never;
+};
+export type SigningDeletion = { kind: 'deleted' } | { kind: 'missing'; failure: SigningMissingFailure };
+
 export interface SigningProfileChoice {
   arn: string;
   name?: string | undefined;
@@ -29,7 +35,7 @@ export interface SigningProfileChoice {
   status?: string | undefined;
 }
 
-export function isSigningConfigurationMissing(failure: RequestFailure): boolean {
+export function isSigningConfigurationMissing(failure: RequestFailure): failure is SigningMissingFailure {
   return (
     failure.kind === 'other' &&
     failure.sessionRefused !== true &&
@@ -64,13 +70,21 @@ export async function putSigning(endpoint: string, rules: SigningRule[], signal:
   );
 }
 
-export async function deleteSigning(endpoint: string, signal: AbortSignal): Promise<void> {
-  await sendEcr(
-    endpoint,
-    DELETE_SIGNING,
-    (client, abortSignal) => client.send(new DeleteSigningConfigurationCommand({}), { abortSignal }),
-    signal,
-  );
+export async function deleteSigning(endpoint: string, signal: AbortSignal): Promise<SigningDeletion> {
+  try {
+    await sendEcr(
+      endpoint,
+      DELETE_SIGNING,
+      (client, abortSignal) => client.send(new DeleteSigningConfigurationCommand({}), { abortSignal }),
+      signal,
+    );
+    return { kind: 'deleted' };
+  } catch (error) {
+    if (!signal.aborted && error instanceof RequestError && isSigningConfigurationMissing(error.failure)) {
+      return { kind: 'missing', failure: error.failure };
+    }
+    throw error;
+  }
 }
 
 const signerClients = new Map<string, SignerClient>();

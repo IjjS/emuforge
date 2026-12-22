@@ -19,7 +19,13 @@ import { AreaRootContext } from '../../../area-root';
 import { AreaFlash } from '../../../components/area-flash';
 import { PageFlashContext } from '../../../components/page-flash';
 import { useAreaFlash } from '../../../components/use-area-flash';
-import { DELETE_SIGNING, GET_SIGNING, LIST_SIGNING_PROFILES, PUT_SIGNING } from '../registry-signing-api';
+import {
+  DELETE_SIGNING,
+  deleteSigning,
+  GET_SIGNING,
+  LIST_SIGNING_PROFILES,
+  PUT_SIGNING,
+} from '../registry-signing-api';
 import { RegistrySigningSection } from './registry-signing';
 
 vi.mock('../../../../../../lib/aws/client-factory', () => ({ createAwsClient: vi.fn() }));
@@ -207,9 +213,12 @@ it('reads without inputs and distinguishes absence, saved empty and ordered repe
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce(stored())
     .mockResolvedValueOnce(stored(rule(first.arn, 'prod/*', 'test/*', 'prod/*'), rule(unlisted), rule(first.arn)));
-  mount();
+  const { container } = mount();
 
   expect(screen.getByText('Loading signing configuration…')).toBeVisible();
+  expect(createWrapper(container).findStatusIndicator()?.getElement()).toHaveTextContent(
+    /^Loading signing configuration…$/,
+  );
   expect(screen.queryByRole('button', { name: createName })).not.toBeInTheDocument();
   await act(async () => pending.reject(absent()));
   expect(await screen.findByText('No signing configuration')).toBeVisible();
@@ -224,7 +233,7 @@ it('reads without inputs and distinguishes absence, saved empty and ordered repe
   expect(await screen.findByText(address(unlisted))).toBeVisible();
   expect(screen.getByText(registryId)).toBeVisible();
   expect(screen.getAllByText('No repository filters')).toHaveLength(2);
-  const details = screen.getAllByRole('button', { name: 'Copy signing profile ARN' });
+  const details = screen.getAllByRole('button', { name: 'Copy Signing profile ARN' });
   expect(screen.getAllByText(address(/^arn:aws:signer:/)).map((entry) => entry.textContent)).toEqual([
     first.arn,
     unlisted,
@@ -237,6 +246,8 @@ it('reads without inputs and distinguishes absence, saved empty and ordered repe
   ]);
   fireEvent.click(required(details[1]));
   expect(writeText).toHaveBeenCalledExactlyOnceWith(unlisted);
+  fireEvent.click(button('Copy Registry ID'));
+  expect(writeText).toHaveBeenNthCalledWith(2, registryId);
   expect(read.mock.calls.map(([command]) => command.input)).toEqual([{}, {}, {}]);
 });
 
@@ -337,6 +348,36 @@ it('replaces an unlisted profile using the unversioned ARN and preserves the dra
   expect(put.mock.calls[1]?.[0].input).toEqual({ signingConfiguration: { rules: [rule(second.arn, 'fixed/*')] } });
 });
 
+it('labels a profile without a returned name with the full ARN in the list and selection', async () => {
+  list.mockResolvedValueOnce({ profiles: [{ arn: first.arn, platformId: first.platformId, status: first.status }] });
+  mount();
+  const dialog = await openSave();
+  add(dialog);
+  const field = picker(dialog);
+  openPicker(field);
+  await waitFor(() => {
+    expect(field.findDropdown().findOptionByValue(first.arn)?.findLabel().getElement().textContent).toBe(first.arn);
+  });
+  act(() => field.selectOptionByValue(first.arn));
+  expect(field.findTrigger().getElement().textContent).toBe(first.arn);
+});
+
+it('sends a whitespace-only filter unchanged and keeps it after the emulator refuses it', async () => {
+  read.mockResolvedValue(stored(rule(first.arn)));
+  put.mockRejectedValueOnce(refused('InvalidParameterException', 'The repository filter was refused.'));
+  mount();
+  const dialog = await openSave();
+  fireEvent.click(button('Add filter to rule 1', dialog));
+  expect(save(dialog)).toBeDisabled();
+  enter(filter(dialog), '   ');
+  expect(save(dialog)).toBeEnabled();
+  fireEvent.click(save(dialog));
+
+  expect(await within(dialog).findByText('Could not save signing configuration.')).toBeVisible();
+  expect(put.mock.calls[0]?.[0].input).toEqual({ signingConfiguration: { rules: [rule(first.arn, '   ')] } });
+  expect(filter(dialog)).toHaveValue('   ');
+});
+
 it('caps the draft at ten rules, retains selections on middle removal and requires a profile and added filter text', async () => {
   read.mockRejectedValueOnce(absent()).mockRejectedValueOnce(absent());
   mount();
@@ -428,6 +469,17 @@ it('announces a missing deletion with the returned reason and reloads', async ()
   expect(await screen.findByText('No signing configuration')).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('returns the original missing failure from the delete request and uses no operation inputs', async () => {
+  const error = absent(DELETE_SIGNING);
+  remove.mockRejectedValueOnce(error);
+  const signal = new AbortController().signal;
+  const deletion = await deleteSigning(endpoint, signal);
+  expect(deletion).toEqual({ kind: 'missing', failure: error.failure });
+  if (deletion.kind === 'missing') expect(deletion.failure).toBe(error.failure);
+  await expect(deleteSigning(endpoint, signal)).resolves.toEqual({ kind: 'deleted' });
+  expect(remove.mock.calls.map(([command]) => command.input)).toEqual([{}, {}]);
 });
 
 const readFailures: [string, RequestFailure, string][] = [

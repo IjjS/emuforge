@@ -3,7 +3,7 @@ import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Spinner from '@cloudscape-design/components/spinner';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
@@ -25,11 +25,7 @@ import { SigningActionFailure, SigningReadFailure } from './registry-signing-fee
 type Dialog = { kind: 'delete' } | { kind: 'create' | 'edit'; start?: SigningRead };
 
 function SigningLoading() {
-  return (
-    <div role="status">
-      <Spinner /> Loading signing configuration…
-    </div>
-  );
+  return <StatusIndicator type="loading">Loading signing configuration…</StatusIndicator>;
 }
 
 function SigningValues({ registryId, rules }: Extract<SigningRead, { kind: 'present' }>) {
@@ -38,7 +34,7 @@ function SigningValues({ registryId, rules }: Extract<SigningRead, { kind: 'pres
       {registryId !== undefined && (
         <div>
           <Box variant="awsui-key-label">Registry ID</Box>
-          <CopyValue label="registry ID" kind="name" value={registryId} />
+          <CopyValue label="Registry ID" kind="name" value={registryId} />
         </div>
       )}
       {rules.length === 0 && <Box color="text-body-secondary">No signing rules</Box>}
@@ -47,7 +43,7 @@ function SigningValues({ registryId, rules }: Extract<SigningRead, { kind: 'pres
           <Box variant="h3">Rule {index + 1}</Box>
           <div>
             <Box variant="awsui-key-label">Signing profile ARN</Box>
-            <CopyValue label="signing profile ARN" value={signingProfileArn} none="-" />
+            <CopyValue label="Signing profile ARN" value={signingProfileArn} none="-" />
           </div>
           {repositoryFilters === undefined || repositoryFilters.length === 0 ? (
             <Box color="text-body-secondary">No repository filters</Box>
