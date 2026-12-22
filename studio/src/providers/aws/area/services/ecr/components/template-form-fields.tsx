@@ -56,7 +56,8 @@ export function TemplateFormFields({
   pending,
 }: TemplateFormFieldsProps) {
   const choiceProps = { connection, value, start, onChange, disabled: pending };
-  const filtersDisabled = pending || (!edit && !hasExclusions(value.imageTagMutability));
+  const filtersNeedExclusionMode = !edit && !hasExclusions(value.imageTagMutability);
+  const filtersDisabled = pending || filtersNeedExclusionMode;
   const repeatedApplications = edit && new Set(start.appliedFor).size !== start.appliedFor.length;
   const filterRows = value.filters.map((filter, index) => ({ filter, index }));
 
@@ -139,6 +140,9 @@ export function TemplateFormFields({
               constraintText={
                 <SpaceBetween size="xxs">
                   <div>{FILTER_RULE}</div>
+                  {filtersNeedExclusionMode && (
+                    <div>Choose MUTABLE_WITH_EXCLUSION or IMMUTABLE_WITH_EXCLUSION first.</div>
+                  )}
                   {edit && <div>{EDIT_FILTER_RULE}</div>}
                 </SpaceBetween>
               }

@@ -34,6 +34,8 @@ async function open(edit: boolean) {
   return app;
 }
 
+const FILTER_MODE_GUIDANCE = 'Choose MUTABLE_WITH_EXCLUSION or IMMUTABLE_WITH_EXCLUSION first.';
+
 it.each([false, true])('shows all supported fields and rules before submit (Edit %s)', async (edit) => {
   const app = await open(edit);
   for (const label of [
@@ -82,6 +84,7 @@ it.each([false, true])('shows all supported fields and rules before submit (Edit
   expect(screen.getByRole('heading', { name: 'Resource tags' })).toBeVisible();
   if (edit) {
     expect(screen.getByText(EDIT_FILTER_RULE)).toBeVisible();
+    expect(screen.queryByText(FILTER_MODE_GUIDANCE)).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Prefix' })).not.toBeInTheDocument();
     expect(screen.getByText('WILDCARD')).toBeVisible();
     expect(screen.queryByRole('textbox', { name: 'Filter type' })).not.toBeInTheDocument();
@@ -89,8 +92,25 @@ it.each([false, true])('shows all supported fields and rules before submit (Edit
   } else {
     expect(text('Prefix')).toHaveAccessibleDescription(PREFIX_RULE);
     expect(button('Add filter')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(FILTER_MODE_GUIDANCE)).toBeVisible();
   }
 });
+
+it.each(['MUTABLE_WITH_EXCLUSION', 'IMMUTABLE_WITH_EXCLUSION'])(
+  'shows the Add filter prerequisite only in a plain mode on Create when switching to and from %s',
+  (mode) => {
+    const app = openForm();
+    fireEvent.click(app.radio('Image tag mutability', mode));
+    expect(button('Add filter')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByText(FILTER_MODE_GUIDANCE)).not.toBeInTheDocument();
+    expect(screen.getByText(FILTER_RULE)).toBeVisible();
+
+    fireEvent.click(app.radio('Image tag mutability', 'IMMUTABLE'));
+    expect(button('Add filter')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(FILTER_MODE_GUIDANCE)).toBeVisible();
+    expect(screen.getByText(FILTER_RULE)).toBeVisible();
+  },
+);
 
 it('shows all simultaneous errors beside their rules, retires corrections and focuses each first remaining field', () => {
   const app = openForm();
