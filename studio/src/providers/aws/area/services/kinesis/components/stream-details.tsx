@@ -16,7 +16,14 @@ import { creationDateText } from '../../../components/format-date';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import { isActive, isInBetween, isOnDemand, modeText, statusText } from '../format';
-import { SETTING_ACTIONS, settingUnavailableReason, type StreamSetting } from '../settings-state';
+import type { useStreamPropertyEdits } from '../pages/settings-changes';
+import {
+  SETTING_ACTIONS,
+  STREAM_PROPERTY_ACTIONS,
+  settingUnavailableReason,
+  type StreamProperty,
+  type StreamSetting,
+} from '../settings-state';
 import {
   encryptionDetails,
   recordSizeText,
@@ -37,35 +44,34 @@ interface SettingControls {
   onOpen: (setting: StreamSetting) => void;
 }
 
+interface EditControl {
+  label: string;
+  onOpen: () => void;
+}
+
 function SettingValue({
-  stream,
-  setting,
-  controls,
+  action,
+  reason,
   children,
 }: {
-  stream: Stream;
-  setting: StreamSetting;
-  controls: SettingControls | undefined;
+  action?: EditControl | undefined;
+  reason?: string | undefined;
   children?: ReactNode;
 }) {
-  const failure = controls?.failures[setting];
-  const unavailable = failure === undefined ? undefined : `Not implemented by the emulator (${failure.operation}).`;
-  const reason = settingUnavailableReason(setting, stream) ?? unavailable;
-
   return (
     <SpaceBetween size="xxs">
       {children}
-      {controls !== undefined && (
+      {action !== undefined && (
         <Button
           variant="inline-link"
           disabled={reason !== undefined}
           {...(reason === undefined ? {} : { disabledReason: reason })}
-          onClick={() => controls.onOpen(setting)}
+          onClick={action.onOpen}
         >
-          {SETTING_ACTIONS[setting]}
+          {fixed(action.label)}
         </Button>
       )}
-      {reason !== undefined && (controls !== undefined || setting === 'warm') && (
+      {reason !== undefined && (
         <Box variant="span" color="text-body-secondary">
           {reason}
         </Box>
@@ -77,14 +83,36 @@ function SettingValue({
 export function StreamDetails({
   stream,
   encryptionActions,
+  propertyEdits,
   settingControls,
 }: {
   stream: Stream;
   encryptionActions?: ReactNode;
+  propertyEdits?: Pick<ReturnType<typeof useStreamPropertyEdits>, 'reasons' | 'open'>;
   settingControls?: SettingControls;
 }) {
   const { status, consumerCount } = stream;
   const encryption = encryptionDetails(stream.encryptionType, stream.keyId);
+
+  function propertyControl(property: StreamProperty) {
+    if (propertyEdits === undefined) return {};
+    return {
+      action: { label: STREAM_PROPERTY_ACTIONS[property], onOpen: () => propertyEdits.open(property) },
+      reason: propertyEdits.reasons[property],
+    };
+  }
+
+  function settingControl(setting: StreamSetting) {
+    const reason = settingUnavailableReason(setting, stream);
+    if (settingControls === undefined) return setting === 'warm' ? { reason } : {};
+    const failure = settingControls.failures[setting];
+    const unavailable = failure === undefined ? undefined : `Not implemented by the emulator (${failure.operation}).`;
+    return {
+      action: { label: SETTING_ACTIONS[setting], onOpen: () => settingControls.onOpen(setting) },
+      reason: reason ?? unavailable,
+    };
+  }
+
   return (
     <Container header={<Header variant="h2">Details</Header>}>
       <SpaceBetween size="m">
@@ -103,9 +131,6 @@ export function StreamDetails({
                   fixed(statusText(status))
                 ),
             },
-            { label: 'Capacity mode', value: fixed(modeText(stream.mode)) },
-            { label: 'Open shards', value: fixed(stream.openShardCount) },
-            { label: 'Retention', value: fixed(retentionText(stream.retentionHours)) },
             { label: 'Created', value: fixed(creationDateText(stream.createdAt)) },
             {
               label: 'Consumers',
@@ -129,54 +154,79 @@ export function StreamDetails({
                   </Link>
                 ),
             },
-            {
-              label: 'Largest record size',
-              value: (
-                <SettingValue stream={stream} setting="recordSize" controls={settingControls}>
-                  {fixed(recordSizeText(stream.maxRecordSizeInKiB))}
-                </SettingValue>
-              ),
-            },
-            {
-              label: 'Shard-level metrics',
-              value: (
-                <SettingValue stream={stream} setting="metrics" controls={settingControls}>
-                  {fixed(shardMetricsText(stream.shardLevelMetrics))}
-                </SettingValue>
-              ),
-            },
-            {
-              label: 'Encryption',
-              value: (
-                <SpaceBetween size="xxs">
-                  {fixed(encryption.label)}
-                  {encryption.key !== undefined && <CopyValue label="key ID" value={encryption.key} />}
-                  {encryptionActions}
-                </SpaceBetween>
-              ),
-            },
           ]}
         />
-        <KeyValuePairs
-          items={[
-            {
-              label: 'Warm throughput',
-              value: (
-                <SettingValue stream={stream} setting="warm" controls={settingControls}>
-                  {isOnDemand(stream.mode) && (
-                    <KeyValuePairs
-                      columns={2}
-                      items={[
-                        { label: 'Current', value: fixed(warmThroughputText(stream.warmThroughput?.current)) },
-                        { label: 'Target', value: fixed(warmThroughputText(stream.warmThroughput?.target)) },
-                      ]}
-                    />
-                  )}
-                </SettingValue>
-              ),
-            },
-          ]}
-        />
+        <SpaceBetween size="s">
+          <Header variant="h3">Settings</Header>
+          <KeyValuePairs
+            columns={3}
+            items={[
+              {
+                label: 'Capacity mode',
+                value: <SettingValue {...propertyControl('mode')}>{fixed(modeText(stream.mode))}</SettingValue>,
+              },
+              {
+                label: 'Open shards',
+                value: <SettingValue {...propertyControl('shards')}>{fixed(stream.openShardCount)}</SettingValue>,
+              },
+              {
+                label: 'Warm throughput',
+                value: (
+                  <SettingValue {...settingControl('warm')}>
+                    {isOnDemand(stream.mode) && (
+                      <SpaceBetween direction="horizontal" size="xs">
+                        <Box variant="span">
+                          <span>Current</span> {fixed(warmThroughputText(stream.warmThroughput?.current))}
+                        </Box>
+                        <Box variant="span">
+                          <span>Target</span> {fixed(warmThroughputText(stream.warmThroughput?.target))}
+                        </Box>
+                      </SpaceBetween>
+                    )}
+                  </SettingValue>
+                ),
+              },
+              {
+                label: 'Retention',
+                value: (
+                  <SettingValue {...propertyControl('retention')}>
+                    {fixed(retentionText(stream.retentionHours))}
+                  </SettingValue>
+                ),
+              },
+              {
+                label: 'Largest record size',
+                value: (
+                  <SettingValue {...settingControl('recordSize')}>
+                    {fixed(recordSizeText(stream.maxRecordSizeInKiB))}
+                  </SettingValue>
+                ),
+              },
+              {
+                label: 'Encryption',
+                value: (
+                  <SettingValue>
+                    {fixed(encryption.label)}
+                    {encryption.key !== undefined && <CopyValue label="key ID" value={encryption.key} />}
+                    {encryptionActions}
+                  </SettingValue>
+                ),
+              },
+            ]}
+          />
+          <KeyValuePairs
+            items={[
+              {
+                label: 'Shard-level metrics',
+                value: (
+                  <SettingValue {...settingControl('metrics')}>
+                    <ValueText kind="name" value={shardMetricsText(stream.shardLevelMetrics)} />
+                  </SettingValue>
+                ),
+              },
+            ]}
+          />
+        </SpaceBetween>
       </SpaceBetween>
     </Container>
   );

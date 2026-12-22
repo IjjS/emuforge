@@ -4,7 +4,8 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { usePageFlash } from '../../../components/page-flash';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { useInvalidateStreamReads } from '../queries';
-import { isMissingKinesisResource } from '../streams-api';
+import { streamPropertyReasons, type StreamProperty } from '../settings-state';
+import { isMissingKinesisResource, type StreamDetails } from '../streams-api';
 
 export interface StreamChangeRequest {
   endpoint: string | undefined;
@@ -82,4 +83,34 @@ export function useSettingsChanges(name: string, refresh: () => void) {
       if (isMissingKinesisResource(failure)) refresh();
     },
   };
+}
+
+type StreamPropertyDialog =
+  | { kind: 'retention'; name: string; hours: number }
+  | { kind: 'shards'; name: string; open: number }
+  | { kind: 'mode'; name: string; arn: string; mode: 'ON_DEMAND' | 'PROVISIONED' | null };
+
+export function useStreamPropertyEdits(stream: StreamDetails | undefined) {
+  const [dialog, setDialog] = useState<StreamPropertyDialog>();
+  const reasons = streamPropertyReasons(stream);
+
+  function open(kind: StreamProperty) {
+    if (stream === undefined || reasons[kind] !== undefined) return;
+    const { name, retentionHours, openShardCount, arn, mode } = stream;
+    switch (kind) {
+      case 'retention':
+        if (retentionHours !== undefined) setDialog({ kind, name, hours: retentionHours });
+        break;
+      case 'shards':
+        if (openShardCount !== undefined) setDialog({ kind, name, open: openShardCount });
+        break;
+      case 'mode':
+        if (arn !== undefined) {
+          setDialog({ kind, name, arn, mode: mode === 'ON_DEMAND' || mode === 'PROVISIONED' ? mode : null });
+        }
+        break;
+    }
+  }
+
+  return { dialog, reasons, open, dismiss: () => setDialog(undefined) };
 }

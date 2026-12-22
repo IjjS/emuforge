@@ -44,7 +44,7 @@ import { settingUnavailableReason, type StreamSetting } from '../settings-state'
 import { useShardListing, useStreamTags } from '../stream-queries';
 import { isMissingKinesisResource } from '../streams-api';
 import { usePolicyChanges } from './policy-changes';
-import { useSettingsChanges } from './settings-changes';
+import { useSettingsChanges, useStreamPropertyEdits } from './settings-changes';
 
 type SettingEdit =
   | { setting: 'recordSize'; arn: string; initial: number }
@@ -120,6 +120,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   }
 
   const settings = useSettingsChanges(name, refreshStream);
+  const propertyEdits = useStreamPropertyEdits(stream);
   const policy = usePolicyChanges({
     endpoint,
     stream,
@@ -213,6 +214,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     content = (
       <StreamDetails
         stream={displayedStream}
+        propertyEdits={propertyEdits}
         settingControls={{ failures: settingFailures, onOpen: handleOpenSetting }}
         encryptionActions={
           <EncryptionActions stream={displayedStream} failures={encryptionFailures} onOpen={handleOpenEncryption} />
@@ -351,6 +353,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
               stream={stream}
               connection={connection}
               tags={tags}
+              propertyEdits={propertyEdits}
               flash={flash}
               refresh={refresh}
               refreshing={reading.loading && lastRead?.found === true}
