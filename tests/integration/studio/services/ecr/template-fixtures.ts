@@ -127,17 +127,28 @@ export function templates(ctx: Ctx, port = ctx.emulatorPort) {
   }
   ctx.own({
     dispose: async () => {
+      const errors: unknown[] = [];
+      async function cleanup(run: () => Promise<unknown>) {
+        try {
+          await run();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
       try {
         for (const name of prefixes) {
-          try {
-            await ecr.deleteRepositoryCreationTemplate({ prefix: name });
-          } catch (error) {
-            if (!(error instanceof TemplateNotFoundException)) throw error;
-          }
+          await cleanup(async () => {
+            try {
+              await ecr.deleteRepositoryCreationTemplate({ prefix: name });
+            } catch (error) {
+              if (!(error instanceof TemplateNotFoundException)) throw error;
+            }
+          });
         }
-        for (const RoleName of roles) await iam.deleteRole({ RoleName });
-        for (const AliasName of aliases) await kms.deleteAlias({ AliasName });
-        for (const KeyId of keyIds) await kms.scheduleKeyDeletion({ KeyId, PendingWindowInDays: 7 });
+        for (const RoleName of roles) await cleanup(() => iam.deleteRole({ RoleName }));
+        for (const AliasName of aliases) await cleanup(() => kms.deleteAlias({ AliasName }));
+        for (const KeyId of keyIds) await cleanup(() => kms.scheduleKeyDeletion({ KeyId, PendingWindowInDays: 7 }));
+        if (errors.length) throw new AggregateError(errors, 'Template fixture cleanup failed');
       } finally {
         ecr.destroy();
         iam.destroy();

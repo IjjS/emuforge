@@ -24,7 +24,9 @@ export async function findRow(page: Page, prefix: string) {
         async () => {
           rows = await rowsOf(table);
           if (rows.length) return !!rows[0]?.Prefix && rows[0].Prefix !== previous;
-          return (await page.locator(empty).count()) > 0;
+          return /^No (more )?repository creation templates/.test(
+            (await page.locator(empty).allInnerTexts()).join('').trim(),
+          );
         },
         { timeout: READ_BOUND_MS, message: 'settled template page' },
       )

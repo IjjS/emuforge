@@ -1,6 +1,6 @@
 import { expect, startStack, test } from './support';
 import { resourceKinds } from './support/aws-entries';
-import { addTag, formField } from './support/form-choices';
+import { addTag, formField, triggerOf } from './support/form-choices';
 import { ACTION } from './support/frame';
 import { action, button, confirmField, dialogOf, expectSuccess, open, radio, ZONE } from './services/ecr/ecr';
 import { chooseArn } from './services/ecr/rule-screen';
@@ -70,8 +70,8 @@ test('studio.ecr-templates-edit', async ({ ctx, page }) => {
   await openRow(page, before);
   const main = page.getByRole('main');
   await action(main, 'Edit').click(ACTION);
-  await expect(formField(main, 'Custom role')).toContainText(t.customRoleArn!);
-  await expect(formField(main, 'KMS key')).toContainText(t.encryptionConfiguration!.kmsKey!);
+  await expect(triggerOf(formField(main, 'Custom role'))).toContainText(t.customRoleArn!);
+  await expect(triggerOf(formField(main, 'KMS key'))).toContainText(t.encryptionConfiguration!.kmsKey!);
   await expect(radio(main, t.encryptionConfiguration!.encryptionType!)).toBeChecked();
   await expect(radio(main, t.imageTagMutability!)).toBeChecked();
   const inputs = filterInputs(main);

@@ -1,3 +1,5 @@
+import type { Ctx } from '../../support/check';
+import { sentBodies } from '../../support/sent-bodies';
 import {
   ECRServiceException,
   type CreateRepositoryCreationTemplateCommandInput as Create,
@@ -53,19 +55,10 @@ export async function refusal(call: Promise<unknown>) {
   throw new Error('Direct operation unexpectedly succeeded');
 }
 
-// Observe just the ECR JSON payload. Forward the original request through the fixture's loopback guard.
-export async function sent<T>(expected: object, call: () => Promise<T>) {
-  const forward = globalThis.fetch;
-  const bodies: unknown[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (input instanceof Request && input.headers.has('x-amz-target')) bodies.push(await input.clone().json());
-    return forward(input, init);
-  }) as typeof fetch;
-  try {
-    const result = await call();
-    expect(bodies).toStrictEqual([expected]);
-    return result;
-  } finally {
-    globalThis.fetch = forward;
-  }
+export async function sent<T>(ctx: Ctx, expected: object, call: () => Promise<T>) {
+  const requests = sentBodies(ctx);
+  const result = await call();
+  const bodies = requests.filter((request) => request.target !== null).map((request) => JSON.parse(request.text));
+  expect(bodies).toStrictEqual([expected]);
+  return result;
 }

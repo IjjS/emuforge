@@ -17,7 +17,9 @@ for (const next of [false, true]) {
     const direct = next ? await g.ecr.describeRepositoryCreationTemplates(input) : first;
     const client = await api(studio);
     expect(
-      await sent(input, () => client.listTemplates(studio.endpoint, next ? first.nextToken : undefined, studio.signal)),
+      await sent(ctx, input, () =>
+        client.listTemplates(studio.endpoint, next ? first.nextToken : undefined, studio.signal),
+      ),
     ).toEqual({ items: direct.repositoryCreationTemplates, next: direct.nextToken });
   });
 }
@@ -36,7 +38,7 @@ for (const shape of ['read', 'read-minimal', 'read-missing', 'read-mismatch']) {
     if (shape === 'read-minimal') expect(template?.appliedFor).toEqual([]);
     const client = await api(studio);
     expect(
-      await sent({ prefixes: [prefix] }, () => client.readTemplate(studio.endpoint, prefix, studio.signal)),
+      await sent(ctx, { prefixes: [prefix] }, () => client.readTemplate(studio.endpoint, prefix, studio.signal)),
     ).toEqual(
       shape === 'read-mismatch' || shape === 'read-missing'
         ? { kind: 'missing' }
@@ -107,7 +109,7 @@ for (const [shape, build] of Object.entries(creates)) {
     await g.absent();
     const input: Create = { prefix: g.own(), appliedFor: ['REPLICATION'], ...(await build(g)) };
     const client = await api(studio);
-    const created = await sent(input, () => client.createTemplate(studio.endpoint, input, studio.signal));
+    const created = await sent(ctx, input, () => client.createTemplate(studio.endpoint, input, studio.signal));
     const { template } = await g.read();
     expect(created).toEqual(template);
     expect(template).toMatchObject({ ...input, prefix: g.prefix });
@@ -120,7 +122,7 @@ test(id + 'create-duplicate', async ({ ctx, studio }) => {
   const input: Create = { prefix: g.prefix + '/', appliedFor: ['CREATE_ON_PUSH'] };
   const failure = await refusal(g.ecr.createRepositoryCreationTemplate(input));
   const client = await api(studio);
-  await sent(input, () =>
+  await sent(ctx, input, () =>
     expect(client.createTemplate(studio.endpoint, input, studio.signal)).rejects.toMatchObject({ failure }),
   );
   expect(await g.read()).toEqual(before);
@@ -166,13 +168,20 @@ for (const [shape, build] of Object.entries(updates)) {
   test(id + shape, async ({ ctx, studio }) => {
     const g = templates(ctx);
     const minimal = shape === 'update-filters-add' || shape === 'update-exclusion-pair';
-    await g.make(minimal ? undefined : await g.populated());
+    const initial = await g.make(minimal ? undefined : await g.populated());
     if (shape === 'update-filters-plain')
       await g.ecr.updateRepositoryCreationTemplate({ prefix: g.prefix, imageTagMutability: 'IMMUTABLE' });
     const before = await g.read();
+    if (shape === 'update-filters-plain') {
+      expect(before.template.imageTagMutability).toBe('IMMUTABLE');
+      expect(initial.template.imageTagMutabilityExclusionFilters).toHaveLength(2);
+      expect(before.template.imageTagMutabilityExclusionFilters).toEqual(
+        initial.template.imageTagMutabilityExclusionFilters,
+      );
+    }
     const input: Update = { prefix: g.prefix, ...(await build(g)) };
     const client = await api(studio);
-    const result = await sent(input, () => client.updateTemplate(studio.endpoint, input, studio.signal));
+    const result = await sent(ctx, input, () => client.updateTemplate(studio.endpoint, input, studio.signal));
     const { template } = await g.read();
     expect(result).toEqual({ kind: 'success', template });
     expectUpdated(before.template, input, template);
@@ -184,7 +193,7 @@ test(id + 'delete', async ({ ctx, studio }) => {
   const { template } = await g.make(await g.populated());
   const client = await api(studio);
   expect(
-    await sent({ prefix: g.prefix }, () => client.deleteTemplate(studio.endpoint, g.prefix, studio.signal)),
+    await sent(ctx, { prefix: g.prefix }, () => client.deleteTemplate(studio.endpoint, g.prefix, studio.signal)),
   ).toEqual({ kind: 'success', template });
   await g.absent();
 });
@@ -199,7 +208,7 @@ for (const update of [true, false]) {
       update ? g.ecr.updateRepositoryCreationTemplate(input) : g.ecr.deleteRepositoryCreationTemplate(input),
     );
     const client = await api(studio);
-    const result = await sent(input, () =>
+    const result = await sent(ctx, input, () =>
       update
         ? client.updateTemplate(studio.endpoint, input, studio.signal)
         : client.deleteTemplate(studio.endpoint, g.prefix, studio.signal),
