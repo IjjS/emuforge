@@ -8,6 +8,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../../components/area-modal';
+import { DialogRefusal } from '../../../../components/dialog-refusal';
 import { DiscardDialog } from '../../../../components/discard-dialog';
 import { DocumentField } from '../../../../components/document-field';
 import { actionFailureItem } from '../../../../components/failure-states';
@@ -178,14 +179,20 @@ export function PolicyEditor({
                 'Updating the resource policy',
                 connection.engineOrigin,
               );
+              const occurrence =
+                action.failure?.kind === 'not-implemented' && action.failure.operation === operation
+                  ? action.failure
+                  : undefined;
               return (
-                <Alert key={operation} type="info" header={header}>
-                  {content}
-                </Alert>
+                <DialogRefusal key={operation} occurrence={occurrence}>
+                  <Alert type="info" header={header}>
+                    {content}
+                  </Alert>
+                </DialogRefusal>
               );
             })}
           {action.failure?.kind !== 'not-implemented' && (
-            <LifecycleFeedback action={action} connection={connection} what="Updating the resource policy" />
+            <LifecycleFeedback inDialog action={action} connection={connection} what="Updating the resource policy" />
           )}
         </SpaceBetween>
       </AreaModal>

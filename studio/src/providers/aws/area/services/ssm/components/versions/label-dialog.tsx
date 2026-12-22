@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { bindAwsMutationAuthorization, type RequestFailure } from '../../../../../../../lib/aws/request';
 import { AreaModal } from '../../../../components/area-modal';
 import type { AreaConnection } from '../../../../components/emulator-line';
+import { DialogRefusal } from '../../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../../components/failure-states';
 import { usePageFlash } from '../../../../components/page-flash';
 import { failureOf } from '../../../../components/use-token-listing';
@@ -113,7 +114,7 @@ export function LabelDialog({
         unsupported.markUnsupported(nextFailure);
         onClose();
       } else {
-        setFailure(nextFailure);
+        setFailure({ ...nextFailure });
       }
     } finally {
       release();
@@ -173,9 +174,11 @@ export function LabelDialog({
           </SpaceBetween>
         )}
         {feedback && (
-          <Alert type="error" header={feedback.header}>
-            {feedback.content}
-          </Alert>
+          <DialogRefusal occurrence={failure}>
+            <Alert type="error" header={feedback.header}>
+              {feedback.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

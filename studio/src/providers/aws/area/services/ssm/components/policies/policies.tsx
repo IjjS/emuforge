@@ -15,6 +15,7 @@ import { AreaModal } from '../../../../components/area-modal';
 import { CopyValue } from '../../../../components/copy-value';
 import { DocumentField } from '../../../../components/document-field';
 import type { AreaConnection } from '../../../../components/emulator-line';
+import { DialogRefusal } from '../../../../components/dialog-refusal';
 import { actionFailureItem, ReadFailure, readFailureState } from '../../../../components/failure-states';
 import { ValueText } from '../../../../components/value-text';
 import { useParameterPolicyWrite, useParameterResourcePolicies, useUnsupportedOperation } from '../../queries';
@@ -240,9 +241,11 @@ function PolicyDialog({
           />
         )}
         {feedback && (
-          <Alert type="error" header={feedback.header}>
-            {feedback.content}
-          </Alert>
+          <DialogRefusal occurrence={write.failure}>
+            <Alert type="error" header={feedback.header}>
+              {feedback.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>
