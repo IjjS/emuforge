@@ -252,7 +252,7 @@ export function RecordsSection({
           variant="h2"
           actions={
             <SpaceBetween direction="horizontal" size="xs">
-              <Button disabled={writeDisabled || putUnavailable} onClick={onOpenPut}>
+              <Button variant="primary" disabled={writeDisabled || putUnavailable} onClick={onOpenPut}>
                 Put record
               </Button>
               <Button disabled={writeDisabled || batchUnavailable} onClick={onOpenBatch}>
@@ -308,7 +308,7 @@ export function RecordsSection({
             {(start.value === 'at-sequence' || start.value === 'after-sequence') && (
               <FormField
                 label="Sequence number"
-                constraintText={SEQUENCE_RULE}
+                constraintText={fieldError === 'sequence' ? undefined : SEQUENCE_RULE}
                 errorText={fieldError === 'sequence' ? SEQUENCE_RULE : undefined}
                 stretch={false}
               >

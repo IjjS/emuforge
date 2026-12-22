@@ -399,10 +399,15 @@ it.each([
     change(sequence, invalid);
     click('Read records');
     expect(fieldError(sequenceRule)).toBeVisible();
+    expect(screen.getAllByText(sequenceRule)).toHaveLength(1);
+    expect(sequence).toHaveAccessibleDescription(sequenceRule);
     expect(sequence).toHaveFocus();
   }
   expect(start).not.toHaveBeenCalled();
   change(sequence, number);
+  expect(fieldError(sequenceRule)).toBeUndefined();
+  expect(screen.getByText(sequenceRule)).toBeVisible();
+  expect(sequence).toHaveAccessibleDescription(sequenceRule);
   click('Read records');
   await waitFor(() => expectVisibleRecordCell(1, 1, '101'));
   expect(start).toHaveBeenCalledExactlyOnceWith(
