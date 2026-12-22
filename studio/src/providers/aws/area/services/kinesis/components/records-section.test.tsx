@@ -62,6 +62,8 @@ function open(status = 'ACTIVE') {
         name="orders"
         status={nextStatus}
         putUnavailable={false}
+        batchUnavailable={false}
+        onOpenBatch={vi.fn()}
         onOpenPut={vi.fn()}
       />
     </QueryClientProvider>
@@ -105,7 +107,7 @@ function fieldError(message: string) {
     .find((error) => error?.textContent?.trim() === message);
 }
 
-it('offers all three described starts and reads only the first page of shards before a choice is opened', async () => {
+it('offers all five described starts and reads only the first page of shards before a choice is opened', async () => {
   open();
   await autoSelect();
   expect(selection(1)).toHaveTextContent('Oldest record');
@@ -117,6 +119,8 @@ it('offers all three described starts and reads only the first page of shards be
     ['oldest', 'Oldest record', 'Reads from the first record the shard holds.'],
     ['new', 'New records only', 'Reads records put after this read starts.'],
     ['time', 'From a time', 'Reads records that arrived at or after the time.'],
+    ['at-sequence', 'At sequence number', 'Start with the record at this sequence number.'],
+    ['after-sequence', 'After sequence number', 'Start with the next record after this sequence number.'],
   ] as const) {
     const option = dropdown.findOptionByValue(value);
     expect(option?.findLabel().getElement()).toHaveTextContent(label);
@@ -305,7 +309,7 @@ it('keeps rows on a refusal and restarts at the same choice', async () => {
   );
   expectVisibleRecordCell(1, 1, '101');
   read.mockResolvedValueOnce(page([record('102')]));
-  click('Start again');
+  click('Retry');
   await waitFor(() => expectVisibleRecordCell(1, 1, '102'));
   expect(createWrapper().findTable()?.getElement()).not.toHaveTextContent('101');
   expect(start).toHaveBeenLastCalledWith(
@@ -358,8 +362,132 @@ it.each(['CREATING', 'DELETING'])('keeps records unavailable and sends no shard 
   expect(screen.getByText('Records are read once the stream is active.')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Read records' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Put record' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Put records' })).toBeDisabled();
   expect(shards).not.toHaveBeenCalled();
   view.status('ACTIVE');
   await autoSelect();
   expect(shards).toHaveBeenCalledExactlyOnceWith(connection.engineOrigin, 'orders', undefined, expect.any(AbortSignal));
+});
+
+it('refreshes both open and closed choices on reopening the shard list', async () => {
+  open();
+  await autoSelect();
+  await choose(0, 'shard-1');
+  const oldCount = shards.mock.calls.length;
+  shards.mockResolvedValueOnce({ items: [shard('shard-2'), shard('shard-1', true)] });
+  select(0).openDropdown();
+  const choices = select(0).findDropdown();
+  expect(await within(choices.getElement()).findByText('Closed')).toBeVisible();
+  expect(choices.findOptionByValue('shard-1')?.getElement()).toHaveTextContent('Closed');
+  expect(choices.findOptionByValue('shard-2')?.getElement()).toHaveTextContent('Open');
+  expect(shards).toHaveBeenCalledTimes(oldCount + 1);
+});
+
+const sequenceRule = 'Enter 1 to 129 digits without leading zeros.';
+
+it.each([
+  ['at-sequence', '0'],
+  ['after-sequence', '9'.repeat(129)],
+] as const)('requires decimal text for %s and sends only its position', async (kind, number) => {
+  open();
+  await autoSelect();
+  await choose(1, kind);
+  const sequence = screen.getByRole('textbox', { name: 'Sequence number' });
+  expect(sequence).toHaveAccessibleDescription(sequenceRule);
+  expect(screen.queryByRole('textbox', { name: 'Time' })).not.toBeInTheDocument();
+  for (const invalid of ['', '00', '+1', '-1', ' 1', '1 ', '1e2', '1.1', '9'.repeat(130)]) {
+    change(sequence, invalid);
+    click('Read records');
+    expect(fieldError(sequenceRule)).toBeVisible();
+    expect(sequence).toHaveFocus();
+  }
+  expect(start).not.toHaveBeenCalled();
+  change(sequence, number);
+  click('Read records');
+  await waitFor(() => expectVisibleRecordCell(1, 1, '101'));
+  expect(start).toHaveBeenCalledExactlyOnceWith(
+    connection.engineOrigin,
+    'orders',
+    'shard-1',
+    { kind, sequenceNumber: number },
+    expect.any(AbortSignal),
+  );
+  expect(read).toHaveBeenCalledExactlyOnceWith(connection.engineOrigin, 'initial', expect.any(AbortSignal));
+
+  for (const next of ['oldest', 'new', 'time']) {
+    await choose(1, next);
+    expect(screen.queryByRole('textbox', { name: 'Sequence number' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Read more' })).not.toBeInTheDocument();
+    const timestamp = new Date(2026, 1, 28, 3, 4, 5);
+    if (next === 'time') {
+      change(screen.getByRole('textbox', { name: 'Date' }), '2026-02-28');
+      change(screen.getByRole('textbox', { name: 'Time' }), '03:04:05');
+    }
+    click('Read records');
+    await waitFor(() => expectVisibleRecordCell(1, 1, '101'));
+    expect(start).toHaveBeenLastCalledWith(
+      connection.engineOrigin,
+      'orders',
+      'shard-1',
+      next === 'time' ? { kind: next, timestamp } : { kind: next },
+      expect.any(AbortSignal),
+    );
+  }
+});
+
+it.each([
+  {
+    kind: 'other',
+    operation: 'GetShardIterator',
+    code: 'InvalidArgumentException',
+    message: 'Sequence belongs to another shard.',
+  },
+  {
+    kind: 'other',
+    operation: 'GetShardIterator',
+    code: 'InvalidArgumentException',
+    message: 'Sequence is unrelated to this stream.',
+  },
+  { kind: 'other', operation: 'GetShardIterator', code: 'ResourceNotFoundException', message: 'Shard not found.' },
+  { kind: 'access-denied', operation: 'GetShardIterator', message: '<b>Iterator denied</b>' },
+] as const)('shows $message without reading records, then starts with the corrected sequence', async (failure) => {
+  start.mockRejectedValueOnce(new RequestError(failure));
+  open();
+  await autoSelect();
+  await choose(1, 'at-sequence');
+  const sequence = screen.getByRole('textbox', { name: 'Sequence number' });
+  change(sequence, '1');
+  click('Read records');
+  await waitFor(() => {
+    const alert = createWrapper().findAlert()?.findContent().getElement();
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent(failure.message);
+    expect(alert?.querySelector('b')).toBeNull();
+  });
+  expect(read).not.toHaveBeenCalled();
+  change(sequence, '2');
+  expect(createWrapper().findAlert()).toBeNull();
+  click('Read records');
+  await waitFor(() => expectVisibleRecordCell(1, 1, '101'));
+  expect(start).toHaveBeenLastCalledWith(
+    connection.engineOrigin,
+    'orders',
+    'shard-1',
+    { kind: 'at-sequence', sequenceNumber: '2' },
+    expect.any(AbortSignal),
+  );
+});
+
+it('shows an empty closed sequence read with child IDs and no continuation', async () => {
+  read.mockResolvedValueOnce({ records: [], nextIterator: undefined, childShardIds: ['child-1', 'child-2'] });
+  open();
+  await autoSelect();
+  await choose(1, 'after-sequence');
+  change(screen.getByRole('textbox', { name: 'Sequence number' }), '101');
+  click('Read records');
+  expect(await screen.findByText(/This shard is closed/)).toHaveTextContent(
+    'Its records continue in child-1, child-2.',
+  );
+  expect(screen.queryByRole('table', { name: 'Shard records' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Read more' })).not.toBeInTheDocument();
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../lib/aws/request';
 import { failureOf } from '../../components/use-token-listing';
@@ -39,17 +39,31 @@ function received(page: RecordsPage, existing: ShardRecord[], empty: NonNullable
 
 export function useRecordsReader(endpoint: string | undefined, name: string) {
   const [state, setState] = useState(INITIAL);
-  const [unavailable, setUnavailable] = useState(false);
+  const [target, setTarget] = useState({ endpoint, name });
+  if (target.endpoint !== endpoint || target.name !== name) {
+    setTarget({ endpoint, name });
+    setState(INITIAL);
+  }
+  const unavailable = state.failure?.kind === 'not-implemented';
   const pending = useRef<AbortController | undefined>(undefined);
   const position = useRef<ReadPosition | undefined>(undefined);
 
-  useEffect(() => () => pending.current?.abort(), []);
+  useLayoutEffect(
+    () => () => {
+      pending.current?.abort();
+      pending.current = undefined;
+      position.current = undefined;
+    },
+    [endpoint, name],
+  );
 
   function reset() {
     pending.current?.abort();
     pending.current = undefined;
     position.current = undefined;
-    setState(INITIAL);
+    setState(
+      state.failure?.kind === 'not-implemented' ? { ...INITIAL, status: 'failed', failure: state.failure } : INITIAL,
+    );
   }
 
   async function run(at: string, read: ReadPosition | string) {
@@ -73,7 +87,6 @@ export function useRecordsReader(endpoint: string | undefined, name: string) {
     } catch (error) {
       if (!signal.aborted) {
         const failure = failureOf(error, operation);
-        if (failure.kind === 'not-implemented') setUnavailable(true);
         setState({ records, status: 'failed', failure });
       }
     } finally {

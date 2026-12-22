@@ -13,7 +13,7 @@ import AwsArea from '../../../index';
 import { deregisterConsumer, listConsumers } from '../consumer-api';
 import { DESCRIBE_LIMITS, describeLimits, type AccountUsage } from '../limits-api';
 import { KINESIS_KEY, READ_AGAIN_MS } from '../queries';
-import { putRecord, readRecords, startRead, type PutRecordResult } from '../records-api';
+import { putRecord, putRecords, readRecords, startRead, type PutRecordResult } from '../records-api';
 import { mergeShards, splitShard, type ReshardAction } from '../reshard-api';
 import { RESHARD_LABELS } from '../shard-choices';
 import { listShards, listStreamTags } from '../stream-api';
@@ -34,6 +34,7 @@ vi.mock('../consumer-api', async (load) => ({
 vi.mock('../records-api', async (load) => ({
   ...(await load<typeof import('../records-api')>()),
   putRecord: vi.fn(),
+  putRecords: vi.fn(),
   readRecords: vi.fn(),
   startRead: vi.fn(),
 }));
@@ -758,6 +759,119 @@ it('keeps the stream page when PutRecord is refused with ResourceNotFoundExcepti
   expect(screen.queryByText('Stream not found')).not.toBeInTheDocument();
   expect(screen.getByText('Active')).toBeInTheDocument();
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+async function submitBatch(keys: string[]) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Put records' }));
+  const modal = await findModal('Put records');
+  const dialog = within(modal.getElement());
+  for (let index = 1; index < keys.length; index++) {
+    fireEvent.click(dialog.getByRole('button', { name: 'Add record' }));
+  }
+  for (const [index, key] of keys.entries()) {
+    const row = within(dialog.getByRole('group', { name: `Record ${index + 1}` }));
+    fireEvent.change(row.getByRole('textbox', { name: 'Partition key' }), { target: { value: key } });
+  }
+  fireEvent.click(dialog.getByRole('button', { name: 'Put records' }));
+  return modal;
+}
+
+it.each(['ACTIVE', 'UPDATING'])('offers both writes while %s and sends their own stream and fields', async (status) => {
+  read.mockResolvedValueOnce(found(status));
+  vi.mocked(putRecord).mockResolvedValueOnce({ shardId: 'shard-1', sequenceNumber: '1' });
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 0,
+    entries: [{ record: 1, shardId: 'shard-2', sequenceNumber: '2' }],
+  });
+  open();
+  expect(await screen.findByRole('button', { name: 'Put record' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Put records' })).toBeEnabled();
+  await submitPut();
+  await findFlash('Record put in shard shard-1. Sequence number 1.');
+  expect(putRecord).toHaveBeenCalledExactlyOnceWith(
+    engineOrigin,
+    'orders',
+    'partition',
+    '',
+    expect.any(AbortSignal),
+    '',
+  );
+  await submitBatch([' batch key ']);
+  await findFlash('1 record submitted. Failed records: 0.');
+  expect(putRecords).toHaveBeenCalledExactlyOnceWith(
+    engineOrigin,
+    'orders',
+    [{ partitionKey: ' batch key ', data: '', explicitHashKey: '' }],
+    expect.any(AbortSignal),
+  );
+  const table = within(screen.getByRole('table', { name: 'Put results' }));
+  expect(table.getByText('shard-2')).toBeVisible();
+  expect(table.getByText('2')).toBeVisible();
+});
+
+it('preserves ordered full batch results after dismissing the success flash and while reading', async () => {
+  const sequence = '9'.repeat(129);
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 0,
+    entries: [
+      { record: 1, shardId: 'shard-8', sequenceNumber: sequence },
+      { record: 2, shardId: 'shard-3', sequenceNumber: '882' },
+    ],
+  });
+  open();
+  await showRecords();
+  const modal = await submitBatch(['first', 'second']);
+  await waitFor(() => expect(modal.getElement()).not.toBeInTheDocument());
+  const message = '2 records submitted. Failed records: 0.';
+  await findFlash(message);
+  const flash = createWrapper().findFlashbar()?.findItemsByType('success')[0];
+  const dismiss = flash?.findDismissButton()?.getElement();
+  if (dismiss === undefined) throw new Error('Missing success dismissal.');
+  fireEvent.click(dismiss);
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+  const results = within(screen.getByRole('table', { name: 'Put results' }));
+  const [, first, second] = results.getAllByRole('row');
+  expect(first).toHaveTextContent(`1shard-8${sequence}`);
+  expect(second).toHaveTextContent('2shard-3882');
+  expectRecordNumber();
+  expect(readRecords).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a mixed response and the missing position, uses the reported failure count, and clears on stream switch', async () => {
+  vi.mocked(putRecords).mockResolvedValueOnce({
+    failedCount: 2,
+    entries: [
+      { record: 1, shardId: 'shard-5', sequenceNumber: '991' },
+      { record: 2, errorCode: 'Throttled', errorMessage: '<b>Try later</b>' },
+      { record: 3 },
+    ],
+  });
+  const router = open();
+  await submitBatch(['first', 'second', 'third']);
+  const message = '3 records submitted. Failed records: 2.';
+  await findFlash(message);
+  expect(createWrapper().findFlashbar()?.findItemsByType('warning')).toHaveLength(1);
+  const results = within(screen.getByRole('table', { name: 'Put results' }));
+  const [, first, second, third] = results.getAllByRole('row');
+  expect(first).toHaveTextContent('1shard-5991');
+  expect(second).toHaveTextContent('2--Throttled: <b>Try later</b>');
+  expect(second?.querySelector('b')).toBeNull();
+  expect(third).toHaveTextContent('3--No result returned');
+  expect(putRecords).toHaveBeenCalledTimes(1);
+  await act(() => router.navigate(`${streamPath}?name=payments`));
+  expect(screen.queryByRole('table', { name: 'Put results' })).not.toBeInTheDocument();
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+});
+
+it('keeps PutRecords visible after a 501 and leaves the single write available', async () => {
+  vi.mocked(putRecords).mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation: 'PutRecords' }));
+  open();
+  const modal = await submitBatch(['first']);
+  expect(await within(modal.getElement()).findByText('Not implemented by the emulator')).toBeVisible();
+  fireEvent.click(within(modal.getElement()).getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByText('Not implemented by the emulator: PutRecords.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Put records' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Put record' })).toBeEnabled();
 });
 
 it('shows Consumers immediately after Shards with the rows of the stream ARN', async () => {
