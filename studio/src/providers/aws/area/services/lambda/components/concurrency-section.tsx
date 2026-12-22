@@ -1,3 +1,4 @@
+import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
@@ -71,8 +72,10 @@ export function FunctionConcurrency({ name, connection, ready, reading }: Functi
         <StatusIndicator type="loading">Loading reserved concurrency…</StatusIndicator>
       ) : failure !== undefined ? (
         <ConcurrencyFailure failure={failure} endpoint={endpoint} onRetry={() => void refresh()} />
+      ) : reservation === null ? (
+        <Box>Not reserved</Box>
       ) : (
-        <ValueText kind="fixed" value={reservation === null ? 'Not reserved' : reservation?.toString()} />
+        <ValueText kind="fixed" value={reservation?.toString()} />
       )}
       {action !== undefined && endpoint !== undefined && (
         <ConcurrencyDialog

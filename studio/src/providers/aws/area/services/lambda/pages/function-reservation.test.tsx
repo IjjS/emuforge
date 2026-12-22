@@ -202,9 +202,9 @@ function getTargetSelect() {
 }
 
 async function selectTarget(target: string) {
-  getTargetSelect().openDropdown();
+  act(() => getTargetSelect().openDropdown());
   await waitFor(() => expect(getTargetSelect().findDropdown().findOptionByValue(target)?.getElement()).toBeVisible());
-  getTargetSelect().selectOptionByValue(target);
+  act(() => getTargetSelect().selectOptionByValue(target));
 }
 
 function submitWrite(scope: ReturnType<typeof within>, name: string) {
@@ -305,7 +305,7 @@ describe('Reserved concurrency', () => {
     expect(screen.queryByRole('button', { name: SET })).not.toBeInTheDocument();
 
     engine.read = () => reservationAnswer(null);
-    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry reserved concurrency' }));
     await checkValue('Not reserved');
 
     const { dialog, scope } = await openDialog(SET);
@@ -360,8 +360,9 @@ describe('Reserved concurrency', () => {
     for (const dismissal of ['Cancel', 'Escape']) {
       const { dialog, opener, scope } = await openDialog(action);
       if (action !== REMOVE) enter(dialog, '10');
-      if (dismissal === 'Cancel') await userEvent.click(scope.getByRole('button', { name: 'Cancel' }));
-      else await userEvent.keyboard('{Escape}');
+      const cancel = scope.getByRole('button', { name: 'Cancel' });
+      if (dismissal === 'Cancel') await userEvent.click(cancel);
+      else fireEvent.keyDown(cancel, { key: 'Escape', keyCode: 27 });
       await waitFor(() => {
         expect(dialog).not.toBeInTheDocument();
         expect(opener).toHaveFocus();
@@ -382,7 +383,7 @@ describe('Reserved concurrency', () => {
     await waitFor(() => expect(engine.writes).toHaveLength(1));
     expect(confirm).toHaveFocus();
     fireEvent.click(confirm);
-    await userEvent.keyboard('{Escape}');
+    fireEvent.keyDown(confirm, { key: 'Escape', keyCode: 27 });
     expect(dialog).toBeVisible();
     expect(confirm).toHaveFocus();
     expect(engine.writes).toHaveLength(1);
@@ -432,14 +433,15 @@ describe('Reserved concurrency', () => {
       else engine.write = answer;
 
       open();
-      if (!checkingRead) {
-        const { dialog, scope } = await openDialog(removing ? REMOVE : SET);
+      const write = checkingRead ? undefined : await openDialog(removing ? REMOVE : SET);
+      if (write !== undefined) {
+        const { dialog, scope } = write;
         if (!removing) enter(dialog, '7');
         submitWrite(scope, removing ? REMOVE : 'Save');
       }
 
       await waitFor(() => {
-        const failure = checkingRead ? section() : screen;
+        const failure = within((write?.scope ?? section()).getByRole('alert'));
         expect(failure.getByText(text)).toBeVisible();
         expect(failure.getByText(new RegExp(operation))).toBeVisible();
       });
@@ -447,7 +449,7 @@ describe('Reserved concurrency', () => {
       expect(screen.queryByText('Reservation removed.')).not.toBeInTheDocument();
       if (kind === 'unavailable') {
         if (checkingRead) {
-          expect(section().getByRole('button', { name: 'Retry' })).toBeDisabled();
+          expect(section().getByRole('button', { name: 'Retry reserved concurrency' })).toBeDisabled();
         } else {
           const dialog = screen.getByRole('dialog', { name: removing ? REMOVE : SET });
           await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));

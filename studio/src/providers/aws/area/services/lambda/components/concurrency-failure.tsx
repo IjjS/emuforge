@@ -36,7 +36,7 @@ export function ConcurrencyFailure({ failure, endpoint, onRetry }: ConcurrencyFa
         header={onRetry === undefined || unavailable ? summary.header : 'Could not load reserved concurrency.'}
         action={
           onRetry !== undefined && (
-            <Button disabled={unavailable} onClick={onRetry}>
+            <Button ariaLabel="Retry reserved concurrency" disabled={unavailable} onClick={onRetry}>
               Retry
             </Button>
           )
