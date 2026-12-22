@@ -79,7 +79,7 @@ function normalAnswer(command: Command): object {
 }
 
 function refusal(name: string, message: string, httpStatusCode = 400) {
-  return { name, message, $metadata: { httpStatusCode } };
+  return { name, message, $fault: 'client', $metadata: { httpStatusCode } };
 }
 
 function deferred<T = object>() {
@@ -137,15 +137,18 @@ const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
 const flash = () => screen.getByLabelText('Page flash');
 const table = () => within(screen.getByRole('table', { name: 'Pull time update exclusions' }));
-const cells = () =>
-  table()
-    .queryAllByRole('cell')
-    .map((cell) => cell.textContent)
-    .filter(Boolean);
+function cells() {
+  const wrapper = createWrapper().findTable();
+  if (wrapper === null) throw new Error('Expected an exclusions table');
+  return wrapper.findRows().map((_, index) => wrapper.findBodyCell(index + 1, 2)?.getElement().textContent);
+}
 const selectRow = async (arn: string) => fireEvent.click(await table().findByRole('radio', { name: arn }));
 const expectRows = (rows: string[]) => waitFor(() => expect(cells()).toEqual(rows));
 const expectNoSelection = () => expect(table().queryByRole('radio', { checked: true })).toBeNull();
-const expectDisabled = (element: HTMLElement) => expect(element).toHaveAttribute('aria-disabled', 'true');
+function expectDisabled(element: HTMLElement) {
+  if (element.hasAttribute('aria-disabled')) expect(element).toHaveAttribute('aria-disabled', 'true');
+  else expect(element).toBeDisabled();
+}
 
 async function openRegister() {
   click(register);
@@ -201,14 +204,14 @@ async function prepareWrite(kind: Write) {
 it('lists exact case-sensitive ARNs with no dates and goes forward, back and refreshes using API tokens', async () => {
   const { resources } = renderPage();
   await expectRows([upper, lower]);
-  expect(resources).toHaveBeenCalledWith('pull time update exclusions');
+  expect(resources).toHaveBeenCalledWith({ word: 'pull time update exclusions' });
   expect(screen.getByRole('link', { name: 'Registry settings' })).toHaveAttribute('href', settingsPath);
   expect(
     table()
       .getAllByRole('columnheader')
       .map((header) => header.textContent)
       .filter(Boolean),
-  ).toEqual(['Principal ARN']);
+  ).toEqual(['Pull time update exclusion selection', 'Principal ARN']);
   expectDisabled(button('Remove'));
   await selectRow(lower);
   click('Next page');
@@ -471,7 +474,7 @@ it('names an unavailable list operation and disables its refresh', async () => {
   send.mockRejectedValueOnce(refusal('NotImplemented', 'Unavailable.', 501));
   renderPage();
   expect(await screen.findByText('Not implemented by the emulator')).toBeVisible();
-  expect(screen.getByText(new RegExp(LIST_EXCLUSIONS))).toBeVisible();
+  expect(table().getByText(new RegExp(LIST_EXCLUSIONS))).toBeVisible();
   expectDisabled(button('Refresh'));
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   expect(reads()).toHaveLength(1);
@@ -585,10 +588,11 @@ it('retries a failed choices page, keeps the selection and reads anew on reopeni
   fireEvent.click(dropdown.getByRole('button', { name: 'Retry' }));
   await findChoice(select, userArn);
   expect(select.findDropdown().findOptionByValue(newArn)).toBeNull();
-  act(() => select.closeDropdown());
+  fireEvent.mouseDown(select.findTrigger().getElement());
+  expect(select.findTrigger().getElement()).toHaveAttribute('aria-expanded', 'false');
   act(() => select.openDropdown());
   await findChoice(select, roleArn);
-  fireEvent.click(within(select.findDropdown().getElement()).getByRole('button', { name: 'Load more' }));
+  fireEvent.click(await within(select.findDropdown().getElement()).findByRole('button', { name: 'Load more' }));
   await findChoice(select, newArn);
   expect(select.findTrigger().getElement()).toHaveTextContent(roleArn);
   expect(roles()).toHaveLength(3);
@@ -608,7 +612,8 @@ it('ignores a late choice page after reopening its picker', async () => {
   const select = picker(await openRegister());
   act(() => select.openDropdown());
   await waitFor(() => expect(roles()).toHaveLength(1));
-  act(() => select.closeDropdown());
+  fireEvent.mouseDown(select.findTrigger().getElement());
+  expect(select.findTrigger().getElement()).toHaveAttribute('aria-expanded', 'false');
   act(() => select.openDropdown());
   await findChoice(select, newArn);
   expect(roles()[0]?.abortSignal.aborted).toBe(true);
