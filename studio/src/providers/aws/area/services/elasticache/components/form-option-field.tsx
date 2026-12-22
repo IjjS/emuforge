@@ -4,8 +4,6 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import { FixedChoiceDescription, NOT_IN_LIST, optional } from '../../../components/choice-select';
 
-import type { USE_DEFAULT } from '../form-options';
-
 export function FormOptionField<T extends string>({
   label,
   options,
@@ -19,7 +17,7 @@ export function FormOptionField<T extends string>({
 }: {
   label: string;
   options: readonly { value: T; label: string; description: string }[];
-  fixed?: typeof USE_DEFAULT;
+  fixed?: { value: ''; label: string; description?: string };
   value: T | undefined;
   onChange: (value: T | undefined) => void;
   error?: string | undefined;
@@ -41,7 +39,7 @@ export function FormOptionField<T extends string>({
           selectedOption={selected}
           onChange={({ detail }) => onChange(options.find((row) => row.value === detail.selectedOption.value)?.value)}
         />
-        {selected !== null && <FixedChoiceDescription>{selected.description}</FixedChoiceDescription>}
+        {selected?.description && <FixedChoiceDescription>{selected.description}</FixedChoiceDescription>}
       </SpaceBetween>
     </FormField>
   );

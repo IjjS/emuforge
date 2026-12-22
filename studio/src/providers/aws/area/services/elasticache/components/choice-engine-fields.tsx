@@ -5,6 +5,7 @@ import { useHeldChoice } from '../../../components/held-choice';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { EngineChoice, ParameterGroupChoice, VersionChoice } from '../choice-api';
 import { engineChoices, parameterGroupChoices, versionChoices } from '../choice-sources';
+import { USE_DEFAULT } from '../form-options';
 
 type FieldProps<T> = {
   connection: AreaConnection;
@@ -96,8 +97,7 @@ export function ParameterGroupField({
         things="parameter groups"
         none="No parameter groups available"
         placeholder="Choose parameter group"
-        fixed={creating ? 'Use default' : undefined}
-        fixedDescription="Leave this setting out of the request."
+        fixed={creating ? USE_DEFAULT.label : undefined}
         lockedBy={lockedBy ?? (family === undefined ? 'engine version' : undefined)}
         value={value}
         onChange={onChange}

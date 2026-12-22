@@ -211,8 +211,13 @@ it('blocks writes while detail evidence loads, fails, changes status or is super
   expect(stale?.aborted).toBe(true);
   press('Retry');
   expect(await screen.findByText('Refresh to check the cluster status.')).toBeInTheDocument();
-  expect(button('Delete')).toBeDisabled();
-  expect(button('Reboot nodes')).toBeDisabled();
+  for (const name of ['Delete', 'Reboot nodes']) {
+    const action = button(name);
+    expect(action.matches(':disabled') || action.getAttribute('aria-disabled') === 'true').toBe(true);
+    fireEvent.click(action);
+  }
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(write).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
   press('Refresh');
   expect(await screen.findByRole('button', { name: 'Add tag' })).toBeEnabled();
