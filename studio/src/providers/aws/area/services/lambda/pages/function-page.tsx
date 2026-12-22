@@ -80,6 +80,7 @@ interface FunctionTabsProps {
   tags: ConfigurationTabProps['tags'];
   concurrency: ConfigurationTabProps['concurrency'];
   asyncInvocation: ConfigurationTabProps['asyncInvocation'];
+  sessionScope: string;
   testScope: string;
   test: Omit<TestTabProps, 'functionName' | 'connection' | 'versions' | 'aliases'>;
   releases: Pick<VersionsTabProps, 'versions' | 'aliases' | 'mutation' | 'onAliasConfirmationChange'>;
@@ -107,6 +108,7 @@ function FunctionTabs({
   tags,
   concurrency,
   asyncInvocation,
+  sessionScope,
   testScope,
   test,
   releases,
@@ -175,7 +177,7 @@ function FunctionTabs({
       href: functionTabHref(name, 'configuration'),
       content: (
         <ConfigurationTab
-          key={JSON.stringify([testScope, fn.arn])}
+          key={JSON.stringify([sessionScope, fn.arn])}
           fn={fn}
           name={name}
           connection={connection}
@@ -831,6 +833,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
           tags={tags}
           concurrency={concurrency}
           asyncInvocation={asyncInvocation}
+          sessionScope={sessionScope}
           testScope={verificationScope}
           test={{
             invoke,
