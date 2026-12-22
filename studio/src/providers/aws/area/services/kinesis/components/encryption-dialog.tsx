@@ -1,4 +1,5 @@
 import Alert from '@cloudscape-design/components/alert';
+import Box from '@cloudscape-design/components/box';
 import FormField from '@cloudscape-design/components/form-field';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
@@ -9,6 +10,7 @@ import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { KmsKeyChoice } from '../../../components/kms-key-choices';
 import { matchesKmsKeyReference } from '../../../components/kms-key-reference';
+import { ValueText } from '../../../components/value-text';
 import { ENCRYPTION_OPERATIONS, startStreamEncryption, stopStreamEncryption } from '../encryption-api';
 import { useEncryptionChoices } from '../encryption-choices';
 import { StreamChangeDialog } from './retention-dialog';
@@ -120,7 +122,14 @@ export function StopEncryptionDialog({
         await stopStreamEncryption(endpoint, arn, reference, signal);
         return `Requested that encryption stop for ${name}.`;
       }}
-      fields={() => (unavailableReason === undefined ? null : <Alert type="info">{unavailableReason}</Alert>)}
+      fields={() => (
+        <>
+          <Box variant="p">
+            Stream <ValueText kind="name" value={name} /> uses KMS key <ValueText kind="address" value={reference} />.
+          </Box>
+          {unavailableReason !== undefined && <Alert type="info">{unavailableReason}</Alert>}
+        </>
+      )}
     />
   );
 }
