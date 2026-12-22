@@ -44,7 +44,7 @@ const role = 'arn:aws:iam::000000000000:role/a-long-rule-role';
 const credential = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:ecr-pullthroughcache/example';
 const firstRow = {
   ecrRepositoryPrefix: prefix,
-  upstreamRegistryUrl: 'registry.example',
+  upstreamRegistryUrl: '123456789012.dkr.ecr.eu-west-1.amazonaws.com',
   upstreamRepositoryPrefix: 'upstream/team/',
   credentialArn: credential,
   customRoleArn: role,
@@ -198,22 +198,63 @@ it('reports the resource notice, loads and shows six full values in API order', 
   ).toEqual([
     'ECR repository prefix',
     'Upstream registry URL',
+    'Created at',
     'Upstream repository prefix',
     'Credential ARN',
     'Custom role ARN',
-    'Created at',
   ]);
   expect(screen.getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual([prefix, 'ROOT']);
   expect(rowValues(prefix)).toEqual([
     prefix,
     firstRow.upstreamRegistryUrl,
+    expect.stringMatching(/December 1, 2026, \d\d:\d\d:\d\d \(UTC[+-]\d\d:\d\d\)/),
     firstRow.upstreamRepositoryPrefix,
     credential,
     role,
-    expect.stringMatching(/December 1, 2026, \d\d:\d\d:\d\d \(UTC[+-]\d\d:\d\d\)/),
   ]);
   expect(rowValues('ROOT')).toEqual(['ROOT', '–', '–', '–', '–', '–']);
   expect(screen.queryByRole('link', { name: firstRow.upstreamRegistryUrl })).toBeNull();
+});
+
+it.each([
+  { width: 390, tableWidth: 1680 },
+  { width: 1280, tableWidth: 1680 },
+  { width: 1680, tableWidth: 1680 },
+])('shows the scroll hint only when the table overflows at width $width', async ({ width, tableWidth }) => {
+  // jsdom does not measure the table's scroll pane.
+  const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? tableWidth : 0;
+  });
+  const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.querySelector(':scope > table') ? width : 0;
+  });
+  try {
+    renderPage();
+    await screen.findByRole('radio', { name: prefix });
+    const table = screen.getByRole('table');
+    if (width < tableWidth) {
+      expect(screen.getByText(/Scroll sideways for more columns\./)).toBeVisible();
+      expect(table).toHaveAccessibleName('Pull through cache rules. Scroll sideways for more columns.');
+    } else {
+      expect(screen.queryByText(/Scroll sideways for more columns\./)).toBeNull();
+      expect(table).toHaveAccessibleName('Pull through cache rules');
+    }
+  } finally {
+    scrollWidth.mockRestore();
+    clientWidth.mockRestore();
+  }
+});
+
+it('shows a selection hint while the rule actions need a selection', async () => {
+  renderPage();
+  await screen.findByRole('radio', { name: prefix });
+  const hint = /Select a rule to edit, validate, or delete\./;
+  expect(screen.getByText(hint)).toBeVisible();
+  await select(prefix);
+  expect(screen.queryByText(hint)).toBeNull();
+  click('Refresh');
+  await screen.findByRole('radio', { name: prefix });
+  expect(screen.getByText(hint)).toBeVisible();
 });
 
 it('offers the create route from the empty first page', async () => {
@@ -224,6 +265,8 @@ it('offers the create route from the empty first page', async () => {
   if (!cell) throw new Error('Expected the table empty state');
   const link = within(cell).getByRole('link', { name: createLabel });
   expect(link).toHaveAttribute('href', CREATE_RULE_PATH);
+  expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
   fireEvent.click(link);
   expect(screen.getByRole('heading', { name: createLabel })).toBeVisible();
 });
@@ -299,7 +342,7 @@ const validationCases: { result: RuleValidation; message: string; details: strin
   {
     result: { kind: 'invalid', failureCode: 'BadHost', failureReason: '<not trusted>' },
     message: `Rule ${prefix} is invalid.`,
-    details: ['BadHost: <not trusted>'],
+    details: ['BadHost', '<not trusted>'],
   },
   {
     result: { kind: 'invalid', failureText: '<literal result>' },
@@ -326,6 +369,17 @@ it.each(validationCases)(
     expect(checked()).toHaveAccessibleName(prefix);
   },
 );
+
+it('shows the error code and literal reason on separate lines', async () => {
+  validate.mockResolvedValueOnce({ kind: 'invalid', failureCode: 'BadHost', failureReason: '<not trusted>' });
+  renderPage();
+  await select(prefix);
+  click('Validate');
+  const content = within(flashStatus());
+  const code = await content.findByText('BadHost');
+  const reason = content.getByText('<not trusted>');
+  expect(code.parentElement).not.toBe(reason.parentElement);
+});
 
 const validateFailures: RequestFailure[] = [
   { kind: 'access-denied', operation: VALIDATE_RULE, message: '<validation denied>' },
