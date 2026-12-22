@@ -131,8 +131,8 @@ function open() {
   return { resources, select, choose, retarget: () => view.rerender(tree(1)) };
 }
 
-const button = (name: string) => screen.getByRole('button', { name, exact: true });
-const field = (name: string) => screen.getByRole('textbox', { name, exact: true });
+const button = (name: string) => screen.getByRole('button', { name });
+const field = (name: string) => screen.getByRole('textbox', { name });
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const prefixLabel = 'ECR repository prefix';
 const hostLabel = 'Upstream registry URL';
@@ -319,7 +319,7 @@ it.each(['Keep editing', 'Escape', 'Close'])(
         code: 'Escape',
         keyCode: 27,
       });
-    else fireEvent.click(within(modal).getByRole('button', { name: action, exact: true }));
+    else fireEvent.click(within(modal).getByRole('button', { name: action }));
     await waitFor(() => expect(modal).not.toBeInTheDocument());
     expect(select(0).findTrigger().getElement()).toHaveTextContent('quay');
     expect(cancel).toHaveFocus();
@@ -328,7 +328,6 @@ it.each(['Keep editing', 'Escape', 'Close'])(
     fireEvent.click(
       within(await screen.findByRole('dialog', { name: 'Discard what you entered?' })).getByRole('button', {
         name: 'Discard',
-        exact: true,
       }),
     );
     await waitFor(() => expect(address().textContent).toBe(RULES_PATH));

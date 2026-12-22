@@ -69,8 +69,8 @@ beforeEach(() => {
 const modalName = 'Edit pull through cache rule';
 const modal = () => screen.findByRole('dialog', { name: modalName });
 const withinModal = () => within(screen.getByRole('dialog', { name: modalName }));
-const action = () => withinModal().getByRole('button', { name: 'Save changes', exact: true });
-const cancel = () => withinModal().getByRole('button', { name: 'Cancel', exact: true });
+const action = () => withinModal().getByRole('button', { name: 'Save changes' });
+const cancel = () => withinModal().getByRole('button', { name: 'Cancel' });
 
 function open() {
   const client = new QueryClient();
@@ -219,7 +219,7 @@ it('retries a refused read and shows only the fresh answer', async () => {
     '<inspect denied>',
   );
   expect(action()).toBeDisabled();
-  fireEvent.click(withinModal().getByRole('button', { name: 'Retry', exact: true }));
+  fireEvent.click(withinModal().getByRole('button', { name: 'Retry' }));
   expect(await withinModal().findByText('fresh.example')).toBeInTheDocument();
   expect(read.mock.calls.map(([command]) => command.input)).toStrictEqual([
     { ecrRepositoryPrefixes: [prefix] },
@@ -320,7 +320,7 @@ it.each(['Cancel', 'Escape', 'Close'])(
     const { dismissed } = open();
     await choose(0, secondSecret.ARN);
     if (method === 'Escape') fireEvent.keyDown(cancel(), { key: 'Escape', code: 'Escape', keyCode: 27 });
-    else fireEvent.click(withinModal().getByRole('button', { name: method, exact: true }));
+    else fireEvent.click(withinModal().getByRole('button', { name: method }));
     expect(dismissed).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog', { name: /Discard/ })).not.toBeInTheDocument();
     expect(save).not.toHaveBeenCalled();
@@ -341,7 +341,7 @@ it('keeps a pending save single and invalidates the reads without refetching bef
   const submit = action();
   fireEvent.click(submit);
   fireEvent.click(submit);
-  fireEvent.click(withinModal().getByRole('button', { name: 'Close', exact: true }));
+  fireEvent.click(withinModal().getByRole('button', { name: 'Close' }));
   expect(save).toHaveBeenCalledTimes(1);
   expect(dismissed).not.toHaveBeenCalled();
   expect(updated).not.toHaveBeenCalled();
@@ -371,7 +371,7 @@ it('cannot initialize a new opening from a read that was pending when the previo
   await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   fireEvent.click(cancel());
   expect(read.mock.calls[0]?.[1].abortSignal.aborted).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Open edit', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open edit' }));
   const body = within(await modal());
   expect(await body.findByText('fresh.example')).toBeInTheDocument();
   await act(async () => {
