@@ -1,15 +1,16 @@
-import createWrapper from '@cloudscape-design/components/test-utils/selectors';
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
 import { given, utf8 } from './services/kinesis/kinesis';
 import {
   button,
+  choose,
   confirm,
   expectDetails,
   expectFlash,
   expectRows,
   modal,
+  modalSelects,
   recordSelects,
   recordsTable,
   rowsNow,
@@ -26,13 +27,6 @@ import {
   splitKey,
   type RangeShard,
 } from './services/kinesis/shards';
-
-const select = createWrapper().findSelect();
-
-async function choose(page: Page, trigger: Locator, value: string) {
-  await trigger.click();
-  await page.locator(select.findDropdown().findOptionByValue(value).toSelector()).filter({ visible: true }).click();
-}
 
 async function checkTable(page: Page, all: RangeShard[]) {
   await expectDetails(
@@ -59,12 +53,7 @@ test('studio.kinesis-split-and-merge-shards', async ({ ctx, page }) => {
   const key = splitKey(parent);
   await page.goto(streamPath(g.prefix));
   await checkTable(page, [parent]);
-  const triggers = modal(page).locator(
-    select
-      .findTrigger()
-      .toSelector()
-      .replace(/^body /, ''),
-  );
+  const triggers = modalSelects(page);
   await button(page, 'Split shard').click();
   await choose(page, triggers.first(), parent.id);
   await textbox(modal(page), 'New starting hash key').fill(key);
@@ -112,7 +101,7 @@ test('studio.kinesis-route-and-read-a-batch', async ({ ctx, page }) => {
   const submitted = response.request().postDataJSON().Records.length;
   expect(submitted).toBe(rows.length);
   await expectFlash(page, `${submitted} records submitted. Failed records: ${answer.FailedRecordCount}.`);
-  const held = await readBack(g, shards);
+  const held = await readBack(g, g.prefix, shards);
   expect(held).toHaveLength(submitted);
   expect(answer.FailedRecordCount).toBe(submitted - held.length);
   expect(held.map(({ shardId, partitionKey, bytes }) => [shardId, partitionKey, bytes])).toEqual(

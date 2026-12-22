@@ -13,7 +13,7 @@ async function single(g: Given, studio: StudioCode, empty: boolean) {
   const api = await shardApi(studio);
   const result = await api.putRecord(studio.endpoint, g.prefix, 'same', data, studio.signal, key);
   expect(result.shardId).toBe(target.id);
-  expect(await readBack(g, shards)).toEqual([{ ...result, partitionKey: 'same', bytes: [...utf8(data)] }]);
+  expect(await readBack(g, g.prefix, shards)).toEqual([{ ...result, partitionKey: 'same', bytes: [...utf8(data)] }]);
 }
 
 test('studio.kinesis-request-put-record-explicit', async ({ ctx, studio }) => {
@@ -32,7 +32,7 @@ async function batch(
 ) {
   const api = await shardApi(studio);
   const answer = await api.putRecords(studio.endpoint, g.prefix, rows, studio.signal);
-  const held = await readBack(g, shards);
+  const held = await readBack(g, g.prefix, shards);
   expect(held).toHaveLength(rows.length);
   expect(answer.failedCount).toBe(rows.length - held.length);
   expect(answer.entries).toEqual(
@@ -95,7 +95,7 @@ test('studio.kinesis-request-put-records-missing-stream', async ({ ctx, studio }
 async function start(g: Given, studio: StudioCode, kind: 'at-sequence' | 'after-sequence') {
   const shards = await provisioned(g, g.prefix, 1);
   for (const key of ['first', 'middle', 'last']) await g.put(g.prefix, key, utf8(key));
-  const held = await readBack(g, shards);
+  const held = await readBack(g, g.prefix, shards);
   expect(held.map((r) => r.partitionKey)).toEqual(['first', 'middle', 'last']);
   const api = await shardApi(studio);
   const from = { kind, sequenceNumber: held[1]!.sequenceNumber };

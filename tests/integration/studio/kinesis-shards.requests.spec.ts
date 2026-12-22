@@ -11,6 +11,7 @@ test('studio.kinesis-request-describe-limits', async ({ ctx }) => {
   await g.stream(g.prefix + '-auto', { StreamModeDetails: { StreamMode: 'ON_DEMAND' } });
   const api = await shardApi(studio);
   const limits = await g.kinesis.describeLimits({});
+  expect([limits.OpenShardCount, limits.OnDemandStreamCount, limits.ChannelCount]).toContain(0);
   expect(await api.describeLimits(studio.endpoint, studio.signal)).toEqual({
     shards: { used: reported(limits.OpenShardCount, 'open shards'), limit: reported(limits.ShardLimit, 'shard limit') },
     onDemandStreams: {

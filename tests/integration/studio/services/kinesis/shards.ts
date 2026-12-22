@@ -3,7 +3,7 @@ import type { Shard } from '@aws-sdk/client-kinesis';
 import { expect } from '../../support/check';
 import { idOf, reported, type Given } from './kinesis';
 
-function describe(shard: Shard) {
+function rangeShard(shard: Shard) {
   return {
     id: idOf(shard),
     startHashKey: reported(shard.HashKeyRange?.StartingHashKey, 'first key'),
@@ -14,11 +14,11 @@ function describe(shard: Shard) {
   };
 }
 
-export type RangeShard = ReturnType<typeof describe>;
+export type RangeShard = ReturnType<typeof rangeShard>;
 
 export async function settled(g: Given, name: string) {
   expect(await g.active(name), 'stream returned to ACTIVE').toBeDefined();
-  return (await g.shards(name)).map(describe);
+  return (await g.shards(name)).map(rangeShard);
 }
 
 export function byRange(shards: RangeShard[]) {
@@ -27,7 +27,7 @@ export function byRange(shards: RangeShard[]) {
 
 export async function provisioned(g: Given, name: string, count: number) {
   await g.stream(name, { StreamModeDetails: { StreamMode: 'PROVISIONED' }, ShardCount: count });
-  const open = byRange((await g.shards(name)).map(describe));
+  const open = byRange((await g.shards(name)).map(rangeShard));
   expect(open).toHaveLength(count);
   return open;
 }
@@ -56,10 +56,10 @@ export function checkMerge(all: RangeShard[], low: RangeShard, high: RangeShard)
 }
 
 /** Keep the direct order within each shard, independent of the batch response. */
-export async function readBack(g: Given, shards: RangeShard[]) {
+export async function readBack(g: Given, name: string, shards: RangeShard[]) {
   const rows = [];
   for (const shard of shards) {
-    for (const record of await g.records(g.prefix, shard.id)) {
+    for (const record of await g.records(name, shard.id)) {
       rows.push({
         shardId: shard.id,
         sequenceNumber: reported(record.SequenceNumber, 'sequence number'),
