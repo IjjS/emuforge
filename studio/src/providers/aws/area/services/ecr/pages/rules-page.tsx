@@ -28,6 +28,8 @@ import { useRulesListing } from '../rules-queries';
 const TITLE = 'Pull through cache rules';
 const CREATE_LABEL = 'Create pull through cache rule';
 const SELECT_FIRST = 'Select a pull through cache rule.';
+const SELECT_HINT = 'Select a rule to edit, validate, or delete.';
+const OVERFLOW_HINT = 'Scroll sideways for more columns.';
 const MISSING = '–';
 const COLUMNS: TableProps.ColumnDefinition<PullThroughCacheRule>[] = [
   {
@@ -40,8 +42,17 @@ const COLUMNS: TableProps.ColumnDefinition<PullThroughCacheRule>[] = [
   {
     id: 'host',
     header: 'Upstream registry URL',
-    minWidth: '20ch',
+    minWidth: '48ch',
     cell: ({ upstreamRegistryUrl }) => <ValueText kind="address" value={upstreamRegistryUrl} none={MISSING} />,
+  },
+  {
+    id: 'created',
+    header: 'Created at',
+    minWidth: '24ch',
+    cell: ({ createdAt }) => {
+      const time = creationDateText(createdAt);
+      return <ValueText kind="fixed" value={time === NO_DATE ? undefined : time} none={MISSING} />;
+    },
   },
   {
     id: 'upstream-prefix',
@@ -52,22 +63,14 @@ const COLUMNS: TableProps.ColumnDefinition<PullThroughCacheRule>[] = [
   {
     id: 'credential',
     header: 'Credential ARN',
-    minWidth: '20ch',
+    minWidth: '43ch',
     cell: ({ credentialArn }) => <ValueText kind="address" value={credentialArn} none={MISSING} />,
   },
   {
     id: 'role',
     header: 'Custom role ARN',
-    minWidth: '20ch',
+    minWidth: '43ch',
     cell: ({ customRoleArn }) => <ValueText kind="address" value={customRoleArn} none={MISSING} />,
-  },
-  {
-    id: 'created',
-    header: 'Created at',
-    cell: ({ createdAt }) => {
-      const time = creationDateText(createdAt);
-      return <ValueText kind="fixed" value={time === NO_DATE ? undefined : time} none={MISSING} />;
-    },
   },
 ];
 
@@ -83,11 +86,10 @@ function validationItem(prefix: string, result: RuleValidation): FlashItem {
         type: 'error',
         header: <>Rule {name} is invalid.</>,
         content: (
-          <>
-            <ValueText kind="fixed" value={failureCode} />
-            {failureCode && reason ? ': ' : null}
-            <ValueText kind="text" value={reason} />
-          </>
+          <SpaceBetween size="xxs">
+            {failureCode && <ValueText kind="text" value={failureCode} />}
+            {reason && <ValueText kind="text" value={reason} />}
+          </SpaceBetween>
         ),
       };
     }
@@ -129,6 +131,8 @@ function RuleList({ connection }: { connection: AreaConnection }) {
   const pageSignal = usePageSignal();
   const handleFollow = useFollow();
   const [announcement, announce] = useAnnouncer();
+  const tableSection = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
   const [selectedPrefix, setSelectedPrefix] = useState<string>();
   const [dialog, setDialog] = useState<{ kind: 'edit' | 'delete'; prefix: string }>();
   const [editUnavailable, setEditUnavailable] = useState<string>();
@@ -140,6 +144,10 @@ function RuleList({ connection }: { connection: AreaConnection }) {
   const selected =
     selectedPrefix === undefined ? undefined : listing.items?.find((row) => row.ecrRepositoryPrefix === selectedPrefix);
   const prefix = selected?.ecrRepositoryPrefix;
+  const hasRows = (listing.items?.length ?? 0) > 0;
+  const showOverflow = hasRows && overflows;
+  const showSelectionHint = selected === undefined && listing.items?.some(isSelectable);
+  const emptyFirstPage = listing.currentPage === 1 && listing.items?.length === 0;
   const readUnavailable = listing.failure?.kind === 'not-implemented';
   const failure = listing.failure && readProblem(listing.failure, connection);
   const failureText = failure?.firstText;
@@ -149,6 +157,19 @@ function RuleList({ connection }: { connection: AreaConnection }) {
   }, [announce, failureText]);
 
   useEffect(() => () => retireValidationFlash.current?.(), []);
+
+  useEffect(() => {
+    const table = tableSection.current?.querySelector('table');
+    const scrollPane = table?.parentElement;
+    if (!hasRows || !table || !scrollPane) return;
+    const measure = () => setOverflows(scrollPane.scrollWidth > scrollPane.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(table);
+    observer.observe(scrollPane);
+    return () => observer.disconnect();
+  }, [hasRows]);
 
   function retireValidation() {
     pendingValidation.current = undefined;
@@ -232,118 +253,127 @@ function RuleList({ connection }: { connection: AreaConnection }) {
 
   return (
     <>
-      <Table
-        variant="full-page"
-        items={listing.items ?? []}
-        trackBy="ecrRepositoryPrefix"
-        columnDefinitions={COLUMNS}
-        stickyColumns={{ first: 1 }}
-        selectionType="single"
-        selectedItems={selected === undefined ? [] : [selected]}
-        onSelectionChange={({ detail }) => setSelectedPrefix(detail.selectedItems[0]?.ecrRepositoryPrefix)}
-        isItemDisabled={(row) => !isSelectable(row)}
-        ariaLabels={{
-          tableLabel: TITLE,
-          selectionGroupLabel: 'Pull through cache rule selection',
-          itemSelectionLabel: (_, row) => row.ecrRepositoryPrefix || 'Unnamed rule',
-        }}
-        wrapLines
-        loading={listing.loading}
-        loadingText="Loading pull through cache rules…"
-        header={
-          <Header
-            variant="awsui-h1-sticky"
-            description="Validation reports the emulator’s result only."
-            counter={listing.items === undefined ? undefined : `(${String(listing.items.length)})`}
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button
-                  ariaLabel="Refresh"
-                  iconName="refresh"
-                  disabled={readUnavailable}
-                  disabledReason={`${DESCRIBE_RULES} is not implemented by the emulator.`}
-                  onClick={handleRefresh}
-                />
-                <Button
-                  disabled={prefix === undefined || editUnavailable !== undefined}
-                  disabledReason={
-                    editUnavailable ? `${editUnavailable} is not implemented by the emulator.` : SELECT_FIRST
-                  }
-                  onClick={() => openDialog('edit')}
-                >
-                  Edit
-                </Button>
-                <Button
-                  disabled={prefix === undefined || validateUnavailable}
-                  disabledReason={
-                    validateUnavailable ? `${VALIDATE_RULE} is not implemented by the emulator.` : SELECT_FIRST
-                  }
-                  loading={validating}
-                  loadingText="Validating rule"
-                  onClick={() => void handleValidate()}
-                >
-                  Validate
-                </Button>
-                <Button
-                  disabled={prefix === undefined || deleteUnavailable}
-                  disabledReason={
-                    deleteUnavailable ? `${DELETE_RULE} is not implemented by the emulator.` : SELECT_FIRST
-                  }
-                  onClick={() => openDialog('delete')}
-                >
-                  Delete
-                </Button>
-                <Button variant="primary" href={CREATE_RULE_PATH} onFollow={handleFollow}>
-                  {CREATE_LABEL}
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            {TITLE}
-          </Header>
-        }
-        pagination={
-          <Pagination
-            currentPageIndex={listing.currentPage}
-            pagesCount={listing.pagesCount}
-            openEnd={listing.openEnd}
-            disabled={listing.loading || readUnavailable}
-            ariaLabels={{
-              nextPageLabel: 'Next page',
-              previousPageLabel: 'Previous page',
-              pageLabel: (page) => `Page ${String(page)}`,
-            }}
-            onChange={({ detail }) => handlePageChange(detail.currentPageIndex)}
-          />
-        }
-        empty={
-          failure ? (
-            readUnavailable ? (
+      <div ref={tableSection}>
+        <Table
+          variant="full-page"
+          items={listing.items ?? []}
+          trackBy="ecrRepositoryPrefix"
+          columnDefinitions={COLUMNS}
+          stickyColumns={{ first: 1 }}
+          selectionType="single"
+          selectedItems={selected === undefined ? [] : [selected]}
+          onSelectionChange={({ detail }) => setSelectedPrefix(detail.selectedItems[0]?.ecrRepositoryPrefix)}
+          isItemDisabled={(row) => !isSelectable(row)}
+          ariaLabels={{
+            tableLabel: showOverflow ? `${TITLE}. ${OVERFLOW_HINT}` : TITLE,
+            selectionGroupLabel: 'Pull through cache rule selection',
+            itemSelectionLabel: (_, row) => row.ecrRepositoryPrefix || 'Unnamed rule',
+          }}
+          wrapLines
+          loading={listing.loading}
+          loadingText="Loading pull through cache rules…"
+          header={
+            <Header
+              variant="awsui-h1-sticky"
+              description={
+                <>
+                  Validation reports the emulator’s result only. {showSelectionHint && `${SELECT_HINT} `}
+                  {showOverflow && OVERFLOW_HINT}
+                </>
+              }
+              counter={listing.items === undefined ? undefined : `(${String(listing.items.length)})`}
+              actions={
+                <SpaceBetween direction="horizontal" size="xs">
+                  <Button
+                    ariaLabel="Refresh"
+                    iconName="refresh"
+                    disabled={readUnavailable}
+                    disabledReason={`${DESCRIBE_RULES} is not implemented by the emulator.`}
+                    onClick={handleRefresh}
+                  />
+                  <Button
+                    disabled={prefix === undefined || editUnavailable !== undefined}
+                    disabledReason={
+                      editUnavailable ? `${editUnavailable} is not implemented by the emulator.` : SELECT_FIRST
+                    }
+                    onClick={() => openDialog('edit')}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    disabled={prefix === undefined || validateUnavailable}
+                    disabledReason={
+                      validateUnavailable ? `${VALIDATE_RULE} is not implemented by the emulator.` : SELECT_FIRST
+                    }
+                    loading={validating}
+                    loadingText="Validating rule"
+                    onClick={() => void handleValidate()}
+                  >
+                    Validate
+                  </Button>
+                  <Button
+                    disabled={prefix === undefined || deleteUnavailable}
+                    disabledReason={
+                      deleteUnavailable ? `${DELETE_RULE} is not implemented by the emulator.` : SELECT_FIRST
+                    }
+                    onClick={() => openDialog('delete')}
+                  >
+                    Delete
+                  </Button>
+                  <Button variant="primary" href={CREATE_RULE_PATH} onFollow={handleFollow}>
+                    {CREATE_LABEL}
+                  </Button>
+                </SpaceBetween>
+              }
+            >
+              {TITLE}
+            </Header>
+          }
+          pagination={
+            !emptyFirstPage && (
+              <Pagination
+                currentPageIndex={listing.currentPage}
+                pagesCount={listing.pagesCount}
+                openEnd={listing.openEnd}
+                disabled={listing.loading || readUnavailable}
+                ariaLabels={{
+                  nextPageLabel: 'Next page',
+                  previousPageLabel: 'Previous page',
+                  pageLabel: (page) => `Page ${String(page)}`,
+                }}
+                onChange={({ detail }) => handlePageChange(detail.currentPageIndex)}
+              />
+            )
+          }
+          empty={
+            failure ? (
+              readUnavailable ? (
+                <Box textAlign="center">
+                  <SpaceBetween size="xxs">
+                    <StatusIndicator type={failure.type}>{failure.first}</StatusIndicator>
+                    <Box variant="p">{failure.detail}</Box>
+                  </SpaceBetween>
+                </Box>
+              ) : (
+                <ReadFailure state={failure} onRetry={() => handlePageChange(listing.currentPage)} />
+              )
+            ) : (
               <Box textAlign="center">
-                <SpaceBetween size="xxs">
-                  <StatusIndicator type={failure.type}>{failure.first}</StatusIndicator>
-                  <Box variant="p">{failure.detail}</Box>
+                <SpaceBetween size="s">
+                  <Box variant="strong">
+                    {listing.pastEnd ? 'No more pull through cache rules' : 'No pull through cache rules'}
+                  </Box>
+                  {!listing.pastEnd && (
+                    <Link href={CREATE_RULE_PATH} onFollow={handleFollow}>
+                      {CREATE_LABEL}
+                    </Link>
+                  )}
                 </SpaceBetween>
               </Box>
-            ) : (
-              <ReadFailure state={failure} onRetry={() => handlePageChange(listing.currentPage)} />
             )
-          ) : (
-            <Box textAlign="center">
-              <SpaceBetween size="s">
-                <Box variant="strong">
-                  {listing.pastEnd ? 'No more pull through cache rules' : 'No pull through cache rules'}
-                </Box>
-                {!listing.pastEnd && (
-                  <Link href={CREATE_RULE_PATH} onFollow={handleFollow}>
-                    {CREATE_LABEL}
-                  </Link>
-                )}
-              </SpaceBetween>
-            </Box>
-          )
-        }
-      />
+          }
+        />
+      </div>
       {dialog?.kind === 'edit' && (
         <EditRuleDialog
           prefix={dialog.prefix}
