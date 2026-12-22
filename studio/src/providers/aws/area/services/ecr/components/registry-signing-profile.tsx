@@ -71,7 +71,7 @@ export function RegistrySigningProfile({
           onChange={onChange}
         />
       </fieldset>
-      {unavailable && <div role="status">Not implemented by the emulator. ListSigningProfiles is unavailable.</div>}
+      {unavailable && <div role="status">{LIST_SIGNING_PROFILES} is not implemented by the emulator.</div>}
     </FormField>
   );
 }

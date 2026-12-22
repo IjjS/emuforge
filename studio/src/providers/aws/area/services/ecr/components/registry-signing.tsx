@@ -177,24 +177,24 @@ function SigningConfiguration({ connection }: { connection: AreaConnection }) {
                   </Button>
                 )}
                 {read.last?.kind === 'present' && (
-                  <>
-                    <Button
-                      ariaLabel="Edit signing configuration"
-                      disabled={saveReason !== undefined}
-                      disabledReason={saveReason}
-                      onClick={() => handleOpen('edit')}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      ariaLabel="Delete signing configuration"
-                      disabled={deleteReason !== undefined}
-                      disabledReason={deleteReason}
-                      onClick={() => handleOpen('delete')}
-                    >
-                      Delete
-                    </Button>
-                  </>
+                  <Button
+                    ariaLabel="Edit signing configuration"
+                    disabled={saveReason !== undefined}
+                    disabledReason={saveReason}
+                    onClick={() => handleOpen('edit')}
+                  >
+                    Edit
+                  </Button>
+                )}
+                {read.last?.kind === 'present' && (
+                  <Button
+                    ariaLabel="Delete signing configuration"
+                    disabled={deleteReason !== undefined}
+                    disabledReason={deleteReason}
+                    onClick={() => handleOpen('delete')}
+                  >
+                    Delete
+                  </Button>
                 )}
               </SpaceBetween>
             }
