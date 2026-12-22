@@ -1,10 +1,16 @@
-import { useState } from 'react';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useState, type ReactNode } from 'react';
 
 import { shardCountRange, targetShardCount } from '../stream-changes';
 import { UPDATE_OPERATIONS, updateShardCount } from '../update-api';
 import { ChangeNumberField, StreamChangeDialog, type StreamChangeProps } from './retention-dialog';
 
-export function ShardCountDialog({ open, name, ...dialog }: StreamChangeProps & { open: number }) {
+export function ShardCountDialog({
+  open,
+  name,
+  accountLimits,
+  ...dialog
+}: StreamChangeProps & { open: number; accountLimits?: ReactNode }) {
   const [value, setValue] = useState(String(open));
   const next = targetShardCount(value, open);
   const { min, max } = shardCountRange(open);
@@ -21,14 +27,17 @@ export function ShardCountDialog({ open, name, ...dialog }: StreamChangeProps & 
         return `The shard count of ${name} is changing to ${next}.`;
       }}
       fields={(pending) => (
-        <ChangeNumberField
-          label="Shard count"
-          rule={`${min} to ${max}. The stream has ${open} open; the emulator takes from half to double that.`}
-          value={value}
-          invalid={next === undefined}
-          pending={pending}
-          onChange={setValue}
-        />
+        <SpaceBetween size="m">
+          <ChangeNumberField
+            label="Shard count"
+            rule={`${min} to ${max}. The stream has ${open} open; the emulator takes from half to double that.`}
+            value={value}
+            invalid={next === undefined}
+            pending={pending}
+            onChange={setValue}
+          />
+          {accountLimits}
+        </SpaceBetween>
       )}
     />
   );

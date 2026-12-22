@@ -6,7 +6,7 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -17,6 +17,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { AccountLimits } from '../components/account-limits';
 import { ConsumersSection } from '../components/consumers-section';
 import {
   EncryptionActions,
@@ -29,7 +30,9 @@ import { MetricsDialog } from '../components/metrics-dialog';
 import { DeletePolicyDialog, PolicyEditor } from '../components/policy-dialogs';
 import { PolicySection } from '../components/policy-section';
 import { PutRecordDialog } from '../components/put-record-dialog';
+import { PutRecordsDialog } from '../components/put-records-dialog';
 import { RecordSizeDialog } from '../components/record-size-dialog';
+import { ReshardDialog } from '../components/reshard-dialog';
 import { RecordsSection } from '../components/records-section';
 import { ShardsTable } from '../components/shards-table';
 import { StreamActions } from '../components/stream-actions';
@@ -37,9 +40,13 @@ import { StreamDetails, StreamReadFailure } from '../components/stream-details';
 import { TagsTable } from '../components/tags-table';
 import { WarmDialog } from '../components/warm-dialog';
 import { useConsumerListing } from '../consumer-queries';
-import { isInBetween, isReady } from '../format';
-import { STREAMS_PATH, streamName } from '../paths';
+import { isActive, isInBetween, isReady } from '../format';
+import { useAccountLimits } from '../limits-queries';
+import { isStreamName, STREAMS_PATH, streamName } from '../paths';
 import { useStream } from '../queries';
+import { isMissingPutResult, type PutBatchEntry } from '../records-api';
+import type { ReshardAction } from '../reshard-api';
+import { reshardUnavailableReason } from '../shard-choices';
 import { settingUnavailableReason, type StreamSetting } from '../settings-state';
 import { useShardListing, useStreamTags } from '../stream-queries';
 import { isMissingKinesisResource } from '../streams-api';
@@ -72,14 +79,18 @@ function NotFound() {
 function StreamView({ connection, name }: { connection: AreaConnection; name: string }) {
   const endpoint = connection.engineOrigin;
   const reading = useStream(endpoint, name);
+  const validName = isStreamName(name);
+  const limits = useAccountLimits(endpoint, validName);
   const stream = reading.value?.found === true ? reading.value.stream : undefined;
   const [shardGeneration, setShardGeneration] = useState(0);
+  const [recordShardGeneration, setRecordShardGeneration] = useState(0);
+  const [resharding, setResharding] = useState(false);
   const [tagGeneration, setTagGeneration] = useState(0);
   const [previousStatus, setPreviousStatus] = useState(stream?.status);
   const status = stream?.status;
   const [lastRead, setLastRead] = useState(reading.value);
   if (!reading.loading && lastRead !== reading.value) setLastRead(reading.value);
-  // Keep the Consumers section mounted while refreshing the count after a deregistration.
+  // Keep the stream sections mounted while refreshing after deregistration or resharding.
   const [keepSummary, setKeepSummary] = useState(false);
   if (!reading.loading && keepSummary) setKeepSummary(false);
   const recordsRead = reading.loading ? lastRead : reading.value;
@@ -91,11 +102,19 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   const [edit, setEdit] = useState<SettingEdit>();
   const [settingFailures, setSettingFailures] = useState<Partial<Record<StreamSetting, RequestFailure>>>({});
   const [missingRefusal, setMissingRefusal] = useState<RequestFailure>();
-  const [putOpen, setPutOpen] = useState(false);
+  const [reshard, setReshard] = useState<ReshardAction>();
+  const [reshardUnavailable, setReshardUnavailable] = useState<Partial<Record<ReshardAction, boolean>>>({});
+  const [putOpen, setPutOpen] = useState<'single' | 'batch'>();
   const [putUnavailable, setPutUnavailable] = useState(false);
+  const [batchUnavailable, setBatchUnavailable] = useState(false);
+  const [putResults, setPutResults] = useState<PutBatchEntry[]>();
 
-  if (status !== previousStatus) {
+  if (status !== undefined && status !== previousStatus) {
     setPreviousStatus(status);
+    if (isInBetween(previousStatus) && isActive(status)) {
+      limits.refresh();
+      if (resharding) setRecordShardGeneration((current) => current + 1);
+    }
     if (stream !== undefined && isInBetween(previousStatus) && !isInBetween(status)) {
       // Newly enabled shards already start their first read. Only reset a listing that was enabled.
       if (isReady(previousStatus)) setShardGeneration((current) => current + 1);
@@ -103,10 +122,21 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     }
   }
 
+  if (resharding && isActive(status)) setResharding(false);
+
   const shards = useShardListing(endpoint, name, displayedRead, shardGeneration);
   const tags = useStreamTags(endpoint, name, displayedRead, tagGeneration);
   const consumers = useConsumerListing(endpoint, name, recordsStream?.arn, isReady(recordsStream?.status), 0);
   const flash = usePageFlash();
+  const retireReshardFlash = useRef<() => void>(undefined);
+  const retirePutFlash = useRef<() => void>(undefined);
+  useEffect(
+    () => () => {
+      retireReshardFlash.current?.();
+      retirePutFlash.current?.();
+    },
+    [],
+  );
 
   function refreshTags() {
     setTagGeneration((current) => current + 1);
@@ -142,6 +172,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
   if (streamMissing) {
     if (encryption !== undefined) setEncryption(undefined);
     if (edit !== undefined) setEdit(undefined);
+    if (reshard !== undefined) setReshard(undefined);
     if (policy.edit !== undefined) policy.dismiss();
   }
 
@@ -225,7 +256,19 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
 
   const otherSections = displayedStream !== undefined && (
     <SpaceBetween size="l">
-      <ShardsTable connection={connection} ready={isReady(displayedStream.status)} listing={shards} />
+      <ShardsTable
+        connection={connection}
+        ready={isReady(displayedStream.status)}
+        listing={shards}
+        status={stream?.status}
+        mode={stream?.mode}
+        unavailable={reshardUnavailable}
+        onOpen={(action) => {
+          if (!reshardUnavailable[action] && reshardUnavailableReason(status, stream?.mode) === undefined) {
+            setReshard(action);
+          }
+        }}
+      />
       <ConsumersSection
         connection={connection}
         streamName={name}
@@ -356,6 +399,8 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
               propertyEdits={propertyEdits}
               flash={flash}
               refresh={refresh}
+              refreshLimits={limits.refresh}
+              accountLimits={<AccountLimits connection={connection} limits={limits} inDialog />}
               refreshing={reading.loading && lastRead?.found === true}
               refreshTags={refreshTags}
               onDeleted={(deleted) =>
@@ -370,6 +415,7 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
     >
       <SpaceBetween size="l">
         {content}
+        {validName && !streamMissing && <AccountLimits connection={connection} limits={limits} />}
         {recordsStream !== undefined && (
           <PolicySection
             connection={connection}
@@ -385,8 +431,12 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
             connection={connection}
             name={recordsStream.name}
             status={recordsStream.status}
+            shardGeneration={recordShardGeneration}
             putUnavailable={putUnavailable}
-            onOpenPut={() => setPutOpen(true)}
+            batchUnavailable={batchUnavailable}
+            putResults={putResults}
+            onOpenPut={() => setPutOpen('single')}
+            onOpenBatch={() => setPutOpen('batch')}
           />
         )}
       </SpaceBetween>
@@ -407,17 +457,80 @@ function StreamView({ connection, name }: { connection: AreaConnection; name: st
       {policyDialog !== undefined && policy.edit !== undefined && policy.edit.action !== 'Delete policy' && (
         <PolicyEditor {...policyDialog} title={policy.edit.action} initial={policy.edit.initial} />
       )}
-      {putOpen && (
+      {reshard !== undefined && !streamMissing && (
+        <ReshardDialog
+          action={reshard}
+          connection={connection}
+          name={name}
+          unavailableReason={reshardUnavailableReason(status, stream?.mode)}
+          accountLimits={<AccountLimits connection={connection} limits={limits} inDialog />}
+          onSaved={(message) => {
+            setReshard(undefined);
+            setKeepSummary(true);
+            setResharding(true);
+            setRecordShardGeneration((current) => current + 1);
+            flash.show([{ type: 'success', content: message }], (retire) => {
+              retireReshardFlash.current = retire;
+            });
+            refreshStream();
+            limits.refresh();
+          }}
+          onFailure={(failure) => {
+            if (failure.kind === 'not-implemented') {
+              setReshardUnavailable((current) => ({ ...current, [reshard]: true }));
+            }
+          }}
+          onDismiss={() => setReshard(undefined)}
+        />
+      )}
+      {putOpen === 'single' && (
         <PutRecordDialog
           connection={connection}
           name={name}
           ready={recordsStream !== undefined && isReady(recordsStream.status)}
           onPut={(message) => {
-            setPutOpen(false);
-            flash.show([{ type: 'success', content: message }]);
+            setPutOpen(undefined);
+            flash.show([{ type: 'success', content: message }], (retire) => {
+              retirePutFlash.current = retire;
+            });
           }}
           onUnavailable={() => setPutUnavailable(true)}
-          onDismiss={() => setPutOpen(false)}
+          onDismiss={() => setPutOpen(undefined)}
+        />
+      )}
+      {putOpen === 'batch' && (
+        <PutRecordsDialog
+          connection={connection}
+          name={name}
+          ready={recordsStream !== undefined && isReady(recordsStream.status)}
+          onPut={({ entries, failedCount }) => {
+            setPutOpen(undefined);
+            setPutResults(entries);
+            const noun = entries.length === 1 ? 'record' : 'records';
+            const missingCount = entries.filter(isMissingPutResult).length;
+            const warn =
+              (failedCount ?? 0) > 0 ||
+              missingCount > 0 ||
+              entries.some((entry) => entry.errorCode || entry.errorMessage);
+            const summary = `${entries.length} ${noun} submitted. Failed records: ${failedCount ?? 'Not reported'}.`;
+            const missingSubject = missingCount === 1 ? 'record has' : 'records have';
+            flash.show(
+              [
+                {
+                  type: warn ? 'warning' : 'success',
+                  content:
+                    missingCount === 0
+                      ? summary
+                      : `${summary} ${missingCount} ${missingSubject} no result. See Put results.`,
+                },
+              ],
+              (retire) => {
+                retirePutFlash.current = retire;
+              },
+            );
+          }}
+          onUnavailable={() => setBatchUnavailable(true)}
+          onDismiss={() => setPutOpen(undefined)}
         />
       )}
     </ContentLayout>
