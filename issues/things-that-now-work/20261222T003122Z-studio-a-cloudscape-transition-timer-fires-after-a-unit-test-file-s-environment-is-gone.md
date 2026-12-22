@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|unit-run|cloudscape-transition-timer-fires-after-the-test-environment-is-gone
-Issue-Check-Ids: none (a unit run fault, no integration check shows it)
+Issue-Check-Ids: studio/src/providers/aws/area/components/flashbar-teardown.test.tsx (cancels a replacement Flashbar entry and leaves an independent timeout live during cleanup on both real and fake clocks)
 Issue-Commit: 13f19ab23e52389b42d33e1e2e925b36333d9804
 
 # A Cloudscape transition timer fires after a unit test file's environment is gone and fails the run
