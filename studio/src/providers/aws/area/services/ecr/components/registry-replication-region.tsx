@@ -64,6 +64,7 @@ export function ReplicationRegion({ connection, start, region, disabled, onChang
     >
       <fieldset disabled={disabled || unavailable} style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>
         <ChoiceSelect
+          key={String(unavailable)}
           source={choices}
           connection={connection}
           things="Regions"

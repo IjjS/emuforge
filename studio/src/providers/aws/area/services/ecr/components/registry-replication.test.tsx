@@ -592,9 +592,10 @@ it('names the Region operation on 501 and keeps the selected Region', async () =
   regions.mockRejectedValueOnce(refusal('NotImplemented', 501, 'Unavailable'));
   mount();
   await openEditor();
-  const field = select();
-  field.openDropdown();
+  select().openDropdown();
   expect(await within(destinationGroup()).findByText(/501 Not Implemented for DescribeRegions/)).toBeInTheDocument();
-  expect(field.findTrigger().getElement()).toBeDisabled();
-  expect(field.findTrigger().getElement()).toHaveTextContent(east);
+  const trigger = select().findTrigger().getElement();
+  expect(trigger).toBeDisabled();
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(trigger).toHaveTextContent(east);
 });
