@@ -12,6 +12,7 @@ import {
 import { ListStateMachinesCommand, SFNClient, StartSyncExecutionCommand } from '@aws-sdk/client-sfn';
 import { APIGatewayClient, GetRestApisCommand } from '@aws-sdk/client-api-gateway';
 import { DynamoDBClient, ListTablesCommand } from '@aws-sdk/client-dynamodb';
+import { CreatePolicyCommand, GetRoleCommand, IAMClient } from '@aws-sdk/client-iam';
 import { ListTopicsCommand, SNSClient } from '@aws-sdk/client-sns';
 import { GetQueueAttributesCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { FetchHttpHandler } from '@smithy/fetch-http-handler';
@@ -693,6 +694,132 @@ function playEngineTokens(tokens: string[], answer: AwsAnswer) {
   vi.stubGlobal('fetch', played.fetch);
   return played;
 }
+
+describe('IAM quota refusals', () => {
+  function iamError(status: number, code: string, message: string) {
+    return new Response(
+      `<ErrorResponse><Error><Type>Sender</Type><Code>${code}</Code><Message>${message}</Message></Error></ErrorResponse>`,
+      { status, headers: XML },
+    );
+  }
+
+  function roleAnswer() {
+    return new Response(
+      '<GetRoleResponse><GetRoleResult><Role><RoleName>orders</RoleName></Role></GetRoleResult></GetRoleResponse>',
+      {
+        status: 200,
+        headers: XML,
+      },
+    );
+  }
+
+  function createPolicy() {
+    return new CreatePolicyCommand({ PolicyName: 'orders', PolicyDocument: '{"Version":"2012-10-17","Statement":[]}' });
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('AWS_MAX_ATTEMPTS', '3');
+  });
+
+  it.each([
+    { operation: 'CreatePolicy', send: (client: IAMClient) => client.send(createPolicy()) },
+    { operation: 'GetRole', send: (client: IAMClient) => client.send(new GetRoleCommand({ RoleName: 'orders' })) },
+  ])(
+    'delivers the first $operation quota refusal and sends again only on a new submission',
+    async ({ operation, send }) => {
+      const firstDetail = 'The quota is already reached.';
+      const nextDetail = 'The quota is still reached.';
+      const answer = vi.fn(() => iamError(409, 'LimitExceeded', nextDetail));
+      answer.mockImplementationOnce(() => iamError(409, 'LimitExceeded', firstDetail));
+      const engine = playEngine(SESSION_TOKEN, answer);
+      const client = createAwsClient(IAMClient, { endpoint: freshEndpoint() });
+
+      await expect(send(client)).rejects.toMatchObject({
+        name: 'LimitExceededException',
+        Code: 'LimitExceeded',
+        message: firstDetail,
+        $metadata: { httpStatusCode: 409, attempts: 1, totalRetryDelay: 0 },
+      });
+      expect(engine.awsRequests).toHaveLength(1);
+
+      await expect(send(client)).rejects.toMatchObject({ Code: 'LimitExceeded', message: nextDetail });
+      expect(engine.awsRequests).toHaveLength(2);
+      for (const request of engine.awsRequests) {
+        expect(new URLSearchParams(await request.text()).get('Action')).toBe(operation);
+      }
+    },
+  );
+
+  it.each([
+    { status: 429, code: 'Throttling', message: 'Too many requests.' },
+    { status: 503, code: 'ServiceUnavailable', message: 'Temporarily unavailable.' },
+  ])('still retries IAM $code to success', async ({ status, code, message }) => {
+    const answer = vi.fn(roleAnswer).mockImplementationOnce(() => iamError(status, code, message));
+    const engine = playEngine(SESSION_TOKEN, answer);
+    const client = createAwsClient(IAMClient, { endpoint: freshEndpoint() });
+
+    await expect(client.send(new GetRoleCommand({ RoleName: 'orders' }))).resolves.toMatchObject({
+      Role: { RoleName: 'orders' },
+    });
+    expect(engine.awsRequests).toHaveLength(2);
+  });
+
+  it('still retries DynamoDB LimitExceededException to success', async () => {
+    const answer = vi.fn(answerGeneral).mockImplementationOnce(
+      () =>
+        new Response(
+          JSON.stringify({ __type: 'LimitExceededException', message: 'Too many control plane operations.' }),
+          {
+            status: 400,
+            headers: AMZ_JSON_1_0,
+          },
+        ),
+    );
+    const engine = playEngine(SESSION_TOKEN, answer);
+    const client = createAwsClient(DynamoDBClient, { endpoint: freshEndpoint() });
+
+    await expect(client.send(new ListTablesCommand({}))).resolves.toMatchObject({ TableNames: [] });
+    expect(engine.awsRequests).toHaveLength(2);
+  });
+
+  it('stops at the first IAM throttling answer when maxAttempts is one', async () => {
+    const engine = playEngine(SESSION_TOKEN, () => iamError(429, 'Throttling', 'Too many requests.'));
+    const client = createAwsClient(IAMClient, { endpoint: freshEndpoint() }, { maxAttempts: 1 });
+
+    await expect(client.send(new GetRoleCommand({ RoleName: 'orders' }))).rejects.toMatchObject({
+      message: 'Too many requests.',
+      $metadata: { httpStatusCode: 429, attempts: 1, totalRetryDelay: 0 },
+    });
+    expect(engine.awsRequests).toHaveLength(1);
+  });
+
+  it('still resends once with the renewed session after a session refusal', async () => {
+    const tokens = ['iam-expired-session', 'iam-renewed-session'];
+    const answer = vi.fn(roleAnswer).mockImplementationOnce(() => iamError(401, 'SessionInvalid', 'Session refused.'));
+    const engine = playEngineTokens(tokens, answer);
+    const client = createAwsClient(IAMClient, { endpoint: freshEndpoint() });
+
+    await expect(client.send(new GetRoleCommand({ RoleName: 'orders' }))).resolves.toMatchObject({
+      Role: { RoleName: 'orders' },
+    });
+    expect(engine.sessionRequests).toBe(2);
+    expect(engine.awsRequests.map((request) => request.headers.get('x-emuforge-session'))).toEqual(tokens);
+  });
+
+  it('does not retry a policy write when its signal aborts before the retry', async () => {
+    const controller = new AbortController();
+    const engine = playEngine(SESSION_TOKEN, () => {
+      controller.abort();
+      return iamError(503, 'ServiceUnavailable', 'Temporarily unavailable.');
+    });
+    const client = createAwsClient(IAMClient, { endpoint: freshEndpoint() });
+
+    await expect(client.send(createPolicy(), { abortSignal: controller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(engine.awsRequests).toHaveLength(1);
+  });
+});
 
 describe('browser authorization for destructive AWS attempts', () => {
   function deleteWithAuthorization(client: LambdaClient) {
