@@ -648,7 +648,9 @@ it('disables visible inputs, selectors and add actions when asked', () => {
   expect(select('Primary authentication mode').findTrigger().getElement()).toBeDisabled();
   expect(select('Merged API execution role').findTrigger().getElement()).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Add provider' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Add tag' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Add tag' })).toHaveAttribute('aria-disabled', 'true');
+  addTag();
+  expect(screen.queryByRole('textbox', { name: 'Key' })).not.toBeInTheDocument();
 });
 
 const addTag = () => fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
@@ -706,6 +708,8 @@ it('limits creation to 50 tag rows and permits editing at capacity', () => {
   open(undefined, { tags });
   addTag();
   expect(screen.getByText('You can add up to 50 tags.')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Add tag' })).toBeDisabled();
-  expect(screen.getAllByRole('textbox', { name: 'Key' })[49]).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Add tag' })).toHaveAttribute('aria-disabled', 'true');
+  addTag();
+  expect(screen.getAllByRole('textbox', { name: 'Key' })).toHaveLength(50);
+  expect(textboxAt('Key', 49)).toBeEnabled();
 });
