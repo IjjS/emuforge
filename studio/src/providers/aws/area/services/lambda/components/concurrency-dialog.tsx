@@ -19,6 +19,7 @@ import { CONCURRENCY_UNAVAILABLE, ConcurrencyFailure } from './concurrency-failu
 export const REMOVE_RESERVATION = 'Remove reservation';
 export const SET_RESERVATION = 'Set reserved concurrency';
 export const EDIT_RESERVATION = 'Edit reserved concurrency';
+export const ZERO_RESERVATION_WARNING = 'With 0 reserved, synchronous invocations are refused.';
 const RULE = 'Enter a whole number from 0 to 2147483647.';
 
 export type ConcurrencyAction = { kind: 'edit'; initial: number | null } | { kind: 'remove' };
@@ -148,7 +149,7 @@ export function ConcurrencyDialog({
                 }}
               />
             </FormField>
-            <Box variant="p">With 0 reserved, synchronous invocations are refused.</Box>
+            <Box variant="p">{ZERO_RESERVATION_WARNING}</Box>
           </>
         )}
       </SpaceBetween>

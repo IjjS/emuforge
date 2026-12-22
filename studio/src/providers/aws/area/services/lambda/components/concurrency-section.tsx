@@ -1,7 +1,7 @@
-import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
@@ -15,6 +15,7 @@ import {
   EDIT_RESERVATION,
   REMOVE_RESERVATION,
   SET_RESERVATION,
+  ZERO_RESERVATION_WARNING,
   type ConcurrencyAction,
 } from './concurrency-dialog';
 import { CONCURRENCY_UNAVAILABLE, ConcurrencyFailure } from './concurrency-failure';
@@ -72,10 +73,20 @@ export function FunctionConcurrency({ name, connection, ready, reading }: Functi
         <StatusIndicator type="loading">Loading reserved concurrency…</StatusIndicator>
       ) : failure !== undefined ? (
         <ConcurrencyFailure failure={failure} endpoint={endpoint} onRetry={() => void refresh()} />
-      ) : reservation === null ? (
-        <Box>Not reserved</Box>
       ) : (
-        <ValueText kind="fixed" value={reservation?.toString()} />
+        <SpaceBetween size="s">
+          <KeyValuePairs
+            columns={1}
+            items={[
+              {
+                label: 'Reserved concurrent executions',
+                value:
+                  reservation === null ? 'Not reserved' : <ValueText kind="fixed" value={reservation?.toString()} />,
+              },
+            ]}
+          />
+          {reservation === 0 && <StatusIndicator type="warning">{ZERO_RESERVATION_WARNING}</StatusIndicator>}
+        </SpaceBetween>
       )}
       {action !== undefined && endpoint !== undefined && (
         <ConcurrencyDialog

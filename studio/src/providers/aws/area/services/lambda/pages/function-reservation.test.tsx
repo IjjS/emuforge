@@ -215,6 +215,8 @@ describe('Reserved concurrency', () => {
   it('reads by unqualified name, shows absence and refreshes externally changed zero and positive values', async () => {
     open();
     await checkValue('Not reserved');
+    expect(section().getByText('Reserved concurrent executions')).toBeVisible();
+    expect(section().queryByText(ZERO_WARNING)).not.toBeInTheDocument();
     expect(engine.count('GET', concurrencyPath('GET'))).toBe(1);
     expect(screen.queryByRole('button', { name: REMOVE })).not.toBeInTheDocument();
     const first = await openDialog(SET);
@@ -225,6 +227,9 @@ describe('Reserved concurrency', () => {
       engine.reservations.set('orders', value);
       await userEvent.click(button('Refresh'));
       await checkValue(String(value));
+      expect(section().getByText('Reserved concurrent executions')).toBeVisible();
+      if (value === 0) expect(section().getByText(ZERO_WARNING)).toBeVisible();
+      else expect(section().queryByText(ZERO_WARNING)).not.toBeInTheDocument();
       expect(button(REMOVE)).toBeEnabled();
       const { dialog, scope } = await openDialog(EDIT);
       expect(reservationField(dialog)).toHaveValue(String(value));
