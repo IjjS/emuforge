@@ -19,6 +19,7 @@ import { DeleteRepositoryDialog } from '../components/delete-repository-dialog';
 import { encryptionText, scanOnPushText, tagMutabilityText } from '../format';
 import { CREATE_REPOSITORY_PATH, editRepositoryPath, repositoryPath } from '../paths';
 import { useRepositoriesListing } from '../queries';
+import { REGISTRY_SETTINGS_PATH } from '../registry-paths';
 
 const TITLE = 'Repositories';
 const CREATE_LABEL = 'Create repository';
@@ -172,6 +173,9 @@ export function RepositoriesPage({ connection }: Pick<ScreenPageProps, 'connecti
               counter={listing.items === undefined ? undefined : `(${String(listing.items.length)})`}
               actions={
                 <SpaceBetween direction="horizontal" size="xs">
+                  <Button href={REGISTRY_SETTINGS_PATH} onFollow={handleFollow}>
+                    Registry settings
+                  </Button>
                   <Button ariaLabel="Refresh" iconName="refresh" onClick={handleRefresh} />
                   <Button
                     disabled={uri === undefined}

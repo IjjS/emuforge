@@ -211,6 +211,29 @@ it('opens the create route from the table header', async () => {
   expect(screen.getByLabelText('Current address')).toHaveTextContent('/aws/ecr/repositories/create');
 });
 
+it.each([
+  ['empty', 'No repositories', () => read.mockResolvedValueOnce({ items: [] })],
+  ['populated', name, () => read.mockResolvedValueOnce(first)],
+  [
+    'failed',
+    'The repository list could not be read',
+    () => read.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code: 'ServerException' })),
+  ],
+])('opens Registry settings without a selection when repositories are %s', async (_, visible, respond) => {
+  respond();
+  const { table } = renderPage();
+  await screen.findByText(visible);
+  expectNoSelection();
+
+  const header = within(required(table.findHeaderSlot()).getElement());
+  expect(header.getByRole('link', { name: 'Create repository' })).toHaveAttribute(
+    'href',
+    '/aws/ecr/repositories/create',
+  );
+  fireEvent.click(header.getByRole('link', { name: 'Registry settings' }));
+  expect(screen.getByLabelText('Current address')).toHaveTextContent(/^\/aws\/ecr\/registry-settings$/);
+});
+
 it('reads the next page by token, counts that page, and rereads the earlier page on Previous', async () => {
   read.mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(first);
   const { table } = renderPage();

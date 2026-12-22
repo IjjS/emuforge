@@ -5,12 +5,13 @@ import { SCREENS } from './screens';
 import { FORM_SCREENS } from './screens/forms';
 import { IMAGE_SCREEN } from './screens/image';
 import { POLICY_SCREENS } from './screens/policies';
+import { REGISTRY_SCREENS } from './screens/registry';
 import { REPOSITORIES_SCREENS } from './screens/repositories';
 import { REPOSITORY_SCREENS } from './screens/repository';
 import { RULE_SCREENS } from './screens/rules';
 import { TEMPLATE_SCREENS } from './screens/templates';
 
-it('collects screens in the order of repositories, repository detail, forms, policy editors, image detail, pull through cache rules and repository creation templates', () => {
+it('collects all screen groups in order and appends registry settings and exclusions', () => {
   expect(SCREENS).toEqual([
     ...REPOSITORIES_SCREENS,
     ...REPOSITORY_SCREENS,
@@ -19,6 +20,11 @@ it('collects screens in the order of repositories, repository detail, forms, pol
     IMAGE_SCREEN,
     ...RULE_SCREENS,
     ...TEMPLATE_SCREENS,
+    ...REGISTRY_SCREENS,
+  ]);
+  expect(REGISTRY_SCREENS.map((screen) => screen.paths)).toEqual([
+    ['/aws/ecr/registry-settings'],
+    ['/aws/ecr/pull-time-update-exclusions'],
   ]);
 });
 
