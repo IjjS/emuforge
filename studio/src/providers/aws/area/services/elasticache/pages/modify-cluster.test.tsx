@@ -787,6 +787,27 @@ it('keeps focus on security groups across an in-flight retry, a repeat failure a
   expect(ec2).not.toHaveBeenCalled();
 });
 
+it('announces an unavailable held subnet read inside Security groups without offering a retry', async () => {
+  read.mockResolvedValue(reply({ CacheSubnetGroupName: 'east', SecurityGroups: [{ SecurityGroupId: 'sg-a' }] }));
+  cache.mockImplementation((command, signal) =>
+    command instanceof DescribeCacheSubnetGroupsCommand
+      ? Promise.reject(refused('NotImplemented', 'The emulator cannot read subnet groups.', 501))
+      : replyCache(command, signal),
+  );
+  await open();
+  const security = field(SECURITY);
+  const held = within(security.getElement() as HTMLElement);
+  await held.findByText('Not implemented by the emulator');
+  const status = held.getByRole('status');
+  expect(status).toHaveTextContent('Could not read subnet group east.');
+  expect(status).toHaveTextContent('501 Not Implemented for DescribeCacheSubnetGroups');
+  expect(security.getElement()).toHaveTextContent('Current: sg-a');
+  expect(held.queryByRole('alert')).not.toBeInTheDocument();
+  expect(held.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  expect(security.findMultiselect()).toBeNull();
+  expect(ec2).not.toHaveBeenCalled();
+});
+
 it('reports an absent subnet group without treating it as loading or a read error', async () => {
   read.mockResolvedValue(reply({ CacheSubnetGroupName: 'east', SecurityGroups: [{ SecurityGroupId: 'sg-a' }] }));
   cache.mockImplementation((command, signal) =>

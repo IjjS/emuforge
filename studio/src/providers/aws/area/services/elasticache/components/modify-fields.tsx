@@ -313,11 +313,12 @@ function HeldSubnetFailure({
   const follow = useFollow();
   const titleId = useId();
   const state = readFailureState(failure, connection, 'subnet group');
+  const unavailable = failure.kind === 'not-implemented';
   const plainFailure = failure.kind === 'other' && !state.recovery;
   const title = `Could not read subnet group ${name}.`;
   return (
     <SpaceBetween size="xs" alignItems="start">
-      <div role="alert">
+      <div role={unavailable ? 'status' : 'alert'}>
         <SpaceBetween size="xxs">
           <StatusIndicator type={state.type}>
             <span id={titleId}>{title}</span>
@@ -331,7 +332,7 @@ function HeldSubnetFailure({
           Connection status
         </Link>
       )}
-      {failure.kind !== 'not-implemented' && (
+      {!unavailable && (
         <Button formAction="none" ariaDescribedby={titleId} onClick={onRetry}>
           Retry
         </Button>
