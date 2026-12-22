@@ -26,7 +26,7 @@ import {
   sendChoices,
   submitEdit,
   text,
-} from './template-form-test-support';
+} from './template-form-support.test';
 
 type Choice = ReturnType<ReturnType<typeof openForm>['select']>;
 const openChoice = (choice: Choice) => act(() => choice.openDropdown());

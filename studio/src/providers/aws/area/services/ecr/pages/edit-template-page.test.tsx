@@ -32,7 +32,7 @@ import {
   submitEdit,
   text,
   writeCalls,
-} from '../components/template-form-test-support';
+} from '../components/template-form-support.test';
 import type { StoredTemplate } from '../template-api';
 import { editTemplatePath, TEMPLATES_PATH, templatePath } from '../template-paths';
 import { useTemplate, useTemplatesListing } from '../template-queries';

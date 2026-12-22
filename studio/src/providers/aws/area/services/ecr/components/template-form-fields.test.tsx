@@ -26,7 +26,7 @@ import {
   text,
   texts,
   writeCalls,
-} from './template-form-test-support';
+} from './template-form-support.test';
 
 async function open(edit: boolean) {
   const app = openForm({ edit });

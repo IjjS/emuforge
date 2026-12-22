@@ -27,7 +27,7 @@ import {
   submitCreate,
   text,
   writeCalls,
-} from '../components/template-form-test-support';
+} from '../components/template-form-support.test';
 import { CREATE_TEMPLATE_PATH, TEMPLATES_PATH } from '../template-paths';
 import { useTemplate, useTemplatesListing } from '../template-queries';
 
