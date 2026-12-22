@@ -8,6 +8,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 
 import { expect } from '../../support/check';
+import { formField, openSelect } from '../../support/form-choices';
 
 const ui = createWrapper();
 const table = ui.findTable();
@@ -190,4 +191,8 @@ export function tagRemove(page: Page, row: number): Locator {
 /** "Add tag" of the tag dialog. */
 export function tagAdd(page: Page): Locator {
   return page.locator(editor.findAddButton().toSelector());
+}
+
+export async function chooseRecordOption(page: Page, name: string, value: string) {
+  await (await openSelect(formField(modal(page), name))).choose(value);
 }
