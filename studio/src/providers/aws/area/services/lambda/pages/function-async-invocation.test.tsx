@@ -165,7 +165,7 @@ function section() {
 
 async function checkValues(retries: string, age: string) {
   await waitFor(() => {
-    const items = section().findKeyValuePairs()?.findItems();
+    const items = createWrapper(section().getElement()).findKeyValuePairs()?.findItems();
     expect(
       items
         ?.find((item) => item.findLabel()?.getElement().textContent === RETRIES)
@@ -350,7 +350,7 @@ describe('Lambda asynchronous invocation settings', () => {
         if (retry !== undefined) chooseRetry(form, retry);
         if (age !== undefined) enterAge(form.age, age);
         fireEvent.click(form.save);
-        await checkValues(...shown);
+      await checkValues(shown[0], shown[1]);
         expect(await screen.findByText(SAVED)).toBeVisible();
         expect(engine.writes).toEqual([expect.objectContaining({ method, path: settingsPath(), search: '', body })]);
         expect(engine.readCount(settingsPath())).toBe(2);
