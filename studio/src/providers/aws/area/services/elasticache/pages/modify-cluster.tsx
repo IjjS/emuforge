@@ -9,7 +9,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -49,7 +49,7 @@ function ModifyVisit({ id, connection }: { id: string | undefined; connection: A
   const [reloading, setReloading] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<RequestFailure>();
-  const busy = useRef(false);
+  const busyRef = useRef(false);
   const cluster = reading.value?.found ? reading.value.cluster : undefined;
   const storedId = cluster?.CacheClusterId;
   const isAlias = storedId !== undefined && storedId !== id;
@@ -68,7 +68,7 @@ function ModifyVisit({ id, connection }: { id: string | undefined; connection: A
 
   const stale = start !== undefined && cluster !== undefined && !sameModifyBaseline(start.cluster, cluster);
   function handleRefresh() {
-    if (busy.current) return;
+    if (busyRef.current) return;
     if (stale) setReloading(true);
     reading.refresh();
   }
@@ -152,7 +152,7 @@ function ModifyVisit({ id, connection }: { id: string | undefined; connection: A
             setPending={setPending}
             failure={failure}
             setFailure={setFailure}
-            busy={busy}
+            busyRef={busyRef}
           />
         ) : id !== undefined ? (
           <Button variant="link" href={clusterPath(storedId ?? id)} onFollow={follow}>
@@ -174,7 +174,7 @@ function ModifyEditor({
   setPending,
   failure,
   setFailure,
-  busy,
+  busyRef,
 }: {
   connection: AreaConnection;
   start: CacheCluster;
@@ -185,7 +185,7 @@ function ModifyEditor({
   setPending: (value: boolean) => void;
   failure: RequestFailure | undefined;
   setFailure: (value: RequestFailure | undefined) => void;
-  busy: { current: boolean };
+  busyRef: RefObject<boolean>;
 }) {
   const navigate = useNavigate();
   const flash = usePageFlash();
@@ -220,13 +220,13 @@ function ModifyEditor({
   }
 
   async function handleSave(confirmed: boolean) {
-    if (busy.current || blocked || endpoint === undefined) return;
+    if (busyRef.current || blocked || endpoint === undefined) return;
     if (needsConfirmation && !confirmed) {
       setConfirming(true);
       return;
     }
 
-    busy.current = true;
+    busyRef.current = true;
     setPending(true);
     setFailure(undefined);
     const input = modifyRequest(start, fields.changes, token);
@@ -245,7 +245,7 @@ function ModifyEditor({
       setConfirming(false);
       setFailure(failureOf(error, MODIFY_CLUSTER));
     } finally {
-      busy.current = false;
+      busyRef.current = false;
       if (!signal.aborted) setPending(false);
     }
   }
@@ -266,7 +266,7 @@ function ModifyEditor({
                 formAction="none"
                 disabled={pending}
                 onClick={() => {
-                  if (!busy.current) {
+                  if (!busyRef.current) {
                     clearToken();
                     void navigate(detail);
                   }
@@ -305,7 +305,7 @@ function ModifyEditor({
               {...props}
               readingNodes={!reading.fresh}
               onReadNodes={() => {
-                if (!busy.current) reading.refresh();
+                if (!busyRef.current) reading.refresh();
               }}
             />
             <ModifyNetwork {...props} />
@@ -331,7 +331,7 @@ function ModifyEditor({
           blocked={blocked}
           onConfirm={() => void handleSave(true)}
           onDismiss={() => {
-            if (!busy.current) setConfirming(false);
+            if (!busyRef.current) setConfirming(false);
           }}
         />
       )}
