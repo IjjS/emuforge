@@ -2,7 +2,6 @@ import Flashbar from '@cloudscape-design/components/flashbar';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -83,7 +82,7 @@ function open() {
   );
 }
 
-const button = (name: string) => screen.getByRole('button', { name, exact: true });
+const button = (name: string) => screen.getByRole('button', { name });
 
 async function openAdd() {
   fireEvent.click(button('Add permission'));
@@ -94,13 +93,13 @@ async function openRemove(id: string) {
   const card = createWrapper()
     .findAllContainers()
     .find((container) => container.findHeader()?.getElement().textContent?.includes(id));
-  const action = card && within(card.getElement()).getByRole('button', { name: 'Remove permission', exact: true });
+  const action = card && within(card.getElement()).getByRole('button', { name: 'Remove permission' });
   if (!action) throw new Error(`Expected a removal action for ${id}.`);
   fireEvent.click(action);
   return screen.findByRole('dialog', { name: 'Remove permission' });
 }
 
-const textbox = (dialog: HTMLElement, name: string) => within(dialog).getByRole('textbox', { name, exact: true });
+const textbox = (dialog: HTMLElement, name: string) => within(dialog).getByRole('textbox', { name });
 
 function setText(dialog: HTMLElement, name: string, value: string) {
   fireEvent.change(textbox(dialog, name), { target: { value } });
@@ -121,8 +120,14 @@ function choose(dialog: HTMLElement, label: string, value: string) {
   choice.selectOptionByValue(value);
 }
 
+function pressEscape(dialog: HTMLElement) {
+  const close = within(dialog).getByRole('button', { name: 'Close' });
+  close.focus();
+  fireEvent.keyDown(close, { key: 'Escape', code: 'Escape', keyCode: 27 });
+}
+
 function modalButton(dialog: HTMLElement, name: string) {
-  return within(dialog).getByRole('button', { name, exact: true });
+  return within(dialog).getByRole('button', { name });
 }
 
 function fillRequired(dialog: HTMLElement, id = 'local', principal = 'events.amazonaws.com') {
@@ -247,8 +252,7 @@ it('opens with defaults, constraints, guidance and described options, then retur
   }
   fireEvent.click(modalButton(dialog, 'Cancel'));
   await waitFor(() => expect(opener).toHaveFocus());
-  await openAdd();
-  await userEvent.keyboard('{Escape}');
+  pressEscape(await openAdd());
   await waitFor(() => expect(opener).toHaveFocus());
   expect(add).not.toHaveBeenCalled();
 });
@@ -392,11 +396,11 @@ it('confirms a case-distinct removal, keeps focus while pending, and sends each 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   dialog = await openRemove('Invoke');
   expect(dialog).toHaveTextContent('Remove statement Invoke from the resource-based policy of orders?');
-  await userEvent.keyboard('{Escape}');
+  pressEscape(dialog);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(remove).not.toHaveBeenCalled();
 
-  const removing = hold<void>();
+  const removing = hold<undefined>();
   remove.mockReturnValueOnce(removing.promise);
   dialog = await openRemove('invoke');
   const confirm = modalButton(dialog, 'Remove permission');
@@ -407,11 +411,11 @@ it('confirms a case-distinct removal, keeps focus while pending, and sends each 
   fireEvent.click(confirm);
   expect(remove).toHaveBeenCalledExactlyOnceWith(endpoint, name, 'invoke', 'rev-1', expect.any(AbortSignal));
   read.mockResolvedValue(existing('rev-2', statement));
-  await act(async () => removing.resolve());
+  await act(async () => removing.resolve(undefined));
   await screen.findByText('Removed statement invoke.');
   await waitFor(() => expect(button('Add permission')).toBeEnabled());
 
-  const adding = hold<void>();
+  const adding = hold<undefined>();
   add.mockReturnValueOnce(adding.promise);
   dialog = await openAdd();
   fillRequired(dialog, 'again');
@@ -422,7 +426,7 @@ it('confirms a case-distinct removal, keeps focus while pending, and sends each 
   expect(submit).toHaveFocus();
   fireEvent.click(submit);
   expect(add).toHaveBeenCalledTimes(1);
-  await act(async () => adding.resolve());
+  await act(async () => adding.resolve(undefined));
   await screen.findByText('Added statement again.');
   expect(screen.queryByRole('dialog')).toBeNull();
 });
@@ -452,7 +456,7 @@ it.each(['Cancel', 'Close', 'Escape'])(
     expect(textbox(dialog, 'Principal')).toBeEnabled();
     expect(screen.queryByText('Added statement retained.')).toBeNull();
     setText(dialog, 'Principal', '*');
-    if (dismiss === 'Escape') await userEvent.keyboard('{Escape}');
+    if (dismiss === 'Escape') pressEscape(dialog);
     else fireEvent.click(modalButton(dialog, dismiss));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(button('Add permission')).toBeDisabled();

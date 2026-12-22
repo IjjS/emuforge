@@ -297,7 +297,7 @@ export function PermissionsTab({
                 }}
                 onChange={(draft) => {
                   setDialog({ kind: 'add', draft });
-                  if (refusal !== undefined) policy.rememberDraft(draft);
+                  if (refusal !== undefined || policy.draft !== undefined) policy.rememberDraft(draft);
                 }}
               />
             ) : (

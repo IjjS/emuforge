@@ -320,7 +320,7 @@ class FakeEngine {
       const answer = await this.answerPolicy(sent);
       return new Response(answer.status === 204 ? null : answer.body, {
         status: answer.status,
-        headers: answer.headers,
+        headers: answer.headers ?? {},
       });
     }
     if (RELEASE_PATH.test(url.pathname) || ALIAS_PATH.test(url.pathname)) {
@@ -3989,6 +3989,30 @@ describe('the function Permissions tab', () => {
     expect(activeTab()).toBe('Permissions');
     expect(screen.getByRole('button', { name: 'Add permission' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Remove permission' })).toBeDisabled();
+  });
+
+  it('waits for current connection health before rereading after a browser reconnect', async () => {
+    engine.functions = [ORDERS];
+    engine.answerPolicy = () => policy('first-revision', 'old-permission');
+    const network = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    try {
+      open(policyPath('orders'));
+      await screen.findByRole('heading', { name: 'old-permission' });
+      network.mockReturnValue(false);
+      fireEvent(window, new Event('offline'));
+      await screen.findByText('Permissions are unavailable until the emulator reconnects.');
+      network.mockReturnValue(true);
+      fireEvent(window, new Event('online'));
+      await screen.findByText('Waiting for function verification');
+      expect(policyReads()).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: 'Add permission' })).toBeNull();
+      engine.answerPolicy = () => policy('fresh-revision', 'new-permission');
+      connection.set(connectedResult());
+      await screen.findByRole('heading', { name: 'new-permission' });
+      expect(policyReads()).toHaveLength(2);
+    } finally {
+      network.mockRestore();
+    }
   });
 
   it('drops statements and confirmation on loss of verification and reads again after verifying', async () => {

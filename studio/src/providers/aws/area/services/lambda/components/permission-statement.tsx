@@ -1,4 +1,5 @@
 import Box from '@cloudscape-design/components/box';
+import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -42,35 +43,37 @@ export function PermissionStatement({ statement, actions }: { statement: PolicyS
       }
     >
       <SpaceBetween size="m">
-        <div>
-          <Box variant="awsui-key-label">Effect</Box>
-          <ValueText kind="fixed" value={Effect} />
-        </div>
-        <div>
-          <Box variant="awsui-key-label">Principal</Box>
-          {typeof Principal === 'string' ? (
-            <PolicyValues values={[Principal]} copyLabel="Principal" />
-          ) : (
-            <SpaceBetween size="xs">
-              {Object.entries(Principal).map(([kind, values]) => (
-                <div key={kind}>
-                  <Box variant="small">
-                    <ValueText kind="name" value={kind} />
-                  </Box>
-                  <PolicyValues values={valuesOf(values)} copyLabel="Principal" />
-                </div>
-              ))}
-            </SpaceBetween>
-          )}
-        </div>
-        <div>
-          <Box variant="awsui-key-label">Action</Box>
-          <PolicyValues values={valuesOf(Action)} />
-        </div>
-        <div>
-          <Box variant="awsui-key-label">Resource</Box>
-          <PolicyValues values={valuesOf(Resource)} copyLabel="Resource" />
-        </div>
+        <ColumnLayout columns={2}>
+          <div>
+            <Box variant="awsui-key-label">Effect</Box>
+            <ValueText kind="fixed" value={Effect} />
+          </div>
+          <div>
+            <Box variant="awsui-key-label">Principal</Box>
+            {typeof Principal === 'string' ? (
+              <PolicyValues values={[Principal]} copyLabel="Principal" />
+            ) : (
+              <SpaceBetween size="xs">
+                {Object.entries(Principal).map(([kind, values]) => (
+                  <div key={kind}>
+                    <Box variant="small">
+                      <ValueText kind="name" value={kind} />
+                    </Box>
+                    <PolicyValues values={valuesOf(values)} copyLabel="Principal" />
+                  </div>
+                ))}
+              </SpaceBetween>
+            )}
+          </div>
+          <div>
+            <Box variant="awsui-key-label">Action</Box>
+            <PolicyValues values={valuesOf(Action)} />
+          </div>
+          <div>
+            <Box variant="awsui-key-label">Resource</Box>
+            <PolicyValues values={valuesOf(Resource)} copyLabel="Resource" />
+          </div>
+        </ColumnLayout>
         <div>
           <Box variant="awsui-key-label">Conditions</Box>
           {Condition === undefined || Object.keys(Condition).length === 0 ? (

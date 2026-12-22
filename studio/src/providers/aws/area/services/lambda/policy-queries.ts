@@ -57,11 +57,14 @@ export function useFunctionPolicy({ endpoint, name, scope, verified, active, rea
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  const readActive = useRef(false);
   useLayoutEffect(() => {
-    if (enabled)
-      return () => {
-        void client.cancelQueries(filter);
-      };
+    if (!enabled) return;
+    readActive.current = true;
+    return () => {
+      readActive.current = false;
+      void client.cancelQueries(filter);
+    };
   }, [client, enabled, filter]);
 
   const failure = reading.isError ? requestFailure(GET_POLICY, reading.error) : undefined;
@@ -106,6 +109,7 @@ export function useFunctionPolicy({ endpoint, name, scope, verified, active, rea
 
   async function submit(change: PolicyChange): Promise<{ failure?: RequestFailure } | undefined> {
     if (
+      !readActive.current ||
       !usable ||
       endpoint === undefined ||
       !navigator.onLine ||
@@ -140,7 +144,7 @@ export function useFunctionPolicy({ endpoint, name, scope, verified, active, rea
       flash.show([{ type: 'success', content }], (retire) => {
         retireResult.current = retire;
       });
-      void client.invalidateQueries(filter);
+      void client.invalidateQueries({ ...filter, refetchType: readActive.current ? 'active' : 'none' });
       return {};
     } catch (error) {
       if (controller.signal.aborted) return undefined;

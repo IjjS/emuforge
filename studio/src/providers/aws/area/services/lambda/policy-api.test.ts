@@ -122,7 +122,7 @@ it('sends only the unqualified function, supplied fields and revision, and accep
   ]);
   expect(await requests[0]?.json()).toStrictEqual(required);
   expect(await requests[1]?.json()).toStrictEqual({ ...required, ...optional, RevisionId: 'policy-revision' });
-  expect(new URL(requests[2]!.url).searchParams.get('RevisionId')).toBe('other revision');
+  expect(requests.map(({ url }) => new URL(url).searchParams.get('RevisionId'))[2]).toBe('other revision');
 });
 
 it('retains the operation and supplied error details on refused writes', async () => {
