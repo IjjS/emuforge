@@ -3946,8 +3946,8 @@ describe('the function Permissions tab', () => {
     fireEvent.change(dialog.getByRole('textbox', { name: 'Principal' }), { target: { value: '*' } });
     return dialog;
   };
-  const remove = async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Remove permission' }));
+  const remove = async (id: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `Remove permission ${id}` }));
     return within(await screen.findByRole('dialog', { name: 'Remove permission' }));
   };
 
@@ -3988,7 +3988,7 @@ describe('the function Permissions tab', () => {
     await screen.findByRole('heading', { name: 'existing' });
     expect(activeTab()).toBe('Permissions');
     expect(screen.getByRole('button', { name: 'Add permission' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Remove permission' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove permission existing' })).toBeDisabled();
   });
 
   it('waits for current connection health before rereading after a browser reconnect', async () => {
@@ -4020,7 +4020,7 @@ describe('the function Permissions tab', () => {
     engine.answerPolicy = () => policy('rev-1', 'before');
     open(policyPath('orders'));
     await screen.findByRole('heading', { name: 'before' });
-    await remove();
+    await remove('before');
     connection.set(notStartedResult());
     await screen.findByText('Permissions are unavailable until the emulator reconnects.');
     expect(screen.queryByRole('heading', { name: 'before' })).toBeNull();
@@ -4118,7 +4118,7 @@ describe('the function Permissions tab', () => {
     expect(engine.policyAdds[1]).toMatchObject({ StatementId: 'second', RevisionId: 'policy-revision' });
     expect(policyRequests().every(({ url }) => !url.searchParams.has('Qualifier'))).toBe(true);
 
-    const confirmation = await remove();
+    const confirmation = await remove('second');
     expect(confirmation.getByText(/Remove statement/)).toHaveTextContent(
       'Remove statement second from the resource-based policy of orders?',
     );

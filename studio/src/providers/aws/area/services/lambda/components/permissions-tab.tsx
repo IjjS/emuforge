@@ -7,7 +7,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import type { InputProps } from '@cloudscape-design/components/input';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import {
@@ -35,6 +35,7 @@ import { PermissionAddFields } from './permission-add-fields';
 import { PermissionStatement } from './permission-statement';
 
 type Policy = ReturnType<typeof useFunctionPolicy>;
+type Refusal = { failure: RequestFailure };
 type Dialog = { kind: 'add'; draft: PermissionDraft } | { kind: 'remove'; statementId: string };
 
 function CanRecoverConnection({ failure }: { failure: RequestFailure }) {
@@ -86,43 +87,60 @@ function PolicyReadFailure({
 }
 
 function PolicyWriteFailure({
-  failure,
+  refusal,
   action,
   stale,
   connection,
 }: {
-  failure: RequestFailure;
+  refusal: Refusal;
   action: 'add' | 'remove';
   stale: boolean;
   connection: AreaConnection;
 }) {
+  const { failure } = refusal;
+  const titleId = useId();
+  const detailId = useId();
+  const notice = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    notice.current?.focus({ preventScroll: true });
+    notice.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' });
+  }, [refusal]);
+
   const state = actionFailureItem(failure, failure.operation, connection.engineOrigin);
   const code = reportedServiceCode(failure);
   return (
-    <Alert type={state.type === 'info' ? 'info' : 'error'} header={`Could not ${action} permission.`}>
-      <SpaceBetween size="xs">
-        {failure.kind !== 'other' && <div>{state.header}</div>}
-        {failure.kind !== 'other' && code !== undefined && (
-          <div>
-            <Code>{code}</Code>
-          </div>
-        )}
-        {failure.kind === 'other' ? (
-          <Box>
-            <Code>{failure.code}</Code>
-            {refusalMessage(failure) !== undefined && (
-              <>
-                : <ValueText kind="text" value={refusalMessage(failure)} />
-              </>
+    <div ref={notice} role="group" tabIndex={-1} aria-labelledby={titleId} aria-describedby={detailId}>
+      <Alert
+        type={state.type === 'info' ? 'info' : 'error'}
+        header={<span id={titleId}>Could not {action} permission.</span>}
+      >
+        <div id={detailId}>
+          <SpaceBetween size="xs">
+            {failure.kind !== 'other' && <div>{state.header}</div>}
+            {failure.kind !== 'other' && code !== undefined && (
+              <div>
+                <Code>{code}</Code>
+              </div>
             )}
-          </Box>
-        ) : (
-          state.content
-        )}
-        <CanRecoverConnection failure={failure} />
-        {stale && <div>Close this dialog and refresh the policy before trying again.</div>}
-      </SpaceBetween>
-    </Alert>
+            {failure.kind === 'other' ? (
+              <Box>
+                <Code>{failure.code}</Code>
+                {refusalMessage(failure) !== undefined && (
+                  <>
+                    : <ValueText kind="text" value={refusalMessage(failure)} />
+                  </>
+                )}
+              </Box>
+            ) : (
+              state.content
+            )}
+            <CanRecoverConnection failure={failure} />
+            {stale && <div>Close this dialog and refresh the policy before trying again.</div>}
+          </SpaceBetween>
+        </div>
+      </Alert>
+    </div>
   );
 }
 
@@ -136,7 +154,7 @@ export function PermissionsTab({
   policy: Policy;
 }) {
   const [dialog, setDialog] = useState<Dialog>();
-  const [refusal, setRefusal] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<Refusal>();
   const [checked, setChecked] = useState(false);
   const fieldRefs = useRef<Partial<Record<keyof PermissionDraft, InputProps.Ref | null>>>({});
   const opener = useRef<HTMLElement | null>(null);
@@ -195,14 +213,25 @@ export function PermissionsTab({
       close();
     } else {
       if (dialog.kind === 'add') policy.rememberDraft(dialog.draft);
-      setRefusal(result.failure);
+      setRefusal({ failure: result.failure });
     }
   }
 
   const writeAllowed = dialog?.kind === 'add' ? canAdd : canRemove && refusal === undefined;
+  const feedback = policy.loading ? (
+    <StatusIndicator type="loading">Loading policy</StatusIndicator>
+  ) : policy.failure ? (
+    <PolicyReadFailure connection={connection} failure={policy.failure} onRetry={policy.refresh} />
+  ) : policy.data?.kind === 'absent' ? (
+    <Box>This function has no resource-based policy.</Box>
+  ) : policy.data?.statements.length === 0 ? (
+    <Box>This policy has no statements.</Box>
+  ) : undefined;
+
   return (
     <SpaceBetween size="m">
       <Container
+        disableContentPaddings={feedback === undefined}
         header={
           <Header
             variant="h2"
@@ -233,15 +262,7 @@ export function PermissionsTab({
           </Header>
         }
       >
-        {policy.failure && !policy.loading ? (
-          <PolicyReadFailure connection={connection} failure={policy.failure} onRetry={policy.refresh} />
-        ) : policy.loading ? (
-          <StatusIndicator type="loading">Loading policy</StatusIndicator>
-        ) : policy.data?.kind === 'absent' ? (
-          <Box>This function has no resource-based policy.</Box>
-        ) : policy.data?.statements.length === 0 ? (
-          <Box>This policy has no statements.</Box>
-        ) : null}
+        {feedback}
       </Container>
       {!policy.loading &&
         !policy.failure &&
@@ -251,7 +272,11 @@ export function PermissionsTab({
             key={statement.Sid}
             statement={statement}
             actions={
-              <Button disabled={!canRemove} onClick={() => open({ kind: 'remove', statementId: statement.Sid })}>
+              <Button
+                ariaLabel={`Remove permission ${statement.Sid}`}
+                disabled={!canRemove}
+                onClick={() => open({ kind: 'remove', statementId: statement.Sid })}
+              >
                 Remove permission
               </Button>
             }
@@ -285,7 +310,7 @@ export function PermissionsTab({
         >
           <SpaceBetween size="m">
             {refusal && (
-              <PolicyWriteFailure failure={refusal} action={dialog.kind} stale={policy.stale} connection={connection} />
+              <PolicyWriteFailure refusal={refusal} action={dialog.kind} stale={policy.stale} connection={connection} />
             )}
             {dialog.kind === 'add' ? (
               <PermissionAddFields

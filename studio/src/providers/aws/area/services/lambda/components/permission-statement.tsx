@@ -37,7 +37,7 @@ export function PermissionStatement({ statement, actions }: { statement: PolicyS
   return (
     <Container
       header={
-        <Header variant="h3" description="Statement ID" actions={actions}>
+        <Header variant="h3" actions={actions}>
           <ValueText kind="name" value={Sid} />
         </Header>
       }
@@ -88,8 +88,12 @@ export function PermissionStatement({ statement, actions }: { statement: PolicyS
                   <SpaceBetween size="xs">
                     {Object.entries(keys).map(([key, values]) => (
                       <div key={key}>
-                        <ValueText kind="name" value={key} />
-                        <PolicyValues values={valuesOf(values).map(String)} />
+                        <Box variant="awsui-key-label">
+                          <ValueText kind="name" value={key} />
+                        </Box>
+                        <Box padding={{ left: 's' }}>
+                          <PolicyValues values={valuesOf(values).map(String)} copyLabel={key} />
+                        </Box>
                       </div>
                     ))}
                   </SpaceBetween>
