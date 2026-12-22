@@ -124,7 +124,7 @@ const save = () => editor().getByRole('button', { name: 'Save changes' });
 const refresh = () => fireEvent.click(screen.getByRole('button', { name: 'Refresh replication' }));
 
 async function openEditor() {
-  const edit = screen.getByRole('button', { name: 'Edit' });
+  const edit = screen.getByRole('button', { name: 'Edit replication' });
   await waitFor(() => expect(edit).not.toHaveAttribute('aria-disabled', 'true'));
   fireEvent.click(edit);
   const dialog = within(await screen.findByRole('dialog', { name: editTitle }));
@@ -395,7 +395,7 @@ it('retries a denied editor read before showing the new fields', async () => {
     .mockResolvedValueOnce(registry([rule([destination(africa)], 'fresh')]));
   mount();
   await screen.findByText('previous');
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit replication' }));
   const body = within(await screen.findByRole('dialog', { name: editTitle }));
   expect(await body.findByText(/The editor read was refused/)).toBeInTheDocument();
   expect(save()).toBeDisabled();
@@ -410,7 +410,7 @@ it('names an unavailable read and leaves Refresh disabled on 501', async () => {
   expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
   expect(screen.getByText(/501 Not Implemented for DescribeRegistry/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Refresh replication' })).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: 'Edit replication' })).toHaveAttribute('aria-disabled', 'true');
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 });
 
@@ -485,7 +485,7 @@ it('names the write operation on 501 and leaves its action unavailable', async (
   fireEvent.click(save());
   expect(put).toHaveBeenCalledTimes(1);
   fireEvent.click(body.getByRole('button', { name: 'Cancel' }));
-  expect(screen.getByRole('button', { name: 'Edit' })).toHaveAccessibleDescription(
+  expect(screen.getByRole('button', { name: 'Edit replication' })).toHaveAccessibleDescription(
     'PutReplicationConfiguration is unavailable.',
   );
 });
