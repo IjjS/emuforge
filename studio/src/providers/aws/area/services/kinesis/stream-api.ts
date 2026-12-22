@@ -25,9 +25,10 @@ export async function listShards(
   token: string | undefined,
   signal: AbortSignal,
 ): Promise<TokenPage<StreamShard>> {
-  const command = new ListShardsCommand(
-    token === undefined ? { StreamName: name, MaxResults: 25 } : { NextToken: token },
-  );
+  const command = new ListShardsCommand({
+    MaxResults: 25,
+    ...(token === undefined ? { StreamName: name } : { NextToken: token }),
+  });
   const answer = await sendRequest(
     STREAM_OPERATIONS.listShards,
     (abortSignal) => kinesisClient(endpoint).send(command, { abortSignal }),
