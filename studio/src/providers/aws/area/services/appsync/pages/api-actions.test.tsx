@@ -66,6 +66,10 @@ function missing() {
   return { name: 'NotFoundException', $fault: 'client', $metadata: { httpStatusCode: 404 } };
 }
 
+function refused(operation: string, message: string) {
+  return new RequestError({ kind: 'other', operation, code: 'BadRequestException', message });
+}
+
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (media: string) => ({
     media,
@@ -104,10 +108,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderDetailWithQueries() {
+async function renderDetailWithQueries() {
   const mount = vi.spyOn(QueryClient.prototype, 'mount');
   renderApp(DETAIL);
-  return present(mount.mock.contexts[0] as QueryClient | undefined, 'the app query client');
+  await screen.findByText('before');
+  const clients = mount.mock.contexts as QueryClient[];
+  return present(
+    clients.find((client) => client.getQueryCache().find({ queryKey: GET_KEY, exact: false })),
+    'the AppSync query client',
+  );
 }
 
 function button(name: string, scope = document.body) {
@@ -242,7 +251,10 @@ it('switches target while a delete is pending and discards its late result', asy
   get.mockResolvedValueOnce(detail()).mockResolvedValueOnce(detail({ ...API, name: 'Second target API' }));
   const { router } = renderApp(DETAIL);
   await advance();
-  const dialog = await openDelete();
+  press('Delete');
+  await advance();
+  const dialog = screen.getByRole('dialog', { name: DELETE });
+  type(CONFIRM, 'delete', dialog);
   press('Delete', dialog);
   await advance();
   expect(removeApi).toHaveBeenCalledTimes(1);
@@ -329,7 +341,7 @@ it('deletes exactly once by ID and starts a new first list page', async () => {
 });
 
 it('keeps the deletion result when an older detail returns missing before the list settles', async () => {
-  const client = renderDetailWithQueries();
+  const client = await renderDetailWithQueries();
   const deletion = hold();
   const oldRead = hold();
   const newList = hold();
@@ -353,7 +365,7 @@ it('keeps the deletion result when an older detail returns missing before the li
 });
 
 it('keeps the deletion result when the new list fails', async () => {
-  list.mockRejectedValueOnce(new Error('list refused'));
+  list.mockRejectedValueOnce(refused('ListGraphqlApis', 'list refused'));
   renderApp(DETAIL);
   const dialog = await openDelete();
   press('Delete', dialog);
@@ -488,17 +500,20 @@ it.each(['API first', 'tags first', 'tags fail', 'API fails'] as const)(
     if (order === 'tags first' || order === 'API fails') {
       await act(finishTags);
       expect(screen.queryByRole('button', { name: ADD })).not.toBeInTheDocument();
-      if (order === 'API fails') await act(() => apiRead.reject(new Error('new API read refused')));
+      if (order === 'API fails') await act(() => apiRead.reject(refused('GetGraphqlApi', 'new API read refused')));
       else await act(finishApi);
     } else {
       await act(finishApi);
       expect(await screen.findByText('Loading tags')).toBeInTheDocument();
       expect(button(ADD)).toBeDisabled();
-      if (order === 'tags fail') await act(() => tagRead.reject(new Error('new tags read refused')));
+      if (order === 'tags fail')
+        await act(() => tagRead.reject(refused('ListTagsForResource', 'new tags read refused')));
       else await act(finishTags);
     }
-    if (order.endsWith('fail') || order.endsWith('fails')) {
-      expect(await screen.findByRole('alert')).toHaveTextContent('refused');
+    if (order === 'API fails' || order === 'tags fail') {
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        order === 'API fails' ? 'new API read refused' : 'new tags read refused',
+      );
     } else {
       expect(await screen.findByText('new value')).toBeInTheDocument();
     }
@@ -507,7 +522,7 @@ it.each(['API first', 'tags first', 'tags fail', 'API fails'] as const)(
 );
 
 it('does not restore a late older tag read after an accepted write', async () => {
-  const client = renderDetailWithQueries();
+  const client = await renderDetailWithQueries();
   const writing = hold();
   const old = hold();
   save.mockReturnValueOnce(writing.promise);
