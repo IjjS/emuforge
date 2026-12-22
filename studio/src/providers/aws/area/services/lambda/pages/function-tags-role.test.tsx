@@ -177,7 +177,8 @@ function ConnectedArea() {
 }
 
 function open() {
-  const client = new QueryClient();
+  // Studio leaves reconnect reads to the function page after a fresh health result.
+  const client = new QueryClient({ defaultOptions: { queries: { refetchOnReconnect: false } } });
   const router = createMemoryRouter([{ path: '*', element: <ConnectedArea /> }], { initialEntries: [path('orders')] });
   const engineOrigin = engineEndpoint(++port);
   const connected = (target?: string) => (
