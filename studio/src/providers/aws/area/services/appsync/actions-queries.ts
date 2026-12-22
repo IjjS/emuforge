@@ -11,9 +11,7 @@ export function useApiTags(endpoint: string | undefined, arn: string | undefined
 }
 
 export type GraphqlApiAction =
-  | { kind: 'delete' }
-  | { kind: 'saveTag'; arn: string; tag: TagRow }
-  | { kind: 'removeTag'; arn: string; key: string };
+  { kind: 'delete' } | { kind: 'saveTag'; arn: string; tag: TagRow } | { kind: 'removeTag'; arn: string; key: string };
 
 interface ActionRequest {
   action: GraphqlApiAction;
