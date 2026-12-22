@@ -117,7 +117,7 @@ function SigningConfiguration({ connection }: { connection: AreaConnection }) {
   const pending = mutation.isPending;
   const readUnavailable = read.failure?.kind === 'not-implemented';
   const readPending = read.failure === undefined && read.current === undefined;
-  const writeBlocked = readPending ? 'Loading signing configuration…' : undefined;
+  const writeBlocked = readPending ? 'Wait for the signing configuration to load.' : undefined;
   const saveUnavailable =
     unavailable.save === true || (mutation.variables?.kind === 'save' && failure?.kind === 'not-implemented');
   const deleteUnavailable =

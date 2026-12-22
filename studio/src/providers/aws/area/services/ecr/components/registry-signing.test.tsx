@@ -53,7 +53,8 @@ const absent = (operation = GET_SIGNING) =>
     message: 'The signing configuration does not exist.',
   });
 const notImplemented = (operation: string) => new RequestError({ kind: 'not-implemented', operation });
-const refused = (name: string, message: string) => Object.assign(new Error(message), { name });
+const refused = (name: string, message: string) =>
+  Object.assign(new Error(message), { name, $fault: 'client', $metadata: { httpStatusCode: 400 } });
 
 type Command =
   | GetSigningConfigurationCommand
@@ -119,6 +120,14 @@ function button(name: string, scope: HTMLElement = document.body) {
   return within(scope).getByRole('button', { name });
 }
 
+function address(value: string | RegExp) {
+  return (_: string, node: Element | null) => {
+    if (!node?.classList.contains('aws-area-value-address')) return false;
+    const text = node.textContent ?? '';
+    return typeof value === 'string' ? text === value : value.test(text);
+  };
+}
+
 const refresh = () => fireEvent.click(button('Refresh signing configuration'));
 const modal = (name: string) => screen.findByRole('dialog', { name });
 const editName = 'Edit signing configuration';
@@ -173,7 +182,7 @@ async function choose(dialog: HTMLElement, arn: string, index = 1) {
   const field = picker(dialog, index);
   openPicker(field);
   await waitFor(() => expect(option(field, arn)).toBeInTheDocument());
-  fireEvent.click(required(option(field, arn)));
+  act(() => field.selectOptionByValue(arn));
 }
 
 function deferred<T = unknown>() {
@@ -187,7 +196,7 @@ function deferred<T = unknown>() {
 }
 
 function escape(element: HTMLElement) {
-  fireEvent.keyDown(element, { key: 'Escape', code: 'Escape', keyCode: 27 });
+  fireEvent.keyDown(button('Close dialog', element), { key: 'Escape', code: 'Escape', keyCode: 27 });
 }
 
 it('reads without inputs and distinguishes absence, saved empty and ordered repeated rules', async () => {
@@ -212,11 +221,11 @@ it('reads without inputs and distinguishes absence, saved empty and ordered repe
   expect(button(editName)).toBeEnabled();
   expect(button(deleteName)).toBeEnabled();
   refresh();
-  expect(await screen.findByText(unlisted)).toBeVisible();
+  expect(await screen.findByText(address(unlisted))).toBeVisible();
   expect(screen.getByText(registryId)).toBeVisible();
   expect(screen.getAllByText('No repository filters')).toHaveLength(2);
   const details = screen.getAllByRole('button', { name: 'Copy signing profile ARN' });
-  expect(screen.getAllByText(/^arn:aws:signer:/).map((entry) => entry.textContent)).toEqual([
+  expect(screen.getAllByText(address(/^arn:aws:signer:/)).map((entry) => entry.textContent)).toEqual([
     first.arn,
     unlisted,
     first.arn,
@@ -242,7 +251,7 @@ it.each(['create', 'edit'] as const)(
     mount();
     fireEvent.click(await screen.findByRole('button', { name: mode === 'create' ? createName : editName }));
     if (mode === 'create') {
-      expect(await screen.findByText(second.arn)).toBeVisible();
+      expect(await screen.findByText(address(second.arn))).toBeVisible();
       expect(button(editName)).toBeEnabled();
       expect(button(deleteName)).toBeEnabled();
     } else {
@@ -266,8 +275,8 @@ it('loads a current ordered draft, retains an unlisted ARN and omits filters fro
     .mockResolvedValueOnce({ profiles: [second] });
   mount();
   const dialog = await openSave();
-  expect(within(dialog).queryByText(third.arn)).not.toBeInTheDocument();
-  expect(within(dialog).getAllByText(unlisted)).toHaveLength(2);
+  expect(within(dialog).queryByText(address(third.arn))).not.toBeInTheDocument();
+  expect(within(dialog).getAllByText(address(unlisted))).toHaveLength(2);
   expect(filter(dialog, 2)).toHaveValue('prod/*');
   expect(save(dialog)).toBeDisabled();
   expect(list).not.toHaveBeenCalled();
@@ -311,7 +320,7 @@ it('replaces an unlisted profile using the unversioned ARN and preserves the dra
   const field = picker(dialog);
   openPicker(field);
   expect(await within(dialog).findByText("Not in the emulator's list")).toBeVisible();
-  fireEvent.click(required(option(field, second.arn)));
+  act(() => field.selectOptionByValue(second.arn));
   expect(within(dialog).queryByText("Not in the emulator's list")).not.toBeInTheDocument();
   enter(filter(dialog), 'UPPER/*');
   fireEvent.click(save(dialog));
@@ -319,7 +328,7 @@ it('replaces an unlisted profile using the unversioned ARN and preserves the dra
   expect(within(dialog).getByText('InvalidParameterException')).toBeVisible();
   expect(within(dialog).getByText(/The repository filter was refused/)).toBeVisible();
   expect(filter(dialog)).toHaveValue('UPPER/*');
-  expect(within(dialog).getByText(second.arn)).toBeVisible();
+  expect(within(dialog).getByText(address(second.arn))).toBeVisible();
   expect(put.mock.calls[0]?.[0].input).toEqual({ signingConfiguration: { rules: [rule(second.arn, 'UPPER/*')] } });
 
   enter(filter(dialog), 'fixed/*');
@@ -346,7 +355,7 @@ it('caps the draft at ten rules, retains selections on middle removal and requir
   expect(picker(dialog, 1).findTrigger().getElement()).toHaveTextContent(first.profileName);
   expect(picker(dialog, 2).findTrigger().getElement()).toHaveTextContent(third.profileName);
   expect(save(dialog)).toBeEnabled();
-  fireEvent.click(required(within(dialog).getAllByRole('button', { name: 'Add filter' })[0]));
+  fireEvent.click(button('Add filter to rule 1', dialog));
   expect(filter(dialog)).toHaveValue('');
   expect(save(dialog)).toBeDisabled();
   expect(button('Remove filter 1 from rule 1', dialog)).toBeEnabled();
@@ -465,7 +474,7 @@ it('names an unimplemented read and leaves its refresh unavailable', async () =>
   read.mockRejectedValueOnce(notImplemented(GET_SIGNING));
   mount();
   expect(await screen.findByText('Not implemented by the emulator')).toBeVisible();
-  expect(screen.getByText(/GetSigningConfiguration/)).toBeVisible();
+  expect(screen.getByText(/The emulator answered 501 Not Implemented for GetSigningConfiguration/)).toBeVisible();
   expect(button('Refresh signing configuration')).toHaveAttribute('aria-disabled', 'true');
   expect(screen.queryByRole('button', { name: createName })).not.toBeInTheDocument();
 });
@@ -483,15 +492,15 @@ it('replaces entry and refresh results and ignores a read from an earlier visit'
   mount();
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   refresh();
-  expect(await screen.findByText(second.arn)).toBeVisible();
+  expect(await screen.findByText(address(second.arn))).toBeVisible();
   await act(async () => {
     superseded.resolve(stored(rule(first.arn)));
     firstVisit.resolve(stored(rule(third.arn)));
   });
   expect(read.mock.calls.slice(0, 2).every(([, { abortSignal }]) => abortSignal.aborted)).toBe(true);
-  expect(screen.queryByText(first.arn)).not.toBeInTheDocument();
-  expect(screen.queryByText(third.arn)).not.toBeInTheDocument();
-  expect(screen.getByText(second.arn)).toBeVisible();
+  expect(screen.queryByText(address(first.arn))).not.toBeInTheDocument();
+  expect(screen.queryByText(address(third.arn))).not.toBeInTheDocument();
+  expect(screen.getByText(address(second.arn))).toBeVisible();
 });
 
 it('shows an independent editor read failure and retries from its new answer', async () => {
@@ -505,7 +514,7 @@ it('shows an independent editor read failure and retries from its new answer', a
   expect(await within(failed).findByText(/The editor read failed/)).toBeVisible();
   fireEvent.click(button('Retry', failed));
   await waitFor(() =>
-    expect(within(screen.getByRole('dialog', { name: editName })).getByText(second.arn)).toBeVisible(),
+    expect(within(screen.getByRole('dialog', { name: editName })).getByText(address(second.arn))).toBeVisible(),
   );
   expect(put).not.toHaveBeenCalled();
 });
@@ -527,6 +536,24 @@ it.each(['save', 'delete'] as const)(
     expect(remove).not.toHaveBeenCalled();
   },
 );
+
+it('restores focus to Edit after dismissing the freshly loaded editor', async () => {
+  const current = deferred();
+  read.mockResolvedValueOnce(stored()).mockReturnValueOnce(current.promise);
+  mount();
+  const opener = await screen.findByRole('button', { name: editName });
+  opener.focus();
+  fireEvent.click(opener);
+  expect(await within(await modal(editName)).findByText('Loading signing configuration…')).toBeVisible();
+  await act(async () => current.resolve(stored()));
+  const dialog = await waitFor(() => {
+    const editor = screen.getByRole('dialog', { name: editName });
+    expect(save(editor)).toBeInTheDocument();
+    return editor;
+  });
+  fireEvent.click(button('Cancel', dialog));
+  await waitFor(() => expect(opener).toHaveFocus());
+});
 
 it.each([
   ['save', 'before'],
@@ -579,11 +606,11 @@ it.each([
       if (action === 'save') reread.resolve(stored(rule(second.arn)));
       else reread.reject(absent());
     });
-    expect(await screen.findByText(action === 'save' ? second.arn : 'No signing configuration')).toBeVisible();
+    expect(await screen.findByText(action === 'save' ? address(second.arn) : 'No signing configuration')).toBeVisible();
   }
   if (ordering !== 'before') await act(async () => old.resolve(stored(rule(first.arn))));
   expect(screen.getByText(notice)).toBeVisible();
-  expect(screen.queryByText(first.arn)).not.toBeInTheDocument();
+  expect(screen.queryByText(address(first.arn))).not.toBeInTheDocument();
 });
 
 it.each(['save', 'delete'] as const)(
@@ -605,7 +632,7 @@ it.each(['save', 'delete'] as const)(
     fireEvent.click(submit);
     expect(await within(dialog).findByText('AccessDeniedException')).toBeVisible();
     expect(within(dialog).getByText(/Changes to this registry are denied/)).toBeVisible();
-    if (action === 'save') expect(within(dialog).getByText(first.arn)).toBeVisible();
+    if (action === 'save') expect(within(dialog).getByText(address(first.arn))).toBeVisible();
     else expect(confirmText(dialog, 'delete')).toHaveValue('delete');
     fireEvent.click(submit);
     expect(await within(dialog).findByText('Not implemented by the emulator')).toBeVisible();
@@ -646,7 +673,7 @@ it('refreshes picker options on reopen, retries only the failed page and leaves 
   await waitFor(() => expect(option(field, second.arn)).toBeVisible());
   fireEvent.click(button('Load more', dropdown(field)));
   expect(await within(dropdown(field)).findByText(/The profile page failed/)).toBeVisible();
-  expect(within(dialog).getByText(first.arn)).toBeVisible();
+  expect(within(dialog).getByText(address(first.arn))).toBeVisible();
   expect(option(field, second.arn)).toBeVisible();
   fireEvent.click(button('Retry', dropdown(field)));
   await waitFor(() => expect(option(field, third.arn)).toBeVisible());
@@ -666,6 +693,6 @@ it('names an unimplemented profile list while retaining the existing selection',
   const dialog = await openSave();
   openPicker(picker(dialog));
   expect(await within(dialog).findByText(/ListSigningProfiles is unavailable/)).toBeVisible();
-  expect(within(dialog).getByText(first.arn)).toBeVisible();
+  expect(within(dialog).getByText(address(first.arn))).toBeVisible();
   expect(picker(dialog).findTrigger().getElement()).toBeDisabled();
 });

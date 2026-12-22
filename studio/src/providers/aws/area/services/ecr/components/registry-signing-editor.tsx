@@ -197,7 +197,7 @@ export function RegistrySigningEditor({
                     />
                     <AttributeEditor
                       items={filters.map((filter, index) => ({ filter, index }))}
-                      addButtonText="Add filter"
+                      addButtonText={`Add filter to rule ${index + 1}`}
                       removeButtonText="Remove filter"
                       removeButtonAriaLabel={({ index: item }) => `Remove filter ${item + 1} from rule ${index + 1}`}
                       definition={[
