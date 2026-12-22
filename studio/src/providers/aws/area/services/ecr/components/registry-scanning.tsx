@@ -147,6 +147,7 @@ function ScanningReadout({
     <SpaceBetween size="m">
       <KeyValuePairs
         columns={2}
+        minColumnWidth={160}
         items={[
           {
             label: 'Registry ID',
