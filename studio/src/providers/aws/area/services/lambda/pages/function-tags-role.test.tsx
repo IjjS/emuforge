@@ -115,8 +115,9 @@ class FakeEngine {
         this.removals.push({ resource, keys });
         const response = await this.writeTags();
         if (response.ok) {
-          const remaining = { ...this.tags.get(name) };
-          keys.forEach((key) => delete remaining[key]);
+          const remaining = Object.fromEntries(
+            Object.entries(this.tags.get(name) ?? {}).filter(([key]) => !keys.includes(key)),
+          );
           this.tags.set(name, remaining);
         }
         return response;
@@ -219,7 +220,8 @@ const editButton = () => screen.getByRole('button', { name: GENERAL });
 const removeButton = (key: string) => screen.getByRole('button', { name: `${REMOVE} ${key}` });
 
 async function openTag(action: 'add' | 'remove', key = 'release / one') {
-  const opener = action === 'add' ? addButton() : removeButton(key);
+  const name = action === 'add' ? ADD : `${REMOVE} ${key}`;
+  const opener = await screen.findByRole('button', { name });
   await waitFor(() => expect(opener).toBeEnabled());
   await userEvent.click(opener);
   return screen.findByRole('dialog', { name: action === 'add' ? ADD : REMOVE });
@@ -246,8 +248,11 @@ function rolePicker(dialog: HTMLElement) {
 }
 
 async function chooseRole(dialog: HTMLElement) {
-  rolePicker(dialog).openDropdown();
-  fireEvent.click(await within(dialog).findByRole('option', { name: /next/ }));
+  const picker = rolePicker(dialog);
+  picker.openDropdown();
+  await waitFor(() => expect(picker.findDropdown().findOptionByValue(NEXT_ROLE)).not.toBeNull());
+  picker.selectOptionByValue(NEXT_ROLE);
+  expect(picker.findTrigger().getElement()).toHaveTextContent('next');
 }
 
 const readTags = () => engine.count('GET', tagPath('orders'));
@@ -364,7 +369,10 @@ describe('Lambda function tags', () => {
   it('confirms exact removal and treats keys differing by whitespace as distinct', async () => {
     open();
     await waitFor(() => expect(screen.getAllByRole('button', { name: /^Remove tag/ })).toHaveLength(2));
-    const spaced = within(section('Tags').getElement()).getAllByRole('button', { name: /^Remove tag/ })[0]!;
+    const spaced = required(
+      within(section('Tags').getElement()).getAllByRole('button', { name: /^Remove tag/ })[0],
+      'first tag action',
+    );
     await userEvent.click(spaced);
     const dialog = await screen.findByRole('dialog', { name: REMOVE });
     expect(dialog).toHaveTextContent('Remove tag release / one from orders?');
@@ -388,7 +396,7 @@ describe('Lambda function tags', () => {
     const dialog = await openTag(action);
     if (action === 'add') field(dialog, 'Key', 'draft');
     if (dismissal === 'Cancel') await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    else await userEvent.keyboard('{Escape}');
+    else fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     await waitFor(() => expect(opener).toHaveFocus());
     expect(engine.additions).toEqual([]);
@@ -408,7 +416,7 @@ describe('Lambda function tags', () => {
     await waitFor(() => expect(engine.additions.length + engine.removals.length).toBe(1));
     expect(button).toHaveFocus();
     fireEvent.click(button);
-    await userEvent.keyboard('{Escape}');
+    fireEvent.keyDown(button, { key: 'Escape', keyCode: 27 });
     expect(dialog).toBeInTheDocument();
     await act(() => pending.answer(new Response(null, { status: 204 })));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
@@ -482,8 +490,11 @@ describe('Lambda tag refusals', () => {
 describe('Lambda execution role', () => {
   it('shows the copyable current ARN and fresh paged trusted choices with paths and descriptions', async () => {
     const untrusted = role('untrusted', `arn:aws:iam::${ACCOUNT}:role/untrusted`, 'Used by EC2', 'ec2.amazonaws.com');
+    const [original, next] = engine.roles;
     engine.readRoles = (marker) =>
-      marker === null ? rolesPage([engine.roles[0]!, untrusted], 'second') : rolesPage([engine.roles[1]!]);
+      marker === null
+        ? rolesPage([required(original, 'original role'), untrusted], 'second')
+        : rolesPage([required(next, 'next role')]);
     open();
     expect(await screen.findByRole('button', { name: 'Copy Execution role' })).toBeVisible();
     expect(pairs('General configuration')).toContainEqual(['Execution role', ORIGINAL_ROLE]);
@@ -509,7 +520,7 @@ describe('Lambda execution role', () => {
   });
 
   it('keeps an external unlisted role selected until another role is chosen', async () => {
-    engine.roles = [engine.roles[1]!];
+    engine.roles = [required(engine.roles[1], 'next role')];
     open();
     const dialog = await openGeneral();
     expect(await within(dialog).findByText("Not in the emulator's list")).toBeVisible();
@@ -555,7 +566,7 @@ describe('Lambda execution role', () => {
   it('restricts General configuration editing until the function is ready', async () => {
     engine.configuration.LastUpdateStatus = 'InProgress';
     open();
-    expect(await screen.findByRole('button', { name: GENERAL })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: GENERAL })).toHaveAttribute('aria-disabled', 'true');
     expect(engine.configurations).toEqual([]);
   });
 
