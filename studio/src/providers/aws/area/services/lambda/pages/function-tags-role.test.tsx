@@ -1,0 +1,694 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
+import AwsArea from '../../../index';
+
+const ACCOUNT = '000000000000';
+const ADD = 'Add tag';
+const REMOVE = 'Remove tag';
+const GENERAL = 'Edit general configuration';
+const ORIGINAL_ROLE = `arn:aws:iam::${ACCOUNT}:role/service-role/original`;
+const NEXT_ROLE = `arn:aws:iam::${ACCOUNT}:role/application/lambda/next`;
+const TAGS_PATH = '/2017-03-31/tags/';
+const REFUSAL = 'The requested setting was refused.';
+const UNAVAILABLE = 'Not implemented by the emulator';
+
+const path = (name: string) => `/aws/lambda/functions/function/${name}?tab=configuration`;
+const arn = (name: string) => `arn:aws:lambda:us-east-1:${ACCOUNT}:function:${name}`;
+const tagPath = (name: string) => TAGS_PATH + arn(name);
+const detailPath = (name: string) => `/2015-03-31/functions/${name}`;
+
+type Answer = Response | Promise<Response>;
+type Change = { Description?: string; Role?: string; MemorySize?: number; Timeout?: number };
+
+function refused(status: number, code: string, message = REFUSAL) {
+  return Response.json({ message }, { status, headers: { 'x-amzn-errortype': code } });
+}
+
+function hold() {
+  let answer!: (response: Response) => void;
+  const promise = new Promise<Response>((resolve) => {
+    answer = resolve;
+  });
+  return { answer, promise };
+}
+
+function role(name: string, arn: string, description: string, service = 'lambda.amazonaws.com') {
+  const path = arn.split(':role')[1]?.slice(0, -name.length);
+  const policy = encodeURIComponent(
+    JSON.stringify({
+      Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { Service: service } }],
+    }),
+  );
+  return `<member><RoleName>${name}</RoleName><Arn>${arn}</Arn><Path>${path}</Path>
+    <Description>${description}</Description><AssumeRolePolicyDocument>${policy}</AssumeRolePolicyDocument></member>`;
+}
+
+function rolesPage(roles: string[], marker?: string) {
+  return new Response(
+    `<ListRolesResponse><ListRolesResult><Roles>${roles.join('')}</Roles>
+    <IsTruncated>${marker !== undefined}</IsTruncated>${marker ? `<Marker>${marker}</Marker>` : ''}
+    </ListRolesResult></ListRolesResponse>`,
+    { headers: { 'content-type': 'text/xml' } },
+  );
+}
+
+class FakeEngine {
+  tags = new Map<string, Record<string, string>>([
+    ['orders', { ' release / one ': '', 'release / one': 'production' }],
+    ['invoices', { billing: 'monthly' }],
+  ]);
+  requests: { method: string; path: string }[] = [];
+  additions: { resource: string; body: unknown }[] = [];
+  removals: { resource: string; keys: string[] }[] = [];
+  configurations: { path: string; body: Change }[] = [];
+  roleMarkers: (string | null)[] = [];
+  configuration = {
+    State: 'Active',
+    LastUpdateStatus: 'Successful',
+    Description: 'Initial description',
+    MemorySize: 128,
+    Timeout: 3,
+    Role: ORIGINAL_ROLE,
+  };
+  roles = [role('original', ORIGINAL_ROLE, 'Runs orders'), role('next', NEXT_ROLE, 'Processes events')];
+  tagAnswer = (name: string) => Response.json({ Tags: this.tags.get(name) });
+  detailAnswer = (name: string) =>
+    Response.json({
+      Configuration: { ...this.configuration, FunctionName: name, FunctionArn: arn(name) },
+    });
+  readTags: (name: string) => Answer = this.tagAnswer;
+  readFunction: (name: string) => Answer = this.detailAnswer;
+  readRoles: (marker: string | null) => Answer = () => rolesPage(this.roles);
+  writeTags: () => Answer = () => new Response(null, { status: 204 });
+  writeConfiguration: () => Answer = () => Response.json({});
+
+  count(method: string, path: string) {
+    return this.requests.filter((request) => request.method === method && request.path === path).length;
+  }
+
+  fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(String(input), init);
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname);
+    const { method } = request;
+    this.requests.push({ method, path });
+    if (path === '/__emuforge/session') return Response.json({ token: 'lambda-tag-test' });
+    if (path.startsWith(TAGS_PATH)) {
+      const resource = path.slice(TAGS_PATH.length);
+      const name = resource.slice(resource.lastIndexOf(':') + 1);
+      if (method === 'GET') return this.readTags(name);
+      if (method === 'POST') {
+        const body = (await request.json()) as { Tags: Record<string, string> };
+        this.additions.push({ resource, body });
+        const response = await this.writeTags();
+        if (response.ok) this.tags.set(name, { ...this.tags.get(name), ...body.Tags });
+        return response;
+      }
+      if (method === 'DELETE') {
+        const keys = url.searchParams.getAll('tagKeys');
+        this.removals.push({ resource, keys });
+        const response = await this.writeTags();
+        if (response.ok) {
+          const remaining = Object.fromEntries(
+            Object.entries(this.tags.get(name) ?? {}).filter(([key]) => !keys.includes(key)),
+          );
+          this.tags.set(name, remaining);
+        }
+        return response;
+      }
+    }
+    const detail = /^\/2015-03-31\/functions\/([^/]+)$/.exec(path);
+    if (detail?.[1] !== undefined) return this.readFunction(detail[1]);
+    if (path.endsWith('/configuration')) {
+      if (method === 'GET') return Response.json({});
+      const body = (await request.json()) as Change;
+      this.configurations.push({ path, body });
+      const response = await this.writeConfiguration();
+      if (response.ok) Object.assign(this.configuration, body);
+      return response;
+    }
+    if (path.endsWith('/url')) return refused(404, 'ResourceNotFoundException');
+    if (method === 'POST' && path === '/') {
+      const params = new URLSearchParams(await request.text());
+      if (params.get('Action') === 'ListRoles') {
+        const marker = params.get('Marker');
+        this.roleMarkers.push(marker);
+        return this.readRoles(marker);
+      }
+    }
+    throw new Error(`Unexpected request ${method} ${path}`);
+  };
+}
+
+let engine: FakeEngine;
+let port = 9750;
+beforeEach(() => {
+  engine = new FakeEngine();
+  vi.stubGlobal('fetch', engine.fetch);
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function open() {
+  const client = new QueryClient();
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        element: (
+          <AwsArea
+            headerSelector="#top-bar"
+            onPageTitle={() => undefined}
+            onContentTarget={() => undefined}
+            routeChanges={0}
+            connection={{
+              engineOrigin: engineEndpoint(++port),
+              result: {
+                kind: 'connected',
+                checkedAt: Date.now(),
+                emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
+              },
+            }}
+          />
+        ),
+      },
+    ],
+    { initialEntries: [path('orders')] },
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+function required<T>(value: T | null | undefined, description: string): T {
+  if (value == null) throw new Error(`Expected ${description}.`);
+  return value;
+}
+
+function section(title: string) {
+  return required(
+    createWrapper(document.body)
+      .findAllContainers()
+      .find((entry) => entry.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title),
+    title,
+  );
+}
+
+function pairs(title = 'Tags') {
+  return (section(title).findContent().findKeyValuePairs()?.findItems() ?? []).map((item) => [
+    item.findLabel()?.getElement().textContent,
+    item.findValue()?.getElement().textContent,
+  ]);
+}
+
+const addButton = () => screen.getByRole('button', { name: ADD });
+const editButton = () => screen.getByRole('button', { name: GENERAL });
+const removeButton = (key: string) => screen.getByRole('button', { name: `${REMOVE} ${key}` });
+
+async function openTag(action: 'add' | 'remove', key = 'release / one') {
+  const name = action === 'add' ? ADD : `${REMOVE} ${key}`;
+  const opener = await screen.findByRole('button', { name });
+  await waitFor(() => expect(opener).toBeEnabled());
+  await userEvent.click(opener);
+  return screen.findByRole('dialog', { name: action === 'add' ? ADD : REMOVE });
+}
+
+function field(dialog: HTMLElement, name: string, value: string) {
+  fireEvent.change(within(dialog).getByRole('textbox', { name }), { target: { value } });
+}
+
+function submit(dialog: HTMLElement, name = 'Save') {
+  fireEvent.click(within(dialog).getByRole('button', { name }));
+}
+
+async function openGeneral() {
+  await userEvent.click(await screen.findByRole('button', { name: GENERAL }));
+  return screen.findByRole('dialog', { name: GENERAL });
+}
+
+function rolePicker(dialog: HTMLElement) {
+  const field = createWrapper(dialog)
+    .findAllFormFields()
+    .find((field) => field.findLabel()?.getElement().textContent === 'Execution role');
+  return required(field?.findControl()?.findSelect(), 'execution role picker');
+}
+
+async function chooseRole(dialog: HTMLElement) {
+  const picker = rolePicker(dialog);
+  picker.openDropdown();
+  await waitFor(() => expect(picker.findDropdown().findOptionByValue(NEXT_ROLE)).not.toBeNull());
+  picker.selectOptionByValue(NEXT_ROLE);
+  expect(picker.findTrigger().getElement()).toHaveTextContent('next');
+}
+
+const readTags = () => engine.count('GET', tagPath('orders'));
+const readDetail = () => engine.count('GET', detailPath('orders'));
+const success = (message: string) => within(screen.getByRole('list', { name: 'Notifications' })).getByText(message);
+
+describe('Lambda function tags', () => {
+  it('reads exact pairs in order and shows externally changed and empty data after Refresh', async () => {
+    open();
+    await screen.findByRole('button', { name: ADD });
+    await waitFor(() =>
+      expect(pairs()).toEqual([
+        [' release / one ', ''],
+        ['release / one', 'production'],
+      ]),
+    );
+    expect(readTags()).toBe(1);
+
+    engine.tags.set('orders', {});
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(section('Tags').findContent().getElement()).toHaveTextContent(/^[-–—]$/));
+    expect(screen.queryByRole('button', { name: /^Remove tag/ })).toBeNull();
+
+    engine.tags.set('orders', { outside: 'updated outside Studio' });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(pairs()).toEqual([['outside', 'updated outside Studio']]));
+    expect(readTags()).toBe(3);
+  });
+
+  it('adds one exact pair, rereads before and after the write, and retains unrelated entries', async () => {
+    open();
+    const dialog = await openTag('add');
+    field(dialog, 'Key', ' cost + operations / west ');
+    submit(dialog);
+    await waitFor(() =>
+      expect(pairs()).toEqual([
+        [' release / one ', ''],
+        ['release / one', 'production'],
+        [' cost + operations / west ', ''],
+      ]),
+    );
+    expect(engine.additions).toEqual([
+      { resource: arn('orders'), body: { Tags: { ' cost + operations / west ': '' } } },
+    ]);
+    expect(readTags()).toBe(3);
+    expect(success('Tag cost + operations / west added.')).toBeVisible();
+  });
+
+  it.each([
+    { key: '', value: '', message: 'Enter a tag key.' },
+    { key: 'release / one', value: '', message: 'This key is already in use.' },
+    { key: 'aWs:managed', value: '', message: 'Tag keys cannot start with aws:.' },
+    { key: 'k'.repeat(129), value: '', message: 'Use at most 128 characters for the key and 256 for the value.' },
+    { key: 'other', value: 'v'.repeat(257), message: 'Use at most 128 characters for the key and 256 for the value.' },
+    { key: 'other', value: '', message: 'A function can have up to 50 tags.', full: true },
+  ])('refuses invalid input: $message', async ({ key, value, message, full }) => {
+    if (full) engine.tags.set('orders', Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`tag-${i}`, ''])));
+    open();
+    const dialog = await openTag('add');
+    field(dialog, 'Key', key);
+    field(dialog, 'Value', value);
+    submit(dialog);
+    expect(within(dialog).getAllByText(message).length).toBeGreaterThan(0);
+    expect(engine.additions).toEqual([]);
+    expect(readTags()).toBe(1);
+  });
+
+  it('accepts distinct case and the maximum lengths at 49 stored tags', async () => {
+    const key = 'K'.repeat(128);
+    const value = 'v'.repeat(256);
+    engine.tags.set('orders', {
+      [key.toLowerCase()]: '',
+      ...Object.fromEntries(Array.from({ length: 48 }, (_, i) => [`tag-${i}`, ''])),
+    });
+    open();
+    const dialog = await openTag('add');
+    field(dialog, 'Key', key);
+    field(dialog, 'Value', value);
+    submit(dialog);
+    await waitFor(() => expect(pairs()).toContainEqual([key, value]));
+    expect(pairs()).toContainEqual([key.toLowerCase(), '']);
+    expect(engine.additions).toEqual([{ resource: arn('orders'), body: { Tags: { [key]: value } } }]);
+  });
+
+  it('detects an external duplicate during recheck and retains the draft', async () => {
+    open();
+    const dialog = await openTag('add');
+    field(dialog, 'Key', 'outside');
+    field(dialog, 'Value', 'draft');
+    engine.tags.set('orders', { ...engine.tags.get('orders'), outside: 'external' });
+    submit(dialog);
+    expect(await within(dialog).findByText('This key is already in use.')).toBeVisible();
+    expect(within(dialog).getByRole('textbox', { name: 'Value' })).toHaveValue('draft');
+    expect(engine.additions).toEqual([]);
+    expect(engine.tags.get('orders')?.outside).toBe('external');
+  });
+
+  it('keeps the list and draft when the recheck fails', async () => {
+    open();
+    const dialog = await openTag('add');
+    field(dialog, 'Key', 'outside');
+    field(dialog, 'Value', 'draft');
+    engine.readTags = () => refused(403, 'AccessDeniedException');
+    submit(dialog);
+    const failure = await within(dialog).findByRole('alert');
+    expect(failure).toHaveTextContent('ListTags');
+    expect(failure).toHaveTextContent('AccessDeniedException');
+    expect(failure).toHaveTextContent(REFUSAL);
+    expect(within(dialog).getByRole('textbox', { name: 'Value' })).toHaveValue('draft');
+    expect(pairs()).toContainEqual(['release / one', 'production']);
+    expect(engine.additions).toEqual([]);
+  });
+
+  it('confirms exact removal and treats keys differing by whitespace as distinct', async () => {
+    open();
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /^Remove tag/ })).toHaveLength(2));
+    const spaced = required(
+      within(section('Tags').getElement()).getAllByRole('button', { name: /^Remove tag/ })[0],
+      'first tag action',
+    );
+    await userEvent.click(spaced);
+    const dialog = await screen.findByRole('dialog', { name: REMOVE });
+    expect(dialog).toHaveTextContent('Remove tag release / one from orders?');
+    expect(dialog.querySelector('.aws-area-value-name')?.textContent).toBe(' release / one ');
+    submit(dialog, REMOVE);
+    await waitFor(() => expect(pairs()).toEqual([['release / one', 'production']]));
+    expect(engine.removals).toEqual([{ resource: arn('orders'), keys: [' release / one '] }]);
+    expect(success('Tag release / one removed.')).toBeVisible();
+  });
+
+  it.each([
+    ['add', 'Cancel'],
+    ['add', 'Escape'],
+    ['remove', 'Cancel'],
+    ['remove', 'Escape'],
+  ] as const)('%s closes with %s and restores focus without writing', async (action, dismissal) => {
+    engine.tags.set('orders', { 'release / one': 'production' });
+    open();
+    await screen.findByRole('button', { name: 'Remove tag release / one' });
+    const opener = action === 'add' ? addButton() : removeButton('release / one');
+    const dialog = await openTag(action);
+    if (action === 'add') field(dialog, 'Key', 'draft');
+    if (dismissal === 'Cancel') await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    else fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(engine.additions).toEqual([]);
+    expect(engine.removals).toEqual([]);
+  });
+
+  it.each(['add', 'remove'] as const)('%s keeps focus and submits only once while pending', async (action) => {
+    engine.tags.set('orders', { 'release / one': 'production' });
+    const pending = hold();
+    engine.writeTags = () => pending.promise;
+    open();
+    await screen.findByRole('button', { name: 'Remove tag release / one' });
+    const dialog = await openTag(action);
+    if (action === 'add') field(dialog, 'Key', 'new');
+    const button = within(dialog).getByRole('button', { name: action === 'add' ? 'Save' : REMOVE });
+    await userEvent.click(button);
+    await waitFor(() => expect(engine.additions.length + engine.removals.length).toBe(1));
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: 'Escape', keyCode: 27 });
+    expect(dialog).toBeInTheDocument();
+    await act(() => pending.answer(new Response(null, { status: 204 })));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(engine.additions.length + engine.removals.length).toBe(1);
+  });
+});
+
+describe('Lambda tag refusals', () => {
+  const failures = [
+    { reason: 'Access denied', code: 'AccessDeniedException', reply: () => refused(403, 'AccessDeniedException') },
+    {
+      reason: 'The EmuForge engine at',
+      code: undefined,
+      reply: () => {
+        throw new TypeError('Failed to fetch');
+      },
+    },
+    {
+      reason: 'The emulator did not answer',
+      code: 'EmulatorUnavailable',
+      reply: () => refused(503, 'EmulatorUnavailable'),
+    },
+    { reason: UNAVAILABLE, code: 'NotImplemented', reply: () => refused(501, 'NotImplemented') },
+    {
+      reason: 'InvalidParameterValueException',
+      code: 'InvalidParameterValueException',
+      reply: () => refused(400, 'InvalidParameterValueException'),
+    },
+  ];
+
+  describe.each(['ListTags', 'TagResource', 'UntagResource'] as const)('%s', (operation) => {
+    it.each(failures)('keeps the section or dialog recoverable for $reason', async ({ reason, code, reply }) => {
+      engine.tags.set('orders', { 'release / one': 'production' });
+      if (operation === 'ListTags') {
+        engine.readTags = reply;
+        open();
+        const retry = await screen.findByRole('button', { name: 'Retry' });
+        const tags = section('Tags').getElement();
+        expect(tags).toHaveTextContent(reason);
+        expect(tags).toHaveTextContent(operation);
+        if (code !== undefined) expect(tags).toHaveTextContent(code);
+        expect(addButton()).toBeDisabled();
+        expect(editButton()).toBeEnabled();
+        engine.readTags = engine.tagAnswer;
+        fireEvent.click(retry);
+        await waitFor(() => expect(pairs()).toEqual([['release / one', 'production']]));
+        return;
+      }
+      engine.writeTags = reply;
+      open();
+      await screen.findByRole('button', { name: 'Remove tag release / one' });
+      const dialog = await openTag(operation === 'TagResource' ? 'add' : 'remove');
+      if (operation === 'TagResource') field(dialog, 'Key', 'draft');
+      submit(dialog, operation === 'TagResource' ? 'Save' : REMOVE);
+      const failure = await within(dialog).findByRole('alert');
+      expect(failure).toHaveTextContent(reason);
+      expect(failure).toHaveTextContent(operation);
+      if (code !== undefined) expect(failure).toHaveTextContent(code);
+      if (code !== undefined) expect(failure).toHaveTextContent(REFUSAL);
+      if (operation === 'TagResource') {
+        expect(within(dialog).getByRole('textbox', { name: 'Key' })).toHaveValue('draft');
+      } else {
+        expect(dialog).toHaveTextContent('Remove tag release / one from orders?');
+      }
+      expect(screen.queryByRole('list', { name: 'Notifications' })).toBeNull();
+      expect(pairs()).toEqual([['release / one', 'production']]);
+    });
+  });
+});
+
+describe('Lambda execution role', () => {
+  it('shows the copyable current ARN and fresh paged trusted choices with paths and descriptions', async () => {
+    const untrusted = role('untrusted', `arn:aws:iam::${ACCOUNT}:role/untrusted`, 'Used by EC2', 'ec2.amazonaws.com');
+    const [original, next] = engine.roles;
+    engine.readRoles = (marker) =>
+      marker === null
+        ? rolesPage([required(original, 'original role'), untrusted], 'second')
+        : rolesPage([required(next, 'next role')]);
+    open();
+    expect(await screen.findByRole('button', { name: 'Copy Execution role' })).toBeVisible();
+    expect(pairs('General configuration')).toContainEqual(['Execution role', ORIGINAL_ROLE]);
+    const dialog = await openGeneral();
+    await waitFor(() => expect(engine.roleMarkers).toEqual([null]));
+    const picker = rolePicker(dialog);
+    picker.openDropdown();
+    expect(await within(dialog).findByRole('option', { name: /original/ })).toHaveTextContent(
+      `${ORIGINAL_ROLE} · Runs orders`,
+    );
+    expect(within(dialog).queryByRole('option', { name: /untrusted/ })).toBeNull();
+    fireEvent.click(within(dialog).getByText('Load more'));
+    expect(await within(dialog).findByRole('option', { name: /next/ })).toHaveTextContent(
+      `${NEXT_ROLE} · Processes events`,
+    );
+    expect(engine.roleMarkers).toEqual([null, null, 'second']);
+    picker.closeDropdown();
+    engine.readRoles = () => rolesPage([role('original', ORIGINAL_ROLE, 'Changed outside Studio')]);
+    picker.openDropdown();
+    await waitFor(() =>
+      expect(within(dialog).getByRole('option', { name: /original/ })).toHaveTextContent('Changed outside Studio'),
+    );
+  });
+
+  it('keeps an external unlisted role selected until another role is chosen', async () => {
+    engine.roles = [required(engine.roles[1], 'next role')];
+    open();
+    const dialog = await openGeneral();
+    expect(await within(dialog).findByText("Not in the emulator's list")).toBeVisible();
+    expect(rolePicker(dialog).getElement()).toHaveTextContent(ORIGINAL_ROLE);
+    await chooseRole(dialog);
+    expect(within(dialog).queryByText("Not in the emulator's list")).toBeNull();
+  });
+
+  it.each([
+    { label: 'role only', fields: {}, expected: { Role: NEXT_ROLE } },
+    {
+      label: 'role and description',
+      fields: { Description: 'Edited' },
+      expected: { Role: NEXT_ROLE, Description: 'Edited' },
+    },
+    {
+      label: 'role and all three general fields',
+      fields: { Description: 'Edited', 'Memory (MB)': '256', 'Timeout (seconds)': '8' },
+      expected: { Role: NEXT_ROLE, Description: 'Edited', MemorySize: 256, Timeout: 8 },
+    },
+  ])('sends exactly the changed fields for $label', async ({ fields, expected }) => {
+    open();
+    const dialog = await openGeneral();
+    await chooseRole(dialog);
+    for (const [name, value] of Object.entries(fields)) field(dialog, name, value);
+    submit(dialog);
+    await waitFor(() => expect(pairs('General configuration')).toContainEqual(['Execution role', NEXT_ROLE]));
+    expect(engine.configurations).toEqual([{ path: `${detailPath('orders')}/configuration`, body: expected }]);
+    await waitFor(() => expect(success('General configuration of orders saved.')).toBeVisible());
+  });
+
+  it('omits the role when it is unchanged', async () => {
+    open();
+    const dialog = await openGeneral();
+    field(dialog, 'Description', 'Edited');
+    submit(dialog);
+    await waitFor(() => expect(success('General configuration of orders saved.')).toBeVisible());
+    expect(engine.configurations.map(({ body }) => body)).toEqual([
+      { Description: 'Edited', MemorySize: 128, Timeout: 3 },
+    ]);
+  });
+
+  it('restricts General configuration editing until the function is ready', async () => {
+    engine.configuration.LastUpdateStatus = 'InProgress';
+    open();
+    expect(await screen.findByRole('button', { name: GENERAL })).toHaveAttribute('aria-disabled', 'true');
+    expect(engine.configurations).toEqual([]);
+  });
+
+  it('retains a refused edit, the service failure, and the prior role', async () => {
+    engine.writeConfiguration = () => refused(400, 'InvalidParameterValueException');
+    open();
+    const dialog = await openGeneral();
+    await chooseRole(dialog);
+    submit(dialog);
+    const failure = await within(dialog).findByRole('alert');
+    expect(failure).toHaveTextContent('UpdateFunctionConfiguration failed');
+    expect(failure).toHaveTextContent(REFUSAL);
+    expect(rolePicker(dialog).getElement()).toHaveTextContent('next');
+    expect(pairs('General configuration')).toContainEqual(['Execution role', ORIGINAL_ROLE]);
+    expect(screen.queryByRole('list', { name: 'Notifications' })).toBeNull();
+  });
+});
+
+describe.each(['add', 'remove', 'role'] as const)('rereads after %s', (action) => {
+  it.each(['tags', 'function', 'tags refusal'] as const)(
+    'keeps saved feedback when %s answers first',
+    async (first) => {
+      engine.tags.set('orders', { 'release / one': 'production' });
+      const rereadTags = hold();
+      const rereadFunction = hold();
+      const holdRereads = () => {
+        engine.readTags = () => rereadTags.promise;
+        engine.readFunction = () => rereadFunction.promise;
+      };
+      engine.writeTags = () => {
+        holdRereads();
+        return new Response(null, { status: 204 });
+      };
+      engine.writeConfiguration = () => {
+        holdRereads();
+        return Response.json({});
+      };
+      open();
+      await screen.findByRole('button', { name: 'Remove tag release / one' });
+      let message: string;
+      if (action === 'role') {
+        const dialog = await openGeneral();
+        await chooseRole(dialog);
+        submit(dialog);
+        message = 'General configuration of orders saved.';
+      } else {
+        const dialog = await openTag(action);
+        if (action === 'add') field(dialog, 'Key', 'new');
+        submit(dialog, action === 'add' ? 'Save' : REMOVE);
+        message = action === 'add' ? 'Tag new added.' : 'Tag release / one removed.';
+      }
+
+      await waitFor(() => expect(readDetail()).toBe(2));
+      await waitFor(() => expect(readTags()).toBe(action === 'add' ? 3 : 2));
+      expect(screen.getByText('Loading tags')).toBeVisible();
+      const answerTags = () =>
+        rereadTags.answer(
+          first === 'tags refusal' ? refused(400, 'InvalidParameterValueException') : engine.tagAnswer('orders'),
+        );
+      const answerDetail = () => rereadFunction.answer(engine.detailAnswer('orders'));
+      if (first === 'function') {
+        await act(answerDetail);
+        await act(answerTags);
+      } else {
+        await act(answerTags);
+        await act(answerDetail);
+      }
+      await waitFor(() => expect(success(message)).toBeVisible());
+      expect(pairs('General configuration')).toContainEqual([
+        'Execution role',
+        action === 'role' ? NEXT_ROLE : ORIGINAL_ROLE,
+      ]);
+      if (first === 'tags refusal') {
+        const retry = within(section('Tags').getElement()).getByRole('button', { name: 'Retry' });
+        expect(editButton()).toBeEnabled();
+        expect(addButton()).toBeDisabled();
+        engine.readTags = engine.tagAnswer;
+        fireEvent.click(retry);
+      }
+      const expected = action === 'remove' ? [] : [['release / one', 'production']];
+      if (action === 'add') expected.push(['new', '']);
+      await waitFor(() => expect(pairs()).toEqual(expected));
+      expect(success(message)).toBeVisible();
+    },
+  );
+});
+
+it.each(['draft', 'recheck', 'tag write', 'role write'])(
+  'drops the previous function UI and delayed feedback after leaving a %s',
+  async (phase) => {
+    const pending = hold();
+    const router = open();
+    await waitFor(() => expect(pairs()).toContainEqual(['release / one', 'production']));
+    if (phase === 'role write') {
+      const dialog = await openGeneral();
+      await chooseRole(dialog);
+      engine.writeConfiguration = () => pending.promise;
+      submit(dialog);
+      await waitFor(() => expect(engine.configurations).toHaveLength(1));
+    } else {
+      const dialog = await openTag('add');
+      field(dialog, 'Key', 'orders draft');
+      if (phase === 'recheck') {
+        engine.readTags = (name) => (name === 'orders' ? pending.promise : engine.tagAnswer(name));
+        submit(dialog);
+        await waitFor(() => expect(readTags()).toBe(2));
+      } else if (phase === 'tag write') {
+        engine.writeTags = () => pending.promise;
+        submit(dialog);
+        await waitFor(() => expect(engine.additions).toHaveLength(1));
+      }
+    }
+    await act(async () => {
+      await router.navigate(path('invoices'));
+    });
+    await waitFor(() => expect(pairs()).toEqual([['billing', 'monthly']]));
+    await act(() =>
+      pending.answer(phase === 'tag write' ? new Response(null, { status: 204 }) : engine.tagAnswer('orders')),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Notifications' })).toBeNull();
+    expect(pairs()).toEqual([['billing', 'monthly']]);
+    expect(engine.additions).toHaveLength(phase === 'tag write' ? 1 : 0);
+  },
+);
