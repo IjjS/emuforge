@@ -1,3 +1,4 @@
+import { InvalidParameterException } from '@aws-sdk/client-ecr';
 import { expect, test } from './support/request-check';
 import { sentBodies } from './support/sent-bodies';
 import { REGION } from './services/ecr/ecr-direct';
@@ -99,6 +100,22 @@ for (const shape of ['read', 'single', 'filtered', 'no-destinations', 'clear', '
 for (const shape of ['read', 'enhanced', 'basic', 'rules', 'clear', 'refusal']) {
   test(id + 'scanning-' + shape, async ({ ctx }) => {
     const { g, api, endpoint, signal, check } = await given(ctx, 'registry-scanning-api');
+    const eligibleByType = { BASIC: [] as string[], ENHANCED: [] as string[] };
+    if (shape === 'read' || shape === 'enhanced') {
+      for (const scanType of ['BASIC', 'ENHANCED'] as const) {
+        for (const scanFrequency of ['MANUAL', 'CONTINUOUS_SCAN', 'SCAN_ON_PUSH'] as const) {
+          try {
+            await g.ecr.putRegistryScanningConfiguration({
+              scanType,
+              rules: [{ scanFrequency, repositoryFilters: [{ filter: '*', filterType: 'WILDCARD' }] }],
+            });
+            eligibleByType[scanType].push(scanFrequency);
+          } catch (error) {
+            if (!(error instanceof InvalidParameterException)) throw error;
+          }
+        }
+      }
+    }
     await g.ecr.putRegistryScanningConfiguration(scanning(shape === 'read' ? 'BASIC' : 'ENHANCED', 'dev*'));
     const { registryId, scanningConfiguration: before } = await g.ecr.getRegistryScanningConfiguration({});
     if (shape === 'read' || shape === 'enhanced') {
@@ -107,7 +124,7 @@ for (const shape of ['read', 'enhanced', 'basic', 'rules', 'clear', 'refusal']) 
         scanningConfiguration: before,
       });
       for (const type of ['BASIC', 'ENHANCED'] as const) {
-        const eligible = type === 'BASIC' ? ['MANUAL', 'SCAN_ON_PUSH'] : ['CONTINUOUS_SCAN', 'SCAN_ON_PUSH'];
+        const eligible = eligibleByType[type].sort();
         expect([...api.scanFrequencies(type)].sort()).toEqual(eligible);
         for (const { scanFrequency: f } of before!.rules!)
           expect(api.compatibleScanFrequency(type, f)).toBe(eligible.includes(f!) ? f : undefined);
