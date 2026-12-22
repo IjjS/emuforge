@@ -10,7 +10,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { FixedField, TextField, type FieldState, type Focusable } from './controls';
 import { optionalText, type AppSyncDraft, type ProviderDraft } from './draft';
-import { API_TYPES, VISIBILITIES } from './options';
+import { API_TYPES, OMIT_EMPTY_SETTINGS, VISIBILITIES } from './options';
 import { ProviderEditor } from './provider-editor';
 import { SettingsFields } from './settings-fields';
 import { providerPath, TAG_LIMIT, type DraftValidation } from './validation';
@@ -90,9 +90,7 @@ export function AppSyncFields({
           <Header
             variant="h2"
             description={
-              create
-                ? 'Optional settings you leave blank are omitted.'
-                : 'Saving replaces the API settings. Clear an optional setting to remove it.'
+              create ? OMIT_EMPTY_SETTINGS : 'Saving replaces the API settings. Clear an optional setting to remove it.'
             }
           >
             API details
@@ -110,7 +108,7 @@ export function AppSyncFields({
                 value={value.apiType}
                 options={API_TYPES}
                 onChange={(apiType) => patch({ apiType })}
-                description="Default: GRAPHQL."
+                defaultValue="GRAPHQL"
                 optionalValue
               />
               <FixedField
@@ -120,7 +118,7 @@ export function AppSyncFields({
                 value={value.visibility}
                 options={VISIBILITIES}
                 onChange={(visibility) => patch({ visibility })}
-                description="Default: GLOBAL."
+                defaultValue="GLOBAL"
                 optionalValue
               />
             </ColumnLayout>
@@ -197,14 +195,7 @@ export function AppSyncFields({
           </SpaceBetween>
         </SpaceBetween>
       </Container>
-      <SettingsFields
-        state={state}
-        create={create}
-        connection={connection}
-        value={value}
-        initial={initial}
-        onChange={patch}
-      />
+      <SettingsFields state={state} connection={connection} value={value} initial={initial} onChange={patch} />
       {create && (
         <TagsField
           rows={value.tags}
