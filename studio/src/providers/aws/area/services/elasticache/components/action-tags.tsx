@@ -39,7 +39,14 @@ export function ActionTags({ tags, saveDisabled, removeDisabled, onAdd, onEdit, 
       trackBy="index"
       wrapLines
       columnDefinitions={[
-        { id: 'key', header: 'Key', isRowHeader: true, cell: (tag) => <NameText name={tag.Key} none="-" /> },
+        {
+          id: 'key',
+          header: 'Key',
+          isRowHeader: true,
+          // Leave room for 24 characters and the table cell padding.
+          minWidth: '28ch',
+          cell: (tag) => <NameText name={tag.Key} none="-" />,
+        },
         {
           id: 'value',
           header: 'Value',
@@ -48,10 +55,13 @@ export function ActionTags({ tags, saveDisabled, removeDisabled, onAdd, onEdit, 
         {
           id: 'actions',
           header: 'Actions',
+          minWidth: '24ch',
           cell: ({ Key, Value }) =>
             isTagKey(Key) ? (
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
+                  variant="inline-link"
+                  wrapText={false}
                   disabled={saveDisabled}
                   ariaLabel={`Edit tag ${nameIdentity(Key)}`}
                   onClick={() => onEdit({ key: Key, value: Value ?? '' })}
@@ -59,6 +69,8 @@ export function ActionTags({ tags, saveDisabled, removeDisabled, onAdd, onEdit, 
                   Edit tag
                 </Button>
                 <Button
+                  variant="inline-link"
+                  wrapText={false}
                   disabled={removeDisabled}
                   ariaLabel={`Remove tag ${nameIdentity(Key)}`}
                   onClick={() => onRemove(Key)}
