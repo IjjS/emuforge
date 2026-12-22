@@ -7,6 +7,7 @@ import { useRef, useState, type ReactElement } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import { useFollow } from '../../../components/use-follow';
@@ -14,6 +15,8 @@ import { failureOf, usePageSignal } from '../../../components/use-token-listing'
 import { ValueText } from '../../../components/value-text';
 import { useHostedZone, useInvalidateHostedZoneReads } from '../queries';
 import { deleteHostedZone, OPERATIONS } from '../zones-api';
+
+type DeleteRefusal = { kind: 'not-found' | 'not-empty' } | { kind: 'failure'; failure: RequestFailure };
 
 interface DeleteZoneDialogProps {
   id: string;
@@ -32,9 +35,9 @@ export function DeleteZoneDialog({ id, name, connection, onDeleted, onGone, onDi
   const follow = useFollow();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
-  const [deletedElsewhere, setDeletedElsewhere] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
-  const gone = deletedElsewhere || read.value?.found === false;
+  const [refusal, setRefusal] = useState<DeleteRefusal>();
+  const failure = refusal?.kind === 'failure' ? refusal.failure : undefined;
+  const gone = refusal?.kind === 'not-found' || read.value?.found === false;
   const extraRecords = read.value?.found === true ? (read.value.zone.recordCount ?? 2) - 2 : 0;
   const operation = OPERATIONS.deleteHostedZone;
   const readFailure =
@@ -43,7 +46,11 @@ export function DeleteZoneDialog({ id, name, connection, onDeleted, onGone, onDi
 
   let unavailable: ReactElement | undefined;
   if (gone) {
-    unavailable = <Alert type="info">This hosted zone is no longer in the emulator.</Alert>;
+    unavailable = (
+      <DialogRefusal occurrence={refusal?.kind === 'not-found' ? refusal : undefined}>
+        <Alert type="info">This hosted zone is no longer in the emulator.</Alert>
+      </DialogRefusal>
+    );
   } else if (readFailure !== undefined) {
     unavailable = (
       <SpaceBetween size="xs">
@@ -62,16 +69,20 @@ export function DeleteZoneDialog({ id, name, connection, onDeleted, onGone, onDi
     unavailable = <StatusIndicator type="loading">Loading hosted zone</StatusIndicator>;
   } else if (extraRecords > 0) {
     unavailable = (
-      <Alert type="warning">
-        This hosted zone holds {extraRecords} {extraRecords === 1 ? 'record' : 'records'} besides its NS and SOA
-        records. Delete them first.
-      </Alert>
+      <DialogRefusal occurrence={refusal?.kind === 'not-empty' ? refusal : undefined}>
+        <Alert type="warning">
+          This hosted zone holds {extraRecords} {extraRecords === 1 ? 'record' : 'records'} besides its NS and SOA
+          records. Delete them first.
+        </Alert>
+      </DialogRefusal>
     );
   } else if (failure?.kind === 'not-implemented') {
     unavailable = (
-      <Alert type="info" header={item?.header}>
-        {item?.content}
-      </Alert>
+      <DialogRefusal occurrence={refusal}>
+        <Alert type="info" header={item?.header}>
+          {item?.content}
+        </Alert>
+      </DialogRefusal>
     );
   }
 
@@ -80,7 +91,7 @@ export function DeleteZoneDialog({ id, name, connection, onDeleted, onGone, onDi
 
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     const signal = pageSignal();
     try {
       const result = await deleteHostedZone(endpoint, id, signal);
@@ -91,14 +102,15 @@ export function DeleteZoneDialog({ id, name, connection, onDeleted, onGone, onDi
           onDeleted(name);
           break;
         case 'not-found':
-          setDeletedElsewhere(true);
+          setRefusal({ kind: result.kind });
           break;
         case 'not-empty':
+          setRefusal({ kind: result.kind });
           read.refresh();
           break;
       }
     } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, operation));
+      if (!signal.aborted) setRefusal({ kind: 'failure', failure: failureOf(error, operation) });
     } finally {
       inFlight.current = false;
       if (!signal.aborted) setPending(false);
@@ -132,9 +144,11 @@ export function DeleteZoneDialog({ id, name, connection, onDeleted, onGone, onDi
       unavailable={unavailable}
       feedback={
         item !== undefined && failure?.kind !== 'not-implemented' ? (
-          <Alert type="error" header={item.header}>
-            {item.content}
-          </Alert>
+          <DialogRefusal occurrence={refusal}>
+            <Alert type="error" header={item.header}>
+              {item.content}
+            </Alert>
+          </DialogRefusal>
         ) : undefined
       }
       onConfirm={() => void handleConfirm()}

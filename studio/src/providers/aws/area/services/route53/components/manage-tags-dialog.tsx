@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -25,7 +26,8 @@ export function ManageTagsDialog({ zoneId, tags, endpoint, onSaved, onDismiss }:
   const [rows, setRows] = useState(tags);
   const [submitted, setSubmitted] = useState(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const inFlight = useRef(false);
   const field = useRef<TagsFieldRef>(null);
   const pageSignal = usePageSignal();
@@ -56,11 +58,11 @@ export function ManageTagsDialog({ zoneId, tags, endpoint, onSaved, onDismiss }:
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       await changeZoneTags(endpoint, zoneId, addTags, removeKeys, signal);
     } catch (error) {
-      if (!signal.aborted) setFailure(failureOf(error, operation));
+      if (!signal.aborted) setRefusal({ failure: failureOf(error, operation) });
       return;
     } finally {
       inFlight.current = false;
@@ -107,9 +109,11 @@ export function ManageTagsDialog({ zoneId, tags, endpoint, onSaved, onDismiss }:
           disabled={pending}
         />
         {item !== undefined && (
-          <Alert type={unavailable ? 'info' : 'error'} header={item.header}>
-            {item.content}
-          </Alert>
+          <DialogRefusal occurrence={refusal}>
+            <Alert type={unavailable ? 'info' : 'error'} header={item.header}>
+              {item.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

@@ -7,6 +7,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { GROUP_CREATE_OPERATIONS, putRetentionPolicy } from '../group-create-api';
@@ -36,7 +37,8 @@ export function EditRetentionDialog({
   const busy = useRef(false);
   const [choice, setChoice] = useState(retention);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const operation =
     choice === undefined ? GROUP_SETTINGS_OPERATIONS.deleteRetentionPolicy : GROUP_CREATE_OPERATIONS.putRetentionPolicy;
   const unsupported = unavailable.has(operation);
@@ -48,15 +50,15 @@ export function EditRetentionDialog({
     const signal = pageSignal();
     busy.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       if (choice === undefined) await deleteRetentionPolicy(endpoint, name, signal);
       else await putRetentionPolicy(endpoint, name, choice, signal);
     } catch (error) {
       if (signal.aborted) return;
-      const refusal = failureOf(error, operation);
-      if (refusal.kind === 'not-implemented') onUnavailable(operation);
-      setFailure(refusal);
+      const failed = failureOf(error, operation);
+      if (failed.kind === 'not-implemented') onUnavailable(operation);
+      setRefusal({ failure: failed });
       busy.current = false;
       setPending(false);
       return;
@@ -89,13 +91,13 @@ export function EditRetentionDialog({
     >
       <SpaceBetween size="m">
         {feedback && (
-          <div role="alert">
+          <DialogRefusal occurrence={refusal}>
             <Alert type={feedback.type} header={feedback.header}>
               {(shownFailure?.kind === 'engine-did-not-answer' || shownFailure?.kind === 'emulator-did-not-answer') &&
                 `${operation} failed. `}
               {feedback.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         <FormField label="Retention">
           <RetentionSelect
@@ -103,7 +105,7 @@ export function EditRetentionDialog({
             disabled={pending}
             onChange={(value) => {
               setChoice(value);
-              setFailure(undefined);
+              setRefusal(undefined);
             }}
           />
         </FormField>

@@ -10,6 +10,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -46,7 +47,8 @@ export function ManageTagsDialog({
   const [draft, setDraft] = useState(() => Object.entries(initialTags).map(([key, value]) => ({ key, value })));
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure; partial?: string }>();
+  const failure = refusal?.failure;
   const [partial, setPartial] = useState<string>();
   const check = checkLogGroupTags(draft);
   const changes = tags.value === undefined ? undefined : tagChanges(tags.value, tagsToRecord(check.tags));
@@ -63,6 +65,11 @@ export function ManageTagsDialog({
     unsupported === undefined ? lastFailure : { kind: 'not-implemented', operation: unsupported };
   const refusingOperation = shownFailure?.operation;
   const feedback = shownFailure && refusingOperation && actionFailureItem(shownFailure, refusingOperation, endpoint);
+  const currentPartial = refusal?.partial;
+  const occurrence =
+    currentPartial !== undefined || (failure?.kind === shownFailure?.kind && failure?.operation === refusingOperation)
+      ? refusal
+      : undefined;
   const readFailure = tags.failure && readFailureState(tags.failure, connection, 'log group tags');
 
   async function save() {
@@ -82,7 +89,7 @@ export function ManageTagsDialog({
     const signal = pageSignal();
     busy.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       await saveLogGroupTags(endpoint, name, changes, signal);
     } catch (error) {
@@ -91,7 +98,7 @@ export function ManageTagsDialog({
       const operation = appliedRemovals || changes.remove.length === 0 ? OPERATIONS.tag : OPERATIONS.untag;
       const refusal = failureOf(appliedRemovals ? error.cause : error, operation);
       if (refusal.kind === 'not-implemented') onUnavailable(operation);
-      setFailure(refusal);
+      setRefusal({ failure: refusal, ...(appliedRemovals && { partial: error.message }) });
       if (appliedRemovals) {
         setPartial(error.message);
         tags.refresh();
@@ -151,16 +158,22 @@ export function ManageTagsDialog({
       }
     >
       <SpaceBetween size="m">
-        {feedback && (
-          <div role="alert">
-            <Alert type={feedback.type} header={feedback.header}>
-              {(shownFailure?.kind === 'engine-did-not-answer' || shownFailure?.kind === 'emulator-did-not-answer') &&
-                `${refusingOperation} failed. `}
-              {feedback.content}
-            </Alert>
-          </div>
+        {(feedback || currentPartial !== undefined) && (
+          <DialogRefusal occurrence={occurrence}>
+            <SpaceBetween size="m">
+              {feedback && (
+                <Alert type={feedback.type} header={feedback.header}>
+                  {(shownFailure?.kind === 'engine-did-not-answer' ||
+                    shownFailure?.kind === 'emulator-did-not-answer') &&
+                    `${refusingOperation} failed. `}
+                  {feedback.content}
+                </Alert>
+              )}
+              {currentPartial !== undefined && <Alert type="warning">{currentPartial}</Alert>}
+            </SpaceBetween>
+          </DialogRefusal>
         )}
-        {partial !== undefined && <Alert type="warning">{partial}</Alert>}
+        {partial !== undefined && currentPartial === undefined && <Alert type="warning">{partial}</Alert>}
         {tags.loading && <StatusIndicator type="loading">Loading tags</StatusIndicator>}
         {readFailure && (
           <div role="alert">
