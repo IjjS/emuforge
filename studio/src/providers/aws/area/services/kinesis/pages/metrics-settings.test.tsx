@@ -28,7 +28,7 @@ const summary: StreamDescriptionSummary = {
 type Send = (command: { input: unknown }, options: { abortSignal: AbortSignal }) => Promise<unknown>;
 const send = vi.fn<Send>();
 const read = vi.fn<() => Promise<object>>();
-const shards = vi.fn<() => Promise<object>>();
+const consumers = vi.fn<() => Promise<object>>();
 const enable = vi.fn<Send>();
 const disable = vi.fn<Send>();
 
@@ -41,7 +41,7 @@ beforeEach(() => {
     removeEventListener: () => undefined,
   }));
   read.mockResolvedValue(answer());
-  shards.mockResolvedValue({ Shards: [] });
+  consumers.mockResolvedValue({ Consumers: [] });
   enable.mockResolvedValue({});
   disable.mockResolvedValue({});
   send.mockImplementation(async (command, options) => {
@@ -49,11 +49,11 @@ beforeEach(() => {
       case 'DescribeStreamSummaryCommand':
         return read();
       case 'ListShardsCommand':
-        return shards();
+        return { Shards: [] };
       case 'ListTagsForStreamCommand':
         return { Tags: [] };
       case 'ListStreamConsumersCommand':
-        return { Consumers: [] };
+        return consumers();
       case 'EnableEnhancedMonitoringCommand':
         return enable(command, options);
       case 'DisableEnhancedMonitoringCommand':
@@ -125,13 +125,23 @@ async function edit() {
   fireEvent.click(await screen.findByRole('button', { name: action }));
   return waitFor(() => {
     const dialog = createWrapper().findModal();
-    expect(dialog?.findHeader().getElement()).toHaveTextContent(action);
-    return within(dialog!.getElement());
+    if (dialog === null) throw new Error(`Missing dialog: ${action}`);
+    expect(dialog.findHeader().getElement()).toHaveTextContent(action);
+    return within(dialog.getElement());
   });
 }
 
+function detail(label: string) {
+  return createWrapper()
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === label)
+    ?.findValue()
+    ?.getElement();
+}
+
 function refusal(name: string, message: string, status = 400) {
-  return { name, message, $metadata: { httpStatusCode: status } };
+  return { name, message, $fault: 'client', $metadata: { httpStatusCode: status } };
 }
 
 function expectFlash() {
@@ -167,7 +177,7 @@ const save = (dialog: Awaited<ReturnType<typeof edit>>) => dialog.getByRole('but
 it('shows the outside set and checks exactly those named metrics independent of order', async () => {
   read.mockResolvedValue(metrics('OutgoingBytes', 'IncomingBytes'));
   showStream();
-  expect(await screen.findByText('OutgoingBytes, IncomingBytes')).toBeVisible();
+  await waitFor(() => expect(detail('Shard-level metrics')).toHaveTextContent('OutgoingBytes, IncomingBytes'));
   const dialog = await edit();
   expect(dialog.getAllByRole('checkbox')).toHaveLength(7);
   for (const name of all) {
@@ -218,14 +228,22 @@ const changes: { label: string; before: Metric[]; add: Metric[]; remove: Metric[
 it.each(changes)('sends only the named changes to $label, once, in order', async ({ before, add, remove }) => {
   const pending = deferred<object>();
   (add.length > 0 ? enable : disable).mockReturnValueOnce(pending.promise);
-  read.mockResolvedValueOnce(metrics(...before)).mockResolvedValueOnce(metrics('IncomingRecords'));
+  const reread = deferred<object>();
+  const section = deferred<object>();
+  read.mockResolvedValueOnce(metrics(...before)).mockReturnValueOnce(reread.promise);
   const client = showStream();
   const dialog = await edit();
   for (const metric of [...add, ...remove]) fireEvent.click(box(dialog, metric));
-  const form = box(dialog, 'IncomingBytes').closest('form')!;
+  const form = box(dialog, 'IncomingBytes').closest('form');
+  if (form === null) throw new Error('Shard-level metrics form is missing.');
   fireEvent.submit(form);
   fireEvent.submit(form);
+  consumers.mockClear().mockReturnValueOnce(section.promise);
   await act(() => pending.resolve({}));
+  await expectFlash();
+  await waitFor(() => expect(consumers).toHaveBeenCalled());
+  await act(() => section.resolve({ Consumers: [] }));
+  await act(() => reread.resolve(metrics('IncomingRecords')));
 
   const operations = send.mock.calls.filter(([command]) => command.constructor.name.includes('EnhancedMonitoring'));
   expect(operations.map(([command]) => [command.constructor.name, command.input])).toEqual([
@@ -259,7 +277,7 @@ it('stops when enabling is refused and retains the selection', async () => {
   enable.mockRejectedValueOnce(refusal('ValidationException', 'Add refused.'));
   showStream();
   const dialog = await swap();
-  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Add refused.'));
+  expect(await dialog.findByText(/Add refused/)).toBeVisible();
   expect(box(dialog, 'IncomingBytes')).not.toBeChecked();
   expect(box(dialog, 'OutgoingBytes')).toBeChecked();
   expect(save(dialog)).toBeEnabled();
@@ -278,7 +296,7 @@ it('keeps the partial warning, waits for a successful fresh read and recomputes 
   const dialog = await swap();
 
   expect(await dialog.findByText(warning)).toBeVisible();
-  expect(dialog.getByText(/Remove refused/)).toBeVisible();
+  expect(await dialog.findByText(/Remove refused/)).toBeVisible();
   expect(await dialog.findByText(/Summary refused/)).toBeVisible();
   expect(save(dialog)).toBeDisabled();
   expect(screen.queryByText(success)).not.toBeInTheDocument();
@@ -315,18 +333,18 @@ it('reports the partial result with the unavailable removal and retires an earli
   );
   expect(dialog.getByText('Not implemented by the emulator')).toBeVisible();
   expect(save(dialog)).toBeDisabled();
-  expect(await screen.findByText('IncomingBytes, OutgoingBytes')).toBeVisible();
+  await waitFor(() => expect(detail('Shard-level metrics')).toHaveTextContent('IncomingBytes, OutgoingBytes'));
   expect(olderSignal?.aborted).toBe(true);
   await act(async () => {
     older.resolve(metrics('IncomingRecords'));
     await oldRead;
   });
-  expect(screen.queryByText('IncomingRecords', { selector: 'code' })).not.toBeInTheDocument();
+  expect(detail('Shard-level metrics')).not.toHaveTextContent('IncomingRecords');
   expect(dialog.getByText(warning)).toBeVisible();
   expect(screen.queryByText(success)).not.toBeInTheDocument();
   dismiss(dialog, 'Cancel');
   expect(button(action)).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByText('IncomingBytes, OutgoingBytes')).toBeVisible();
+  expect(detail('Shard-level metrics')).toHaveTextContent('IncomingBytes, OutgoingBytes');
 });
 
 it('shows a missing-stream refusal and rechecks the stream', async () => {
@@ -337,7 +355,7 @@ it('shows a missing-stream refusal and rechecks the stream', async () => {
   fireEvent.click(box(dialog, 'OutgoingBytes'));
   fireEvent.click(save(dialog));
   expect(await screen.findByText('Stream not found')).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('No matching stream.');
+  expect(screen.getByText(/No matching stream/)).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
   expect(disable).not.toHaveBeenCalled();
 });

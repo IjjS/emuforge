@@ -28,7 +28,7 @@ const summary: StreamDescriptionSummary = {
 type Send = (command: { input: unknown }, options: { abortSignal: AbortSignal }) => Promise<unknown>;
 const send = vi.fn<Send>();
 const read = vi.fn<() => Promise<object>>();
-const shards = vi.fn<() => Promise<object>>();
+const consumers = vi.fn<() => Promise<object>>();
 const update = vi.fn<Send>();
 
 beforeEach(() => {
@@ -40,18 +40,18 @@ beforeEach(() => {
     removeEventListener: () => undefined,
   }));
   read.mockResolvedValue(answer());
-  shards.mockResolvedValue({ Shards: [] });
+  consumers.mockResolvedValue({ Consumers: [] });
   update.mockResolvedValue({});
   send.mockImplementation(async (command, options) => {
     switch (command.constructor.name) {
       case 'DescribeStreamSummaryCommand':
         return read();
       case 'ListShardsCommand':
-        return shards();
+        return { Shards: [] };
       case 'ListTagsForStreamCommand':
         return { Tags: [] };
       case 'ListStreamConsumersCommand':
-        return { Consumers: [] };
+        return consumers();
       case 'UpdateMaxRecordSizeCommand':
         return update(command, options);
       default:
@@ -120,13 +120,23 @@ async function edit() {
   fireEvent.click(await screen.findByRole('button', { name: action }));
   return waitFor(() => {
     const dialog = createWrapper().findModal();
-    expect(dialog?.findHeader().getElement()).toHaveTextContent(action);
-    return within(dialog!.getElement());
+    if (dialog === null) throw new Error(`Missing dialog: ${action}`);
+    expect(dialog.findHeader().getElement()).toHaveTextContent(action);
+    return within(dialog.getElement());
   });
 }
 
+function detail(label: string) {
+  return createWrapper()
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === label)
+    ?.findValue()
+    ?.getElement();
+}
+
 function refusal(name: string, message: string, status = 400) {
-  return { name, message, $metadata: { httpStatusCode: status } };
+  return { name, message, $fault: 'client', $metadata: { httpStatusCode: status } };
 }
 
 function expectFlash() {
@@ -149,7 +159,7 @@ const save = (dialog: Awaited<ReturnType<typeof edit>>) => dialog.getByRole('but
 it('shows the external size, prefills the editor and compares the value numerically', async () => {
   read.mockResolvedValueOnce(answer({ MaxRecordSizeInKiB: 4096 }));
   showStream();
-  expect(await screen.findByText('4096 KiB')).toBeVisible();
+  await waitFor(() => expect(detail('Largest record size')).toHaveTextContent('4096 KiB'));
   const dialog = await edit();
   expect(field(dialog)).toHaveValue('4096');
   expect(dialog.getByText('Whole number from 1024 to 10240.')).toBeVisible();
@@ -187,19 +197,27 @@ it.each([1024, 1025, 10240])('saves %i once and shows the fresh read with the re
   const client = showStream();
   const dialog = await edit();
   fireEvent.change(field(dialog), { target: { value: String(size) } });
-  fireEvent.submit(field(dialog).closest('form')!);
-  fireEvent.submit(field(dialog).closest('form')!);
+  const form = field(dialog).closest('form');
+  if (form === null) throw new Error('Record size form is missing.');
+  fireEvent.submit(form);
+  fireEvent.submit(form);
   expect(update).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ input: { StreamARN: arn, MaxRecordSizeInKiB: size } }),
     { abortSignal: expect.any(AbortSignal) },
   );
-  read.mockResolvedValueOnce(answer({ MaxRecordSizeInKiB: 5120 }));
+  const reread = deferred<object>();
+  const section = deferred<object>();
+  read.mockReturnValueOnce(reread.promise);
+  consumers.mockClear().mockReturnValueOnce(section.promise);
   await act(() => pending.resolve({}));
-  expect(await screen.findByText('5120 KiB')).toBeVisible();
+  await expectFlash();
+  await waitFor(() => expect(consumers).toHaveBeenCalled());
+  await act(() => section.resolve({ Consumers: [] }));
+  await act(() => reread.resolve(answer({ MaxRecordSizeInKiB: 5120 })));
+  await waitFor(() => expect(detail('Largest record size')).toHaveTextContent('5120 KiB'));
   await expectFlash();
   expect(read).toHaveBeenCalledTimes(2);
   expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
-  expect(shards.mock.calls.length).toBeGreaterThan(0);
 });
 
 it('shows the returned refusal and keeps the attempted size editable', async () => {
@@ -208,7 +226,7 @@ it('shows the returned refusal and keeps the attempted size editable', async () 
   const dialog = await edit();
   fireEvent.change(field(dialog), { target: { value: '1025' } });
   fireEvent.click(save(dialog));
-  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Requested size was refused.'));
+  expect(await dialog.findByText(/Requested size was refused/)).toBeVisible();
   expect(field(dialog)).toHaveValue('1025');
   expect(field(dialog)).not.toHaveAttribute('readonly');
   expect(save(dialog)).toBeEnabled();
@@ -231,7 +249,7 @@ it('refreshes the summary after a missing-stream refusal and retains the reason'
   fireEvent.change(field(dialog), { target: { value: '1025' } });
   fireEvent.click(save(dialog));
   expect(await screen.findByText('Stream not found')).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('The stream was removed.');
+  expect(screen.getByText(/The stream was removed/)).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
   expect(client.getQueryState(listKey)?.isInvalidated).toBe(false);
 });
@@ -242,9 +260,8 @@ it('names UpdateMaxRecordSize on 501 and keeps the edit action unavailable', asy
   const dialog = await edit();
   fireEvent.change(field(dialog), { target: { value: '1025' } });
   fireEvent.click(save(dialog));
-  await waitFor(() =>
-    expect(dialog.getByRole('alert')).toHaveTextContent(/Not implemented by the emulator.*UpdateMaxRecordSize/),
-  );
+  expect(await dialog.findByText(/The emulator answered 501 Not Implemented for UpdateMaxRecordSize/)).toBeVisible();
+  expect(dialog.getByText('Not implemented by the emulator')).toBeVisible();
   expect(save(dialog)).toBeDisabled();
   dismiss(dialog, 'Cancel');
   expect(screen.getByRole('button', { name: action })).toHaveAttribute('aria-disabled', 'true');

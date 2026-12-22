@@ -72,6 +72,7 @@ it.each(calls)('preserves the actual operation on $operation refusal', async ({ 
   send.mockRejectedValue({
     name: 'ValidationException',
     message: 'Operation refused.',
+    $fault: 'client',
     $metadata: { httpStatusCode: 400 },
   });
   await expect(request(new AbortController().signal)).rejects.toMatchObject({

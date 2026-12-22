@@ -17,7 +17,10 @@ export function useSettingsChanges(name: string, refresh: () => void) {
       flash.show([{ type: 'success', content: message }]);
       refreshChanges();
     },
-    onPartialSave: refreshChanges,
+    onPartialSave: (message: string) => {
+      flash.show([{ type: 'warning', content: message, announcedInDialog: true }]);
+      refreshChanges();
+    },
     onFailure: (failure: RequestFailure) => {
       if (isMissingKinesisResource(failure)) refresh();
     },

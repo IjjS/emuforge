@@ -28,7 +28,7 @@ const summary: StreamDescriptionSummary = {
 type Send = (command: { input: unknown }, options: { abortSignal: AbortSignal }) => Promise<unknown>;
 const send = vi.fn<Send>();
 const read = vi.fn<() => Promise<object>>();
-const shards = vi.fn<() => Promise<object>>();
+const consumers = vi.fn<() => Promise<object>>();
 const update = vi.fn<Send>();
 const account = vi.fn<Send>();
 
@@ -41,7 +41,7 @@ beforeEach(() => {
     removeEventListener: () => undefined,
   }));
   read.mockResolvedValue(answer());
-  shards.mockResolvedValue({ Shards: [] });
+  consumers.mockResolvedValue({ Consumers: [] });
   update.mockResolvedValue({});
   account.mockResolvedValue(commitment('ENABLED'));
   send.mockImplementation(async (command, options) => {
@@ -49,11 +49,11 @@ beforeEach(() => {
       case 'DescribeStreamSummaryCommand':
         return read();
       case 'ListShardsCommand':
-        return shards();
+        return { Shards: [] };
       case 'ListTagsForStreamCommand':
         return { Tags: [] };
       case 'ListStreamConsumersCommand':
-        return { Consumers: [] };
+        return consumers();
       case 'UpdateStreamWarmThroughputCommand':
         return update(command, options);
       case 'DescribeAccountSettingsCommand':
@@ -124,13 +124,23 @@ async function edit() {
   fireEvent.click(await screen.findByRole('button', { name: action }));
   return waitFor(() => {
     const dialog = createWrapper().findModal();
-    expect(dialog?.findHeader().getElement()).toHaveTextContent(action);
-    return within(dialog!.getElement());
+    if (dialog === null) throw new Error(`Missing dialog: ${action}`);
+    expect(dialog.findHeader().getElement()).toHaveTextContent(action);
+    return within(dialog.getElement());
   });
 }
 
+function detail(label: string) {
+  return createWrapper()
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === label)
+    ?.findValue()
+    ?.getElement();
+}
+
 function refusal(name: string, message: string, status = 400) {
-  return { name, message, $metadata: { httpStatusCode: status } };
+  return { name, message, $fault: 'client', $metadata: { httpStatusCode: status } };
 }
 
 function expectFlash() {
@@ -172,8 +182,8 @@ it.each([
 
 it('shows separate current and target values in MiB/s', async () => {
   showStream();
-  expect(await screen.findByText('64 MiB/s')).toBeVisible();
-  expect(screen.getByText('128 MiB/s')).toBeVisible();
+  await waitFor(() => expect(detail('Current')).toHaveTextContent('64 MiB/s'));
+  expect(detail('Target')).toHaveTextContent('128 MiB/s');
   expect(screen.getByText('Current')).toBeVisible();
   expect(screen.getByText('Target')).toBeVisible();
   expect(account).not.toHaveBeenCalled();
@@ -182,12 +192,8 @@ it('shows separate current and target values in MiB/s', async () => {
 it('shows a dash when only current is missing, and starts from a zero target', async () => {
   read.mockResolvedValueOnce(answer({ WarmThroughput: { TargetMiBps: 0 } }));
   showStream();
-  expect(await screen.findByText('0 MiB/s')).toBeVisible();
-  const currentPair = createWrapper()
-    .findAllKeyValuePairs()
-    .flatMap((pairs) => pairs.findItems())
-    .find((item) => item.findLabel()?.getElement().textContent === 'Current');
-  expect(currentPair?.findValue()?.getElement()).toHaveTextContent(/^\s*-\s*$/);
+  await waitFor(() => expect(detail('Target')).toHaveTextContent('0 MiB/s'));
+  expect(detail('Current')).toHaveTextContent(/^\s*-\s*$/);
   const dialog = await edit();
   expect(await field(dialog)).toHaveValue('0');
   expect(dialog.getByText('Whole number of 0 or more.')).toBeVisible();
@@ -269,6 +275,7 @@ it.each([
 ] as const)('saves a changed target once with account status %s', async (status, target) => {
   const pending = deferred<object>();
   const section = deferred<object>();
+  const after = deferred<object>();
   const reread = deferred<object>();
   account.mockResolvedValueOnce(commitment(status));
   update.mockReturnValueOnce(pending.promise);
@@ -277,7 +284,8 @@ it.each([
   const input = await field(dialog);
   expect(input).toHaveValue('128');
   fireEvent.change(input, { target: { value: String(target) } });
-  const form = input.closest('form')!;
+  const form = input.closest('form');
+  if (form === null) throw new Error('Warm throughput form is missing.');
   fireEvent.submit(form);
   fireEvent.submit(form);
   expect(update).toHaveBeenCalledExactlyOnceWith(
@@ -286,24 +294,27 @@ it.each([
   );
   expect(send.mock.calls.some(([command]) => command.constructor.name === 'UpdateAccountSettingsCommand')).toBe(false);
 
-  // A section refreshed by the same change may finish between the transitional and settled summaries.
-  shards.mockReturnValueOnce(section.promise);
-  read
-    .mockResolvedValueOnce(answer({ StreamStatus: 'UPDATING', WarmThroughput: { CurrentMiBps: 64, TargetMiBps: 384 } }))
-    .mockReturnValueOnce(reread.promise);
+  consumers.mockClear().mockReturnValueOnce(section.promise);
+  read.mockReturnValueOnce(after.promise).mockReturnValueOnce(reread.promise);
   await act(() => pending.resolve({}));
   await expectFlash();
-  expect(await screen.findByText('384 MiB/s')).toBeVisible();
-  await waitFor(() => expect(shards.mock.calls.length).toBeGreaterThan(1));
-  await act(() => section.resolve({ Shards: [] }));
-  const settling = client.refetchQueries({ queryKey: [...KINESIS_KEY, 'stream', name], type: 'active' });
+  await waitFor(() => expect(consumers).toHaveBeenCalled());
+  await act(() => section.resolve({ Consumers: [] }));
+  await act(() =>
+    after.resolve(answer({ StreamStatus: 'UPDATING', WarmThroughput: { CurrentMiBps: 64, TargetMiBps: 384 } })),
+  );
+  await waitFor(() => expect(detail('Target')).toHaveTextContent('384 MiB/s'));
+  const settling = client.refetchQueries(
+    { queryKey: [...KINESIS_KEY, 'stream', name], type: 'active' },
+    { cancelRefetch: false },
+  );
   await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
   await act(async () => {
     reread.resolve(answer({ WarmThroughput: { CurrentMiBps: 384, TargetMiBps: 512 } }));
     await settling;
   });
-  expect(await screen.findByText('512 MiB/s')).toBeVisible();
-  expect(screen.getByText('384 MiB/s')).toBeVisible();
+  await waitFor(() => expect(detail('Target')).toHaveTextContent('512 MiB/s'));
+  expect(detail('Current')).toHaveTextContent('384 MiB/s');
   await expectFlash();
   expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
 });
@@ -315,7 +326,7 @@ it('shows a limit refusal with an editable target', async () => {
   const input = await field(dialog);
   fireEvent.change(input, { target: { value: '123456' } });
   fireEvent.click(save(dialog));
-  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('The account limit was exceeded.'));
+  expect(await dialog.findByText(/The account limit was exceeded/)).toBeVisible();
   expect(input).toHaveValue('123456');
   expect(input).not.toHaveAttribute('readonly');
   expect(save(dialog)).toBeEnabled();
@@ -338,7 +349,7 @@ it('refreshes the stream on a missing-resource refusal and keeps its reason', as
   fireEvent.change(await field(dialog), { target: { value: '256' } });
   fireEvent.click(save(dialog));
   expect(await screen.findByText('Stream not found')).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('No matching stream.');
+  expect(screen.getByText(/No matching stream/)).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -356,9 +367,10 @@ it.each(['DescribeAccountSettings', 'UpdateStreamWarmThroughput'])(
       fireEvent.change(await field(dialog), { target: { value: '256' } });
       fireEvent.click(save(dialog));
     }
-    await waitFor(() =>
-      expect(dialog.getByRole('alert')).toHaveTextContent(new RegExp(`Not implemented by the emulator.*${operation}`)),
-    );
+    expect(
+      await dialog.findByText(new RegExp(`The emulator answered 501 Not Implemented for ${operation}`)),
+    ).toBeVisible();
+    expect(dialog.getByText('Not implemented by the emulator')).toBeVisible();
     expect(save(dialog)).toBeDisabled();
     dismiss(dialog, 'Cancel');
     expect(screen.getByRole('button', { name: action })).toHaveAttribute('aria-disabled', 'true');

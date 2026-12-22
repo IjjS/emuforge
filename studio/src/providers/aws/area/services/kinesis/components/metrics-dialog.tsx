@@ -1,6 +1,5 @@
 import Alert from '@cloudscape-design/components/alert';
 import Checkbox from '@cloudscape-design/components/checkbox';
-import FormField from '@cloudscape-design/components/form-field';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState, type ComponentProps } from 'react';
@@ -23,6 +22,7 @@ const CHOICES = [
 ] as const satisfies readonly (readonly [ShardMetric, string])[];
 
 const NAMES = CHOICES.map(([name]) => name);
+const PARTIAL_WARNING = 'Metrics were added, but some could not be removed.';
 
 export function MetricsDialog({
   arn,
@@ -44,7 +44,7 @@ export function MetricsDialog({
     readFailure: RequestFailure | undefined;
     reading: boolean;
     onRetry: () => void;
-    onPartialSave: () => void;
+    onPartialSave: (message: string) => void;
   }) {
   const [selected, setSelected] = useState(() => NAMES.filter((metric) => current?.includes(metric)));
   const [partial, setPartial] = useState(false);
@@ -67,7 +67,7 @@ export function MetricsDialog({
         current !== undefined &&
         (additions.length > 0 || removals.length > 0)
       }
-      partialFailure={partial ? 'Metrics were added, but some could not be removed.' : undefined}
+      partialFailure={partial ? PARTIAL_WARNING : undefined}
       partialFailureType="warning"
       showPartialFailureReason
       save={async (endpoint, signal) => {
@@ -79,7 +79,7 @@ export function MetricsDialog({
           } catch (error) {
             if (additions.length > 0 && !signal.aborted) {
               setPartial(true);
-              onPartialSave();
+              onPartialSave(PARTIAL_WARNING);
             }
             throw error;
           }
@@ -95,7 +95,7 @@ export function MetricsDialog({
           ) : (
             unavailableReason !== undefined && <Alert type="info">{unavailableReason}</Alert>
           )}
-          <FormField label="Shard-level metrics" stretch>
+          <div role="group" aria-label="Shard-level metrics">
             <SpaceBetween size="s">
               {CHOICES.map(([metric, description]) => (
                 <Checkbox
@@ -109,7 +109,7 @@ export function MetricsDialog({
                 </Checkbox>
               ))}
             </SpaceBetween>
-          </FormField>
+          </div>
         </>
       )}
     />
