@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure, UNREADABLE_ANSWER } from '../../../../../../lib/aws/request';
 import { AreaRootContext } from '../../../area-root';
@@ -52,6 +52,8 @@ beforeEach(() => {
   remove.mockResolvedValue(undefined);
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
 function Page() {
   const root = useRef<HTMLDivElement>(null);
   const [messages, show] = useState<FlashResult>();
@@ -90,12 +92,7 @@ async function openAdd() {
 }
 
 async function openRemove(id: string) {
-  const card = createWrapper()
-    .findAllContainers()
-    .find((container) => container.findHeader()?.getElement().textContent?.includes(id));
-  const action = card && within(card.getElement()).getByRole('button', { name: 'Remove permission' });
-  if (!action) throw new Error(`Expected a removal action for ${id}.`);
-  fireEvent.click(action);
+  fireEvent.click(button(`Remove permission ${id}`));
   return screen.findByRole('dialog', { name: 'Remove permission' });
 }
 
@@ -175,6 +172,9 @@ it('distinguishes loading, unreadable policy, failed read and verified absence',
 
 it('shows all statement values and condition entries as text', async () => {
   const root = 'arn:aws:iam::000000000001:root';
+  const sourceArn = 'arn:aws:events:us-east-1:000000000001:rule/orders-*';
+  const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const markup = '<img src="https://example.com/condition">';
   read.mockResolvedValue({
     kind: 'present',
@@ -186,6 +186,7 @@ it('shows all statement values and condition entries as text', async () => {
         Sid: 'service',
         Principal: { Service: ['events.amazonaws.com', 's3.amazonaws.com'] },
         Condition: {
+          ArnLike: { 'AWS:SourceArn': sourceArn },
           StringEquals: { 'AWS:SourceAccount': '000000000001', 'aws:PrincipalOrgID': markup },
           Bool: { 'lambda:InvokedViaFunctionUrl': 'false' },
         },
@@ -219,6 +220,12 @@ it('shows all statement values and condition entries as text', async () => {
     expect(service).toHaveTextContent(value);
   }
   expect(service?.querySelector('img')).toBeNull();
+  expect(service).toHaveTextContent(sourceArn);
+  expect(screen.queryByRole('button', { name: 'Copy AWS:SourceAccount' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Copy lambda:InvokedViaFunctionUrl' })).toBeNull();
+  fireEvent.click(button('Copy AWS:SourceArn'));
+  expect(await screen.findByText('AWS:SourceArn copied')).toBeInTheDocument();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(sourceArn);
   expect(wildcard).toHaveTextContent('Deny');
   expect(wildcard).toHaveTextContent('Principal*');
 });
@@ -499,10 +506,16 @@ it.each([
   await screen.findByText(empty);
   const dialog = await openAdd();
   fillRequired(dialog);
-  fireEvent.click(modalButton(dialog, 'Add permission'));
-  await within(dialog).findByText('Could not add permission.');
-  expect(dialog).toHaveTextContent(code);
-  expect(dialog).toHaveTextContent(message);
+  const submit = modalButton(dialog, 'Add permission');
+  fireEvent.click(submit);
+  const notice = await within(dialog).findByRole('group', { name: 'Could not add permission.' });
+  expect(notice).toHaveFocus();
+  expect(notice).toHaveTextContent(code);
+  expect(notice).toHaveTextContent(message);
+  submit.focus();
+  fireEvent.click(submit);
+  await waitFor(() => expect(notice).toHaveFocus());
+  expect(add).toHaveBeenCalledTimes(2);
   expect(textbox(dialog, 'Principal')).toHaveValue('events.amazonaws.com');
   expect(textbox(dialog, 'Principal')).toBeEnabled();
   expect(screen.queryByText('Added statement local.')).toBeNull();
@@ -518,9 +531,10 @@ it.each([
   await screen.findByRole('heading', { name: 'Invoke' });
   const dialog = await openRemove('Invoke');
   fireEvent.click(modalButton(dialog, 'Remove permission'));
-  await within(dialog).findByText('Could not remove permission.');
-  expect(dialog).toHaveTextContent(code);
-  expect(dialog).toHaveTextContent(message);
+  const notice = await within(dialog).findByRole('group', { name: 'Could not remove permission.' });
+  expect(notice).toHaveFocus();
+  expect(notice).toHaveTextContent(code);
+  expect(notice).toHaveTextContent(message);
   expect(modalButton(dialog, 'Remove permission')).toBeDisabled();
   expect(screen.queryByText('Removed statement Invoke.')).toBeNull();
   fireEvent.click(modalButton(dialog, 'Cancel'));
@@ -564,8 +578,8 @@ it.each(['AddPermission', 'RemovePermission'])(
     expect(dialog).toHaveTextContent(operation);
     expect(modalButton(dialog, action)).toBeDisabled();
     fireEvent.click(modalButton(dialog, 'Cancel'));
-    expect(button(action)).toBeDisabled();
-    expect(button(adding ? 'Remove permission' : 'Add permission')).toBeEnabled();
+    expect(button(adding ? 'Add permission' : 'Remove permission Invoke')).toBeDisabled();
+    expect(button(adding ? 'Remove permission Invoke' : 'Add permission')).toBeEnabled();
     expect(button('Refresh policy')).toBeEnabled();
   },
 );
