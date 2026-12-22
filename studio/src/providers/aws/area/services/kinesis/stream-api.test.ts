@@ -64,7 +64,7 @@ it.each([undefined, 'next'])(
     const command = send.mock.calls[0]?.[0];
     expect(command).toBeInstanceOf(ListShardsCommand);
     expect(command?.input).toStrictEqual(
-      token === undefined ? { StreamName: name, MaxResults: 25 } : { NextToken: token },
+      token === undefined ? { StreamName: name, MaxResults: 25 } : { NextToken: token, MaxResults: 25 },
     );
     expect(send.mock.calls[0]?.[1]).toEqual({ abortSignal: signal });
   },
