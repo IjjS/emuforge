@@ -31,7 +31,7 @@ import { ActionTags } from '../components/action-tags';
 import { ClusterDetails } from '../components/read-details';
 import { ClusterReadFailure } from '../components/read-failure';
 import { ClusterTags } from '../components/read-tags';
-import { CLUSTERS_PATH, clusterIdFromParam, clusterPath } from '../paths';
+import { CLUSTERS_PATH, clusterIdFromParam, clusterPath, modifyClusterPath } from '../paths';
 import { useCluster, useClusterTags } from '../queries';
 
 const TRANSITION_STATUSES = new Set(['creating', 'modifying', 'deleting', 'rebooting cluster nodes', 'snapshotting']);
@@ -197,6 +197,13 @@ function ClusterVisit({ id, connection }: { id: string | undefined; connection: 
                 onClick={handleRefresh}
                 disabled={reading.failure?.kind === 'not-implemented'}
               />
+              <Button
+                {...(storedId === undefined ? {} : { href: modifyClusterPath(storedId) })}
+                onFollow={follow}
+                disabled={!canWrite || mutation.pending}
+              >
+                Modify
+              </Button>
               <Button
                 disabled={!canWrite || mutation.pending || unavailable.has('reboot')}
                 onClick={() => cluster !== undefined && handleOpen({ kind: 'reboot', cluster })}

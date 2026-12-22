@@ -2,7 +2,7 @@ import FormField from '@cloudscape-design/components/form-field';
 import type { IpDiscovery, NetworkType } from '@aws-sdk/client-elasticache';
 
 import { ChoiceMultiselect } from '../../../components/choice-multiselect';
-import { ChoiceSelect } from '../../../components/choice-select';
+import { ChoiceSelect, optional } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { SecurityGroupChoice } from '../../../components/security-group-choices';
 import { discoveryTypesFor, networkTypesFor, securityGroupsShareVpc, type SubnetGroupChoice } from '../choice-api';
@@ -53,6 +53,9 @@ export function SecurityGroupsField({
   onChange,
   creating,
   held,
+  lockedBy,
+  error,
+  onOpen,
 }: {
   connection: AreaConnection;
   vpcId: string | undefined;
@@ -60,10 +63,14 @@ export function SecurityGroupsField({
   onChange: (value: SecurityGroupChoice[]) => void;
   creating: boolean;
   held?: string | undefined;
+  lockedBy?: string | undefined;
+  error?: string | undefined;
+  onOpen?: (() => void) | undefined;
 }) {
   return (
     <FormField
       label={creating ? 'Security groups - optional' : 'Security groups'}
+      {...optional({ errorText: error })}
       constraintText={
         creating
           ? 'Choose security groups in one VPC.'
@@ -77,9 +84,12 @@ export function SecurityGroupsField({
         none="No security groups available"
         placeholder="Choose security groups"
         held={held}
+        lockedBy={lockedBy}
+        onOpen={onOpen}
         value={value}
         onChange={(groups) => {
-          if (securityGroupsShareVpc(groups)) onChange(groups);
+          // Modify can start with IDs whose VPC is only known after a separate EC2 read.
+          if (!creating || securityGroupsShareVpc(groups)) onChange(groups);
         }}
       />
     </FormField>
@@ -112,16 +122,21 @@ export function DiscoveryField({
   value,
   onChange,
   creating,
+  disabled = false,
 }: {
   network: NetworkType | undefined;
   subnet?: SubnetGroupChoice | undefined;
   value: IpDiscovery | undefined;
   onChange: (value: IpDiscovery | undefined) => void;
   creating: boolean;
+  disabled?: boolean;
 }) {
   return (
     <FormOptionField
       label={creating ? 'IP discovery - optional' : 'IP discovery'}
+      disabled={disabled}
+      keepUnlisted={!creating}
+      placeholder={creating ? undefined : 'Choose IP discovery'}
       options={DISCOVERY.filter(({ value }) => discoveryTypesFor(network, subnet).includes(value))}
       {...(creating ? { fixed: USE_DEFAULT } : {})}
       value={value}

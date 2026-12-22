@@ -10,6 +10,7 @@ export function SecretField({
   onReveal,
   optional = false,
   disabled = false,
+  error,
 }: {
   value: string;
   revealed: boolean;
@@ -17,9 +18,10 @@ export function SecretField({
   onReveal: (revealed: boolean) => void;
   optional?: boolean;
   disabled?: boolean;
+  error?: string | undefined;
 }) {
   return (
-    <FormField label={optional ? 'Auth token - optional' : 'New auth token'}>
+    <FormField label={optional ? 'Auth token - optional' : 'New auth token'} errorText={error}>
       <SpaceBetween size="xs">
         <Input
           ariaLabel={optional ? 'Auth token - optional' : 'New auth token'}

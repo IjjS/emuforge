@@ -1,6 +1,7 @@
 import FormField from '@cloudscape-design/components/form-field';
 
 import { ChoiceSelect, optional } from '../../../components/choice-select';
+import { useHeldChoice } from '../../../components/held-choice';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { EngineChoice, ParameterGroupChoice, VersionChoice } from '../choice-api';
 import { engineChoices, parameterGroupChoices, versionChoices } from '../choice-sources';
@@ -10,14 +11,18 @@ type FieldProps<T> = {
   value: T | undefined;
   onChange: (value: T | undefined) => void;
   error?: string | undefined;
+  start?: T | undefined;
+  disabled?: boolean | undefined;
 };
 
-export function EngineField({ connection, value, onChange, error }: FieldProps<EngineChoice>) {
+export function EngineField({ connection, value, onChange, error, start, disabled }: FieldProps<EngineChoice>) {
+  const source = useHeldChoice(engineChoices(connection.engineOrigin), start, value, (a, b) => a.Engine === b.Engine);
   return (
     <FormField label="Engine" {...optional({ errorText: error })}>
       <ChoiceSelect
         connection={connection}
-        source={engineChoices(connection.engineOrigin)}
+        source={source}
+        held={disabled ? 'Engine changes require one cache node.' : undefined}
         things="engines"
         none="No engines available"
         placeholder="Choose engine"
@@ -35,12 +40,19 @@ export function VersionField({
   error,
   engine,
   checking,
+  start,
 }: FieldProps<VersionChoice> & { engine: string | undefined; checking?: boolean }) {
+  const source = useHeldChoice(
+    versionChoices(connection.engineOrigin, engine),
+    start,
+    value,
+    (a, b) => a.EngineVersion === b.EngineVersion,
+  );
   return (
     <FormField label="Engine version" {...optional({ errorText: error })}>
       <ChoiceSelect
         connection={connection}
-        source={versionChoices(connection.engineOrigin, engine)}
+        source={source}
         things="engine versions"
         none="No engine versions available"
         placeholder="Choose engine version"
@@ -61,16 +73,26 @@ export function ParameterGroupField({
   family,
   creating,
   lockedBy,
+  start,
+  checking,
 }: FieldProps<ParameterGroupChoice> & {
   family: string | undefined;
   creating: boolean;
   lockedBy?: string | undefined;
+  checking?: boolean | undefined;
 }) {
+  const source = useHeldChoice(
+    parameterGroupChoices(connection.engineOrigin, family, creating),
+    start,
+    value,
+    (a, b) => a.CacheParameterGroupName === b.CacheParameterGroupName,
+  );
   return (
     <FormField label={creating ? 'Parameter group - optional' : 'Parameter group'} {...optional({ errorText: error })}>
       <ChoiceSelect
         connection={connection}
-        source={parameterGroupChoices(connection.engineOrigin, family, creating)}
+        source={source}
+        held={checking ? 'Checking parameter group' : undefined}
         things="parameter groups"
         none="No parameter groups available"
         placeholder="Choose parameter group"
