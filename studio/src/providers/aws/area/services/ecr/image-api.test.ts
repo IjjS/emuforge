@@ -115,10 +115,10 @@ it('reads an empty successful DescribeImages answer as image not found', async (
 });
 
 it.each(['release', 'a /é'.padEnd(128, 'x')])(
-  'checks the digest and tag together before deleting only tag %j',
+  'reads by digest before deleting the matching tag %j by itself',
   async (imageTag) => {
     send
-      .mockResolvedValueOnce({ imageDetails: [image] })
+      .mockResolvedValueOnce({ imageDetails: [{ ...image, imageTags: ['other', imageTag] }] })
       .mockResolvedValueOnce({ imageIds: [{ imageDigest: digest, imageTag }] });
 
     await expect(removeTag(endpoint, name, digest, imageTag, signal)).resolves.toEqual({ kind: 'removed' });
@@ -126,7 +126,7 @@ it.each(['release', 'a /é'.padEnd(128, 'x')])(
     expect(send).toHaveBeenNthCalledWith(1, expect.any(DescribeImagesCommand), { abortSignal: signal });
     expect(send.mock.calls[0]?.[0]).toHaveProperty('input', {
       repositoryName: name,
-      imageIds: [{ imageDigest: digest, imageTag }],
+      imageIds: [{ imageDigest: digest }],
     });
     expect(send).toHaveBeenNthCalledWith(2, expect.any(BatchDeleteImageCommand), { abortSignal: signal });
     expect(send.mock.calls[1]?.[0]).toHaveProperty('input', {
@@ -136,17 +136,45 @@ it.each(['release', 'a /é'.padEnd(128, 'x')])(
   },
 );
 
-it('does not delete a tag that no longer names the image', async () => {
-  send.mockRejectedValueOnce(new RequestError(describeFailure(imageNotFound)));
-  await expect(removeTag(endpoint, name, digest, movedTag, signal)).resolves.toEqual({ kind: 'moved' });
-  expect(send).toHaveBeenCalledTimes(1);
+it.each([
+  ['missing image details', {}],
+  ['no image details', { imageDetails: [] }],
+  ['missing tags', { imageDetails: [image] }],
+  ['no tags', { imageDetails: [{ ...image, imageTags: [] }] }],
+  ['other tags', { imageDetails: [{ ...image, imageTags: ['other', 'Release', 'release-older'] }] }],
+])('returns moved after a digest-only read with %s', async (_case, answer) => {
+  send.mockResolvedValueOnce(answer);
+  await expect(removeTag(endpoint, name, digest, movedTag, signal)).resolves.toStrictEqual({ kind: 'moved' });
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(DescribeImagesCommand), { abortSignal: signal });
+  expect(send.mock.calls[0]?.[0]).toHaveProperty('input', {
+    repositoryName: name,
+    imageIds: [{ imageDigest: digest }],
+  });
 });
 
-it('keeps another failure of the read and sends no delete', async () => {
-  const failure = describeFailure(repositoryNotFound);
-  send.mockRejectedValueOnce(new RequestError(failure));
-  await expect(removeTag(endpoint, name, digest, movedTag, signal)).rejects.toMatchObject({ failure });
-  expect(send).toHaveBeenCalledTimes(1);
+it('returns moved if the image no longer exists', async () => {
+  send.mockRejectedValueOnce(new RequestError(describeFailure(imageNotFound)));
+  await expect(removeTag(endpoint, name, digest, movedTag, signal)).resolves.toStrictEqual({ kind: 'moved' });
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(DescribeImagesCommand), { abortSignal: signal });
+});
+
+it.each(['InvalidParameterException', repositoryNotFound])(
+  'keeps the lookup failure %s and sends no delete',
+  async (code) => {
+    const failure = { ...describeFailure(code), message: 'The tag no longer names this image' };
+    send.mockRejectedValueOnce(new RequestError(failure));
+    await expect(removeTag(endpoint, name, digest, movedTag, signal)).rejects.toMatchObject({ failure });
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(DescribeImagesCommand), { abortSignal: signal });
+  },
+);
+
+it('keeps the cancellation of a lookup and sends no delete', async () => {
+  const controller = new AbortController();
+  send.mockResolvedValueOnce({ imageDetails: [{ ...image, imageTags: [movedTag] }] });
+  const removal = removeTag(endpoint, name, digest, movedTag, controller.signal);
+  controller.abort();
+  await expect(removal).rejects.toBe(controller.signal.reason);
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(DescribeImagesCommand), { abortSignal: controller.signal });
 });
 
 it.each([
@@ -154,7 +182,7 @@ it.each([
   [{ failures: [{ failureCode: 'ImageNotFound', failureReason: 'No such tag' }] }, 'ImageNotFound', 'No such tag'],
   [{}, undefined, undefined],
 ])('reads a delete answer without the requested tag as refused', async (answer, code, reason) => {
-  send.mockResolvedValueOnce({ imageDetails: [image] }).mockResolvedValueOnce(answer);
+  send.mockResolvedValueOnce({ imageDetails: [{ ...image, imageTags: [movedTag] }] }).mockResolvedValueOnce(answer);
   await expect(removeTag(endpoint, name, digest, movedTag, signal)).resolves.toStrictEqual({
     kind: 'refused',
     code,
@@ -163,7 +191,7 @@ it.each([
 });
 
 it('keeps a rejection of BatchDeleteImage', async () => {
-  send.mockResolvedValueOnce({ imageDetails: [image] }).mockRejectedValueOnce({
+  send.mockResolvedValueOnce({ imageDetails: [{ ...image, imageTags: [movedTag] }] }).mockRejectedValueOnce({
     name: 'ServerException',
     message: 'Could not remove the tag',
     $fault: 'server',
