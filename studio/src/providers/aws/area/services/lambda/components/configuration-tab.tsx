@@ -35,6 +35,7 @@ export interface ConfigurationTabProps {
   connection: AreaConnection;
   /** False while the function is being created or updated: an action that changes it is unavailable. */
   ready: boolean;
+  verified?: boolean;
   urlChanges: FunctionUrlChanges;
   tags: ReturnType<typeof useFunctionTags>;
   concurrency?: ReturnType<typeof useFunctionConcurrency> | undefined;
@@ -170,30 +171,37 @@ function EnvironmentVariables(props: SectionProps) {
 }
 
 /** The function’s Configuration sections, in display order. */
-export function ConfigurationTab(props: ConfigurationTabProps) {
+export function ConfigurationTab({ verified = true, ...props }: ConfigurationTabProps) {
+  const ready = props.ready && verified;
   return (
     <SpaceBetween size="l">
-      <GeneralConfiguration {...props} />
-      <EnvironmentVariables {...props} />
+      <GeneralConfiguration {...props} ready={ready} />
+      <EnvironmentVariables {...props} ready={ready} />
       <FunctionUrlActions
         url={props.fn.url}
         name={props.name}
         engineOrigin={props.connection.engineOrigin}
-        ready={props.ready}
+        ready={ready}
         changes={props.urlChanges}
       />
       <FunctionLayers
         key={props.layerChanges?.scope}
         connection={props.connection}
-        ready={props.ready}
+        ready={ready}
         changes={props.layerChanges}
       />
-      <FunctionTags reading={props.tags} connection={props.connection} name={props.name} arn={props.fn.arn} />
+      <FunctionTags
+        reading={props.tags}
+        connection={props.connection}
+        name={props.name}
+        arn={props.fn.arn}
+        verified={verified}
+      />
       {props.concurrency !== undefined && (
         <FunctionConcurrency
           name={props.name}
           connection={props.connection}
-          ready={props.ready}
+          ready={ready}
           reading={props.concurrency}
         />
       )}
@@ -201,7 +209,7 @@ export function ConfigurationTab(props: ConfigurationTabProps) {
         <AsyncInvocationSection
           name={props.name}
           connection={props.connection}
-          ready={props.ready}
+          ready={ready}
           reading={props.asyncInvocation}
         />
       )}

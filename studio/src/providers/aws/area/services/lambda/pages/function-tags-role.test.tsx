@@ -1,11 +1,13 @@
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import createWrapper, { ButtonWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createContext, useContext } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
+import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
 
 const ACCOUNT = '000000000000';
@@ -160,38 +162,43 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const TestConnection = createContext<AreaConnection>({ engineOrigin: undefined, result: undefined });
+
+function ConnectedArea() {
+  return (
+    <AwsArea
+      headerSelector="#top-bar"
+      onPageTitle={() => undefined}
+      onContentTarget={() => undefined}
+      routeChanges={0}
+      connection={useContext(TestConnection)}
+    />
+  );
+}
+
 function open() {
   const client = new QueryClient();
-  const router = createMemoryRouter(
-    [
-      {
-        path: '*',
-        element: (
-          <AwsArea
-            headerSelector="#top-bar"
-            onPageTitle={() => undefined}
-            onContentTarget={() => undefined}
-            routeChanges={0}
-            connection={{
-              engineOrigin: engineEndpoint(++port),
-              result: {
-                kind: 'connected',
-                checkedAt: Date.now(),
-                emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
-              },
-            }}
-          />
-        ),
-      },
-    ],
-    { initialEntries: [path('orders')] },
-  );
-  render(
+  const router = createMemoryRouter([{ path: '*', element: <ConnectedArea /> }], { initialEntries: [path('orders')] });
+  const engineOrigin = engineEndpoint(++port);
+  const connected = (target?: string) => (
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+      <TestConnection.Provider
+        value={{
+          engineOrigin,
+          result: {
+            kind: 'connected',
+            checkedAt: Date.now(),
+            emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
+            target,
+          },
+        }}
+      >
+        <RouterProvider router={router} />
+      </TestConnection.Provider>
+    </QueryClientProvider>
   );
-  return router;
+  const { rerender } = render(connected());
+  return { router, reportHealth: (target?: string) => rerender(connected(target)) };
 }
 
 function required<T>(value: T | null | undefined, description: string): T {
@@ -599,37 +606,86 @@ describe('Lambda execution role', () => {
     expect(pairs('General configuration')).toContainEqual(['Execution role', ORIGINAL_ROLE]);
     expect(screen.queryByRole('list', { name: 'Notifications' })).toBeNull();
   });
+});
 
-  it('keeps the refused draft for the same function across browser network events', async () => {
-    const wasOnline = onlineManager.isOnline();
-    const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
-    try {
-      engine.writeConfiguration = () => refused(400, 'InvalidParameterValueException');
-      open();
-      const dialog = await openGeneral();
-      field(dialog, 'Description', 'Unsaved description');
-      submit(dialog);
-      const failure = await within(dialog).findByRole('alert');
+describe('Configuration drafts during reconnect', () => {
+  it.each(['add', 'general'] as const)(
+    'keeps the %s draft through same-session detail revalidation',
+    async (editor) => {
+      const wasOnline = onlineManager.isOnline();
+      const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+      try {
+        const general = editor === 'general';
+        engine.writeConfiguration = () => refused(400, 'InvalidParameterValueException');
+        const { reportHealth } = open();
+        const dialog = general ? await openGeneral() : await openTag('add');
+        const fields: [string, string][] = general
+          ? [['Description', 'Unsaved description']]
+          : [
+              ['Key', 'draft-key'],
+              ['Value', 'draft value'],
+            ];
+        for (const [label, value] of fields) field(dialog, label, value);
+        if (general) submit(dialog);
+        const failure = general ? await within(dialog).findByRole('alert') : undefined;
+        const save = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Save' });
+        const saveButton = new ButtonWrapper(save);
+        const expectDraft = () => {
+          expect(dialog).toBeVisible();
+          for (const [label, value] of fields)
+            expect(within(dialog).getByRole('textbox', { name: label })).toHaveValue(value);
+          if (failure !== undefined) {
+            expect(failure).toBeVisible();
+            expect(failure).toHaveTextContent(REFUSAL);
+          }
+        };
+        const expectBlockedSave = () => {
+          expect(saveButton.isDisabled()).toBe(true);
+          fireEvent.click(save);
+          expect(engine.configurations).toHaveLength(general ? 1 : 0);
+          expect(engine.additions).toHaveLength(0);
+        };
 
-      browserOnline.mockReturnValue(false);
-      fireEvent(window, new Event('offline'));
-      await screen.findByText('Browser is offline');
-      expect(dialog).toBeVisible();
-      expect(within(dialog).getByRole('textbox', { name: 'Description' })).toHaveValue('Unsaved description');
-      expect(failure).toHaveTextContent(REFUSAL);
+        browserOnline.mockReturnValue(false);
+        fireEvent(window, new Event('offline'));
+        await screen.findByText('Browser is offline');
+        expectDraft();
+        expectBlockedSave();
 
-      browserOnline.mockReturnValue(true);
-      fireEvent(window, new Event('online'));
-      await screen.findByText('Rechecking the emulator connection');
-      expect(dialog).toBeVisible();
-      expect(within(dialog).getByRole('textbox', { name: 'Description' })).toHaveValue('Unsaved description');
-      expect(failure).toBeVisible();
-      expect(engine.configurations).toHaveLength(1);
-    } finally {
-      browserOnline.mockRestore();
-      act(() => onlineManager.setOnline(wasOnline));
-    }
-  });
+        browserOnline.mockReturnValue(true);
+        fireEvent(window, new Event('online'));
+        await screen.findByText('Rechecking the emulator connection');
+        expectDraft();
+        expectBlockedSave();
+        expect(readDetail()).toBe(1);
+
+        const freshDetail = hold();
+        engine.readFunction = () => freshDetail.promise;
+        reportHealth();
+        await screen.findByText('Verifying the function');
+        await waitFor(() => expect(readDetail()).toBe(2));
+        expectDraft();
+        expectBlockedSave();
+
+        engine.configuration.Description = 'Revalidated description';
+        engine.readFunction = engine.detailAnswer;
+        await act(() => freshDetail.answer(engine.detailAnswer('orders')));
+        await waitFor(() => {
+          expect(pairs('General configuration')).toContainEqual(['Description', 'Revalidated description']);
+          expect(saveButton.isDisabled()).toBe(false);
+        });
+        expectDraft();
+        expect(engine.configurations).toHaveLength(general ? 1 : 0);
+        expect(engine.additions).toHaveLength(0);
+
+        reportHealth('another target');
+        await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      } finally {
+        browserOnline.mockRestore();
+        act(() => onlineManager.setOnline(wasOnline));
+      }
+    },
+  );
 });
 
 describe.each(['add', 'remove', 'role'] as const)('rereads after %s', (action) => {
@@ -705,7 +761,7 @@ it.each(['draft', 'recheck', 'tag write', 'role write'])(
   'drops the previous function UI and delayed feedback after leaving a %s',
   async (phase) => {
     const pending = hold();
-    const router = open();
+    const { router } = open();
     await waitFor(() => expect(pairs()).toContainEqual(['release / one', 'production']));
     if (phase === 'role write') {
       const dialog = await openGeneral();
