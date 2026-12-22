@@ -7,14 +7,16 @@ import { IMAGE_SCREEN } from './screens/image';
 import { POLICY_SCREENS } from './screens/policies';
 import { REPOSITORIES_SCREENS } from './screens/repositories';
 import { REPOSITORY_SCREENS } from './screens/repository';
+import { RULE_SCREENS } from './screens/rules';
 
-it('collects screens in the order of repositories, repository detail, forms, policy editors and image detail', () => {
+it('collects screens in the order of repositories, repository detail, forms, policy editors, image detail and pull through cache rules', () => {
   expect(SCREENS).toEqual([
     ...REPOSITORIES_SCREENS,
     ...REPOSITORY_SCREENS,
     ...FORM_SCREENS,
     ...POLICY_SCREENS,
     IMAGE_SCREEN,
+    ...RULE_SCREENS,
   ]);
 });
 
