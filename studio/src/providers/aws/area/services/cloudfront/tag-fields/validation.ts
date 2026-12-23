@@ -4,7 +4,7 @@ export const MAX_CLOUDFRONT_TAGS = 50;
 export const TAG_LIMIT_MESSAGE = 'A distribution can have up to 50 tags.';
 
 const TAG_CHARACTERS = /^[\p{L}\p{Z}\p{N}_.:/=+@-]*$/u;
-const ALPHABET_MESSAGE = 'Use letters, numbers, spaces or these characters: _. : / = + - @.';
+const ALPHABET_MESSAGE = 'Use letters, numbers, spaces or these characters: _ . : / = + - @.';
 
 function checkKey(key: string, used: ReadonlySet<string>): string | undefined {
   const length = [...key].length;
