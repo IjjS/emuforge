@@ -22,6 +22,7 @@ const table: Table = {
 };
 const row = { id: { S: 'order-1' } };
 const draft = JSON.stringify({ ...row, note: { S: 'draft' } });
+const editAction = 'Edit item with partition key id = "order-1"';
 const condition = new RequestError({
   kind: 'other',
   operation: 'PutItem',
@@ -42,12 +43,20 @@ function Editor() {
   const editor = useItemEditor(table, endpoint);
   return (
     <>
-      <button type="button" onClick={editor.create}>
+      <button type="button" onClick={({ currentTarget }) => editor.create(() => currentTarget.focus())}>
         Create item
       </button>
-      <button type="button" onClick={() => editor.open(row)}>
-        Edit item
-      </button>
+      <a
+        href="#item"
+        aria-label={editAction}
+        onClick={(event) => {
+          event.preventDefault();
+          const opener = event.currentTarget;
+          editor.open(row, () => opener.focus());
+        }}
+      >
+        order-1
+      </a>
       {editor.dialog}
     </>
   );
@@ -56,22 +65,29 @@ function Editor() {
 it.each([
   {
     action: 'Create item',
+    role: 'button',
+    dialogName: 'Create item in orders',
     failure: condition,
     announcement:
       'Creating the item failed An item with this key is already in orders. Open it to change it. ConditionalCheckFailedException: The condition failed.',
   },
   {
-    action: 'Edit item',
+    action: editAction,
+    role: 'link',
+    dialogName: 'Edit item with partition key id = "order-1" in orders',
     failure: condition,
     announcement:
       'Saving the item failed This item is no longer in orders. It may have been deleted. ConditionalCheckFailedException: The condition failed.',
   },
   {
     action: 'Create item',
+    role: 'button',
+    dialogName: 'Create item in orders',
     failure: new RequestError({ kind: 'not-implemented', operation: 'PutItem' }),
     announcement: 'Not implemented by the emulator The emulator answered 501 Not Implemented for PutItem.',
   },
-])('announces the displayed refusal for $action with $announcement', async ({ action, failure, announcement }) => {
+])('announces the displayed refusal for $action with $announcement', async (testCase) => {
+  const { action, role, dialogName, failure, announcement } = testCase;
   vi.resetAllMocks();
   vi.mocked(getItem).mockResolvedValue(row);
   vi.mocked(putItem).mockRejectedValue(failure);
@@ -87,8 +103,8 @@ it.each([
     </QueryClientProvider>
   );
   const { rerender } = render(tree());
-  fireEvent.click(screen.getByRole('button', { name: action }));
-  const dialog = await screen.findByRole('dialog', { name: action });
+  fireEvent.click(screen.getByRole(role, { name: action }));
+  const dialog = await screen.findByRole('dialog', { name: dialogName });
   const controls = within(dialog);
   const editor = createWrapper(document.body).findModal()?.findContent().findTextarea();
   if (editor === undefined || editor === null) throw new Error('Missing item editor');
@@ -116,5 +132,7 @@ it.each([
   }
   expect(flash.show).not.toHaveBeenCalled();
   fireEvent.click(controls.getByRole('button', { name: 'Cancel' }));
+  const discard = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+  fireEvent.click(within(discard).getByRole('button', { name: 'Discard' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });

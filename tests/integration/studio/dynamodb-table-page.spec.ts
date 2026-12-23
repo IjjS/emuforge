@@ -16,16 +16,15 @@ import { checkPrefix } from './support/service-screens';
 import {
   choose,
   closeDialog,
-  confirmWith,
+  deleteSelected,
   deleteTableDirect,
   DynamoDbSeeded,
   editorItem,
-  EDIT_ITEM,
+  discardDraft,
   expectFlash,
   expectRows,
   headersOf,
   itemDirect,
-  itemsDeleted,
   itemsDirect,
   NO_MORE_ITEMS,
   NOT_FOUND,
@@ -283,14 +282,15 @@ test('studio.dynamodb-query-by-key-and-condition', async ({ ctx, page }) => {
   await lines.line('"Between" 2 and 3 → 2, 3; "Greater than" 3 → 10; "Begins with" is not offered for `sk`', async () => {
     await queryOfP1();
     await s.select(CONDITION).click(ACTION);
-    await expect(s.option('Between'), 'the conditions are offered').toBeVisible();
-    await expect(s.option('Begins with'), '"Begins with"').toHaveCount(0);
-    await s.option('Between').click(ACTION);
+    await expect(s.option('between'), 'the conditions are offered').toBeVisible();
+    await expect(s.option('begins_with'), '"Begins with"').toHaveCount(0);
+    await expect(s.option('between')).toContainText('Between');
+    await s.option('between').click(ACTION);
     await s.field(SK).fill('2', ACTION);
     await s.field(UPPER).fill('3', ACTION);
     await s.run.click(ACTION);
     await expectRows(s.table, sks, ['N 2', 'N 3'], 'between 2 and 3');
-    await choose(page, CONDITION, 'Greater than');
+    await choose(page, CONDITION, 'Greater than', '>');
     await s.field(SK).fill('3', ACTION);
     await s.run.click(ACTION);
     await expectRows(s.table, sks, ['N 10'], 'greater than 3');
@@ -300,7 +300,7 @@ test('studio.dynamodb-query-by-key-and-condition', async ({ ctx, page }) => {
     'Query the index `by-g`, `g` `x` → the two items with `g` `x`, and the result has no `v` column; open `p1`/1 → "Edit item" shows `v` `{"S": "full"}`, the whole item the emulator holds',
     async () => {
       await queryOfP1();
-      await choose(page, TARGET, 'by-g (global index)');
+      await choose(page, TARGET, 'by-g (global index)', 'by-g');
       await s.field('g (String)').fill('x', ACTION);
       await s.run.click(ACTION);
       await expect
@@ -313,14 +313,17 @@ test('studio.dynamodb-query-by-key-and-condition', async ({ ctx, page }) => {
           ['S p2', 'N 1', 'S x'],
         ]);
       expect(await headersOf(s.table), 'the columns').not.toContain('v');
-      await rowWith(s.table, 'S p1').getByRole('button').click(ACTION);
-      await expect(s.dialog.getByRole('heading', { name: EDIT_ITEM }), `"${EDIT_ITEM}"`).toBeVisible();
+      const identity = 'partition key pk = "p1", sort key sk = 1';
+      const row = rowWith(s.table, 'S p1');
+      await row.getByRole('button', { name: `Edit item with ${identity}`, exact: true }).click(ACTION);
+      await expect(s.modalTitle).toHaveText(`Edit item with ${identity} in ${name}`);
       const shown = await editorItem(page);
       expect(shown.v, '`v` in the editor').toEqual({ S: 'full' });
       expect(shown, 'the whole item, as the emulator holds it').toEqual(
         await itemDirect(ctx, port, name, { pk: { S: 'p1' }, sk: { N: '1' } }),
       );
-      await closeDialog(page);
+      await s.cancel.click(ACTION);
+      await expect(s.dialog).toHaveCount(0);
     },
   );
 
@@ -328,7 +331,7 @@ test('studio.dynamodb-query-by-key-and-condition', async ({ ctx, page }) => {
     '"Between" 10 and 2 → an error with `ValidationException` and the emulator\'s message, the query\'s fields kept',
     async () => {
       await queryOfP1();
-      await choose(page, CONDITION, 'Between');
+      await choose(page, CONDITION, 'Between', 'between');
       await s.field(SK).fill('10', ACTION);
       await s.field(UPPER).fill('2', ACTION);
       const refusal = await refused(page, 'Query', () => s.run.click(ACTION));
@@ -344,7 +347,7 @@ test('studio.dynamodb-query-by-key-and-condition', async ({ ctx, page }) => {
   );
 
   await lines.line(
-    'Binary partition key: Query, `id` `AAH+/w==` → that item, its `id` cell `B` `AAH+/w==`; open it → "Edit item" shows `{"B": "AAH+/w=="}` for `id`; select it, "Delete", type "delete" → "1 item deleted from {table}."; the emulator reports no item with those bytes',
+    'Binary partition key: Query, `id` `AAH+/w==` → that item, its `id` cell `B` `AAH+/w==`; open it → "Edit item" shows `{"B": "AAH+/w=="}` for `id`; select it, "Delete", type "delete" → the success names the binary key and table; the emulator reports no item with those bytes',
     async () => {
       await closeDialog(page);
       await open(page, tablePath(binary), binary);
@@ -356,14 +359,15 @@ test('studio.dynamodb-query-by-key-and-condition', async ({ ctx, page }) => {
         timeout: 15_000,
       });
       await expectRows(s.table, (r) => [r.id, r.v], [[`B ${BYTES}`, 'S bin']], 'the item with those bytes');
-      await rowWith(s.table, `B ${BYTES}`).getByRole('button').click(ACTION);
-      await expect(s.dialog.getByRole('heading', { name: EDIT_ITEM }), `"${EDIT_ITEM}"`).toBeVisible();
+      const identity = `partition key id = binary ${BYTES}`;
+      const row = rowWith(s.table, `B ${BYTES}`);
+      await row.getByRole('button', { name: `Edit item with ${identity}`, exact: true }).click(ACTION);
+      await expect(s.modalTitle).toHaveText(`Edit item with ${identity} in ${binary}`);
       expect((await editorItem(page)).id, '`id` in the editor').toEqual({ B: BYTES });
-      await closeDialog(page);
-      await rowWith(s.table, `B ${BYTES}`).getByRole('checkbox').check(ACTION);
-      await s.del.click(ACTION);
-      await confirmWith(page, 'delete', 'Delete');
-      await expectFlash(page, 'success', itemsDeleted(1, binary));
+      await s.cancel.click(ACTION);
+      await expect(s.dialog).toHaveCount(0);
+      await row.getByRole('checkbox', { name: `Select item with ${identity}`, exact: true }).check(ACTION);
+      await deleteSelected(page, identity, binary);
       expect(await itemDirect(ctx, port, binary, { id: { B: BYTES } }), 'the item, directly').toBeNull();
       expect(await itemsDirect(ctx, port, binary), 'the table\'s items, directly').toEqual([]);
     },
@@ -397,7 +401,8 @@ test('studio.dynamodb-table-gone-while-open', async ({ ctx, page }) => {
       expect(refusal.message, 'the emulator gave a message').not.toBe('');
       await expect(s.dialog, 'the code').toContainText('ResourceNotFoundException');
       await expect(s.dialog, 'the emulator\'s message').toContainText(refusal.message);
-      await closeDialog(page);
+      await expect(s.editor).toHaveValue('{"pk": {"S": "b"}}');
+      await discardDraft(page);
       await s.refresh.click(ACTION);
       await expect(s.main, `"${NOT_FOUND} ${name}"`).toContainText(`${NOT_FOUND} ${name}`, { timeout: 15_000 });
       // The side navigation and the crumbs hold a link "Tables" too: the page's own is the last in the document.
