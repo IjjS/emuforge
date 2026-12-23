@@ -423,6 +423,108 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
     expect(saved).not.toHaveBeenCalled();
   });
 
+  it('explains the no-policy fields before submission without changing validation or output', async () => {
+    const { saved } = mount({ context });
+    openPath(false);
+    if (context === 'path') enter('Path pattern', '*.jpg');
+    choose('Target origin or origin group', 'primary');
+    choose('Viewer protocol policy', 'allow-all');
+    const guidance = /^Without a cache policy, enter a Minimum TTL and configure Forwarded values\./;
+    expect(screen.getByText(guidance)).toBeVisible();
+    expect(screen.getByText(guidance)).toHaveTextContent(
+      'Choose a value for Forward query strings and a Cookie forwarding mode.',
+    );
+    expect(screen.queryByText('Enter a minimum TTL when no cache policy is selected.')).toBeNull();
+    expect(saved).not.toHaveBeenCalled();
+
+    await chooseHeld('Cache policy', 'cache-id');
+    expect(screen.queryByText(guidance)).toBeNull();
+    await chooseHeld('Cache policy', '');
+    expect(screen.getByText(guidance)).toBeVisible();
+
+    enter('Minimum TTL', '0');
+    const expected = {
+      ...(context === 'path' ? { PathPattern: '*.jpg' } : {}),
+      TargetOriginId: 'primary',
+      ViewerProtocolPolicy: 'allow-all',
+      MinTTL: 0,
+    };
+    submit();
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(savedBehavior(saved, context)).toStrictEqual(expected);
+
+    addForwarding();
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(savedBehavior(saved, context)).toStrictEqual({
+      ...expected,
+      ForwardedValues: { QueryString: false, Cookies: { Forward: 'none' } },
+    });
+  });
+
+  it.each([
+    [
+      'absent signer Items and empty key group Items',
+      { Enabled: false, Quantity: 0 },
+      { Enabled: false, ...counted([]) },
+    ],
+    [
+      'empty signer Items and absent key group Items',
+      { Enabled: false, ...counted([]) },
+      { Enabled: false, Quantity: 0 },
+    ],
+  ] as const)('restores %s when trust returns to disabled', async (_, signers, keyGroups) => {
+    const starting = { ...CONFIG, TrustedSigners: signers, TrustedKeyGroups: keyGroups };
+    const { saved } = mount({ context, starting });
+    openPath(true);
+
+    choose('Trusted signers', 'true');
+    click('Add signer');
+    enter('Signer 1', 'self');
+    choose('Trusted key groups', 'true');
+    click('Add key group');
+    await chooseHeld('Key group 1', 'key-a');
+    choose('Trusted signers', 'false');
+    choose('Trusted key groups', 'false');
+    submit();
+
+    const expected = context === 'path' ? { ...starting, PathPattern: '/assets/*' } : starting;
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(saved.mock.lastCall?.[0]).toStrictEqual(context === 'path' ? counted([expected]) : expected);
+
+    choose('Compress', 'true');
+    choose('Trusted signers', '');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(savedBehavior(saved, context)).toStrictEqual({
+      ...CONFIG,
+      ...(context === 'path' ? { PathPattern: '/assets/*' } : {}),
+      Compress: true,
+      TrustedKeyGroups: keyGroups,
+    });
+  });
+
+  it('sends zero entries when disabling trust that started enabled', () => {
+    const { saved } = mount({
+      context,
+      starting: {
+        ...CONFIG,
+        TrustedSigners: { Enabled: true, ...counted(['self']) },
+        TrustedKeyGroups: { Enabled: true, ...counted(['key-a']) },
+      },
+    });
+    openPath(true);
+    choose('Trusted signers', 'false');
+    choose('Trusted key groups', 'false');
+    submit();
+    expect(savedBehavior(saved, context)).toStrictEqual({
+      ...CONFIG,
+      ...(context === 'path' ? { PathPattern: '/assets/*' } : {}),
+      TrustedSigners: { Enabled: false, ...counted([]) },
+      TrustedKeyGroups: { Enabled: false, ...counted([]) },
+    });
+  });
+
   it('omits unset structures on create', async () => {
     const { saved } = mount({ context });
     openPath(false);
@@ -430,13 +532,14 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
     choose('Target origin or origin group', 'primary');
     choose('Viewer protocol policy', 'allow-all');
     await chooseHeld('Cache policy', 'cache-id');
-    submit();
-    expect(savedBehavior(saved, context)).toStrictEqual({
+    const expected = {
       ...(context === 'path' ? { PathPattern: '*.jpg' } : {}),
       TargetOriginId: 'primary',
       ViewerProtocolPolicy: 'allow-all',
       CachePolicyId: 'cache-id',
-    });
+    };
+    submit();
+    expect(savedBehavior(saved, context)).toStrictEqual(expected);
 
     await chooseHeld(ENCRYPTION_LABEL, ENCRYPTION_ID);
     expect(select(ENCRYPTION_LABEL).findTrigger().getElement()).toHaveTextContent(ENCRYPTION_ID);
@@ -444,6 +547,24 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
     submit();
     expect(saved).toHaveBeenCalledTimes(2);
     expect(savedBehavior(saved, context)).not.toHaveProperty('FieldLevelEncryptionId');
+
+    for (const label of ['Trusted signers', 'Trusted key groups']) {
+      choose(label, 'true');
+      choose(label, 'false');
+    }
+    submit();
+    expect(saved).toHaveBeenCalledTimes(3);
+    expect(savedBehavior(saved, context)).toStrictEqual({
+      ...expected,
+      TrustedSigners: { Enabled: false, ...counted([]) },
+      TrustedKeyGroups: { Enabled: false, ...counted([]) },
+    });
+
+    choose('Trusted signers', '');
+    choose('Trusted key groups', '');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(4);
+    expect(savedBehavior(saved, context)).toStrictEqual(expected);
   });
 
   it('omits cleared settings with their children', () => {
