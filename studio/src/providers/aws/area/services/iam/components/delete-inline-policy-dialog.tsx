@@ -15,7 +15,7 @@ export interface DeleteInlinePolicyDialogProps {
   name: string;
   engineOrigin: string | undefined;
   /** Called when the dialog closes: "Cancel", Esc, or the emulator's answer. */
-  onClose: () => void;
+  onClose: (removed?: boolean) => void;
 }
 
 /** The dialog "Delete {name}?". */
@@ -29,7 +29,7 @@ export function DeleteInlinePolicyDialog({ role, name, engineOrigin, onClose }: 
       {
         onSuccess: () => {
           flash.show([{ type: 'success', content: `Inline policy ${name} deleted from ${role}.` }]);
-          onClose();
+          onClose(true);
         },
         onError: (error) => {
           flash.show([actionFailureItem(failureOf(error), `Deleting ${name} from ${role}`, engineOrigin)]);
@@ -47,6 +47,7 @@ export function DeleteInlinePolicyDialog({ role, name, engineOrigin, onClose }: 
       word={CONFIRM_WORD}
       action="Delete"
       pending={remove.isPending}
+      pendingText="Deleting"
       onConfirm={handleConfirm}
       onDismiss={onClose}
     />

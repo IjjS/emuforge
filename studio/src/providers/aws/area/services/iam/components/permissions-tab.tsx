@@ -4,7 +4,7 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { useFollow } from '../../../components/use-follow';
@@ -25,20 +25,18 @@ import { ReadFailure } from './states';
 // The tab "Permissions" of a role's page (issue 535, task 1): "Permissions policies", each policy's document shown in
 // place on its row's "Show document", then "Permissions boundary" as on `main`. A managed policy's name leads to its
 // own page by its ARN; an inline policy's is text. The changes of task 3 act from the table's header: "Attach
-// policies" and "Add inline policy", and, for the chosen row, "Detach" (a managed policy), "Edit" and "Delete" (an
-// inline one). For a service-linked role the five are unavailable with the reason; the emulator refuses them.
+// policies" and "Add inline policy", and, for the chosen row, "Detach" (a managed policy), "Edit inline policy" and
+// "Delete inline policy". For a service-linked role the five are unavailable with the reason; the emulator refuses them.
 // Every change, done or refused, reads the role again (the hooks invalidate it), so the page follows the emulator.
 
 /** What a failed policy list names (R10.1). */
 const POLICIES_THING = 'policies';
 
-/** The narrowest the document's column gets, in pixels, so a document has room to be read in its row. */
-const DOCUMENT_COLUMN_MIN_WIDTH = 360;
-
 /** The reason on each change a service-linked role cannot have (requirement, "EmuForge's own text"). */
 const SERVICE_LINKED_REASON = "The emulator does not let a service-linked role's policies or trust policy be changed.";
 const INLINE_NOT_DETACHED = 'An inline policy is deleted, not detached.';
 const MANAGED_ELSEWHERE = 'A managed policy is changed on its own page.';
+const SELECT_POLICY = 'Select a policy first.';
 
 /** The dialog open on the tab, with what it acts on. */
 type Dialog =
@@ -48,12 +46,9 @@ type Dialog =
   | { kind: 'edit'; name: string }
   | { kind: 'delete'; name: string };
 
-/** A button's state: available, or unavailable with its reason (none while no row is chosen). */
-function availability(reason: string | undefined | false): Pick<ButtonProps, 'disabled' | 'disabledReason'> {
-  if (reason === false) {
-    return { disabled: false };
-  }
-  return reason === undefined ? { disabled: true } : { disabled: true, disabledReason: reason };
+/** A button's state: available, or unavailable with its reason. */
+function availability(reason: string | false): Pick<ButtonProps, 'disabled' | 'disabledReason'> {
+  return reason === false ? { disabled: false } : { disabled: true, disabledReason: reason };
 }
 
 /** A policy's key among the role's: managed ones by their ARN, inline ones by their name. */
@@ -129,17 +124,24 @@ export interface PermissionsTabProps {
   /** "Retry" of a failed list: reads the role again. */
   onRetry: () => void;
   /**
-   * Told whether a dialog of the tab is open, so the page keeps the tab, and what was typed in the dialog, through a
-   * failed read of the role behind it (issue 535, fix-s6).
+   * Tell the page which type of dialog it needs to keep through role rereads.
    */
-  onDialogOpen?: (open: boolean) => void;
+  onDialogOpen?: (kind: 'document' | 'other' | undefined) => void;
+  roleMissing?: boolean;
 }
 
 /**
  * "Permissions policies": the attached policies, then the inline ones, with their documents on demand; a failed list
  * shows its state in the table's place, the table's heading and columns kept (R10.1). Then "Permissions boundary".
  */
-export function PermissionsTab({ role, policies, connection, onRetry, onDialogOpen }: PermissionsTabProps) {
+export function PermissionsTab({
+  role,
+  policies,
+  connection,
+  onRetry,
+  onDialogOpen,
+  roleMissing = false,
+}: PermissionsTabProps) {
   // The keys of the rows whose document is shown, in no order.
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
   const handleToggle = useCallback((policy: PolicyRef) => {
@@ -159,24 +161,35 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
   // The chosen row, while the role's read still lists it.
   const chosen = items.find((policy) => policyKey(policy) === chosenKey);
   const [dialog, setDialog] = useState<Dialog>();
-  const dialogOpen = dialog !== undefined;
+  const openKind = dialog?.kind === 'add' || dialog?.kind === 'edit' ? 'document' : dialog && 'other';
   useEffect(() => {
-    onDialogOpen?.(dialogOpen);
-    // Unmounted with the dialog open (the tab left), the page no longer keeps it.
+    onDialogOpen?.(openKind);
     return () => {
-      onDialogOpen?.(false);
+      onDialogOpen?.(undefined);
     };
-  }, [dialogOpen, onDialogOpen]);
+  }, [openKind, onDialogOpen]);
   // The control that opened the dialog, which has focus again once it closes.
   const openerRef = useRef<HTMLElement | null>(null);
   const open = (next: Dialog) => {
     openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setDialog(next);
   };
-  const handleClose = useCallback(() => {
+  const headingRef = useRef<HTMLSpanElement>(null);
+  const focusHeading = useRef(false);
+  const handleClose = useCallback((removed = false) => {
+    focusHeading.current = removed;
     setDialog(undefined);
-    openerRef.current?.focus();
+    if (!removed) {
+      openerRef.current?.focus();
+    }
   }, []);
+
+  useLayoutEffect(() => {
+    if (dialog === undefined && focusHeading.current) {
+      focusHeading.current = false;
+      headingRef.current?.focus();
+    }
+  }, [dialog]);
 
   const attachedArns = new Set(items.flatMap((policy) => (policy.kind === 'managed' ? [policy.arn] : [])));
   const inlineNames = items.flatMap((policy) => (policy.kind === 'inline' ? [policy.name] : []));
@@ -186,14 +199,14 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
   const detachReason = linked
     ? SERVICE_LINKED_REASON
     : chosen === undefined
-      ? undefined
+      ? SELECT_POLICY
       : chosen.kind === 'inline'
         ? INLINE_NOT_DETACHED
         : false;
   const inlineReason = linked
     ? SERVICE_LINKED_REASON
     : chosen === undefined
-      ? undefined
+      ? SELECT_POLICY
       : chosen.kind === 'managed'
         ? MANAGED_ELSEWHERE
         : false;
@@ -211,7 +224,6 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
         Detach
       </Button>
       <Button
-        ariaLabel="Edit inline policy"
         {...availability(inlineReason)}
         onClick={() => {
           if (chosen?.kind === 'inline') {
@@ -219,10 +231,9 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
           }
         }}
       >
-        Edit
+        Edit inline policy
       </Button>
       <Button
-        ariaLabel="Delete inline policy"
         {...availability(inlineReason)}
         onClick={() => {
           if (chosen?.kind === 'inline') {
@@ -230,7 +241,7 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
           }
         }}
       >
-        Delete
+        Delete inline policy
       </Button>
       <Button
         {...availability(forRole)}
@@ -254,6 +265,19 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
 
   const columns: TableProps.ColumnDefinition<PolicyRef>[] = [
     {
+      id: 'document',
+      header: 'Document',
+      cell: (policy) => (
+        <DocumentCell
+          policy={policy}
+          open={shown.has(policyKey(policy))}
+          onToggle={handleToggle}
+          role={role.name}
+          connection={connection}
+        />
+      ),
+    },
+    {
       id: 'name',
       header: 'Policy name',
       isRowHeader: true,
@@ -266,20 +290,6 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
         ),
     },
     { id: 'type', header: 'Type', cell: (policy) => <ValueText kind="fixed" value={policyTypeText(policy)} /> },
-    {
-      id: 'document',
-      header: 'Document',
-      minWidth: DOCUMENT_COLUMN_MIN_WIDTH,
-      cell: (policy) => (
-        <DocumentCell
-          policy={policy}
-          open={shown.has(policyKey(policy))}
-          onToggle={handleToggle}
-          role={role.name}
-          connection={connection}
-        />
-      ),
-    },
   ];
 
   return (
@@ -304,7 +314,9 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
           wrapLines
           header={
             <Header variant="h2" actions={actions}>
-              Permissions policies
+              <span ref={headingRef} tabIndex={-1}>
+                Permissions policies
+              </span>
             </Header>
           }
           empty={
@@ -338,6 +350,7 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
         <InlinePolicyDialog
           role={role.name}
           mode={{ kind: 'add', held: inlineNames }}
+          roleMissing={roleMissing}
           connection={connection}
           onClose={handleClose}
         />
@@ -346,6 +359,7 @@ export function PermissionsTab({ role, policies, connection, onRetry, onDialogOp
         <InlinePolicyDialog
           role={role.name}
           mode={{ kind: 'edit', name: dialog.name }}
+          roleMissing={roleMissing}
           connection={connection}
           onClose={handleClose}
         />
