@@ -18,6 +18,7 @@ import { NOT_IN_LIST } from '../../../../components/choice-select';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import type { ChoiceOption } from '../../../../components/use-paged-choices';
 import type { HeldChoiceSource } from '../../choices/sources';
+import { revealError, validationFeedback } from '../distribution/validation-feedback';
 import { createOriginGroupsDraft, createOriginsDraft, withReferenceRows } from '../origins';
 import { addPathBehavior, counted, MAX_PATH_BEHAVIORS } from './behavior-draft';
 import {
@@ -124,10 +125,11 @@ interface Fixture {
   context?: Context;
   starting?: DefaultCacheBehavior;
   paths?: CacheBehaviors;
+  pathValidation?: { editing: boolean };
   choices?: BehaviorTargets;
 }
 
-function mount({ context = 'default', starting, paths, choices = targets }: Fixture = {}) {
+function mount({ context = 'default', starting, paths, pathValidation, choices = targets }: Fixture = {}) {
   const saved = vi.fn<(value: DefaultCacheBehavior | CacheBehaviors | undefined) => void>();
   function Form({ current }: { current: BehaviorTargets }) {
     const [main, setMain] = useState(() => createDefaultBehaviorDraft(starting));
@@ -138,7 +140,7 @@ function mount({ context = 'default', starting, paths, choices = targets }: Fixt
     );
     const [submitted, setSubmitted] = useState(false);
     const mainErrors = validateDefaultBehavior(main, current);
-    const pathErrors = validatePathBehaviors(ordered, current);
+    const pathErrors = validatePathBehaviors(ordered, current, pathValidation);
     return (
       <form
         onSubmit={(event) => {
@@ -207,8 +209,8 @@ function multi(label: string) {
   return control;
 }
 
-function enter(label: string, value: string) {
-  const input = createWrapper(field(label).getElement()).findInput()?.findNativeInput().getElement();
+function enter(label: string, value: string, index = 0) {
+  const input = createWrapper(field(label, index).getElement()).findInput()?.findNativeInput().getElement();
   if (!input) throw new Error(`Missing input for ${label}`);
   fireEvent.change(input, { target: { value } });
 }
@@ -480,6 +482,72 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
 describe('path precedence and targets', () => {
   const first: CacheBehavior = { ...CONFIG, PathPattern: '/first/*', TargetOriginId: 'failover' };
   const second: CacheBehavior = { ...CONFIG, PathPattern: '/second/*', TargetOriginId: 'spare' };
+
+  it.each([
+    ['no opening CacheBehaviors', undefined],
+    ['an opening path row', counted([first])],
+  ] as const)('requires explicit flags on a new Edit row with %s', (_name, paths) => {
+    const index = paths?.Quantity ?? 0;
+    const { saved } = mount({ context: 'path', paths, pathValidation: { editing: true } });
+    if (paths) click('Path behavior 1');
+    click('Add path behavior');
+    enter('Path pattern', '/new/*', index);
+    choose('Target origin or origin group', 'primary', index);
+    choose('Viewer protocol policy', 'https-only', index);
+    enter('Minimum TTL', '0', index);
+
+    submit();
+    expect(field('Compress', index).findError()?.getElement()).toHaveTextContent('Choose a compression setting.');
+    expect(field('Smooth streaming', index).findError()?.getElement()).toHaveTextContent(
+      'Choose a smooth streaming setting.',
+    );
+    expect(saved).not.toHaveBeenCalled();
+
+    choose('Compress', 'false', index);
+    submit();
+    expect(field('Compress', index).findError()).toBeNull();
+    expect(field('Smooth streaming', index).findError()?.getElement()).toHaveTextContent(
+      'Choose a smooth streaming setting.',
+    );
+    expect(saved).not.toHaveBeenCalled();
+
+    choose('Smooth streaming', 'false', index);
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith(
+      counted([
+        ...(paths?.Items ?? []),
+        {
+          PathPattern: '/new/*',
+          TargetOriginId: 'primary',
+          ViewerProtocolPolicy: 'https-only',
+          MinTTL: 0,
+          Compress: false,
+          SmoothStreaming: false,
+        },
+      ]),
+    );
+  });
+
+  it('validates each existing path row during Edit when one flag is unset', () => {
+    const { saved } = mount({ context: 'path', paths: counted([first, second]), pathValidation: { editing: true } });
+    click('Path behavior 1');
+    click('Path behavior 2');
+    choose('Compress', '', 0);
+    choose('Smooth streaming', '', 1);
+    submit();
+    expect(field('Compress', 0).findError()?.getElement()).toHaveTextContent('Choose a compression setting.');
+    expect(field('Smooth streaming', 0).findError()).toBeNull();
+    expect(field('Compress', 1).findError()).toBeNull();
+    expect(field('Smooth streaming', 1).findError()?.getElement()).toHaveTextContent(
+      'Choose a smooth streaming setting.',
+    );
+    expect(saved).not.toHaveBeenCalled();
+
+    choose('Compress', 'false', 0);
+    choose('Smooth streaming', 'false', 1);
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith(counted([first, second]));
+  });
 
   it('keeps focus for continued typing after a blocked save reveals the collapsed path row', async () => {
     const { saved } = mount({ context: 'path', paths: counted([first, second]) });
@@ -846,15 +914,32 @@ describe('caching and trust', () => {
     expect(key === 'WhitelistedNames' ? forwarding?.Cookies?.[key] : forwarding?.[key]).toStrictEqual(counted(entries));
   });
 
-  it('requires entries when either kind of trust is enabled, and sends zero when disabled', () => {
+  it('shows trust list errors once, focuses the first actionable list and sends zero when disabled', () => {
     const { saved } = mount({ starting: CONFIG });
     choose('Trusted signers', 'true');
     choose('Trusted key groups', 'true');
     submit();
-    expect(screen.getAllByText('Enter at least one trusted signer.').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Choose at least one trusted key group.').length).toBeGreaterThan(0);
+    expect(screen.getByText('Enter at least one trusted signer.')).toBe(
+      field('Trusted signer entries').findError()?.getElement(),
+    );
+    expect(screen.getByText('Choose at least one trusted key group.')).toBe(
+      field('Trusted key group entries').findError()?.getElement(),
+    );
     expect(saved).not.toHaveBeenCalled();
+
+    const signers = validationFeedback(document.body);
+    if (!signers) throw new Error('Missing trust validation feedback');
+    expect(signers.text).toBe('2 fields need attention. First: Default behavior, Trusted signer entries.');
+    expect(revealError(signers)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Add signer' })).toHaveFocus();
+
     choose('Trusted signers', 'false');
+    const keyGroups = validationFeedback(document.body);
+    if (!keyGroups) throw new Error('Missing trust validation feedback');
+    expect(keyGroups.text).toBe('1 field needs attention. First: Default behavior, Trusted key group entries.');
+    expect(revealError(keyGroups)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Add key group' })).toHaveFocus();
+
     choose('Trusted key groups', 'false');
     submit();
     expect(saved).toHaveBeenLastCalledWith({
@@ -993,6 +1078,30 @@ describe('function associations', () => {
     expect(screen.queryByText(replacement)).toBeNull();
     submit();
     expect(savedBehavior(saved, 'default')?.LambdaFunctionAssociations).toStrictEqual(counted([LAMBDA_START]));
+  });
+
+  it('names the new Lambda parent when switching clears a version chosen in a new row', async () => {
+    const { saved } = mount({ starting: CONFIG });
+    click('Add Lambda function');
+    await chooseHeld('Lambda function 1', LAMBDA_A);
+    choose('Lambda function event 1', 'viewer-request');
+    expect(field('Published version 1').findError()).toBeNull();
+    await chooseHeld('Published version 1', `${LAMBDA_A}:1`);
+
+    await chooseHeld('Lambda function 1', LAMBDA_B);
+    const replacement = `Choose a replacement published version for ${LAMBDA_B}.`;
+    expect(screen.getByText(replacement)).toBeVisible();
+    expect(select('Published version 1').findTrigger().getElement()).toHaveTextContent('Choose published version');
+    submit();
+    expect(screen.getByText(replacement)).toBeVisible();
+    expect(saved).not.toHaveBeenCalled();
+
+    await chooseHeld('Published version 1', `${LAMBDA_B}:1`);
+    expect(field('Published version 1').findError()).toBeNull();
+    submit();
+    expect(savedBehavior(saved, 'default')?.LambdaFunctionAssociations).toStrictEqual(
+      counted([{ ...LAMBDA_START, LambdaFunctionARN: `${LAMBDA_B}:1` }]),
+    );
   });
 
   it('retains the selected full ARN and version when a fresh function read still returns that parent', async () => {

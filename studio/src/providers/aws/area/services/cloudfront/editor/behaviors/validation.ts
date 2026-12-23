@@ -1,12 +1,5 @@
-import {
-  MAX_FORWARD_NAMES,
-  MAX_PATH_BEHAVIORS,
-  MAX_SIGNERS,
-  REPLACE_TARGET,
-  targetStatus,
-  lambdaStartingVersion,
-} from './behavior-draft';
-import type { BehaviorDraft, BehaviorTargets, PathBehaviorsDraft } from './behavior-draft';
+import { MAX_FORWARD_NAMES, MAX_PATH_BEHAVIORS, MAX_SIGNERS, REPLACE_TARGET, targetStatus } from './behavior-draft';
+import type { BehaviorDraft, BehaviorTargets, LambdaDraft, PathBehaviorsDraft } from './behavior-draft';
 
 export const TTL_FIELDS = [
   { field: 'MinTTL', label: 'Minimum TTL' },
@@ -22,18 +15,17 @@ export interface PathBehaviorsErrors {
 }
 
 export function validateDefaultBehavior(draft: BehaviorDraft, targets: BehaviorTargets): BehaviorErrors {
-  const errors = validateBehavior(draft, targets);
-  if (draft.starting !== undefined) {
-    if (draft.behavior.Compress === undefined) errors.Compress = 'Choose a compression setting.';
-    if (draft.behavior.SmoothStreaming === undefined) errors.SmoothStreaming = 'Choose a smooth streaming setting.';
-  }
-  return errors;
+  return validateBehavior(draft, targets, draft.starting !== undefined);
 }
 
-export function validatePathBehaviors(draft: PathBehaviorsDraft, targets: BehaviorTargets): PathBehaviorsErrors {
+export function validatePathBehaviors(
+  draft: PathBehaviorsDraft,
+  targets: BehaviorTargets,
+  { editing }: { editing: boolean } = { editing: false },
+): PathBehaviorsErrors {
   const rows: Record<string, BehaviorErrors> = {};
   for (const row of draft.rows) {
-    const errors = validateBehavior(row, targets);
+    const errors = validateBehavior(row, targets, editing);
     if (!row.behavior.PathPattern) errors.PathPattern = 'Enter a path pattern.';
     if (Object.keys(errors).length > 0) rows[row.key] = errors;
   }
@@ -47,13 +39,17 @@ export function hasPathBehaviorErrors(errors: PathBehaviorsErrors): boolean {
   return errors.list !== undefined || Object.keys(errors.rows).length > 0;
 }
 
-function validateBehavior(draft: BehaviorDraft, targets: BehaviorTargets): BehaviorErrors {
+function validateBehavior(draft: BehaviorDraft, targets: BehaviorTargets, editing: boolean): BehaviorErrors {
   const { behavior } = draft;
   const errors: BehaviorErrors = {};
   const status = targetStatus(draft, targets);
   if (status === 'unset') errors.TargetOriginId = 'Choose a target origin or origin group.';
   if (status === 'removed' || status === 'renamed') errors.TargetOriginId = REPLACE_TARGET;
   if (behavior.ViewerProtocolPolicy === undefined) errors.ViewerProtocolPolicy = 'Choose a viewer protocol policy.';
+  if (editing) {
+    if (behavior.Compress === undefined) errors.Compress = 'Choose a compression setting.';
+    if (behavior.SmoothStreaming === undefined) errors.SmoothStreaming = 'Choose a smooth streaming setting.';
+  }
 
   const changedTtls = TTL_FIELDS.some(({ field }) => behavior[field] !== draft.starting?.[field]);
   if (!behavior.CachePolicyId && behavior.MinTTL === undefined) {
@@ -105,18 +101,17 @@ function validateBehavior(draft: BehaviorDraft, targets: BehaviorTargets): Behav
   for (const { key, value } of draft.lambda) {
     if (value.parent === undefined) errors[`lambda:${key}`] = 'Choose a Lambda function.';
     else if (value.association.LambdaFunctionARN === undefined) {
-      errors[`version:${key}`] = versionError(value.parent, draft, key);
+      errors[`version:${key}`] = versionReplacement(value) ?? 'Choose a published version.';
     }
     if (value.association.EventType === undefined) errors[`lambdaEvent:${key}`] = 'Choose a Lambda function event.';
   }
   return errors;
 }
 
-export function versionError(parent: string, draft: BehaviorDraft, key: string) {
-  const starting = lambdaStartingVersion(draft, key);
-  return starting === undefined
-    ? 'Choose a published version.'
-    : `Choose a replacement published version for ${parent}.`;
+export function versionReplacement({ parent, association, needsVersionReplacement }: LambdaDraft) {
+  if (needsVersionReplacement && parent !== undefined && association.LambdaFunctionARN === undefined) {
+    return `Choose a replacement published version for ${parent}.`;
+  }
 }
 
 function checkList(

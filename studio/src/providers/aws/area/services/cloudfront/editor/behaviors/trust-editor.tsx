@@ -45,7 +45,7 @@ export function TrustEditor<T extends DefaultCacheBehavior>({
           label="Trusted signers"
           setting="for trusted signers"
           value={behavior.TrustedSigners?.Enabled}
-          error={errors.signers}
+          error={undefined}
           onChange={(enabled) => changeTrust('signers', enabled, lists.signers)}
         />
         {behavior.TrustedSigners?.Enabled === true && (
@@ -74,7 +74,7 @@ export function TrustEditor<T extends DefaultCacheBehavior>({
           label="Trusted key groups"
           setting="for trusted key groups"
           value={behavior.TrustedKeyGroups?.Enabled}
-          error={errors.keyGroups}
+          error={undefined}
           onChange={(enabled) => changeTrust('keyGroups', enabled, lists.keyGroups)}
         />
         {behavior.TrustedKeyGroups?.Enabled === true && (

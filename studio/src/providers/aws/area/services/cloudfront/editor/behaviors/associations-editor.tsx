@@ -9,7 +9,7 @@ import { withField } from '../origins/origins-draft';
 import { changeLambdaParent, counted, lambdaStartingVersion, type BehaviorDraft } from './behavior-draft';
 import { BooleanField, HeldBehaviorField, ListRows } from './behavior-fields';
 import { settings } from './fixed-options';
-import { versionError, type BehaviorErrors } from './validation';
+import { versionReplacement, type BehaviorErrors } from './validation';
 
 const VIEWER_EVENTS = ['viewer-request', 'viewer-response'] as const;
 const FUNCTION_EVENTS = settings(VIEWER_EVENTS, 'as the CloudFront function event');
@@ -95,10 +95,6 @@ export function AssociationsEditor<T extends DefaultCacheBehavior>({
         render={({ key, value }, index, change) => {
           const { parent, association } = value;
           const starting = lambdaStartingVersion(draft, key);
-          const replacement =
-            starting !== undefined && parent !== undefined && association.LambdaFunctionARN === undefined
-              ? versionError(parent, draft, key)
-              : undefined;
           return (
             <ColumnLayout columns={2}>
               <HeldBehaviorField
@@ -115,10 +111,14 @@ export function AssociationsEditor<T extends DefaultCacheBehavior>({
                 connection={connection}
                 source={publishedVersionChoices(endpoint, parent)}
                 value={association.LambdaFunctionARN}
-                error={errors[`version:${key}`] ?? replacement}
+                error={errors[`version:${key}`] ?? versionReplacement(value)}
                 lockedBy={parent === undefined ? 'a Lambda function' : undefined}
                 onChange={(LambdaFunctionARN) =>
-                  change({ ...value, association: { ...association, LambdaFunctionARN } })
+                  change({
+                    ...value,
+                    needsVersionReplacement: false,
+                    association: { ...association, LambdaFunctionARN },
+                  })
                 }
               />
               <FixedField
