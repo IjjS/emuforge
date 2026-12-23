@@ -57,6 +57,8 @@ const STATUSES = [
   { value: 'Disabled', label: 'Disabled', description: 'Sends Disabled as the real-time metrics subscription status.' },
 ];
 
+const TAG_CHARACTERS_HINT = 'Allowed characters are letters, numbers, spaces, and _ . : / = + - @.';
+
 interface DetailActionDialogProps {
   action: DetailAction;
   id: string;
@@ -245,7 +247,11 @@ export function DetailActionDialog({
     case 'edit-tag':
       body = (
         <SpaceBetween size="m">
-          <FormField label="Key" errorText={submitted ? keyError : undefined}>
+          <FormField
+            label="Key"
+            constraintText={`1 to 128 characters. ${TAG_CHARACTERS_HINT} The “aws:” prefix is reserved, regardless of case.`}
+            errorText={submitted ? keyError : undefined}
+          >
             <Input
               ref={firstField}
               value={key}
@@ -253,7 +259,11 @@ export function DetailActionDialog({
               onChange={({ detail }) => setKey(detail.value)}
             />
           </FormField>
-          <FormField label="Value - optional" errorText={submitted ? valueError : undefined}>
+          <FormField
+            label="Value - optional"
+            constraintText={`Up to 256 characters. ${TAG_CHARACTERS_HINT}`}
+            errorText={submitted ? valueError : undefined}
+          >
             <Input
               ref={valueField}
               value={value}
