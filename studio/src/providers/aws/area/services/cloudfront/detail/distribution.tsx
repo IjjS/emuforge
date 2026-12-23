@@ -9,7 +9,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useRef, useState, type ComponentType } from 'react';
+import { useRef, useState, type ComponentType, type ReactNode } from 'react';
 
 import { refusalMessage, type RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
@@ -24,6 +24,15 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { DETAIL_OPERATIONS } from '../actions/api';
+import { DetailActionDialog, type DetailAction } from '../actions/detail-action-dialog';
+import { DistributionMonitoring, DistributionTags } from '../actions/detail-sections';
+import {
+  useDistributionMonitoring,
+  useDistributionTags,
+  useRetireActionReads,
+  type ChangedSection,
+} from '../actions/queries';
 import type { DistributionRead } from '../api';
 import { CloudFrontReadFailure } from '../list/read-failure';
 import { DISTRIBUTIONS_PATH } from '../paths';
@@ -151,6 +160,17 @@ function DistributionView({
   const [feedback, setFeedback] = useState<FlashItem>();
   const [deleteUnsupported, setDeleteUnsupported] = useState(false);
   const [requiresRefresh, setRequiresRefresh] = useState(false);
+  const [retainedReading, setRetainedReading] = useState<FoundDistribution>();
+  const sectionsReading = reading ?? (read.loading ? retainedReading : undefined);
+  const arn = sectionsReading?.distribution.ARN;
+  const tags = useDistributionTags(endpoint, arn);
+  const monitoring = useDistributionMonitoring(endpoint, sectionsReading === undefined ? undefined : id);
+  const retireActionReads = useRetireActionReads();
+  const [action, setAction] = useState<DetailAction>();
+  const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(() => new Set());
+  const aliasUnavailable = unavailable.has(DETAIL_OPERATIONS.associateAlias)
+    ? 'AssociateAlias is not implemented by the emulator.'
+    : undefined;
 
   const enabled = reading?.distribution.DistributionConfig?.Enabled;
   let deleteBlocked: string | undefined;
@@ -170,6 +190,20 @@ function DistributionView({
     setFeedback(undefined);
     setRequiresRefresh(false);
     retireFailure.current?.();
+    setRetainedReading(undefined);
+    tags.refresh();
+    monitoring.refresh();
+    read.refresh();
+  }
+
+  function handleActionAccepted(section: ChangedSection, message: ReactNode) {
+    setAction(undefined);
+    flash.show([{ type: 'success', content: message }]);
+    // The changed section can settle while the parent is still being read. Keep its query mounted.
+    setRetainedReading(sectionsReading);
+    retireActionReads(id, arn, section);
+    if (section === 'tags') tags.refresh();
+    if (section === 'monitoring') monitoring.refresh();
     read.refresh();
   }
 
@@ -228,6 +262,15 @@ function DistributionView({
                 onClick={handleRefresh}
               />
               {auxiliary !== undefined && AdditionalActions !== undefined && <AdditionalActions {...auxiliary} />}
+              {sectionsReading?.standard && (
+                <Button
+                  disabled={aliasUnavailable !== undefined}
+                  disabledReason={aliasUnavailable}
+                  onClick={() => setAction({ kind: 'associate-alias' })}
+                >
+                  Associate alias
+                </Button>
+              )}
               {reading?.standard && (
                 <Button
                   disabled={deleteBlocked !== undefined || pending}
@@ -248,39 +291,72 @@ function DistributionView({
       }
     >
       {announcement}
-      {reading === undefined ? (
-        <Container>
-          {read.value?.found === false ? (
-            <SpaceBetween size="s">
-              <Box>
-                Distribution <NameText name={id} /> was not found in your local emulator.
-              </Box>
-              <Link href={DISTRIBUTIONS_PATH} onFollow={follow}>
-                Go to Distributions
-              </Link>
-            </SpaceBetween>
-          ) : read.failure === undefined ? (
-            <StatusIndicator type="loading">Loading distribution…</StatusIndicator>
-          ) : (
-            <CloudFrontReadFailure
-              failure={read.failure}
-              connection={connection}
-              resource="distribution"
-              onRetry={handleRefresh}
-            />
-          )}
-        </Container>
-      ) : (
-        <SpaceBetween size="l">
-          {!reading.standard ? (
-            <Alert type="info">{MANAGE_WITH_API}</Alert>
-          ) : (
-            deleteBlocked && <Alert type="info">{deleteBlocked}</Alert>
-          )}
-          <DistributionIdentity distribution={reading.distribution} etag={reading.etag} />
-          <DistributionConfiguration distribution={reading.distribution} />
-          {auxiliary !== undefined && AuxiliarySections !== undefined && <AuxiliarySections {...auxiliary} />}
-        </SpaceBetween>
+      <SpaceBetween size="l">
+        {reading === undefined ? (
+          <Container>
+            {read.value?.found === false ? (
+              <SpaceBetween size="s">
+                <Box>
+                  Distribution <NameText name={id} /> was not found in your local emulator.
+                </Box>
+                <Link href={DISTRIBUTIONS_PATH} onFollow={follow}>
+                  Go to Distributions
+                </Link>
+              </SpaceBetween>
+            ) : read.failure === undefined ? (
+              <StatusIndicator type="loading">Loading distribution…</StatusIndicator>
+            ) : (
+              <CloudFrontReadFailure
+                failure={read.failure}
+                connection={connection}
+                resource="distribution"
+                onRetry={handleRefresh}
+              />
+            )}
+          </Container>
+        ) : (
+          <SpaceBetween size="l">
+            {!reading.standard ? (
+              <Alert type="info">{MANAGE_WITH_API}</Alert>
+            ) : (
+              deleteBlocked && <Alert type="info">{deleteBlocked}</Alert>
+            )}
+            <DistributionIdentity distribution={reading.distribution} etag={reading.etag} />
+            <DistributionConfiguration distribution={reading.distribution} />
+            {auxiliary !== undefined && AuxiliarySections !== undefined && <AuxiliarySections {...auxiliary} />}
+          </SpaceBetween>
+        )}
+        {sectionsReading !== undefined && (
+          <DistributionTags
+            arn={arn}
+            read={tags}
+            connection={connection}
+            writable={sectionsReading.standard}
+            unavailable={unavailable}
+            onAction={setAction}
+          />
+        )}
+        {sectionsReading !== undefined && (
+          <DistributionMonitoring
+            read={monitoring}
+            connection={connection}
+            writable={sectionsReading.standard}
+            unavailable={unavailable}
+            onAction={setAction}
+          />
+        )}
+      </SpaceBetween>
+      {action !== undefined && (
+        <DetailActionDialog
+          action={action}
+          id={id}
+          arn={arn}
+          endpoint={endpoint}
+          tags={tags.value ?? []}
+          onDismiss={() => setAction(undefined)}
+          onUnsupported={(operation) => setUnavailable((current) => new Set([...current, operation]))}
+          onAccepted={handleActionAccepted}
+        />
       )}
       <ConfirmNameDialog
         visible={confirmVersion !== undefined}

@@ -1,0 +1,185 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Container from '@cloudscape-design/components/container';
+import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import Table from '@cloudscape-design/components/table';
+
+import type { AreaConnection } from '../../../components/emulator-line';
+import { nameIdentity } from '../../../components/name-identity';
+import { NameText } from '../../../components/name-text';
+import { ValueText } from '../../../components/value-text';
+import { CloudFrontReadFailure } from '../list/read-failure';
+import { MAX_CLOUDFRONT_TAGS, TAG_LIMIT_MESSAGE } from '../tag-fields/validation';
+import { DETAIL_OPERATIONS } from './api';
+import type { DetailAction } from './detail-action-dialog';
+import type { useDistributionMonitoring, useDistributionTags } from './queries';
+
+interface SectionProps {
+  connection: AreaConnection;
+  writable: boolean;
+  unavailable: ReadonlySet<string>;
+  onAction: (action: DetailAction) => void;
+}
+
+function unavailableReason(operation: string, unavailable: ReadonlySet<string>) {
+  return unavailable.has(operation) ? `${operation} is not implemented by the emulator.` : undefined;
+}
+
+export function DistributionTags({
+  arn,
+  read,
+  connection,
+  writable,
+  unavailable,
+  onAction,
+}: SectionProps & { arn: string | undefined; read: ReturnType<typeof useDistributionTags> }) {
+  const tags = read.value;
+  const saveUnavailable = unavailableReason(DETAIL_OPERATIONS.saveTag, unavailable);
+  const removeUnavailable = unavailableReason(DETAIL_OPERATIONS.removeTag, unavailable);
+  const addUnavailable =
+    saveUnavailable ?? (tags && tags.length >= MAX_CLOUDFRONT_TAGS ? TAG_LIMIT_MESSAGE : undefined);
+  const header = (
+    <Header
+      variant="h2"
+      actions={
+        writable &&
+        tags !== undefined && (
+          <Button
+            disabled={addUnavailable !== undefined}
+            disabledReason={addUnavailable}
+            onClick={() => onAction({ kind: 'add-tag' })}
+          >
+            Add tag
+          </Button>
+        )
+      }
+    >
+      Tags
+    </Header>
+  );
+
+  if (tags === undefined) {
+    return (
+      <Container header={header}>
+        {!arn ? (
+          <Box>Could not load tags. The distribution ARN was not returned.</Box>
+        ) : read.failure === undefined ? (
+          <StatusIndicator type="loading">Loading tags…</StatusIndicator>
+        ) : (
+          <CloudFrontReadFailure
+            failure={read.failure}
+            connection={connection}
+            resource="tags"
+            onRetry={read.refresh}
+          />
+        )}
+      </Container>
+    );
+  }
+
+  return (
+    <Table
+      ariaLabels={{ tableLabel: 'Tags' }}
+      header={header}
+      items={tags}
+      trackBy="key"
+      empty={<Box textAlign="center">No tags for this distribution.</Box>}
+      columnDefinitions={[
+        { id: 'key', header: 'Key', minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
+        {
+          id: 'value',
+          header: 'Value',
+          cell: ({ value }) => <ValueText kind="text" value={value} none={value === undefined ? '-' : undefined} />,
+        },
+        ...(writable && tags.length > 0
+          ? [
+              {
+                id: 'actions',
+                header: 'Actions',
+                cell: (tag: (typeof tags)[number]) => (
+                  <SpaceBetween direction="horizontal" size="xs">
+                    <Button
+                      variant="inline-link"
+                      ariaLabel={`Edit tag ${nameIdentity(tag.key)}`}
+                      disabled={saveUnavailable !== undefined}
+                      disabledReason={saveUnavailable}
+                      onClick={() => onAction({ kind: 'edit-tag', tag })}
+                    >
+                      Edit tag
+                    </Button>
+                    <Button
+                      variant="inline-link"
+                      ariaLabel={`Remove tag ${nameIdentity(tag.key)}`}
+                      disabled={removeUnavailable !== undefined}
+                      disabledReason={removeUnavailable}
+                      onClick={() => onAction({ kind: 'remove-tag', tag })}
+                    >
+                      Remove tag
+                    </Button>
+                  </SpaceBetween>
+                ),
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+}
+
+export function DistributionMonitoring({
+  read,
+  connection,
+  writable,
+  unavailable,
+  onAction,
+}: SectionProps & { read: ReturnType<typeof useDistributionMonitoring> }) {
+  const monitoring = read.value;
+  const hasSubscription = monitoring?.found === true;
+  const operation = hasSubscription ? DETAIL_OPERATIONS.deleteMonitoring : DETAIL_OPERATIONS.createMonitoring;
+  const reason = unavailableReason(operation, unavailable);
+  return (
+    <Container
+      header={
+        <Header
+          variant="h2"
+          actions={
+            writable &&
+            monitoring !== undefined && (
+              <Button
+                disabled={reason !== undefined}
+                disabledReason={reason}
+                onClick={() => onAction({ kind: hasSubscription ? 'delete-monitoring' : 'create-monitoring' })}
+              >
+                {hasSubscription ? 'Remove subscription' : 'Create subscription'}
+              </Button>
+            )
+          }
+        >
+          Monitoring subscription
+        </Header>
+      }
+    >
+      {monitoring === undefined ? (
+        read.failure === undefined ? (
+          <StatusIndicator type="loading">Loading monitoring subscription…</StatusIndicator>
+        ) : (
+          <CloudFrontReadFailure
+            failure={read.failure}
+            connection={connection}
+            resource="monitoring subscription"
+            onRetry={read.refresh}
+          />
+        )
+      ) : monitoring.found ? (
+        <KeyValuePairs
+          items={[{ label: 'Status', value: <ValueText kind="fixed" value={monitoring.status} none="-" /> }]}
+        />
+      ) : (
+        <Box>No monitoring subscription for this distribution.</Box>
+      )}
+    </Container>
+  );
+}

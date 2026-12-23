@@ -2,7 +2,9 @@ import {
   CloudFrontClient,
   DeleteDistributionCommand,
   GetDistributionCommand,
+  GetMonitoringSubscriptionCommand,
   ListDistributionsCommand,
+  ListTagsForResourceCommand,
   type Distribution,
   type DistributionConfig,
 } from '@aws-sdk/client-cloudfront';
@@ -31,7 +33,12 @@ const list = vi.fn<(input: ListDistributionsCommand['input'], signal: AbortSigna
 const read = vi.fn<(input: GetDistributionCommand['input'], signal: AbortSignal) => Promise<unknown>>();
 const remove = vi.fn<(input: DeleteDistributionCommand['input'], signal: AbortSignal) => Promise<unknown>>();
 
-type Command = ListDistributionsCommand | GetDistributionCommand | DeleteDistributionCommand;
+type Command =
+  | ListDistributionsCommand
+  | GetDistributionCommand
+  | DeleteDistributionCommand
+  | ListTagsForResourceCommand
+  | GetMonitoringSubscriptionCommand;
 
 function distribution(config: Partial<DistributionConfig> = {}, overrides: Partial<Distribution> = {}, etag = ETAG) {
   return {
@@ -259,10 +266,13 @@ beforeEach(() => {
       send: (command: Command, options: { abortSignal: AbortSignal }) => Promise<unknown>;
     },
     'send',
-  ).mockImplementation((command, { abortSignal }) => {
+  ).mockImplementation(async (command, { abortSignal }) => {
     if (command instanceof ListDistributionsCommand) return list(command.input, abortSignal);
     if (command instanceof GetDistributionCommand) return read(command.input, abortSignal);
-    return remove(command.input, abortSignal);
+    if (command instanceof DeleteDistributionCommand) return remove(command.input, abortSignal);
+    if (command instanceof ListTagsForResourceCommand) return { Tags: { Items: [] } };
+    if (command instanceof GetMonitoringSubscriptionCommand) throw refusal(404, 'NoSuchMonitoringSubscription');
+    throw new Error('Unexpected CloudFront command');
   });
 });
 
