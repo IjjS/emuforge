@@ -33,7 +33,7 @@ function QuotedName({ name }: { name: string }) {
   const characters = [...name];
   const last = characters.pop();
   return (
-    <span className="aws-iam-quoted-name">
+    <span className="aws-area-value aws-area-value-name aws-iam-quoted-name">
       <span className="aws-area-value aws-area-value-name">
         {`“${characters.join('')}`}
         {last !== undefined && <wbr />}
