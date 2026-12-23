@@ -27,6 +27,8 @@ all-service time the bound was set from.
   `.pm/run/ci-02ca99e87.full.log`.
 - A second run past half the bound: https://github.com/IjjS/emuforge/actions/runs/51203936614 (push `34831568`, the
   merge of issue 103, every service selected, conclusion `success`): `integration` took 38 min 22 s.
+- A third: https://github.com/IjjS/emuforge/actions/runs/51295943303 (push `01410f89`, the merge of issue 513, every
+  service selected, conclusion `success`): `integration` took 39 min 8 s.
 
 ## Steps to Reproduce
 
