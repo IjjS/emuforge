@@ -44,7 +44,7 @@ function fieldLabel(name: string): string {
     name
       .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
       .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .replace(/\b(Cloud Front|[A-Z][a-z]+)\b/g, (word, offset: number) => {
+      .replace(/\b(?:Cloud Front|[A-Z][a-z]+)\b/g, (word, offset: number) => {
         return labelWords.get(word) ?? (offset === 0 ? word : word.toLowerCase());
       })
   );
