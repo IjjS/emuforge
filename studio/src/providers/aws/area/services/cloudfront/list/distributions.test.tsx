@@ -262,6 +262,32 @@ it('uses only supplied markers, restores Previous and ignores Quantity as an acc
   expect(listInputs()).toStrictEqual([{ MaxItems: 20 }, { MaxItems: 20, Marker: marker }, { MaxItems: 20 }]);
 });
 
+it('re-requests page two with its marker and shows the fresh rows in service order when returning from page three', async () => {
+  const secondMarker = ' page+two/%= ';
+  const thirdMarker = 'page-three';
+  list
+    .mockResolvedValueOnce(named('FIRST', secondMarker))
+    .mockResolvedValueOnce(named('SECOND', thirdMarker))
+    .mockResolvedValueOnce(named('THIRD'))
+    .mockResolvedValueOnce(listing([{ Id: 'SECOND-Z' }, { Id: 'SECOND-A' }], thirdMarker));
+  renderApp(DISTRIBUTIONS_PATH);
+  await screen.findByRole('rowheader', { name: 'FIRST' });
+  press('Next page');
+  await screen.findByRole('rowheader', { name: 'SECOND' });
+  press('Next page');
+  await screen.findByRole('rowheader', { name: 'THIRD' });
+  press('Previous page');
+  await screen.findByRole('rowheader', { name: 'SECOND-Z' });
+  const rows = within(screen.getByRole('table')).getAllByRole('rowheader');
+  expect(rows.map((row) => row.textContent)).toEqual(['SECOND-Z', 'SECOND-A']);
+  expect(listInputs()).toStrictEqual([
+    { MaxItems: 20 },
+    { MaxItems: 20, Marker: secondMarker },
+    { MaxItems: 20, Marker: thirdMarker },
+    { MaxItems: 20, Marker: secondMarker },
+  ]);
+});
+
 it('starts with fresh first-page rows when refreshed on a later page', async () => {
   list
     .mockResolvedValueOnce(named('FIRST', 'second'))
@@ -340,7 +366,7 @@ function distribution(id: string, answerConfig: object = config, etag = 'version
 
 function ParentRead({ id }: { id: string }) {
   const { value, failure, loading, refresh } = useDistribution(engineOrigin, id);
-  if (loading) return <p>Loading distribution…</p>;
+  if (loading) return <p>Parent read pending</p>;
   if (failure) {
     return (
       <CloudFrontReadFailure
@@ -351,14 +377,15 @@ function ParentRead({ id }: { id: string }) {
       />
     );
   }
-  if (value?.found === false) return <p>Distribution {id} was not found in your local emulator.</p>;
+  if (value?.found === false) return <p>found: false</p>;
   if (value?.found) {
     return (
       <>
+        <p>found: true</p>
         <p>{value.distribution.Id}</p>
         <p>{value.etag}</p>
         <p>{value.distribution.DistributionConfig?.Comment}</p>
-        <p>{value.standard ? 'Standard actions eligible' : 'Manage this configuration with the CloudFront API.'}</p>
+        <p>standard: {String(value.standard)}</p>
       </>
     );
   }
@@ -383,10 +410,11 @@ it('loads the exact parent route ID and returns its configuration and version', 
   const pending = hold();
   read.mockReturnValueOnce(pending.promise);
   renderParent(present(decoded, 'distribution route ID'));
-  expect(screen.getByText('Loading distribution…')).toBeInTheDocument();
+  expect(screen.getByText('Parent read pending')).toBeInTheDocument();
   await waitFor(() => expect(read.mock.calls.map(([input]) => input)).toStrictEqual([{ Id: routeId }]));
   await act(() => pending.resolve(distribution(routeId)));
   expect(await screen.findByText(routeId)).toBeInTheDocument();
+  expect(screen.getByText('found: true')).toBeInTheDocument();
   expect(screen.getByText('Preserved configuration')).toBeInTheDocument();
   expect(screen.getByText('version-1')).toBeInTheDocument();
 });
@@ -402,9 +430,7 @@ it.each([
   read.mockResolvedValueOnce(distribution(routeId, { ...config, ...mode }));
   renderParent();
   expect(await screen.findByText(routeId)).toBeInTheDocument();
-  expect(
-    screen.getByText(standard ? 'Standard actions eligible' : 'Manage this configuration with the CloudFront API.'),
-  ).toBeInTheDocument();
+  expect(screen.getByText(`standard: ${String(standard)}`)).toBeInTheDocument();
 });
 
 function refusal(status: number, code = 'SyntaxError', message?: string) {
@@ -419,12 +445,12 @@ function refusal(status: number, code = 'SyntaxError', message?: string) {
 it('recognizes a reported NoSuchDistribution as the missing parent, without treating all 404s as absence', async () => {
   read.mockRejectedValueOnce(refusal(404, 'NoSuchDistribution')).mockRejectedValueOnce(refusal(404));
   const rerender = renderParent();
-  expect(await screen.findByText(`Distribution ${routeId} was not found in your local emulator.`)).toBeInTheDocument();
+  expect(await screen.findByText('found: false')).toBeInTheDocument();
   rerender('OTHER');
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent('HTTP 404');
   expect(alert).toHaveTextContent('Could not load distribution.');
-  expect(screen.queryByText(/was not found in your local emulator/)).not.toBeInTheDocument();
+  expect(screen.queryByText('found: false')).not.toBeInTheDocument();
 });
 
 it('reopens the same parent after an outside change without the previous version', async () => {
@@ -433,7 +459,7 @@ it('reopens the same parent after an outside change without the previous version
   const rerender = renderParent();
   await screen.findByText('version-1');
   rerender(routeId, 1);
-  expect(screen.getByText('Loading distribution…')).toBeInTheDocument();
+  expect(screen.getByText('Parent read pending')).toBeInTheDocument();
   expect(screen.queryByText('version-1')).not.toBeInTheDocument();
   await act(() => pending.resolve(distribution(routeId, { Comment: 'Changed outside Studio' }, 'version-2')));
   expect(await screen.findByText('version-2')).toBeInTheDocument();
