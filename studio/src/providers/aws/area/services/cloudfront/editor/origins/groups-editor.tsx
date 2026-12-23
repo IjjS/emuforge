@@ -49,7 +49,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
   const starting = new Set((origins.starting?.Items ?? []).flatMap(({ Id }) => Id ?? []));
 
   return (
-    <Container header={<Header variant="h2">Origin groups</Header>}>
+    <Container header={<Header variant="h2">Origin groups - optional</Header>}>
       <SpaceBetween size="l">
         {rows.map((row, index) => {
           const { group, key } = row;
