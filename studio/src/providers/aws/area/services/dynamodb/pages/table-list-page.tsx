@@ -44,9 +44,9 @@ const REFRESHED = 'Tables refreshed';
 const READING = 'Reading the tables';
 const SELECT_FIRST = 'Select a table first';
 
-/** The resource name column keeps room for 24 characters (`aws-area.md`, entry 4). */
+/** A starting width for empty lists and lists with only short or wrapping names. */
 const NAME_MIN_WIDTH = '28ch';
-const WHOLE_KEY_NAME_LENGTH = 24;
+const WHOLE_NAME_LENGTH = 24;
 
 /** A status is a fixed word after its icon: its column is as wide as the longest ("Creating", "Updating", "Deleting"). */
 const STATUS_MIN_WIDTH = '14ch';
@@ -144,11 +144,21 @@ function keyColumnMinWidth(tables: readonly TableDescription[] | undefined, key:
   let longest = 0;
   for (const table of tables ?? []) {
     const length = [...(table[key]?.name ?? '')].length;
-    if (length <= WHOLE_KEY_NAME_LENGTH) {
+    if (length <= WHOLE_NAME_LENGTH) {
       longest = Math.max(longest, length);
     }
   }
   return `calc(max(${longest}em, ${longest}ic) + 2 * ${spaceScaledL})`;
+}
+
+function TableName({ name }: { name: string }) {
+  const value = <ValueText kind="name" value={name} />;
+  // Let the actual glyphs of a name up to 24 characters set the column's minimum.
+  return [...name].length <= WHOLE_NAME_LENGTH ? (
+    <span style={{ display: 'inline-block', inlineSize: 'max-content' }}>{value}</span>
+  ) : (
+    value
+  );
 }
 
 function KeyCell({ attribute }: { attribute: TableKey | undefined }) {
@@ -310,7 +320,7 @@ export function TableListPage({ connection }: ScreenPageProps) {
       minWidth: NAME_MIN_WIDTH,
       cell: (table) => (
         <Link href={tablePath(table.name)} onFollow={handleFollow}>
-          <ValueText kind="name" value={table.name} />
+          <TableName name={table.name} />
         </Link>
       ),
     },
