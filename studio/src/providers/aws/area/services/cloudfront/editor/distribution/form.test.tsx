@@ -328,8 +328,16 @@ it.each(['Keep editing', 'Escape', 'Close'])('retains the form and restores focu
   const cancel = button('Cancel');
   await user.click(cancel);
   const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
-  if (action === 'Escape') await user.keyboard('{Escape}');
-  else await user.click(within(dialog).getByRole('button', { name: action }));
+  if (action === 'Escape') {
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Keep editing' }), {
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+    });
+  } else {
+    await user.click(within(dialog).getByRole('button', { name: action }));
+  }
+  expect(screen.queryByRole('dialog', { name: 'Discard what you entered?' })).not.toBeInTheDocument();
   await waitFor(() => expect(cancel).toHaveFocus());
   expect(input('Comment')).toHaveValue(CHANGED);
   expect(write).not.toHaveBeenCalled();
@@ -486,7 +494,7 @@ it.each([
 ] as const)('handles missing %s without offering Save', async (part, request) => {
   request.mockRejectedValueOnce(refusal(404, 'NoSuchDistribution'));
   renderApp(EDIT);
-  expect(await screen.findByText(MISSING)).toBeInTheDocument();
+  expect(await screen.findByText(/was not found in your local emulator\./)).toHaveTextContent(MISSING);
   expect(screen.getByRole('link', { name: 'Go to Distributions' })).toHaveAttribute('href', DISTRIBUTIONS_PATH);
   expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
   if (part === 'parent') expect(readConfig).not.toHaveBeenCalled();
@@ -586,7 +594,8 @@ const richSnapshot: DistributionConfig = {
 it('builds a full replacement from the versioned read and preserves masked, duplicate and unoffered values', async () => {
   readConfig.mockResolvedValueOnce(configResponse(richSnapshot));
   await openEdit();
-  press('Custom headers');
+  const firstHeaders = present(screen.getAllByRole('button', { name: 'Custom headers' })[0], 'first origin headers');
+  fireEvent.click(firstHeaders);
   expect(button('Show value for header 1')).toBeInTheDocument();
   expect(screen.queryByDisplayValue('stored-header-value')).not.toBeInTheDocument();
   enter('Comment', CHANGED);
@@ -607,7 +616,10 @@ it('reorders origins and path behaviors and clears selected optional branches wi
   press('Clear logging');
   press('Remove custom error 1');
   press('Save changes');
-  const { Logging: _logging, CustomErrorResponses: _errors, Origins, CacheBehaviors, ...retained } = richSnapshot;
+  const retained = { ...richSnapshot };
+  delete retained.Logging;
+  delete retained.CustomErrorResponses;
+  const { Origins, CacheBehaviors } = richSnapshot;
   expect(writeInput(UpdateDistributionCommand)).toStrictEqual({
     Id: ID,
     IfMatch: ETAG,
@@ -685,8 +697,8 @@ describe.each([
     const pending = hold();
     request.mockReturnValueOnce(pending.promise);
     renderApp(EDIT);
-    expect(await screen.findByText(`Loading ${resource}…`)).toBeInTheDocument();
     await waitFor(() => expect(request).toHaveBeenCalledWith({ Id: ID }, expect.any(AbortSignal)));
+    expect(screen.getByText(`Loading ${resource}…`)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     await act(() => pending.resolve(answer(ID, INITIAL_COMMENT)));
     expect(await screen.findByDisplayValue(INITIAL_COMMENT)).toBeInTheDocument();
@@ -809,10 +821,13 @@ describe.each([
     press(action);
     fireEvent.submit(form);
     expect(write).toHaveBeenCalledTimes(1);
-    expect(main().querySelector('[aria-live="polite"].aws-area-announcer')).toHaveTextContent('Saving…');
+    expect(
+      screen.getByText('Saving…', { selector: '[aria-live="polite"].aws-area-announcer > span' }),
+    ).toBeInTheDocument();
     expect(button('Cancel')).toBeDisabled();
     await act(() => pending.resolve(parent(CREATED)));
-    expect(await screen.findByText(result)).toBeInTheDocument();
+    await heading(id);
+    expect(flash()).toHaveTextContent(result);
   });
 
   it('reports the refused operation and reason, retains inputs and does not retry automatically', async () => {
@@ -904,8 +919,8 @@ describe.each([
     const { router } = await prepare();
     readParent.mockRejectedValueOnce(refusal(400, 'InvalidArgument', 'Detail could not be read'));
     press(action);
-    expect(await screen.findByText('Could not load distribution.')).toBeInTheDocument();
-    expect(screen.getByText('Detail could not be read')).toBeInTheDocument();
+    const failure = await screen.findByText('Could not load distribution.');
+    expect(failure.closest('[role="alert"]')).toHaveTextContent('InvalidArgument: Detail could not be read');
     expect(flash()).toHaveTextContent(result);
     expect(router.state.location.pathname).toBe(distributionPath(id));
     expect(readParent.mock.lastCall?.[0]).toStrictEqual({ Id: id });
