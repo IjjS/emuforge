@@ -205,7 +205,6 @@ const READS = [
     operation: 'ListTagsForResource',
     mock: tagsRead,
     resource: 'tags',
-    current: PRESENT_VALUE,
     other: 'Remove subscription',
     fresh: 'fresh tag value',
     stale: 'stale tag value',
@@ -216,7 +215,6 @@ const READS = [
     operation: 'GetMonitoringSubscription',
     mock: monitoringRead,
     resource: 'monitoring subscription',
-    current: 'Enabled',
     other: 'Add tag',
     fresh: NO_SUBSCRIPTION,
     stale: 'Enabled',
@@ -227,102 +225,99 @@ const READS = [
   },
 ];
 
-describe.each(READS)(
-  '$operation',
-  ({ operation, mock, resource, current, other, fresh, stale, freshReply, staleReply }) => {
-    it('announces loading and leaves the other section usable', async () => {
-      const reply = hold();
-      mock.mockReturnValueOnce(reply.promise);
-      renderApp(DETAIL);
-      expect(await screen.findByText(`Loading ${resource}…`)).toBeVisible();
-      expect(await within(content()).findByRole('button', { name: other })).toBeEnabled();
-      expect(screen.getByText('Distribution configuration')).toBeVisible();
-      await act(() => reply.resolve(staleReply()));
-      expect(await screen.findByText(current)).toBeVisible();
-    });
+describe.each(READS)('$operation', ({ operation, mock, resource, other, fresh, stale, freshReply, staleReply }) => {
+  it('announces loading and leaves the other section usable', async () => {
+    const reply = hold();
+    mock.mockReturnValueOnce(reply.promise);
+    renderApp(DETAIL);
+    expect(await screen.findByText(`Loading ${resource}…`)).toBeVisible();
+    expect(await within(content()).findByRole('button', { name: other })).toBeEnabled();
+    expect(screen.getByText('Distribution configuration')).toBeVisible();
+    await act(() => reply.resolve(staleReply()));
+    expect(await screen.findByText(stale)).toBeVisible();
+  });
 
-    it('reads fresh values when the same distribution is reopened', async () => {
-      mock.mockImplementationOnce(async () => staleReply()).mockImplementationOnce(async () => freshReply());
-      const { router } = renderApp(DETAIL);
-      await screen.findByText(current);
-      await act(() => router.navigate(CLOUDFRONT_PATH));
-      await act(() => router.navigate(DETAIL));
-      expect(await screen.findByText(fresh)).toBeVisible();
-      expect(mock).toHaveBeenCalledTimes(2);
-    });
+  it('reads fresh values when the same distribution is reopened', async () => {
+    mock.mockImplementationOnce(async () => staleReply()).mockImplementationOnce(async () => freshReply());
+    const { router } = renderApp(DETAIL);
+    await screen.findByText(stale);
+    await act(() => router.navigate(CLOUDFRONT_PATH));
+    await act(() => router.navigate(DETAIL));
+    expect(await screen.findByText(fresh)).toBeVisible();
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
 
-    it('ignores an aborted reply that settles after the newer visit', async () => {
-      const earlier = hold();
-      mock.mockReturnValueOnce(earlier.promise).mockImplementationOnce(async () => freshReply());
-      const { router } = renderApp(DETAIL);
-      await screen.findByText(`Loading ${resource}…`);
-      await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
-      await act(() => router.navigate(CLOUDFRONT_PATH));
-      await act(() => router.navigate(DETAIL));
-      await screen.findByText(fresh);
-      await act(() => earlier.resolve(staleReply()));
-      expect(mock.mock.calls[0]?.[1].aborted).toBe(true);
-      expect(screen.getByText(fresh)).toBeVisible();
-      expect(within(content()).queryByText(stale)).not.toBeInTheDocument();
-    });
+  it('ignores an aborted reply that settles after the newer visit', async () => {
+    const earlier = hold();
+    mock.mockReturnValueOnce(earlier.promise).mockImplementationOnce(async () => freshReply());
+    const { router } = renderApp(DETAIL);
+    await screen.findByText(`Loading ${resource}…`);
+    await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+    await act(() => router.navigate(CLOUDFRONT_PATH));
+    await act(() => router.navigate(DETAIL));
+    await screen.findByText(fresh);
+    await act(() => earlier.resolve(staleReply()));
+    expect(mock.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(screen.getByText(fresh)).toBeVisible();
+    expect(within(content()).queryByText(stale)).not.toBeInTheDocument();
+  });
 
-    it.each([
-      {
-        kind: 'denied',
-        error: refusal(403, 'AccessDenied', DENIAL),
-        lines: ['Access denied', `${operation} was refused: ${DENIAL}`],
-      },
-      {
-        kind: 'unsupported',
-        error: refusal(501, 'NotImplemented'),
-        lines: ['Not implemented by the emulator', `501 Not Implemented for ${operation}`],
-      },
-      {
-        kind: 'engine unreachable',
-        error: new TypeError('network error'),
-        lines: ['The EmuForge engine did not answer.', 'Reconnect to the engine and retry.'],
-      },
-      {
-        kind: 'emulator unreachable',
-        error: refusal(503, 'EmulatorUnavailable', 'Local port did not answer'),
-        lines: ['The emulator did not answer.', 'Start the local emulator and retry.', 'Local port did not answer'],
-      },
-      {
-        kind: 'other refusal',
-        error: refusal(400, 'InvalidArgument', 'Rejected by emulator'),
-        lines: [`Could not load ${resource}.`, 'InvalidArgument', 'Rejected by emulator'],
-      },
-      {
-        kind: 'unreadable refusal',
-        error: refusal(404, 'SyntaxError', 'SDK XML decoding failed'),
-        lines: [`Could not load ${resource}.`, 'HTTP 404'],
-      },
-    ])('shows a local $kind failure with R5 details', async ({ error, kind, lines }) => {
-      mock.mockRejectedValueOnce(error);
-      renderApp(DETAIL);
-      const failure =
-        kind === 'unsupported'
-          ? await screen.findByText('Not implemented by the emulator')
-          : await within(await findContent()).findByRole('alert');
-      expect(failure).toBeVisible();
-      for (const line of lines) expect(content()).toHaveTextContent(line);
-      expect(content()).not.toHaveTextContent('SDK XML decoding failed');
-      expect(await within(content()).findByRole('button', { name: other })).toBeEnabled();
-      expect(content()).toHaveTextContent('Distribution configuration');
-      if (kind === 'unsupported')
-        expect(within(content()).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-    });
+  it.each([
+    {
+      kind: 'denied',
+      error: refusal(403, 'AccessDenied', DENIAL),
+      lines: ['Access denied', `${operation} was refused: ${DENIAL}`],
+    },
+    {
+      kind: 'unsupported',
+      error: refusal(501, 'NotImplemented'),
+      lines: ['Not implemented by the emulator', `501 Not Implemented for ${operation}`],
+    },
+    {
+      kind: 'engine unreachable',
+      error: new TypeError('network error'),
+      lines: ['The EmuForge engine did not answer.', 'Reconnect to the engine and retry.'],
+    },
+    {
+      kind: 'emulator unreachable',
+      error: refusal(503, 'EmulatorUnavailable', 'Local port did not answer'),
+      lines: ['The emulator did not answer.', 'Start the local emulator and retry.', 'Local port did not answer'],
+    },
+    {
+      kind: 'other refusal',
+      error: refusal(400, 'InvalidArgument', 'Rejected by emulator'),
+      lines: [`Could not load ${resource}.`, 'InvalidArgument', 'Rejected by emulator'],
+    },
+    {
+      kind: 'unreadable refusal',
+      error: refusal(404, 'SyntaxError', 'SDK XML decoding failed'),
+      lines: [`Could not load ${resource}.`, 'HTTP 404'],
+    },
+  ])('shows a local $kind failure with R5 details', async ({ error, kind, lines }) => {
+    mock.mockRejectedValueOnce(error);
+    renderApp(DETAIL);
+    const failure =
+      kind === 'unsupported'
+        ? await screen.findByText('Not implemented by the emulator')
+        : await within(await findContent()).findByRole('alert');
+    expect(failure).toBeVisible();
+    for (const line of lines) expect(content()).toHaveTextContent(line);
+    expect(content()).not.toHaveTextContent('SDK XML decoding failed');
+    expect(await within(content()).findByRole('button', { name: other })).toBeEnabled();
+    expect(content()).toHaveTextContent('Distribution configuration');
+    if (kind === 'unsupported')
+      expect(within(content()).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
 
-    it('replaces a recoverable failure with the fresh Retry answer', async () => {
-      mock.mockRejectedValueOnce(refusal(503)).mockImplementationOnce(async () => freshReply());
-      renderApp(DETAIL);
-      fireEvent.click(await within(await findContent()).findByRole('button', { name: 'Retry' }));
-      expect(await screen.findByText(fresh)).toBeVisible();
-      expect(within(content()).queryByRole('alert')).not.toBeInTheDocument();
-      expect(mock).toHaveBeenCalledTimes(2);
-    });
-  },
-);
+  it('replaces a recoverable failure with the fresh Retry answer', async () => {
+    mock.mockRejectedValueOnce(refusal(503)).mockImplementationOnce(async () => freshReply());
+    renderApp(DETAIL);
+    fireEvent.click(await within(await findContent()).findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText(fresh)).toBeVisible();
+    expect(within(content()).queryByRole('alert')).not.toBeInTheDocument();
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+});
 
 it.each(['NoSuchDistribution', 'NoSuchResource', 'SyntaxError'])(
   'keeps %s distinct from an absent subscription',
@@ -640,11 +635,13 @@ describe.each([...WRITES, ALIAS])('$name', (action) => {
     write.mockReturnValue(reply.promise);
     const dialog = await openAction(action);
     const submit = button(action.submit, dialog);
+    submit.focus();
     click(action.submit, dialog);
     const form = present(dialog.querySelector('form'), 'action form');
     fireEvent.submit(form);
     expect(within(dialog).getByText(action.announcement)).toBeVisible();
-    expect(submit).toBeDisabled();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(submit).toHaveFocus();
     expect(write).toHaveBeenCalledTimes(1);
     await act(() => reply.resolve({}));
   });

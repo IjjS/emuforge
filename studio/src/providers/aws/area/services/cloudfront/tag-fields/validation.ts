@@ -7,7 +7,8 @@ const TAG_CHARACTERS = /^[\p{L}\p{Z}\p{N}_.:/=+@-]*$/u;
 const ALPHABET_MESSAGE = 'Use letters, numbers, spaces or these characters: _. : / = + - @.';
 
 function checkKey(key: string, used: ReadonlySet<string>): string | undefined {
-  if ([...key].length < 1 || [...key].length > 128) return 'A key must have 1 to 128 characters.';
+  const length = [...key].length;
+  if (length < 1 || length > 128) return 'A key must have 1 to 128 characters.';
   if (!TAG_CHARACTERS.test(key)) return ALPHABET_MESSAGE;
   if (key.toLowerCase().startsWith('aws:')) return 'A key cannot begin with “aws:”.';
   if (used.has(key)) return 'This key is already used.';

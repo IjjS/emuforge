@@ -26,7 +26,7 @@ import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { DETAIL_OPERATIONS } from '../actions/api';
 import { DetailActionDialog, type DetailAction } from '../actions/detail-action-dialog';
-import { DistributionMonitoring, DistributionTags, unavailableReason } from '../actions/detail-sections';
+import { DistributionMonitoring, DistributionTags } from '../actions/detail-sections';
 import {
   useDistributionMonitoring,
   useDistributionTags,
@@ -168,7 +168,9 @@ function DistributionView({
   const retireActionReads = useRetireActionReads();
   const [action, setAction] = useState<DetailAction>();
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(() => new Set());
-  const aliasUnavailable = unavailableReason(DETAIL_OPERATIONS.associateAlias, unavailable);
+  const aliasUnavailable = unavailable.has(DETAIL_OPERATIONS.associateAlias)
+    ? 'AssociateAlias is not implemented by the emulator.'
+    : undefined;
 
   const enabled = reading?.distribution.DistributionConfig?.Enabled;
   let deleteBlocked: string | undefined;
@@ -325,23 +327,23 @@ function DistributionView({
           </SpaceBetween>
         )}
         {sectionsReading !== undefined && (
-          <>
-            <DistributionTags
-              arn={arn}
-              read={tags}
-              connection={connection}
-              writable={sectionsReading.standard}
-              unavailable={unavailable}
-              onAction={setAction}
-            />
-            <DistributionMonitoring
-              read={monitoring}
-              connection={connection}
-              writable={sectionsReading.standard}
-              unavailable={unavailable}
-              onAction={setAction}
-            />
-          </>
+          <DistributionTags
+            arn={arn}
+            read={tags}
+            connection={connection}
+            writable={sectionsReading.standard}
+            unavailable={unavailable}
+            onAction={setAction}
+          />
+        )}
+        {sectionsReading !== undefined && (
+          <DistributionMonitoring
+            read={monitoring}
+            connection={connection}
+            writable={sectionsReading.standard}
+            unavailable={unavailable}
+            onAction={setAction}
+          />
         )}
       </SpaceBetween>
       {action !== undefined && (

@@ -24,7 +24,7 @@ interface SectionProps {
   onAction: (action: DetailAction) => void;
 }
 
-export function unavailableReason(operation: string, unavailable: ReadonlySet<string>) {
+function unavailableReason(operation: string, unavailable: ReadonlySet<string>) {
   return unavailable.has(operation) ? `${operation} is not implemented by the emulator.` : undefined;
 }
 

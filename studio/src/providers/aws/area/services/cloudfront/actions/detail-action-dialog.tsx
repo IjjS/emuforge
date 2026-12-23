@@ -180,7 +180,7 @@ export function DetailActionDialog({
         if (keyError !== undefined) firstField.current?.focus();
         else if (valueError !== undefined) valueField.current?.focus();
         const tag =
-          editingTag && editCheck?.error === undefined && editCheck !== undefined
+          action.kind === 'edit-tag' && editCheck !== undefined && editCheck.error === undefined
             ? { key: action.tag.key, value: editCheck.value }
             : addCheck?.tags[0];
         if (arn === undefined || tag === undefined || addCheck?.limitError !== undefined) return;
@@ -332,7 +332,7 @@ export function DetailActionDialog({
               form={formId}
               formAction="submit"
               loading={pending}
-              disabled={pending || unavailable || endpoint === undefined}
+              disabled={unavailable || endpoint === undefined}
             >
               {action.kind === 'associate-alias' && !confirming ? 'Continue' : submit}
             </Button>
