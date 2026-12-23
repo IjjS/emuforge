@@ -11,6 +11,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import TextFilter, { type TextFilterProps } from '@cloudscape-design/components/text-filter';
+import { spaceScaledL } from '@cloudscape-design/design-tokens';
 import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -138,16 +139,26 @@ function counterText(listing: TableListing): string | undefined {
   return count === undefined ? undefined : `(${String(count.total)}${count.more ? '+' : ''})`;
 }
 
+/** Reserve room for the widest supported glyphs in names up to 24 characters, plus the cell's padding. */
+function keyColumnMinWidth(tables: readonly TableDescription[] | undefined, key: 'partitionKey' | 'sortKey'): string {
+  let longest = 0;
+  for (const table of tables ?? []) {
+    const length = [...(table[key]?.name ?? '')].length;
+    if (length <= WHOLE_KEY_NAME_LENGTH) {
+      longest = Math.max(longest, length);
+    }
+  }
+  return `calc(max(${longest}em, ${longest}ic) + 2 * ${spaceScaledL})`;
+}
+
 function KeyCell({ attribute }: { attribute: TableKey | undefined }) {
   if (attribute === undefined) {
     return NO_VALUE;
   }
   const { name, type } = attribute;
-  const value = <ValueText kind="name" value={name} />;
-  // A short name contributes its actual width to the column. The type can move to the next line.
   return (
     <>
-      {[...name].length <= WHOLE_KEY_NAME_LENGTH ? <span className="aws-area-value-whole">{value}</span> : value}
+      <ValueText kind="name" value={name} />
       {type !== undefined && (
         <>
           {' '}
@@ -319,11 +330,13 @@ export function TableListPage({ connection }: ScreenPageProps) {
     {
       id: 'partitionKey',
       header: 'Partition key',
+      minWidth: keyColumnMinWidth(tables, 'partitionKey'),
       cell: (table) => <KeyCell attribute={table.partitionKey} />,
     },
     {
       id: 'sortKey',
       header: 'Sort key',
+      minWidth: keyColumnMinWidth(tables, 'sortKey'),
       cell: (table) => <KeyCell attribute={table.sortKey} />,
     },
     {
