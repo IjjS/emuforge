@@ -96,6 +96,18 @@ function successFlash() {
   return present(createWrapper().findFlashbar(), 'success Flashbar').getElement();
 }
 
+async function expectMonitoringStatus(status: RealtimeMetricsSubscriptionStatus) {
+  await waitFor(() => {
+    const heading = within(content()).getByRole('heading', { name: 'Monitoring subscription' });
+    const section = present(createWrapper(heading).findClosestContainer(), 'monitoring subscription section');
+    const pairs = present(createWrapper(section.getElement()).findKeyValuePairs(), 'monitoring subscription details');
+    const item = pairs.findItems().find((pair) => pair.findLabel()?.getElement().textContent === 'Status');
+    const value = present(item?.findValue()?.getElement(), 'monitoring status');
+    expect(value).toBeVisible();
+    expect(value.textContent).toBe(status);
+  });
+}
+
 function button(name: string, scope: HTMLElement = content()) {
   return within(scope).getByRole('button', { name });
 }
@@ -170,7 +182,7 @@ it('reads an updated ARN on Refresh and renders monitoring before the sorted tag
   await screen.findByText('prior value');
   click('Refresh');
   expect(await screen.findByText('Refreshed configuration')).toBeVisible();
-  expect(await screen.findByText('Disabled', { selector: '.aws-area-value-whole' })).toBeVisible();
+  await expectMonitoringStatus('Disabled');
   expect(screen.getByText('Loading tags…')).toBeVisible();
   expect(screen.queryByText('prior value')).not.toBeInTheDocument();
   await act(() => delayedTags.resolve(tags(['z', 'last value'], ['A', 'first value'], ['a', 'middle value'])));
@@ -190,7 +202,7 @@ it.each([{ Staging: true }, { ConnectionMode: 'tenant-only' }] satisfies Partial
     parentRead.mockResolvedValue(parent('Specialized distribution', config));
     renderApp(DETAIL);
     expect(await screen.findByText(PRESENT_VALUE)).toBeVisible();
-    expect(await screen.findByText('Enabled', { selector: '.aws-area-value-whole' })).toBeVisible();
+    await expectMonitoringStatus('Enabled');
     expect(screen.getByText('Manage this configuration with the CloudFront API.')).toBeVisible();
     expect(
       within(content()).queryByRole('button', {
@@ -333,7 +345,7 @@ it.each(['NoSuchDistribution', 'NoSuchResource', 'SyntaxError'])(
 it.each(['Enabled', 'Disabled'] as const)('shows actual %s status and removal', async (status) => {
   monitoringRead.mockResolvedValue(monitoring(status));
   renderApp(DETAIL);
-  expect(await screen.findByText(status, { selector: '.aws-area-value-whole' })).toBeVisible();
+  await expectMonitoringStatus(status);
   expect(button('Remove subscription')).toBeEnabled();
   expect(within(content()).queryByRole('button', { name: 'Create subscription' })).not.toBeInTheDocument();
 });
@@ -698,7 +710,7 @@ describe.each([...WRITES, ALIAS])('$name', (action) => {
 async function expectResult(action: RefreshCase) {
   if (action.result === 'Remove subscription') {
     expect(await within(content()).findByRole('button', { name: action.result })).toBeEnabled();
-    expect(await within(content()).findByText('Disabled', { selector: '.aws-area-value-whole' })).toBeVisible();
+    await expectMonitoringStatus('Disabled');
   } else {
     expect(await within(content()).findByText(action.result)).toBeVisible();
   }
