@@ -107,18 +107,20 @@ export function FunctionTags({
   connection,
   name,
   arn,
+  verified,
 }: {
   reading: ReturnType<typeof useFunctionTags>;
   connection: AreaConnection;
   name: string;
   arn: string | undefined;
+  verified: boolean;
 }) {
   const { tags, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
   const [action, setAction] = useState<TagAction>();
   const flash = usePageFlash();
   const reread = useReadAgain(endpoint, name, true);
-  const available = !loading && failure === undefined;
+  const available = verified && !loading && failure === undefined;
   const state = failure === undefined ? undefined : readFailureState(failure, connection, 'tags');
   const code = failure === undefined || failure.kind === 'other' ? undefined : reportedServiceCode(failure);
   const message = failure?.kind === 'not-implemented' ? reportedNotImplementedMessage(failure) : undefined;
@@ -186,6 +188,7 @@ export function FunctionTags({
                 variant="inline-icon"
                 iconName="remove"
                 ariaLabel={`Remove tag ${key}`}
+                disabled={!verified}
                 onClick={() => setAction({ kind: 'remove', key })}
               />
             ),

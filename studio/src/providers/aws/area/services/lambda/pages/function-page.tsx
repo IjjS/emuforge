@@ -182,6 +182,7 @@ function FunctionTabs({
           name={name}
           connection={connection}
           ready={ready}
+          verified={test.verified}
           urlChanges={urlChanges}
           layerChanges={layerChanges}
           tags={tags}
@@ -317,6 +318,9 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     revalidateOnReconnect: true,
   });
   const { read, failure, refresh } = reading;
+  const fn = read?.found === true ? read.function : undefined;
+  const functionScope = JSON.stringify([connection.engineOrigin, name]);
+  const sessionScope = JSON.stringify([functionScope, reading.session]);
   const [network, setNetwork] = useState(() => ({
     online: navigator.onLine,
     revision: 0,
@@ -347,11 +351,22 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     (result !== undefined && result !== reconnect.previous && startedAtOf(result) >= reconnect.at);
   const healthCheckedAfterReconnect = reconnect === undefined || (connected && freshHealth);
   const [readNetworkRevision, setReadNetworkRevision] = useState(0);
+  const [reconnectingConfiguration, setReconnectingConfiguration] = useState<{ scope: string; fn: LambdaFunction }>();
   if (network.online && healthCheckedAfterReconnect && readNetworkRevision !== network.revision) {
     setReadNetworkRevision(network.revision);
+    if (active === 'configuration' && fn !== undefined) {
+      setReconnectingConfiguration({ scope: sessionScope, fn });
+    }
     refresh();
+  } else if (
+    reconnectingConfiguration !== undefined &&
+    (active !== 'configuration' ||
+      reconnectingConfiguration.scope !== sessionScope ||
+      read !== undefined ||
+      failure !== undefined)
+  ) {
+    setReconnectingConfiguration(undefined);
   }
-  const fn = read?.found === true ? read.function : undefined;
   const ready = !isChanging(read);
   const flash = usePageFlash();
   const reread = useReadAgain(connection.engineOrigin, name);
@@ -375,7 +390,6 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, [areaRoot, settledUrlDeletes]);
-  const functionScope = JSON.stringify([connection.engineOrigin, name]);
   // The area remounts this page on a target change. Keep a refused source across tabs on this function's page.
   const [eventSourceDraft, setEventSourceDraft] = useState<{ scope: string; draft?: EventSourceDraft | undefined }>({
     scope: functionScope,
@@ -383,7 +397,6 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
   if (eventSourceDraft.scope !== functionScope) {
     setEventSourceDraft({ scope: functionScope });
   }
-  const sessionScope = JSON.stringify([functionScope, reading.session]);
   const verificationScope = JSON.stringify([sessionScope, network.revision]);
   const tags = useFunctionTags(
     connection.engineOrigin,
@@ -790,6 +803,13 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     }
   };
 
+  // Keep Configuration's editors mounted while a same-session reconnect reads the detail again.
+  // The retained function is for rendering only. Verification and dependent reads use the current detail.
+  const displayedFunction =
+    fn ??
+    (active === 'configuration' && read === undefined && reconnectingConfiguration?.scope === sessionScope
+      ? reconnectingConfiguration.fn
+      : undefined);
   let content;
   if (failureState !== undefined) {
     content = (
@@ -797,7 +817,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
         <ReadFailure state={failureState} onRetry={refresh} />
       </Container>
     );
-  } else if (read === undefined) {
+  } else if (read === undefined && displayedFunction === undefined) {
     content = (
       <Container>
         <Box textAlign="center" color="inherit">
@@ -805,15 +825,15 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
         </Box>
       </Container>
     );
-  } else if (fn === undefined) {
+  } else if (displayedFunction === undefined) {
     content = <NotFound name={name} />;
   } else {
     content = (
       <SpaceBetween size="l">
-        <FunctionOverview fn={fn} />
+        <FunctionOverview fn={displayedFunction} />
         <FunctionTabs
           name={name}
-          fn={fn}
+          fn={displayedFunction}
           connection={connection}
           ready={ready}
           urlChanges={{
