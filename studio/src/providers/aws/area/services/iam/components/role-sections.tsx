@@ -38,8 +38,9 @@ export interface SummarySectionProps {
   editRef: Ref<ButtonProps.Ref>;
 }
 
-/** "Summary" (R5.3): the six pairs in order, and "Service-linked role" under them for such a role. */
+/** "Summary" (R5.3): the available pairs in order, and "Service-linked role" under them for such a role. */
 export function SummarySection({ role, onEdit, editRef }: SummarySectionProps) {
+  const lastActivity = lastActivityText(role.lastUsed);
   return (
     <Container
       header={
@@ -62,7 +63,9 @@ export function SummarySection({ role, onEdit, editRef }: SummarySectionProps) {
           items={[
             { label: 'Creation date', value: <ValueText kind="fixed" value={utcDateText(role.createDate)} /> },
             { label: 'ARN', value: <CopyValue label="ARN" value={role.arn} none={NO_VALUE} /> },
-            { label: 'Last activity', value: <ValueText kind="fixed" value={lastActivityText(role.lastUsed)} /> },
+            ...(lastActivity === NO_VALUE
+              ? []
+              : [{ label: 'Last activity', value: <ValueText kind="fixed" value={lastActivity} /> }]),
             {
               label: 'Maximum session duration',
               value: <ValueText kind="fixed" value={maxSessionDurationText(role.maxSessionDuration)} />,
