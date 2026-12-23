@@ -1509,6 +1509,10 @@ function conditionInput(label: string): HTMLInputElement {
   return within(tabContent()).getByRole('textbox', { name: label });
 }
 
+function politeMessages(message: string): Element[] {
+  return [...tabContent().querySelectorAll('[aria-live="polite"] > span')].filter((node) => text(node) === message);
+}
+
 function typeCondition(label: string, value: string) {
   fireEvent.change(conditionInput(label), { target: { value } });
 }
@@ -1746,6 +1750,44 @@ describe('the filter', () => {
     expect(engine.of('Query')).toHaveLength(0);
   });
 
+  it('focuses the first error on each Run, in key order and then in condition order', async () => {
+    await openTable(BLOBS);
+    segment('Query');
+    choose('Sort key condition', 'between');
+    addCondition();
+    addCondition();
+    chooseCondition('Comparison, condition 1', 'between');
+    chooseCondition('Type, condition 1', 'B');
+    typeCondition('Value, condition 1', 'not base64');
+    typeCondition('Upper bound, condition 1', 'also invalid');
+
+    for (const name of ['id (Binary)', 'part (Binary)', 'part (Binary), upper bound']) {
+      run();
+      expect(errorOf(name)).toContain('Enter a value for');
+      expect(conditionInput(name)).toHaveFocus();
+      expect(engine.of('Query')).toHaveLength(0);
+      type(name, 'AQI=');
+    }
+    for (const [name, correction] of [
+      ['Attribute name, condition 1', 'data'],
+      ['Value, condition 1', 'AQI='],
+      ['Upper bound, condition 1', 'AwQ='],
+      ['Attribute name, condition 2', 'status'],
+    ] as const) {
+      run();
+      expect(conditionInput(name)).toHaveAttribute('aria-invalid', 'true');
+      expect(conditionInput(name)).toHaveFocus();
+      expect(engine.of('Query')).toHaveLength(0);
+      typeCondition(name, correction);
+    }
+
+    onFiltered('Query', () => filteredPage([], 0));
+    run();
+    await waitFor(() => expect(heading()).toBe('Query of blobs, filtered by 2 conditions (0)'));
+    expect(engine.of('Scan')).toHaveLength(1);
+    expect(engine.of('Query')).toHaveLength(1);
+  });
+
   it('"Run" with one condition, then two: the filtered heading; for a query "Query of"; for an index its name', async () => {
     await openTable(ORDERS, [C1, C2]);
     onFiltered('Scan', () => filteredPage([C1], 2));
@@ -1853,18 +1895,92 @@ describe('the filter', () => {
       await filtered([filteredPage([], 25, LAST), filteredPage([], 1, LAST)]);
       await expectSlot([
         'No matching items on this page',
-        'None of the 25 items this page read matches the filter. More items remain: go to the next page.',
+        'None of the 25 items this page read matches the filter. Another page can be requested.',
       ]);
       expect(isDisabled(nextPage())).toBe(false);
 
       fireEvent.click(nextPage());
       await expectSlot([
         'No matching items on this page',
-        'The 1 item this page read does not match the filter. More items remain: go to the next page.',
+        'The 1 item this page read does not match the filter. Another page can be requested.',
       ]);
       expect(engine.of('Scan').at(-1)?.body).toMatchObject({ ExclusiveStartKey: LAST, FilterExpression: '#f0 = :f0' });
       expect(isDisabled(nextPage())).toBe(false);
     });
+
+    it.each(['Scan', 'Query'] as const)(
+      '%s: both next-page actions reuse the same applied request',
+      async (operation) => {
+        const laterKey = { customer: { S: 'c1' }, placed: { N: '2' }, status: { S: 'open' } };
+        const firstKey = { customer: { S: 'c1' }, placed: { N: '1' }, status: { S: 'open' } };
+        await openTable();
+        onFiltered(operation, (body) => {
+          const key = body['ExclusiveStartKey'] as WireItem | undefined;
+          if (key === undefined) {
+            return filteredPage([], 7, firstKey);
+          }
+          if (key['placed']?.N === '1') {
+            return filteredPage([C1], 1, laterKey);
+          }
+          return filteredPage([], operation === 'Scan' ? 0 : 2);
+        });
+        choose('Table or index', 'by-status');
+        if (operation === 'Query') {
+          segment('Query');
+          type('status (String)', 'open');
+        }
+        addCondition();
+        typeCondition('Attribute name, condition 1', 'total');
+        typeCondition('Value, condition 1', 'applied');
+        run();
+        const firstPage = [
+          'No matching items on this page',
+          'None of the 7 items this page read matches the filter. Another page can be requested.',
+        ];
+        await expectSlot(firstPage);
+        const firstRequest = engine.of(operation).at(-1)?.body;
+        expect(firstRequest).toEqual({
+          TableName: 'orders',
+          IndexName: 'by-status',
+          Limit: 25,
+          ...(operation === 'Query' ? { KeyConditionExpression: '#pk = :pk' } : {}),
+          FilterExpression: '#f0 = :f0',
+          ExpressionAttributeNames: { ...(operation === 'Query' ? { '#pk': 'status' } : {}), '#f0': 'total' },
+          ExpressionAttributeValues: {
+            ...(operation === 'Query' ? { ':pk': { S: 'open' } } : {}),
+            ':f0': { S: 'applied' },
+          },
+        });
+        typeCondition('Value, condition 1', 'draft');
+        choose('Table or index', '');
+
+        async function takeNext(button: HTMLButtonElement) {
+          const count = engine.of(operation).length;
+          fireEvent.click(button);
+          await expectFirstCells(['S c1']);
+          const sent = engine
+            .of(operation)
+            .slice(count)
+            .map((request) => request.body);
+          expect(sent).toEqual([{ ...firstRequest, ExclusiveStartKey: firstKey }]);
+          return sent;
+        }
+
+        const inline = await takeNext(within(slot()).getByRole('button', { name: 'Next page' }));
+        itemsTable().findPagination()?.findPreviousPageButton().click();
+        await expectSlot(firstPage);
+        expect(await takeNext(nextPage())).toEqual(inline);
+        fireEvent.click(nextPage());
+        const final =
+          operation === 'Scan'
+            ? ['No more items']
+            : ['No more matching items', 'None of the 2 items this page read matches the filter.'];
+        await expectSlot(final, ['Another page can be requested.']);
+        expect(within(slot()).queryByRole('button', { name: 'Next page' })).toBeNull();
+        expect(isDisabled(nextPage())).toBe(true);
+        expect(heading()).toBe(`${operation} of by-status, filtered by 1 condition (0)`);
+      },
+    );
 
     it('no key on page 1 of a scan: "No item of {target} matches the filter."', async () => {
       await filtered([filteredPage([], 10)]);
@@ -2117,6 +2233,30 @@ describe('the fields and the last run (issue 512, critique final r1)', () => {
     expect(text(requestForm())).toContain(CHANGED);
   });
 
+  it('announces the changed state once per entry, including after applying another run', async () => {
+    await openTable(ORDERS, [C1]);
+    onFiltered('Scan', () => filteredPage([C1], 1));
+    addCondition();
+    typeCondition('Attribute name, condition 1', 'status');
+    run();
+    await expectFirstCells(['S c1']);
+    expect(politeMessages(CHANGED)).toEqual([]);
+
+    typeCondition('Value, condition 1', 'x');
+    expect(politeMessages(CHANGED)).toHaveLength(1);
+    const [first] = politeMessages(CHANGED);
+    typeCondition('Value, condition 1', 'xy');
+    expect(politeMessages(CHANGED)).toHaveLength(1);
+    expect(politeMessages(CHANGED)[0]).toBe(first);
+
+    run();
+    await expectFirstCells(['S c1']);
+    expect(politeMessages(CHANGED)).toEqual([]);
+    typeCondition('Value, condition 1', 'xyz');
+    expect(politeMessages(CHANGED)).toHaveLength(1);
+    expect(politeMessages(CHANGED)[0]).not.toBe(first);
+  });
+
   it('every condition removed while a filter is applied: "No conditions. Run to show every item read." and the changed status', async () => {
     await openTable(ORDERS, [C1, C2]);
     expect(text(requestForm())).toContain('No conditions. Every item read is shown.');
@@ -2136,30 +2276,62 @@ describe('the fields and the last run (issue 512, critique final r1)', () => {
     expect(heading()).toBe('Scan of orders, filtered by 1 condition (1)');
   });
 
-  it('a refused filtered read: its action is "Run", which runs the request as the fields now hold it', async () => {
-    await openTable(ORDERS, [C1]);
-    onFiltered('Scan', (body) =>
-      JSON.stringify(body['ExpressionAttributeValues']).includes('abc')
-        ? refused(400, 'ValidationException', 'The parameter cannot be converted to a numeric value: abc')
-        : filteredPage([C1], 1),
-    );
-    addCondition();
-    typeCondition('Attribute name, condition 1', 'total');
-    chooseCondition('Type, condition 1', 'N');
-    typeCondition('Value, condition 1', 'abc');
-    run();
-    await waitFor(() => {
-      expect(text(slot())).toContain('ValidationException: The parameter cannot be converted to a numeric value: abc');
-    });
-    expect(within(slot()).queryByRole('button', { name: 'Retry' })).toBeNull();
+  it.each(['Scan', 'Query'] as const)(
+    'a refused filtered %s: announces each refusal and applies the current fields',
+    async (operation) => {
+      await openTable(ORDERS, [C1]);
+      onFiltered(operation, (body) =>
+        JSON.stringify(body['ExpressionAttributeValues']).includes('abc')
+          ? refused(400, 'ValidationException', 'The parameter cannot be converted to a numeric value: abc')
+          : filteredPage([C1], 1),
+      );
+      if (operation === 'Query') {
+        segment('Query');
+        type('customer (String)', 'c1');
+      }
+      addCondition();
+      typeCondition('Attribute name, condition 1', 'total');
+      chooseCondition('Type, condition 1', 'N');
+      typeCondition('Value, condition 1', 'abc');
+      run();
+      await waitFor(() => {
+        expect(text(slot())).toContain(
+          'ValidationException: The parameter cannot be converted to a numeric value: abc',
+        );
+      });
+      expect(within(slot()).queryByRole('button', { name: 'Retry' })).toBeNull();
+      const guidance = 'Check the filter conditions and run again.';
+      const announcement = `The items could not be read. ValidationException: The parameter cannot be converted to a numeric value: abc ${guidance}`;
+      expect(within(slot()).getByText(guidance)).toBeVisible();
+      expect(politeMessages(announcement)).toHaveLength(1);
+      const [first] = politeMessages(announcement);
+      const runAgain = () => fireEvent.click(within(slot()).getByRole('button', { name: 'Run' }));
 
-    typeCondition('Value, condition 1', '10');
-    fireEvent.click(within(slot()).getByRole('button', { name: 'Run' }));
+      runAgain();
+      await waitFor(() => {
+        expect(politeMessages(announcement)).toHaveLength(1);
+        expect(politeMessages(announcement)[0]).not.toBe(first);
+      });
+      const [second] = politeMessages(announcement);
+      const attempts = engine.of(operation).length;
+      typeCondition('Attribute name, condition 1', '');
+      runAgain();
+      expect(conditionInput('Attribute name, condition 1')).toHaveFocus();
+      expect(conditionInput('Attribute name, condition 1')).toHaveAttribute('aria-invalid', 'true');
+      expect(engine.of(operation)).toHaveLength(attempts);
+      expect(politeMessages(announcement)[0]).toBe(second);
 
-    await expectFirstCells(['S c1']);
-    expect(engine.of('Scan').at(-1)?.body).toMatchObject({ ExpressionAttributeValues: { ':f0': { N: '10' } } });
-    expect(text(requestForm())).not.toContain(CHANGED);
-  });
+      typeCondition('Attribute name, condition 1', 'total');
+      typeCondition('Value, condition 1', '10');
+      runAgain();
+
+      await expectFirstCells(['S c1']);
+      expect(engine.of(operation)).toHaveLength(attempts + 1);
+      expect(engine.of(operation).at(-1)?.body).toMatchObject({ ExpressionAttributeValues: { ':f0': { N: '10' } } });
+      expect(politeMessages(announcement)).toEqual([]);
+      expect(text(requestForm())).not.toContain(CHANGED);
+    },
+  );
 
   it('a refused read without a filter keeps its "Retry"', async () => {
     engine.on('Scan', () => refused(400, 'ValidationException', 'boom'));

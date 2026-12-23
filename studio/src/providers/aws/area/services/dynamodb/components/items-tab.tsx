@@ -14,11 +14,11 @@ import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 
 import { useAreaModalRoot } from '../../../components/area-modal';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { readFailureState, ReadFailure, type ReadFailureState } from '../../../components/failure-states';
+import { readFailureState, ReadFailure, useAnnouncer, type ReadFailureState } from '../../../components/failure-states';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import { keyOfItem, type Item, type Table as TableDescription } from '../api';
@@ -34,6 +34,7 @@ import {
   keyLabel,
   keysOf,
   PAGE_SIZES,
+  type Applied,
   type ConditionChoice,
   type ItemsExplorer,
 } from './items-explorer';
@@ -50,8 +51,12 @@ const NAME_MIN_WIDTH = '28ch';
 /** Every other attribute's column keeps this floor, so the items scroll inside the table instead of narrowing. */
 const VALUE_MIN_WIDTH = '16ch';
 
-/** The result's columns: the table's partition key and sort key, then every other name on the page by code point. */
-function columnNames(table: TableDescription, items: readonly Item[]): { keys: string[]; others: string[] } {
+const CHANGED = 'Changed since the last run. Run to apply.';
+const FILTER_GUIDANCE = 'Check the filter conditions and run again.';
+const CONTINUATION = 'Another page can be requested.';
+
+/** The table keys, present applied filter attributes, then the remaining names on this page by code point. */
+function columnNames(table: TableDescription, items: readonly Item[], filter: Applied['filter']) {
   const keys = [table.partitionKey?.name, table.sortKey?.name].filter(
     (name): name is string => name !== undefined && name !== '',
   );
@@ -63,7 +68,13 @@ function columnNames(table: TableDescription, items: readonly Item[]): { keys: s
       }
     }
   }
-  return { keys, others: [...others].sort(compareCodePoints) };
+  const filtered: string[] = [];
+  for (const { name } of filter ?? []) {
+    if (others.delete(name)) {
+      filtered.push(name);
+    }
+  }
+  return { keys, others: [...filtered, ...[...others].sort(compareCodePoints)] };
 }
 
 /** A cell: the attribute's type name, then its value as text; an attribute the item lacks is an empty cell. */
@@ -115,15 +126,27 @@ type BodyState =
   | { kind: 'loading' }
   | { kind: 'failure'; failure: ReadFailureState }
   /** The emulator refused a filtered read: its action runs the request as the fields now hold it. */
-  | { kind: 'refused'; failure: ReadFailureState }
-  | { kind: 'none'; title: string; text?: ReactNode };
+  | { kind: 'refused'; failure: ReadFailureState; announcement: string }
+  | { kind: 'none'; title: string; text?: ReactNode; nextPage?: true };
 
 function bodyState(explorer: ItemsExplorer, target: string, connection: AreaConnection): BodyState {
   const { exploration, applied } = explorer;
-  if (exploration.failure !== undefined) {
-    const failure = readFailureState(exploration.failure, connection, 'items');
-    const refused = exploration.failure.kind === 'other' && !failure.recovery && (applied.filter?.length ?? 0) > 0;
-    return { kind: refused ? 'refused' : 'failure', failure };
+  const requestFailure = exploration.failure;
+  if (requestFailure !== undefined) {
+    const failure = readFailureState(requestFailure, connection, 'items');
+    if (
+      requestFailure.kind === 'other' &&
+      !requestFailure.sessionRefused &&
+      !failure.recovery &&
+      (applied.filter?.length ?? 0) > 0
+    ) {
+      const detail =
+        requestFailure.message === undefined
+          ? requestFailure.code
+          : `${requestFailure.code}: ${requestFailure.message}`;
+      return { kind: 'refused', failure, announcement: `${failure.firstText}. ${detail} ${FILTER_GUIDANCE}` };
+    }
+    return { kind: 'failure', failure };
   }
   if (exploration.items === undefined) {
     return { kind: 'loading' };
@@ -154,14 +177,15 @@ function noneOfRead(read: number): string {
     : `None of the ${String(read)} items this page read matches the filter.`;
 }
 
-/** A filtered page that matched none, by whether more remain, its position and the read's kind (design.md). */
+/** A filtered page that matched none, by its continuation, its position and the read's kind (design.md). */
 function filteredNone(exploration: ItemsExplorer['exploration'], kind: 'scan' | 'query', name: ReactNode): BodyState {
   const read = exploration.read ?? 0;
   if (exploration.more) {
     return {
       kind: 'none',
       title: 'No matching items on this page',
-      text: `${noneOfRead(read)} More items remain: go to the next page.`,
+      text: `${noneOfRead(read)} ${CONTINUATION}`,
+      nextPage: true,
     };
   }
   if (exploration.currentPage === 1) {
@@ -188,7 +212,17 @@ function countLine(read: number, matched: number): string {
   return `${reads}, ${matches} the filter.`;
 }
 
-function Body({ state, onRetry, onRun }: { state: BodyState; onRetry: () => void; onRun: () => void }) {
+function Body({
+  state,
+  onRetry,
+  onRun,
+  onNextPage,
+}: {
+  state: BodyState;
+  onRetry: () => void;
+  onRun: () => void;
+  onNextPage: () => void;
+}) {
   switch (state.kind) {
     case 'rows':
     case 'loading':
@@ -196,22 +230,7 @@ function Body({ state, onRetry, onRun }: { state: BodyState; onRetry: () => void
     case 'failure':
       return <ReadFailure state={state.failure} onRetry={onRetry} />;
     case 'refused':
-      // The area's failure state, its action "Run": sending the refused filter again would be refused again.
-      return (
-        <Box textAlign="center" color="inherit">
-          <SpaceBetween size="xxs">
-            <StatusIndicator type={state.failure.type}>{state.failure.first}</StatusIndicator>
-            {state.failure.detail !== undefined && (
-              <Box variant="p" color="inherit">
-                {state.failure.detail}
-              </Box>
-            )}
-          </SpaceBetween>
-          <Box margin={{ top: 's' }}>
-            <Button onClick={onRun}>Run</Button>
-          </Box>
-        </Box>
-      );
+      return <ReadFailure state={state.failure} onRetry={onRun} actionLabel="Run" guidance={FILTER_GUIDANCE} />;
     case 'none':
       return (
         <Box textAlign="center" color="inherit">
@@ -224,6 +243,7 @@ function Body({ state, onRetry, onRun }: { state: BodyState; onRetry: () => void
                 {state.text}
               </Box>
             )}
+            {state.nextPage && <Button onClick={onNextPage}>Next page</Button>}
           </SpaceBetween>
         </Box>
       );
@@ -244,10 +264,12 @@ function targetOptions(table: TableDescription): SelectProps.Option[] {
 interface RequestProps {
   table: TableDescription;
   explorer: ItemsExplorer;
+  formRef: Ref<HTMLFormElement>;
+  onRun: () => void;
 }
 
 /** The request: scan or query, the table or an index, the query's key fields, and "Run". */
-function Request({ table, explorer }: RequestProps) {
+function Request({ table, explorer, formRef, onRun }: RequestProps) {
   const { fields, errors, change } = explorer;
   const run = (
     <Button formAction="submit" variant="primary">
@@ -265,7 +287,7 @@ function Request({ table, explorer }: RequestProps) {
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    explorer.run();
+    onRun();
   };
 
   const handleTarget = ({ detail }: { detail: SelectProps.ChangeDetail }) => {
@@ -276,7 +298,7 @@ function Request({ table, explorer }: RequestProps) {
   };
 
   return (
-    <form onSubmit={handleSubmit} aria-label="Read items">
+    <form ref={formRef} onSubmit={handleSubmit} aria-label="Read items">
       <SpaceBetween size="m">
         <SpaceBetween direction="horizontal" size="m" alignItems="end">
           <FormField label={<span id={readId}>Read</span>}>
@@ -366,7 +388,7 @@ function Request({ table, explorer }: RequestProps) {
         />
         <SpaceBetween direction="horizontal" size="s" alignItems="center">
           {run}
-          {explorer.changed && <StatusIndicator type="info">Changed since the last run. Run to apply.</StatusIndicator>}
+          {explorer.changed && <StatusIndicator type="info">{CHANGED}</StatusIndicator>}
         </SpaceBetween>
       </SpaceBetween>
     </form>
@@ -389,6 +411,33 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
   const editor = useItemEditor(table, connection.engineOrigin);
   const createOpener = useRef<ButtonProps.Ref>(null);
   const [deleting, setDeleting] = useState<Item[]>();
+  const form = useRef<HTMLFormElement>(null);
+  const focusInvalid = useRef(false);
+  useLayoutEffect(() => {
+    if (focusInvalid.current) {
+      focusInvalid.current = false;
+      form.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
+    }
+  }, [explorer.errors]);
+
+  const target = applied.index ?? table.name;
+  const state = bodyState(explorer, target, connection);
+  const [changedAnnouncement, announceChanged] = useAnnouncer();
+  const [wasChanged, setWasChanged] = useState(false);
+  if (explorer.changed !== wasChanged) {
+    setWasChanged(explorer.changed);
+    announceChanged(explorer.changed ? CHANGED : '');
+  }
+  const [refusalAnnouncement, announceRefusal] = useAnnouncer();
+  const [lastRefusal, setLastRefusal] = useState<string>();
+  if (exploration.failureAttempt !== lastRefusal) {
+    setLastRefusal(exploration.failureAttempt);
+    announceRefusal(state.kind === 'refused' ? state.announcement : '');
+  }
+
+  const handleRun = () => {
+    focusInvalid.current = !explorer.run();
+  };
 
   if (unreadable !== undefined) {
     return (
@@ -400,15 +449,13 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
     );
   }
 
-  const target = applied.index ?? table.name;
   const items = exploration.items ?? [];
-  const state = bodyState(explorer, target, connection);
   const filtered = applied.filter?.length ?? 0;
   const count =
     filtered > 0 && state.kind === 'rows' && exploration.items !== undefined
       ? countLine(exploration.read ?? exploration.items.length, exploration.items.length)
       : undefined;
-  const { keys, others } = columnNames(table, items);
+  const { keys, others } = columnNames(table, items, applied.filter);
   const tableKeys = keysOf(table, '');
   const trackBy = (item: Item) => itemKeyId(item, tableKeys);
   // The selected items of the page shown, in the page's order: a selection is of the page it was made on.
@@ -449,6 +496,8 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
 
   return (
     <>
+      {changedAnnouncement}
+      {refusalAnnouncement}
       <Table<Item>
         variant="container"
         items={items}
@@ -469,14 +518,23 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
         wrapLines
         loading={state.kind === 'loading'}
         loadingText="Reading items"
-        empty={<Body state={state} onRetry={exploration.refresh} onRun={explorer.run} />}
+        empty={
+          <Body
+            state={state}
+            onRetry={exploration.refresh}
+            onRun={handleRun}
+            onNextPage={() => {
+              exploration.goToPage(exploration.currentPage + 1);
+            }}
+          />
+        }
         header={
           <Header
             variant="h2"
             description={
               exploration.more ? (
                 <SpaceBetween size="xxs">
-                  <span>Another page can be requested.</span>
+                  <span>{CONTINUATION}</span>
                   {count}
                 </SpaceBetween>
               ) : (
@@ -521,7 +579,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
             {filtered > 0 && `, filtered by ${String(filtered)} ${filtered === 1 ? 'condition' : 'conditions'}`}
           </Header>
         }
-        filter={<Request table={table} explorer={explorer} />}
+        filter={<Request table={table} explorer={explorer} formRef={form} onRun={handleRun} />}
         pagination={
           <Pagination
             currentPageIndex={exploration.currentPage}
