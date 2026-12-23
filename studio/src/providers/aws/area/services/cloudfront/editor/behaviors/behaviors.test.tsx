@@ -1,0 +1,888 @@
+import type {
+  CacheBehavior,
+  CacheBehaviors,
+  DefaultCacheBehavior,
+  EventType,
+  Method,
+  OriginGroup,
+} from '@aws-sdk/client-cloudfront';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { RequestError } from '../../../../../../../lib/aws/request';
+import { NOT_IN_LIST } from '../../../../components/choice-select';
+import type { AreaConnection } from '../../../../components/emulator-line';
+import type { ChoiceOption } from '../../../../components/use-paged-choices';
+import type { HeldChoiceSource } from '../../choices/sources';
+import { createOriginGroupsDraft, createOriginsDraft } from '../origins';
+import { addPathBehavior, counted, MAX_PATH_BEHAVIORS } from './behavior-draft';
+import {
+  behaviorTargets,
+  createDefaultBehaviorDraft,
+  createPathBehaviorsDraft,
+  defaultBehaviorOutput,
+  DefaultBehaviorEditor,
+  hasPathBehaviorErrors,
+  pathBehaviorsOutput,
+  PathBehaviorsEditor,
+  validateDefaultBehavior,
+  validatePathBehaviors,
+  type BehaviorTargets,
+  type PathBehaviorsDraft,
+} from './index';
+
+const { readChoices, listVersions } = vi.hoisted(() => ({ readChoices: vi.fn(), listVersions: vi.fn() }));
+
+vi.mock(import('../../../../components/lambda-version-list'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  listFunctionVersionPage: (_endpoint, parent, marker) => listVersions(parent, marker),
+}));
+
+vi.mock(import('../../choices/sources'), async (importOriginal) => {
+  const actual = await importOriginal();
+  const fixture =
+    (factory: (endpoint: string | undefined) => HeldChoiceSource, operation?: string) =>
+    (endpoint: string | undefined) => {
+      const source = factory(endpoint);
+      return {
+        ...source,
+        read: (_at: string, _text: string, token: string | undefined) =>
+          readChoices(operation ?? source.operation, token),
+      };
+    };
+  return {
+    ...actual,
+    cachePolicyChoices: fixture(actual.cachePolicyChoices),
+    originRequestPolicyChoices: fixture(actual.originRequestPolicyChoices),
+    responseHeadersPolicyChoices: fixture(actual.responseHeadersPolicyChoices),
+    keyGroupChoices: fixture(actual.keyGroupChoices),
+    liveFunctionChoices: fixture(actual.liveFunctionChoices),
+    lambdaFunctionChoices: fixture(actual.lambdaFunctionChoices, 'LambdaListFunctions'),
+    encryptionChoices: fixture(actual.encryptionChoices),
+    realtimeLogChoices: fixture(actual.realtimeLogChoices),
+  };
+});
+
+const connection: AreaConnection = { result: undefined, engineOrigin: 'http://127.0.0.1:9111' };
+const origin = { Id: 'primary', DomainName: 'example.test' };
+const spare = { Id: 'spare', DomainName: 'spare.test' };
+const group: OriginGroup = {
+  Id: 'failover',
+  Members: counted([{ OriginId: 'primary' }, { OriginId: 'spare' }]),
+  FailoverCriteria: { StatusCodes: counted([503]) },
+};
+const origins = createOriginsDraft(counted([origin, spare]));
+const groups = createOriginGroupsDraft(counted([group]));
+const targets = behaviorTargets(origins, groups);
+const CONFIG: DefaultCacheBehavior = {
+  TargetOriginId: 'primary',
+  ViewerProtocolPolicy: 'https-only',
+  CachePolicyId: 'cache-id',
+  Compress: false,
+  SmoothStreaming: false,
+};
+const FORWARDED = {
+  QueryString: true,
+  Cookies: { Forward: 'whitelist' as const, WhitelistedNames: counted(['sid']) },
+  Headers: counted(['Host']),
+  QueryStringCacheKeys: counted(['lang']),
+};
+const LAMBDA_A = 'arn:aws:lambda:us-east-1:000000000000:function:edge';
+const LAMBDA_B = 'arn:aws:lambda:us-east-1:111122223333:function:edge';
+const LIVE = 'arn:aws:cloudfront::000000000000:function/viewer';
+const LOG = 'arn:aws:cloudfront::000000000000:realtime-log-config/requests';
+
+const FIXTURES: Record<string, ChoiceOption[]> = {
+  ListCachePolicies: [{ value: 'cache-id', label: 'cache-id', description: 'Cached · managed · Policy for tests' }],
+  ListOriginRequestPolicies: [
+    { value: 'request-id', label: 'request-id', description: 'Request · custom · Forward headers' },
+  ],
+  ListResponseHeadersPolicies: [
+    { value: 'response-id', label: 'response-id', description: 'Response · managed · Add headers' },
+  ],
+  ListKeyGroups: [
+    { value: 'key-a', label: 'key-a', description: 'First · Public keys' },
+    { value: 'key-b', label: 'key-b', description: 'Second · Other public keys' },
+  ],
+  ListFunctions: [{ value: LIVE, label: LIVE, description: 'viewer · cloudfront-js-2.0' }],
+  LambdaListFunctions: [
+    { value: LAMBDA_A, label: 'edge', description: `${LAMBDA_A} · python3.12 · Edge function` },
+    { value: LAMBDA_B, label: 'edge', description: `${LAMBDA_B} · python3.12 · Other account` },
+  ],
+  ListFieldLevelEncryptionConfigs: [{ value: 'encryption-id', label: 'encryption-id', description: 'Protect fields' }],
+  ListRealtimeLogConfigs: [{ value: LOG, label: LOG, description: 'requests · 25%' }],
+};
+
+type Context = 'default' | 'path';
+interface Fixture {
+  context?: Context;
+  starting?: DefaultCacheBehavior;
+  paths?: CacheBehaviors;
+  choices?: BehaviorTargets;
+}
+
+function mount({ context = 'default', starting, paths, choices = targets }: Fixture = {}) {
+  const saved = vi.fn<(value: DefaultCacheBehavior | CacheBehaviors | undefined) => void>();
+  function Form({ current }: { current: BehaviorTargets }) {
+    const [main, setMain] = useState(() => createDefaultBehaviorDraft(starting));
+    const [ordered, setOrdered] = useState(() =>
+      createPathBehaviorsDraft(
+        paths ?? (context === 'path' && starting ? counted([{ ...starting, PathPattern: '/assets/*' }]) : undefined),
+      ),
+    );
+    const [submitted, setSubmitted] = useState(false);
+    const mainErrors = validateDefaultBehavior(main, current);
+    const pathErrors = validatePathBehaviors(ordered, current);
+    return (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted(true);
+          if (context === 'default' && Object.keys(mainErrors).length === 0) saved(defaultBehaviorOutput(main));
+          if (context === 'path' && !hasPathBehaviorErrors(pathErrors)) saved(pathBehaviorsOutput(ordered));
+        }}
+      >
+        {context === 'default' ? (
+          <DefaultBehaviorEditor
+            draft={main}
+            targets={current}
+            connection={connection}
+            errors={submitted ? mainErrors : undefined}
+            onChange={setMain}
+          />
+        ) : (
+          <PathBehaviorsEditor
+            draft={ordered}
+            targets={current}
+            connection={connection}
+            errors={submitted ? pathErrors : undefined}
+            onChange={setOrdered}
+          />
+        )}
+        <button type="submit">Save changes</button>
+      </form>
+    );
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (current: BehaviorTargets) => (
+    <QueryClientProvider client={client}>
+      <Form current={current} />
+    </QueryClientProvider>
+  );
+  const view = render(tree(choices));
+  return { saved, setTargets: (current: BehaviorTargets) => view.rerender(tree(current)) };
+}
+
+function click(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
+function submit() {
+  click('Save changes');
+}
+
+function field(label: string, index = 0) {
+  const entry = createWrapper(document.body)
+    .findAllFormFields()
+    .filter((item) => item.findLabel()?.getElement().textContent?.trim() === label)[index];
+  if (!entry) throw new Error(`Missing field ${label} (${index})`);
+  return entry;
+}
+
+function select(label: string, index = 0) {
+  const control = createWrapper(field(label, index).getElement()).findSelect();
+  if (!control) throw new Error(`Missing select for ${label}`);
+  return control;
+}
+
+function multi(label: string) {
+  const control = createWrapper(field(label).getElement()).findMultiselect();
+  if (!control) throw new Error(`Missing multiselect for ${label}`);
+  return control;
+}
+
+function enter(label: string, value: string) {
+  const input = createWrapper(field(label).getElement()).findInput()?.findNativeInput().getElement();
+  if (!input) throw new Error(`Missing input for ${label}`);
+  fireEvent.change(input, { target: { value } });
+}
+
+function choose(label: string, value: string, index = 0) {
+  const control = select(label, index);
+  act(() => control.openDropdown());
+  act(() => control.selectOptionByValue(value));
+}
+
+function chooseMany(label: string, values: readonly string[]) {
+  const control = multi(label);
+  act(() => control.openDropdown());
+  for (const value of values) act(() => control.selectOptionByValue(value));
+  act(() => control.closeDropdown());
+}
+
+async function chooseHeld(label: string, value: string) {
+  const control = select(label);
+  await act(async () => control.openDropdown());
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
+  await act(async () => control.selectOptionByValue(value));
+}
+
+function expectOptions(label: string, options: readonly string[], multiple = false) {
+  const control = multiple ? multi(label) : select(label);
+  act(() => control.openDropdown());
+  const dropdown = control.findDropdown();
+  expect(dropdown.findOptions()).toHaveLength(options.length);
+  for (const value of options) {
+    const description = dropdown.findOptionByValue(value)?.findDescription()?.getElement();
+    expect(description).toHaveTextContent(value === '' ? 'Leaves this setting out of the request.' : /^Sends .+\.$/);
+  }
+  act(() => control.closeDropdown());
+}
+
+function savedBehavior(saved: ReturnType<typeof mount>['saved'], context: Context) {
+  const output = saved.mock.lastCall?.[0];
+  return (context === 'path' ? (output as CacheBehaviors | undefined)?.Items?.[0] : output) as
+    DefaultCacheBehavior | undefined;
+}
+
+function openStructureFields() {
+  click('Set allowed methods');
+  click('Set cached methods');
+  click('Set forwarded values');
+  choose('Forward query strings', 'true');
+  choose('Cookie forwarding', 'whitelist');
+  choose('Trusted signers', 'true');
+  choose('Trusted key groups', 'true');
+  click('Add signer');
+  click('Add key group');
+  click('Add CloudFront function');
+  click('Add Lambda function');
+}
+
+function addForwarding() {
+  click('Set forwarded values');
+  choose('Forward query strings', 'false');
+  choose('Cookie forwarding', 'none');
+}
+
+const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'OPTIONS', 'DELETE'];
+const EVENTS: EventType[] = ['viewer-request', 'viewer-response', 'origin-request', 'origin-response'];
+
+beforeEach(() => {
+  readChoices.mockReset().mockImplementation(async (operation) => ({
+    items: FIXTURES[operation as string] ?? [],
+  }));
+  listVersions.mockReset().mockImplementation(async (parent: string) => ({
+    Versions: [{ FunctionArn: `${parent}:1`, Version: '1', Description: 'First published version' }],
+  }));
+});
+
+describe.each(['default', 'path'] as const)('%s behavior', (context) => {
+  function openPath(edit: boolean) {
+    if (context !== 'path') return;
+    click(edit ? 'Path behavior 1' : 'Add path behavior');
+  }
+
+  it.each([false, true])('offers the same required and optional fields and option descriptions (edit=%s)', (edit) => {
+    mount({ context, ...(edit ? { starting: CONFIG } : {}) });
+    openPath(edit);
+    openStructureFields();
+
+    expect(screen.queryByRole('textbox', { name: 'Path pattern' }) !== null).toBe(context === 'path');
+    for (const label of [
+      'Target origin or origin group',
+      'Cache policy',
+      'Origin request policy',
+      'Response headers policy',
+      'Minimum TTL',
+      'Default TTL',
+      'Maximum TTL',
+      'LIVE function 1',
+      'Key group 1',
+      'Lambda function 1',
+      'Published version 1',
+      'Field-level encryption config',
+      'Realtime log config',
+      'Cookie names',
+      'Header names',
+      'Query string keys',
+      'Signer 1',
+    ])
+      expect(field(label).getElement()).toBeVisible();
+    for (const label of [
+      'Quantity',
+      'Items',
+      'TargetOriginId',
+      'Function ARN',
+      'Lambda function ARN',
+      'Caller reference',
+    ]) {
+      expect(screen.queryByText(label, { exact: true })).toBeNull();
+    }
+
+    expectOptions('Viewer protocol policy', ['allow-all', 'https-only', 'redirect-to-https']);
+    for (const label of ['Allowed methods', 'Cached methods']) expectOptions(label, METHODS, true);
+    for (const label of [
+      'Compress',
+      'Smooth streaming',
+      'gRPC',
+      'Trusted signers',
+      'Trusted key groups',
+      'Include body 1',
+    ]) {
+      expectOptions(label, ['', 'true', 'false']);
+    }
+    expectOptions('Forward query strings', ['true', 'false']);
+    expectOptions('Cookie forwarding', ['none', 'all', 'whitelist']);
+    expectOptions('CloudFront function event 1', EVENTS.slice(0, 2));
+    expectOptions('Lambda function event 1', EVENTS);
+  });
+
+  it('shows specific required messages and blocks submitting incomplete fields', () => {
+    const { saved } = mount({ context });
+    openPath(false);
+    click('Set forwarded values');
+    click('Add CloudFront function');
+    click('Add Lambda function');
+    submit();
+    for (const message of [
+      'Choose a target origin or origin group.',
+      'Choose a viewer protocol policy.',
+      'Enter a minimum TTL when no cache policy is selected.',
+      'Choose whether to forward query strings.',
+      'Choose a cookie forwarding mode.',
+      'Choose a LIVE function.',
+      'Choose a CloudFront function event.',
+      'Choose a Lambda function.',
+      'Choose a Lambda function event.',
+    ])
+      expect(screen.getByText(message)).toBeVisible();
+    expect(screen.queryByText('Enter a path pattern.') !== null).toBe(context === 'path');
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it('omits unset structures on create', async () => {
+    const { saved } = mount({ context });
+    openPath(false);
+    if (context === 'path') enter('Path pattern', '*.jpg');
+    choose('Target origin or origin group', 'primary');
+    choose('Viewer protocol policy', 'allow-all');
+    await chooseHeld('Cache policy', 'cache-id');
+    submit();
+    expect(savedBehavior(saved, context)).toStrictEqual({
+      ...(context === 'path' ? { PathPattern: '*.jpg' } : {}),
+      TargetOriginId: 'primary',
+      ViewerProtocolPolicy: 'allow-all',
+      CachePolicyId: 'cache-id',
+    });
+  });
+
+  it('omits cleared settings with their children', () => {
+    const { saved } = mount({
+      context,
+      starting: {
+        ...CONFIG,
+        ForwardedValues: FORWARDED,
+        AllowedMethods: { ...counted(['GET']), CachedMethods: counted(['OPTIONS']) },
+        GrpcConfig: { Enabled: false },
+      },
+    });
+    openPath(true);
+    click('Clear forwarded values');
+    click('Clear allowed methods');
+    choose('gRPC', '');
+    submit();
+    expect(savedBehavior(saved, context)).toStrictEqual({
+      ...CONFIG,
+      ...(context === 'path' ? { PathPattern: '/assets/*' } : {}),
+    });
+  });
+});
+
+describe('path precedence and targets', () => {
+  const first: CacheBehavior = { ...CONFIG, PathPattern: '/first/*', TargetOriginId: 'failover' };
+  const second: CacheBehavior = { ...CONFIG, PathPattern: '/second/*', TargetOriginId: 'spare' };
+
+  it('moves path rows without changing their settings', () => {
+    const { saved } = mount({ context: 'path', paths: counted([first, second]) });
+    click('Path behavior 2');
+    click('Move behavior 2 up');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith(counted([second, first]));
+  });
+
+  it('accepts 74 backed rows and prevents a 75th', () => {
+    const rows = Array.from({ length: MAX_PATH_BEHAVIORS }, (_, index) => ({ ...CONFIG, PathPattern: `/${index}` }));
+    const draft = createPathBehaviorsDraft(counted(rows));
+    expect(hasPathBehaviorErrors(validatePathBehaviors(draft, targets))).toBe(false);
+    expect(pathBehaviorsOutput(draft)).toEqual(counted(rows));
+    expect(addPathBehavior(draft)).toBe(draft);
+    const tooMany: PathBehaviorsDraft = createPathBehaviorsDraft(
+      counted([...rows, { ...CONFIG, PathPattern: '/extra' }]),
+    );
+    expect(validatePathBehaviors(tooMany, targets).list).toBe('Use at most 74 path behaviors.');
+    mount({ context: 'path', paths: counted(rows) });
+    expect(screen.getByRole('button', { name: 'Add path behavior' })).toBeDisabled();
+  });
+
+  it('locks the target until an origin or group is entered', () => {
+    mount({ choices: { options: [], starting: [] } });
+    expect(screen.getByText('Choose an origin or origin group first.')).toBeVisible();
+    expect(select('Target origin or origin group').findTrigger().getElement()).toBeDisabled();
+  });
+
+  it('describes current origins and groups and sends the selected ID', () => {
+    const { saved } = mount({ starting: CONFIG });
+    const control = select('Target origin or origin group');
+    expect(control.findTrigger().getElement()).toHaveTextContent('primary');
+    expect(control.findTrigger().getElement()).toHaveTextContent('example.test');
+    act(() => control.openDropdown());
+    expect(control.findDropdown().findOptionByValue('failover')?.findDescription()?.getElement()).toHaveTextContent(
+      'primary → spare',
+    );
+    act(() => control.selectOptionByValue('failover'));
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({ ...CONFIG, TargetOriginId: 'failover' });
+  });
+
+  it('flags only a removed group reference, retains its ID visibly and restores it when the group returns', () => {
+    const { saved, setTargets } = mount({ context: 'path', paths: counted([first, second]) });
+    click('Path behavior 2');
+    setTargets(behaviorTargets(origins, { ...groups, rows: [] }));
+    const invalid = screen.getByText('Choose a replacement target for this behavior.');
+    expect(invalid).toBeVisible();
+    expect(select('Target origin or origin group', 0).findTrigger().getElement()).toHaveTextContent('failover');
+    expect(select('Target origin or origin group', 1).findTrigger().getElement()).toHaveTextContent('spare');
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+    setTargets(targets);
+    expect(screen.queryByText('Choose a replacement target for this behavior.')).toBeNull();
+    submit();
+    expect(saved).toHaveBeenLastCalledWith(counted([first, second]));
+  });
+
+  it('requires replacement on an origin rename and keeps the choice on a domain change', () => {
+    const { saved, setTargets } = mount({ starting: CONFIG });
+    const row = origins.rows[0];
+    if (row === undefined) throw new Error('Missing starting origin');
+    setTargets(behaviorTargets({ ...origins, rows: [{ ...row, origin: { ...origin, Id: 'renamed' } }] }, groups));
+    expect(screen.getByText('Choose a replacement target for this behavior.')).toBeVisible();
+    choose('Target origin or origin group', 'renamed');
+    setTargets(
+      behaviorTargets(
+        { ...origins, rows: [{ ...row, origin: { Id: 'renamed', DomainName: 'changed.test' } }] },
+        groups,
+      ),
+    );
+    expect(select('Target origin or origin group').findTrigger().getElement()).toHaveTextContent('changed.test');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({ ...CONFIG, TargetOriginId: 'renamed' });
+  });
+
+  it('retains an initially missing external choice until it is replaced', () => {
+    const { saved } = mount({ starting: { ...CONFIG, TargetOriginId: 'external' } });
+    expect(select('Target origin or origin group').findTrigger().getElement()).toHaveTextContent(NOT_IN_LIST);
+    choose('Compress', 'true');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({ ...CONFIG, TargetOriginId: 'external', Compress: true });
+    choose('Target origin or origin group', 'spare');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({ ...CONFIG, TargetOriginId: 'spare', Compress: true });
+  });
+});
+
+describe('caching and trust', () => {
+  it('sends the protocol and method sets with their own counts and distinguishes false from omission', () => {
+    const { saved } = mount({ starting: CONFIG });
+    choose('Viewer protocol policy', 'redirect-to-https');
+    click('Set allowed methods');
+    chooseMany('Allowed methods', METHODS);
+    click('Set cached methods');
+    chooseMany('Cached methods', ['HEAD', 'OPTIONS']);
+    choose('Compress', 'false');
+    choose('Smooth streaming', 'false');
+    choose('gRPC', 'false');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({
+      ...CONFIG,
+      ViewerProtocolPolicy: 'redirect-to-https',
+      GrpcConfig: { Enabled: false },
+      AllowedMethods: { ...counted(METHODS as Method[]), CachedMethods: counted(['HEAD', 'OPTIONS']) },
+    });
+    choose('gRPC', '');
+    submit();
+    expect(savedBehavior(saved, 'default')).not.toHaveProperty('GrpcConfig');
+  });
+
+  it('sends policy IDs and forwarding together, with held encryption and logging', async () => {
+    const { saved } = mount({ starting: { ...CONFIG, CachePolicyId: undefined } });
+    addForwarding();
+    await chooseHeld('Cache policy', 'cache-id');
+    await chooseHeld('Origin request policy', 'request-id');
+    await chooseHeld('Response headers policy', 'response-id');
+    await chooseHeld('Field-level encryption config', 'encryption-id');
+    await chooseHeld('Realtime log config', LOG);
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({
+      ...CONFIG,
+      OriginRequestPolicyId: 'request-id',
+      ResponseHeadersPolicyId: 'response-id',
+      FieldLevelEncryptionId: 'encryption-id',
+      RealtimeLogConfigArn: LOG,
+      ForwardedValues: { QueryString: false, Cookies: { Forward: 'none' } },
+    });
+  });
+
+  it('requires minimum TTL without a cache policy, accepts zero and keeps constraints beside errors', () => {
+    const { saved } = mount({ starting: { ...CONFIG, CachePolicyId: undefined } });
+    addForwarding();
+    const constraint = 'Enter a whole number of at least 0.';
+    for (const label of ['Minimum TTL', 'Default TTL', 'Maximum TTL']) {
+      expect(field(label).findConstraint()?.getElement()).toHaveTextContent(constraint);
+    }
+    submit();
+    expect(screen.getByText('Enter a minimum TTL when no cache policy is selected.')).toBeVisible();
+    expect(saved).not.toHaveBeenCalled();
+    enter('Minimum TTL', '-1');
+    expect(screen.getByText('Enter a nonnegative whole number.')).toBeVisible();
+    expect(field('Minimum TTL').findConstraint()?.getElement()).toHaveTextContent(constraint);
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+    enter('Minimum TTL', '0');
+    submit();
+    expect(savedBehavior(saved, 'default')).toMatchObject({ MinTTL: 0, ForwardedValues: { QueryString: false } });
+  });
+
+  it.each([
+    ['10', '5', '20', 'Default TTL must be greater than or equal to Minimum TTL.'],
+    ['0', '20', '10', 'Maximum TTL must be greater than or equal to Default TTL.'],
+    ['10', '', '5', 'Maximum TTL must be greater than or equal to Minimum TTL.'],
+  ])('rejects unordered TTLs (%s, %s, %s)', (min, def, max, message) => {
+    const { saved } = mount({ starting: CONFIG });
+    enter('Minimum TTL', min);
+    enter('Default TTL', def);
+    enter('Maximum TTL', max);
+    submit();
+    expect(screen.getByText(message)).toBeVisible();
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it.each(['none', 'all', 'whitelist'] as const)(
+    'sends %s cookie forwarding and discards disabled query keys',
+    (mode) => {
+      const { saved } = mount({ starting: { ...CONFIG, ForwardedValues: FORWARDED } });
+      choose('Cookie forwarding', mode);
+      choose('Forward query strings', 'false');
+      submit();
+      expect(savedBehavior(saved, 'default')?.ForwardedValues).toEqual({
+        QueryString: false,
+        Headers: FORWARDED.Headers,
+        Cookies: {
+          Forward: mode,
+          ...(mode === 'whitelist' ? { WhitelistedNames: FORWARDED.Cookies.WhitelistedNames } : {}),
+        },
+      });
+    },
+  );
+
+  it.each([
+    ['cookie name', 'Cookie name', 'WhitelistedNames'],
+    ['header name', 'Header name', 'Headers'],
+    ['query string key', 'Query string key', 'QueryStringCacheKeys'],
+  ] as const)('accepts ten entries and blocks adding an eleventh %s', (item, label, key) => {
+    const { saved } = mount({ starting: CONFIG });
+    click('Set forwarded values');
+    choose('Forward query strings', 'true');
+    choose('Cookie forwarding', 'whitelist');
+    const entries = Array.from({ length: 10 }, (_, index) => `entry-${index + 1}`);
+    for (const [index, value] of entries.entries()) {
+      click(`Add ${item}`);
+      enter(`${label} ${index + 1}`, value);
+    }
+    expect(screen.getByRole('button', { name: `Add ${item}` })).toBeDisabled();
+    submit();
+    const forwarding = savedBehavior(saved, 'default')?.ForwardedValues;
+    expect(key === 'WhitelistedNames' ? forwarding?.Cookies?.[key] : forwarding?.[key]).toStrictEqual(counted(entries));
+  });
+
+  it('requires entries when either kind of trust is enabled, and sends zero when disabled', () => {
+    const { saved } = mount({ starting: CONFIG });
+    choose('Trusted signers', 'true');
+    choose('Trusted key groups', 'true');
+    submit();
+    expect(screen.getAllByText('Enter at least one trusted signer.').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Choose at least one trusted key group.').length).toBeGreaterThan(0);
+    expect(saved).not.toHaveBeenCalled();
+    choose('Trusted signers', 'false');
+    choose('Trusted key groups', 'false');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({
+      ...CONFIG,
+      TrustedSigners: { Enabled: false, ...counted([]) },
+      TrustedKeyGroups: { Enabled: false, ...counted([]) },
+    });
+  });
+
+  it('keeps the order of held key groups and accepts five signers including self', async () => {
+    const { saved } = mount({ starting: CONFIG });
+    choose('Trusted key groups', 'true');
+    choose('Trusted signers', 'true');
+    click('Add key group');
+    await chooseHeld('Key group 1', 'key-b');
+    click('Add key group');
+    await chooseHeld('Key group 2', 'key-a');
+    const signers = ['self', '000000000001', '000000000002', '000000000003', '000000000004'];
+    for (const [index, signer] of signers.entries()) {
+      click('Add signer');
+      enter(`Signer ${index + 1}`, signer);
+    }
+    expect(screen.getByRole('button', { name: 'Add signer' })).toBeDisabled();
+    submit();
+    expect(savedBehavior(saved, 'default')).toMatchObject({
+      TrustedKeyGroups: { Enabled: true, ...counted(['key-b', 'key-a']) },
+      TrustedSigners: { Enabled: true, ...counted(signers) },
+    });
+    choose('Trusted signers', 'false');
+    choose('Trusted key groups', 'false');
+    submit();
+    expect(savedBehavior(saved, 'default')).toMatchObject({
+      TrustedSigners: { Enabled: false, ...counted([]) },
+      TrustedKeyGroups: { Enabled: false, ...counted([]) },
+    });
+  });
+
+  it('retains unfamiliar external combinations, duplicate values and untouched empty wrappers', () => {
+    const start = {
+      ...CONFIG,
+      ForwardedValues: { ...FORWARDED, Cookies: { ...FORWARDED.Cookies, Forward: 'none' as const } },
+      AllowedMethods: { ...counted(['GET', 'GET'] as Method[]), CachedMethods: counted(['OPTIONS'] as Method[]) },
+      OriginRequestPolicyId: 'external-request',
+      FunctionAssociations: { Quantity: 0 },
+    };
+    const { saved } = mount({ starting: start });
+    choose('Smooth streaming', 'true');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({ ...start, SmoothStreaming: true });
+    expect(savedBehavior(saved, 'default')?.ForwardedValues).toBe(start.ForwardedValues);
+    expect(savedBehavior(saved, 'default')?.AllowedMethods).toBe(start.AllowedMethods);
+  });
+});
+
+const LAMBDA_START = { LambdaFunctionARN: `${LAMBDA_A}:1`, EventType: 'viewer-request' as const };
+
+describe('function associations', () => {
+  it('offers only viewer events for a LIVE function and sends the selected ARN and event', async () => {
+    const { saved } = mount({ starting: CONFIG });
+    click('Add CloudFront function');
+    await chooseHeld('LIVE function 1', LIVE);
+    expectOptions('CloudFront function event 1', ['viewer-request', 'viewer-response']);
+    choose('CloudFront function event 1', 'viewer-response');
+    submit();
+    expect(savedBehavior(saved, 'default')?.FunctionAssociations).toStrictEqual(
+      counted([{ FunctionARN: LIVE, EventType: 'viewer-response' }]),
+    );
+  });
+
+  it('locks version until a parent is chosen and skips a latest-only page', async () => {
+    listVersions.mockImplementation(async (parent: string, marker: string | undefined) => {
+      if (marker === undefined)
+        return {
+          Versions: [{ FunctionArn: `${parent}:$LATEST`, Version: '$LATEST' }],
+          NextMarker: 'published',
+        };
+      return {
+        Versions: [{ FunctionArn: `${parent}:2`, Version: '2', Description: 'Second published version' }],
+      };
+    });
+    const { saved } = mount({ starting: CONFIG });
+    click('Add Lambda function');
+    const version = select('Published version 1');
+    expect(version.findTrigger().getElement()).toBeDisabled();
+    expect(screen.getByText('Choose a Lambda function first.')).toBeVisible();
+    expect(listVersions).not.toHaveBeenCalled();
+    await chooseHeld('Lambda function 1', LAMBDA_A);
+    await chooseHeld('Published version 1', `${LAMBDA_A}:2`);
+    expect(listVersions.mock.calls).toEqual([
+      [LAMBDA_A, undefined],
+      [LAMBDA_A, 'published'],
+    ]);
+    choose('Lambda function event 1', 'origin-response');
+    submit();
+    expect(savedBehavior(saved, 'default')?.LambdaFunctionAssociations).toStrictEqual(
+      counted([{ LambdaFunctionARN: `${LAMBDA_A}:2`, EventType: 'origin-response' }]),
+    );
+  });
+
+  it('keeps a missing external function and version together on an unrelated edit', async () => {
+    const missing = 'arn:aws:lambda:eu-west-1:000000000000:function:edge';
+    listVersions.mockResolvedValue({ Versions: [] });
+    const association = { ...LAMBDA_START, LambdaFunctionARN: `${missing}:1` };
+    const { saved } = mount({ starting: { ...CONFIG, LambdaFunctionAssociations: counted([association]) } });
+    for (const [label, identity] of [
+      ['Lambda function 1', missing],
+      ['Published version 1', `${missing}:1`],
+    ] as const) {
+      const control = select(label);
+      await act(async () => control.openDropdown());
+      await waitFor(() => {
+        expect(control.findTrigger().getElement()).toHaveTextContent(NOT_IN_LIST);
+        expect(control.findTrigger().getElement()).toHaveTextContent(identity);
+      });
+      await act(async () => control.closeDropdown());
+    }
+    choose('Compress', 'true');
+    submit();
+    expect(savedBehavior(saved, 'default')?.LambdaFunctionAssociations).toStrictEqual(counted([association]));
+  });
+
+  it('clears a version for an identically named parent in another account and restores it on return', async () => {
+    const { saved } = mount({ starting: { ...CONFIG, LambdaFunctionAssociations: counted([LAMBDA_START]) } });
+    await chooseHeld('Lambda function 1', LAMBDA_B);
+    const replacement = `Choose a replacement published version for ${LAMBDA_B}.`;
+    expect(screen.getByText(replacement)).toBeVisible();
+    expect(select('Published version 1').findTrigger().getElement()).not.toHaveTextContent(`${LAMBDA_A}:1`);
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+    await chooseHeld('Published version 1', `${LAMBDA_B}:1`);
+    submit();
+    expect(savedBehavior(saved, 'default')?.LambdaFunctionAssociations).toStrictEqual(
+      counted([{ ...LAMBDA_START, LambdaFunctionARN: `${LAMBDA_B}:1` }]),
+    );
+    await chooseHeld('Lambda function 1', LAMBDA_A);
+    expect(screen.queryByText(replacement)).toBeNull();
+    submit();
+    expect(savedBehavior(saved, 'default')?.LambdaFunctionAssociations).toStrictEqual(counted([LAMBDA_START]));
+  });
+
+  it('retains the selected full ARN and version when a fresh function read still returns that parent', async () => {
+    const { saved } = mount({ starting: { ...CONFIG, LambdaFunctionAssociations: counted([LAMBDA_START]) } });
+    const control = select('Lambda function 1');
+    await act(async () => control.openDropdown());
+    await waitFor(() => expect(control.findTrigger().getElement()).toHaveTextContent('Edge function'));
+    await act(async () => control.closeDropdown());
+    readChoices.mockResolvedValue({ items: [{ value: LAMBDA_A, label: 'edge', description: 'Updated description' }] });
+    await act(async () => control.openDropdown());
+    await waitFor(() => expect(control.findTrigger().getElement()).toHaveTextContent('Updated description'));
+    await act(async () => control.closeDropdown());
+    expect(readChoices.mock.calls).toEqual([
+      ['LambdaListFunctions', undefined],
+      ['LambdaListFunctions', undefined],
+    ]);
+    expect(select('Published version 1').findTrigger().getElement()).toHaveTextContent(`${LAMBDA_A}:1`);
+    submit();
+    expect(savedBehavior(saved, 'default')?.LambdaFunctionAssociations).toStrictEqual(counted([LAMBDA_START]));
+  });
+
+  it('sends all four events and a repeat in row order with true, false and omitted IncludeBody', async () => {
+    const { saved } = mount({ starting: CONFIG });
+    const inputs = [
+      { EventType: EVENTS[0], body: 'true', parent: LAMBDA_A },
+      { EventType: EVENTS[1], body: 'false', parent: LAMBDA_B },
+      { EventType: EVENTS[2], body: '', parent: LAMBDA_A },
+      { EventType: EVENTS[3], body: 'true', parent: LAMBDA_B },
+      { EventType: EVENTS[0], body: 'false', parent: LAMBDA_A },
+    ];
+    for (const [index, { EventType, body, parent }] of inputs.entries()) {
+      click('Add Lambda function');
+      await chooseHeld(`Lambda function ${index + 1}`, parent);
+      await chooseHeld(`Published version ${index + 1}`, `${parent}:1`);
+      choose(`Lambda function event ${index + 1}`, EventType ?? '');
+      choose(`Include body ${index + 1}`, body);
+    }
+    submit();
+    expect(savedBehavior(saved, 'default')?.LambdaFunctionAssociations).toStrictEqual(
+      counted(
+        inputs.map(({ EventType, body, parent }) => ({
+          EventType,
+          LambdaFunctionARN: `${parent}:1`,
+          ...(body ? { IncludeBody: body === 'true' } : {}),
+        })),
+      ),
+    );
+  });
+
+  it('omits the association structure after the last row is removed', () => {
+    const { saved } = mount({ starting: { ...CONFIG, LambdaFunctionAssociations: counted([LAMBDA_START]) } });
+    click('Remove Lambda function 1');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith(CONFIG);
+  });
+});
+
+const HELD_CONFIG: DefaultCacheBehavior = {
+  ...CONFIG,
+  OriginRequestPolicyId: 'request-id',
+  ResponseHeadersPolicyId: 'response-id',
+  TrustedKeyGroups: { Enabled: true, ...counted(['key-a']) },
+  FunctionAssociations: counted([{ FunctionARN: LIVE, EventType: 'viewer-request' }]),
+  LambdaFunctionAssociations: counted([LAMBDA_START]),
+  FieldLevelEncryptionId: 'encryption-id',
+  RealtimeLogConfigArn: LOG,
+};
+
+describe.each([
+  ['Cache policy', 'ListCachePolicies', 'cache-id', 'Cached · managed · Policy for tests'],
+  ['Origin request policy', 'ListOriginRequestPolicies', 'request-id', 'Request · custom · Forward headers'],
+  ['Response headers policy', 'ListResponseHeadersPolicies', 'response-id', 'Response · managed · Add headers'],
+  ['Key group 1', 'ListKeyGroups', 'key-a', 'First · Public keys'],
+  ['LIVE function 1', 'ListFunctions', LIVE, 'viewer · cloudfront-js-2.0'],
+  ['Lambda function 1', 'LambdaListFunctions', LAMBDA_A, 'Edge function'],
+  ['Published version 1', 'ListVersionsByFunction', `${LAMBDA_A}:1`, 'First published version'],
+  ['Field-level encryption config', 'ListFieldLevelEncryptionConfigs', 'encryption-id', 'Protect fields'],
+  ['Realtime log config', 'ListRealtimeLogConfigs', LOG, 'requests · 25%'],
+] as const)('%s held choices', (label, operation, value, description) => {
+  it('keeps the selected value and shows its listed description', async () => {
+    mount({ starting: HELD_CONFIG });
+    const control = select(label);
+    await act(async () => control.openDropdown());
+    await waitFor(() => expect(control.findTrigger().getElement()).toHaveTextContent(description));
+    expect(control.findDropdown().findOptionByValue(value)).not.toBeNull();
+  });
+
+  it('marks an absent stored value only after the last page and retains it in the output', async () => {
+    if (operation === 'ListVersionsByFunction') {
+      listVersions.mockImplementation(async (parent: string, marker: string | undefined) =>
+        marker === undefined
+          ? { Versions: [{ FunctionArn: `${parent}:2`, Version: '2' }], NextMarker: 'more' }
+          : { Versions: [{ FunctionArn: `${parent}:3`, Version: '3' }] },
+      );
+    } else {
+      readChoices.mockImplementation(async (_operation, token: string | undefined) =>
+        token === undefined
+          ? { items: [{ value: 'other', label: 'Other' }], next: 'more' }
+          : { items: [{ value: 'extra', label: 'Extra' }] },
+      );
+    }
+    const { saved } = mount({ starting: HELD_CONFIG });
+    const control = select(label);
+    await act(async () => control.openDropdown());
+    await screen.findByRole('button', { name: 'Load more' });
+    expect(control.findTrigger().getElement()).not.toHaveTextContent(NOT_IN_LIST);
+    click('Load more');
+    await waitFor(() => expect(control.findTrigger().getElement()).toHaveTextContent(NOT_IN_LIST));
+    expect(control.findTrigger().getElement()).toHaveTextContent(value);
+    await act(async () => control.closeDropdown());
+    choose('Compress', 'true');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({ ...HELD_CONFIG, Compress: true });
+  });
+
+  it('retains the stored value when a lookup fails and offers Retry', async () => {
+    const read = operation === 'ListVersionsByFunction' ? listVersions : readChoices;
+    read.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code: 'Unavailable' }));
+    const { saved } = mount({ starting: HELD_CONFIG });
+    const control = select(label);
+    await act(async () => control.openDropdown());
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(control.findTrigger().getElement()).toHaveTextContent(value);
+    expect(control.findTrigger().getElement()).not.toHaveTextContent(NOT_IN_LIST);
+    await act(async () => fireEvent.click(retry));
+    await waitFor(() => expect(control.findTrigger().getElement()).toHaveTextContent(description));
+    await act(async () => control.closeDropdown());
+    submit();
+    expect(saved).toHaveBeenLastCalledWith(HELD_CONFIG);
+  });
+});
