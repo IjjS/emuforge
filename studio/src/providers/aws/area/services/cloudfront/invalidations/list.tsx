@@ -53,6 +53,8 @@ function BatchTable({
     {
       id: 'created',
       header: 'Created',
+      // Fit a full date with September, a two-digit day and the UTC offset.
+      minWidth: 'calc(40ch + 32px)',
       cell: ({ CreateTime }) => <ValueText kind="fixed" value={creationDateText(CreateTime)} />,
     },
     {
