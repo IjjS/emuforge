@@ -474,14 +474,15 @@ export async function open(page: Page, path: string, name: string): Promise<void
   await expect(h1(page, name), `the h1 "${name}" at ${path}`).toBeVisible({ timeout: 15_000 });
 }
 
+// Sticky headers add a second table. Read the active headings and the data rows from the same snapshot.
+const tableParts = wrapper.findTable();
+const belowTable = (part: { toSelector(): string }) => part.toSelector().slice(tableParts.toSelector().length + 1);
+const columns = belowTable(tableParts.findColumnHeaders());
+const dataRows = belowTable(tableParts.findRows());
+
 /** The column headings of `table` as shown, the selection column (no heading) left out. */
 export async function headersOf(table: Locator): Promise<string[]> {
-  return table.evaluate((root) => {
-    const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-    return [...root.querySelectorAll('table thead tr:first-child > th')]
-      .map((th) => norm(th.textContent))
-      .filter((text) => text !== '');
-  });
+  return (await table.locator(columns).allTextContents()).map((text) => text.replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 
 /**
@@ -490,13 +491,11 @@ export async function headersOf(table: Locator): Promise<string[]> {
  * is not a data row.
  */
 export async function rowsOf(table: Locator): Promise<Record<string, string>[]> {
-  return table.evaluate((root) => {
+  return table.evaluate((root, parts) => {
     const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-    const element = root.querySelector('table');
-    if (element === null) return [];
-    const headers = [...element.querySelectorAll('thead tr:first-child > th')].map((th) => norm(th.textContent));
+    const headers = [...root.querySelectorAll(parts.columns)].map((th) => norm(th.textContent));
     const rows: Record<string, string>[] = [];
-    for (const tr of element.querySelectorAll('tbody > tr')) {
+    for (const tr of root.querySelectorAll(parts.dataRows)) {
       const cells = [...tr.querySelectorAll(':scope > td, :scope > th')];
       if (cells.length !== headers.length) continue;
       const row: Record<string, string> = {};
@@ -507,7 +506,7 @@ export async function rowsOf(table: Locator): Promise<Record<string, string>[]> 
       rows.push(row);
     }
     return rows;
-  });
+  }, { columns, dataRows });
 }
 
 /** Waits until the rows of `table`, mapped by `pick`, equal `want`. */
@@ -523,7 +522,7 @@ export async function expectRows<T>(
 
 /** The data row of `table` whose cells hold every text of `texts`, each as a whole cell's text. */
 export function rowWith(table: Locator, ...texts: string[]): Locator {
-  let row = table.locator('tbody > tr');
+  let row = table.locator(dataRows);
   for (const text of texts) {
     const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     row = row.filter({ has: table.page().locator('td, th', { hasText: new RegExp(`^\\s*${escaped}\\s*$`) }) });

@@ -9,6 +9,7 @@
 
 import { expect, startStack, test } from './support';
 import { ACTION, addressOf } from './support/frame';
+import { formField, openSelect } from './support/form-choices';
 import { Lines } from './support/lines';
 import { checkPrefix } from './support/service-screens';
 import {
@@ -47,7 +48,6 @@ import {
   tableScreen,
   valueOf,
   type Item,
-  optionOf,
 } from './services/dynamodb/dynamodb';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -81,8 +81,7 @@ test('studio.dynamodb-create-a-table-and-its-first-item', async ({ ctx, page }) 
       await main.getByRole('textbox', { name: 'Table name', exact: true }).fill(name, ACTION);
       await main.getByRole('textbox', { name: 'Partition key', exact: true }).fill('pk', ACTION);
       await main.getByRole('textbox', { name: /^Sort key/ }).fill('n', ACTION);
-      await main.getByRole('button', { name: /^Sort key type\b/ }).click(ACTION);
-      await optionOf(page, 'N').click(ACTION);
+      await (await openSelect(formField(main, 'Sort key - optional'))).choose('N');
       await expect(main.getByRole('radio', { name: 'On-demand', exact: true }), 'On-demand at start').toBeChecked();
       await main.getByRole('button', { name: CREATE_TABLE, exact: true }).click(ACTION);
       await expect(page).toHaveURL(addressOf(tablePath(name)), { timeout: 15_000 });
