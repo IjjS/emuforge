@@ -72,6 +72,7 @@ export function FixedField<T extends string>({ label, options, value, onChange, 
       <Select
         options={optional ? [NOT_SET, ...options] : options}
         selectedOption={selected ?? (value !== undefined ? { value, label: value } : optional ? NOT_SET : null)}
+        triggerVariant="option"
         placeholder={`Choose ${label.toLowerCase()}`}
         invalid={Boolean(error)}
         onChange={({ detail }) =>
