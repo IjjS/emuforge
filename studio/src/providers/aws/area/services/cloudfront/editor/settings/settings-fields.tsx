@@ -1,6 +1,8 @@
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
+import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
+import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
@@ -18,6 +20,7 @@ import {
 } from './settings-draft';
 import type { SettingsErrors } from './validation';
 
+const ENABLED_OPTIONS = settings(['true', 'false'] as const, "for the distribution's enabled state");
 const PRICE_CLASSES = settings(
   ['PriceClass_100', 'PriceClass_200', 'PriceClass_All', 'None'] as const,
   'as the price class',
@@ -42,14 +45,21 @@ export function GeneralSettingsEditor({ draft, errors, onChange }: SettingsSecti
     <Container header={<Header variant="h2">General settings</Header>}>
       <SpaceBetween size="m">
         <ColumnLayout columns={2}>
-          <BooleanField
+          <FormField
             label="Enabled"
-            setting="for the distribution's enabled state"
-            value={fields.Enabled}
-            error={errors.Enabled}
-            optional={false}
-            onChange={(value) => onChange(withSettingsField(draft, 'Enabled', value))}
-          />
+            description="Choose true or false. A selection is required."
+            errorText={errors.Enabled}
+          >
+            <Select
+              options={ENABLED_OPTIONS}
+              selectedOption={ENABLED_OPTIONS.find(({ value }) => value === String(fields.Enabled)) ?? null}
+              placeholder="Choose enabled"
+              invalid={Boolean(errors.Enabled)}
+              onChange={({ detail }) =>
+                onChange(withSettingsField(draft, 'Enabled', detail.selectedOption.value === 'true'))
+              }
+            />
+          </FormField>
           <TextField
             label="Comment"
             value={fields.Comment}
