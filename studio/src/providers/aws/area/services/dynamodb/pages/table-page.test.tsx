@@ -10,6 +10,7 @@ import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
+import { useTableListing } from '../queries';
 
 // DynamoDB's table page, S2, rendered inside the area's layout as Studio's frame renders the area, against a fake
 // engine behind the page's `fetch` that answers DynamoDB's JSON 1.0 protocol (issue 496, test-criteria.md, "Unit s3 —
@@ -236,6 +237,7 @@ const USERS = table('users', {
 
 class Connection {
   value: AreaConnection = { result: undefined, engineOrigin: undefined };
+  generation = 0;
   private readonly listeners = new Set<() => void>();
 
   readonly subscribe = (listener: () => void) => {
@@ -254,6 +256,12 @@ class Connection {
         listener();
       }
     });
+  }
+
+  changeTarget() {
+    this.generation += 1;
+    const port = EMULATOR_PORT + this.generation;
+    this.set({ kind: 'connected', checkedAt: Date.now(), emulator: { port, endpoint: `https://127.0.0.1:${port}` } });
   }
 }
 
@@ -280,7 +288,17 @@ let engine: FakeEngine;
 let connection: Connection;
 let engineOrigin: string;
 
-function AreaWithStudioProps() {
+function ConcurrentListing({ endpoint }: { endpoint: string | undefined }) {
+  const listing = useTableListing({ endpoint, connected: true, search: '', pageSize: 25 });
+  return (
+    <output aria-label="Concurrent listing">
+      {listing.tables?.map(({ name, partitionKey }) => `${name}: ${partitionKey?.name ?? ''}`).join(', ') ??
+        'Loading list'}
+    </output>
+  );
+}
+
+function AreaWithStudioProps({ readListing }: { readListing: boolean }) {
   const { pathname } = useLocation();
   const [seen, setSeen] = useState({ pathname, changes: 0 });
   const current = useSyncExternalStore(connection.subscribe, connection.get);
@@ -290,13 +308,17 @@ function AreaWithStudioProps() {
     setSeen({ pathname, changes });
   }
   return (
-    <AwsArea
-      headerSelector="#top-bar"
-      onPageTitle={() => undefined}
-      onContentTarget={() => undefined}
-      routeChanges={changes}
-      connection={current}
-    />
+    <>
+      {readListing && <ConcurrentListing endpoint={current.engineOrigin} />}
+      <AwsArea
+        headerSelector="#top-bar"
+        onPageTitle={() => undefined}
+        onContentTarget={() => undefined}
+        routeChanges={changes}
+        targetGeneration={connection.generation}
+        connection={current}
+      />
+    </>
   );
 }
 
@@ -324,11 +346,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path = '/aws/dynamodb/tables/table/orders') {
+function open(path = '/aws/dynamodb/tables/table/orders', readListing = false) {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
-      { path: '/aws/*', element: <AreaWithStudioProps /> },
+      { path: '/aws/*', element: <AreaWithStudioProps readListing={readListing} /> },
     ],
     { initialEntries: [path] },
   );
@@ -373,8 +395,8 @@ function showTab(id: 'items' | 'details') {
 }
 
 /** "Table details" as label and value text, in their order. */
-function details(): [string, string][] {
-  const pairs = createWrapper(tabContent()).findKeyValuePairs();
+function details(wrapper = createWrapper(tabContent())): [string, string][] {
+  const pairs = wrapper.findKeyValuePairs();
   return (pairs?.findItems() ?? []).map((item) => [
     text(item.findLabel()?.getElement() ?? document.createElement('i')),
     text(item.findValue()?.getElement() ?? document.createElement('i')),
@@ -507,6 +529,259 @@ async function openTable(description: Description = ORDERS, items: WireItem[] = 
   });
   return opened;
 }
+
+describe('the first table reading after creation', () => {
+  const CREATE = '/aws/dynamodb/tables/create';
+  const ADDRESS = '/aws/dynamodb/tables/table/orders';
+  const FLASH = 'Table orders is being created.';
+  const CREATED = table('orders', {
+    TableStatus: 'CREATING',
+    KeySchema: [
+      { AttributeName: 'returned-pk', KeyType: 'HASH' },
+      { AttributeName: 'returned-sk', KeyType: 'RANGE' },
+    ],
+    AttributeDefinitions: [
+      { AttributeName: 'returned-pk', AttributeType: 'B' },
+      { AttributeName: 'returned-sk', AttributeType: 'N' },
+    ],
+  });
+
+  function holdAnswer() {
+    let release: (answer: Answer) => void = () => undefined;
+    const answer = new Promise<Answer>((resolve) => {
+      release = resolve;
+    });
+    return { answer, release: (value: Answer) => act(() => release(value)) };
+  }
+
+  async function submit() {
+    await screen.findByRole('heading', { level: 1, name: 'Create table' });
+    fireEvent.change(screen.getByRole('textbox', { name: /^Table name/ }), { target: { value: 'orders' } });
+    fireEvent.change(screen.getByRole('textbox', { name: /^Partition key/ }), { target: { value: 'form-pk' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create table' }));
+    await screen.findByText(FLASH);
+  }
+
+  function expectOrdinaryLoading() {
+    expect(screen.getByText('Loading table')).toBeInTheDocument();
+    expect(PAGE.findKeyValuePairs()).toBeNull();
+    expect(PAGE.findTabs()).toBeNull();
+  }
+
+  it.each([
+    {
+      description: CREATED,
+      status: 'Creating',
+      sort: 'returned-sk (N)',
+      key: 'returned-pk (B)',
+      capacity: 'On-demand',
+    },
+    {
+      description: table('orders', {
+        TableStatus: 'ACTIVE',
+        BillingModeSummary: undefined,
+        ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 7 },
+      }),
+      status: 'Active',
+      sort: '-',
+      key: 'pk (S)',
+      capacity: 'Provisioned (5 read, 7 write)',
+    },
+  ])('shows the returned $status and $capacity summary while both reads are pending', async (scenario) => {
+    const { description, status, sort, key, capacity } = scenario;
+    const describe = holdAnswer();
+    const ttl = holdAnswer();
+    engine.on('CreateTable', () => ok({ TableDescription: description }));
+    engine.on('DescribeTable', () => describe.answer);
+    engine.on('DescribeTimeToLive', () => ttl.answer);
+    open(CREATE);
+
+    await submit();
+    await waitFor(() => {
+      expect(engine.of('DescribeTable').map(({ body }) => body)).toEqual([{ TableName: 'orders' }]);
+      expect(engine.of('DescribeTimeToLive').map(({ body }) => body)).toEqual([{ TableName: 'orders' }]);
+    });
+    expect(h1()).toHaveTextContent('orders');
+    expect(details(PAGE)).toEqual([
+      ['Status', status],
+      ['Partition key', key],
+      ['Sort key', sort],
+      ['Capacity mode', capacity],
+    ]);
+    expect(PAGE.findTabs()).toBeNull();
+    expect(engine.of('Scan')).toHaveLength(0);
+    expect(engine.of('Query')).toHaveLength(0);
+  });
+
+  it.each(['list first', 'detail first'] as const)(
+    'uses each real reading when its response arrives (%s)',
+    async (order) => {
+      const describe = holdAnswer();
+      const ttl = holdAnswer();
+      const list = holdAnswer();
+      engine.on('CreateTable', () => ok({ TableDescription: CREATED }));
+      engine.on('ListTables', () => (engine.of('ListTables').length === 1 ? ok({ TableNames: [] }) : list.answer));
+      engine.on('DescribeTable', () => (engine.of('DescribeTable').length === 1 ? describe.answer : undefined));
+      engine.on('DescribeTimeToLive', () => ttl.answer);
+      engine.hold(USERS, table('orders'));
+      open(CREATE, true);
+      const listing = screen.getByRole('status', { name: 'Concurrent listing' });
+      await waitFor(() => expect(listing).toBeEmptyDOMElement());
+      await submit();
+      await waitFor(() => {
+        expect(engine.of('ListTables')).toHaveLength(2);
+        expect(engine.of('DescribeTable')).toHaveLength(1);
+        expect(engine.of('DescribeTimeToLive')).toHaveLength(1);
+      });
+
+      async function resolveList() {
+        list.release(ok({ TableNames: ['orders', 'users'] }));
+        await waitFor(() => expect(listing).toHaveTextContent('orders: pk, users: pk'));
+        expect(listing).not.toHaveTextContent('returned-pk');
+      }
+
+      if (order === 'list first') {
+        await resolveList();
+        expect(details(PAGE)).toContainEqual(['Partition key', 'returned-pk (B)']);
+        ttl.release(ok({ TimeToLiveDescription: { TimeToLiveStatus: 'ENABLED', AttributeName: 'expiry' } }));
+      }
+      describe.release(ok({ Table: ORDERS }));
+      if (order === 'detail first') {
+        expect(details(PAGE)).toContainEqual(['Partition key', 'returned-pk (B)']);
+        ttl.release(ok({ TimeToLiveDescription: { TimeToLiveStatus: 'ENABLED', AttributeName: 'expiry' } }));
+      }
+      await screen.findByRole('tab', { name: 'Details' });
+      showTab('details');
+      expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+      expect(details()).toContainEqual(['Time to live', 'On: expiry']);
+      if (order === 'detail first') {
+        await resolveList();
+        expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+      }
+      expect(screen.queryByText('returned-pk (B)')).toBeNull();
+      expect(screen.getByText(FLASH)).toBeInTheDocument();
+      expect(engine.of('DescribeTable')).toHaveLength(3);
+      expect(engine.of('DescribeTimeToLive')).toHaveLength(1);
+    },
+  );
+
+  it('continues reading a real Creating table to Active without reloading', async () => {
+    const first = holdAnswer();
+    const active = holdAnswer();
+    engine.hold(ORDERS);
+    engine.on('CreateTable', () => ok({ TableDescription: CREATED }));
+    engine.on('DescribeTable', () => (engine.of('DescribeTable').length === 1 ? first.answer : active.answer));
+    open(CREATE);
+    await submit();
+    expect(engine.of('Scan')).toHaveLength(0);
+
+    first.release(ok({ Table: { ...ORDERS, TableStatus: 'CREATING' } }));
+    await screen.findByText('The table is being created. Its items can be read once it is active.');
+    showTab('details');
+    expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+    expect(details()).toContainEqual(['Status', 'Creating']);
+    await waitFor(() => expect(engine.of('DescribeTable')).toHaveLength(2));
+    expect(engine.of('Scan')).toHaveLength(0);
+
+    active.release(ok({ Table: ORDERS }));
+    await waitFor(() => expect(details()).toContainEqual(['Status', 'Active']));
+    await waitFor(() => expect(engine.of('Scan')).toHaveLength(1));
+    expect(screen.getByText(FLASH)).toBeInTheDocument();
+  });
+
+  it.each(['missing', 'failed'] as const)('replaces the preview when the first real reading is %s', async (outcome) => {
+    const first = holdAnswer();
+    const retry = holdAnswer();
+    engine.hold(ORDERS);
+    engine.on('CreateTable', () => ok({ TableDescription: CREATED }));
+    engine.on('DescribeTable', () => (engine.of('DescribeTable').length === 1 ? first.answer : retry.answer));
+    const { router } = open(CREATE);
+    await submit();
+    expect(details(PAGE)).toContainEqual(['Status', 'Creating']);
+
+    if (outcome === 'missing') {
+      first.release(refused(400, 'ResourceNotFoundException', 'gone'));
+      await waitFor(() => expect(document.body).toHaveTextContent('No table named orders'));
+      expect(PAGE.findKeyValuePairs()).toBeNull();
+      const content = PAGE.findContentLayout()?.getElement() as HTMLElement;
+      expect(within(content).getByRole('link', { name: 'Tables' })).toHaveAttribute('href', '/aws/dynamodb/tables');
+      expect(engine.of('Scan')).toHaveLength(0);
+    } else {
+      first.release(refused(400, 'ValidationException', 'cannot describe this table'));
+      const retryButton = await screen.findByRole('button', { name: 'Retry' });
+      expect(PAGE.findContentLayout()?.getElement()).toHaveTextContent(
+        'ValidationException: cannot describe this table',
+      );
+      expect(PAGE.findKeyValuePairs()).toBeNull();
+      fireEvent.click(retryButton);
+      expectOrdinaryLoading();
+      retry.release(ok({ Table: ORDERS }));
+      await screen.findByRole('tab', { name: 'Details' });
+      showTab('details');
+      expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+    }
+    expect(router.state.location.pathname).toBe(ADDRESS);
+    expect(screen.getByText(FLASH)).toBeInTheDocument();
+  });
+
+  it.each([undefined, { TableName: 'orders' }, { ...CREATED, TableName: 'different' }])(
+    'loads ordinarily after a successful create with an unusable description (%j)',
+    async (description) => {
+      engine.on('CreateTable', () => ok({ TableDescription: description }));
+      engine.on('DescribeTable', () => holdAnswer().answer);
+      open(CREATE);
+      await submit();
+      expectOrdinaryLoading();
+    },
+  );
+
+  it('loads ordinarily on a direct address', async () => {
+    engine.on('DescribeTable', () => holdAnswer().answer);
+    open(ADDRESS);
+    await screen.findByText('Loading table');
+    expectOrdinaryLoading();
+    expect(screen.queryByText(FLASH)).toBeNull();
+  });
+
+  it.each(['another table and back', 'reload', 'target change'] as const)(
+    'retires the pending summary on %s and ignores the old answer',
+    async (change) => {
+      const old = holdAnswer();
+      const current = holdAnswer();
+      engine.hold(ORDERS);
+      engine.on('CreateTable', () => ok({ TableDescription: CREATED }));
+      engine.on('DescribeTable', () => (engine.of('DescribeTable').length === 1 ? old.answer : current.answer));
+      const { router, unmount } = open(CREATE);
+      await submit();
+      await waitFor(() => expect(engine.of('DescribeTable')).toHaveLength(1));
+      expect(details(PAGE)).toContainEqual(['Status', 'Creating']);
+
+      if (change === 'another table and back') {
+        await act(() => router.navigate('/aws/dynamodb/tables/table/different'));
+        expect(h1()).toHaveTextContent('different');
+        expectOrdinaryLoading();
+        await act(() => router.navigate(ADDRESS));
+      } else if (change === 'reload') {
+        unmount();
+        open(ADDRESS);
+      } else {
+        connection.changeTarget();
+      }
+      await screen.findByText('Loading table');
+      expectOrdinaryLoading();
+      expect(screen.queryByText(FLASH)).toBeNull();
+
+      old.release(ok({ Table: CREATED }));
+      await waitFor(() => expect(engine.of('DescribeTable').length).toBeGreaterThan(1));
+      expectOrdinaryLoading();
+      expect(engine.of('Scan')).toHaveLength(0);
+      current.release(ok({ Table: ORDERS }));
+      await screen.findByRole('tab', { name: 'Details' });
+      showTab('details');
+      expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+    },
+  );
+});
 
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1171,6 +1446,54 @@ describe('"Delete table"', () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain('Table orders is being deleted.');
     });
+  });
+
+  it('explains protection, permits an exact match and displays the real refusal', async () => {
+    const { router } = await openTable(USERS);
+    engine.on('DeleteTable', () => refused(400, 'ValidationException', 'Deletion protection is enabled.'));
+
+    fireEvent.click(headerButton('Delete table'));
+    const beforeCancel = await screen.findByRole('dialog', { name: 'Delete users?' });
+    const warning = createWrapper(beforeCancel).findAlert();
+    expect(warning?.findContent().getElement()).toHaveTextContent(
+      'Deletion protection is on for users. The emulator refuses to delete it while it is on. ' +
+        'To turn off deletion protection, use a tool connected to your local emulator to call UpdateTable with DeletionProtectionEnabled set to false.',
+    );
+    fireEvent.click(within(beforeCancel).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(engine.of('DeleteTable')).toHaveLength(0);
+
+    fireEvent.click(headerButton('Delete table'));
+    const opened = await screen.findByRole('dialog', { name: 'Delete users?' });
+    expect(PAGE.findModal()?.getElement()).toBe(opened);
+    const dialog = within(opened);
+    const confirm = dialog.getByRole('button', { name: 'Delete' });
+    const name = dialog.getByRole('textbox', { name: 'To confirm, type “users” in the field.' });
+    fireEvent.change(name, { target: { value: 'Users' } });
+    expect(isDisabled(confirm)).toBe(true);
+    fireEvent.change(name, { target: { value: 'users' } });
+    expect(isDisabled(confirm)).toBe(false);
+    fireEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(PAGE.findFlashbar()?.getElement()).toHaveTextContent(
+        'ValidationException: Deletion protection is enabled.',
+      );
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(engine.of('DeleteTable').map(({ body }) => body)).toEqual([{ TableName: 'users' }]);
+    expect(engine.of('UpdateTable')).toHaveLength(0);
+    expect(router.state.location.pathname).toBe('/aws/dynamodb/tables/table/users');
+    expect(screen.queryByText('Table users is being deleted.')).toBeNull();
+  });
+
+  it.each([false, undefined])('omits guidance when protection is %s', async (protection) => {
+    await openTable({ ...ORDERS, DeletionProtectionEnabled: protection });
+
+    fireEvent.click(headerButton('Delete table'));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete orders?' });
+    expect(createWrapper(dialog).findAlert()).toBeNull();
+    expect(dialog).not.toHaveTextContent('UpdateTable');
   });
 });
 

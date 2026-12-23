@@ -22,9 +22,9 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import type { Table as TableDescription } from '../api';
+import type { Table as TableDescription, TableKey } from '../api';
 import { DeleteTableDialog, type TableToDelete } from '../components/delete-table-dialog';
-import { capacityText, CREATE_TABLE_PATH, indexesText, keyText, NO_VALUE, statusText, tablePath } from '../format';
+import { capacityText, CREATE_TABLE_PATH, indexesText, NO_VALUE, statusText, tablePath } from '../format';
 import { useTableListing, type TableListing } from '../queries';
 
 // DynamoDB's table list, S1 (issue 496, design.md task 1 and task 5): the emulator's tables a page at a time on
@@ -43,8 +43,9 @@ const REFRESHED = 'Tables refreshed';
 const READING = 'Reading the tables';
 const SELECT_FIRST = 'Select a table first';
 
-/** A table's name, and a key's name with its type, keeps room for 24 characters (`aws-area.md`, entry 4). */
+/** The resource name column keeps room for 24 characters (`aws-area.md`, entry 4). */
 const NAME_MIN_WIDTH = '28ch';
+const WHOLE_KEY_NAME_LENGTH = 24;
 
 /** A status is a fixed word after its icon: its column is as wide as the longest ("Creating", "Updating", "Deleting"). */
 const STATUS_MIN_WIDTH = '14ch';
@@ -135,6 +136,26 @@ function TableBody({ state, onCreate, onClearSearch, onRetry }: TableBodyProps) 
 function counterText(listing: TableListing): string | undefined {
   const { count } = listing;
   return count === undefined ? undefined : `(${String(count.total)}${count.more ? '+' : ''})`;
+}
+
+function KeyCell({ attribute }: { attribute: TableKey | undefined }) {
+  if (attribute === undefined) {
+    return NO_VALUE;
+  }
+  const { name, type } = attribute;
+  const value = <ValueText kind="name" value={name} />;
+  // A short name contributes its actual width to the column. The type can move to the next line.
+  return (
+    <>
+      {[...name].length <= WHOLE_KEY_NAME_LENGTH ? <span className="aws-area-value-whole">{value}</span> : value}
+      {type !== undefined && (
+        <>
+          {' '}
+          <ValueText kind="fixed" value={`(${type})`} />
+        </>
+      )}
+    </>
+  );
 }
 
 /**
@@ -298,14 +319,12 @@ export function TableListPage({ connection }: ScreenPageProps) {
     {
       id: 'partitionKey',
       header: 'Partition key',
-      minWidth: NAME_MIN_WIDTH,
-      cell: (table) => <ValueText kind="name" value={keyText(table.partitionKey)} none={NO_VALUE} />,
+      cell: (table) => <KeyCell attribute={table.partitionKey} />,
     },
     {
       id: 'sortKey',
       header: 'Sort key',
-      minWidth: NAME_MIN_WIDTH,
-      cell: (table) => <ValueText kind="name" value={keyText(table.sortKey)} none={NO_VALUE} />,
+      cell: (table) => <KeyCell attribute={table.sortKey} />,
     },
     {
       id: 'indexes',
@@ -315,7 +334,8 @@ export function TableListPage({ connection }: ScreenPageProps) {
     {
       id: 'capacity',
       header: 'Capacity mode',
-      cell: (table) => <ValueText kind="text" value={capacityText(table.capacity)} />,
+      minWidth: '15ch',
+      cell: (table) => <ValueText kind="fixed" value={capacityText(table.capacity)} />,
     },
   ];
 

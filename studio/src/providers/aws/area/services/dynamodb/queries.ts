@@ -626,8 +626,8 @@ export interface TableCreation {
   create: (table: NewTable) => void;
   /** It is in flight. */
   pending: boolean;
-  /** The name of the table the emulator accepted; `undefined` until it did. */
-  created: string | undefined;
+  /** The accepted name and the emulator's description, if given. */
+  created: { name: string; description: Table | undefined } | undefined;
   /** Why the last attempt failed; `undefined` while none did. */
   failure: RequestFailure | undefined;
 }
@@ -636,10 +636,10 @@ export interface TableCreation {
 export function useCreateTable(endpoint: string | undefined): TableCreation {
   const mutation = useAction(
     endpoint,
-    async (at: string, table: NewTable, signal: AbortSignal) => {
-      await createTable(at, table, signal);
-      return table.name;
-    },
+    async (at: string, table: NewTable, signal: AbortSignal) => ({
+      name: table.name,
+      description: await createTable(at, table, signal),
+    }),
     'success',
   );
   const { mutate, isPending, data, error } = mutation;
