@@ -84,18 +84,24 @@ export function FixedField<T extends string>({ label, options, value, onChange, 
 
 export function FixedMultiField<T extends string>({
   label,
+  placeholder = `Choose ${label.toLowerCase()}`,
   options,
   values,
   onChange,
   error,
-}: Field & { options: readonly Option<T>[]; values: readonly T[]; onChange: (values: T[]) => void }) {
+}: Field & {
+  placeholder?: string;
+  options: readonly Option<T>[];
+  values: readonly T[];
+  onChange: (values: T[]) => void;
+}) {
   const known = values.map((value) => options.find((option) => option.value === value) ?? { value, label: value });
   return (
     <FormField label={label} errorText={error}>
       <Multiselect
         options={options}
         selectedOptions={known}
-        placeholder={`Choose ${label.toLowerCase()}`}
+        placeholder={placeholder}
         invalid={Boolean(error)}
         deselectAriaLabel={(option) => `Remove ${option.label ?? ''}`}
         onChange={({ detail }) => {

@@ -539,6 +539,7 @@ describe('origins', () => {
     expectOptions('Origin protocol policy', ['http-only', 'match-viewer', 'https-only']);
     expectOptions('IP address type', ['', 'ipv4', 'ipv6', 'dualstack']);
     toggle('Set origin SSL protocols');
+    expect(screen.getByText('Choose origin SSL protocols')).toBeVisible();
     expectOptions('Origin SSL protocols', ['SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2'], true);
     openSection('Connection and Origin Shield');
     expectOptions('Origin Shield', ['', 'true', 'false']);
