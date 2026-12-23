@@ -13,7 +13,7 @@ import type { AreaConnection } from '../../../../components/emulator-line';
 import { FixedField, NumberField, TextField } from './fields';
 import { CustomFields, S3BucketField, S3Fields, VpcFields } from './kind-fields';
 import { withReferenceRows } from './local-references';
-import { OriginSection } from './origin-section';
+import { OriginRowSection } from './origin-row-section';
 import {
   MAX_HEADERS,
   MAX_ORIGINS,
@@ -71,7 +71,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
     >
       <SpaceBetween size="l">
         {rows.map((row, index) => (
-          <OriginSection
+          <OriginRowSection
             key={row.key}
             headerText={`Origin ${index + 1}`}
             defaultExpanded
@@ -110,7 +110,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
               errors={errors?.rows[row.key]}
               onChange={(value) => handleRows(rows.map((each) => (each.key === row.key ? value : each)))}
             />
-          </OriginSection>
+          </OriginRowSection>
         ))}
         <FormField errorText={errors?.list}>
           <Button
@@ -175,7 +175,7 @@ function OriginFields(props: OriginFieldsProps) {
       {kind === 'custom' && <CustomFields {...props} />}
       {kind === 's3' && <S3Fields {...props} />}
       {kind === 'vpc' && <VpcFields {...props} />}
-      <OriginSection
+      <OriginRowSection
         headerText="Connection and Origin Shield"
         invalid={Boolean(
           errors?.attempts ||
@@ -235,10 +235,10 @@ function OriginFields(props: OriginFieldsProps) {
             />
           )}
         </SpaceBetween>
-      </OriginSection>
-      <OriginSection headerText="Custom headers" invalid={Boolean(errors?.headers || errors?.headerRows)}>
+      </OriginRowSection>
+      <OriginRowSection headerText="Custom headers" invalid={Boolean(errors?.headers || errors?.headerRows)}>
         <CustomHeaders row={row} errors={errors} onChange={onChange} />
-      </OriginSection>
+      </OriginRowSection>
     </SpaceBetween>
   );
 }

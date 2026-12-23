@@ -24,7 +24,7 @@ import {
   type OriginGroupsErrors,
 } from './groups-draft';
 import { withReferenceRows } from './local-references';
-import { OriginSection } from './origin-section';
+import { OriginRowSection } from './origin-row-section';
 import { withField, type OriginsDraft } from './origins-draft';
 
 const SELECTION = [
@@ -64,7 +64,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
             handleRows(rows.map((each) => (each.key === key ? { ...each, group: value } : each)));
           };
           return (
-            <OriginSection
+            <OriginRowSection
               key={key}
               headerText={`Origin group ${index + 1}`}
               defaultExpanded
@@ -119,7 +119,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
                   onChange={(value) => handleGroup(withField(group, 'SelectionCriteria', value))}
                 />
               </SpaceBetween>
-            </OriginSection>
+            </OriginRowSection>
           );
         })}
         <Button formAction="none" onClick={() => handleRows([...rows, newOriginGroup()])}>
