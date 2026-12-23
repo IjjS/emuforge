@@ -2,23 +2,37 @@ import type { DistributionSummary } from '@aws-sdk/client-cloudfront';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
+import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
 import { creationDateText } from '../../../components/format-date';
+import { NameText } from '../../../components/name-text';
 import { useShowsResources } from '../../../components/page-resources';
+import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import { DISTRIBUTIONS_TITLE } from '../paths';
+import { distributionPath, DISTRIBUTIONS_TITLE } from '../paths';
 import { useDistributionListing } from '../queries';
 import { CloudFrontReadFailure } from './read-failure';
+
+function DistributionLink({ id }: { id: string | undefined }) {
+  const follow = useFollow();
+  return id ? (
+    <Link href={distributionPath(id)} onFollow={follow}>
+      <NameText name={id} />
+    </Link>
+  ) : (
+    '-'
+  );
+}
 
 const columns: TableProps.ColumnDefinition<DistributionSummary>[] = [
   {
     id: 'id',
     header: 'ID',
     isRowHeader: true,
-    cell: ({ Id }) => <ValueText kind="name" value={Id} none="-" />,
+    cell: ({ Id }) => <DistributionLink id={Id} />,
   },
   {
     id: 'domain',
