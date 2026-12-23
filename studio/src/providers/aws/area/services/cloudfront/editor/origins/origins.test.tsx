@@ -208,6 +208,13 @@ beforeEach(() => {
 });
 
 describe('origins', () => {
+  it('shows the origin requirement and optional groups before submit', () => {
+    mount();
+
+    expect(screen.getByText('At least one origin is required.')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Origin groups - optional' })).toBeVisible();
+  });
+
   it('retains duplicate IDs and exact external domains and structures when another setting changes', () => {
     const before = origins(
       origin('duplicate', 'https://UPPER/local?one', {
