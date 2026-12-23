@@ -303,6 +303,9 @@ describe('R6 settings sections', () => {
 
   it('requires an explicit Enabled selection', () => {
     const saved = mount();
+    expect(field('Enabled').findDescription()?.getElement()).toHaveTextContent(
+      'Choose true or false. A selection is required.',
+    );
     submit();
     expectError('Enabled', 'Choose whether to enable the distribution.');
     expect(saved).not.toHaveBeenCalled();

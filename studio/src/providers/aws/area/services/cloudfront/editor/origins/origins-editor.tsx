@@ -60,7 +60,13 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
   };
 
   return (
-    <Container header={<Header variant="h2">Origins</Header>}>
+    <Container
+      header={
+        <Header variant="h2" description="At least one origin is required.">
+          Origins
+        </Header>
+      }
+    >
       <SpaceBetween size="l">
         {rows.map((row, index) => (
           <ExpandableSection
