@@ -4,6 +4,7 @@ import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
 import { creationDateText } from '../../../components/format-date';
@@ -12,7 +13,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import { distributionPath, DISTRIBUTIONS_TITLE } from '../paths';
+import { CREATE_DISTRIBUTION_PATH, distributionPath, DISTRIBUTIONS_TITLE } from '../paths';
 import { useDistributionListing } from '../queries';
 import { CloudFrontReadFailure } from './read-failure';
 
@@ -75,6 +76,7 @@ const columns: TableProps.ColumnDefinition<DistributionSummary>[] = [
 
 export function DistributionsPage({ connection }: ScreenPageProps) {
   useShowsResources('distributions');
+  const follow = useFollow();
   const listing = useDistributionListing(connection.engineOrigin);
 
   return (
@@ -103,12 +105,17 @@ export function DistributionsPage({ connection }: ScreenPageProps) {
         <Header
           variant="awsui-h1-sticky"
           actions={
-            <Button
-              iconName="refresh"
-              ariaLabel="Refresh"
-              onClick={listing.refreshFromStart}
-              disabled={listing.failure?.kind === 'not-implemented'}
-            />
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                onClick={listing.refreshFromStart}
+                disabled={listing.failure?.kind === 'not-implemented'}
+              />
+              <Button href={CREATE_DISTRIBUTION_PATH} onFollow={follow} variant="primary">
+                Create distribution
+              </Button>
+            </SpaceBetween>
           }
         >
           {DISTRIBUTIONS_TITLE}

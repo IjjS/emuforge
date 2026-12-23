@@ -35,7 +35,7 @@ import {
 } from '../actions/queries';
 import type { DistributionRead } from '../api';
 import { CloudFrontReadFailure } from '../list/read-failure';
-import { DISTRIBUTIONS_PATH } from '../paths';
+import { DISTRIBUTIONS_PATH, editDistributionPath } from '../paths';
 import { useDistribution } from '../queries';
 import { DistributionConfiguration } from './configuration';
 import {
@@ -44,7 +44,8 @@ import {
   isDistributionNotDisabled,
   isDistributionVersionConflict,
 } from './delete-api';
-import { useRetireDeletedDistributionReads } from './delete-queries';
+import { useRetireDistributionReads } from './delete-queries';
+import { MANAGE_WITH_API, VERSION_CHANGED } from './messages';
 
 type FoundDistribution = Extract<DistributionRead, { found: true }>;
 
@@ -62,8 +63,6 @@ interface DistributionPageProps extends ScreenPageProps {
 
 const DISABLE_FIRST = 'Disable this distribution before deleting it.';
 const REFRESH_FIRST = 'Refresh to check the distribution before trying again.';
-const MANAGE_WITH_API = 'Manage this configuration with the CloudFront API.';
-const VERSION_CHANGED = 'The distribution changed. Reload it before saving or deleting.';
 
 function enabledText(value: boolean | undefined) {
   if (value === undefined) return '-';
@@ -149,7 +148,7 @@ function DistributionView({
   const reading = read.value?.found ? read.value : undefined;
   const auxiliary = reading === undefined ? undefined : { id, connection, reading };
   const pageSignal = usePageSignal();
-  const retireReads = useRetireDeletedDistributionReads();
+  const retireReads = useRetireDistributionReads();
   const follow = useFollow();
   const flash = usePageFlash();
   const [announcement, announce] = useAnnouncer();
@@ -261,6 +260,11 @@ function DistributionView({
                 disabled={pending || read.failure?.kind === 'not-implemented'}
                 onClick={handleRefresh}
               />
+              {reading?.standard && (
+                <Button href={editDistributionPath(id)} onFollow={follow} disabled={pending}>
+                  Edit
+                </Button>
+              )}
               {auxiliary !== undefined && AdditionalActions !== undefined && <AdditionalActions {...auxiliary} />}
               {sectionsReading?.standard && (
                 <Button
