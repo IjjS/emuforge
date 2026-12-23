@@ -9,7 +9,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 
 import { refusalMessage, type RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
@@ -48,18 +48,6 @@ import { useRetireDistributionReads } from './delete-queries';
 import { distributionModeReason, MANAGE_WITH_API, VERSION_CHANGED } from './messages';
 
 type FoundDistribution = Extract<DistributionRead, { found: true }>;
-
-export interface DistributionAuxiliaryProps {
-  id: string;
-  connection: AreaConnection;
-  reading: FoundDistribution;
-}
-
-interface DistributionPageProps extends ScreenPageProps {
-  // Mounted only for a successful parent read. Refresh retires the old sections and their queries with that read.
-  AuxiliarySections?: ComponentType<DistributionAuxiliaryProps>;
-  AdditionalActions?: ComponentType<DistributionAuxiliaryProps>;
-}
 
 const DISABLE_FIRST = 'Disable this distribution before deleting it.';
 const REFRESH_FIRST = 'Refresh to check the distribution before trying again.';
@@ -141,16 +129,10 @@ function deleteFeedback(failure: RequestFailure, endpoint: string): FlashItem {
   }
 }
 
-function DistributionView({
-  connection,
-  id,
-  AuxiliarySections,
-  AdditionalActions,
-}: Omit<DistributionPageProps, 'params'> & { id: string }) {
+function DistributionView({ connection, id }: { connection: AreaConnection; id: string }) {
   const endpoint = connection.engineOrigin;
   const read = useDistribution(endpoint, id);
   const reading = read.value?.found ? read.value : undefined;
-  const auxiliary = reading === undefined ? undefined : { id, connection, reading };
   const pageSignal = usePageSignal();
   const retireReads = useRetireDistributionReads();
   const follow = useFollow();
@@ -276,7 +258,6 @@ function DistributionView({
                   Invalidations
                 </Button>
               )}
-              {auxiliary !== undefined && AdditionalActions !== undefined && <AdditionalActions {...auxiliary} />}
               {sectionsReading?.standard && (
                 <Button
                   disabled={aliasUnavailable !== undefined}
@@ -374,7 +355,6 @@ function DistributionView({
           />
         )}
         {reading !== undefined && <DistributionConfiguration distribution={reading.distribution} />}
-        {auxiliary !== undefined && AuxiliarySections !== undefined && <AuxiliarySections {...auxiliary} />}
       </SpaceBetween>
       {action !== undefined && (
         <DetailActionDialog
@@ -413,8 +393,8 @@ function DistributionView({
   );
 }
 
-export function DistributionPage({ params, ...props }: DistributionPageProps) {
+export function DistributionPage({ params, connection }: ScreenPageProps) {
   useShowsResources('distributions');
   const id = params.id ?? '';
-  return <DistributionView key={JSON.stringify([id, props.connection.engineOrigin])} id={id} {...props} />;
+  return <DistributionView key={JSON.stringify([id, connection.engineOrigin])} id={id} connection={connection} />;
 }

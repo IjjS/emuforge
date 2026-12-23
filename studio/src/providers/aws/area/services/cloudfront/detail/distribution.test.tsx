@@ -568,31 +568,45 @@ it('uses a dash without a copy action for absent data', async () => {
   }
 });
 
-it('masks both headers, toggles only one and masks the refreshed configuration again', async () => {
+it('describes each masked header control and resets independent visibility on refresh', async () => {
   read
     .mockResolvedValueOnce(richDistribution())
     .mockResolvedValueOnce(distribution({ ...richConfig, Comment: 'Updated externally' }, {}, 'new-version'));
-  renderApp(DETAIL);
-  const [first, second] = await screen.findAllByRole('button', { name: 'Show value' });
-  expect(first).toBeDefined();
-  expect(second).toBeDefined();
-  expect(screen.queryByText('secret-first')).not.toBeInTheDocument();
-  expect(screen.queryByText('secret-second')).not.toBeInTheDocument();
-  fireEvent.click(present(first, 'First custom header toggle'));
+  const { container } = renderApp(DETAIL);
+  const first = { name: 'Show value', description: 'X-External-First' };
+  const second = { name: 'Show value', description: 'X-External-Second' };
+  const firstToggle = await screen.findByRole('button', first);
+  const secondToggle = screen.getByRole('button', second);
+  expect(screen.getAllByText('Hidden value')).toHaveLength(2);
+  for (const mask of screen.getAllByText('Hidden value')) {
+    expect(mask.closest('[aria-hidden="true"]')).toBeNull();
+  }
+  for (const bullets of screen.getAllByText('••••••••')) {
+    expect(bullets).toHaveAttribute('aria-hidden', 'true');
+  }
+  expect(container.innerHTML).not.toMatch(/secret-first|secret-second/);
+
+  fireEvent.click(firstToggle);
   expect(screen.getByText('secret-first')).toBeVisible();
-  expect(screen.queryByText('secret-second')).not.toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: 'Show value' })).toEqual([second]);
-  click('Hide value');
-  expect(screen.queryByText('secret-first')).not.toBeInTheDocument();
-  fireEvent.click(present(second, 'Second custom header toggle'));
+  expect(container.innerHTML).not.toContain('secret-second');
+  expect(screen.getAllByRole('button', { name: 'Show value' })).toEqual([secondToggle]);
+  expect(screen.getAllByText('Hidden value')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Hide value', description: first.description }));
+  expect(container.innerHTML).not.toMatch(/secret-first|secret-second/);
+  expect(screen.getByRole('button', first)).toBe(firstToggle);
+
+  fireEvent.click(secondToggle);
   expect(screen.getByText('secret-second')).toBeVisible();
+  expect(container.innerHTML).not.toContain('secret-first');
+  expect(screen.getByRole('button', { name: 'Hide value', description: second.description })).toBe(secondToggle);
   click('Refresh');
   expect(await screen.findByText('Updated externally')).toBeInTheDocument();
   expect(screen.getByText('new-version')).toBeInTheDocument();
   expect(screen.queryByText(ETAG)).not.toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: 'Show value' })).toHaveLength(2);
-  expect(screen.queryByText('secret-first')).not.toBeInTheDocument();
-  expect(screen.queryByText('secret-second')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', first)).toBeVisible();
+  expect(screen.getByRole('button', second)).toBeVisible();
+  expect(screen.getAllByText('Hidden value')).toHaveLength(2);
+  expect(container.innerHTML).not.toMatch(/secret-first|secret-second/);
   expect(read.mock.calls.map(([input]) => input)).toStrictEqual([{ Id: ID }, { Id: ID }]);
 });
 
