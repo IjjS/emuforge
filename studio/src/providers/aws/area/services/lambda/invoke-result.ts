@@ -29,7 +29,7 @@ export type InvokeOutcome =
   /** 200 with `FunctionError` (4b): its value beside the words. */
   | { kind: 'function-error'; words: string; functionError: string; response: string; log: string }
   /** An answer of the emulator that refuses the invoke (4c): no response, no log. */
-  | { kind: 'refused'; words: string; detail: OutcomeDetail }
+  | { kind: 'refused'; words: string; detail: OutcomeDetail; explanations?: readonly string[] }
   /** No answer of the emulator (4d): what did not answer; no response, no log. */
   | { kind: 'no-answer'; words: string; detail: OutcomeDetail };
 
@@ -107,9 +107,22 @@ export function failureOutcome(failure: RequestFailure): InvokeOutcome {
 export function invokeOutcome(
   data: InvokeAnswer | undefined,
   error: RequestFailure | undefined,
+  reservationExplanations?: readonly string[],
 ): InvokeOutcome | undefined {
   if (error !== undefined) {
-    return failureOutcome(error);
+    const outcome = failureOutcome(error);
+    return outcome.kind === 'refused' && reservationExplanations !== undefined
+      ? { ...outcome, explanations: reservationExplanations }
+      : outcome;
   }
   return data === undefined ? undefined : answerOutcome(data);
+}
+
+/** A confirmed reservation refusal is announced with the original service code and message. */
+export function invocationAnnouncement(outcome: InvokeOutcome | undefined): string | undefined {
+  if (outcome?.kind !== 'refused' || outcome.explanations === undefined || outcome.detail.kind !== 'code') {
+    return outcome?.words;
+  }
+  const { code, message } = outcome.detail;
+  return [`${outcome.words}. ${code}.`, message, ...outcome.explanations].filter(Boolean).join(' ');
 }

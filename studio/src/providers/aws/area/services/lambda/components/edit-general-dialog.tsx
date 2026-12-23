@@ -42,6 +42,11 @@ export function EditGeneralDialog({
   onClose,
   connection = { engineOrigin, result: undefined },
 }: EditDialogProps) {
+  const [starting] = useState(() => ({
+    description: fn.description ?? '',
+    memory: fn.memorySize,
+    timeout: fn.timeout,
+  }));
   const [startingStorage] = useState(fn.ephemeralStorage);
   const [startingRole] = useState(fn.role);
   const [startingNetwork] = useState<LambdaNetwork>(() => ({
@@ -59,9 +64,9 @@ export function EditGeneralDialog({
   const networkChanged =
     !sameNetworkChoices(network.subnets, startingNetwork.subnets) ||
     !sameNetworkChoices(network.securityGroups, startingNetwork.securityGroups);
-  const [description, setDescription] = useState(fn.description ?? '');
-  const [memory, setMemory] = useState(numberText(fn.memorySize));
-  const [timeout, setTimeoutText] = useState(numberText(fn.timeout));
+  const [description, setDescription] = useState(starting.description);
+  const [memory, setMemory] = useState(numberText(starting.memory));
+  const [timeout, setTimeoutText] = useState(numberText(starting.timeout));
   const [errors, setErrors] = useState<{ description?: string; memory?: string; timeout?: string; storage?: string }>(
     {},
   );
@@ -90,9 +95,19 @@ export function EditGeneralDialog({
     if (pending || !ready) {
       return;
     }
-    const checkedDescription = checkDescription(description);
-    const checkedMemory = checkMemory(memory);
-    const checkedTimeout = checkTimeout(timeout);
+    const roleChanged = role?.arn !== undefined && role.arn !== startingRole;
+    const checkedDescription =
+      !roleChanged || description !== starting.description
+        ? checkDescription(description)
+        : { value: starting.description, error: undefined };
+    const checkedMemory =
+      !roleChanged || memory !== numberText(starting.memory)
+        ? checkMemory(memory)
+        : { value: starting.memory, error: undefined };
+    const checkedTimeout =
+      !roleChanged || timeout !== numberText(starting.timeout)
+        ? checkTimeout(timeout)
+        : { value: starting.timeout, error: undefined };
     const checkedStorage = storage === numberText(startingStorage) ? undefined : checkEphemeralStorage(storage);
     const missingGroups = networkChanged && network.subnets.length > 0 && network.securityGroups.length === 0;
     setGroupError(missingGroups ? 'Choose at least one security group for the subnets.' : undefined);
@@ -125,12 +140,17 @@ export function EditGeneralDialog({
     setFailure(undefined);
     update.mutate(
       {
-        description: checkedDescription.value,
-        memorySize: checkedMemory.value,
-        timeout: checkedTimeout.value,
+        ...(checkedDescription.value !== undefined &&
+          (!roleChanged || checkedDescription.value !== starting.description) && {
+            description: checkedDescription.value,
+          }),
+        ...(checkedMemory.value !== undefined &&
+          (!roleChanged || checkedMemory.value !== starting.memory) && { memorySize: checkedMemory.value }),
+        ...(checkedTimeout.value !== undefined &&
+          (!roleChanged || checkedTimeout.value !== starting.timeout) && { timeout: checkedTimeout.value }),
         ...(checkedStorage?.value !== undefined &&
           checkedStorage.value !== startingStorage && { ephemeralStorage: checkedStorage.value }),
-        ...(role?.arn !== undefined && role.arn !== startingRole && { role: role.arn }),
+        ...(roleChanged && { role: role.arn }),
         ...(networkChanged && {
           vpcConfig: {
             subnetIds: network.subnets.map(({ id }) => id),

@@ -23,10 +23,13 @@
 # Time, as the first trial run took it (run 43861083645, nothing cached): preparing 1.2 minutes, the engine
 # steps 0.6, the Studio steps 0.7, integration 8.7. The longest measured all-service integration step took
 # 25m 42s in run 45826367803. The 75-minute bound is more than twice that time and allows for the 35 checks
-# added since that run and two more services in development. Studio unit tests finished in 806 s in run
-# 45976016323 and reached the 900 s limit in run 45978884774 on the same Studio tree. The 125-minute job bound
-# allows 75 minutes for integration, 30 minutes for studio-unit, and 20 minutes for the remaining steps,
-# which took under 10 minutes in the measured runs.
+# added since that run and two more services in development. The step studio-unit (issue 837) takes 18 to 20
+# minutes on an ordinary runner and 29 to about 33 on a slow one: runs 50988204156 and 51065442101 took 29m 10s
+# and 28m 58s, and runs 51021731611 and 51086596493 were cut at 30 minutes after 873 of 945 and 744 of 965 test
+# files, at a pace that would have ended them at about 31 and 33 minutes. Its 90-minute bound is at least twice
+# the longest time, in whole half hours, the rule of `full.yml`. The 185-minute job bound allows 75 minutes for
+# integration, 90 minutes for studio-unit, and 20 minutes for the remaining steps, which took under 10 minutes in
+# the measured runs.
 name: main
 
 on:
@@ -40,7 +43,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 125
+    timeout-minutes: 185
     env:
       AWS_EC2_METADATA_DISABLED: "true"
     steps:
@@ -156,7 +159,7 @@ jobs:
 
       - name: studio-unit
         if: ${{ !cancelled() }}
-        timeout-minutes: 30
+        timeout-minutes: 90
         working-directory: studio
         run: ../.github/ci run -- bun run test:unit --fsModuleCache=false
 

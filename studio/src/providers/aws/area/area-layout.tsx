@@ -21,7 +21,7 @@ import { EmulatorLineAndNotice } from './components/local-notice';
 import { nameIdentity } from './components/name-identity';
 import { HandOverNoteContext, PageFlashContext } from './components/page-flash';
 import { PageHelpContext } from './components/page-help';
-import { PageResourcesContext, type PageResources } from './components/page-resources';
+import { PageResourcesContext, PageTitleContext, type PageResources } from './components/page-resources';
 import { screenCrumbs } from './screen-paths';
 import { useAreaFlash } from './components/use-area-flash';
 import { useFollow } from './components/use-follow';
@@ -94,7 +94,12 @@ const AREA_CRUMBS: BreadcrumbGroupProps.Item[] = [
  * `EmuForge > AWS > <service's crumb> > …`; the last crumb is the current page, which Cloudscape shows as no link,
  * whatever address a screen gave it (issue 386, R4.6).
  */
-function breadcrumbs(page: AreaPage, pathname: string, query: URLSearchParams): BreadcrumbGroupProps.Item[] {
+function breadcrumbs(
+  page: AreaPage,
+  pathname: string,
+  query: URLSearchParams,
+  loadedTitle: string | undefined,
+): BreadcrumbGroupProps.Item[] {
   switch (page.kind) {
     case 'index':
       return AREA_CRUMBS;
@@ -105,7 +110,7 @@ function breadcrumbs(page: AreaPage, pathname: string, query: URLSearchParams): 
         ...AREA_CRUMBS,
         { text: page.service.crumb, href: servicePath(page.service) },
         ...crumbs.map(({ text, href }, index) => ({
-          text,
+          text: index === crumbs.length - 1 ? (loadedTitle ?? text) : text,
           href: index === crumbs.length - 1 ? pathname : (href ?? pathname),
         })),
       ];
@@ -243,7 +248,23 @@ export function AreaLayout({
   useModalReport(root, onModal);
 
   const page = useMemo(() => areaPage(pathname), [pathname]);
-  const title = nameIdentity(areaPageTitle(page, query));
+  // A resource name belongs to this route and connection, including when the user returns to the same path.
+  const titleVisit = useMemo(
+    () => ({ pathname, search, routeChanges, targetGeneration, endpoint: connection.engineOrigin }),
+    [pathname, search, routeChanges, targetGeneration, connection.engineOrigin],
+  );
+  const [pageTitle, setPageTitle] = useState<{ visit: typeof titleVisit; text: string }>();
+  const reportPageTitle = useCallback(
+    (text: string | undefined) => {
+      setPageTitle((current) => {
+        if (text !== undefined) return { visit: titleVisit, text };
+        return current?.visit === titleVisit ? undefined : current;
+      });
+    },
+    [titleVisit],
+  );
+  const loadedTitle = pageTitle?.visit === titleVisit ? pageTitle.text : undefined;
+  const title = nameIdentity(loadedTitle ?? areaPageTitle(page, query));
   useEffect(() => {
     onPageTitle(title);
   }, [onPageTitle, title]);
@@ -356,7 +377,7 @@ export function AreaLayout({
             ariaLabels={helpOpen ? APP_LAYOUT_LABELS_HELP_OPEN : APP_LAYOUT_LABELS}
             breadcrumbs={
               <BreadcrumbGroup
-                items={breadcrumbs(page, pathname, query).map((crumb) => ({
+                items={breadcrumbs(page, pathname, query, loadedTitle).map((crumb) => ({
                   ...crumb,
                   text: nameIdentity(crumb.text),
                 }))}
@@ -390,12 +411,14 @@ export function AreaLayout({
                           <HandOverNoteContext value={flash.note}>
                             <PageHelpContext value={openHelp}>
                               {/* One page per target: a change of target mounts it again (issue 486, R3). */}
-                              <PageContent
-                                key={targetGeneration}
-                                page={page}
-                                pathname={pathname}
-                                connection={connection}
-                              />
+                              <PageTitleContext value={reportPageTitle}>
+                                <PageContent
+                                  key={targetGeneration}
+                                  page={page}
+                                  pathname={pathname}
+                                  connection={connection}
+                                />
+                              </PageTitleContext>
                             </PageHelpContext>
                           </HandOverNoteContext>
                         </PageFlashContext>

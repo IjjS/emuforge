@@ -106,7 +106,7 @@ export function InvocationResult({
   invoke: Invocation;
   resultRef?: Ref<HTMLDivElement> | undefined;
 }) {
-  const outcome = invokeOutcome(invoke.data, invoke.error);
+  const outcome = invokeOutcome(invoke.data, invoke.error, invoke.reservationExplanations);
   const failure = invoke.error;
   const reportedCode =
     failure?.kind === 'access-denied' || failure?.kind === 'emulator-did-not-answer'
@@ -141,6 +141,12 @@ export function InvocationResult({
           ) : (
             <InvokeResult outcome={outcome} />
           )}
+          {outcome?.kind === 'refused' &&
+            outcome.explanations?.map((explanation) => (
+              <Box key={explanation} variant="p">
+                {explanation}
+              </Box>
+            ))}
         </SpaceBetween>
       </Container>
     </div>

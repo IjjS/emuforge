@@ -27,3 +27,15 @@ export function useShowsResources(word?: string): void {
     };
   }, [name, word]);
 }
+
+/** A screen can name its current resource after it loads. The frame supplies the route's title until then. */
+export const PageTitleContext = createContext<(title: string | undefined) => void>(() => undefined);
+
+export function useLoadedPageTitle(title: string | undefined): void {
+  const report = useContext(PageTitleContext);
+  useLayoutEffect(() => {
+    if (title === undefined) return;
+    report(title);
+    return () => report(undefined);
+  }, [report, title]);
+}
