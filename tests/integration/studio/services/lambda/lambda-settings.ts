@@ -1,5 +1,5 @@
 import { expect, type Ctx } from '../../support/check';
-import { lambdaDirect, LambdaSeeded, settledFunction, shownDirect, type Direct } from './lambda';
+import { iamDirect, lambdaDirect, LambdaSeeded, settledFunction, shownDirect, type Direct } from './lambda';
 import { eventSources } from './lambda-requests';
 import { checkPrefix } from '../../support/service-screens';
 
@@ -51,6 +51,21 @@ export function settings(ctx: Ctx, port: number, tag: string) {
     async destinations() {
       const OnSuccess = { Destination: (await seed.function(prefix + '-ok')).FunctionArn };
       const OnFailure = { Destination: await eventSources(ctx, port, seed).queue(prefix + '-fail') };
+      const role = await seed.functionRole();
+      const policy = { RoleName: role.slice(role.lastIndexOf('/') + 1), PolicyName: 'send-results' };
+      const document = {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Action: 'lambda:InvokeFunction', Resource: OnSuccess.Destination },
+          { Effect: 'Allow', Action: 'sqs:SendMessage', Resource: OnFailure.Destination },
+        ],
+      };
+      success(await iamDirect(ctx, port, 'PutRolePolicy', { ...policy, PolicyDocument: JSON.stringify(document) }));
+      ctx.own({
+        async dispose() {
+          success(await iamDirect(ctx, port, 'DeleteRolePolicy', policy));
+        },
+      });
       return { OnSuccess, OnFailure };
     },
     async general() {
