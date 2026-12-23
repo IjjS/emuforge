@@ -1,26 +1,42 @@
+import './role-detail.css';
+
+import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useEffect, useState } from 'react';
+import {
+  borderWidthCard,
+  colorBorderDividerDefault,
+  spaceScaledM,
+  spaceScaledXs,
+} from '@cloudscape-design/design-tokens';
+import { Fragment, useEffect, useState, type CSSProperties } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { Role } from '../api';
-import { decodeDocument, indentJson } from '../document-text';
-import { isServiceLinked, NO_VALUE, trustedEntitiesText } from '../format';
+import { decodeDocument } from '../document-text';
+import { isServiceLinked, NO_VALUE, trustedEntityGroups } from '../format';
 import { EditTrustPolicyDialog } from './edit-trust-policy-dialog';
 import { PolicyDocument } from './policy-document';
 
-// The tab "Trust relationships" of a role's page (issue 535, task 1): "Trusted entities", as the role list's column
-// writes them, and "Trust policy", the role's document from the page's one read, indented; no further call.
+// The tab "Trust relationships" of a role's page shows one row per principal and the trust document
+// from the page's one read.
 // "Edit trust policy" (task 4) opens its dialog with the document as shown; unavailable for a service-linked role,
 // whose trust policy the emulator does not let be changed.
 
 /** Why "Edit trust policy" is unavailable for a service-linked role (requirement, "EmuForge's own text"). */
 export const SERVICE_LINKED_REASON =
   "The emulator does not let a service-linked role's policies or trust policy be changed.";
+
+const TRUST_LIST_STYLE = {
+  '--aws-iam-principal-gap': spaceScaledXs,
+  '--aws-iam-statement-gap': spaceScaledM,
+  '--aws-iam-statement-divider-color': colorBorderDividerDefault,
+  '--aws-iam-statement-divider-width': borderWidthCard,
+} as CSSProperties;
 
 export interface TrustTabProps {
   role: Role;
@@ -30,15 +46,12 @@ export interface TrustTabProps {
    * of the role behind the dialog (issue 535, fix-s6).
    */
   onDialogOpen?: (open: boolean) => void;
+  roleMissing?: boolean;
 }
 
-/** The trust policy as it is shown: percent-decoded once, indented when it is JSON, as it came otherwise. */
-function trustPolicyText(role: Role): string {
-  return indentJson(decodeDocument(role.trustPolicy));
-}
-
-export function TrustTab({ role, connection, onDialogOpen }: TrustTabProps) {
-  const text = trustPolicyText(role);
+export function TrustTab({ role, connection, roleMissing = false, onDialogOpen }: TrustTabProps) {
+  const text = decodeDocument(role.trustPolicy);
+  const statements = trustedEntityGroups(role.trustPolicy);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     onDialogOpen?.(editing);
@@ -57,9 +70,34 @@ export function TrustTab({ role, connection, onDialogOpen }: TrustTabProps) {
           </Header>
         }
       >
-        <Box variant="p">
-          <ValueText kind="text" value={trustedEntitiesText(role.trustPolicy, role.path)} />
-        </Box>
+        {statements.length === 0 ? (
+          <Box variant="p">{NO_VALUE}</Box>
+        ) : (
+          <ul className="aws-iam-trusted-entities" role="list" aria-label="Trusted entities" style={TRUST_LIST_STYLE}>
+            {statements.map(({ principals, hasCondition }, statementIndex) => (
+              <Fragment key={statementIndex}>
+                {principals.map(({ prefix, value }, principalIndex) => {
+                  const last = statementIndex === statements.length - 1 && principalIndex === principals.length - 1;
+                  return (
+                    <li
+                      className="aws-iam-trusted-principal"
+                      key={principalIndex}
+                      data-statement-start={statementIndex > 0 && principalIndex === 0 ? '' : undefined}
+                      data-has-condition={hasCondition ? '' : undefined}
+                    >
+                      <span className="aws-area-value">
+                        <ValueText kind="text" value={prefix} />
+                        <ValueText kind={value.startsWith('arn:') ? 'address' : 'text'} value={value} />
+                        {serviceLinked && last && <ValueText kind="text" value=" (Service-linked role)" />}
+                      </span>
+                      {hasCondition && <Badge>Has condition</Badge>}
+                    </li>
+                  );
+                })}
+              </Fragment>
+            ))}
+          </ul>
+        )}
       </Container>
       <Container
         header={
@@ -92,6 +130,7 @@ export function TrustTab({ role, connection, onDialogOpen }: TrustTabProps) {
         <EditTrustPolicyDialog
           role={role.name}
           document={text}
+          roleMissing={roleMissing}
           engineOrigin={connection.engineOrigin}
           onClose={() => {
             setEditing(false);

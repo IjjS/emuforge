@@ -8,16 +8,18 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
-import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
+import { DialogRefusal } from '../../../components/dialog-refusal';
+import { DiscardDialog } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
-import { documentErrorText, POLICY_SKELETON } from '../document-text';
+import { documentErrorText, documentTextForDisplay, POLICY_SKELETON } from '../document-text';
 import { failureOf, useInlinePolicyDocument, usePutRolePolicy } from '../queries';
 import { DocumentEditor } from './document-editor';
 import { actionFailureItem, readFailureState } from './failures';
 import { ReadFailure } from './states';
+import { ROLE_MISSING_DRAFT, useRoleDraftDismiss } from './use-role-draft-dismiss';
 
 // "Add inline policy" and an inline policy's "Edit" on a role's tab "Permissions" (issue 535, task 3). Add: a name
 // and the document, starting from the skeleton; Studio checks the name's rule, that the role has no inline policy of
@@ -57,6 +59,7 @@ export interface InlinePolicyDialogProps {
   role: string;
   mode: InlinePolicyMode;
   connection: AreaConnection;
+  roleMissing?: boolean;
   /** Called when the dialog closes: "Cancel", Esc, or the policy saved. */
   onClose: () => void;
 }
@@ -76,7 +79,7 @@ function FailureAlert({ item }: { item: FlashItem }) {
 }
 
 /** The dialog "Add inline policy" or "Edit {name}". */
-export function InlinePolicyDialog({ role, mode, connection, onClose }: InlinePolicyDialogProps) {
+export function InlinePolicyDialog({ role, mode, connection, roleMissing = false, onClose }: InlinePolicyDialogProps) {
   const engineOrigin = connection.engineOrigin;
   const editing = mode.kind === 'edit' ? mode.name : undefined;
   const [name, setName] = useState('');
@@ -91,44 +94,25 @@ export function InlinePolicyDialog({ role, mode, connection, onClose }: InlinePo
     endpoint: engineOrigin,
     role,
     policy: editing ?? '',
-    enabled: editing !== undefined,
+    enabled: editing !== undefined && !roleMissing,
   });
   // The editor takes the document once, when it first arrives; what is typed afterwards is the developer's.
   const [taken, setTaken] = useState(false);
   // The document the editor opened with: the skeleton, or the one read; what is typed is told from it.
   const [startText, setStartText] = useState(editing === undefined ? POLICY_SKELETON : '');
   if (editing !== undefined && !taken && document.read?.kind === 'found' && !document.loading) {
+    const initial = documentTextForDisplay(document.read.text);
     setTaken(true);
-    setText(document.read.text);
-    setStartText(document.read.text);
+    setText(initial);
+    setStartText(initial);
   }
   const ready = editing === undefined || taken;
 
-  // "Discard what you entered?" is open: Esc, "Close", a click beside the dialog or "Cancel" asked to close while the
-  // name or the document differ from what the dialog opened with.
-  const [asking, setAsking] = useState(false);
   const changed = name !== '' || (ready && text !== startText);
-
-  const handleDismiss = () => {
-    if (pending || asking) {
-      return;
-    }
-    if (changed) {
-      setAsking(true);
-      return;
-    }
-    onClose();
-  };
-
-  const handleDiscardAnswer = (answer: DiscardAnswer) => {
-    setAsking(false);
-    if (answer === 'discard') {
-      onClose();
-    }
-  };
+  const { asking, documentRef, handleDismiss, handleDiscardAnswer } = useRoleDraftDismiss(changed, pending, onClose);
 
   const handleSave = () => {
-    if (pending || !ready) {
+    if (pending || roleMissing || !ready) {
       return;
     }
     const policy = editing ?? name;
@@ -173,6 +157,7 @@ export function InlinePolicyDialog({ role, mode, connection, onClose }: InlinePo
   if (ready) {
     body = (
       <DocumentEditor
+        ref={documentRef}
         label="Policy document"
         errorText={errors.document}
         value={text}
@@ -182,6 +167,8 @@ export function InlinePolicyDialog({ role, mode, connection, onClose }: InlinePo
         }}
       />
     );
+  } else if (roleMissing) {
+    body = null;
   } else if (document.failure !== undefined && !document.loading) {
     body = (
       <ReadFailure
@@ -218,7 +205,7 @@ export function InlinePolicyDialog({ role, mode, connection, onClose }: InlinePo
         visible
         size="large"
         header={editing === undefined ? 'Add inline policy' : `Edit ${editing}`}
-        closeAriaLabel="Close dialog"
+        closeAriaLabel="Close"
         onDismiss={handleDismiss}
         footer={
           <Box float="right">
@@ -228,7 +215,7 @@ export function InlinePolicyDialog({ role, mode, connection, onClose }: InlinePo
               </Button>
               <Button
                 variant="primary"
-                disabled={!ready}
+                disabled={!ready || roleMissing}
                 loading={pending}
                 loadingText={actionInFlight}
                 onClick={handleSave}
@@ -257,10 +244,15 @@ export function InlinePolicyDialog({ role, mode, connection, onClose }: InlinePo
             </FormField>
           )}
           {body}
-          {failure !== undefined && <FailureAlert item={failure} />}
+          {roleMissing && <Alert type="warning">{ROLE_MISSING_DRAFT}</Alert>}
+          {failure !== undefined && (
+            <DialogRefusal occurrence={failure}>
+              <FailureAlert item={failure} />
+            </DialogRefusal>
+          )}
         </SpaceBetween>
       </AreaModal>
-      {asking && <DiscardDialog visible onAnswer={handleDiscardAnswer} />}
+      {asking && <DiscardDialog visible variant="dialog" onAnswer={handleDiscardAnswer} />}
     </>
   );
 }

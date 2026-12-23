@@ -8,6 +8,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import type { FlashItem } from '../../../components/page-flash';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -145,11 +146,11 @@ export function DeleteImageDialog({
           ]}
         />
         {feedback && (
-          <div role="alert">
+          <DialogRefusal occurrence={feedback}>
             <Alert type={feedback.type} header={feedback.header}>
               {feedback.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         <FormField label="To confirm, type delete.">
           <Input

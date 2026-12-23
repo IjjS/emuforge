@@ -24,7 +24,7 @@ interface ReplicationDialogProps {
   ready: boolean;
   rules: ReplicationRule[] | undefined;
   readFailure: RequestFailure | undefined;
-  writeFailure: RequestFailure | undefined;
+  writeRefusal: { failure: RequestFailure } | undefined;
   pending: boolean;
   onRetry: () => void;
   onDismiss: () => void;
@@ -36,7 +36,7 @@ export function ReplicationDialog({
   ready,
   rules,
   readFailure,
-  writeFailure,
+  writeRefusal,
   pending,
   onRetry,
   onDismiss,
@@ -52,7 +52,7 @@ export function ReplicationDialog({
   const input = replicationInput(value);
   const changed = JSON.stringify(replicationInput(start)) !== JSON.stringify(input);
   const valid = validReplicationRules(value);
-  const unavailable = writeFailure?.kind === 'not-implemented';
+  const unavailable = writeRefusal?.failure.kind === 'not-implemented';
   const unavailableReason = unavailable ? `${PUT_REPLICATION} is not implemented by the emulator.` : undefined;
   const canSave = ready && changed && valid && !unavailable;
 
@@ -151,7 +151,7 @@ export function ReplicationDialog({
             onChange={setDraft}
           />
         )}
-        <ReplicationWriteFailure connection={connection} failure={writeFailure} />
+        {writeRefusal && <ReplicationWriteFailure connection={connection} refusal={writeRefusal} />}
       </SpaceBetween>
     </AreaModal>
   );

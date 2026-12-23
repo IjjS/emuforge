@@ -338,6 +338,7 @@ it.each<RequestFailure>([
     ),
   ).toBeVisible();
   expect(dialog.querySelector('b')).toBeNull();
+  expect(scope.getByRole('group', { name: /SplitShard/ })).toHaveFocus();
   list.mockResolvedValue({ items: [right] });
   await choose(right.id);
   enter(String(base + 22n));
@@ -353,6 +354,7 @@ it('shows a 501 with the operation name and disables confirmation', async () => 
   fireEvent.click(submit);
   expect(await scope.findByText('Not implemented by the emulator')).toBeVisible();
   expect(scope.getByText(/501 Not Implemented for MergeShards/)).toBeVisible();
+  expect(scope.getByRole('group', { name: /Not implemented by the emulator.*MergeShards/ })).toHaveFocus();
   expect(submit).toBeDisabled();
   expect(onFailure).toHaveBeenCalledOnce();
 });

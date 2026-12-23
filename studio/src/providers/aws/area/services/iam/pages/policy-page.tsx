@@ -4,8 +4,7 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ConfirmDialog } from '../../../components/confirm-dialog';
@@ -26,6 +25,7 @@ import {
 import { DeletePolicyDialog } from '../components/delete-policy-dialog';
 import { EditPolicyDialog } from '../components/edit-policy-dialog';
 import { actionFailureItem, readFailureState, type ReadFailureState } from '../components/failures';
+import { MissingPolicyMessage } from '../components/missing-policy-message';
 import { useAnnouncer } from '../components/page-parts';
 import {
   AttachedSection,
@@ -46,6 +46,7 @@ const REFRESHED = 'Policy refreshed';
 /** What a failed read names (R10.1). */
 const THING = 'policy';
 const VERSION_WORD = 'delete';
+const SHOW_DEFAULT_REASON = 'Show the default version to edit this policy.';
 
 type FoundRead = Extract<PolicyRead, { kind: 'found' }>;
 
@@ -76,7 +77,7 @@ function pageState(
 }
 
 /** "Policy not found", with the link to the list. */
-function NotFound() {
+function NotFound({ arn }: { arn: string | undefined }) {
   const handleFollow = useFollow();
   return (
     <Container>
@@ -85,9 +86,7 @@ function NotFound() {
           <Box variant="strong" color="inherit">
             Policy not found
           </Box>
-          <Box variant="p" color="inherit">
-            The emulator holds no policy with this ARN.
-          </Box>
+          <MissingPolicyMessage arn={arn} />
           <Link href={POLICIES_PATH} onFollow={handleFollow}>
             Policies
           </Link>
@@ -103,20 +102,23 @@ function NotFound() {
  * the connection is connected again the policy is read again by itself.
  */
 export function PolicyPage({ connection }: ScreenPageProps) {
+  const [searchParams] = useSearchParams();
+  const arn = policyArnOf(searchParams);
+  return <PolicyDetailPage key={arn} arn={arn} connection={connection} />;
+}
+
+function PolicyDetailPage({ arn, connection }: { arn: string | undefined; connection: ScreenPageProps['connection'] }) {
   useShowsResources('policies');
   const flash = usePageFlash();
   const [announcement, announce] = useAnnouncer();
-  const [searchParams] = useSearchParams();
-  const arn = policyArnOf(searchParams);
   const engineOrigin = connection.engineOrigin;
   const editRef = useRef<ButtonProps.Ref>(null);
   const deleteRef = useRef<ButtonProps.Ref>(null);
+  const documentSectionRef = useRef<HTMLElement>(null);
 
   const query = usePolicy({ endpoint: engineOrigin, arn: arn ?? '', enabled: arn !== undefined });
   const { refresh } = query;
-  // "Edit" is open: the page keeps the policy it last showed through a read that fails or is in flight behind the
-  // dialog, so the dialog, what was typed in it and its own result stay (issue 535, fix-s6). A read that finds the
-  // policy gone still shows "Policy not found". Once it is closed the newest read decides again.
+  // Keep the open editor on this policy through any reread, then show the latest page state when it closes.
   const [editing, setEditing] = useState(false);
   const [lastFound, setLastFound] = useState<FoundRead>();
   const queried = pageState(query, arn, connection);
@@ -124,16 +126,16 @@ export function PolicyPage({ connection }: ScreenPageProps) {
     setLastFound(queried.read);
   }
   const state: PageState =
-    editing && (queried.kind === 'failure' || queried.kind === 'loading') && lastFound !== undefined
-      ? { kind: 'found', read: lastFound }
-      : queried;
+    editing && queried.kind !== 'found' && lastFound !== undefined ? { kind: 'found', read: lastFound } : queried;
   const found = state.kind === 'found' ? state.read : undefined;
   const policy = found?.policy;
   const awsManaged = policy?.type === 'AWS managed';
   const name = policy?.name ?? (arn === undefined ? 'Policy' : policyNameOfArn(arn));
+  const policyMissing = query.read?.kind === 'not-found';
 
   // The version "Show document" chose; the default's is shown while none is, or once the chosen one is gone.
-  const [chosenVersion, setChosenVersion] = useState<string>();
+  const [documentChoice, setDocumentChoice] = useState<{ id: string }>();
+  const chosenVersion = documentChoice?.id;
   const versions = found?.versions.kind === 'read' ? found.versions.items : undefined;
   const shownId =
     chosenVersion !== undefined && (versions === undefined || versions.some((version) => version.id === chosenVersion))
@@ -141,6 +143,11 @@ export function PolicyPage({ connection }: ScreenPageProps) {
       : policy?.defaultVersionId;
   const shownVersion =
     shownId === undefined ? undefined : { id: shownId, isDefault: shownId === policy?.defaultVersionId };
+  const editDisabledReason = awsManaged
+    ? AWS_MANAGED_REASON
+    : shownVersion?.isDefault === false
+      ? SHOW_DEFAULT_REASON
+      : undefined;
   const document = useManagedPolicyDocument({
     endpoint: engineOrigin,
     arn: arn ?? '',
@@ -153,6 +160,13 @@ export function PolicyPage({ connection }: ScreenPageProps) {
   const [deletingVersion, setDeletingVersion] = useState<PolicyVersion>();
   const setDefault = useSetDefaultPolicyVersion(engineOrigin);
   const removeVersion = useDeletePolicyVersion(engineOrigin);
+
+  useLayoutEffect(() => {
+    const section = documentSectionRef.current;
+    if (documentChoice === undefined || section === null) return;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView?.({ block: 'start' });
+  }, [documentChoice]);
 
   // Kept from the previous render, as the role's page does: what was last seen of the read and the connection.
   const [refreshing, setRefreshing] = useState(false);
@@ -219,6 +233,8 @@ export function PolicyPage({ connection }: ScreenPageProps) {
       {
         onSuccess: () => {
           flash.show([{ type: 'success', content: `Version ${version.id} of ${name} deleted.` }]);
+          setDocumentChoice((choice) => (choice?.id === version.id ? undefined : choice));
+          setSelectedVersion((selected) => (selected === version.id ? undefined : selected));
           setDeletingVersion(undefined);
         },
         onError: (error) => {
@@ -229,10 +245,28 @@ export function PolicyPage({ connection }: ScreenPageProps) {
     );
   };
 
+  const versionsSection = (
+    <VersionsSection
+      versions={found?.versions}
+      awsManaged={awsManaged}
+      selectedId={selectedVersion}
+      shownId={shownId}
+      onSelect={setSelectedVersion}
+      onShow={(version) => {
+        setDocumentChoice({ id: version.id });
+      }}
+      onSetDefault={handleSetDefault}
+      onDelete={setDeletingVersion}
+      settingDefault={setDefault.isPending}
+      connection={connection}
+      onRetry={refresh}
+    />
+  );
+
   let content: ReactNode;
   switch (state.kind) {
     case 'not-found':
-      content = <NotFound />;
+      content = <NotFound arn={arn} />;
       break;
     case 'failure':
       content = (
@@ -242,11 +276,7 @@ export function PolicyPage({ connection }: ScreenPageProps) {
       );
       break;
     case 'loading':
-      content = (
-        <Container>
-          <StatusIndicator type="loading">Loading policy</StatusIndicator>
-        </Container>
-      );
+      content = versionsSection;
       break;
     case 'found':
       content = (
@@ -255,28 +285,20 @@ export function PolicyPage({ connection }: ScreenPageProps) {
           <DocumentSection
             arn={state.read.policy.arn}
             version={shownVersion}
-            query={document}
+            query={
+              removeVersion.isPending && deletingVersion?.id === shownId && document.read?.kind === 'not-found'
+                ? { ...document, loading: true }
+                : document
+            }
             connection={connection}
-            editDisabledReason={awsManaged ? AWS_MANAGED_REASON : undefined}
+            editDisabledReason={editDisabledReason}
             editRef={editRef}
+            sectionRef={documentSectionRef}
             onEdit={() => {
               setEditing(true);
             }}
           />
-          <VersionsSection
-            versions={state.read.versions}
-            awsManaged={awsManaged}
-            selectedId={selectedVersion}
-            onSelect={setSelectedVersion}
-            onShow={(version) => {
-              setChosenVersion(version.id);
-            }}
-            onSetDefault={handleSetDefault}
-            onDelete={setDeletingVersion}
-            settingDefault={setDefault.isPending}
-            connection={connection}
-            onRetry={refresh}
-          />
+          {versionsSection}
           <AttachedSection entities={state.read.entities} connection={connection} onRetry={refresh} />
         </SpaceBetween>
       );
@@ -318,8 +340,10 @@ export function PolicyPage({ connection }: ScreenPageProps) {
         <EditPolicyDialog
           policy={{ arn: policy.arn, name: policy.name }}
           connection={connection}
+          versionCount={versions?.length}
+          policyMissing={policyMissing}
           onSaved={() => {
-            setChosenVersion(undefined);
+            setDocumentChoice(undefined);
           }}
           onClose={() => {
             setEditing(false);
@@ -346,6 +370,7 @@ export function PolicyPage({ connection }: ScreenPageProps) {
         word={VERSION_WORD}
         action="Delete"
         pending={removeVersion.isPending}
+        pendingText="Deleting"
         onConfirm={handleDeleteVersion}
         onDismiss={() => {
           setDeletingVersion(undefined);

@@ -1,9 +1,11 @@
+import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
-import Textarea from '@cloudscape-design/components/textarea';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
+import { useState, type Ref } from 'react';
 
-// The field a policy document is edited in (issue 535, design "Shared parts inside IAM's folder"): a Cloudscape
-// `Textarea` with its label, description and error text, which reports each change of its text. Used by the five
-// editors, whose one check of a document is `documentErrorText` of `document-text.ts`. The text is sent as typed.
+import { documentErrorText, indentJson } from '../document-text';
+import { CopyDocument } from './copy-document';
 
 interface DocumentEditorProps {
   label: string;
@@ -16,6 +18,7 @@ interface DocumentEditorProps {
   disabled?: boolean;
   /** Rows of the field. */
   rows?: number;
+  ref?: Ref<TextareaProps.Ref>;
 }
 
 /** A document's field. */
@@ -27,18 +30,45 @@ export function DocumentEditor({
   onChange,
   disabled = false,
   rows = 16,
+  ref,
 }: DocumentEditorProps) {
+  const [formatChecked, setFormatChecked] = useState(false);
+  const fieldError = errorText ?? (formatChecked ? documentErrorText(value) : undefined);
+
+  const handleFormat = () => {
+    const invalid = documentErrorText(value) !== undefined;
+    setFormatChecked(invalid);
+    if (!invalid) {
+      onChange(indentJson(value));
+    }
+  };
+
   return (
-    <FormField label={label} description={description} errorText={errorText} stretch>
+    <FormField
+      label={label}
+      description={description}
+      errorText={fieldError}
+      stretch
+      secondaryControl={
+        <SpaceBetween direction="horizontal" size="xs">
+          <Button formAction="none" disabled={disabled} onClick={handleFormat}>
+            Format JSON
+          </Button>
+          <CopyDocument text={value} disabled={disabled} />
+        </SpaceBetween>
+      }
+    >
       <Textarea
+        ref={ref}
         value={value}
         onChange={({ detail }) => {
           onChange(detail.value);
         }}
         disabled={disabled}
         rows={rows}
+        resize="vertical"
         spellcheck={false}
-        invalid={errorText !== undefined}
+        invalid={fieldError !== undefined}
       />
     </FormField>
   );

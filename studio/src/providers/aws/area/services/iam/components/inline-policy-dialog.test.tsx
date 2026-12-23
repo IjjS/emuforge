@@ -246,7 +246,7 @@ function policyRow(name: string): HTMLElement {
   const table = screen.getByRole('table', { name: 'Permissions policies' });
   const row = within(table)
     .getAllByRole('row')
-    .find((element) => (element.querySelectorAll('th, td')[1]?.textContent ?? '').trim() === name);
+    .find((element) => (element.querySelector('th')?.textContent ?? '').trim() === name);
   expect(row, name).toBeDefined();
   return row as HTMLElement;
 }
@@ -514,7 +514,7 @@ describe('closing with what was entered', () => {
       noQuestion();
     });
 
-    fireEvent.click(within(modal).getByRole('button', { name: 'Close dialog' }));
+    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
     fireEvent.click(within(await question()).getByRole('button', { name: 'Discard' }));
     await closed();
     expect(engine.of('PutRolePolicy')).toEqual([]);

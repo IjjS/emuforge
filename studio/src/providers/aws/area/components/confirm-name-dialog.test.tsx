@@ -9,7 +9,11 @@ import { ConfirmNameDialog } from './confirm-name-dialog';
 const aws = () => createWrapper(document.body);
 const name = '/app#Name';
 
-function renderDialog({ pending = false, unavailable }: { pending?: boolean; unavailable?: string } = {}) {
+function renderDialog({
+  pending = false,
+  pendingText,
+  unavailable,
+}: { pending?: boolean; pendingText?: string; unavailable?: string } = {}) {
   const confirmed = vi.fn();
   const dismissed = vi.fn();
 
@@ -28,6 +32,7 @@ function renderDialog({ pending = false, unavailable }: { pending?: boolean; una
             name={name}
             action="Remove"
             pending={pending}
+            pendingText={pendingText}
             unavailable={unavailable}
             onConfirm={confirmed}
             onDismiss={() => {
@@ -44,7 +49,7 @@ function renderDialog({ pending = false, unavailable }: { pending?: boolean; una
   return { confirmed, dismissed };
 }
 
-async function controls() {
+async function controls(actionName = 'Remove') {
   return waitFor(() => {
     const dialog = aws().findModal();
     if (!dialog?.isVisible()) throw new Error('Expected an open modal');
@@ -53,7 +58,7 @@ async function controls() {
     const [cancel, action] = dialog.findFooter()?.findAllButtons() ?? [];
     if (!field || !action || !cancel) throw new Error('Expected the confirmation controls');
     expect(field).toHaveAccessibleName('Type its name.');
-    expect(action.getElement()).toHaveAccessibleName('Remove');
+    expect(action.getElement()).toHaveAccessibleName(actionName);
     expect(cancel.getElement()).toHaveAccessibleName('Cancel');
     return {
       dialog,
@@ -99,6 +104,13 @@ it('blocks the action and dismissal while pending', async () => {
   expect(confirmed).not.toHaveBeenCalled();
   expect(dismissed).not.toHaveBeenCalled();
   expect(aws().findModal()?.getElement()).toBeVisible();
+});
+
+it('uses opt-in deletion progress as the pending button label', async () => {
+  renderDialog({ pending: true, pendingText: 'Deleting' });
+  const { action, close } = await controls('Deleting');
+  expect(action).toBeDisabled();
+  expect(close).toHaveAccessibleName('Close dialog');
 });
 
 it.each(['cancel', 'escape', 'close'] as const)(

@@ -6,6 +6,7 @@ import { useId, useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../../lib/aws/request';
 import { ConfirmDialog } from '../../../../components/confirm-dialog';
+import { DialogRefusal } from '../../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { actionFailureItem } from '../../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../../components/page-flash';
@@ -140,14 +141,22 @@ export function DeleteControl({ connection, names, disabled, onDeleted, onConfir
         if (unconfirmed.length) {
           items.push({ type: 'warning', header: 'Deletion not confirmed', content: <Names names={unconfirmed} /> });
         }
+        const dialogRefusal =
+          failure !== undefined && failure.kind !== 'not-implemented' && unconfirmed.length === targets.length
+            ? actionFailureItem(failure, 'Deleting parameters', endpoint)
+            : undefined;
         if (failure !== undefined) {
           if (failure.kind === 'not-implemented') bulk.markUnsupported(failure);
-          items.push(actionFailureItem(failure, 'Deleting parameters', endpoint));
+          items.push(
+            dialogRefusal === undefined
+              ? actionFailureItem(failure, 'Deleting parameters', endpoint)
+              : { ...dialogRefusal, announcedInDialog: true },
+          );
         }
         const [first, ...rest] = items;
         if (first !== undefined) flash.show([first, ...rest]);
-        if (failure !== undefined && failure.kind !== 'not-implemented' && unconfirmed.length === targets.length) {
-          setError(actionFailureItem(failure, 'Deleting parameters', endpoint));
+        if (dialogRefusal !== undefined) {
+          setError(dialogRefusal);
           refresh(targets);
           return;
         }
@@ -219,11 +228,13 @@ export function DeleteControl({ connection, names, disabled, onDeleted, onConfir
               </>
             )}
             {error !== undefined && (
-              <Box variant="span" display="block" margin={{ top: 'xs' }} nativeAttributes={{ role: 'alert' }}>
-                <StatusIndicator type="error">{error.header}</StatusIndicator>
-                <Box variant="span" display="block">
-                  {error.content}
-                </Box>
+              <Box variant="span" display="block" margin={{ top: 'xs' }}>
+                <DialogRefusal as="span" occurrence={error}>
+                  <StatusIndicator type="error">{error.header}</StatusIndicator>
+                  <Box variant="span" display="block">
+                    {error.content}
+                  </Box>
+                </DialogRefusal>
               </Box>
             )}
           </>

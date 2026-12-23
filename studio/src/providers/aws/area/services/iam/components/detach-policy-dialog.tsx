@@ -16,7 +16,7 @@ export interface DetachPolicyDialogProps {
   policy: { name: string; arn: string };
   engineOrigin: string | undefined;
   /** Called when the dialog closes: "Cancel", Esc, or the emulator's answer. */
-  onClose: () => void;
+  onClose: (removed?: boolean) => void;
 }
 
 /** The dialog "Detach {policy}?". */
@@ -40,7 +40,7 @@ export function DetachPolicyDialog({ role, policy, engineOrigin, onClose }: Deta
       {
         onSuccess: () => {
           flash.show([{ type: 'success', content: `Detached ${policy.name} from ${role}.` }]);
-          onClose();
+          onClose(true);
         },
         onError: (error) => {
           flash.show([actionFailureItem(failureOf(error), `Detaching ${policy.name} from ${role}`, engineOrigin)]);

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
@@ -173,15 +174,18 @@ function EditorDialog({ table, engineOrigin, editing, onClose }: EditorDialogPro
             />
           </FormField>
           {failed !== undefined && (
-            <Alert type={failed.type} header={failed.header}>
-              {failed.content}
-            </Alert>
+            <DialogRefusal occurrence={failed}>
+              <Alert type={failed.type} header={failed.header}>
+                {failed.content}
+              </Alert>
+            </DialogRefusal>
           )}
         </SpaceBetween>
       </AreaModal>
       {asking && (
         <DiscardDialog
           visible
+          variant="dialog"
           onAnswer={(answer) => {
             if (answer === 'discard') onClose();
             else setAsking(false);

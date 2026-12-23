@@ -3,6 +3,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 
 import { refusalMessage, reportedServiceCode, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
 import { PUT_REPLICATION } from '../registry-replication-api';
 
@@ -32,8 +33,14 @@ export function ReplicationReadFeedback({ connection, failure, onRetry }: Replic
   return <ReadFailure state={state} onRetry={onRetry} />;
 }
 
-export function ReplicationWriteFailure({ failure, connection }: Omit<ReplicationReadFeedbackProps, 'onRetry'>) {
-  if (failure === undefined) return null;
+export function ReplicationWriteFailure({
+  refusal,
+  connection,
+}: {
+  refusal: { failure: RequestFailure };
+  connection: AreaConnection;
+}) {
+  const { failure } = refusal;
   const feedback = actionFailureItem(failure, PUT_REPLICATION, connection.engineOrigin);
   let content = feedback.content;
   switch (failure.kind) {
@@ -50,13 +57,13 @@ export function ReplicationWriteFailure({ failure, connection }: Omit<Replicatio
       break;
   }
   return (
-    <div role="alert">
+    <DialogRefusal occurrence={refusal}>
       <Alert
         type={feedback.type}
         header={failure.kind === 'not-implemented' ? feedback.header : 'Could not save replication.'}
       >
         {content}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
 }

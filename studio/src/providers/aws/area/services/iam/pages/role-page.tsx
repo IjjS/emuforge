@@ -81,9 +81,10 @@ function NotFound({ name }: { name: string }) {
           </Box>
           <Box variant="p" color="inherit">
             <Quoted
-              before="The emulator holds no role named “"
+              before="The emulator holds no role named "
               name={name}
-              after="”. It may have been deleted, or the emulator restarted."
+              quoteAndStop
+              after=" It may have been deleted, or the emulator restarted."
             />
           </Box>
           <Link href={ROLES_PATH} onFollow={handleFollow}>
@@ -114,21 +115,19 @@ export function RolePage({ connection, params }: ScreenPageProps) {
 
   const query = useRole({ endpoint: connection.engineOrigin, name });
   const { refresh } = query;
-  // Whether a dialog of a tab is open, per tab: the page then keeps the role it last showed through a read that
-  // fails or is in flight behind the dialog, so the dialog, what was typed in it and its own result stay (issue 535,
-  // fix-s6). A read that finds the role gone still shows "Role not found". Once no dialog is open the newest read
-  // decides again.
-  const [permissionsDialog, setPermissionsDialog] = useState(false);
+  // Keep open tab dialogs through transient reads, and keep document drafts even when the role is gone.
+  const [permissionsDialog, setPermissionsDialog] = useState<'document' | 'other'>();
   const [trustDialog, setTrustDialog] = useState(false);
   const [lastFound, setLastFound] = useState<FoundRead>();
   const queried = pageState(query, connection);
   if (queried.kind === 'found' && queried.read !== lastFound) {
     setLastFound(queried.read);
   }
-  const state: PageState =
-    (permissionsDialog || trustDialog) && heldThrough(queried) && lastFound !== undefined
-      ? { kind: 'found', read: lastFound }
-      : queried;
+  const roleMissing = query.read?.kind === 'not-found';
+  const documentOpen = permissionsDialog === 'document' || trustDialog;
+  const holdRole =
+    (documentOpen && roleMissing) || ((permissionsDialog !== undefined || trustDialog) && heldThrough(queried));
+  const state: PageState = holdRole && lastFound !== undefined ? { kind: 'found', read: lastFound } : queried;
   const role: Role | undefined = state.kind === 'found' ? state.read.role : undefined;
 
   // The role "Edit summary" is open for; `undefined` while it is closed.
@@ -262,13 +261,19 @@ export function RolePage({ connection, params }: ScreenPageProps) {
               href: roleTabHref(found.role.name, id),
               content:
                 id === 'trust' ? (
-                  <TrustTab role={found.role} connection={connection} onDialogOpen={setTrustDialog} />
+                  <TrustTab
+                    role={found.role}
+                    connection={connection}
+                    roleMissing={roleMissing}
+                    onDialogOpen={setTrustDialog}
+                  />
                 ) : (
                   <PermissionsTab
                     role={found.role}
                     policies={found.policies}
                     connection={connection}
                     onRetry={refresh}
+                    roleMissing={roleMissing}
                     onDialogOpen={setPermissionsDialog}
                   />
                 ),

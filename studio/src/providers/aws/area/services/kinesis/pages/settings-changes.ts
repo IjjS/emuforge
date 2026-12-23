@@ -29,7 +29,8 @@ export function useStreamChangeRequest({
   const pageSignal = usePageSignal();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const unavailable = !canSave || endpoint === undefined || pending || failure?.kind === 'not-implemented';
 
   async function submit() {
@@ -37,16 +38,16 @@ export function useStreamChangeRequest({
 
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     const signal = pageSignal();
     try {
       const message = await save(endpoint, signal);
       if (!signal.aborted && message !== undefined) onSaved(message);
     } catch (error) {
       if (!signal.aborted) {
-        const refusal = failureOf(error, operation);
-        setFailure(refusal);
-        onFailure?.(refusal);
+        const failure = failureOf(error, operation);
+        setRefusal({ failure });
+        onFailure?.(failure);
       }
     } finally {
       inFlight.current = false;
@@ -58,7 +59,7 @@ export function useStreamChangeRequest({
     if (!inFlight.current) onDismiss();
   }
 
-  return { pending, failure, unavailable, submit, dismiss };
+  return { pending, failure, refusal, unavailable, submit, dismiss };
 }
 
 export function useSettingsChanges(name: string, refresh: () => void) {

@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|iam.role-and-policy-screens|critique-p2-p3
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/services/iam/components/permissions-tab.test.tsx studio-unit:src/providers/aws/area/services/iam/components/attach-policies-dialog.test.tsx studio-unit:src/providers/aws/area/services/iam/components/document-editor.test.tsx studio-unit:src/providers/aws/area/services/iam/components/policy-document.test.tsx studio-unit:src/providers/aws/area/services/iam/pages/create-policy-page.test.tsx studio-unit:src/providers/aws/area/services/iam/pages/role-editor-lifecycle.test.tsx studio-unit:src/providers/aws/area/services/iam/pages/policy-editor-lifecycle.test.tsx studio-unit:src/providers/aws/area/components/confirm-dialog.test.tsx studio-unit:src/providers/aws/area/components/confirm-name-dialog.test.tsx
 Issue-Commit: 376650f4753bce85d4d53ee377dec0d32c1833e0
 
 # Make IAM's role and policy screens easier to read and act on, as the critique of issue 535 found

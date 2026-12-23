@@ -1,20 +1,30 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { documentErrorText, NOT_JSON_TEXT } from '../document-text';
+import { documentErrorText, documentTextForDisplay, NOT_JSON_TEXT } from '../document-text';
 import { DocumentEditor } from './document-editor';
 
 // Test criteria, "Unit s1 — providers/aws/area/services/iam/components/document-editor.test.tsx" (issue 535).
 
-function Editor({ onChange, disabled = false }: { onChange: (text: string) => void; disabled?: boolean }) {
-  const [text, setText] = useState('{}');
+function Editor({
+  onChange,
+  disabled = false,
+  source = '{}',
+  checkOnChange = true,
+}: {
+  onChange: (text: string) => void;
+  disabled?: boolean;
+  source?: string;
+  checkOnChange?: boolean;
+}) {
+  const [text, setText] = useState(() => documentTextForDisplay(source));
   return (
     <DocumentEditor
       label="Policy document"
       description="Saving creates a new version and makes it the default."
-      errorText={documentErrorText(text)}
+      errorText={checkOnChange ? documentErrorText(text) : undefined}
       value={text}
       onChange={(next) => {
         setText(next);
@@ -24,6 +34,10 @@ function Editor({ onChange, disabled = false }: { onChange: (text: string) => vo
     />
   );
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('the document editor', () => {
   it('shows its label, description and error text, and reports each change of its text', () => {
@@ -58,5 +72,79 @@ describe('the document editor', () => {
     expect(documentErrorText('{"Version": "2012-10-17"}')).toBeUndefined();
     expect(documentErrorText('')).toBe('Enter the policy as one JSON value.');
     expect(documentErrorText('{} {}')).toBe(NOT_JSON_TEXT);
+  });
+
+  it.each([
+    ['compact', '{"a":1}', '{\n  "a": 1\n}'],
+    ['already indented', '{\n\t"a":  1 \n}', '{\n\t"a":  1 \n}'],
+    ['invalid', '{"a": ', '{"a": '],
+  ])('opens %s source with the expected text', (_kind, source, initial) => {
+    const onChange = vi.fn();
+    render(<Editor source={source} onChange={onChange} />);
+
+    expect(screen.getByRole('textbox', { name: 'Policy document' })).toHaveValue(initial);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('reports invalid JSON only when asked to format, leaves it editable, and formats valid input on demand', () => {
+    const changes = vi.fn();
+    const submitted = vi.fn((event: React.FormEvent) => event.preventDefault());
+    render(
+      <form onSubmit={submitted}>
+        <Editor onChange={changes} checkOnChange={false} />
+      </form>,
+    );
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+    const format = screen.getByRole('button', { name: 'Format JSON' });
+
+    const invalid = '{"a": ';
+    fireEvent.change(field, { target: { value: invalid } });
+    expect(screen.queryByText(NOT_JSON_TEXT)).toBeNull();
+    fireEvent.click(format);
+    expect(screen.getByText(NOT_JSON_TEXT)).toBeInTheDocument();
+    expect(field).toHaveValue(invalid);
+    expect(changes).toHaveBeenCalledExactlyOnceWith(invalid);
+
+    const compact = '{"a": [1,2]}';
+    fireEvent.change(field, { target: { value: compact } });
+    expect(field).toHaveValue(compact);
+    fireEvent.click(format);
+    const formatted = '{\n  "a": [\n    1,\n    2\n  ]\n}';
+    expect(field).toHaveValue(formatted);
+    expect(changes).toHaveBeenLastCalledWith(formatted);
+    expect(screen.queryByText(NOT_JSON_TEXT)).toBeNull();
+    expect(submitted).not.toHaveBeenCalled();
+  });
+
+  it('copies the typed text and then the formatted text, keeping the draft when copying fails', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValueOnce(undefined);
+    writeText.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const changes = vi.fn();
+    const submitted = vi.fn((event: React.FormEvent) => event.preventDefault());
+    render(
+      <form onSubmit={submitted}>
+        <Editor onChange={changes} />
+      </form>,
+    );
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+    const copy = screen.getByRole('button', { name: 'Copy document' });
+    const typed = ' { "a":1 } ';
+
+    fireEvent.change(field, { target: { value: typed } });
+    fireEvent.click(copy);
+    expect(await screen.findByText('Document copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(typed);
+    expect(changes).toHaveBeenCalledExactlyOnceWith(typed);
+    expect(field).toHaveValue(typed);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+    fireEvent.click(copy);
+    expect(await screen.findByText('Document could not be copied')).toBeInTheDocument();
+    const formatted = '{\n  "a": 1\n}';
+    expect(writeText).toHaveBeenNthCalledWith(2, formatted);
+    expect(changes).toHaveBeenCalledTimes(2);
+    expect(field).toHaveValue(formatted);
+    expect(submitted).not.toHaveBeenCalled();
   });
 });

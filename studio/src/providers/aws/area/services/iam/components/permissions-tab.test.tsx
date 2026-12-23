@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,14 @@ import { PermissionsTab } from './permissions-tab';
 // the tab rendered on its own against a fake engine behind `fetch`, which answers the document reads.
 
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((accept) => {
+    resolve = accept;
+  });
+  return { promise, resolve };
+}
 
 function ok(action: string, result: string): Response {
   return new Response(
@@ -127,7 +135,7 @@ function row(name: string): HTMLElement {
   const found = table()
     .findRows()
     .map((wrapper) => wrapper.getElement())
-    .find((element) => (element.querySelectorAll('th, td')[1]?.textContent ?? '').trim() === name);
+    .find((element) => (element.querySelector('th')?.textContent ?? '').trim() === name);
   expect(found, name).toBeDefined();
   return found as HTMLElement;
 }
@@ -149,7 +157,7 @@ describe('the policies', () => {
         .findRows()
         .map((wrapper) =>
           [...wrapper.getElement().querySelectorAll('th, td')]
-            .slice(1, 3)
+            .slice(2, 4)
             .map((cell) => (cell.textContent ?? '').trim()),
         ),
     ).toEqual([
@@ -168,6 +176,24 @@ describe('the policies', () => {
 });
 
 describe('"Show document"', () => {
+  it('copies each shown policy document exactly as displayed', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    show(ALL);
+
+    for (const [name, text] of [
+      [OWN.name, MANAGED_TEXT],
+      [INLINE.name, INLINE_TEXT],
+    ] as const) {
+      toggle(name, 'Show document');
+      const inside = within(row(name));
+      fireEvent.click(await inside.findByRole('button', { name: 'Copy document' }));
+      expect(await inside.findByText('Document copied')).toBeInTheDocument();
+      expect(writeText).toHaveBeenLastCalledWith(text);
+    }
+    expect(writeText).toHaveBeenCalledTimes(2);
+  });
+
   it('of an inline row reads that policy and shows its text; "Hide document" puts it away', async () => {
     show(ALL);
 
@@ -271,7 +297,7 @@ describe('"Show document"', () => {
     toggle('inline-one', 'Show document');
 
     await waitFor(() => {
-      expect(documentOf('inline-one')).toBe('{"Sid": "<img src=x onerror=alert(1)>"}');
+      expect(documentOf('inline-one')).toBe('{\n  "Sid": "<img src=x onerror=alert(1)>"\n}');
     });
     expect(document.querySelector('img')).toBeNull();
   });
@@ -309,7 +335,7 @@ describe('"Permissions boundary" and the failed lists', () => {
       table()
         .findColumnHeaders()
         .map((header) => (header.getElement().textContent ?? '').trim()),
-    ).toEqual(['Policy selection', 'Policy name', 'Type', 'Document']);
+    ).toEqual(['Policy selection', 'Document', 'Policy name', 'Type']);
     expect(screen.getByRole('heading', { level: 2, name: 'Permissions policies' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: 'Permissions boundary' })).toBeInTheDocument();
 
@@ -370,7 +396,8 @@ describe('the changes of the chosen row', () => {
     expectAvailable('Attach policies');
     expectAvailable('Add inline policy');
     for (const name of ['Detach', 'Edit inline policy', 'Delete inline policy']) {
-      expectUnavailable(name);
+      expectUnavailable(name, 'Select a policy first.');
+      expect(screen.getByRole('button', { name })).toHaveTextContent(name);
     }
 
     chooseRow('team-read');
@@ -416,6 +443,7 @@ describe('after every refused change', () => {
   let gone: boolean;
   let roleReads: number;
   let flashes: FlashResult[];
+  let overrides: Record<string, (params: URLSearchParams) => Response | Promise<Response>>;
 
   function pageAnswer(action: string, params: URLSearchParams): Response {
     if (action === 'ListPolicies') {
@@ -458,6 +486,7 @@ describe('after every refused change', () => {
     gone = false;
     roleReads = 0;
     flashes = [];
+    overrides = {};
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init);
       if (new URL(request.url).pathname === '/__emuforge/session') {
@@ -466,7 +495,7 @@ describe('after every refused change', () => {
       const params = new URLSearchParams(await request.text());
       const action = params.get('Action') ?? '';
       sent.push({ action, params });
-      return pageAnswer(action, params);
+      return overrides[action]?.(params) ?? pageAnswer(action, params);
     });
   });
 
@@ -538,6 +567,89 @@ describe('after every refused change', () => {
     },
   };
 
+  it.each([
+    [
+      'DetachRolePolicy',
+      'Detach',
+      MANAGED.name,
+      'PolicyArn',
+      MANAGED.arn,
+      'ListAttachedRolePolicies',
+      'ListRolePolicies',
+    ],
+    [
+      'DeleteRolePolicy',
+      'Delete inline policy',
+      'held',
+      'PolicyName',
+      'held',
+      'ListRolePolicies',
+      'ListAttachedRolePolicies',
+    ],
+  ])(
+    '%s restores focus on cancel and focuses Permissions policies after both rereads',
+    async (operation, opener, name, identifier, value, firstRead, lastRead) => {
+      await openPage();
+      chooseRow(name);
+      const button = screen.getByRole('button', { name: opener });
+      button.focus();
+      fireEvent.click(button);
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+      expect(button).toHaveFocus();
+      expect(sent.some(({ action }) => action === operation)).toBe(false);
+
+      const write = deferred<Response>();
+      overrides[operation] = () => write.promise;
+      const first = deferred<Response>();
+      const last = deferred<Response>();
+      overrides[firstRead] = () => first.promise;
+      overrides[lastRead] = () => last.promise;
+
+      fireEvent.click(button);
+      const dialog = within(await screen.findByRole('dialog'));
+      const detach = operation === 'DetachRolePolicy';
+      if (!detach) {
+        fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'delete' } });
+      }
+      fireEvent.click(dialog.getByRole('button', { name: detach ? 'Detach' : 'Delete' }));
+      if (detach) {
+        expect(await dialog.findByText('Detaching')).toBeInTheDocument();
+      } else {
+        expect(await dialog.findByRole('button', { name: 'Deleting' })).toBeInTheDocument();
+      }
+      const requests = sent.filter(({ action }) => action === operation);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.params.get('RoleName')).toBe('app');
+      expect(requests[0]?.params.get(identifier)).toBe(value);
+      write.resolve(ok(operation, ''));
+
+      await waitFor(() => {
+        expect(sent.filter(({ action }) => action === lastRead)).toHaveLength(2);
+      });
+      await act(async () => {
+        first.resolve(ok(firstRead, detach ? '<AttachedPolicies/>' : '<PolicyNames/>'));
+      });
+      expect(row(name)).toBeInTheDocument();
+      last.resolve(pageAnswer(lastRead, new URLSearchParams({ RoleName: 'app' })));
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.queryByRole('radio', { name })).not.toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Permissions policies' })).toContainElement(
+          document.activeElement as HTMLElement,
+        );
+      });
+      expect(flashes).toEqual([
+        [
+          {
+            type: 'success',
+            content: detach ? 'Detached team-read from app.' : 'Inline policy held deleted from app.',
+          },
+        ],
+      ]);
+    },
+  );
+
   it.each(Object.keys(steps))('%s refused → the role is read again, and "Role not found"', async (step) => {
     await openPage();
     const reads = roleReads;
@@ -548,6 +660,20 @@ describe('after every refused change', () => {
     await waitFor(() => {
       expect(gone).toBe(true);
     });
+    if (step === 'add an inline policy' || step === 'edit an inline policy') {
+      const editor = await screen.findByRole('dialog');
+      expect(
+        await within(editor).findByText('This role no longer exists. You can’t save these changes.'),
+      ).toBeInTheDocument();
+      expect(
+        within(editor).getByRole('button', { name: step === 'add an inline policy' ? 'Add policy' : 'Save changes' }),
+      ).toBeDisabled();
+      fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+      if (step === 'add an inline policy') {
+        const question = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+        fireEvent.click(within(question).getByRole('button', { name: 'Discard' }));
+      }
+    }
     expect(await screen.findByText('Role not found')).toBeInTheDocument();
     expect(roleReads).toBe(reads);
     expect(sent.filter(({ action }) => action === 'GetRole').length).toBeGreaterThan(reads);

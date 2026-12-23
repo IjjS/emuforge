@@ -1,3 +1,4 @@
+import type { IAMClientResolvedConfig } from '@aws-sdk/client-iam';
 import { S3Client } from '@aws-sdk/client-s3';
 import { SFNClient } from '@aws-sdk/client-sfn';
 import { FetchHttpHandler } from '@smithy/fetch-http-handler';
@@ -348,6 +349,27 @@ export function createSfnClient(options: AwsClientOptions): SFNClient {
   return carrySession(new SFNClient(config), engineSession(config.endpoint));
 }
 
+function stopIamQuotaRetries(config: Partial<Pick<IAMClientResolvedConfig, 'retryStrategy'>>): void {
+  const getStrategy = config.retryStrategy;
+  if (getStrategy === undefined) return;
+  config.retryStrategy = async () => {
+    const strategy = await getStrategy();
+    if (!('refreshRetryTokenForRetry' in strategy)) return strategy;
+
+    return {
+      mode: 'mode' in strategy ? strategy.mode : undefined,
+      acquireInitialRetryToken: strategy.acquireInitialRetryToken.bind(strategy),
+      recordSuccess: strategy.recordSuccess.bind(strategy),
+      async refreshRetryTokenForRetry(token, info) {
+        const error: (RefusedAnswer & { Code?: unknown }) | undefined = info.error;
+        // Smithy classifies IAM's LimitExceededException as throttling. The 409 quota refusal is final.
+        if (error?.$metadata?.httpStatusCode === 409 && error.Code === 'LimitExceeded') throw error;
+        return strategy.refreshRetryTokenForRetry(token, info);
+      },
+    };
+  };
+}
+
 /** The configuration an SDK client class takes, from its constructor's parameters. */
 type ClientConfig<A extends unknown[]> = NonNullable<A[0]>;
 
@@ -373,7 +395,9 @@ export function createAwsClient<C extends SdkClient, A extends unknown[]>(
     throw new SettingRefusedError(refused);
   }
   const client = new ClientClass(...([{ ...own, ...config }] as unknown as A));
-  const serviceId = (client as C & { config?: { serviceId?: unknown } }).config?.serviceId;
-  config.requestHandler.recordJsonErrorMessages = serviceId === 'Lambda';
+  const resolved = (client as C & { config?: Partial<Pick<IAMClientResolvedConfig, 'serviceId' | 'retryStrategy'>> })
+    .config;
+  config.requestHandler.recordJsonErrorMessages = resolved?.serviceId === 'Lambda';
+  if (resolved?.serviceId === 'IAM') stopIamQuotaRetries(resolved);
   return carrySession(client, engineSession(config.endpoint));
 }

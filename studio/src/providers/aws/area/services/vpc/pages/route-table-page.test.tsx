@@ -466,7 +466,7 @@ describe('a route table', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete route table' }));
     await confirmDelete();
     const shown = await screen.findByRole('dialog');
-    const alert = await within(shown).findByRole('alert');
+    const alert = await within(shown).findByRole('group', { name: /DependencyViolation/ });
     expect(text(alert)).toContain('DependencyViolation');
     expect(text(alert)).toContain("The routeTable 'rtb-a' has dependencies and cannot be deleted.");
     vi.mocked(api.getRouteTable).mockResolvedValue({ found: false });
@@ -474,7 +474,9 @@ describe('a route table', () => {
     expect(await screen.findByText('Route table not found')).toBeInTheDocument();
     await settled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(text(within(screen.getByRole('dialog')).getByRole('alert'))).toContain('DependencyViolation');
+    expect(text(within(screen.getByRole('dialog')).getByRole('group', { name: /DependencyViolation/ }))).toContain(
+      'DependencyViolation',
+    );
     expect(router.state.location.pathname).toBe(PAGE_PATH);
   });
 

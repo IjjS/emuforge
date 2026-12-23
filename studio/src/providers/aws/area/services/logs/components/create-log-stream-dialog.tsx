@@ -8,6 +8,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { LINE_BREAK } from '../format';
@@ -38,7 +39,8 @@ export function CreateLogStreamDialog({
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string>();
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
   const shownFailure: RequestFailure | undefined = unavailable
     ? { kind: 'not-implemented', operation: CREATE_LOG_STREAM }
     : failure;
@@ -46,7 +48,7 @@ export function CreateLogStreamDialog({
 
   const handleCreate = async () => {
     if (inFlight.current || unavailable) return;
-    setFailure(undefined);
+    setRefusal(undefined);
     if (LINE_BREAK.test(name)) {
       setNameError(LINE_BREAK_ERROR);
       return;
@@ -64,9 +66,9 @@ export function CreateLogStreamDialog({
       await createLogStream(endpoint, group, name, signal);
     } catch (error) {
       if (!signal.aborted) {
-        const refusal = failureOf(error, CREATE_LOG_STREAM);
-        setFailure(refusal);
-        if (refusal.kind === 'not-implemented') onUnavailable();
+        const failed = failureOf(error, CREATE_LOG_STREAM);
+        setRefusal({ failure: failed });
+        if (failed.kind === 'not-implemented') onUnavailable();
         inFlight.current = false;
         setPending(false);
       }
@@ -105,13 +107,13 @@ export function CreateLogStreamDialog({
     >
       <SpaceBetween size="m">
         {item && (
-          <div role="alert">
+          <DialogRefusal occurrence={refusal}>
             <Alert type={item.type} header={item.header}>
               {(shownFailure?.kind === 'engine-did-not-answer' || shownFailure?.kind === 'emulator-did-not-answer') &&
                 `${CREATE_LOG_STREAM} failed. `}
               {item.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         <FormField label="Log stream name" constraintText={NAME_RULE} {...(nameError && { errorText: nameError })}>
           <Textarea

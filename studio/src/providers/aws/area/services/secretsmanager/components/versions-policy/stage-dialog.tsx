@@ -117,7 +117,7 @@ export function StageDialog({
             />
           )}
         </FormField>
-        <LifecycleFeedback action={action} connection={connection} what={wording.title} />
+        <LifecycleFeedback inDialog action={action} connection={connection} what={wording.title} />
       </SpaceBetween>
     </AreaModal>
   );

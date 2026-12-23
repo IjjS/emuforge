@@ -528,15 +528,25 @@ describe('Lambda asynchronous invocation settings', () => {
       open();
 
       const form = action === GET ? undefined : await edit(action === UPDATE ? EDIT : SET);
+      const focused = vi.fn((event: FocusEvent) => event.target);
       if (form !== undefined) {
+        form.dialog.addEventListener('focusin', focused);
         enterAge(form.age, '301');
         fireEvent.click(form.save);
       }
       await waitFor(() => {
-        const alert = (form?.scope ?? within(section().getElement())).getByRole('alert');
+        const alert =
+          form === undefined
+            ? within(section().getElement()).getByRole('alert')
+            : form.scope.getByRole('group', { name: new RegExp(action) });
         expect(within(alert).getByText(text)).toBeVisible();
         expect(alert).toHaveTextContent(action);
         if (code !== undefined) expect(alert).toHaveTextContent(code);
+        if (form !== undefined) {
+          expect(alert).toHaveFocus();
+          expect(focused.mock.results.filter(({ value }) => value === alert)).toHaveLength(1);
+          expect(form.scope.queryByRole('alert')).not.toBeInTheDocument();
+        }
       });
       expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
       if (form === undefined) {
@@ -556,6 +566,52 @@ describe('Lambda asynchronous invocation settings', () => {
       }
     });
   }
+
+  it('announces each identical settings refusal once and leaves focus alone while correcting the draft', async () => {
+    engine.write = () => refusal(403, 'AccessDeniedException', 'Missing asynchronous invocation permission.');
+    open();
+    const form = await edit();
+    chooseRetry(form, '2');
+    enterAge(form.age, '301');
+    const name = /Access denied.*PutFunctionEventInvokeConfig.*Missing asynchronous invocation permission/;
+    const focused = vi.fn((event: FocusEvent) => event.target);
+    form.dialog.addEventListener('focusin', focused);
+
+    fireEvent.click(form.save);
+    const first = await form.scope.findByRole('group', { name });
+    expect(first).toHaveFocus();
+
+    form.age.focus();
+    enterAge(form.age, '302');
+    expect(form.age).toHaveFocus();
+    expect(form.scope.getByRole('group', { name })).toBe(first);
+    expect(engine.writes).toHaveLength(1);
+
+    fireEvent.click(form.save);
+    await waitFor(() => expect(engine.writes).toHaveLength(2));
+    const second = await form.scope.findByRole('group', { name });
+    expect(second).toHaveFocus();
+    expect(focused.mock.results.map(({ value }) => value)).toEqual([first, form.age, second]);
+    expect(second.querySelector('[role="alert"], [role="status"], [aria-live]')).toBeNull();
+    expect(form.age).toHaveValue('302');
+    expect(form.retry.findTrigger().getElement()).toHaveTextContent('2');
+    await userEvent.click(form.cancel);
+    expect(form.dialog).not.toBeInTheDocument();
+  });
+
+  it('retries a section read failure through the page alert', async () => {
+    engine.read = () => refusal(403, 'AccessDeniedException', 'Missing asynchronous invocation permission.');
+    open();
+    expect(await screen.findByText(LOAD_FAILED)).toBeVisible();
+    const scope = within(section().getElement());
+    const alert = scope.getByRole('alert');
+    expect(alert).toHaveTextContent(LOAD_FAILED);
+    expect(alert).toHaveTextContent('Missing asynchronous invocation permission.');
+
+    engine.read = engine.readAnswer;
+    await userEvent.click(scope.getByRole('button', { name: 'Retry asynchronous invocation settings' }));
+    expect(await scope.findByText(EMPTY)).toBeVisible();
+  });
 
   it('discards the draft on navigation between functions', async () => {
     engine.settings.set('invoices', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 90 });

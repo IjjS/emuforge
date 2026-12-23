@@ -8,6 +8,7 @@ import { useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { ScanningReplacement } from '../registry-scanning-api';
 import { scanningDraft, scanningReplacement, type ScanningDraft } from '../registry-scanning-form';
@@ -18,7 +19,7 @@ interface EditorProps {
   connection: AreaConnection;
   data: GetRegistryScanningConfigurationResponse | undefined;
   readFailure: RequestFailure | undefined;
-  saveFailure: RequestFailure | undefined;
+  saveRefusal: { failure: RequestFailure } | undefined;
   pending: boolean;
   onRetry: () => void;
   onDismiss: () => void;
@@ -29,7 +30,7 @@ export function RegistryScanningEditor({
   connection,
   data,
   readFailure,
-  saveFailure,
+  saveRefusal,
   pending,
   onRetry,
   onDismiss,
@@ -42,6 +43,7 @@ export function RegistryScanningEditor({
   const value = draft ?? start;
   const input = scanningReplacement(value);
   const unchanged = JSON.stringify(input) === JSON.stringify(scanningReplacement(start));
+  const saveFailure = saveRefusal?.failure;
   const cannotSave = data === undefined || input === undefined || unchanged || saveFailure?.kind === 'not-implemented';
   const clearing = start.rules.length > 0 && value.rules.length === 0;
 
@@ -110,9 +112,9 @@ export function RegistryScanningEditor({
           <RegistryScanningFields draft={value} startingType={start.scanType} pending={pending} onChange={setDraft} />
         )}
         {saveFailure && (
-          <div role="alert">
+          <DialogRefusal occurrence={saveRefusal}>
             <ScanningSaveFailure failure={saveFailure} connection={connection} />
-          </div>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

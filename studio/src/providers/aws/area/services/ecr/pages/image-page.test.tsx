@@ -474,7 +474,8 @@ it.each([
     const dialog = await openRemoval();
     (stage === 'lookup' ? readImage : deleteTag).mockRejectedValueOnce(error);
     confirm(dialog);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: (name) => name.includes(message) });
+    expect(alert).toHaveFocus();
     expect(alert).toHaveTextContent(message);
     expect(alert).toHaveTextContent(operation);
     const retry = within(dialog).getByRole('button', { name: 'Remove tag' });
@@ -500,7 +501,9 @@ it.each([
   open();
   const dialog = await openRemoval();
   confirm(dialog);
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+  expect(await within(dialog).findByRole('group', { name: (name) => name.includes(message) })).toHaveTextContent(
+    message,
+  );
 });
 
 it.each([

@@ -12,14 +12,19 @@ import { normalizeLineBreaks } from './name-segment';
 interface ConfirmNameDialogProps {
   visible: boolean;
   header: ReactNode;
+  /** Wrap a refused submission shown here in DialogRefusal with as="span". */
   body: ReactNode;
   label: string;
   name: string;
   action: string;
   pending: boolean;
+  /** Optional button label and announcement during the request. */
+  pendingText?: string | undefined;
   multiline?: boolean;
   nameCopy?: ReactNode;
+  /** An unavailable result of a submission can use DialogRefusal here. */
   unavailable?: ReactNode;
+  /** A refused submission can use DialogRefusal here. */
   feedback?: ReactNode;
   onConfirm: () => void;
   onDismiss: () => void;
@@ -32,6 +37,7 @@ function Dialog({
   name,
   action,
   pending,
+  pendingText,
   multiline,
   nameCopy,
   unavailable,
@@ -61,8 +67,14 @@ function Dialog({
             <Button variant="link" disabled={pending} onClick={handleDismiss}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={!canConfirm} loading={pending} onClick={handleConfirm}>
-              {action}
+            <Button
+              variant="primary"
+              disabled={!canConfirm}
+              loading={pending}
+              {...(pendingText !== undefined && { loadingText: pendingText })}
+              onClick={handleConfirm}
+            >
+              {pending ? (pendingText ?? action) : action}
             </Button>
           </SpaceBetween>
         </Box>

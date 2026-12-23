@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { RequestError } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { usePageFlash } from '../../../components/page-flash';
 import { useCreateFolder } from '../queries';
 import { actionFailure } from './action-failure';
@@ -157,9 +158,11 @@ export function CreateFolderDialog({ visible, endpoint, bucket, prefix, onClose 
     >
       <SpaceBetween size="m">
         {failed !== undefined && (
-          <Alert type={failed.type} header={failed.header}>
-            {failed.detail}
-          </Alert>
+          <DialogRefusal occurrence={failed}>
+            <Alert type={failed.type} header={failed.header}>
+              {failed.detail}
+            </Alert>
+          </DialogRefusal>
         )}
         <FormField label="Folder name" constraintText={FOLDER_RULE} errorText={error}>
           <Input

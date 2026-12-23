@@ -351,6 +351,7 @@ it.each([SCOPE, BLOB] as const)('%s locks a pending save and keeps the draft and
   await act(async () => pending.reject(refusal(code, 'Setting change refused.')));
   expect(await within(dialog).findByText(code)).toBeVisible();
   expect(within(dialog).getByText(/Setting change refused/)).toBeVisible();
+  expect(within(dialog).getByRole('group', { name: /Could not save.*Setting change refused/ })).toHaveFocus();
   if (name === BLOB) expect(blobOption(dialog, 'ENABLED')).toBeChecked();
   else expect(within(dialog).getByText(WARNING)).toBeVisible();
   expect(save(dialog)).toBeEnabled();
@@ -368,6 +369,9 @@ it.each([
   fireEvent.click(save(dialog));
   expect(await within(dialog).findByText('Not implemented by the emulator')).toBeVisible();
   expect(within(dialog).getByText(/501 Not Implemented for PutAccountSetting/)).toBeVisible();
+  expect(
+    within(dialog).getByRole('group', { name: /Not implemented by the emulator.*PutAccountSetting/ }),
+  ).toHaveFocus();
   expect(save(dialog)).toHaveAttribute('aria-disabled', 'true');
   dismiss(dialog, 'Cancel');
   expect(row(subject).getByRole('button', { name: action })).toHaveAttribute('aria-disabled', 'true');

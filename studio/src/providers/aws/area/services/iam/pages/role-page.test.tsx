@@ -32,6 +32,7 @@ interface FakeRole {
   attached?: { name: string; arn: string }[];
   /** Inline policy names, in the emulator's order. */
   inline?: string[];
+  inlineDocuments?: Record<string, string>;
   attachedTruncated?: boolean;
   inlineTruncated?: boolean;
 }
@@ -145,6 +146,30 @@ class FakeEngine {
           action,
           `<PolicyNames>${members}</PolicyNames><IsTruncated>${String(held.inlineTruncated === true)}</IsTruncated>${held.inlineTruncated === true ? '<Marker>m</Marker>' : ''}`,
         );
+      }
+      case 'GetRolePolicy': {
+        const name = params.get('PolicyName') ?? '';
+        const text = role?.inlineDocuments?.[name];
+        return text === undefined
+          ? errorAnswer(404, 'NoSuchEntity', `Inline policy ${name} was not found.`)
+          : ok(
+              action,
+              `<RoleName>${esc(role?.name ?? '')}</RoleName><PolicyName>${esc(name)}</PolicyName><PolicyDocument>${esc(encodeURIComponent(text))}</PolicyDocument>`,
+            );
+      }
+      case 'PutRolePolicy': {
+        const name = params.get('PolicyName') ?? '';
+        if (role !== undefined) {
+          role.inlineDocuments = { ...role.inlineDocuments, [name]: params.get('PolicyDocument') ?? '' };
+          role.inline = [...new Set([...(role.inline ?? []), name])];
+        }
+        return ok(action, '');
+      }
+      case 'UpdateAssumeRolePolicy': {
+        if (role !== undefined) {
+          role.trust = params.get('PolicyDocument') ?? '';
+        }
+        return ok(action, '');
       }
       case 'UpdateRole': {
         const held = role as FakeRole;
@@ -388,13 +413,13 @@ function policiesTable() {
   return found as NonNullable<typeof found>;
 }
 
-/** Each row's name and type, after the cell that chooses it; the next cell holds the document's control (issue 535). */
+/** Each row’s name and type, following the selection and document controls. */
 function policyRows(): string[][] {
   return policiesTable()
     .findRows()
     .map((row) =>
       [...row.getElement().querySelectorAll('td, th')]
-        .slice(1, 3)
+        .slice(2, 4)
         .map((cell) => (cell.textContent ?? '').replace(/\s+/g, ' ').trim()),
     );
 }
@@ -561,7 +586,7 @@ describe('a loaded role', () => {
     });
   });
 
-  it('a role with a description, 7200 seconds and the path /team/: "Summary" with its six pairs in order and "Edit" in its header', async () => {
+  it('a role with a description, 7200 seconds and the path /team/: "Summary" with the reported pairs in order and "Edit" in its header', async () => {
     const role: FakeRole = {
       name: 'team-role',
       path: '/team/',
@@ -573,7 +598,6 @@ describe('a loaded role', () => {
     expect(summaryPairs()).toEqual([
       ['Creation date', '2026-11-17 09:05:03 UTC'],
       ['ARN', 'arn:aws:iam::000000000000:role/team/team-role'],
-      ['Last activity', '-'],
       ['Maximum session duration', '2 hours'],
       ['Description', 'Runs the team’s jobs'],
       ['Path', '/team/'],
@@ -583,12 +607,12 @@ describe('a loaded role', () => {
     expect(summary.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
   });
 
-  it('a role without a description and without a last use: "-" for each', async () => {
+  it('a role without a description and without a last use: "-" for Description and no Last activity', async () => {
     await openLoaded(PLAIN);
 
     const pairs = new Map(summaryPairs());
     expect(pairs.get('Description')).toBe('-');
-    expect(pairs.get('Last activity')).toBe('-');
+    expect(pairs.has('Last activity')).toBe(false);
   });
 
   it('a service-linked role: "Service-linked role" as an info status under the pairs; another role: no such line', async () => {
@@ -618,7 +642,7 @@ describe('a loaded role', () => {
       .findColumnHeaders()
       .map((header) => (header.getElement().textContent ?? '').trim());
     // The first column chooses the row the tab's changes act on (issue 535, task 3).
-    expect(headings).toEqual(['Policy selection', 'Policy name', 'Type', 'Document']);
+    expect(headings).toEqual(['Policy selection', 'Document', 'Policy name', 'Type']);
     expect(policyRows()).toEqual([
       ['ReadOnlyAccess', 'AWS managed'],
       ['team-policy', 'Customer managed'],
@@ -943,7 +967,9 @@ describe('not found and loading', () => {
     expect(sectionHeadings()).toEqual([]);
     expect(within(main()).queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(h1Description(), 'no description under the h1 (issue 467, R3)').toBeNull();
-    expect(kindOf(main(), 'gone-role'), 'the sentence shows the name as a name (issue 467, R6)').toBe('name');
+    expect(kindOf(sentence as HTMLElement, '“gone-role”'), 'the sentence keeps both quotes in the name value').toBe(
+      'name',
+    );
 
     // The page's own link, not the side navigation's or the crumb's.
     const links = within(main())
@@ -1391,5 +1417,150 @@ describe('a dialog open while the role’s read fails', () => {
     });
     expect(within(main()).queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(within(main()).getByRole('button', { name: 'Delete' })).toBeDisabled();
+  });
+});
+
+describe('role document editors (issue 543)', () => {
+  const indented = '{\n    "Version":"2012-10-17",\n    "Statement": []\n}';
+  const typed = '{\n   "Version": "2012-10-17",\n   "Statement":  [{"Effect":"Allow"}]\n}';
+  const compact = '{"Version":"2012-10-17","Statement":[]}';
+  const formatted = '{\n  "Version": "2012-10-17",\n  "Statement": []\n}';
+
+  const editors = [
+    {
+      title: 'Add inline policy',
+      opener: 'Add inline policy',
+      field: 'Policy document',
+      save: 'Add policy',
+      operation: 'PutRolePolicy',
+      policy: 'fresh',
+      success: 'Inline policy fresh added to plain-role.',
+    },
+    {
+      title: 'Edit held',
+      opener: 'Edit inline policy',
+      field: 'Policy document',
+      save: 'Save changes',
+      operation: 'PutRolePolicy',
+      policy: 'held',
+      success: 'Inline policy held of plain-role saved.',
+    },
+    {
+      title: 'Edit trust policy',
+      opener: 'Edit trust policy',
+      field: 'Trust policy',
+      save: 'Save changes',
+      operation: 'UpdateAssumeRolePolicy',
+      policy: null,
+      success: 'Trust policy of plain-role saved.',
+    },
+  ] as const;
+
+  async function openDocumentEditor(editor: (typeof editors)[number], role: FakeRole) {
+    await openLoaded(role, editor.policy === null ? `${pagePath(role.name)}?tab=trust` : pagePath(role.name));
+    if (editor.policy === 'held') {
+      fireEvent.click(within(main()).getByRole('radio', { name: 'held' }));
+    }
+    fireEvent.click(within(main()).getByRole('button', { name: editor.opener }));
+    const dialog = await screen.findByRole('dialog', { name: editor.title });
+    const scope = within(dialog);
+    const field = await scope.findByRole('textbox', { name: editor.field });
+    return { dialog, scope, field };
+  }
+
+  it.each(editors)('$title initializes, formats and copies its draft, then saves the text exactly', async (editor) => {
+    const trust = editor.policy === null;
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const role = { ...PLAIN, inline: ['held'], inlineDocuments: { held: indented }, trust: compact };
+    const { dialog, scope, field } = await openDocumentEditor(editor, role);
+    const start =
+      editor.policy === 'fresh'
+        ? '{\n  "Version": "2012-10-17",\n  "Statement": [\n    {\n      "Effect": "Allow",\n      "Action": [],\n      "Resource": "*"\n    }\n  ]\n}'
+        : trust
+          ? formatted
+          : indented;
+    expect(field).toHaveValue(start);
+    if (editor.policy === 'fresh') {
+      fireEvent.change(scope.getByRole('textbox', { name: 'Policy name' }), { target: { value: 'fresh' } });
+    }
+
+    fireEvent.change(field, { target: { value: compact } });
+    fireEvent.click(scope.getByRole('button', { name: 'Format JSON' }));
+    expect(field).toHaveValue(formatted);
+    expect(engine.of(editor.operation)).toEqual([]);
+    fireEvent.click(scope.getByRole('button', { name: 'Copy document' }));
+    expect(await scope.findByText('Document copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(formatted);
+
+    const reads =
+      editor.policy === 'held'
+        ? ['GetRolePolicy', 'ListRolePolicies', 'GetRole', 'ListAttachedRolePolicies']
+        : trust
+          ? ['GetRole', 'ListAttachedRolePolicies', 'ListRolePolicies']
+          : ['ListAttachedRolePolicies', 'ListRolePolicies', 'GetRole'];
+    const counts = reads.map((action) => engine.of(action).length);
+    const release = reads.map(holdAnswers);
+    fireEvent.change(field, { target: { value: typed } });
+    fireEvent.click(scope.getByRole('button', { name: editor.save }));
+    await waitFor(() => {
+      expect(reads.map((action) => engine.of(action).length)).toEqual(counts.map((count) => count + 1));
+    });
+    const writes = engine.of(editor.operation);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.params.get('RoleName')).toBe(role.name);
+    expect(writes[0]?.params.get('PolicyName')).toBe(editor.policy);
+    expect(writes[0]?.params.get('PolicyDocument')).toBe(typed);
+
+    for (const reply of release.slice(0, -1)) {
+      await act(async () => {
+        reply();
+      });
+      expect(dialog).toBeInTheDocument();
+    }
+    await act(async () => {
+      release.at(-1)?.();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: editor.title })).not.toBeInTheDocument();
+      expect(flashItems()).toEqual([{ type: 'success', text: editor.success }]);
+    });
+    if (!trust) {
+      fireEvent.click(within(main()).getByRole('button', { name: `Show document of ${editor.policy}` }));
+    }
+    await waitFor(() => {
+      expect(main().querySelector('.aws-iam-policy-document')?.textContent).toBe(typed);
+    });
+  });
+
+  it.each([
+    { editor: editors[1], expected: formatted },
+    { editor: editors[2], expected: indented },
+  ])('$editor.title preserves indented source and indents compact source on opening', async ({ editor, expected }) => {
+    const { field } = await openDocumentEditor(editor, {
+      ...PLAIN,
+      inline: ['held'],
+      inlineDocuments: { held: compact },
+      trust: indented,
+    });
+    expect(field).toHaveValue(expected);
+  });
+
+  it.each(editors)('$title retains the draft and role detail after an emulator refusal', async (editor) => {
+    const role = { ...PLAIN, inline: ['held'], inlineDocuments: { held: indented }, trust: compact };
+    const { scope, field } = await openDocumentEditor(editor, role);
+    if (editor.policy === 'fresh') {
+      fireEvent.change(scope.getByRole('textbox', { name: 'Policy name' }), { target: { value: 'fresh' } });
+    }
+    engine.handlers[editor.operation] = () => errorAnswer(400, 'MalformedPolicyDocument', 'The policy was refused.');
+    fireEvent.change(field, { target: { value: typed } });
+    fireEvent.click(scope.getByRole('button', { name: editor.save }));
+
+    const refusal = await scope.findByRole('group', { name: /MalformedPolicyDocument: The policy was refused\./ });
+    expect(refusal).toHaveFocus();
+    expect(field).toHaveValue(typed);
+    expect(h1()).toHaveTextContent(role.name);
+    expect(within(main()).getByRole('heading', { level: 2, name: 'Summary' })).toBeInTheDocument();
+    expect(flashItems()).toEqual([]);
   });
 });

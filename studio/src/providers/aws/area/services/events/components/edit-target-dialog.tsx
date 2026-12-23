@@ -7,6 +7,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -44,8 +45,9 @@ export function EditTargetDialog({
   const [draft, setDraft] = useState(start);
   const [pending, setPending] = useState(false);
   const [validated, setValidated] = useState(false);
-  const [gone, setGone] = useState(false);
-  const [localFailure, setFailure] = useState<RequestFailure>();
+  const [gone, setGone] = useState<{ kind: 'gone' }>();
+  const [submission, setFailure] = useState<{ failure: RequestFailure }>();
+  const localFailure = submission?.failure;
   const failure =
     localFailure ?? (operationUnavailable ? { kind: 'not-implemented', operation: PUT_TARGETS } : undefined);
   const unavailable =
@@ -57,7 +59,7 @@ export function EditTargetDialog({
     if (inFlight.current || unavailable) return;
     setValidated(true);
     setFailure(undefined);
-    setGone(false);
+    setGone(undefined);
     const [first] = Object.keys(validateTargetEdit(draft, read)) as TargetField[];
     if (first !== undefined) {
       fields.current?.focus(first);
@@ -74,12 +76,12 @@ export function EditTargetDialog({
     try {
       const result = await saveTarget(endpoint, bus, rule, draft, signal);
       if (signal.aborted) return;
-      if (result.kind === 'gone') setGone(true);
+      if (result.kind === 'gone') setGone({ ...result });
       else onSaved(draft.id);
     } catch (error) {
       if (signal.aborted) return;
       const refusal = failureOf(error, PUT_TARGETS);
-      setFailure(refusal);
+      setFailure({ failure: refusal });
       if (refusal.operation === PUT_TARGETS && refusal.kind === 'not-implemented') onUnavailable();
     } finally {
       inFlight.current = false;
@@ -128,20 +130,20 @@ export function EditTargetDialog({
           onChange={setDraft}
         />
         {gone && (
-          <div role="alert">
+          <DialogRefusal occurrence={gone}>
             <Alert type="error">
               Target {start.id} is no longer on {rule}. Saving would add it again, so nothing was saved.
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         {item && (
-          <div role="alert">
+          <DialogRefusal occurrence={submission}>
             <Alert type={item.type} header={item.header}>
               {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') &&
                 `${failure.operation} failed. `}
               {item.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

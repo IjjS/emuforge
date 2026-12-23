@@ -9,6 +9,7 @@ import Textarea from '@cloudscape-design/components/textarea';
 import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import type { Role } from '../api';
@@ -193,9 +194,11 @@ export function EditSummaryDialog({ role, engineOrigin, onClose }: EditSummaryDi
           </FormField>
         )}
         {failure !== undefined && (
-          <Alert type={failure.type} header={failure.header}>
-            {failure.content}
-          </Alert>
+          <DialogRefusal occurrence={failure}>
+            <Alert type={failure.type} header={failure.header}>
+              {failure.content}
+            </Alert>
+          </DialogRefusal>
         )}
       </SpaceBetween>
     </AreaModal>

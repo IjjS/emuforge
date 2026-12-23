@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { actionFailureItem } from '../../../components/failure-states';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { DELETE_LOG_GROUP, deleteLogGroup } from '../group-delete-api';
@@ -31,20 +32,21 @@ export function DeleteLogGroupDialog({
   const pageSignal = usePageSignal();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const failure = refusal?.failure;
 
   const shownFailure: RequestFailure | undefined = unavailable
     ? { kind: 'not-implemented', operation: DELETE_LOG_GROUP }
     : failure;
   const item = shownFailure && actionFailureItem(shownFailure, DELETE_LOG_GROUP, endpoint);
   const feedback = item && (
-    <div role="alert">
+    <DialogRefusal occurrence={refusal}>
       <Alert type={item.type} header={item.header}>
         {(shownFailure?.kind === 'engine-did-not-answer' || shownFailure?.kind === 'emulator-did-not-answer') &&
           `${DELETE_LOG_GROUP} failed. `}
         {item.content}
       </Alert>
-    </div>
+    </DialogRefusal>
   );
   const protection = protectedFromDeletion ? (
     <Alert type="warning">Deletion protection is on. Turn it off before deleting this log group.</Alert>
@@ -54,15 +56,15 @@ export function DeleteLogGroupDialog({
     if (inFlight.current) return;
     inFlight.current = true;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     const signal = pageSignal();
     try {
       await deleteLogGroup(endpoint, name, signal);
     } catch (error) {
       if (!signal.aborted) {
-        const refusal = failureOf(error, DELETE_LOG_GROUP);
-        setFailure(refusal);
-        if (refusal.kind === 'not-implemented') onUnavailable();
+        const failed = failureOf(error, DELETE_LOG_GROUP);
+        setRefusal({ failure: failed });
+        if (failed.kind === 'not-implemented') onUnavailable();
         inFlight.current = false;
         setPending(false);
       }

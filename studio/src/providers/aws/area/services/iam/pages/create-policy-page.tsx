@@ -132,7 +132,7 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
   const pathRef = useRef<InputProps.Ref>(null);
   const tagsRef = useRef<TagsFieldRef>(null);
   const descriptionRef = useRef<TextareaProps.Ref>(null);
-  const documentHolder = useRef<HTMLDivElement>(null);
+  const documentRef = useRef<TextareaProps.Ref>(null);
 
   const change = (part: Partial<Values>) => {
     setValues((current) => ({ ...current, ...part }));
@@ -158,7 +158,7 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
       return;
     }
     if (found.document !== undefined) {
-      documentHolder.current?.querySelector('textarea')?.focus();
+      documentRef.current?.focus();
       return;
     }
     const tags = checkIamTags(values.tags);
@@ -286,18 +286,17 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
                 </FormField>
               </SpaceBetween>
             </Container>
-            <Container>
-              <div ref={documentHolder}>
-                <DocumentEditor
-                  label="Policy document"
-                  errorText={messages.document}
-                  value={values.document}
-                  disabled={pending}
-                  onChange={(document) => {
-                    change({ document });
-                  }}
-                />
-              </div>
+            <Container header={<Header variant="h2">Policy document</Header>}>
+              <DocumentEditor
+                ref={documentRef}
+                label="Policy document"
+                errorText={messages.document}
+                value={values.document}
+                disabled={pending}
+                onChange={(document) => {
+                  change({ document });
+                }}
+              />
             </Container>
             <TagsField
               ref={tagsRef}

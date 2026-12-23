@@ -128,7 +128,7 @@ export function ReshardDialog({
     },
   });
 
-  const { pending, failure } = request;
+  const { pending, failure, refusal } = request;
   const parentError = attempted && parent === undefined;
   const neighborError = attempted && parent !== undefined && adjacent === undefined && !checking;
   const keyError = attempted && canSplit && !keyValid;
@@ -254,7 +254,7 @@ export function ReshardDialog({
           )}
           {checking && review.isError && failureState(review.error, () => void review.refetch())}
           {unavailableReason !== undefined && <StatusIndicator type="info">{unavailableReason}</StatusIndicator>}
-          {failure !== undefined && <StreamChangeFailure failure={failure} endpoint={endpoint} />}
+          {refusal !== undefined && <StreamChangeFailure refusal={refusal} endpoint={endpoint} />}
           {accountLimits}
         </SpaceBetween>
       </form>

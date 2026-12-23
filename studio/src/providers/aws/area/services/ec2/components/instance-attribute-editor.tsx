@@ -16,6 +16,7 @@ import {
   type RequestFailure,
 } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { useChoiceField } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
@@ -350,11 +351,11 @@ function AttributeDialog({
     >
       <SpaceBetween size="m">
         {refusal !== undefined && (
-          <div role="alert">
+          <DialogRefusal occurrence={refusal}>
             <Alert type="error" header={refusal.header} statusIconAriaLabel="Error">
               {refusal.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         {requiresStop && <Alert type="info">{STOP_TO_CHANGE_TYPE}</Alert>}
         {field}

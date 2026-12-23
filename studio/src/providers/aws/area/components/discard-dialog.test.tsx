@@ -9,7 +9,15 @@ import { DiscardDialog, type DiscardAnswer } from './discard-dialog';
 const HEADING = 'Discard what you entered?';
 
 /** A form's "Cancel" that opens the dialog, inside the area's root, as a create form of the area holds it. */
-function Form({ onAnswer, tick }: { onAnswer: (answer: DiscardAnswer) => void; tick: number }) {
+function Form({
+  onAnswer,
+  tick,
+  variant,
+}: {
+  onAnswer: (answer: DiscardAnswer) => void;
+  tick: number;
+  variant?: 'page' | 'dialog' | undefined;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   return (
@@ -25,6 +33,7 @@ function Form({ onAnswer, tick }: { onAnswer: (answer: DiscardAnswer) => void; t
         </button>
         <DiscardDialog
           visible={open}
+          variant={variant}
           onAnswer={(answer) => {
             setOpen(false);
             onAnswer(answer);
@@ -35,9 +44,9 @@ function Form({ onAnswer, tick }: { onAnswer: (answer: DiscardAnswer) => void; t
   );
 }
 
-async function openDialog() {
+async function openDialog(variant?: 'page' | 'dialog') {
   const onAnswer = vi.fn<(answer: DiscardAnswer) => void>();
-  const view = render(<Form onAnswer={onAnswer} tick={0} />);
+  const view = render(<Form onAnswer={onAnswer} tick={0} variant={variant} />);
   const cancel = screen.getByRole('button', { name: 'Cancel' });
   act(() => {
     cancel.focus();
@@ -67,6 +76,15 @@ describe('DiscardDialog, what "Cancel" opens on a form that holds something', ()
     expect(within(dialog).getByRole('button', { name: 'Discard' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
     expect(within(dialog).getAllByRole('button')).toHaveLength(3);
+  });
+
+  it('uses dialog wording for an editor draft with the same actions', async () => {
+    const { dialog } = await openDialog('dialog');
+    expect(dialog).toHaveAccessibleName(HEADING);
+    expect(within(dialog).getByText('What you entered in this dialog is not kept.')).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: 'Discard' })).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeVisible();
   });
 
   it.each([

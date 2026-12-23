@@ -27,6 +27,7 @@ interface DeleteRouteDialogProps {
 
 export function DeleteRouteDialog({ apiId, route, connection, onDeleted, onDismiss }: DeleteRouteDialogProps) {
   const [typed, setTyped] = useState('');
+  const [submission, setSubmission] = useState(0);
   const endpoint = connection.engineOrigin;
   const integrationId = routeIntegrationId(route);
   const check = useRouteIntegrationCheck(endpoint, apiId, route.RouteId, integrationId);
@@ -35,6 +36,7 @@ export function DeleteRouteDialog({ apiId, route, connection, onDeleted, onDismi
 
   function handleConfirm() {
     if (!canDelete) return;
+    setSubmission((previous) => previous + 1);
     change.submit({
       routeId: route.RouteId,
       ...(check.exclusive && integrationId !== undefined && { integrationId }),
@@ -95,7 +97,7 @@ export function DeleteRouteDialog({ apiId, route, connection, onDeleted, onDismi
             }}
           />
         </FormField>
-        {change.failure && <RestChangeFailure failure={change.failure} endpoint={endpoint} />}
+        {change.failure && <RestChangeFailure failure={change.failure} endpoint={endpoint} submission={submission} />}
       </SpaceBetween>
     </AreaModal>
   );

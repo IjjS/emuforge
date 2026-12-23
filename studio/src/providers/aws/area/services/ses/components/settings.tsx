@@ -4,6 +4,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../components/failure-states';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -23,7 +24,7 @@ export function useSettingsWrite(
   const unavailable = failure?.kind === 'not-implemented';
 
   function showFailure(reason: RequestFailure) {
-    setFailure(reason);
+    setFailure({ ...reason });
     if (reason.kind === 'not-implemented') onUnavailable();
   }
 
@@ -53,17 +54,19 @@ export function useSettingsWrite(
   const item = failure === undefined ? undefined : actionFailureItem(failure, context, endpoint);
   const feedback =
     item === undefined ? undefined : (
-      <Alert type={unavailable ? 'info' : 'error'} header={unavailable ? item.header : context}>
-        <SpaceBetween size="xxs">
-          {failure?.kind !== 'other' && !unavailable && item.header}
-          {item.content}
-          {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
-            <Link href="/" onFollow={follow}>
-              Connection status
-            </Link>
-          )}
-        </SpaceBetween>
-      </Alert>
+      <DialogRefusal occurrence={failure}>
+        <Alert type={unavailable ? 'info' : 'error'} header={unavailable ? item.header : context}>
+          <SpaceBetween size="xxs">
+            {failure?.kind !== 'other' && !unavailable && item.header}
+            {item.content}
+            {(failure?.kind === 'engine-did-not-answer' || failure?.kind === 'emulator-did-not-answer') && (
+              <Link href="/" onFollow={follow}>
+                Connection status
+              </Link>
+            )}
+          </SpaceBetween>
+        </Alert>
+      </DialogRefusal>
     );
 
   return { run, pending, inFlight, unavailable, feedback };

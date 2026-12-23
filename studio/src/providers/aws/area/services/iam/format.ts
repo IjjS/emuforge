@@ -110,22 +110,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The principals of one statement, in the document's order, each written as the role list writes it. */
-function principalsOf(principal: unknown): string[] {
+interface TrustedPrincipal {
+  prefix: string;
+  value: string;
+}
+
+/** The principals of one statement, in document order, with the role list's existing labels. */
+function principalsOf(principal: unknown): TrustedPrincipal[] {
   if (principal === '*') {
-    return ['*'];
+    return [{ prefix: '', value: '*' }];
   }
   if (!isRecord(principal)) {
     return [];
   }
   return Object.entries(principal).flatMap(([kind, value]) => {
     const values = (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === 'string');
-    return values.map((item) =>
-      kind === 'Service'
-        ? `AWS Service: ${item.endsWith(SERVICE_SUFFIX) ? item.slice(0, -SERVICE_SUFFIX.length) : item}`
-        : `${kind}: ${item}`,
-    );
+    if (kind === 'Service') {
+      return values.map((item) => ({
+        prefix: 'AWS Service: ',
+        value: item.endsWith(SERVICE_SUFFIX) ? item.slice(0, -SERVICE_SUFFIX.length) : item,
+      }));
+    }
+    return values.map((item) => ({ prefix: `${kind}: `, value: item }));
   });
+}
+
+function trustStatements(document: string | undefined): Record<string, unknown>[] {
+  const parsed = readPolicyDocument(document);
+  const statement = isRecord(parsed) ? parsed.Statement : undefined;
+  return (Array.isArray(statement) ? statement : [statement]).filter(isRecord);
+}
+
+/** The principals of each statement, preserving the condition of the statement that names them. */
+export function trustedEntityGroups(document: string | undefined) {
+  return trustStatements(document)
+    .map((statement) => ({
+      principals: principalsOf(statement.Principal),
+      hasCondition: Object.hasOwn(statement, 'Condition'),
+    }))
+    .filter(({ principals }) => principals.length > 0);
 }
 
 /**
@@ -134,10 +157,13 @@ function principalsOf(principal: unknown): string[] {
  * without a principal, or one that cannot be read as JSON.
  */
 export function trustedEntitiesText(document: string | undefined, path: string | undefined): string {
-  const parsed = readPolicyDocument(document);
-  const statement = isRecord(parsed) ? parsed.Statement : undefined;
-  const statements = Array.isArray(statement) ? (statement as unknown[]) : isRecord(statement) ? [statement] : [];
-  const principals = [...new Set(statements.flatMap((item) => (isRecord(item) ? principalsOf(item.Principal) : [])))];
+  const principals = [
+    ...new Set(
+      trustStatements(document)
+        .flatMap((statement) => principalsOf(statement.Principal))
+        .map(({ prefix, value }) => prefix + value),
+    ),
+  ];
   if (principals.length === 0) {
     return NO_VALUE;
   }

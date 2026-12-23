@@ -623,7 +623,7 @@ describe('the internet gateway list', () => {
     fireEvent.click(action('Delete'));
     await confirmDelete();
     const shown = await dialog();
-    const alert = await within(shown).findByRole('alert');
+    const alert = await within(shown).findByRole('group', { name: /DependencyViolation/ });
     expect(text(alert)).toContain('DependencyViolation');
     expect(text(alert)).toContain("The internetGateway 'igw-s' has dependencies and cannot be deleted.");
     await settled();

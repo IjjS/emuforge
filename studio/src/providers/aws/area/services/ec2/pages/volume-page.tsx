@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import { actionFailureItem, readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
-import { usePageFlash } from '../../../components/page-flash';
+import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
@@ -40,7 +40,6 @@ import {
   useVolume,
   type AttachmentChange,
 } from '../volume-queries';
-import type { RequestFailure } from '../../../../../../lib/aws/request';
 
 type Action = 'attach' | 'detach' | 'delete';
 type Dialog = { action: 'detach'; target: AttachmentTarget } | { action: 'attach' | 'delete' };
@@ -160,7 +159,7 @@ function VolumeVisit({
   endpoint: string | undefined;
 }) {
   const [dialog, setDialog] = useState<Dialog>();
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [failure, setFailure] = useState<FlashItem>();
   const [unavailable, setUnavailable] = useState<Action[]>([]);
   const [settlement, setSettlement] = useState<{ change: AttachmentChange; expired: boolean }>();
   const [pending, setPending] = useState(false);
@@ -241,7 +240,7 @@ function VolumeVisit({
           return;
         }
       }
-      setFailure(reason);
+      setFailure(actionFailureItem(reason, actions[action].label, endpoint));
     } finally {
       inFlight.current = false;
       if (!signal.aborted) setPending(false);
@@ -250,10 +249,7 @@ function VolumeVisit({
 
   const dialogStatus = {
     pending,
-    failure:
-      failure === undefined || dialog === undefined
-        ? undefined
-        : actionFailureItem(failure, actions[dialog.action].label, endpoint),
+    failure,
     unavailable: dialog !== undefined && unavailable.includes(dialog.action),
     onDismiss: () => {
       setDialog(undefined);
