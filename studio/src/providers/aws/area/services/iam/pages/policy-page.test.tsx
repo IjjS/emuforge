@@ -318,6 +318,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+function holdAnswer() {
+  const { promise, resolve } = deferred<undefined>();
+  return { promise, release: () => resolve(undefined) };
+}
+
 describe("a policy's page", () => {
   it('shows the policy in its sections', async () => {
     open();
@@ -427,12 +432,15 @@ describe("a policy's page", () => {
       expect(documentDescription()).toContain('Version v1.');
       expect(documentDescription()).not.toContain('the default');
 
-      const remove = deferred<void>();
-      const list = deferred<void>();
-      const documents = deferred<void>();
-      const removeAnswer = deletePolicyVersion.getMockImplementation()!;
-      const listAnswer = getPolicy.getMockImplementation()!;
-      const documentAnswer = getPolicyDocument.getMockImplementation()!;
+      const remove = holdAnswer();
+      const list = holdAnswer();
+      const documents = holdAnswer();
+      const removeAnswer = deletePolicyVersion.getMockImplementation();
+      const listAnswer = getPolicy.getMockImplementation();
+      const documentAnswer = getPolicyDocument.getMockImplementation();
+      if (!removeAnswer || !listAnswer || !documentAnswer) {
+        throw new Error('Expected the held policy’s deletion and read responses.');
+      }
       deletePolicyVersion.mockImplementationOnce(async (...args) => {
         await remove.promise;
         return removeAnswer(...args);
@@ -453,20 +461,20 @@ describe("a policy's page", () => {
       expect(await within(dialog).findByRole('button', { name: 'Deleting' })).toBeDisabled();
       expect(deletePolicyVersion.mock.calls.map(([, arn, id]) => [arn, id])).toEqual([[ARN, 'v1']]);
 
-      remove.resolve();
+      remove.release();
       await waitFor(() => expect(getPolicy).toHaveBeenCalledTimes(2));
       if (order === 'list first') {
-        list.resolve();
+        list.release();
         expect(await screen.findByText('1 of 5 versions')).toBeInTheDocument();
         expect(documentDescription()).toContain('Version v2, the default.');
         expect(documentText()).toBeUndefined();
-        documents.resolve();
+        documents.release();
       } else {
-        documents.resolve();
+        documents.release();
         await waitFor(() => expect(documentText()).toBeUndefined());
         expect(documentDescription()).toContain('Version v1.');
         expect(screen.queryByText('Policy not found')).toBeNull();
-        list.resolve();
+        list.release();
       }
       expect(await screen.findByText('Version v1 of p-doc deleted.')).toBeInTheDocument();
       await waitFor(() => {
@@ -545,10 +553,13 @@ describe("a policy's page", () => {
     const dialog = await screen.findByRole('dialog', { name: 'Edit p-doc' });
     const field = await within(dialog).findByRole('textbox');
     const typed = '{"Version": "2012-10-17", "Statement": []}';
-    const metadata = deferred<void>();
-    const documents = deferred<void>();
-    const policyAnswer = getPolicy.getMockImplementation()!;
-    const documentAnswer = getPolicyDocument.getMockImplementation()!;
+    const metadata = holdAnswer();
+    const documents = holdAnswer();
+    const policyAnswer = getPolicy.getMockImplementation();
+    const documentAnswer = getPolicyDocument.getMockImplementation();
+    if (!policyAnswer || !documentAnswer) {
+      throw new Error('Expected the held policy’s read responses.');
+    }
     getPolicy.mockImplementationOnce(async (...args) => {
       await metadata.promise;
       return policyAnswer(...args);
@@ -568,15 +579,15 @@ describe("a policy's page", () => {
     expect(createPolicyVersion.mock.calls.map(([, arn, input]) => [arn, input])).toEqual([[ARN, typed]]);
 
     if (order === 'metadata first') {
-      metadata.resolve();
+      metadata.release();
       expect(await screen.findByText('3 of 5 versions')).toBeInTheDocument();
       expect(documentText()).toBeUndefined();
-      documents.resolve();
+      documents.release();
     } else {
-      documents.resolve();
+      documents.release();
       await waitFor(() => expect(documentText()).toBe(DOC_B));
       expect(documentDescription()).toContain('Version v2, the default.');
-      metadata.resolve();
+      metadata.release();
     }
 
     expect(await screen.findByText('p-doc saved as version v3, now the default.')).toBeTruthy();
@@ -718,7 +729,8 @@ describe("a policy's page", () => {
   });
 
   it('names the ARN when the editor’s own read is missing', async () => {
-    const answer = getPolicyDocument.getMockImplementation()!;
+    const answer = getPolicyDocument.getMockImplementation();
+    if (!answer) throw new Error('Expected the held policy’s document response.');
     getPolicyDocument.mockImplementation((...args) =>
       args[2] === undefined ? Promise.resolve({ kind: 'not-found' }) : answer(...args),
     );
