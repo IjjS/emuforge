@@ -61,10 +61,9 @@ export function newOrigin(): OriginRow {
 }
 
 export function withField<T, K extends keyof T>(value: T, field: K, next: T[K]): T {
-  if (next === value[field]) return value;
-  const result = { ...value, [field]: next };
-  if (next === undefined) delete result[field];
-  return result;
+  const { [field]: previous, ...rest } = value;
+  if (next === previous) return value;
+  return next === undefined ? (rest as T) : { ...value, [field]: next };
 }
 
 export function updateOrigin(row: OriginRow, origin: Origin): OriginRow {

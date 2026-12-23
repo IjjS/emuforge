@@ -131,14 +131,22 @@ function field(label: string, index = 0) {
   return result;
 }
 
+function inputControl(label: string, index = 0) {
+  return createWrapper(field(label, index).getElement()).findInput();
+}
+
+function multiselect(label: string, index = 0) {
+  return createWrapper(field(label, index).getElement()).findMultiselect();
+}
+
 function enter(label: string, value: string, index = 0) {
-  const input = field(label, index).findInput()?.findNativeInput().getElement();
+  const input = inputControl(label, index)?.findNativeInput().getElement();
   if (!input) throw new Error(`Missing input for ${label}`);
   fireEvent.change(input, { target: { value } });
 }
 
 function select(label: string, index = 0) {
-  const result = field(label, index).findSelect();
+  const result = createWrapper(field(label, index).getElement()).findSelect();
   if (!result) throw new Error(`Missing select for ${label}`);
   return result;
 }
@@ -158,32 +166,28 @@ function openSection(name: string, index = 0) {
 function choose(label: string, value: string, index = 0) {
   const picker = select(label, index);
   picker.openDropdown();
-  const option = picker.findDropdown().findOptionByValue(value);
-  if (!option) throw new Error(`Missing option ${value} for ${label}`);
-  option.click();
+  picker.selectOptionByValue(value);
 }
 
 async function chooseHeld(label: string, value: string) {
   const picker = select(label);
   picker.openDropdown();
   await waitFor(() => expect(picker.findDropdown().findOptionByValue(value)).not.toBeNull());
-  picker.findDropdown().findOptionByValue(value)?.click();
+  picker.selectOptionByValue(value);
 }
 
 function chooseMany(label: string, values: readonly string[], index = 0) {
-  const picker = field(label, index).findMultiselect();
+  const picker = multiselect(label, index);
   if (!picker) throw new Error(`Missing multiselect for ${label}`);
   picker.openDropdown();
   for (const value of values) {
-    const option = picker.findDropdown().findOptionByValue(value);
-    if (!option) throw new Error(`Missing option ${value} for ${label}`);
-    option.click();
+    picker.selectOptionByValue(value);
   }
   picker.closeDropdown();
 }
 
 function expectOptions(label: string, values: readonly string[], multi = false) {
-  const control = multi ? field(label).findMultiselect() : select(label);
+  const control = multi ? multiselect(label) : select(label);
   if (!control) throw new Error(`Missing choices for ${label}`);
   control.openDropdown();
   const dropdown = control.findDropdown();
@@ -417,7 +421,7 @@ describe('origins', () => {
     const before = origins(origin('primary', 'example.test', { CustomHeaders: headers }));
     const saved = mount(before);
     openSection('Custom headers');
-    const inputs = [0, 1].map((index) => field('Header value', index).findInput()?.findNativeInput().getElement());
+    const inputs = [0, 1].map((index) => inputControl('Header value', index)?.findNativeInput().getElement());
     inputs.forEach((input) => expect(input).toHaveAttribute('type', 'password'));
     click('Show value for header 1');
     expect(inputs[0]).toHaveAttribute('type', 'text');
@@ -435,8 +439,8 @@ describe('origins', () => {
     openSection('Custom headers');
     click('Show value for header 1');
     click('Move origin 1 down');
-    expect(field('Origin ID', 0).findInput()?.getInputValue()).toBe('secondary');
-    expect(field('Header value').findInput()?.findNativeInput().getElement()).toHaveAttribute('type', 'text');
+    expect(inputControl('Origin ID', 0)?.getInputValue()).toBe('secondary');
+    expect(inputControl('Header value')?.findNativeInput().getElement()).toHaveAttribute('type', 'text');
     submit();
     expect(saved).toHaveBeenCalledExactlyOnceWith({
       Origins: origins(secondary, withHeaders),
@@ -463,7 +467,7 @@ describe('origins', () => {
     submit();
     if (count === 10) expect(saved).toHaveBeenCalledOnce();
     else {
-      expect(field('Header name').findInput()?.getInputValue()).toBe('X-0');
+      expect(inputControl('Header name')?.getInputValue()).toBe('X-0');
       expect(screen.getByText('Use up to 10 custom headers.')).toBeVisible();
       expect(saved).not.toHaveBeenCalled();
     }
