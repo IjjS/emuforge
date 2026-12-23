@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: gap
 Issue-Source: plan
 Issue-Key: studio|dynamodb.items|critique-item-naming-and-editor
-Issue-Check-Ids:
+Issue-Check-Ids: studio.dynamodb-create-a-table-and-its-first-item studio.dynamodb-edit-an-item studio.dynamodb-delete-items studio.dynamodb-item-keys-that-differ-by-spaces-are-told-apart studio.dynamodb-query-by-key-and-condition studio.dynamodb-table-gone-while-open studio.dynamodb-filtered-pages-say-what-they-read
 Issue-Commit: 041c721196b7be93e005837f6a10ba3b9ba9a8bc
 
 # Name a DynamoDB item by its whole key in the items table, its deletion and its editor, and ask before discarding an edited item
