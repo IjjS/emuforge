@@ -137,6 +137,7 @@ export function DeletePolicyDialog({ policy, entities, from, connection, onClose
       word={CONFIRM_WORD}
       action="Delete"
       pending={remove.isPending}
+      pendingText="Deleting"
       onConfirm={handleConfirm}
       onDismiss={onClose}
     />

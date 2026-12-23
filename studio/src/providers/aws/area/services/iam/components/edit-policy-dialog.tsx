@@ -2,18 +2,20 @@ import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useCallback, useState } from 'react';
+import type { TextareaProps } from '@cloudscape-design/components/textarea';
+import { useCallback, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { DialogRefusal } from '../../../components/dialog-refusal';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
-import { documentErrorText } from '../document-text';
+import { documentErrorText, documentTextForDisplay } from '../document-text';
 import { failureOf, useCreatePolicyVersion, useManagedPolicyDocument } from '../queries';
 import { DocumentEditor } from './document-editor';
 import { actionFailureItem } from './failures';
-import { PolicyDocument } from './policy-document';
+import { MissingPolicyMessage } from './missing-policy-message';
+import { NOT_FOUND_TEXT, PolicyDocument } from './policy-document';
 
 // "Edit" of a customer managed policy's document (issue 535, design "Task 6", point 3): the default version's document
 // as the emulator returns it, in the area's modal. "Save changes" checks only that the text is one JSON value, then
@@ -25,6 +27,8 @@ import { PolicyDocument } from './policy-document';
 export interface EditPolicyDialogProps {
   policy: { arn: string; name: string };
   connection: AreaConnection;
+  versionCount?: number | undefined;
+  policyMissing?: boolean;
   /** Called with the new version's id once the emulator saved it. */
   onSaved: (versionId: string) => void;
   /** Called when the dialog closes: "Cancel", Esc or X with nothing changed (or discarded), or a saved version. */
@@ -37,7 +41,14 @@ function savedVersionText(name: string, versionId: string): string {
 }
 
 /** The dialog "Edit {name}". */
-export function EditPolicyDialog({ policy, connection, onSaved, onClose }: EditPolicyDialogProps) {
+export function EditPolicyDialog({
+  policy,
+  connection,
+  versionCount,
+  policyMissing = false,
+  onSaved,
+  onClose,
+}: EditPolicyDialogProps) {
   const flash = usePageFlash();
   const engineOrigin = connection.engineOrigin;
   const document = useManagedPolicyDocument({ endpoint: engineOrigin, arn: policy.arn, enabled: true });
@@ -49,39 +60,49 @@ export function EditPolicyDialog({ policy, connection, onSaved, onClose }: EditP
   const [text, setText] = useState<string>();
   const [start, setStart] = useState<string>();
   const { read } = document;
-  if (text === undefined && read !== undefined && read.kind !== 'not-found' && !document.loading) {
-    const initialText = read.kind === 'found' ? read.text : '';
+  if (text === undefined && read !== undefined && read.kind !== 'not-found' && !document.loading && !document.failure) {
+    const initialText = read.kind === 'found' ? documentTextForDisplay(read.text) : '';
     setText(initialText);
     setStart(initialText);
   }
   const [checked, setChecked] = useState(false);
   const [failure, setFailure] = useState<FlashItem>();
   const errorText = checked && text !== undefined ? documentErrorText(text) : undefined;
+  const changed = text !== start;
 
   const [asking, setAsking] = useState(false);
+  const restoreDocumentFocus = useRef(false);
+  const documentRef = useCallback((field: TextareaProps.Ref | null) => {
+    if (field === null || !restoreDocumentFocus.current) return;
+    // The editor opens again inside a portal whose focus lock first focuses its Close button.
+    const frame = requestAnimationFrame(() => {
+      restoreDocumentFocus.current = false;
+      field.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   const handleDismiss = () => {
     if (pending) {
       return;
     }
-    if (text !== start) {
+    if (changed) {
       setAsking(true);
       return;
     }
     onClose();
   };
-  const handleDiscardAnswer = useCallback(
-    (answer: DiscardAnswer) => {
-      setAsking(false);
-      if (answer === 'discard') {
-        onClose();
-      }
-    },
-    [onClose],
-  );
+  const handleDiscardAnswer = (answer: DiscardAnswer) => {
+    if (answer === 'discard') {
+      onClose();
+      return;
+    }
+    restoreDocumentFocus.current = true;
+    setAsking(false);
+  };
 
   const handleSave = () => {
-    if (pending || text === undefined) {
+    if (pending || policyMissing || text === undefined || !changed) {
       return;
     }
     setChecked(true);
@@ -107,10 +128,10 @@ export function EditPolicyDialog({ policy, connection, onSaved, onClose }: EditP
   return (
     <>
       <AreaModal
-        visible
+        visible={!asking}
         size="large"
         header={`Edit ${policy.name}`}
-        closeAriaLabel="Close dialog"
+        closeAriaLabel="Close"
         onDismiss={handleDismiss}
         footer={
           <Box float="right">
@@ -120,7 +141,7 @@ export function EditPolicyDialog({ policy, connection, onSaved, onClose }: EditP
               </Button>
               <Button
                 variant="primary"
-                disabled={text === undefined}
+                disabled={pending || policyMissing || !changed}
                 loading={pending}
                 loadingText="Saving changes"
                 onClick={handleSave}
@@ -132,10 +153,9 @@ export function EditPolicyDialog({ policy, connection, onSaved, onClose }: EditP
         }
       >
         <SpaceBetween size="m">
-          {text === undefined ? (
-            <PolicyDocument source={{ kind: 'query', query: document }} arn={policy.arn} connection={connection} />
-          ) : (
+          {text !== undefined ? (
             <DocumentEditor
+              ref={documentRef}
               label="Policy document"
               description="Saving creates a new version and makes it the default."
               errorText={errorText}
@@ -143,6 +163,24 @@ export function EditPolicyDialog({ policy, connection, onSaved, onClose }: EditP
               onChange={setText}
               disabled={pending}
             />
+          ) : policyMissing || (read?.kind === 'not-found' && !document.loading && !document.failure) ? (
+            <SpaceBetween size="xxs">
+              <Box variant="strong" color="inherit">
+                {NOT_FOUND_TEXT}
+              </Box>
+              <MissingPolicyMessage arn={policy.arn} />
+            </SpaceBetween>
+          ) : (
+            <PolicyDocument source={{ kind: 'query', query: document }} connection={connection} />
+          )}
+          {policyMissing ? (
+            <Alert type="warning">This policy no longer exists. You can’t save these changes.</Alert>
+          ) : (
+            versionCount === 5 && (
+              <Alert type="warning">
+                This policy has 5 versions. Delete a non-default version before saving changes.
+              </Alert>
+            )
           )}
           {failure !== undefined && (
             <DialogRefusal occurrence={failure}>
@@ -153,7 +191,7 @@ export function EditPolicyDialog({ policy, connection, onSaved, onClose }: EditP
           )}
         </SpaceBetween>
       </AreaModal>
-      {asking && <DiscardDialog visible onAnswer={handleDiscardAnswer} />}
+      {asking && <DiscardDialog visible variant="dialog" onAnswer={handleDiscardAnswer} />}
     </>
   );
 }

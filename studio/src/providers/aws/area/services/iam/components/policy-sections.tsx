@@ -1,3 +1,4 @@
+import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
@@ -6,7 +7,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import type { Ref } from 'react';
+import { useId, type Ref } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -38,7 +39,7 @@ const ENTITY_KIND_TEXT: Readonly<Record<PolicyEntity['kind'], string>> = {
   group: 'Group',
 };
 
-const SELECT_VERSION_FIRST = 'Select a version first';
+const SELECT_VERSION_FIRST = 'Select a version first.';
 const ALREADY_DEFAULT = 'This version is the default.';
 
 /** The narrowest column of "Policy details", as the role's "Summary" has it. */
@@ -86,6 +87,7 @@ export interface DocumentSectionProps {
   editDisabledReason: string | undefined;
   onEdit: () => void;
   editRef: Ref<ButtonProps.Ref>;
+  sectionRef: Ref<HTMLElement>;
 }
 
 /** "Policy document": one version's document as the emulator returns it, and "Edit". */
@@ -97,44 +99,52 @@ export function DocumentSection({
   editDisabledReason,
   onEdit,
   editRef,
+  sectionRef,
 }: DocumentSectionProps) {
+  const headingId = useId();
+  const descriptionId = useId();
   return (
-    <Container
-      header={
-        <Header
-          variant="h2"
-          description={version === undefined ? undefined : shownVersionText(version.id, version.isDefault)}
-          actions={
-            <Button
-              ref={editRef}
-              disabled={editDisabledReason !== undefined}
-              {...(editDisabledReason === undefined ? {} : { disabledReason: editDisabledReason })}
-              onClick={onEdit}
-            >
-              Edit
-            </Button>
-          }
-        >
-          Policy document
-        </Header>
-      }
+    <section
+      ref={sectionRef}
+      tabIndex={-1}
+      aria-labelledby={headingId}
+      aria-describedby={version === undefined ? undefined : descriptionId}
     >
-      {version === undefined ? (
-        <Box variant="p">{NO_VALUE}</Box>
-      ) : (
-        <PolicyDocument source={{ kind: 'query', query }} arn={arn} connection={connection} />
-      )}
-    </Container>
+      <Container
+        header={
+          <Header
+            variant="h2"
+            description={
+              version === undefined ? undefined : (
+                <span id={descriptionId}>{shownVersionText(version.id, version.isDefault)}</span>
+              )
+            }
+            actions={
+              <Button
+                ref={editRef}
+                disabled={editDisabledReason !== undefined}
+                {...(editDisabledReason === undefined ? {} : { disabledReason: editDisabledReason })}
+                onClick={onEdit}
+              >
+                Edit
+              </Button>
+            }
+          >
+            <span id={headingId}>Policy document</span>
+          </Header>
+        }
+      >
+        {version === undefined ? (
+          <Box variant="p">{NO_VALUE}</Box>
+        ) : (
+          <PolicyDocument source={{ kind: 'query', query }} arn={arn} connection={connection} />
+        )}
+      </Container>
+    </section>
   );
 }
 
-const VERSION_COLUMNS: TableProps.ColumnDefinition<PolicyVersion>[] = [
-  {
-    id: 'version',
-    header: 'Version',
-    isRowHeader: true,
-    cell: (version) => <ValueText kind="fixed" value={version.id} />,
-  },
+const VERSION_DETAIL_COLUMNS: TableProps.ColumnDefinition<PolicyVersion>[] = [
   { id: 'default', header: 'Default', cell: (version) => (version.isDefault ? 'Yes' : NO_VALUE) },
   {
     id: 'created',
@@ -144,10 +154,11 @@ const VERSION_COLUMNS: TableProps.ColumnDefinition<PolicyVersion>[] = [
 ];
 
 export interface VersionsSectionProps {
-  versions: PolicyPart<PolicyVersion>;
+  versions: PolicyPart<PolicyVersion> | undefined;
   /** An AWS managed policy: "Set as default" and "Delete" are unavailable for every version. */
   awsManaged: boolean;
   selectedId: string | undefined;
+  shownId: string | undefined;
   onSelect: (versionId: string | undefined) => void;
   onShow: (version: PolicyVersion) => void;
   onSetDefault: (version: PolicyVersion) => void;
@@ -182,6 +193,7 @@ export function VersionsSection({
   versions,
   awsManaged,
   selectedId,
+  shownId,
   onSelect,
   onShow,
   onSetDefault,
@@ -190,14 +202,29 @@ export function VersionsSection({
   connection,
   onRetry,
 }: VersionsSectionProps) {
-  const items = versions.kind === 'read' ? versions.items : [];
+  const items = versions?.kind === 'read' ? versions.items : [];
   const selected = items.find((version) => version.id === selectedId);
   return (
     <Table<PolicyVersion>
       variant="container"
       items={items}
       trackBy="id"
-      columnDefinitions={VERSION_COLUMNS}
+      columnDefinitions={[
+        {
+          id: 'version',
+          header: 'Version',
+          isRowHeader: true,
+          cell: (version) => (
+            <SpaceBetween size="xxxs">
+              <ValueText kind="fixed" value={version.id} />
+              {version.id === shownId && <Badge color="blue">Showing document</Badge>}
+            </SpaceBetween>
+          ),
+        },
+        ...VERSION_DETAIL_COLUMNS,
+      ]}
+      loading={versions === undefined}
+      loadingText="Loading policy"
       selectionType="single"
       selectedItems={selected === undefined ? [] : [selected]}
       onSelectionChange={({ detail }) => {
@@ -212,7 +239,11 @@ export function VersionsSection({
       header={
         <Header
           variant="h2"
-          description="The emulator keeps up to 5 versions of a policy."
+          description={
+            versions?.kind === 'read'
+              ? `${versions.items.length} of 5 versions`
+              : 'The emulator keeps up to 5 versions of a policy.'
+          }
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button
@@ -247,7 +278,7 @@ export function VersionsSection({
         </Header>
       }
       empty={
-        versions.kind === 'failed' ? (
+        versions?.kind === 'failed' ? (
           <ReadFailure state={readFailureState(versions.failure, connection, 'policy versions')} onRetry={onRetry} />
         ) : (
           <Box textAlign="center" color="inherit">
