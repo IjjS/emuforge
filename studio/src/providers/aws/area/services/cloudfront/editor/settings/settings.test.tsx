@@ -774,6 +774,22 @@ describe('security associations', () => {
     expect(saved.mock.lastCall?.[0]).toStrictEqual({ ...BASE, Comment: 'Updated' });
   });
 
+  it.each([
+    { label: 'stored empty', starting: { ...BASE, ViewerMtlsConfig: {} } },
+    { label: 'absent', starting: BASE },
+  ])('restores $label viewer mTLS after setting and clearing its mode', ({ starting }) => {
+    const saved = mount(starting);
+    if (starting.ViewerMtlsConfig === undefined) click('Set viewer mTLS');
+    choose('Viewer mTLS mode', 'optional');
+    submit();
+    expect(saved.mock.lastCall?.[0]).toStrictEqual({ ...starting, ViewerMtlsConfig: { Mode: 'optional' } });
+
+    choose('Viewer mTLS mode', '');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(saved.mock.lastCall?.[0]).toStrictEqual(starting);
+  });
+
   it.each(['required', 'optional', 'passthrough'])(
     'sends %s mTLS mode, trust store ID and both trust flags',
     async (mode) => {
