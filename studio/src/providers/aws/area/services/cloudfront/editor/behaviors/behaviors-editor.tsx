@@ -175,13 +175,18 @@ function PathBehaviorRow({
   const { behavior } = draft;
   const status = targetStatus(draft, props.targets);
   const invalid = status === 'renamed' || status === 'removed' || props.errors !== undefined;
+  // Keep a validation reveal open after the error clears so the focused field stays available.
+  if (invalid && !expanded) setExpanded(true);
+
   return (
     <ExpandableSection
       headerText={`Path behavior ${index + 1}`}
       {...(behavior.PathPattern ? { headerDescription: behavior.PathPattern } : {})}
       variant="container"
-      expanded={expanded || invalid}
-      onChange={({ detail }) => setExpanded(detail.expanded)}
+      expanded={expanded}
+      onChange={({ detail }) => {
+        if (!invalid) setExpanded(detail.expanded);
+      }}
     >
       <SpaceBetween size="m">
         {actions}
