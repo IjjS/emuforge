@@ -2,12 +2,11 @@ import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import type { TextareaProps } from '@cloudscape-design/components/textarea';
-import { useCallback, useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { DialogRefusal } from '../../../components/dialog-refusal';
-import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
+import { DiscardDialog } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { documentErrorText, documentTextForDisplay } from '../document-text';
@@ -16,6 +15,7 @@ import { DocumentEditor } from './document-editor';
 import { actionFailureItem } from './failures';
 import { MissingPolicyMessage } from './missing-policy-message';
 import { NOT_FOUND_TEXT, PolicyDocument } from './policy-document';
+import { useRoleDraftDismiss } from './use-role-draft-dismiss';
 
 // "Edit" of a customer managed policy's document (issue 535, design "Task 6", point 3): the default version's document
 // as the emulator returns it, in the area's modal. "Save changes" checks only that the text is one JSON value, then
@@ -70,36 +70,7 @@ export function EditPolicyDialog({
   const errorText = checked && text !== undefined ? documentErrorText(text) : undefined;
   const changed = text !== start;
 
-  const [asking, setAsking] = useState(false);
-  const restoreDocumentFocus = useRef(false);
-  const documentRef = useCallback((field: TextareaProps.Ref | null) => {
-    if (field === null || !restoreDocumentFocus.current) return;
-    // The editor opens again inside a portal whose focus lock first focuses its Close button.
-    const frame = requestAnimationFrame(() => {
-      restoreDocumentFocus.current = false;
-      field.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
-
-  const handleDismiss = () => {
-    if (pending) {
-      return;
-    }
-    if (changed) {
-      setAsking(true);
-      return;
-    }
-    onClose();
-  };
-  const handleDiscardAnswer = (answer: DiscardAnswer) => {
-    if (answer === 'discard') {
-      onClose();
-      return;
-    }
-    restoreDocumentFocus.current = true;
-    setAsking(false);
-  };
+  const { asking, documentRef, handleDismiss, handleDiscardAnswer } = useRoleDraftDismiss(changed, pending, onClose);
 
   const handleSave = () => {
     if (pending || policyMissing || text === undefined || !changed) {
@@ -128,7 +99,7 @@ export function EditPolicyDialog({
   return (
     <>
       <AreaModal
-        visible={!asking}
+        visible
         size="large"
         header={`Edit ${policy.name}`}
         closeAriaLabel="Close"

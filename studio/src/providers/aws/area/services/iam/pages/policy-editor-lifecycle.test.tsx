@@ -153,18 +153,25 @@ describe('managed policy editor dismissal', () => {
     '$name asks before discarding, then restores the draft and field focus',
     async ({ dismiss, answer }) => {
       setup();
-      fireEvent.change(await edit(), { target: { value: DRAFT } });
-      dismiss(await editor());
+      const input = await edit();
+      const dialog = await editor();
+      fireEvent.change(input, { target: { value: DRAFT } });
+      dismiss(dialog);
       const question = await screen.findByRole('dialog', { name: QUESTION });
       expect(question).toHaveTextContent('What you entered in this dialog is not kept.');
-      expect(screen.getAllByRole('dialog')).toHaveLength(1);
-      act(() => answer(question));
-      const reopened = await editor();
-      const input = await field(reopened);
+      expect(dialog).toBeInTheDocument();
+      expect(dialog).toContainElement(input);
       expectDraft(input);
-      await waitFor(() => expect(input).toHaveFocus());
+      expect(question).toContainElement(document.activeElement);
 
-      dismiss(reopened);
+      act(() => answer(question));
+      expect(await editor()).toBe(dialog);
+      expect(await field(dialog)).toBe(input);
+      expectDraft(input);
+      expect(input).toHaveFocus();
+      expect(question).not.toBeInTheDocument();
+
+      dismiss(dialog);
       const discard = within(await screen.findByRole('dialog', { name: QUESTION })).getByRole('button', {
         name: 'Discard',
       });
@@ -173,6 +180,37 @@ describe('managed policy editor dismissal', () => {
       expect(createPolicyVersion).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps the original refusal mounted under the question and restores focus to the draft', async () => {
+    setup();
+    const input = await edit();
+    const dialog = await editor();
+    fireEvent.change(input, { target: { value: DRAFT } });
+    createPolicyVersion.mockRejectedValueOnce(
+      new api.IamError({
+        kind: 'other',
+        operation: 'CreatePolicyVersion',
+        code: 'LimitExceeded',
+        message: 'The policy already has five versions.',
+      }),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    const refusal = await within(dialog).findByRole('group', {
+      name: /LimitExceeded: The policy already has five versions/,
+    });
+    expect(refusal).toHaveFocus();
+
+    cancel(dialog);
+    const question = await screen.findByRole('dialog', { name: QUESTION });
+    expect(dialog).toContainElement(refusal);
+    expect(question).toContainElement(document.activeElement);
+    fireEvent.click(within(question).getByRole('button', { name: 'Keep editing' }));
+
+    expect(dialog).toContainElement(refusal);
+    expectDraft(input);
+    expect(input).toHaveFocus();
+    expect(createPolicyVersion).toHaveBeenCalledOnce();
+  });
 
   it('keeps the editor open during save through all four dismissal paths', async () => {
     setup();
