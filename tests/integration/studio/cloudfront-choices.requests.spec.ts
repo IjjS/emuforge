@@ -86,9 +86,9 @@ test('studio.cloudfront-request-choices-iam', async ({ ctx, studio }) => {
     const page = await g.iam.listServerCertificates({ MaxItems: 1, Marker });
     return {
       items: (page.ServerCertificateMetadataList ?? []).map((x: any) =>
-        option(x.ServerCertificateId, x.ServerCertificateName),
+        option(x.ServerCertificateId, x.ServerCertificateId, x.ServerCertificateName),
       ),
-      next: page.Marker,
+      next: page.IsTruncated ? page.Marker : undefined,
     };
   });
 });

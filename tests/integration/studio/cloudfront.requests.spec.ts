@@ -222,6 +222,13 @@ test('studio.cloudfront-request-clear', async ({ ctx, studio }) => {
   delete config.CacheBehaviors!.Items![0].LambdaFunctionAssociations;
   await a.updateDistribution(id, etag, config);
   const held = await g.read(id);
+  // Compare cleared lists to an independent distribution created without those members.
+  const empty = (await g.read(await g.seed())).config;
+  const emptyAssociations = empty.DefaultCacheBehavior!.LambdaFunctionAssociations;
+  config.CustomErrorResponses = empty.CustomErrorResponses;
+  for (const origin of config.Origins!.Items!) origin.CustomHeaders = empty.Origins!.Items![0].CustomHeaders;
+  config.DefaultCacheBehavior!.LambdaFunctionAssociations = emptyAssociations;
+  config.CacheBehaviors!.Items![0].LambdaFunctionAssociations = emptyAssociations;
   expect(held.config).toEqual(config);
   expect(held.etag).not.toBe(etag);
   expect((await a.readDistribution(id)).etag).toBe(held.etag);

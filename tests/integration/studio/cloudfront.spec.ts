@@ -120,11 +120,11 @@ test('studio.cloudfront-invalidate', async ({ ctx, page }) => {
     id = await g.seed();
   const batch = await g.batch(id);
   await page.goto(list + '/' + id);
-  await link(page, 'Invalidations').click();
+  await page.locator(ui.findHeader().findActions().toSelector()).getByRole('link', { name: 'Invalidations' }).click();
   await follow(page, batch.Id!);
   await expect(main(page)).toContainText(batch.InvalidationBatch!.CallerReference!);
   await expect(main(page)).toContainText(batch.InvalidationBatch!.Paths!.Items![0]);
-  await link(page, 'Invalidations').click();
+  await page.locator(ui.findBreadcrumbGroup().toSelector()).getByRole('link', { name: 'Invalidations' }).click();
   await link(page, 'Create invalidation').click();
   const paths = ['/' + g.name(), '/' + g.name() + '/*'];
   await input(page, 'Path 1').fill(paths[0]);
