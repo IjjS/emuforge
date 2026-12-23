@@ -1,3 +1,5 @@
+import './policy-sections.css';
+
 import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
@@ -7,7 +9,13 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useId, type Ref } from 'react';
+import {
+  borderRadiusContainer,
+  borderWidthItemSelected,
+  colorBorderItemFocused,
+  spaceStaticXxxs,
+} from '@cloudscape-design/design-tokens';
+import { useId, type CSSProperties, type Ref } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -44,6 +52,13 @@ const ALREADY_DEFAULT = 'This version is the default.';
 
 /** The narrowest column of "Policy details", as the role's "Summary" has it. */
 const DETAILS_COLUMN_MIN_WIDTH = 240;
+
+const DOCUMENT_FOCUS_STYLE = {
+  '--aws-iam-policy-focus-color': colorBorderItemFocused,
+  '--aws-iam-policy-focus-width': borderWidthItemSelected,
+  '--aws-iam-policy-focus-offset': spaceStaticXxxs,
+  '--aws-iam-policy-focus-radius': borderRadiusContainer,
+} as CSSProperties;
 
 /** "Policy details". */
 export function DetailsSection({ policy }: { policy: PolicyDetail }) {
@@ -105,6 +120,8 @@ export function DocumentSection({
   const descriptionId = useId();
   return (
     <section
+      className="aws-iam-policy-document-section"
+      style={DOCUMENT_FOCUS_STYLE}
       ref={sectionRef}
       tabIndex={-1}
       aria-labelledby={headingId}
@@ -205,90 +222,95 @@ export function VersionsSection({
   const items = versions?.kind === 'read' ? versions.items : [];
   const selected = items.find((version) => version.id === selectedId);
   return (
-    <Table<PolicyVersion>
-      variant="container"
-      items={items}
-      trackBy="id"
-      columnDefinitions={[
-        {
-          id: 'version',
-          header: 'Version',
-          isRowHeader: true,
-          cell: (version) => (
-            <SpaceBetween size="xxxs">
-              <ValueText kind="fixed" value={version.id} />
-              {version.id === shownId && <Badge color="blue">Showing document</Badge>}
-            </SpaceBetween>
-          ),
-        },
-        ...VERSION_DETAIL_COLUMNS,
-      ]}
-      loading={versions === undefined}
-      loadingText="Loading policy"
-      selectionType="single"
-      selectedItems={selected === undefined ? [] : [selected]}
-      onSelectionChange={({ detail }) => {
-        onSelect(detail.selectedItems[0]?.id);
-      }}
-      ariaLabels={{
-        tableLabel: 'Versions',
-        selectionGroupLabel: 'Version selection',
-        itemSelectionLabel: (_, version) => version.id,
-      }}
-      wrapLines
-      header={
-        <Header
-          variant="h2"
-          description={
-            versions?.kind === 'read'
-              ? `${versions.items.length} of 5 versions`
-              : 'The emulator keeps up to 5 versions of a policy.'
-          }
-          actions={
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                {...disabledProps(selected === undefined ? SELECT_VERSION_FIRST : undefined)}
-                onClick={() => {
-                  if (selected !== undefined) onShow(selected);
-                }}
-              >
-                Show document
-              </Button>
-              <Button
-                {...disabledProps(versionReason(selected, awsManaged, ALREADY_DEFAULT))}
-                loading={settingDefault}
-                onClick={() => {
-                  if (selected !== undefined) onSetDefault(selected);
-                }}
-              >
-                Set as default
-              </Button>
-              <Button
-                {...disabledProps(versionReason(selected, awsManaged, DEFAULT_VERSION_REASON))}
-                onClick={() => {
-                  if (selected !== undefined) onDelete(selected);
-                }}
-              >
-                Delete
-              </Button>
-            </SpaceBetween>
-          }
-        >
-          Versions
-        </Header>
-      }
-      empty={
-        versions?.kind === 'failed' ? (
-          <ReadFailure state={readFailureState(versions.failure, connection, 'policy versions')} onRetry={onRetry} />
-        ) : (
-          <Box textAlign="center" color="inherit">
-            <Box variant="strong" color="inherit">
-              No versions
-            </Box>
+    <Container disableContentPaddings>
+      <Table<PolicyVersion>
+        variant="borderless"
+        contentDensity="compact"
+        items={items}
+        trackBy="id"
+        columnDefinitions={[
+          {
+            id: 'version',
+            header: 'Version',
+            isRowHeader: true,
+            cell: (version) => (
+              <SpaceBetween size="xxxs">
+                <ValueText kind="fixed" value={version.id} />
+                {version.id === shownId && <Badge color="blue">Showing document</Badge>}
+              </SpaceBetween>
+            ),
+          },
+          ...VERSION_DETAIL_COLUMNS,
+        ]}
+        loading={versions === undefined}
+        loadingText="Loading policy"
+        selectionType="single"
+        selectedItems={selected === undefined ? [] : [selected]}
+        onSelectionChange={({ detail }) => {
+          onSelect(detail.selectedItems[0]?.id);
+        }}
+        ariaLabels={{
+          tableLabel: 'Versions',
+          selectionGroupLabel: 'Version selection',
+          itemSelectionLabel: (_, version) => version.id,
+        }}
+        wrapLines
+        header={
+          <Box padding={{ horizontal: 'l', top: 's' }}>
+            <Header
+              variant="h2"
+              description={
+                versions?.kind === 'read'
+                  ? `${versions.items.length} of 5 versions`
+                  : 'The emulator keeps up to 5 versions of a policy.'
+              }
+              actions={
+                <SpaceBetween direction="horizontal" size="xs">
+                  <Button
+                    {...disabledProps(selected === undefined ? SELECT_VERSION_FIRST : undefined)}
+                    onClick={() => {
+                      if (selected !== undefined) onShow(selected);
+                    }}
+                  >
+                    Show document
+                  </Button>
+                  <Button
+                    {...disabledProps(versionReason(selected, awsManaged, ALREADY_DEFAULT))}
+                    loading={settingDefault}
+                    onClick={() => {
+                      if (selected !== undefined) onSetDefault(selected);
+                    }}
+                  >
+                    Set as default
+                  </Button>
+                  <Button
+                    {...disabledProps(versionReason(selected, awsManaged, DEFAULT_VERSION_REASON))}
+                    onClick={() => {
+                      if (selected !== undefined) onDelete(selected);
+                    }}
+                  >
+                    Delete
+                  </Button>
+                </SpaceBetween>
+              }
+            >
+              Versions
+            </Header>
           </Box>
-        )
-      }
-    />
+        }
+        empty={
+          versions?.kind === 'failed' ? (
+            <ReadFailure state={readFailureState(versions.failure, connection, 'policy versions')} onRetry={onRetry} />
+          ) : (
+            <Box textAlign="center" color="inherit">
+              <Box variant="strong" color="inherit">
+                No versions
+              </Box>
+            </Box>
+          )
+        }
+      />
+    </Container>
   );
 }
 
