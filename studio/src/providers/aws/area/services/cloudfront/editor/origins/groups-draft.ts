@@ -1,6 +1,7 @@
 import type { OriginGroup, OriginGroups } from '@aws-sdk/client-cloudfront';
 
 import type { ChoiceOption } from '../../../../components/use-paged-choices';
+import { localReferenceStatus, type UnavailableReferences } from './local-references';
 import type { OriginsDraft } from './origins-draft';
 
 export const REPLACE_GROUP_MEMBER = 'Choose a replacement origin for this group.';
@@ -15,11 +16,13 @@ export interface OriginGroupRow {
 export interface OriginGroupsDraft {
   rows: OriginGroupRow[];
   starting: OriginGroups | undefined;
+  unavailableIds: UnavailableReferences;
 }
 
 export function createOriginGroupsDraft(starting?: OriginGroups): OriginGroupsDraft {
   return {
     starting,
+    unavailableIds: new Map(),
     rows: (starting?.Items ?? []).map((group, index) => ({ key: String(index), group, starting: group })),
   };
 }
@@ -109,13 +112,9 @@ export function groupMemberStatus(
   row: OriginGroupRow,
   index: number,
   current: ReadonlySet<string>,
-  starting: ReadonlySet<string>,
-): 'unset' | 'current' | 'missing-stored' | 'removed' {
-  const id = memberAt(row.group, index);
-  if (id === undefined) return 'unset';
-  if (current.has(id)) return 'current';
-  if (id === memberAt(row.starting, index) && !starting.has(id)) return 'missing-stored';
-  return 'removed';
+  unavailableIds: UnavailableReferences,
+) {
+  return localReferenceStatus(memberAt(row.group, index), memberAt(row.starting, index), current, unavailableIds);
 }
 
 export interface OriginGroupErrors {
@@ -128,14 +127,14 @@ export type OriginGroupsErrors = Record<string, OriginGroupErrors>;
 
 export function validateOriginGroups(draft: OriginGroupsDraft, origins: OriginsDraft): OriginGroupsErrors {
   const current = new Set(originOptions(origins).map(({ value }) => value));
-  const starting = new Set((origins.starting?.Items ?? []).flatMap(({ Id }) => Id ?? []));
   const errors: OriginGroupsErrors = {};
   for (const row of draft.rows) {
     const members = [0, 1].map((index) => {
-      switch (groupMemberStatus(row, index, current, starting)) {
+      switch (groupMemberStatus(row, index, current, origins.unavailableIds)) {
         case 'unset':
           return index === 0 ? 'Choose a primary origin.' : 'Choose a secondary origin.';
         case 'removed':
+        case 'renamed':
           return REPLACE_GROUP_MEMBER;
       }
     });
