@@ -1,9 +1,12 @@
 import { expect, type Ctx } from '../../support/check';
 import { lambdaDirect, LambdaSeeded, settledFunction, shownDirect, type Direct } from './lambda';
+import { eventSources } from './lambda-requests';
 import { checkPrefix } from '../../support/service-screens';
 
 export function success(answer: Direct) {
-  if ('error' in answer || answer.status < 200 || answer.status >= 300) throw Error(shownDirect(answer));
+  if ('error' in answer || answer.status < 200 || answer.status >= 300) {
+    throw Error('error' in answer ? answer.error : `${shownDirect(answer)}: ${answer.message}`);
+  }
   return answer.body;
 }
 
@@ -47,7 +50,7 @@ export function settings(ctx: Ctx, port: number, tag: string) {
     },
     async destinations() {
       const OnSuccess = { Destination: (await seed.function(prefix + '-ok')).FunctionArn };
-      const OnFailure = { Destination: (await seed.function(prefix + '-fail')).FunctionArn };
+      const OnFailure = { Destination: await eventSources(ctx, port, seed).queue(prefix + '-fail') };
       return { OnSuccess, OnFailure };
     },
     async general() {
