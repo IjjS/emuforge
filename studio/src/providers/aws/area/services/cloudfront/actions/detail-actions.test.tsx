@@ -345,6 +345,16 @@ async function openTag(key: string, value: string) {
   return dialog;
 }
 
+function expectTagConstraints(dialog: HTMLElement) {
+  const characters = 'Allowed characters are letters, numbers, spaces, and _ . : / = + - @.';
+  const key = `1 to 128 characters. ${characters} The “aws:” prefix is reserved, regardless of case.`;
+  const value = `Up to 256 characters. ${characters}`;
+  expect(within(dialog).getByText(key)).toBeVisible();
+  expect(within(dialog).getByText(value)).toBeVisible();
+  expect(input(dialog, 'Key')).toHaveAccessibleDescription(expect.stringContaining(key));
+  expect(input(dialog, 'Value - optional')).toHaveAccessibleDescription(expect.stringContaining(value));
+}
+
 it.each([
   { name: 'trimmed key and blank value', key: '  app  ', value: '   ', expected: ['app', ''] },
   { name: 'case-sensitive key', key: 'TEAM', value: 'another tag', expected: ['TEAM', 'another tag'] },
@@ -381,9 +391,13 @@ it.each([
   { key: 'valid', value: 'é'.repeat(257), error: 'A value can have up to 256 characters.' },
 ])('rejects an invalid tag with $error and retains the inputs', async ({ key, value, error }) => {
   renderApp(DETAIL);
-  const dialog = await openTag(key, value);
+  const dialog = await open('Add tag');
+  expectTagConstraints(dialog);
+  change(dialog, 'Key', key);
+  change(dialog, 'Value - optional', value);
   click('Save tag', dialog);
   expect(within(dialog).getByText(error)).toBeVisible();
+  expectTagConstraints(dialog);
   expect(input(dialog, 'Key')).toHaveValue(key);
   expect(input(dialog, 'Value - optional')).toHaveValue(value);
   expect(write).not.toHaveBeenCalled();
@@ -393,11 +407,13 @@ it('keeps the edit key fixed and retains an invalid value for correction', async
   write.mockResolvedValue({});
   renderApp(DETAIL);
   const dialog = await open(`Edit tag ${PRESENT_TAG}`, 'Edit tag');
+  expectTagConstraints(dialog);
   const keyField = input(dialog, 'Key');
   expect(keyField).toHaveAttribute('readonly');
   change(dialog, 'Value - optional', 'bad$');
   click('Save tag', dialog);
   expect(within(dialog).getByText(/Use letters, numbers, spaces/)).toBeVisible();
+  expectTagConstraints(dialog);
   expect(keyField).toHaveValue(PRESENT_TAG);
   expect(input(dialog, 'Value - optional')).toHaveValue('bad$');
   expect(write).not.toHaveBeenCalled();
