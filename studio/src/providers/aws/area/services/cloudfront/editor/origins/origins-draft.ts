@@ -90,7 +90,7 @@ export function chooseOriginKind(row: OriginRow, kind: OriginKind | undefined): 
     for (const field of ['CustomOriginConfig', 'S3OriginConfig', 'VpcOriginConfig', 'OriginAccessControlId'] as const) {
       origin = withField(origin, field, starting[field]);
     }
-    if (kind === 's3') origin.DomainName = starting.DomainName;
+    origin.DomainName = starting.DomainName;
     return { ...row, kind, origin, access: s3Access(starting) };
   }
   switch (kind) {
