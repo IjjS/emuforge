@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: worker
 Issue-Key: studio|aws.client-factory|retries-quota-refusal
-Issue-Check-Ids:
+Issue-Check-Ids: studio.iam-request-attach-quota studio.iam-request-create-quota studio.iam-request-version-quota studio-unit:src/lib/aws/client-factory.test.ts
 Issue-Commit: fc316e46d9f8382e4e398ec81c6a12268ce9fcd8
 
 # Stop the AWS area's clients from resending a request the emulator refused with IAM's LimitExceeded

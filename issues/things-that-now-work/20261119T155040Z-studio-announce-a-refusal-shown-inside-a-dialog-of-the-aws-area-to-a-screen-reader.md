@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: gap
 Issue-Source: plan
 Issue-Key: studio|aws-area.dialog-refusal|not-announced
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/components/dialog-refusal.test.tsx studio-unit:src/providers/aws/area/services/iam/components/dialog-refusals.test.tsx studio-unit
 Issue-Commit: 95a6fea439c3ee7fbbb5ac5636a3632a9a7a0473
 
 # Announce a refusal shown inside a dialog of the AWS area to a screen reader
