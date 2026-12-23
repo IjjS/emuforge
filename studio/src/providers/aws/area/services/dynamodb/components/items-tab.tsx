@@ -503,6 +503,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
   const header = useRef<HTMLDivElement>(null);
   const summary = useRef<HTMLDivElement>(null);
   const pagination = useRef<HTMLDivElement>(null);
+  const revealSelectionActions = useRef(false);
   const tableRegion = useRef<HTMLDivElement>(null);
   const {
     offset: stickyOffset,
@@ -511,6 +512,14 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
     narrow,
   } = useItemsStickyOffset(tableRegion, header, form, summary, pagination, unreadable === undefined);
   const focusInvalid = useRef(false);
+  useLayoutEffect(() => {
+    if (!revealSelectionActions.current) return;
+    revealSelectionActions.current = false;
+    const actions = pagination.current;
+    if (actions && actions.getBoundingClientRect().bottom > window.innerHeight) {
+      actions.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [selection]);
   useLayoutEffect(() => {
     if (focusInvalid.current) {
       focusInvalid.current = false;
@@ -631,6 +640,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
         trackBy={trackBy}
         selectedItems={selected}
         onSelectionChange={({ detail }) => {
+          revealSelectionActions.current = detail.selectedItems.length === 1;
           onSelectionChange(detail.selectedItems.map(trackBy));
         }}
         ariaLabels={{
