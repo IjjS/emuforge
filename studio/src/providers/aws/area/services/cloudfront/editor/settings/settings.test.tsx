@@ -431,6 +431,62 @@ describe('logging', () => {
   });
 });
 
+describe('clearing optional settings', () => {
+  const absent = { ...BASE, Logging: { Enabled: false } };
+  const empty = {
+    ...absent,
+    DefaultRootObject: '',
+    Logging: { ...absent.Logging, Bucket: '', Prefix: '' },
+    ContinuousDeploymentPolicyId: '',
+  };
+
+  it.each([
+    { name: 'restores stored empty strings', starting: empty, expected: empty },
+    { name: 'restores absent fields', starting: absent, expected: absent },
+    {
+      name: 'removes previously nonempty values',
+      starting: {
+        ...absent,
+        DefaultRootObject: 'original.html',
+        Logging: { ...absent.Logging, Bucket: 'original.s3.amazonaws.com', Prefix: 'original/' },
+        ContinuousDeploymentPolicyId: 'original-policy',
+      },
+      expected: absent,
+    },
+    {
+      name: 'omits cleared values on create',
+      starting: undefined,
+      expected: { Comment: '', Enabled: false, Logging: { Enabled: false } },
+    },
+  ])('$name', async ({ starting, expected }) => {
+    const saved = mount(starting);
+    if (starting === undefined) {
+      choose('Enabled', 'false');
+      click('Set logging');
+      choose('Logging enabled', 'false');
+    }
+    enter('Default root object', 'index.html');
+    enter('Logging prefix', 'edge/');
+    await chooseHeld('Logging bucket', BUCKET);
+    await chooseHeld('Continuous deployment policy', POLICY);
+    submit();
+    expect(saved.mock.lastCall?.[0]).toStrictEqual({
+      ...expected,
+      DefaultRootObject: 'index.html',
+      Logging: { ...expected.Logging, Bucket: `${BUCKET}.s3.amazonaws.com`, Prefix: 'edge/' },
+      ContinuousDeploymentPolicyId: POLICY,
+    });
+
+    enter('Default root object', '');
+    enter('Logging prefix', '');
+    await chooseHeld('Logging bucket', '');
+    await chooseHeld('Continuous deployment policy', '');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(saved.mock.lastCall?.[0]).toStrictEqual(expected);
+  });
+});
+
 describe('geo restrictions', () => {
   it('sends none with zero locations and can remove the entire structure', () => {
     const saved = mount({
