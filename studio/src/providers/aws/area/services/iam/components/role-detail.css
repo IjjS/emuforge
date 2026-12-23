@@ -1,0 +1,17 @@
+/* Keep the quote and the sentence's period in the same inline box. The area's name style still wraps long names. */
+.aws-iam-quoted-name {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.aws-iam-quoted-name .aws-area-value-name {
+  display: inline;
+}
+
+/* Reserve the badge's space before wrapping a principal that spans more than one line. */
+.aws-iam-trusted-principal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: start;
+}
