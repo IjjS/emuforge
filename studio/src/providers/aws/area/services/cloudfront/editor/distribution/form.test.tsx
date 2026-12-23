@@ -284,8 +284,8 @@ it('opens Edit from detail and lets the user keep or discard a changed Comment w
   expect(router.state.location.pathname).toBe(EDIT);
   expect(document.title).toBe('Edit distribution | EmuForge Studio');
   expect(main()).toHaveTextContent(`Distribution ID ${ID}`);
-  expect(screen.getByText(EDIT_GUIDANCE)).toBeInTheDocument();
   await screen.findByRole('button', { name: 'Save changes' });
+  expect(screen.getByText(EDIT_GUIDANCE)).toBeVisible();
   enter('Comment', CHANGED);
   press('Cancel');
   const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
@@ -531,6 +531,7 @@ it('blocks editing when GetDistribution answers with a different ID', async () =
   readParent.mockResolvedValueOnce(parent('OTHER'));
   renderApp(EDIT);
   expect(await screen.findByText('The response did not identify the requested distribution')).toBeInTheDocument();
+  expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
   expect(readConfig).not.toHaveBeenCalled();
 });
@@ -546,6 +547,7 @@ it.each([
   renderApp(EDIT);
   expect(await screen.findByText(GUIDANCE)).toBeInTheDocument();
   expect(screen.getByText(reason)).toBeInTheDocument();
+  expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', DETAIL);
   expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
 });
@@ -567,19 +569,25 @@ it.each([
   readConfig.mockResolvedValueOnce(response);
   renderApp(EDIT);
   expect(await screen.findByText(`Missing required value: ${missing}.`)).toBeInTheDocument();
+  expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
 });
 
 it('disables Save on unchanged and reverted edit drafts and explains why', async () => {
   await openEdit();
-  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
-  expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
+  const actions = within(present(createWrapper().findForm()?.findActions(), 'form actions').getElement());
+  const save = actions.getByRole('button', { name: 'Save changes' });
+  expect(save).toBeDisabled();
+  expect(actions.getByText(NO_CHANGES)).toBeVisible();
+  expect(save).toHaveAccessibleDescription(NO_CHANGES);
   enter('Comment', CHANGED);
-  expect(button('Save changes')).not.toHaveAttribute('aria-disabled');
-  expect(button('Save changes')).not.toHaveAccessibleDescription(NO_CHANGES);
+  expect(save).toBeEnabled();
+  expect(actions.queryByText(NO_CHANGES)).not.toBeInTheDocument();
+  expect(save).not.toHaveAccessibleDescription(NO_CHANGES);
   enter('Comment', INITIAL_COMMENT);
-  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
-  expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
+  expect(save).toBeDisabled();
+  expect(actions.getByText(NO_CHANGES)).toBeVisible();
+  expect(save).toHaveAccessibleDescription(NO_CHANGES);
   expect(write).not.toHaveBeenCalled();
 });
 
@@ -668,6 +676,7 @@ it('keeps a stale draft without retry and reloads explicitly before the next ver
   enter('Comment', CHANGED);
   press('Save changes');
   expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+  expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
   expect(input('Comment')).toHaveValue(CHANGED);
   expect(button('Save changes')).toBeDisabled();
   expect(readConfig).toHaveBeenCalledTimes(1);
@@ -681,7 +690,9 @@ it('keeps a stale draft without retry and reloads explicitly before the next ver
   expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
   expect(readConfig).toHaveBeenCalledTimes(2);
   expect(readParent).toHaveBeenCalledTimes(2);
-  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByText(EDIT_GUIDANCE)).toBeVisible();
+  expect(button('Save changes')).toBeDisabled();
+  expect(screen.getByText(NO_CHANGES)).toBeVisible();
   expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
   enter('Comment', CHANGED);
   press('Save changes');
@@ -731,9 +742,11 @@ describe.each([
     renderApp(EDIT);
     await waitFor(() => expect(request).toHaveBeenCalledWith({ Id: ID }, expect.any(AbortSignal)));
     expect(screen.getByText(`Loading ${resource}…`)).toBeInTheDocument();
+    expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     await act(() => pending.resolve(answer(ID, INITIAL_COMMENT)));
     expect(await screen.findByDisplayValue(INITIAL_COMMENT)).toBeInTheDocument();
+    expect(screen.getByText(EDIT_GUIDANCE)).toBeVisible();
   });
 
   it('reopens following external changes and reads both answers afresh', async () => {
@@ -785,6 +798,7 @@ describe.each([
       expect(failure).toHaveTextContent(`Could not load ${resource}.`);
     }
     expect(failure).not.toHaveTextContent('SDK failed to decode response');
+    expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(1);
   });
@@ -798,6 +812,7 @@ describe.each([
         `The emulator answered 501 Not Implemented for ${operation}, so Studio cannot show the ${resource}.`,
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
@@ -884,6 +899,7 @@ describe.each([
     press(action);
     expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
     expect(flash()).toHaveTextContent(operation);
+    if (editing) expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
     expect(button(action)).toHaveAttribute('aria-disabled', 'true');
     expect(input('Comment')).toHaveValue(CHANGED);
     press(action);
