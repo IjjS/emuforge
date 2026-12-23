@@ -95,18 +95,24 @@ export function OptionSection({
   enabled,
   onChange,
   children,
+  actionAfterContent = false,
 }: {
   label: string;
   enabled: boolean;
   onChange: (enabled: boolean) => void;
   children: ReactNode;
+  actionAfterContent?: boolean;
 }) {
+  const action = (
+    <Button formAction="none" onClick={() => onChange(!enabled)}>
+      {enabled ? 'Clear' : 'Set'} {label}
+    </Button>
+  );
   return (
     <SpaceBetween size="s">
-      <Button formAction="none" onClick={() => onChange(!enabled)}>
-        {enabled ? 'Clear' : 'Set'} {label}
-      </Button>
+      {!actionAfterContent && action}
       {enabled && children}
+      {actionAfterContent && action}
     </SpaceBetween>
   );
 }

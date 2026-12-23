@@ -21,36 +21,40 @@ export function MethodsEditor({
   onChange: (methods: DefaultCacheBehavior['AllowedMethods']) => void;
 }) {
   return (
-    <OptionSection
-      label="allowed methods"
-      enabled={methods !== undefined}
-      onChange={(enabled) => onChange(enabled ? counted([]) : undefined)}
-    >
-      {methods !== undefined && (
-        <SpaceBetween size="s">
+    <SpaceBetween size="m">
+      <OptionSection
+        label="allowed methods"
+        enabled={methods !== undefined}
+        onChange={(enabled) => onChange(enabled ? counted([]) : undefined)}
+        actionAfterContent
+      >
+        {methods !== undefined && (
           <FixedMultiField
             label="Allowed methods"
             options={METHODS}
             values={methods.Items ?? []}
             onChange={(items) => onChange({ ...methods, ...counted(items) })}
           />
-          <OptionSection
-            label="cached methods"
-            enabled={methods.CachedMethods !== undefined}
-            onChange={(enabled) => onChange(withField(methods, 'CachedMethods', enabled ? counted([]) : undefined))}
-          >
-            <FixedMultiField
-              label="Cached methods"
-              options={METHODS}
-              values={methods.CachedMethods?.Items ?? []}
-              onChange={(items) =>
-                onChange({ ...methods, CachedMethods: { ...methods.CachedMethods, ...counted(items) } })
-              }
-            />
-          </OptionSection>
-        </SpaceBetween>
+        )}
+      </OptionSection>
+      {methods !== undefined && (
+        <OptionSection
+          label="cached methods"
+          enabled={methods.CachedMethods !== undefined}
+          onChange={(enabled) => onChange(withField(methods, 'CachedMethods', enabled ? counted([]) : undefined))}
+          actionAfterContent
+        >
+          <FixedMultiField
+            label="Cached methods"
+            options={METHODS}
+            values={methods.CachedMethods?.Items ?? []}
+            onChange={(items) =>
+              onChange({ ...methods, CachedMethods: { ...methods.CachedMethods, ...counted(items) } })
+            }
+          />
+        </OptionSection>
       )}
-    </OptionSection>
+    </SpaceBetween>
   );
 }
 
