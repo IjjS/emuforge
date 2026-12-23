@@ -145,7 +145,7 @@ function settingLabel(name: string, parent?: string) {
 
 function NestedFields({ fields, parent }: { fields: Field[]; parent: string }) {
   return (
-    <div style={{ borderBlockStart: `1px solid ${colorBorderDividerDefault}`, paddingBlockStart: spaceScaledXs }}>
+    <div style={{ borderBlockStart: `2px solid ${colorBorderDividerDefault}`, paddingBlockStart: spaceScaledXs }}>
       <Fields fields={fields} parent={parent} />
     </div>
   );
@@ -171,7 +171,7 @@ function Fields({ fields, parent }: { fields: Field[]; parent?: string }) {
             const { label, value } = pair(field);
             return {
               label: (
-                <Box variant="span" fontSize="heading-xs">
+                <Box variant="span" fontSize="heading-s">
                   {label}
                 </Box>
               ),
