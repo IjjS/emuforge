@@ -54,7 +54,7 @@ function fieldLabel(name: string): string {
   );
 }
 
-function MaskedHeaderValue({ value, headerNameId }: { value: string; headerNameId?: string }) {
+function MaskedHeaderValue({ value, headerNameId }: { value: string; headerNameId: string | undefined }) {
   const [visible, setVisible] = useState(false);
   return (
     <SpaceBetween size="xxs" direction="horizontal">
@@ -66,7 +66,11 @@ function MaskedHeaderValue({ value, headerNameId }: { value: string; headerNameI
           <span className="cloudfront-header-mask-text">Hidden value</span>
         </span>
       )}
-      <Button variant="inline-link" ariaDescribedby={headerNameId} onClick={() => setVisible((current) => !current)}>
+      <Button
+        variant="inline-link"
+        {...(headerNameId !== undefined && { ariaDescribedby: headerNameId })}
+        onClick={() => setVisible((current) => !current)}
+      >
         {visible ? 'Hide value' : 'Show value'}
       </Button>
     </SpaceBetween>
