@@ -48,7 +48,7 @@ export function ConcurrencyDialog({
   const title = removing ? REMOVE_RESERVATION : initial === null ? SET_RESERVATION : EDIT_RESERVATION;
   const [draft, setDraft] = useState(initial?.toString() ?? '');
   const [invalid, setInvalid] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController>(null);
   const input = useRef<InputProps.Ref>(null);
@@ -65,7 +65,7 @@ export function ConcurrencyDialog({
   };
   const value = Number(draft);
   const unchanged = !removing && value === initial && /^\d+$/.test(draft);
-  const unsupported = failure?.kind === 'not-implemented';
+  const unsupported = refusal?.failure.kind === 'not-implemented';
 
   const handleSubmit = async () => {
     if (request.current !== null || !available || unsupported) return;
@@ -81,7 +81,7 @@ export function ConcurrencyDialog({
     const dispose = bindAwsMutationAuthorization(controller, { cancelInFlight: true });
     request.current = controller;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       if (removing) {
         await deleteFunctionConcurrency(endpoint, name, signal);
@@ -92,7 +92,7 @@ export function ConcurrencyDialog({
     } catch (error) {
       if (signal.aborted) return;
       const refused = requestFailure(removing ? DELETE_FUNCTION_CONCURRENCY : PUT_FUNCTION_CONCURRENCY, error);
-      setFailure(refused);
+      setRefusal({ failure: refused });
       if (refused.kind === 'not-implemented') onUnavailable(action.kind);
     } finally {
       dispose();
@@ -130,7 +130,9 @@ export function ConcurrencyDialog({
       }
     >
       <SpaceBetween size="m">
-        {failure !== undefined && <ConcurrencyFailure endpoint={endpoint} failure={failure} />}
+        {refusal !== undefined && (
+          <ConcurrencyFailure endpoint={endpoint} failure={refusal.failure} occurrence={refusal} />
+        )}
         {removing ? (
           <Box variant="p">
             Remove the reservation for <NameText name={name} />?

@@ -7,15 +7,17 @@ import {
   reportedServiceCode,
   type RequestFailure,
 } from '../../../../../../lib/aws/request';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem, Code } from '../../../components/failure-states';
 
 interface AsyncInvocationFailureProps {
   failure: RequestFailure;
   endpoint: string | undefined;
   onRetry?: () => void;
+  occurrence?: object;
 }
 
-export function AsyncInvocationFailure({ failure, endpoint, onRetry }: AsyncInvocationFailureProps) {
+export function AsyncInvocationFailure({ failure, endpoint, onRetry, occurrence }: AsyncInvocationFailureProps) {
   const summary = actionFailureItem(failure, failure.operation, endpoint);
   const unavailable = failure.kind === 'not-implemented';
   const code = failure.kind === 'other' ? undefined : reportedServiceCode(failure);
@@ -28,38 +30,42 @@ export function AsyncInvocationFailure({ failure, endpoint, onRetry }: AsyncInvo
         : undefined;
   const readFailed = onRetry !== undefined && !unavailable;
 
-  return (
-    <div role="alert">
-      <Alert
-        type={summary.type}
-        header={readFailed ? 'Could not load asynchronous invocation settings.' : summary.header}
-        action={
-          onRetry && (
-            <Button ariaLabel="Retry asynchronous invocation settings" disabled={unavailable} onClick={onRetry}>
-              Retry
-            </Button>
-          )
-        }
-      >
-        <SpaceBetween size="xxs">
-          {readFailed && <div>{summary.header}</div>}
-          <div>
-            {recovery !== undefined && (
-              <>
-                <Code>{failure.operation}</Code> failed.{' '}
-              </>
-            )}
-            {code !== undefined && (
-              <>
-                <Code>{code}</Code>.{' '}
-              </>
-            )}
-            {summary.content}
-            {message !== undefined && <> {message}</>}
-          </div>
-          {recovery}
-        </SpaceBetween>
-      </Alert>
-    </div>
+  const alert = (
+    <Alert
+      type={summary.type}
+      header={readFailed ? 'Could not load asynchronous invocation settings.' : summary.header}
+      action={
+        onRetry && (
+          <Button ariaLabel="Retry asynchronous invocation settings" disabled={unavailable} onClick={onRetry}>
+            Retry
+          </Button>
+        )
+      }
+    >
+      <SpaceBetween size="xxs">
+        {readFailed && <div>{summary.header}</div>}
+        <div>
+          {recovery !== undefined && (
+            <>
+              <Code>{failure.operation}</Code> failed.{' '}
+            </>
+          )}
+          {code !== undefined && (
+            <>
+              <Code>{code}</Code>.{' '}
+            </>
+          )}
+          {summary.content}
+          {message !== undefined && <> {message}</>}
+        </div>
+        {recovery}
+      </SpaceBetween>
+    </Alert>
+  );
+
+  return occurrence === undefined ? (
+    <div role="alert">{alert}</div>
+  ) : (
+    <DialogRefusal occurrence={occurrence}>{alert}</DialogRefusal>
   );
 }

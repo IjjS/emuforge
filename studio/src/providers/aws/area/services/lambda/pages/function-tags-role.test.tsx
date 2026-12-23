@@ -362,6 +362,7 @@ describe('Lambda function tags', () => {
     engine.tags.set('orders', { ...engine.tags.get('orders'), outside: 'external' });
     submit(dialog);
     expect(await within(dialog).findByText('This key is already in use.')).toBeVisible();
+    expect(within(dialog).getByRole('textbox', { name: 'Key' })).toHaveFocus();
     expect(within(dialog).getByRole('textbox', { name: 'Value' })).toHaveValue('draft');
     expect(engine.additions).toEqual([]);
     expect(engine.tags.get('orders')?.outside).toBe('external');
@@ -373,11 +374,17 @@ describe('Lambda function tags', () => {
     field(dialog, 'Key', 'outside');
     field(dialog, 'Value', 'draft');
     engine.readTags = () => refused(403, 'AccessDeniedException');
+    const focused = vi.fn((event: FocusEvent) => event.target);
+    dialog.addEventListener('focusin', focused);
     submit(dialog);
-    const failure = await within(dialog).findByRole('alert');
+    const failure = await within(dialog).findByRole('group', { name: /Access denied.*ListTags/ });
     expect(failure).toHaveTextContent('ListTags');
     expect(failure).toHaveTextContent('AccessDeniedException');
     expect(failure).toHaveTextContent(REFUSAL);
+    expect(failure).toHaveFocus();
+    expect(focused.mock.results.filter(({ value }) => value === failure)).toHaveLength(1);
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox', { name: 'Key' })).toHaveValue('outside');
     expect(within(dialog).getByRole('textbox', { name: 'Value' })).toHaveValue('draft');
     expect(pairs()).toContainEqual(['release / one', 'production']);
     expect(engine.additions).toEqual([]);
@@ -464,6 +471,40 @@ describe('Lambda tag refusals', () => {
     },
   ];
 
+  it('announces each identical add-tag refusal once while preserving the key and value', async () => {
+    engine.writeTags = () => refused(403, 'AccessDeniedException');
+    open();
+    const dialog = await openTag('add');
+    const scope = within(dialog);
+    field(dialog, 'Key', 'owner');
+    field(dialog, 'Value', 'draft');
+    const input = scope.getByRole('textbox', { name: 'Value' });
+    const name = /Access denied.*TagResource.*The requested setting was refused/;
+    const focused = vi.fn((event: FocusEvent) => event.target);
+    dialog.addEventListener('focusin', focused);
+
+    submit(dialog);
+    const first = await scope.findByRole('group', { name });
+    expect(first).toHaveFocus();
+
+    input.focus();
+    field(dialog, 'Value', 'corrected');
+    expect(input).toHaveFocus();
+    expect(scope.getByRole('group', { name })).toBe(first);
+    expect(engine.additions).toHaveLength(1);
+
+    submit(dialog);
+    await waitFor(() => expect(engine.additions).toHaveLength(2));
+    const second = await scope.findByRole('group', { name });
+    expect(second).toHaveFocus();
+    expect(focused.mock.results.map(({ value }) => value)).toEqual([first, input, second]);
+    expect(second.querySelector('[role="alert"], [role="status"], [aria-live]')).toBeNull();
+    expect(scope.getByRole('textbox', { name: 'Key' })).toHaveValue('owner');
+    expect(input).toHaveValue('corrected');
+    await userEvent.click(scope.getByRole('button', { name: 'Cancel' }));
+    expect(dialog).not.toBeInTheDocument();
+  });
+
   describe.each(['ListTags', 'TagResource', 'UntagResource'] as const)('%s', (operation) => {
     it.each(failures)('keeps the section or dialog recoverable for $reason', async ({ reason, code, reply }) => {
       engine.tags.set('orders', { 'release / one': 'production' });
@@ -487,12 +528,17 @@ describe('Lambda tag refusals', () => {
       await screen.findByRole('button', { name: 'Remove tag release / one' });
       const dialog = await openTag(operation === 'TagResource' ? 'add' : 'remove');
       if (operation === 'TagResource') field(dialog, 'Key', 'draft');
+      const focused = vi.fn((event: FocusEvent) => event.target);
+      dialog.addEventListener('focusin', focused);
       submit(dialog, operation === 'TagResource' ? 'Save' : REMOVE);
-      const failure = await within(dialog).findByRole('alert');
+      const failure = await within(dialog).findByRole('group', { name: new RegExp(operation) });
       expect(failure).toHaveTextContent(reason);
       expect(failure).toHaveTextContent(operation);
       if (code !== undefined) expect(failure).toHaveTextContent(code);
       if (code !== undefined) expect(failure).toHaveTextContent(REFUSAL);
+      expect(failure).toHaveFocus();
+      expect(focused.mock.results.filter(({ value }) => value === failure)).toHaveLength(1);
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
       if (operation === 'TagResource') {
         expect(within(dialog).getByRole('textbox', { name: 'Key' })).toHaveValue('draft');
       } else {
@@ -602,6 +648,7 @@ describe('Lambda execution role', () => {
     submit(dialog);
     const failure = await within(dialog).findByRole('alert');
     expect(failure).toHaveTextContent('UpdateFunctionConfiguration failed');
+    expect(within(failure).getByRole('group')).toHaveFocus();
     expect(failure).toHaveTextContent(REFUSAL);
     expect(rolePicker(dialog).getElement()).toHaveTextContent('next');
     expect(pairs('General configuration')).toContainEqual(['Execution role', ORIGINAL_ROLE]);

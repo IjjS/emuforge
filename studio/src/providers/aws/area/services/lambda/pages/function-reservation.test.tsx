@@ -439,30 +439,79 @@ describe('Reserved concurrency', () => {
 
       open();
       const write = checkingRead ? undefined : await openDialog(removing ? REMOVE : SET);
+      const focused = vi.fn((event: FocusEvent) => event.target);
       if (write !== undefined) {
         const { dialog, scope } = write;
+        dialog.addEventListener('focusin', focused);
         if (!removing) enter(dialog, '7');
         submitWrite(scope, removing ? REMOVE : 'Save');
       }
 
       await waitFor(() => {
-        const failure = within((write?.scope ?? section()).getByRole('alert'));
+        const alert =
+          write === undefined
+            ? section().getByRole('alert')
+            : write.scope.getByRole('group', { name: new RegExp(operation) });
+        const failure = within(alert);
         expect(failure.getByText(text)).toBeVisible();
         expect(failure.getByText(new RegExp(operation))).toBeVisible();
+        if (write !== undefined) {
+          expect(alert).toHaveFocus();
+          expect(focused.mock.results.filter(({ value }) => value === alert)).toHaveLength(1);
+          expect(write.scope.queryByRole('alert')).not.toBeInTheDocument();
+        }
       });
       expect(screen.queryByText('Reserved concurrency set to 7.')).not.toBeInTheDocument();
       expect(screen.queryByText('Reservation removed.')).not.toBeInTheDocument();
+      if (write !== undefined && !removing) expect(reservationField(write.dialog)).toHaveValue('7');
       if (kind === 'unavailable') {
         if (checkingRead) {
           expect(section().getByRole('button', { name: 'Retry reserved concurrency' })).toBeDisabled();
         } else {
           const dialog = screen.getByRole('dialog', { name: removing ? REMOVE : SET });
+          expect(within(dialog).getByRole('button', { name: removing ? REMOVE : 'Save' })).toHaveAttribute(
+            'aria-disabled',
+            'true',
+          );
           await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
           expect(button(removing ? REMOVE : SET)).toHaveAttribute('aria-disabled', 'true');
         }
       }
     });
   }
+
+  it('announces each identical edit refusal once while retaining the reservation draft', async () => {
+    engine.reservations.set('orders', 1);
+    engine.write = () => refusal(403, 'AccessDeniedException', 'Missing reservation permission.');
+    open();
+    const { dialog, scope } = await openDialog(EDIT);
+    enter(dialog, '7');
+    const input = reservationField(dialog);
+    const name = /Access denied.*PutFunctionConcurrency.*Missing reservation permission/;
+    const focused = vi.fn((event: FocusEvent) => event.target);
+    dialog.addEventListener('focusin', focused);
+
+    submitWrite(scope, 'Save');
+    const first = await scope.findByRole('group', { name });
+    expect(first).toHaveFocus();
+
+    input.focus();
+    enter(dialog, '8');
+    expect(input).toHaveFocus();
+    expect(scope.getByRole('group', { name })).toBe(first);
+    expect(engine.writes).toHaveLength(1);
+
+    submitWrite(scope, 'Save');
+    await waitFor(() => expect(engine.writes).toHaveLength(2));
+    const second = await scope.findByRole('group', { name });
+    expect(second).toHaveFocus();
+    expect(focused.mock.results.map(({ value }) => value)).toEqual([first, input, second]);
+    expect(second.querySelector('[role="alert"], [role="status"], [aria-live]')).toBeNull();
+    expect(input).toHaveValue('8');
+    await userEvent.click(scope.getByRole('button', { name: 'Cancel' }));
+    expect(dialog).not.toBeInTheDocument();
+    await checkValue('1');
+  });
 
   it.each(['draft', 'write', 'read'])('discards prior function %s on navigation', async (previous) => {
     const pending = hold();

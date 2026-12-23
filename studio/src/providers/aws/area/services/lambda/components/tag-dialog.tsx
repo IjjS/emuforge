@@ -13,6 +13,7 @@ import {
   requestFailure,
 } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem, Code } from '../../../components/failure-states';
 import type { FlashItem } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
@@ -148,11 +149,11 @@ export function TagDialog({ action, name, arn, endpoint, tags, available, onClos
     >
       <SpaceBetween size="m">
         {failure !== undefined && (
-          <div role="alert">
+          <DialogRefusal occurrence={failure}>
             <Alert type={failure.type} header={failure.header}>
               {failure.content}
             </Alert>
-          </div>
+          </DialogRefusal>
         )}
         {action.kind === 'add' ? (
           <>
