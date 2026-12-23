@@ -212,6 +212,11 @@ function sameErrorResponse(a: CustomErrorResponse, b: CustomErrorResponse): bool
 }
 
 export function settingsOutput(draft: SettingsDraft): SettingsOutput {
+  const { ViewerMtlsConfig: mtls, ...fields } = draft.fields;
+  // Keep an untouched snapshot value, including an empty structure saved externally.
+  const includeMtls =
+    mtls !== undefined &&
+    (mtls === draft.starting?.ViewerMtlsConfig || mtls.Mode !== undefined || mtls.TrustStoreConfig !== undefined);
   const aliases = collectionOutput(
     draft.aliases.map(({ value }) => value),
     draft.starting?.Aliases,
@@ -223,7 +228,8 @@ export function settingsOutput(draft: SettingsDraft): SettingsOutput {
     sameErrorResponse,
   );
   return {
-    ...draft.fields,
+    ...fields,
+    ...(includeMtls ? { ViewerMtlsConfig: mtls } : {}),
     ...(aliases === undefined ? {} : { Aliases: aliases }),
     ...(restrictions === undefined ? {} : { Restrictions: restrictions }),
     ...(customErrors === undefined ? {} : { CustomErrorResponses: customErrors }),

@@ -726,6 +726,54 @@ describe('security associations', () => {
     });
   });
 
+  it('omits a newly enabled viewer mTLS structure with no settings', () => {
+    const saved = mount();
+    choose('Enabled', 'false');
+    click('Set viewer mTLS');
+    submit();
+    expect(saved.mock.lastCall?.[0]).toStrictEqual({ Comment: '', Enabled: false });
+  });
+
+  it('omits viewer mTLS when its only mode is cleared', () => {
+    const saved = mount({ ...BASE, ViewerMtlsConfig: { Mode: 'optional' } });
+    choose('Viewer mTLS mode', '');
+    submit();
+    expect(saved.mock.lastCall?.[0]).toStrictEqual(BASE);
+  });
+
+  it('keeps a trust store with false flags and no mode until the store is cleared', async () => {
+    const saved = mount(BASE);
+    click('Set viewer mTLS');
+    click('Set trust store');
+    await chooseHeld('Trust store', TRUST);
+    choose('Advertise trust store CA names', 'false');
+    choose('Ignore certificate expiry', 'false');
+    submit();
+    expect(saved.mock.lastCall?.[0]).toStrictEqual({
+      ...BASE,
+      ViewerMtlsConfig: {
+        TrustStoreConfig: { TrustStoreId: TRUST, AdvertiseTrustStoreCaNames: false, IgnoreCertificateExpiry: false },
+      },
+    });
+
+    click('Clear trust store');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(saved.mock.lastCall?.[0]).toStrictEqual(BASE);
+  });
+
+  it('preserves an untouched external empty viewer mTLS structure until explicitly cleared', () => {
+    const saved = mount({ ...BASE, ViewerMtlsConfig: {} });
+    enter('Comment', 'Updated');
+    submit();
+    expect(saved.mock.lastCall?.[0]).toStrictEqual({ ...BASE, Comment: 'Updated', ViewerMtlsConfig: {} });
+
+    click('Clear viewer mTLS');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(saved.mock.lastCall?.[0]).toStrictEqual({ ...BASE, Comment: 'Updated' });
+  });
+
   it.each(['required', 'optional', 'passthrough'])(
     'sends %s mTLS mode, trust store ID and both trust flags',
     async (mode) => {
