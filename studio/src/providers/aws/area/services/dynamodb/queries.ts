@@ -171,6 +171,8 @@ export interface TableListing {
   tables: Table[] | undefined;
   /** Why the shown page could not be read; `undefined` while it is read or once it is. */
   failure: RequestFailure | undefined;
+  /** Identifies a failed attempt, even when multiple attempts return the same failure. */
+  failureAttempt: string | undefined;
   /** A read of the shown page is in flight. */
   loading: boolean;
   /** `undefined` while no page of this listing has been read. */
@@ -571,6 +573,9 @@ export function useItemExploration({ endpoint, request, run, connected }: ItemEx
     more: shown?.next !== undefined,
     failure: failed
       ? failureOf(query.error, request?.read.kind === 'query' ? OPERATIONS.query : OPERATIONS.scan)
+      : undefined,
+    failureAttempt: failed
+      ? JSON.stringify([exploration, generation, refreshes, position.page, position.visit, query.errorUpdateCount])
       : undefined,
     loading: request !== undefined && answer === undefined && (query.isFetching || endpoint === undefined),
     currentPage: position.page + 1,

@@ -5,9 +5,9 @@ import Header from '@cloudscape-design/components/header';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
-import '../../../styles/emulator-line.css';
+import { useAnnouncer } from '../../../components/failure-states';
 import {
   COMPARISONS,
   takesNoValue,
@@ -54,7 +54,7 @@ type Focus = { kind: 'row'; position: number } | { kind: 'add' };
 
 /** The columns line up on a wide screen with "Remove" at the row's end; a narrow one stacks them, a line between rows. */
 const GRID: readonly AttributeEditorProps.GridLayout[] = [
-  { breakpoint: 's', rows: [[3, 3, 2, 3, 3]], removeButton: { width: 'auto' } },
+  { breakpoint: 'xs', rows: [[3, 3, 2, 3, 3]], removeButton: { width: 'auto' } },
   {
     breakpoint: 'xxs',
     rows: [
@@ -77,7 +77,7 @@ export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRe
   const editor = useRef<AttributeEditorProps.Ref>(null);
   // Set by an add or a remove, and taken by the render that follows it.
   const focus = useRef<Focus>(undefined);
-  const [said, setSaid] = useState({ text: '', id: 0 });
+  const [announcement, announce] = useAnnouncer();
 
   useEffect(() => {
     const target = focus.current;
@@ -106,7 +106,7 @@ export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRe
         : position > 0
           ? { kind: 'row', position: position - 1 }
           : { kind: 'add' };
-    setSaid((current) => ({ text: `Condition ${String(position + 1)} removed.`, id: current.id + 1 }));
+    announce(`Condition ${String(position + 1)} removed.`);
   };
 
   const handleComparison = (position: number, condition: Condition, comparison: Comparison) => {
@@ -225,9 +225,11 @@ export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRe
       <Header variant="h3" description={FILTER_DESCRIPTION}>
         Filter
       </Header>
-      <Box variant="small" color="text-body-secondary">
-        {FILTER_HELP}
-      </Box>
+      {conditions.length > 0 && (
+        <Box variant="small" color="text-body-secondary">
+          {FILTER_HELP}
+        </Box>
+      )}
       <div role="group" aria-label="Filter">
         <AttributeEditor<Condition>
           ref={editor}
@@ -251,9 +253,7 @@ export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRe
           )}
         />
       </div>
-      <div className="aws-area-announcer" aria-live="polite" aria-atomic="true">
-        {said.text !== '' && <span key={said.id}>{said.text}</span>}
-      </div>
+      {announcement}
     </SpaceBetween>
   );
 }
