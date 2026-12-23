@@ -349,9 +349,10 @@ function dialogButton(dialog: HTMLElement, name: string): HTMLElement {
 
 async function openDialog(count: number, name: string) {
   fireEvent.click(itemsButton(name));
-  return screen.findByRole('dialog', {
-    name: count === 1 ? 'Delete 1 item from orders?' : `Delete ${String(count)} items from orders?`,
-  });
+  const heading = count === 1 ? 'Delete 1 item from orders?' : `Delete ${String(count)} items from orders?`;
+  const dialog = await screen.findByRole('dialog', { name: heading });
+  expect(within(dialog).getByRole('heading', { name: heading })).toBeVisible();
+  return dialog;
 }
 
 function typeWord(dialog: HTMLElement, value: string) {
@@ -471,45 +472,60 @@ describe('"Delete" and its dialog', () => {
 });
 
 describe('the deletes and their report', () => {
-  it('all deleted from an index result: one DeleteItem per item, table keys only and in the page’s order', async () => {
-    let answerFirst: (value: Answer) => void = () => undefined;
-    engine.on('DeleteItem', (body) =>
-      JSON.stringify(body['Key']) === JSON.stringify({ customer: { S: 'a' }, placed: { N: '1' } })
-        ? new Promise<Answer>((resolve) => (answerFirst = resolve))
-        : undefined,
-    );
-    await openOrders({ ...A, status: { S: 'open' } }, { ...B, status: { S: 'open' } }, { ...C, status: { S: 'open' } });
-    const target = itemsTable()
-      .findFilterSlot()
-      ?.findAllFormFields()
-      .find((field) => field.findLabel()?.getElement().textContent === 'Table or index')
-      ?.findControl()
-      ?.findSelect();
-    expect(target).toBeDefined();
-    target?.openDropdown();
-    target?.selectOptionByValue('by-status');
-    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    await waitFor(() => {
-      expect(engine.of('Scan').at(-1)?.body).toMatchObject({ IndexName: 'by-status' });
-      expect(rows()).toHaveLength(3);
-    });
-    select(3, 1);
-    const dialog = await confirmDelete(2, 'Delete 2 items');
+  it.each([
+    { source: 'table', indexed: false },
+    { source: 'index', indexed: true },
+  ])(
+    'all deleted from $source rows: one DeleteItem per item, keys only, after each previous answer',
+    async ({ indexed }) => {
+      let answerFirst: (value: Answer) => void = () => undefined;
+      engine.on('DeleteItem', (body) =>
+        JSON.stringify(body['Key']) === JSON.stringify({ customer: { S: 'a' }, placed: { N: '1' } })
+          ? new Promise<Answer>((resolve) => (answerFirst = resolve))
+          : undefined,
+      );
+      if (indexed) {
+        await openOrders(
+          { ...A, status: { S: 'open' } },
+          { ...B, status: { S: 'open' } },
+          { ...C, status: { S: 'open' } },
+        );
+        const target = itemsTable()
+          .findFilterSlot()
+          ?.findAllFormFields()
+          .find((field) => field.findLabel()?.getElement().textContent === 'Table or index')
+          ?.findControl()
+          ?.findSelect();
+        expect(target).toBeDefined();
+        target?.openDropdown();
+        target?.selectOptionByValue('by-status');
+        fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+        await waitFor(() => {
+          expect(engine.of('Scan').at(-1)?.body).toMatchObject({ IndexName: 'by-status' });
+          expect(rows()).toHaveLength(3);
+        });
+      } else {
+        await openOrders(A, B, C);
+      }
+      select(3, 1);
+      const dialog = await confirmDelete(2, 'Delete 2 items');
 
-    await waitFor(() => {
-      expect(engine.of('DeleteItem')).toHaveLength(1);
-    });
-    expect(isDisabled(dialogButton(dialog, 'Delete'))).toBe(true);
-    engine.items.set('orders', [B, C]);
-    answerFirst(ok({}));
+      await waitFor(() => {
+        expect(engine.of('DeleteItem')).toHaveLength(1);
+      });
+      expect(isDisabled(dialogButton(dialog, 'Delete'))).toBe(true);
+      engine.items.set('orders', [B, C]);
+      answerFirst(ok({}));
 
-    await expectFlash([['success', '', '2 items deleted from orders.']]);
-    expect(engine.of('DeleteItem').map((sent) => sent.body)).toEqual([
-      { TableName: 'orders', Key: { customer: { S: 'a' }, placed: { N: '1' } } },
-      { TableName: 'orders', Key: { customer: { S: 'c' }, placed: { N: '3' } } },
-    ]);
-    expect(PAGE.findModal()).toBeNull();
-  });
+      await expectFlash([['success', '', '2 items deleted from orders.']]);
+      expect(engine.of('DeleteItem').map((sent) => sent.body)).toEqual([
+        { TableName: 'orders', Key: { customer: { S: 'a' }, placed: { N: '1' } } },
+        { TableName: 'orders', Key: { customer: { S: 'c' }, placed: { N: '3' } } },
+      ]);
+      expect(engine.items.get('orders')).toEqual([B]);
+      expect(PAGE.findModal()).toBeNull();
+    },
+  );
 
   it('names the whole key of a single deleted item', async () => {
     await openOrders(A, B, C);

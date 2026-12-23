@@ -688,32 +688,41 @@ describe('Save, answered', () => {
     expect(engine.of('PutItem')).toHaveLength(1);
   });
 
-  it('edit refused by the condition: "This item is no longer in orders. …" before the code and message', async () => {
-    await openOrders(ANN);
-    openRow(1);
-    await openedEditor(EDIT_EDITOR);
-    const entered = `${textarea().getTextareaValue()}\n`;
-    textarea().setTextareaValue(entered);
-    // Another tool deleted it while the editor was open.
-    engine.items.set('orders', []);
+  it.each([
+    { draft: 'unchanged', changed: false },
+    { draft: 'changed', changed: true },
+  ])(
+    'edit with $draft draft refused: "This item is no longer in orders. …" before the code and message',
+    async ({ changed }) => {
+      await openOrders(ANN);
+      openRow(1);
+      await openedEditor(EDIT_EDITOR);
+      const initial = textarea().getTextareaValue();
+      const entered = changed ? `${initial}\n` : initial;
+      if (changed) textarea().setTextareaValue(entered);
+      // Another tool deleted it while the editor was open.
+      engine.items.set('orders', []);
 
-    save();
+      save();
 
-    await waitFor(() => {
-      expect(editorAlert()).toEqual([
-        'Saving the item failed',
-        'This item is no longer in orders. It may have been deleted. ConditionalCheckFailedException: The conditional request failed',
-      ]);
-    });
-    expect(textarea().getTextareaValue()).toBe(entered);
-    expect(engine.items.get('orders')).toEqual([]);
-    await dismiss(modal(), 'Close dialog');
-    const question = await screen.findByRole('dialog', { name: DISCARD });
-    await dismiss(question, 'Keep editing');
-    expect(textarea().getTextareaValue()).toBe(entered);
-    expect(textarea().findNativeTextarea().getElement()).toHaveFocus();
-    expect(engine.of('PutItem')).toHaveLength(1);
-  });
+      await waitFor(() => {
+        expect(editorAlert()).toEqual([
+          'Saving the item failed',
+          'This item is no longer in orders. It may have been deleted. ConditionalCheckFailedException: The conditional request failed',
+        ]);
+      });
+      expect(textarea().getTextareaValue()).toBe(entered);
+      expect(engine.items.get('orders')).toEqual([]);
+      if (changed) {
+        await dismiss(modal(), 'Close dialog');
+        const question = await screen.findByRole('dialog', { name: DISCARD });
+        await dismiss(question, 'Keep editing');
+        expect(textarea().getTextareaValue()).toBe(entered);
+        expect(textarea().findNativeTextarea().getElement()).toHaveFocus();
+      }
+      expect(engine.of('PutItem')).toHaveLength(1);
+    },
+  );
 
   it('any other refusal: its code and message as they came; 501 and AccessDenied: their words', async () => {
     const answers: Answer[] = [
