@@ -7,6 +7,8 @@ import type {
   VpcOriginConfig,
 } from '@aws-sdk/client-cloudfront';
 
+import type { UnavailableReferences } from './local-references';
+
 export const MAX_ORIGINS = 100;
 export const MAX_HEADERS = 10;
 const IDENTITY_PREFIX = 'origin-access-identity/cloudfront/';
@@ -26,6 +28,7 @@ export interface OriginRow {
 export interface OriginsDraft {
   rows: OriginRow[];
   starting: Origins | undefined;
+  unavailableIds: UnavailableReferences;
 }
 
 function kindOf(origin: Origin): OriginKind | undefined {
@@ -38,6 +41,7 @@ function kindOf(origin: Origin): OriginKind | undefined {
 export function createOriginsDraft(starting?: Origins): OriginsDraft {
   return {
     starting,
+    unavailableIds: new Map(),
     rows: (starting?.Items ?? []).map((origin, index) => ({
       key: String(index),
       origin,

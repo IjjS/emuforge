@@ -10,6 +10,7 @@ export {
   type OriginGroupsDraft,
   type OriginGroupsErrors,
 } from './groups-draft';
+export { localReferenceStatus, withReferenceRows, type UnavailableReferences } from './local-references';
 export {
   createOriginsDraft,
   hasOriginErrors,

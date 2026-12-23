@@ -13,6 +13,7 @@ import { useState } from 'react';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { FixedField, NumberField, TextField } from './fields';
 import { CustomFields, S3BucketField, S3Fields, VpcFields } from './kind-fields';
+import { withReferenceRows } from './local-references';
 import {
   MAX_HEADERS,
   MAX_ORIGINS,
@@ -50,13 +51,14 @@ interface OriginsEditorProps {
 
 export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEditorProps) {
   const { rows } = draft;
+  const handleRows = (next: OriginRow[]) => onChange(withReferenceRows(draft, next, ({ origin }) => origin.Id));
   const handleMove = (index: number, offset: number) => {
     const moved = [...rows];
     const row = moved[index];
     if (!row) return;
     moved.splice(index, 1);
     moved.splice(index + offset, 0, row);
-    onChange({ ...draft, rows: moved });
+    handleRows(moved);
   };
 
   return (
@@ -96,7 +98,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
                   variant="icon"
                   ariaLabel={`Remove origin ${index + 1}`}
                   formAction="none"
-                  onClick={() => onChange({ ...draft, rows: rows.filter((each) => each.key !== row.key) })}
+                  onClick={() => handleRows(rows.filter((each) => each.key !== row.key))}
                 />
               </SpaceBetween>
             }
@@ -105,9 +107,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
               row={row}
               connection={connection}
               errors={errors?.rows[row.key]}
-              onChange={(value) =>
-                onChange({ ...draft, rows: rows.map((each) => (each.key === row.key ? value : each)) })
-              }
+              onChange={(value) => handleRows(rows.map((each) => (each.key === row.key ? value : each)))}
             />
           </ExpandableSection>
         ))}
@@ -115,7 +115,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
           <Button
             disabled={rows.length >= MAX_ORIGINS}
             formAction="none"
-            onClick={() => onChange({ ...draft, rows: [...rows, newOrigin()] })}
+            onClick={() => handleRows([...rows, newOrigin()])}
           >
             Add origin
           </Button>

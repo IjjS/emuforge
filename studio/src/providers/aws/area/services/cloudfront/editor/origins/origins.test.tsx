@@ -719,42 +719,74 @@ describe('origin groups', () => {
     expect(saved).not.toHaveBeenCalled();
   });
 
-  it.each(['rename', 'remove'])('invalidates and retains only the affected member on origin %s', (action) => {
+  it('clears only the renamed member and restores its selection when the starting ID returns', () => {
     const saved = mount(origins(primary, secondary), groups(group()));
-    if (action === 'rename') enter('Origin ID', 'renamed');
-    else click('Remove origin 1');
+    enter('Origin ID', 'renamed');
     const trigger = select('Primary origin').findTrigger().getElement();
-    expect(trigger).toHaveTextContent('primary');
-    expect(trigger).toHaveTextContent('No longer an origin of this distribution');
+    expect(trigger).toHaveTextContent(/^Choose primary origin$/);
     expect(field('Primary origin').findError()?.getElement()).toHaveTextContent(
       'Choose a replacement origin for this group.',
     );
-    expect(select('Secondary origin').findTrigger().getElement()).toHaveTextContent('secondary');
+    expect(select('Secondary origin').findTrigger().getElement()).toHaveTextContent(/secondary.*spare\.test/);
     expect(field('Secondary origin').findError()).toBeNull();
     submit();
     expect(saved).not.toHaveBeenCalled();
     expect(readChoices).not.toHaveBeenCalled();
-    if (action === 'rename') choose('Primary origin', 'renamed');
-    else choose('Primary origin', 'secondary');
+
+    click('Move origin 1 down');
+    enter('Origin ID', 'primary', 1);
+    expect(field('Primary origin').findError()).toBeNull();
+    expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent(/primary.*example\.test/);
     submit();
-    const replacement = action === 'rename' ? 'renamed' : 'secondary';
-    expect(saved).toHaveBeenLastCalledWith({
-      Origins: action === 'rename' ? origins(origin('renamed'), secondary) : origins(secondary),
-      OriginGroups: groups(group(replacement, 'secondary')),
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(secondary, primary),
+      OriginGroups: groups(group()),
     });
   });
 
-  it('restores the starting member when its origin ID returns', () => {
-    const saved = mount(origins(primary, secondary), groups(group()));
+  it('keeps the chosen replacement when the original origin ID returns', () => {
+    const replacement = origin('replacement', 'replacement.test');
+    const saved = mount(origins(primary, secondary, replacement), groups(group()));
     enter('Origin ID', 'renamed');
-    expect(field('Primary origin').findError()).not.toBeNull();
+    expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent(/^Choose primary origin$/);
+    choose('Primary origin', 'replacement');
     enter('Origin ID', 'primary');
     expect(field('Primary origin').findError()).toBeNull();
-    expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent('example.test');
+    expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent(/replacement.*replacement\.test/);
     submit();
     expect(saved).toHaveBeenCalledExactlyOnceWith({
-      Origins: origins(primary, secondary),
-      OriginGroups: groups(group()),
+      Origins: origins(primary, secondary, replacement),
+      OriginGroups: groups(group('replacement')),
+    });
+  });
+
+  it('flags the removed ID until replaced and preserves the valid and stored missing members', () => {
+    const stored = { ...group('unlisted'), Id: 'stored-group' };
+    const saved = mount(origins(primary, secondary), groups(group(), stored));
+    click('Move origin 1 down');
+    click('Remove origin 2');
+    const trigger = select('Primary origin').findTrigger().getElement();
+    expect(trigger).toHaveTextContent(/primary.*No longer an origin of this distribution/);
+    expect(field('Primary origin').findError()?.getElement()).toHaveTextContent(
+      'Choose a replacement origin for this group.',
+    );
+    expect(select('Secondary origin').findTrigger().getElement()).toHaveTextContent(/secondary.*spare\.test/);
+    expect(field('Secondary origin').findError()).toBeNull();
+    expect(select('Primary origin', 1).findTrigger().getElement()).toHaveTextContent(
+      /unlisted.*Not in the emulator's list/,
+    );
+    expect(field('Primary origin', 1).findError()).toBeNull();
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+    expect(readChoices).not.toHaveBeenCalled();
+
+    choose('Primary origin', 'secondary');
+    expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent(/secondary.*spare\.test/);
+    expect(field('Primary origin').findError()).toBeNull();
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(secondary),
+      OriginGroups: groups(group('secondary'), stored),
     });
   });
 

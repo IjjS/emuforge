@@ -24,6 +24,7 @@ import {
   type OriginGroupsDraft,
   type OriginGroupsErrors,
 } from './groups-draft';
+import { withReferenceRows } from './local-references';
 import { withField, type OriginsDraft } from './origins-draft';
 
 const SELECTION = [
@@ -46,7 +47,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
   const { rows } = draft;
   const options = originOptions(origins).map(identityOption);
   const current = new Set(options.map(({ value }) => value));
-  const starting = new Set((origins.starting?.Items ?? []).flatMap(({ Id }) => Id ?? []));
+  const handleRows = (next: OriginGroupRow[]) => onChange(withReferenceRows(draft, next, ({ group }) => group.Id));
 
   return (
     <Container header={<Header variant="h2">Origin groups - optional</Header>}>
@@ -55,7 +56,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
           const { group, key } = row;
           const error = errors?.[key];
           const handleGroup = (value: OriginGroup) => {
-            onChange({ ...draft, rows: rows.map((each) => (each.key === key ? { ...each, group: value } : each)) });
+            handleRows(rows.map((each) => (each.key === key ? { ...each, group: value } : each)));
           };
           return (
             <ExpandableSection
@@ -68,7 +69,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
                   variant="icon"
                   formAction="none"
                   ariaLabel={`Remove origin group ${index + 1}`}
-                  onClick={() => onChange({ ...draft, rows: rows.filter((each) => each.key !== key) })}
+                  onClick={() => handleRows(rows.filter((each) => each.key !== key))}
                 />
               }
             >
@@ -81,8 +82,9 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
                 />
                 <ColumnLayout columns={2}>
                   {['Primary origin', 'Secondary origin'].map((label, at) => {
-                    const status = groupMemberStatus(row, at, current, starting);
-                    const issue = status === 'removed' ? REPLACE_GROUP_MEMBER : error?.members[at];
+                    const status = groupMemberStatus(row, at, current, origins.unavailableIds);
+                    const issue =
+                      status === 'removed' || status === 'renamed' ? REPLACE_GROUP_MEMBER : error?.members[at];
                     return (
                       <MemberField
                         key={label}
@@ -119,7 +121,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
             </ExpandableSection>
           );
         })}
-        <Button formAction="none" onClick={() => onChange({ ...draft, rows: [...rows, newOriginGroup()] })}>
+        <Button formAction="none" onClick={() => handleRows([...rows, newOriginGroup()])}>
           Add origin group
         </Button>
       </SpaceBetween>
@@ -150,8 +152,9 @@ function MemberField({
   const locked = options.length === 0;
   const constraint = locked ? 'Choose an origin ID first.' : undefined;
   const description = status === 'removed' ? 'No longer an origin of this distribution' : NOT_IN_LIST;
+  // Keep the draft ID so the cleared choice can return with its original option.
   const selected =
-    id === undefined
+    id === undefined || status === 'renamed'
       ? null
       : (options.find(({ value }) => value === id) ?? identityOption({ value: id, label: id, description }));
 
