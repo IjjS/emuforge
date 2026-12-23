@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: gap
 Issue-Source: plan
 Issue-Key: studio|dynamodb.table-list|critique-width-and-protected-delete
-Issue-Check-Ids:
+Issue-Check-Ids: studio.dynamodb-tables-made-outside-are-listed studio.dynamodb-table-search-and-pages studio.dynamodb-delete-a-table
 Issue-Commit: 041c721196b7be93e005837f6a10ba3b9ba9a8bc
 
 # Fit the DynamoDB table list at 1280 wide and give a protected table's delete dialog a way out

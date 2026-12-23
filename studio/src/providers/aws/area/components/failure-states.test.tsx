@@ -1,7 +1,7 @@
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { RequestFailure } from '../../../../lib/aws/request';
 import type { CheckResult } from '../../../../lib/engine/engine-client';
@@ -40,6 +40,24 @@ function shownState(failure: RequestFailure, connection: AreaConnection, thing: 
 }
 
 describe('a failed read, connected', () => {
+  it('shows the requested action and guidance alongside the failure details', () => {
+    const onRetry = vi.fn();
+    const state = readFailureState(FAILURES['any other code'] as RequestFailure, CONNECTED, 'queue');
+    const router = createMemoryRouter([
+      {
+        path: '*',
+        element: <ReadFailure state={state} onRetry={onRetry} actionLabel="Run" guidance="Check the filter." />,
+      },
+    ]);
+    const { container } = render(<RouterProvider router={router} />);
+
+    expect(container).toHaveTextContent('InvalidAddress: bad <b>');
+    expect(screen.getByText('Check the filter.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
   it.each(['queue list', 'queue'])('names the read’s thing, %s, and the operation for each kind', (thing) => {
     const notImplemented = shownState(FAILURES['not implemented'] as RequestFailure, CONNECTED, thing);
     expect(notImplemented).toContain('Not implemented by the emulator');
@@ -75,6 +93,21 @@ describe('a failed read, connected', () => {
 });
 
 describe('a failed read, not connected', () => {
+  it('keeps the recovery link and invokes Retry by default', () => {
+    const connection: AreaConnection = {
+      result: { kind: 'engine-unreachable', checkedAt: 1, lastEmulatorPort: undefined },
+      engineOrigin: ENGINE_ORIGIN,
+    };
+    const onRetry = vi.fn();
+    const state = readFailureState(FAILURES['any other code'] as RequestFailure, connection, 'queue');
+    const router = createMemoryRouter([{ path: '*', element: <ReadFailure state={state} onRetry={onRetry} /> }]);
+    render(<RouterProvider router={router} />);
+
+    expect(screen.getByRole('link', { name: 'Connection status' })).toHaveAttribute('href', '/');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
   const lines: [string, CheckResult, string][] = [
     [
       'not started',

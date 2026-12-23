@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: gap
 Issue-Source: plan
 Issue-Key: studio|dynamodb.items-filter|critique-p2
-Issue-Check-Ids:
+Issue-Check-Ids: studio.dynamodb-filter-a-scan-by-attribute-values studio.dynamodb-filter-a-query-and-a-refused-filter studio.dynamodb-filtered-pages-say-what-they-read
 Issue-Commit: 6940df2804cffd22f9ad0255198f5f52736cff24
 
 # Tighten the DynamoDB items filter: one-line rows, filtered columns first, announced states

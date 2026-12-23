@@ -747,6 +747,76 @@ describe('create and delete a table', () => {
     });
   });
 
+  it.each([
+    {
+      capacity: { mode: 'on-demand' } as const,
+      options: { sortKey: { name: 'sk', type: 'N' } as const },
+      schema: [
+        { AttributeName: 'pk', KeyType: 'HASH' },
+        { AttributeName: 'sk', KeyType: 'RANGE' },
+      ],
+      definitions: [
+        { AttributeName: 'pk', AttributeType: 'S' },
+        { AttributeName: 'sk', AttributeType: 'N' },
+      ],
+      requestBilling: { BillingMode: 'PAY_PER_REQUEST' },
+      responseBilling: { BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } },
+    },
+    {
+      capacity: { mode: 'provisioned', read: 5, write: 7 } as const,
+      options: {},
+      schema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+      definitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
+      requestBilling: {
+        BillingMode: 'PROVISIONED',
+        ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 7 },
+      },
+      responseBilling: {
+        BillingModeSummary: undefined,
+        ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 7 },
+      },
+    },
+  ])('returns the accepted name, typed keys, status and $capacity.mode capacity', async (scenario) => {
+    const { capacity, options, schema, definitions, requestBilling, responseBilling } = scenario;
+    engine.handle = () =>
+      ok({
+        TableDescription: description('orders', {
+          TableStatus: 'CREATING',
+          KeySchema: schema,
+          AttributeDefinitions: definitions,
+          ...responseBilling,
+        }),
+      });
+
+    const created = await createTable(
+      endpoint,
+      { name: 'orders', partitionKey: { name: 'pk', type: 'S' }, capacity, ...options },
+      signal(),
+    );
+
+    expect(engine.of('CreateTable').map(({ body }) => body)).toEqual([
+      { TableName: 'orders', KeySchema: schema, AttributeDefinitions: definitions, ...requestBilling },
+    ]);
+    expect(created).toMatchObject({
+      name: 'orders',
+      status: 'CREATING',
+      partitionKey: { name: 'pk', type: 'S' },
+      capacity,
+    });
+    expect(created?.sortKey).toEqual('sortKey' in options ? options.sortKey : undefined);
+  });
+
+  it('a successful create without a description resolves without a preview', async () => {
+    engine.handle = () => ok({});
+    const created = await createTable(
+      endpoint,
+      { name: 'orders', partitionKey: { name: 'pk', type: 'S' }, capacity: { mode: 'on-demand' } },
+      signal(),
+    );
+    expect(engine.operations()).toEqual(['CreateTable']);
+    expect(created).toBeUndefined();
+  });
+
   it('every optional member: the class, protection, encryption with its key, the stream and the tags', async () => {
     await createTable(
       endpoint,
