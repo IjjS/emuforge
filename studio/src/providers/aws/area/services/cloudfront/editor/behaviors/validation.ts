@@ -52,7 +52,7 @@ function validateBehavior(draft: BehaviorDraft, targets: BehaviorTargets): Behav
   const errors: BehaviorErrors = {};
   const status = targetStatus(draft, targets);
   if (status === 'unset') errors.TargetOriginId = 'Choose a target origin or origin group.';
-  if (status === 'removed') errors.TargetOriginId = REPLACE_TARGET;
+  if (status === 'removed' || status === 'renamed') errors.TargetOriginId = REPLACE_TARGET;
   if (behavior.ViewerProtocolPolicy === undefined) errors.ViewerProtocolPolicy = 'Choose a viewer protocol policy.';
 
   const changedTtls = TTL_FIELDS.some(({ field }) => behavior[field] !== draft.starting?.[field]);
