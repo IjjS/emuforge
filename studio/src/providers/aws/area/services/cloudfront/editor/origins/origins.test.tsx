@@ -537,7 +537,15 @@ describe('origins', () => {
     );
     expectOptions('Origin kind', ['', 'custom', 's3', 'vpc']);
     expectOptions('Origin protocol policy', ['http-only', 'match-viewer', 'https-only']);
+    expect(select('Origin protocol policy').findTrigger().getElement()).toHaveTextContent(
+      'Sends https-only as the origin protocol policy.',
+    );
     expectOptions('IP address type', ['', 'ipv4', 'ipv6', 'dualstack']);
+    const ipTypeTrigger = select('IP address type').findTrigger().getElement();
+    expect(ipTypeTrigger).toHaveTextContent('Not set');
+    expect(ipTypeTrigger).toHaveTextContent('Leaves this setting out of the request.');
+    choose('IP address type', 'dualstack');
+    expect(ipTypeTrigger).toHaveTextContent('Sends dualstack as the origin IP address type.');
     toggle('Set origin SSL protocols');
     expect(screen.getByText('Choose origin SSL protocols')).toBeVisible();
     expectOptions('Origin SSL protocols', ['SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2'], true);
