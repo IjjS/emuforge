@@ -22,14 +22,28 @@ const labels: ReadonlyMap<string, string> = new Map([
   ['OriginMtlsConfig', 'Origin mTLS configuration'],
 ]);
 
+const labelWords: ReadonlyMap<string, string> = new Map([
+  ['Arn', 'ARN'],
+  ['Aws', 'AWS'],
+  ['Cloud Front', 'CloudFront'],
+  ['Dns', 'DNS'],
+  ['Grpc', 'gRPC'],
+  ['Http', 'HTTP'],
+  ['Https', 'HTTPS'],
+  ['Icp', 'ICP'],
+  ['Id', 'ID'],
+  ['Ip', 'IP'],
+  ['Ssl', 'SSL'],
+  ['Vpc', 'VPC'],
+]);
+
 function fieldLabel(name: string): string {
   return (
     labels.get(name) ??
     name
       .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
       .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .replace(/\bId\b/g, 'ID')
-      .replace(/\bArn\b/g, 'ARN')
+      .replace(/\b(Cloud Front|[A-Z][a-z]+)\b/g, (word) => labelWords.get(word) ?? word)
   );
 }
 
@@ -55,7 +69,7 @@ function settingValue(name: string, value: unknown): ReactNode {
   }
   if (Array.isArray(value)) {
     return value.length === 0 ? (
-      '-'
+      'None'
     ) : (
       <ol>
         {value.map((item: unknown, index) => (
@@ -66,12 +80,25 @@ function settingValue(name: string, value: unknown): ReactNode {
       </ol>
     );
   }
-  if (typeof value === 'object') return <Fields fields={Object.entries(value)} />;
+  if (typeof value === 'object') {
+    const { Quantity, Items, ...otherFields } = value as Record<string, unknown>;
+    if (typeof Quantity === 'number' || Array.isArray(Items)) {
+      const fields = Object.entries(otherFields);
+      return (
+        <SpaceBetween size="xs">
+          {fields.length > 0 && <Fields fields={fields} />}
+          {typeof Quantity === 'number' && <Box>{Quantity === 1 ? '1 entry' : `${Quantity} entries`}</Box>}
+          {settingValue(name, Items ?? (Quantity === 0 ? [] : undefined))}
+        </SpaceBetween>
+      );
+    }
+    return <Fields fields={Object.entries(value)} />;
+  }
   return '-';
 }
 
 function Fields({ fields }: { fields: Field[] }) {
-  if (fields.length === 0) return '-';
+  if (fields.length === 0) return 'None';
   const simple: Field[] = [];
   const nested: Field[] = [];
   for (const field of fields) {
@@ -107,8 +134,20 @@ const sections = {
   'Logging and errors': ['Logging', 'CustomErrorResponses'],
 } satisfies Record<string, (keyof DistributionConfig)[]>;
 
+function hasSettingValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (typeof value === 'object') return Object.values(value).some(hasSettingValue);
+  return true;
+}
+
 export function DistributionConfiguration({ distribution }: { distribution: Distribution }) {
   const config = distribution.DistributionConfig;
+  const signerFields: Field[] = [
+    ['ActiveTrustedSigners', distribution.ActiveTrustedSigners],
+    ['ActiveTrustedKeyGroups', distribution.ActiveTrustedKeyGroups],
+    ['AliasICPRecordals', distribution.AliasICPRecordals],
+  ];
+  const signerSettings = signerFields.filter(([, value]) => hasSettingValue(value));
   return (
     <>
       {config === undefined ? (
@@ -120,15 +159,11 @@ export function DistributionConfiguration({ distribution }: { distribution: Dist
           </Container>
         ))
       )}
-      <Container header={<Header variant="h2">Signers and key groups</Header>}>
-        <Fields
-          fields={[
-            ['ActiveTrustedSigners', distribution.ActiveTrustedSigners],
-            ['ActiveTrustedKeyGroups', distribution.ActiveTrustedKeyGroups],
-            ['AliasICPRecordals', distribution.AliasICPRecordals],
-          ]}
-        />
-      </Container>
+      {signerSettings.length > 0 && (
+        <Container header={<Header variant="h2">Signers and key groups</Header>}>
+          <Fields fields={signerSettings} />
+        </Container>
+      )}
     </>
   );
 }

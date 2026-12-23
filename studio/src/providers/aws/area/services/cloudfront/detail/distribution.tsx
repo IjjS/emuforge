@@ -45,7 +45,7 @@ import {
   isDistributionVersionConflict,
 } from './delete-api';
 import { useRetireDistributionReads } from './delete-queries';
-import { MANAGE_WITH_API, VERSION_CHANGED } from './messages';
+import { distributionModeReason, MANAGE_WITH_API, VERSION_CHANGED } from './messages';
 
 type FoundDistribution = Extract<DistributionRead, { found: true }>;
 
@@ -89,8 +89,11 @@ function DistributionIdentity({ distribution, etag }: { distribution: Distributi
             value: <ValueText kind="fixed" value={creationDateText(distribution.LastModifiedTime)} />,
           },
           { label: 'In-progress invalidation count', value: distribution.InProgressInvalidationBatches ?? '-' },
-          { label: 'ETag', value: <ValueText kind="name" value={etag} none="-" /> },
-          { label: 'Caller reference', value: <ValueText kind="name" value={config?.CallerReference} none="-" /> },
+          { label: 'ETag', value: <CopyValue label="ETag" kind="name" value={etag} none="-" /> },
+          {
+            label: 'Caller reference',
+            value: <CopyValue label="caller reference" kind="name" value={config?.CallerReference} none="-" />,
+          },
           { label: 'Connection mode', value: <ValueText kind="fixed" value={config?.ConnectionMode} none="-" /> },
           { label: 'Staging', value: enabledText(config?.Staging) },
         ]}
@@ -171,7 +174,9 @@ function DistributionView({
     ? 'AssociateAlias is not implemented by the emulator.'
     : undefined;
 
-  const enabled = reading?.distribution.DistributionConfig?.Enabled;
+  const config = reading?.distribution.DistributionConfig;
+  const modeReason = distributionModeReason(config);
+  const enabled = config?.Enabled;
   let deleteBlocked: string | undefined;
   if (deleteUnsupported) deleteBlocked = 'DeleteDistribution is not implemented by the emulator.';
   else if (enabled === true) deleteBlocked = DISABLE_FIRST;
@@ -326,13 +331,26 @@ function DistributionView({
         ) : (
           <SpaceBetween size="l">
             {!reading.standard ? (
-              <Alert type="info">{MANAGE_WITH_API}</Alert>
+              <Alert type="info">
+                <div>{MANAGE_WITH_API}</div>
+                {modeReason && <div>{modeReason}</div>}
+              </Alert>
             ) : (
-              deleteBlocked && <Alert type="info">{deleteBlocked}</Alert>
+              deleteBlocked && (
+                <Alert type="info">
+                  <span>{deleteBlocked}</span>
+                  {deleteBlocked === DISABLE_FIRST && (
+                    <>
+                      {' '}
+                      <Link href={editDistributionPath(id)} onFollow={follow}>
+                        Edit distribution
+                      </Link>
+                    </>
+                  )}
+                </Alert>
+              )
             )}
             <DistributionIdentity distribution={reading.distribution} etag={reading.etag} />
-            <DistributionConfiguration distribution={reading.distribution} />
-            {auxiliary !== undefined && AuxiliarySections !== undefined && <AuxiliarySections {...auxiliary} />}
           </SpaceBetween>
         )}
         {sectionsReading !== undefined && (
@@ -354,6 +372,8 @@ function DistributionView({
             onAction={setAction}
           />
         )}
+        {reading !== undefined && <DistributionConfiguration distribution={reading.distribution} />}
+        {auxiliary !== undefined && AuxiliarySections !== undefined && <AuxiliarySections {...auxiliary} />}
       </SpaceBetween>
       {action !== undefined && (
         <DetailActionDialog

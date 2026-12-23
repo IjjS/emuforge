@@ -17,7 +17,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { preloadArea } from '../../../../../../test/area-preload';
 import { connectedTo, FakeEngine, present, renderApp } from '../../../../../../test/home-test-kit';
 import { creationDateText } from '../../../components/format-date';
-import { CLOUDFRONT_PATH, DISTRIBUTIONS_PATH, distributionPath } from '../paths';
+import { CLOUDFRONT_PATH, DISTRIBUTIONS_PATH, distributionPath, editDistributionPath } from '../paths';
 import { DISTRIBUTIONS_KEY, distributionConfigKey, distributionKey } from '../queries';
 
 await preloadArea(() => import('../../../index'));
@@ -447,15 +447,56 @@ it('renders complete settings grouped by purpose, retaining item precedence and 
   }
   const origins = section('Origins and failover').findContent().getElement().textContent ?? '';
   const behaviors = section('Cache behaviors').findContent().getElement().textContent ?? '';
+  const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
+  expect(headings.slice(headings.indexOf('Details'), headings.indexOf('General') + 1)).toEqual([
+    'Details',
+    'Tags',
+    'Monitoring subscription',
+    'General',
+  ]);
   expect(origins).toMatch(/origin-secondary\.invalid.*origin-primary\.invalid.*vpc-origin\.invalid/);
   expect(origins).toMatch(/failover-first.*503.*504.*origin-primary.*origin-secondary.*failover-second.*502/);
   expect(behaviors).toMatch(/Default behavior.*\/z-priority\/\*.*\/a-last\/\*/);
-  expect(origins).toMatch(/Quantity3/);
+  expect(origins).toMatch(/Origins3 entries/);
+  expect(origins).toMatch(/Origin SSL Protocols1 entry/);
+  expect(behaviors).toMatch(/Cached Methods2 entries.*3 entries/);
   expect(behaviors).toMatch(/Min TTL0/);
   expect(behaviors).toMatch(/Include BodyDisabled/);
+  expect(behaviors).toMatch(/gRPC ConfigEnabled/);
+  expect(screen.getByText('Anycast IP List ID')).toBeVisible();
+  expect(screen.getByText('CloudFront Default Certificate')).toBeVisible();
+  expect(screen.queryByText('Quantity')).not.toBeInTheDocument();
+  expect(screen.queryByText('Items')).not.toBeInTheDocument();
 });
 
-it('copies the original ID, ARN and domain without turning the domain into a link', async () => {
+it('shows empty collections and uses the returned count while omitting an absent signer group', async () => {
+  read.mockResolvedValueOnce(
+    distribution(
+      { Aliases: { Quantity: 7, Items: ['one.alias.invalid'] }, OriginGroups: { Quantity: 0 } },
+      {
+        AliasICPRecordals: [],
+      },
+    ),
+  );
+  renderApp(DETAIL);
+  await screen.findByText('one.alias.invalid');
+  const general = section('General').findContent().getElement();
+  const origins = section('Origins and failover').findContent().getElement();
+  expect(general).toHaveTextContent('Alternate domain names7 entriesone.alias.invalid');
+  expect(origins).toHaveTextContent('Failover groups0 entriesNone');
+  expect(screen.queryByRole('heading', { name: 'Signers and key groups' })).not.toBeInTheDocument();
+});
+
+it('keeps a returned signer state and count even when there are no signer entries', async () => {
+  read.mockResolvedValueOnce(distribution({}, { ActiveTrustedSigners: { Enabled: false, Quantity: 0 } }));
+  renderApp(DETAIL);
+  await screen.findByRole('heading', { name: 'Signers and key groups' });
+  const signers = section('Signers and key groups').findContent().getElement();
+  expect(signers).toHaveTextContent('Active Trusted SignersEnabledDisabled0 entriesNone');
+  expect(within(signers).queryByText('Active Trusted Key Groups')).not.toBeInTheDocument();
+});
+
+it('copies the original identity and version values without turning the domain into a link', async () => {
   const user = userEvent.setup();
   const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
   read.mockResolvedValueOnce(distribution());
@@ -463,16 +504,32 @@ it('copies the original ID, ARN and domain without turning the domain into a lin
   await user.click(await screen.findByRole('button', { name: 'Copy ID' }));
   await user.click(screen.getByRole('button', { name: 'Copy ARN' }));
   await user.click(screen.getByRole('button', { name: 'Copy domain name' }));
-  await waitFor(() => expect(writeText.mock.calls).toStrictEqual([[ID], [ARN], [DOMAIN]]));
+  await user.click(screen.getByRole('button', { name: 'Copy ETag' }));
+  await user.click(screen.getByRole('button', { name: 'Copy caller reference' }));
+  await waitFor(() => expect(writeText.mock.calls).toStrictEqual([[ID], [ARN], [DOMAIN], [ETAG], ['external-maker']]));
   expect(screen.queryByRole('link', { name: DOMAIN })).not.toBeInTheDocument();
 });
 
 it('uses a dash without a copy action for absent data', async () => {
-  read.mockResolvedValueOnce(distribution({}, { ARN: undefined, DomainName: undefined, LastModifiedTime: undefined }));
+  read.mockResolvedValueOnce({
+    ...distribution(
+      { CallerReference: undefined },
+      { ARN: undefined, DomainName: undefined, LastModifiedTime: undefined },
+    ),
+    ETag: undefined,
+  });
   renderApp(DETAIL);
-  await screen.findByText(ETAG);
+  await screen.findByRole('heading', { name: 'Details' });
   const identity = details();
-  for (const label of ['ARN', 'Domain name', 'Last modified', 'Connection mode', 'Staging']) {
+  for (const label of [
+    'ARN',
+    'Domain name',
+    'Last modified',
+    'Connection mode',
+    'Staging',
+    'ETag',
+    'Caller reference',
+  ]) {
     expect(identity.get(label)?.getElement()).toHaveTextContent(/^\s*-\s*$/);
     expect(identity.get(label)?.findCopyToClipboard()).toBeNull();
   }
@@ -506,13 +563,14 @@ it('masks both headers, toggles only one and masks the refreshed configuration a
   expect(read.mock.calls.map(([input]) => input)).toStrictEqual([{ Id: ID }, { Id: ID }]);
 });
 
-it.each([
-  ['staging', { Staging: true }],
-  ['tenant-only', { ConnectionMode: 'tenant-only' } satisfies Partial<DistributionConfig>],
-])('shows external settings and API guidance for %s without modification controls', async (_mode, config) => {
+it.each<[string, Partial<DistributionConfig>, string]>([
+  ['staging', { Staging: true }, 'This is a staging distribution.'],
+  ['tenant-only', { ConnectionMode: 'tenant-only' }, 'This distribution is tenant-only.'],
+])('shows external settings and API guidance for %s without modification controls', async (_mode, config, reason) => {
   read.mockResolvedValueOnce(distribution(config));
   renderApp(DETAIL);
   expect(await screen.findByText('Manage this configuration with the CloudFront API.')).toBeInTheDocument();
+  expect(screen.getByText(reason)).toBeVisible();
   expect(screen.getByText('External configuration')).toBeVisible();
   expect(screen.getByText(ETAG)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
@@ -638,10 +696,14 @@ it('keeps Delete unavailable while enabled, with disable guidance and no mutatio
   const alert = present(
     content
       .findAllAlerts()
-      .find((item) => item.getElement().textContent === 'Disable this distribution before deleting it.'),
+      .find((item) => item.getElement().textContent?.includes('Disable this distribution before deleting it.')),
     'Disable guidance',
   );
   expect(alert.getElement()).toBeVisible();
+  expect(within(alert.getElement()).getByRole('link', { name: 'Edit distribution' })).toHaveAttribute(
+    'href',
+    editDistributionPath(ID),
+  );
   expect(trigger).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(trigger);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
