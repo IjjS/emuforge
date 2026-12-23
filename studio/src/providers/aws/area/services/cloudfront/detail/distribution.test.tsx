@@ -9,6 +9,7 @@ import {
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { preloadArea } from '../../../../../../test/area-preload';
@@ -291,8 +292,8 @@ it('follows the encoded ID link and keeps exact identity and linked ancestors', 
   list.mockResolvedValueOnce(listing(ID));
   read.mockResolvedValueOnce(distribution());
   const { router } = renderApp(DISTRIBUTIONS_PATH);
-  const main = await screen.findByRole('main', { name: 'Distributions' });
-  const link = await within(main).findByRole('link', { name: ID });
+  const content = await screen.findByRole('region', { name: 'Distributions' });
+  const link = await within(content).findByRole('link', { name: ID });
   expect(link).toHaveAttribute('href', '/aws/cloudfront/distributions/EXTERNAL%2F%252F');
   fireEvent.click(link);
   expect(await screen.findByRole('heading', { name: ID, level: 1 })).toBeInTheDocument();
@@ -445,14 +446,13 @@ it('renders complete settings grouped by purpose, retaining item precedence and 
 });
 
 it('copies the original ID, ARN and domain without turning the domain into a link', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
   read.mockResolvedValueOnce(distribution());
   renderApp(DETAIL);
-  await screen.findByRole('button', { name: 'Copy ID' });
-  click('Copy ID');
-  click('Copy ARN');
-  click('Copy domain name');
+  await user.click(await screen.findByRole('button', { name: 'Copy ID' }));
+  await user.click(screen.getByRole('button', { name: 'Copy ARN' }));
+  await user.click(screen.getByRole('button', { name: 'Copy domain name' }));
   await waitFor(() => expect(writeText.mock.calls).toStrictEqual([[ID], [ARN], [DOMAIN]]));
   expect(screen.queryByRole('link', { name: DOMAIN })).not.toBeInTheDocument();
 });
@@ -514,11 +514,11 @@ it('shows missing distribution guidance and a way back to Distributions', async 
   read.mockRejectedValueOnce(refusal(404, 'NoSuchDistribution'));
   list.mockResolvedValueOnce(listing());
   const { router } = renderApp(DETAIL);
-  const main = await screen.findByRole('main', { name: ID });
-  const back = await within(main).findByRole('link', { name: 'Go to Distributions' });
-  expect(main).toHaveTextContent(`Distribution ${ID} was not found in your local emulator.`);
+  const content = await screen.findByRole('region', { name: ID });
+  const back = await within(content).findByRole('link', { name: 'Go to Distributions' });
+  expect(content).toHaveTextContent(`Distribution ${ID} was not found in your local emulator.`);
   expect(back).toHaveAttribute('href', DISTRIBUTIONS_PATH);
-  expect(within(main).getByRole('heading', { name: ID, level: 1 })).toBeInTheDocument();
+  expect(within(content).getByRole('heading', { name: ID, level: 1 })).toBeInTheDocument();
   fireEvent.click(back);
   expect(await screen.findByText('No distributions in your local emulator.')).toBeInTheDocument();
   expect(router.state.location.pathname).toBe(DISTRIBUTIONS_PATH);
@@ -528,8 +528,8 @@ it('announces the first detail read while awaiting GetDistribution', async () =>
   const reply = hold();
   read.mockReturnValueOnce(reply.promise);
   renderApp(DETAIL);
-  expect(await screen.findByText('Loading distribution…')).toBeVisible();
   await waitFor(() => expect(read.mock.calls.map(([input]) => input)).toStrictEqual([{ Id: ID }]));
+  expect(screen.getByText('Loading distribution…')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
   await act(() => reply.resolve(distribution()));
   expect(await screen.findByText(ETAG)).toBeVisible();
@@ -596,7 +596,7 @@ it.each([
   renderApp(DETAIL);
   const retry = await screen.findByRole('button', { name: 'Retry' });
   expect(retry).toBeEnabled();
-  for (const line of lines) expect(screen.getByRole('main', { name: ID })).toHaveTextContent(line);
+  for (const line of lines) expect(screen.getByRole('region', { name: ID })).toHaveTextContent(line);
   expect(screen.queryByText(/SDK XML decoding failed|was not found in your local emulator/)).not.toBeInTheDocument();
   expect(read).toHaveBeenCalledTimes(1);
 });
@@ -623,8 +623,15 @@ it('replaces a recoverable detail failure with the fresh Retry result', async ()
 it('keeps Delete unavailable while enabled, with disable guidance and no mutation', async () => {
   read.mockResolvedValueOnce(distribution({ Enabled: true }));
   renderApp(DETAIL);
-  expect(await screen.findByText('Disable this distribution before deleting it.')).toBeVisible();
-  const trigger = screen.getByRole('button', { name: 'Delete' });
+  const trigger = await screen.findByRole('button', { name: 'Delete' });
+  const content = createWrapper(screen.getByRole('region', { name: ID }));
+  const alert = present(
+    content
+      .findAllAlerts()
+      .find((item) => item.getElement().textContent === 'Disable this distribution before deleting it.'),
+    'Disable guidance',
+  );
+  expect(alert.getElement()).toBeVisible();
   expect(trigger).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(trigger);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -737,8 +744,8 @@ it('sends one delete for the displayed ID and ETag while announcing progress, th
   read.mockResolvedValueOnce(distribution());
   remove.mockReturnValueOnce(pending.promise);
   const { router } = renderApp(DISTRIBUTIONS_PATH);
-  const main = await screen.findByRole('main', { name: 'Distributions' });
-  fireEvent.click(await within(main).findByRole('link', { name: ID }));
+  const content = await screen.findByRole('region', { name: 'Distributions' });
+  fireEvent.click(await within(content).findByRole('link', { name: ID }));
 
   const { dialog, input, confirm } = await openDelete();
   input.setInputValue(ID);
