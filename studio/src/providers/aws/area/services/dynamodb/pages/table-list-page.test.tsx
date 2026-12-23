@@ -414,11 +414,8 @@ describe('the table list, loaded', () => {
     ]);
 
     expect(rows()).toEqual([[name, 'Active', `${partition} (S)`, '-', '2', 'On-demand']]);
-    expect(screen.getByRole('link', { name, exact: true })).toHaveAttribute(
-      'href',
-      `/aws/dynamodb/tables/table/${name}`,
-    );
-    const radio = screen.getByRole('radio', { name: `Select ${name}`, exact: true });
+    expect(screen.getByRole('link', { name })).toHaveAttribute('href', `/aws/dynamodb/tables/table/${name}`);
+    const radio = screen.getByRole('radio', { name: `Select ${name}` });
     fireEvent.click(radio);
     expect(radio).toBeChecked();
   });

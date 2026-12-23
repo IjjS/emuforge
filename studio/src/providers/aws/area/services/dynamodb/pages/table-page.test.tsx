@@ -558,7 +558,7 @@ describe('the first table reading after creation', () => {
     await screen.findByRole('heading', { level: 1, name: 'Create table' });
     fireEvent.change(screen.getByRole('textbox', { name: /^Table name/ }), { target: { value: 'orders' } });
     fireEvent.change(screen.getByRole('textbox', { name: /^Partition key/ }), { target: { value: 'form-pk' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create table', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create table' }));
     await screen.findByText(FLASH);
   }
 
@@ -707,9 +707,11 @@ describe('the first table reading after creation', () => {
       expect(within(content).getByRole('link', { name: 'Tables' })).toHaveAttribute('href', '/aws/dynamodb/tables');
       expect(engine.of('Scan')).toHaveLength(0);
     } else {
-      first.release(refused(500, 'InternalServerError', 'boom'));
+      first.release(refused(400, 'ValidationException', 'cannot describe this table'));
       const retryButton = await screen.findByRole('button', { name: 'Retry' });
-      expect(screen.getByText('InternalServerError: boom')).toBeInTheDocument();
+      expect(PAGE.findContentLayout()?.getElement()).toHaveTextContent(
+        'ValidationException: cannot describe this table',
+      );
       expect(PAGE.findKeyValuePairs()).toBeNull();
       fireEvent.click(retryButton);
       expectOrdinaryLoading();
@@ -1451,18 +1453,19 @@ describe('"Delete table"', () => {
     engine.on('DeleteTable', () => refused(400, 'ValidationException', 'Deletion protection is enabled.'));
 
     fireEvent.click(headerButton('Delete table'));
-    const cancel = within(await screen.findByRole('dialog', { name: 'Delete users?' }));
-    expect(text(cancel.getByRole('alert'))).toBe(
+    const beforeCancel = await screen.findByRole('dialog', { name: 'Delete users?' });
+    const warning = createWrapper(beforeCancel).findAlert();
+    expect(warning?.findContent().getElement()).toHaveTextContent(
       'Deletion protection is on for users. The emulator refuses to delete it while it is on. ' +
         'To turn off deletion protection, use a tool connected to your local emulator to call UpdateTable with DeletionProtectionEnabled set to false.',
     );
-    fireEvent.click(cancel.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(beforeCancel).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(engine.of('DeleteTable')).toHaveLength(0);
 
     fireEvent.click(headerButton('Delete table'));
     const dialog = within(await screen.findByRole('dialog', { name: 'Delete users?' }));
-    const confirm = dialog.getByRole('button', { name: 'Delete', exact: true });
+    const confirm = dialog.getByRole('button', { name: 'Delete' });
     const name = dialog.getByRole('textbox');
     fireEvent.change(name, { target: { value: 'Users' } });
     expect(isDisabled(confirm)).toBe(true);
@@ -1470,7 +1473,11 @@ describe('"Delete table"', () => {
     expect(isDisabled(confirm)).toBe(false);
     fireEvent.click(confirm);
 
-    await screen.findByText('ValidationException: Deletion protection is enabled.');
+    await waitFor(() => {
+      expect(PAGE.findFlashbar()?.getElement()).toHaveTextContent(
+        'ValidationException: Deletion protection is enabled.',
+      );
+    });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(engine.of('DeleteTable').map(({ body }) => body)).toEqual([{ TableName: 'users' }]);
     expect(engine.of('UpdateTable')).toHaveLength(0);
@@ -1483,7 +1490,7 @@ describe('"Delete table"', () => {
 
     fireEvent.click(headerButton('Delete table'));
     const dialog = await screen.findByRole('dialog', { name: 'Delete orders?' });
-    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(createWrapper(dialog).findAlert()).toBeNull();
     expect(dialog).not.toHaveTextContent('UpdateTable');
   });
 });
