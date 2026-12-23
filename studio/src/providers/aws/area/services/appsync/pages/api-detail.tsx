@@ -58,7 +58,7 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
   const mutation = useGraphqlApiAction();
   const inFlight = useRef(false);
   const [dialog, setDialog] = useState<Dialog>();
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
   const [unavailable, setUnavailable] = useState<ReadonlySet<GraphqlApiAction['kind']>>(() => new Set());
 
   function handleRefresh() {
@@ -78,7 +78,7 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
 
   function handleOpen(next: Dialog) {
     if (inFlight.current || isBlocked(next)) return;
-    setFailure(undefined);
+    setRefusal(undefined);
     setDialog(next);
   }
 
@@ -90,7 +90,7 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
     if (endpoint === undefined || dialog === undefined || inFlight.current || isBlocked(dialog)) return;
     const signal = pageSignal();
     inFlight.current = true;
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       await mutation.run({ action, endpoint, id, signal });
       if (signal.aborted) return;
@@ -124,7 +124,7 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
     } catch (error) {
       if (signal.aborted) return;
       const reason = failureOf(error, ACTION_OPERATIONS[action.kind]);
-      setFailure(reason);
+      setRefusal({ failure: reason });
       if (reason.kind === 'not-implemented') setUnavailable((previous) => new Set([...previous, action.kind]));
     } finally {
       inFlight.current = false;
@@ -134,7 +134,7 @@ function ApiVisit({ connection, id }: { connection: ScreenPageProps['connection'
   const dialogState = {
     pending: mutation.pending,
     blocked: dialog === undefined || isBlocked(dialog),
-    feedback: failure && <ActionFeedback failure={failure} />,
+    feedback: refusal && <ActionFeedback failure={refusal.failure} occurrence={refusal} />,
     onDismiss: handleDismiss,
   };
 

@@ -52,7 +52,7 @@ export function AsyncInvocationDialog({
   const [retries, setRetries] = useState(initialRetry);
   const [age, setAge] = useState(initialAge?.toString() ?? '');
   const [invalidAge, setInvalidAge] = useState(false);
-  const [failure, setFailure] = useState<RequestFailure>();
+  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController>(null);
   const ageInput = useRef<InputProps.Ref>(null);
@@ -68,7 +68,7 @@ export function AsyncInvocationDialog({
   const validAge =
     ageValue === undefined ? initialAge === undefined : /^\d+$/.test(age) && ageValue >= 60 && ageValue <= 21600;
   const unchanged = validAge && retries === initialRetry && ageValue === initialAge;
-  const unsupported = failure?.kind === 'not-implemented';
+  const unsupported = refusal?.failure.kind === 'not-implemented';
 
   const handleDismiss = () => {
     if (request.current === null) onClose();
@@ -91,7 +91,7 @@ export function AsyncInvocationDialog({
     const dispose = bindAwsMutationAuthorization(controller, { cancelInFlight: true });
     request.current = controller;
     setPending(true);
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       const save = creating ? putAsyncInvocation : updateAsyncInvocation;
       await save(endpoint, name, changes, signal);
@@ -100,7 +100,7 @@ export function AsyncInvocationDialog({
       if (signal.aborted) return;
       const operation = creating ? PUT_FUNCTION_EVENT_INVOKE_CONFIG : UPDATE_FUNCTION_EVENT_INVOKE_CONFIG;
       const refused = requestFailure(operation, error);
-      setFailure(refused);
+      setRefusal({ failure: refused });
       if (refused.kind === 'not-implemented') onUnavailable();
     } finally {
       dispose();
@@ -138,7 +138,9 @@ export function AsyncInvocationDialog({
       }
     >
       <SpaceBetween size="m">
-        {failure !== undefined && <AsyncInvocationFailure failure={failure} endpoint={endpoint} />}
+        {refusal !== undefined && (
+          <AsyncInvocationFailure endpoint={endpoint} failure={refusal.failure} occurrence={refusal} />
+        )}
         <FormField label={MAXIMUM_RETRY_ATTEMPTS} constraintText={RETRY_RULE}>
           <Select
             options={initialRetry === undefined ? [UNSET_RETRIES, ...RETRY_OPTIONS] : RETRY_OPTIONS}

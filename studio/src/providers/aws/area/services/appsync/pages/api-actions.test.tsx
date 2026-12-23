@@ -661,6 +661,7 @@ it.each(refusalCases)('distinguishes $kind for ListTagsForResource', async ({ te
 const writeCases = [
   { ...dialogs[0], operation: 'DeleteGraphqlApi' },
   { ...dialogs[1], operation: 'TagResource' },
+  { ...dialogs[2], operation: 'TagResource' },
   { ...dialogs[3], operation: 'UntagResource' },
 ] as const;
 
@@ -674,11 +675,16 @@ it.each(writeCases.flatMap((action) => refusalCases.map((refusal) => ({ ...actio
     const { dialog, control } = await open(opener, title);
     const entry = title === DELETE ? 'delete' : 'attempt';
     if (input !== undefined) type(input, entry, dialog);
+    const focused = vi.fn((event: FocusEvent) => event.target);
+    dialog.addEventListener('focusin', focused);
     press(confirmation, dialog);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('group', { name: new RegExp(operation) });
     expect(alert).toHaveTextContent(text);
     expect(alert).toHaveTextContent(operation);
     if (reason) expect(alert).toHaveTextContent(reason);
+    expect(alert).toHaveFocus();
+    expect(focused.mock.results.filter(({ value }) => value === alert)).toHaveLength(1);
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
     expect(dialog).toBeVisible();
     if (input !== undefined) expect(field(input, dialog)).toHaveValue(entry);
     expect(screen.getByText('before')).toBeInTheDocument();
@@ -695,6 +701,50 @@ it.each(writeCases.flatMap((action) => refusalCases.map((refusal) => ({ ...actio
   },
 );
 
+it('announces each identical tag refusal once and keeps the draft available for correction', async () => {
+  const reason = refused('TagResource', 'The supplied value was rejected.');
+  save.mockRejectedValue(reason);
+  renderApp(DETAIL);
+  const dialog = await openAdd();
+  const scope = within(dialog);
+  type(VALUE, 'draft', dialog);
+  const input = field(VALUE, dialog);
+  const name = /TagResource failed.*BadRequestException: The supplied value was rejected/;
+  const focused = vi.fn((event: FocusEvent) => event.target);
+  dialog.addEventListener('focusin', focused);
+
+  press('Save tag', dialog);
+  const first = await scope.findByRole('group', { name });
+  expect(first).toHaveFocus();
+
+  input.focus();
+  type(VALUE, 'corrected', dialog);
+  expect(input).toHaveFocus();
+  expect(scope.getByRole('group', { name })).toBe(first);
+  expect(save).toHaveBeenCalledTimes(1);
+
+  press('Save tag', dialog);
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  const second = await scope.findByRole('group', { name });
+  expect(second).toHaveFocus();
+  expect(focused.mock.results.map(({ value }) => value)).toEqual([first, input, second]);
+  expect(second.querySelector('[role="alert"], [role="status"], [aria-live]')).toBeNull();
+  expect(field('Key', dialog)).toHaveValue('owner');
+  expect(input).toHaveValue('corrected');
+  press('Cancel', dialog);
+  expect(dialog).not.toBeInTheDocument();
+});
+
+it('retries an API detail read failure through the page alert', async () => {
+  get.mockRejectedValueOnce(refused('GetGraphqlApi', 'The API detail could not be read.'));
+  renderApp(DETAIL);
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('The API detail could not be read.');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  press('Retry');
+  expect(await screen.findByRole('heading', { name: 'Catalog', level: 1 })).toBeVisible();
+});
+
 it('retains the tag key after refusal and sends only the corrected value on retry', async () => {
   save.mockRejectedValueOnce(
     new RequestError({
@@ -708,7 +758,9 @@ it('retains the tag key after refusal and sends only the corrected value on retr
   const dialog = await openAdd();
   type(VALUE, 'rejected', dialog);
   press('Save tag', dialog);
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('invalid value');
+  expect(await within(dialog).findByRole('group', { name: /TagResource failed.*invalid value/ })).toHaveTextContent(
+    'invalid value',
+  );
   expect(field('Key', dialog)).toHaveValue('owner');
   expect(field(VALUE, dialog)).toHaveValue('rejected');
   type(VALUE, 'corrected', dialog);
