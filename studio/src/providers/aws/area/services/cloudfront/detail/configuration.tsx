@@ -5,6 +5,7 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import { colorBorderDividerDefault, spaceScaledXs } from '@cloudscape-design/design-tokens';
 import { useState, type ReactNode } from 'react';
 
 import { ValueText } from '../../../components/value-text';
@@ -15,6 +16,7 @@ const labels: ReadonlyMap<string, string> = new Map([
   ['Aliases', 'Alternate domain names'],
   ['CacheBehaviors', 'Path behaviors'],
   ['DefaultCacheBehavior', 'Default behavior'],
+  ['FieldLevelEncryptionId', 'Field-level encryption config'],
   ['HttpVersion', 'HTTP version'],
   ['IsIPV6Enabled', 'IPv6'],
   ['OriginGroups', 'Failover groups'],
@@ -122,19 +124,11 @@ function settingValue(name: string, value: unknown): ReactNode {
               {settingValue(name, Items)}
             </>
           )}
-          {fields.length > 0 && (
-            <Box margin={{ left: 's' }}>
-              <Fields fields={fields} parent={name} />
-            </Box>
-          )}
+          {fields.length > 0 && <NestedFields fields={fields} parent={name} />}
         </SpaceBetween>
       );
     }
-    return (
-      <Box margin={{ left: 's' }}>
-        <Fields fields={Object.entries(value)} parent={name} />
-      </Box>
-    );
+    return <NestedFields fields={Object.entries(value)} parent={name} />;
   }
   return '-';
 }
@@ -145,7 +139,16 @@ function settingLabel(name: string, parent?: string) {
     return `${context} enabled`;
   }
   if (parent === 'Cookies' && name === 'Forward') return 'Cookie forwarding';
+  if (parent === 'Origins' && name === 'DomainName') return 'Origin domain';
   return fieldLabel(name);
+}
+
+function NestedFields({ fields, parent }: { fields: Field[]; parent: string }) {
+  return (
+    <div style={{ borderBlockStart: `1px solid ${colorBorderDividerDefault}`, paddingBlockStart: spaceScaledXs }}>
+      <Fields fields={fields} parent={parent} />
+    </div>
+  );
 }
 
 function Fields({ fields, parent }: { fields: Field[]; parent?: string }) {
@@ -160,8 +163,23 @@ function Fields({ fields, parent }: { fields: Field[]; parent?: string }) {
 
   return (
     <SpaceBetween size="s">
-      {simple.length > 0 && <KeyValuePairs columns={3} items={simple.map(pair)} />}
-      {nested.length > 0 && <KeyValuePairs items={nested.map(pair)} />}
+      {simple.length > 0 && <KeyValuePairs columns={3} minColumnWidth={160} items={simple.map(pair)} />}
+      {nested.length > 0 && (
+        <KeyValuePairs
+          columns={1}
+          items={nested.map((field) => {
+            const { label, value } = pair(field);
+            return {
+              label: (
+                <Box variant="span" fontSize="heading-xs">
+                  {label}
+                </Box>
+              ),
+              value,
+            };
+          })}
+        />
+      )}
     </SpaceBetween>
   );
 }
