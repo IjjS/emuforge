@@ -8,7 +8,8 @@ import type {
 } from '@aws-sdk/client-cloudfront';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -433,6 +434,42 @@ describe('path precedence and targets', () => {
   const first: CacheBehavior = { ...CONFIG, PathPattern: '/first/*', TargetOriginId: 'failover' };
   const second: CacheBehavior = { ...CONFIG, PathPattern: '/second/*', TargetOriginId: 'spare' };
 
+  it('keeps focus for continued typing after a blocked save reveals the collapsed path row', async () => {
+    const { saved } = mount({ context: 'path', paths: counted([first, second]) });
+    const section = screen.getByRole('button', { name: 'Path behavior 1' });
+    const other = screen.getByRole('button', { name: 'Path behavior 2' });
+    click('Path behavior 1');
+    enter('Path pattern', '');
+    click('Path behavior 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    expect(other).toHaveAttribute('aria-expanded', 'false');
+
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(other).toHaveAttribute('aria-expanded', 'false');
+    expect(field('Path pattern').findError()?.getElement()).toHaveTextContent('Enter a path pattern.');
+
+    const pattern = within(screen.getByRole('group', { name: 'Path behavior 1' })).getByRole('textbox', {
+      name: 'Path pattern',
+    });
+    pattern.focus();
+    const user = userEvent.setup();
+    await user.keyboard('/');
+    expect(field('Path pattern').findError()).toBeNull();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(pattern).toHaveFocus();
+    await user.keyboard('repaired/*');
+    expect(pattern).toHaveValue('/repaired/*');
+    expect(pattern).toHaveFocus();
+
+    click('Path behavior 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    expect(other).toHaveAttribute('aria-expanded', 'false');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith(counted([{ ...first, PathPattern: '/repaired/*' }, second]));
+  });
+
   it('moves path rows without changing their settings', () => {
     const { saved } = mount({ context: 'path', paths: counted([first, second]) });
     click('Path behavior 2');
@@ -477,10 +514,15 @@ describe('path precedence and targets', () => {
 
   it('clears the path target on a group rename and restores it when the starting ID returns', () => {
     const { saved, setTargets } = mount({ context: 'path', paths: counted([first, second]) });
+    const section = screen.getByRole('button', { name: 'Path behavior 1' });
+    const other = screen.getByRole('button', { name: 'Path behavior 2' });
     click('Path behavior 1');
-    click('Path behavior 2');
     const trigger = select('Target origin or origin group', 0).findTrigger().getElement();
     expect(trigger).toHaveTextContent('failover');
+    click('Path behavior 1');
+    click('Path behavior 2');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    expect(other).toHaveAttribute('aria-expanded', 'true');
 
     const renamed = withReferenceRows(
       groups,
@@ -488,6 +530,8 @@ describe('path precedence and targets', () => {
       ({ group }) => group.Id,
     );
     setTargets(behaviorTargets(origins, renamed));
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(other).toHaveAttribute('aria-expanded', 'true');
     expect(trigger).toHaveTextContent(/^Choose a target$/);
     expect(screen.getByText('Choose a replacement target for this behavior.')).toBeVisible();
     expect(select('Target origin or origin group', 1).findTrigger().getElement()).toHaveTextContent('spare');
@@ -500,6 +544,8 @@ describe('path precedence and targets', () => {
         withReferenceRows(renamed, groups.rows, ({ group }) => group.Id),
       ),
     );
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(other).toHaveAttribute('aria-expanded', 'true');
     expect(trigger).toHaveTextContent('failover');
     expect(trigger).toHaveTextContent('primary → spare');
     expect(screen.queryByText('Choose a replacement target for this behavior.')).toBeNull();
@@ -510,8 +556,10 @@ describe('path precedence and targets', () => {
   it('keeps only the removed group target flagged in the path behaviors until replaced', () => {
     const missing = { ...second, PathPattern: '/external/*', TargetOriginId: 'external' };
     const { saved, setTargets } = mount({ context: 'path', paths: counted([first, second, missing]) });
+    const section = screen.getByRole('button', { name: 'Path behavior 1' });
     click('Path behavior 2');
     click('Path behavior 3');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     setTargets(
       behaviorTargets(
         origins,
@@ -520,6 +568,7 @@ describe('path precedence and targets', () => {
     );
     expect(screen.getByText('Choose a replacement target for this behavior.')).toBeVisible();
     const trigger = select('Target origin or origin group', 0).findTrigger().getElement();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
     expect(trigger).toBeVisible();
     expect(trigger).toHaveTextContent('failover');
     expect(trigger).toHaveTextContent('No longer a target of this distribution');
@@ -530,8 +579,18 @@ describe('path precedence and targets', () => {
     submit();
     expect(saved).not.toHaveBeenCalled();
 
-    choose('Target origin or origin group', 'primary');
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 });
+    const options = screen.getByRole('listbox');
+    expect(options).toHaveFocus();
+    fireEvent.keyDown(options, { key: 'Home', code: 'Home', keyCode: 36 });
+    fireEvent.keyDown(options, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveTextContent('primary');
     expect(screen.queryByText('Choose a replacement target for this behavior.')).toBeNull();
+    click('Path behavior 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     submit();
     expect(saved).toHaveBeenLastCalledWith(counted([{ ...first, TargetOriginId: 'primary' }, second, missing]));
   });
