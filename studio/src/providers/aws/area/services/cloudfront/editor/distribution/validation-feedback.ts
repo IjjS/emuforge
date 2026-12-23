@@ -1,3 +1,6 @@
+// Cloudscape FormField's data-analytics-field-error and data-analytics-field-label link to the visible slots.
+// The summary counts error slots and uses role="group" and aria-labelledby to name the containing row.
+// Composed form tests cover the count, label and focus that depend on this markup.
 const ERROR_SLOT = 'data-analytics-field-error';
 const LABEL_SLOT = 'data-analytics-field-label';
 
@@ -17,14 +20,12 @@ function fieldName(fields: HTMLElement, field: HTMLElement, label: string | unde
 }
 
 export function validationFeedback(fields: HTMLElement) {
-  // Cloudscape FormField links each field to its visible label and error slots.
   // Counting these slots also counts list errors and avoids inherited aria-invalid on their children.
   const errors = [...fields.querySelectorAll<HTMLElement>(`[${ERROR_SLOT}]`)].flatMap((field) => {
     const selector = field.getAttribute(ERROR_SLOT);
     const message = selector && field.querySelector<HTMLElement>(selector);
+    if (!message) return [];
     const label = slotText(field, field.getAttribute(LABEL_SLOT));
-    // The trust toggles mirror the same list errors. Navigate to the list entry error itself.
-    if (!message || label === 'Trusted signers' || label === 'Trusted key groups') return [];
     return [{ field, message, label }];
   });
   // A list's own error can render below the errors of its rows.

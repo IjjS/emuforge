@@ -54,6 +54,7 @@ const behavior: DefaultCacheBehavior = {
   ViewerProtocolPolicy: 'https-only',
   CachePolicyId: POLICY,
 };
+const editBehavior = { ...behavior, Compress: false, SmoothStreaming: false };
 const minimal: DistributionConfig = {
   CallerReference: 'created-by-studio',
   Origins: { Quantity: 1, Items: [origin] },
@@ -66,7 +67,7 @@ const snapshot: DistributionConfig = {
   CallerReference: 'created-elsewhere',
   Comment: INITIAL_COMMENT,
   PriceClass: 'None',
-  DefaultCacheBehavior: { ...behavior, Compress: false, SmoothStreaming: false },
+  DefaultCacheBehavior: editBehavior,
 };
 
 type ReadCommand =
@@ -254,6 +255,14 @@ async function fillCreate() {
   choose('Enabled', 'false');
 }
 
+async function addPathBehavior(target = origin.Id) {
+  press('Add path behavior');
+  enter('Path pattern', '/assets/*');
+  choose('Target origin or origin group', target, 1);
+  choose('Viewer protocol policy', 'https-only', 1);
+  await chooseHeld('Cache policy', POLICY, 1);
+}
+
 function tag(key: string, value: string, index = 0) {
   press('Add tag');
   const name = present(screen.getAllByRole('textbox', { name: 'Key' })[index], 'tag key');
@@ -386,6 +395,18 @@ it('sends only the required minimal configuration and selected cache policy on u
   expect(request.DistributionConfig?.CallerReference).toBeTruthy();
 });
 
+it('omits both unset path behavior flags on Create', async () => {
+  await openCreate();
+  await fillCreate();
+  await addPathBehavior();
+  press('Create distribution');
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(writeInput(CreateDistributionCommand).DistributionConfig?.CacheBehaviors).toStrictEqual({
+    Quantity: 1,
+    Items: [{ ...behavior, PathPattern: '/assets/*' }],
+  });
+});
+
 it('composes all configured sections into a rich untagged request with exact quantities', async () => {
   await openCreate();
   await fillCreate();
@@ -396,11 +417,7 @@ it('composes all configured sections into a rich untagged request with exact qua
   choose('Secondary origin', spare.Id);
   chooseMany('Failover status codes', ['503', '504']);
   choose('Target origin or origin group', 'failover');
-  press('Add path behavior');
-  enter('Path pattern', '/assets/*');
-  choose('Target origin or origin group', spare.Id, 1);
-  choose('Viewer protocol policy', 'https-only', 1);
-  await chooseHeld('Cache policy', POLICY, 1);
+  await addPathBehavior(spare.Id);
   choose('Compress', 'false', 1);
   enter('Comment', 'Rich deployment');
   enter('Default root object', 'index.html');
@@ -535,7 +552,9 @@ it('focuses the Add origin button on each empty Create without moving focus to t
     await userEvent.click(submit);
     await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
     expect(scrolled.mock.contexts[0]).toBe(add);
-    expect(screen.getAllByText('Use 1 to 100 origins.')[0]).toBeVisible();
+    const error = createWrapper(add).findClosestFormField()?.findError()?.getElement();
+    expect(error).toBeVisible();
+    expect(error).toHaveTextContent('Use 1 to 100 origins.');
     expect(formFeedback()).toHaveTextContent('5 fields need attention. First: Origins.');
     expect(select('Target origin or origin group').findTrigger().getElement()).toBeDisabled();
     expect(add).toHaveFocus();
@@ -575,12 +594,26 @@ it('keeps a revealed Edit origin expanded and focused throughout keyboard repair
   expect(write).not.toHaveBeenCalled();
 });
 
-it('focuses Add signer for an empty signer list on Save', async () => {
+it('counts each trust list error once and focuses the first invalid list on Save', async () => {
   const { router } = await openEdit();
   choose('Trusted signers', 'true');
+  choose('Trusted key groups', 'true');
   await userEvent.click(button('Save changes'));
   await waitFor(() => expect(button('Add signer')).toHaveFocus());
-  expect(formFeedback()).toHaveTextContent('1 field needs attention. First: Default behavior, Trusted signer entries.');
+  expect(formFeedback()).toHaveTextContent('2 fields need attention. First: Default behavior, Trusted signer entries.');
+  const signerError = screen.getByText('Enter at least one trusted signer.');
+  expect(signerError).toBeVisible();
+  expect(signerError).toBe(field('Trusted signer entries').findError()?.getElement());
+  const keyGroupError = screen.getByText('Choose at least one trusted key group.');
+  expect(keyGroupError).toBeVisible();
+  expect(keyGroupError).toBe(field('Trusted key group entries').findError()?.getElement());
+
+  choose('Trusted signers', 'false');
+  await userEvent.click(button('Save changes'));
+  await waitFor(() => expect(button('Add key group')).toHaveFocus());
+  expect(formFeedback()).toHaveTextContent(
+    '1 field needs attention. First: Default behavior, Trusted key group entries.',
+  );
   expect(router.state.location.pathname).toBe(EDIT);
   expect(write).not.toHaveBeenCalled();
 });
@@ -621,7 +654,7 @@ it('focuses renamed references in display order on repeat Save after collapsed r
           },
         ],
       },
-      CacheBehaviors: { Quantity: 1, Items: [{ ...behavior, PathPattern: '/assets/*' }] },
+      CacheBehaviors: { Quantity: 1, Items: [{ ...editBehavior, PathPattern: '/assets/*' }] },
     }),
   );
   const { router } = await openEdit();
@@ -817,6 +850,43 @@ it('disables Save and cancels Edit immediately after reverting an empty origin p
   expect(write).not.toHaveBeenCalled();
 });
 
+it('blocks Save with unset flags in a collapsed new path behavior and accepts explicit false values', async () => {
+  const { router } = await openEdit();
+  await addPathBehavior();
+  const row = button('Path behavior 1');
+  fireEvent.click(row);
+  expect(row).toHaveAttribute('aria-expanded', 'false');
+
+  const save = button('Save changes');
+  await userEvent.click(save);
+  await waitFor(() => expect(select('Compress', 1).findTrigger().getElement()).toHaveFocus());
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  expect(formFeedback()).toHaveTextContent('2 fields need attention. First: Path behavior 1, Compress.');
+  expect(field('Compress', 1).findError()?.getElement()).toHaveTextContent('Choose a compression setting.');
+  expect(field('Smooth streaming', 1).findError()?.getElement()).toHaveTextContent(
+    'Choose a smooth streaming setting.',
+  );
+  expect(router.state.location.pathname).toBe(EDIT);
+  expect(write).not.toHaveBeenCalled();
+
+  choose('Compress', 'false', 1);
+  press('Save changes');
+  expect(field('Compress', 1).findError()).toBeNull();
+  expect(write).not.toHaveBeenCalled();
+
+  choose('Smooth streaming', 'false', 1);
+  press('Save changes');
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(writeInput(UpdateDistributionCommand)).toStrictEqual({
+    Id: ID,
+    IfMatch: ETAG,
+    DistributionConfig: {
+      ...snapshot,
+      CacheBehaviors: { Quantity: 1, Items: [{ ...editBehavior, PathPattern: '/assets/*' }] },
+    },
+  });
+});
+
 const richSnapshot: DistributionConfig = {
   ...snapshot,
   Origins: {
@@ -845,8 +915,8 @@ const richSnapshot: DistributionConfig = {
   CacheBehaviors: {
     Quantity: 2,
     Items: [
-      { ...behavior, PathPattern: '/assets/*' },
-      { ...behavior, PathPattern: '/files/*', TargetOriginId: spare.Id },
+      { ...editBehavior, PathPattern: '/assets/*' },
+      { ...editBehavior, PathPattern: '/files/*', TargetOriginId: spare.Id },
     ],
   },
   CustomErrorResponses: {

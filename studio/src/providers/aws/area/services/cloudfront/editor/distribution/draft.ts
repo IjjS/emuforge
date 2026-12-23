@@ -68,7 +68,9 @@ export function validateDraft(draft: Draft, targets: ReturnType<typeof behaviorT
   const origins = validateOrigins(draft.origins);
   const groups = validateOriginGroups(draft.groups, draft.origins);
   const defaultBehavior = validateDefaultBehavior(draft.defaultBehavior, targets);
-  const pathBehaviors = validatePathBehaviors(draft.pathBehaviors, targets);
+  const pathBehaviors = validatePathBehaviors(draft.pathBehaviors, targets, {
+    editing: draft.defaultBehavior.starting !== undefined,
+  });
   const settings = validateSettings(draft.settings);
   const tags = checkCloudFrontTagRows(draft.tags);
   const invalid =
