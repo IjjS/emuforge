@@ -150,10 +150,22 @@ describe('"Delete" of a policy', () => {
   });
 
   it('leads from the policy’s page to the list with "Policy {name} deleted." on success', async () => {
-    deletePolicy.mockResolvedValue({ kind: 'deleted', detachedRoles: ['p-r'] });
+    let finish!: (result: DeletePolicyResult) => void;
+    deletePolicy.mockReturnValue(
+      new Promise<DeletePolicyResult>((resolve) => {
+        finish = resolve;
+      }),
+    );
     open(ENTITIES);
     await confirm();
 
+    const shownDialog = within(await dialog());
+    expect(await shownDialog.findByRole('button', { name: 'Deleting' })).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(handedOver).toEqual([]);
+    expect(deletePolicy.mock.calls.map(([, arn]) => arn)).toEqual([ARN]);
+
+    finish({ kind: 'deleted', detachedRoles: ['p-r'] });
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
