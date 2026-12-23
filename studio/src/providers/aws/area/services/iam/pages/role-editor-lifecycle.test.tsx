@@ -192,7 +192,7 @@ describe.each(EDITORS)('$title lifecycle', (editor) => {
   });
 
   it('blocks every dismissal while the write is pending', async () => {
-    const write = deferred<void>();
+    const write = deferred<undefined>();
     const save = editor.field === 'Trust policy' ? api.updateTrustPolicy : api.putRolePolicy;
     vi.mocked(save).mockReturnValue(write.promise);
     show(editor);
@@ -208,7 +208,7 @@ describe.each(EDITORS)('$title lifecycle', (editor) => {
       expect(screen.queryByRole('dialog', { name: 'Discard what you entered?' })).not.toBeInTheDocument();
     }
     expect(save).toHaveBeenCalledTimes(1);
-    write.resolve();
+    write.resolve(undefined);
     await editorClosed(editor);
   });
 
