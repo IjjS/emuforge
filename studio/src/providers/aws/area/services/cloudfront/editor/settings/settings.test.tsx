@@ -119,7 +119,7 @@ function mount(starting?: DistributionConfig) {
 }
 
 function click(name: string) {
-  fireEvent.click(screen.getByRole('button', { name, exact: true }));
+  fireEvent.click(screen.getByRole('button', { name }));
 }
 
 function submit() {
