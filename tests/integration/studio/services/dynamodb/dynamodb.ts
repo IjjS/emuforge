@@ -400,7 +400,6 @@ export const TAB_DETAILS = 'Details';
 export const NO_ITEMS = 'No items';
 export const NO_MORE_ITEMS = 'No more items';
 export const CREATE_ITEM = 'Create item';
-export const EDIT_ITEM = 'Edit item';
 export const SAVE = 'Save';
 export const CANCEL = 'Cancel';
 export const RUN = 'Run';
@@ -427,7 +426,7 @@ export function readAndMatched(read: number, matched: number): string {
 /** The sentence of a filtered page that matched none of the `read` items it read (`read` above 1). */
 export function noneOfRead(read: number, moreRemain: boolean): string {
   const none = `None of the ${String(read)} items this page read matches the filter.`;
-  return moreRemain ? `${none} More items remain: go to the next page.` : none;
+  return moreRemain ? `${none} Another page can be requested.` : none;
 }
 export function noItemMatchesFilter(target: string): string {
   return `No item of ${target} matches the filter.`;
@@ -446,7 +445,7 @@ export function itemSaved(table: string): string {
   return `Item saved in ${table}.`;
 }
 export function itemsDeleted(n: number, table: string): string {
-  return `${n === 1 ? '1 item' : `${String(n)} items`} deleted from ${table}.`;
+  return `${String(n)} items deleted from ${table}.`;
 }
 export function alreadyThere(table: string): string {
   return `An item with this key is already in ${table}. Open it to change it.`;
@@ -616,6 +615,31 @@ export async function search(page: Page, text: string): Promise<void> {
   await box.press('Enter', ACTION);
 }
 
+function visibleModal(page: Page): Locator {
+  return page.locator(wrapper.findModal().toSelector()).filter({ visible: true });
+}
+
+export async function discardDraft(page: Page): Promise<void> {
+  const s = tableScreen(page);
+  await s.cancel.click(ACTION);
+  const discard = s.dialog.filter({ has: page.getByRole('button', { name: 'Discard', exact: true }) });
+  await expect(discard).toContainText('Discard what you entered?');
+  await discard.getByRole('button', { name: 'Discard', exact: true }).click(ACTION);
+  await expect(s.dialog).toHaveCount(0);
+}
+
+export async function deleteSelected(page: Page, key: string, table: string): Promise<void> {
+  const s = tableScreen(page);
+  const action = s.deleteItems(`Delete item with ${key}`);
+  await expect(action).toHaveText('Delete item');
+  await expect(s.panel).toContainText(`Selected item with ${key}`);
+  await action.click(ACTION);
+  await expect(s.modalTitle).toHaveText(`Delete 1 item from ${table}?`);
+  await expect(s.dialog.getByRole('listitem')).toHaveText([key]);
+  await confirmWith(page, 'delete', 'Delete');
+  await expectFlash(page, 'success', `Item with ${key} deleted from ${table}.`);
+}
+
 /** The parts of S1, the table list, a check acts on. */
 export function listScreen(page: Page) {
   return {
@@ -624,7 +648,7 @@ export function listScreen(page: Page) {
     del: page.getByRole('button', { name: DELETE, exact: true }),
     select: (name: string) => page.getByRole('radio', { name: `Select ${name}`, exact: true }),
     link: (name: string) => page.locator(TABLE).first().getByRole('link', { name, exact: true }),
-    dialog: page.getByRole('dialog'),
+    dialog: visibleModal(page),
   };
 }
 
@@ -632,7 +656,9 @@ export function listScreen(page: Page) {
 export function tableScreen(page: Page) {
   const main = page.getByRole('main');
   const panel = page.getByRole('tabpanel');
-  const dialog = page.getByRole('dialog');
+  const dialog = visibleModal(page);
+  const pagination = panel.locator(wrapper.findPagination().toSelector().replace(/^body /, ''));
+  const empty = panel.locator(wrapper.findTable().findEmptySlot().toSelector().replace(/^body /, ''));
   return {
     main,
     panel,
@@ -641,7 +667,8 @@ export function tableScreen(page: Page) {
     table: panel.locator(TABLE).first(),
     refresh: page.getByRole('button', { name: REFRESH, exact: true }).first(),
     deleteTable: page.getByRole('button', { name: DELETE_TABLE, exact: true }),
-    del: panel.getByRole('button', { name: DELETE, exact: true }),
+    deleteItems: (label: string) => panel.getByRole('button', { name: label, exact: true }),
+    modalTitle: page.locator(wrapper.findModal().findHeader().toSelector()).filter({ visible: true }),
     createItem: panel.getByRole('button', { name: CREATE_ITEM, exact: true }),
     /** "Run" of the request's form; a refused filtered read shows a second "Run" in place of the items. */
     run: panel.getByRole('form', { name: 'Read items', exact: true }).getByRole('button', { name: RUN, exact: true }),
@@ -650,12 +677,14 @@ export function tableScreen(page: Page) {
     /** A select by its field's label; Cloudscape names its trigger by the label and the option shown. */
     select: (label: string) =>
       panel.getByRole('button', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`) }),
-    option: (name: string) => page.getByRole('option', { name, exact: true }),
+    option: (value: string) => optionOf(page, value),
     field: (label: string) => panel.getByRole('textbox', { name: label, exact: true }),
-    nextPage: panel.getByRole('button', { name: NEXT_PAGE, exact: true }),
-    pageButton: (n: number) => panel.getByRole('button', { name: `Page ${String(n)}`, exact: true }),
+    inlineNext: empty.getByRole('button', { name: NEXT_PAGE, exact: true }),
+    failureRun: empty.getByRole('button', { name: RUN, exact: true }),
+    nextPage: pagination.getByRole('button', { name: NEXT_PAGE, exact: true }),
+    pageButton: (n: number) => pagination.getByRole('button', { name: `Page ${String(n)}`, exact: true }),
     dialog,
-    editor: dialog.getByRole('textbox'),
+    editor: dialog.getByRole('textbox', { name: 'Item', exact: true }),
     save: dialog.getByRole('button', { name: SAVE, exact: true }),
     cancel: dialog.getByRole('button', { name: CANCEL, exact: true }),
   };
@@ -693,13 +722,16 @@ export function filterScreen(page: Page) {
 /** Sets condition `n` (from 1) of the filter to `condition`, adding it when the filter has `n - 1` conditions. */
 export async function setCondition(page: Page, n: number, condition: FilterCondition): Promise<void> {
   const f = filterScreen(page);
-  const option = (name: string) => page.getByRole('option', { name, exact: true });
+  const values: Record<string, string> = {
+    'Equal to': '=', 'Greater than': '>', Between: 'between', Contains: 'contains', 'Does not exist': 'not_exists',
+    String: 'S', Number: 'N', Binary: 'B', Boolean: 'BOOL', Null: 'NULL',
+  };
   const pick = async (label: string, name: string) => {
     // A select's name ends with the option it shows; an option already shown is left as it is.
     const showing = f.group.getByRole('button', { name: `${label} condition ${String(n)} ${name}`, exact: true });
     if ((await showing.count()) > 0) return;
     await f.select(label, n).click(ACTION);
-    await option(name).click(ACTION);
+    await optionOf(page, values[name] ?? name).click(ACTION);
     await expect(f.select(label, n), `"${label}" of condition ${String(n)} shows ${name}`).toContainText(name);
   };
   if ((await f.name(n).count()) === 0) {
@@ -735,10 +767,10 @@ export async function answered(page: Page, operation: string, act: () => Promise
 }
 
 /** Chooses `option` in the select labelled `label` of the "Items" tab. */
-export async function choose(page: Page, label: string, option: string): Promise<void> {
+export async function choose(page: Page, label: string, option: string, value: string): Promise<void> {
   const s = tableScreen(page);
   await s.select(label).click(ACTION);
-  await s.option(option).click(ACTION);
+  await s.option(value).click(ACTION);
   await expect(s.select(label), `"${label}" shows ${option}`).toContainText(option);
 }
 
@@ -759,9 +791,9 @@ export async function editorItem(page: Page): Promise<Item> {
 
 /** Confirms the open dialog by typing `word` and choosing `action`. */
 export async function confirmWith(page: Page, word: string, action: string): Promise<void> {
-  const dialog = page.getByRole('dialog');
+  const dialog = visibleModal(page);
   await expect(dialog, 'the confirmation dialog').toBeVisible();
-  await dialog.getByRole('textbox').fill(word, ACTION);
+  await dialog.getByRole('textbox', { name: `To confirm, type “${word}” in the field.`, exact: true }).fill(word, ACTION);
   await dialog.getByRole('button', { name: action, exact: true }).click(ACTION);
 }
 

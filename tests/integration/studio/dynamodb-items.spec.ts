@@ -23,7 +23,7 @@ import {
   CREATE_TABLE_PATH,
   deleteItemDirect,
   DynamoDbSeeded,
-  EDIT_ITEM,
+  discardDraft,
   editorItem,
   expectFlash,
   expectRows,
@@ -81,7 +81,7 @@ test('studio.dynamodb-create-a-table-and-its-first-item', async ({ ctx, page }) 
       await main.getByRole('textbox', { name: 'Table name', exact: true }).fill(name, ACTION);
       await main.getByRole('textbox', { name: 'Partition key', exact: true }).fill('pk', ACTION);
       await main.getByRole('textbox', { name: /^Sort key/ }).fill('n', ACTION);
-      await main.getByRole('button', { name: /Sort key type/ }).click(ACTION);
+      await main.getByRole('button', { name: /^Sort key type\b/ }).click(ACTION);
       await optionOf(page, 'N').click(ACTION);
       await expect(main.getByRole('radio', { name: 'On-demand', exact: true }), 'On-demand at start').toBeChecked();
       await main.getByRole('button', { name: CREATE_TABLE, exact: true }).click(ACTION);
@@ -101,8 +101,7 @@ test('studio.dynamodb-create-a-table-and-its-first-item', async ({ ctx, page }) 
         )
         .toBe('Active');
       ctx.log(`the statuses shown: ${JSON.stringify(statuses)}`);
-      // The page was not loaded again since "Create table". The emulator holds `DescribeTable` of a table being created
-      // until it is `ACTIVE` (about 3 s), so "Creating" is not asked for; no other status may be shown on the way.
+      // The preview can resolve before the first observation. Only Creating may precede Active without a reload.
       expect(
         statuses.filter((status) => status !== 'Creating'),
         'no status but "Creating" before "Active"',
@@ -131,7 +130,7 @@ test('studio.dynamodb-create-a-table-and-its-first-item', async ({ ctx, page }) 
       await expect(s.table.getByText(NO_ITEMS, { exact: true }), `"${NO_ITEMS}"`).toBeVisible({ timeout: 20_000 });
       await expect(s.table, 'the sentence').toContainText(`${name} holds no items.`);
       await s.createItem.click(ACTION);
-      await expect(s.dialog.getByRole('heading', { name: CREATE_ITEM }), `"${CREATE_ITEM}"`).toBeVisible();
+      await expect(s.modalTitle).toHaveText(`Create item in ${name}`);
       await s.editor.fill(FIRST, ACTION);
       await s.save.click(ACTION);
       await expectFlash(page, 'success', itemCreated(name));
@@ -151,13 +150,16 @@ test('studio.dynamodb-create-a-table-and-its-first-item', async ({ ctx, page }) 
       const before = await itemDirect(ctx, port, name, firstKey);
       expect(before, 'the first item is there').not.toBeNull();
       await s.createItem.click(ACTION);
-      await s.editor.fill('{"pk": {"S": "a"}, "n": {"N": "1"}, "other": {"S": "second"}}', ACTION);
+      const duplicate = '{"pk": {"S": "a"}, "n": {"N": "1"}, "other": {"S": "second"}}';
+      await s.editor.fill(duplicate, ACTION);
       const refusal = await refused(page, 'PutItem', () => s.save.click(ACTION));
       expect(refusal.code, 'the emulator\'s code').toBe(CONDITION_FAILED);
       await expect(s.dialog, 'the sentence').toContainText(alreadyThere(name));
       await expect(s.dialog, 'the code').toContainText(CONDITION_FAILED);
       expect(await itemDirect(ctx, port, name, firstKey), 'the first item, directly').toEqual(before);
-      await closeDialog(page);
+      await expect(s.editor).toHaveValue(duplicate);
+      await discardDraft(page);
+      expect(await itemDirect(ctx, port, name, firstKey)).toEqual(before);
     },
   );
 
@@ -175,7 +177,8 @@ test('studio.dynamodb-create-a-table-and-its-first-item', async ({ ctx, page }) 
       await expect(s.dialog, 'the emulator\'s message').toContainText(refusal.message);
       await expect(s.editor, 'the dialog kept, with its text').toHaveValue(text);
       expect(await itemDirect(ctx, port, name, { pk: { S: 'b' }, n: { N: '2' } }), 'the item, directly').toBeNull();
-      await closeDialog(page);
+      await discardDraft(page);
+      expect(await itemDirect(ctx, port, name, { pk: { S: 'b' }, n: { N: '2' } })).toBeNull();
     },
   );
 
@@ -203,8 +206,9 @@ test('studio.dynamodb-edit-an-item', async ({ ctx, page }) => {
     await seeded.items(name, [item]);
     await open(page, tablePath(name), name);
     await expect(rowWith(s.table, 'S k', `S ${sk}`), `the row of k/${sk}`).toHaveCount(1, { timeout: 20_000 });
-    await rowWith(s.table, 'S k', `S ${sk}`).getByRole('button').click(ACTION);
-    await expect(s.dialog.getByRole('heading', { name: EDIT_ITEM }), `"${EDIT_ITEM}"`).toBeVisible();
+    const title = `Edit item with partition key pk = "k", sort key sk = "${sk}"`;
+    await rowWith(s.table, 'S k', `S ${sk}`).getByRole('button', { name: title, exact: true }).click(ACTION);
+    await expect(s.modalTitle).toHaveText(`${title} in ${name}`);
   };
 
   await lines.line(
@@ -233,7 +237,7 @@ test('studio.dynamodb-edit-an-item', async ({ ctx, page }) => {
       expect(puts.count, 'PutItem requests the page sent').toBe(0);
       expect(await itemDirect(ctx, port, name, key('2')), 'k/2, directly').toBeNull();
       expect(await itemDirect(ctx, port, name, key('1')), 'k/1, directly').toEqual(held);
-      await closeDialog(page);
+      await discardDraft(page);
     },
   );
 
@@ -248,7 +252,8 @@ test('studio.dynamodb-edit-an-item', async ({ ctx, page }) => {
       await expect(s.dialog, 'the sentence').toContainText(noLongerThere(name));
       await expect(s.dialog, 'the code').toContainText(CONDITION_FAILED);
       expect(await itemDirect(ctx, port, name, key('1')), 'k/1, directly').toBeNull();
-      await closeDialog(page);
+      await s.cancel.click(ACTION);
+      await expect(s.dialog).toHaveCount(0);
     },
   );
 
@@ -261,7 +266,7 @@ test('studio.dynamodb-edit-an-item', async ({ ctx, page }) => {
       const row = rowWith(s.table, 'S k', 'S 3');
       await expect(row, 'k/3 is listed').toHaveCount(1, { timeout: 20_000 });
       await deleteItemDirect(ctx, port, name, key('3'));
-      await row.getByRole('button').click(ACTION);
+      await row.getByRole('button', { name: 'Edit item with partition key pk = "k", sort key sk = "3"', exact: true }).click(ACTION);
       await expectFlash(page, 'warning', `${noLongerThere(name)} It may have been deleted.`);
       await expect(s.dialog, 'no dialog').toHaveCount(0);
       await expect
@@ -292,9 +297,12 @@ test('studio.dynamodb-delete-items', async ({ ctx, page }) => {
       await expect
         .poll(async () => (await rowsOf(s.table)).map((r) => r.id).sort(), { message: 'the 3 items', timeout: 20_000 })
         .toEqual(['S a', 'S b', 'S c']);
-      await rowWith(s.table, 'S a').getByRole('checkbox').check(ACTION);
-      await rowWith(s.table, 'S b').getByRole('checkbox').check(ACTION);
-      await s.del.click(ACTION);
+      await rowWith(s.table, 'S a').getByRole('checkbox', { name: 'Select item with partition key id = "a"', exact: true }).check(ACTION);
+      await rowWith(s.table, 'S b').getByRole('checkbox', { name: 'Select item with partition key id = "b"', exact: true }).check(ACTION);
+      const action = s.deleteItems('Delete 2 items');
+      await expect(action).toHaveText('Delete 2 items');
+      await action.click(ACTION);
+      await expect(s.dialog.getByRole('listitem')).toHaveText(['partition key id = "a"', 'partition key id = "b"']);
       await expect(s.dialog, 'the dialog names how many').toContainText(`Delete 2 items from ${name}?`);
       await confirmWith(page, 'delete', 'Delete');
       await expectFlash(page, 'success', itemsDeleted(2, name));
