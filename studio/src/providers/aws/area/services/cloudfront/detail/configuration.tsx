@@ -25,6 +25,7 @@ const labels: ReadonlyMap<string, string> = new Map([
 const labelWords: ReadonlyMap<string, string> = new Map([
   ['Arn', 'ARN'],
   ['Aws', 'AWS'],
+  ['Ca', 'CA'],
   ['Cloud Front', 'CloudFront'],
   ['Dns', 'DNS'],
   ['Grpc', 'gRPC'],
@@ -43,7 +44,9 @@ function fieldLabel(name: string): string {
     name
       .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
       .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .replace(/\b(Cloud Front|[A-Z][a-z]+)\b/g, (word) => labelWords.get(word) ?? word)
+      .replace(/\b(?:Cloud Front|[A-Z][a-z]+)\b/g, (word, offset: number) => {
+        return labelWords.get(word) ?? (offset === 0 ? word : word.toLowerCase());
+      })
   );
 }
 
@@ -59,6 +62,29 @@ function MaskedHeaderValue({ value }: { value: string }) {
   );
 }
 
+function entryCount(count: number) {
+  return count === 1 ? '1 entry' : `${count} entries`;
+}
+
+function settingList(name: string, items: unknown[], count = items.length) {
+  return (
+    <>
+      <Box>{entryCount(count)}</Box>
+      {items.length > 0 ? (
+        <ol>
+          {items.map((item: unknown, index) => (
+            <li key={index}>
+              <Box margin={{ bottom: 'xs' }}>{settingValue(name, item)}</Box>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        count !== 0 && <Box>0 entries</Box>
+      )}
+    </>
+  );
+}
+
 function settingValue(name: string, value: unknown): ReactNode {
   if (value === undefined || value === null || value === '') return '-';
   if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
@@ -67,28 +93,31 @@ function settingValue(name: string, value: unknown): ReactNode {
     if (name === 'HeaderValue') return <MaskedHeaderValue value={value} />;
     return <ValueText kind={name === 'Comment' ? 'text' : 'name'} value={value} />;
   }
-  if (Array.isArray(value)) {
-    return value.length === 0 ? (
-      'None'
-    ) : (
-      <ol>
-        {value.map((item: unknown, index) => (
-          <li key={index}>
-            <Box margin={{ bottom: 'xs' }}>{settingValue(name, item)}</Box>
-          </li>
-        ))}
-      </ol>
-    );
-  }
+  if (Array.isArray(value)) return settingList(name, value);
   if (typeof value === 'object') {
     const { Quantity, Items, ...otherFields } = value as Record<string, unknown>;
-    if (typeof Quantity === 'number' || Array.isArray(Items)) {
+    const count = typeof Quantity === 'number' ? Quantity : undefined;
+    if (count !== undefined || Array.isArray(Items)) {
       const fields = Object.entries(otherFields);
+      if (
+        count === 0 &&
+        (Items === undefined || (Array.isArray(Items) && Items.length === 0)) &&
+        fields.length === 1 &&
+        otherFields.Enabled === false
+      ) {
+        return '0 entries · Disabled';
+      }
       return (
         <SpaceBetween size="xs">
+          {Array.isArray(Items) ? (
+            settingList(name, Items, count)
+          ) : (
+            <>
+              {count !== undefined && <Box>{entryCount(count)}</Box>}
+              {(Items !== undefined || count !== 0) && settingValue(name, Items)}
+            </>
+          )}
           {fields.length > 0 && <Fields fields={fields} />}
-          {typeof Quantity === 'number' && <Box>{Quantity === 1 ? '1 entry' : `${Quantity} entries`}</Box>}
-          {settingValue(name, Items ?? (Quantity === 0 ? [] : undefined))}
         </SpaceBetween>
       );
     }
@@ -134,36 +163,35 @@ const sections = {
   'Logging and errors': ['Logging', 'CustomErrorResponses'],
 } satisfies Record<string, (keyof DistributionConfig)[]>;
 
-function hasSettingValue(value: unknown): boolean {
-  if (value === undefined || value === null || value === '') return false;
-  if (typeof value === 'object') return Object.values(value).some(hasSettingValue);
-  return true;
-}
-
 export function DistributionConfiguration({ distribution }: { distribution: Distribution }) {
   const config = distribution.DistributionConfig;
+  const { ActiveTrustedSigners, ActiveTrustedKeyGroups, AliasICPRecordals } = distribution;
+  const hasActiveSigners = [ActiveTrustedSigners, ActiveTrustedKeyGroups].some(
+    (signers) => signers?.Enabled === true || (signers?.Items?.length ?? 0) > 0,
+  );
   const signerFields: Field[] = [
-    ['ActiveTrustedSigners', distribution.ActiveTrustedSigners],
-    ['ActiveTrustedKeyGroups', distribution.ActiveTrustedKeyGroups],
-    ['AliasICPRecordals', distribution.AliasICPRecordals],
+    ['ActiveTrustedSigners', ActiveTrustedSigners],
+    ['ActiveTrustedKeyGroups', ActiveTrustedKeyGroups],
+    ['AliasICPRecordals', AliasICPRecordals],
   ];
-  const signerSettings = signerFields.filter(([, value]) => hasSettingValue(value));
+  const signerSettings = signerFields.filter(([, value]) => value !== undefined);
+  const configurationSections: [title: string, fields: Field[]][] = config
+    ? Object.entries(sections).map(([title, fields]) => [title, fields.map((field) => [field, config[field]])])
+    : [];
+  if (signerSettings.length > 0) {
+    const title = hasActiveSigners ? 'Signers and key groups' : 'Security and certificates';
+    const section = configurationSections.find(([name]) => name === title);
+    if (section) section[1].push(...signerSettings);
+    else configurationSections.push([title, signerSettings]);
+  }
   return (
     <>
-      {config === undefined ? (
-        <Container header={<Header variant="h2">Configuration</Header>}>-</Container>
-      ) : (
-        Object.entries(sections).map(([title, fields]) => (
-          <Container key={title} header={<Header variant="h2">{title}</Header>}>
-            <Fields fields={fields.map((field) => [field, config[field]])} />
-          </Container>
-        ))
-      )}
-      {signerSettings.length > 0 && (
-        <Container header={<Header variant="h2">Signers and key groups</Header>}>
-          <Fields fields={signerSettings} />
+      {config === undefined && <Container header={<Header variant="h2">Configuration</Header>}>-</Container>}
+      {configurationSections.map(([title, fields]) => (
+        <Container key={title} header={<Header variant="h2">{title}</Header>}>
+          <Fields fields={fields} />
         </Container>
-      )}
+      ))}
     </>
   );
 }
