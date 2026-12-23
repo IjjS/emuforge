@@ -37,6 +37,7 @@ export function DistributionTags({
   onAction,
 }: SectionProps & { arn: string | undefined; read: ReturnType<typeof useDistributionTags> }) {
   const tags = read.value;
+  const showTagActions = writable && tags !== undefined && tags.length > 0;
   const saveUnavailable = unavailableReason(DETAIL_OPERATIONS.saveTag, unavailable);
   const removeUnavailable = unavailableReason(DETAIL_OPERATIONS.removeTag, unavailable);
   const addUnavailable =
@@ -87,6 +88,7 @@ export function DistributionTags({
       items={tags}
       trackBy="key"
       empty={<Box textAlign="center">No tags for this distribution.</Box>}
+      stickyColumns={{ last: showTagActions ? 1 : 0 }}
       columnDefinitions={[
         { id: 'key', header: 'Key', minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
         {
@@ -94,14 +96,15 @@ export function DistributionTags({
           header: 'Value',
           cell: ({ value }) => <ValueText kind="text" value={value} none={value === undefined ? '-' : undefined} />,
         },
-        ...(writable && tags.length > 0
+        ...(showTagActions
           ? [
               {
                 id: 'actions',
                 header: 'Actions',
-                minWidth: 'calc(18ch + 32px)',
+                width: '16ch',
+                minWidth: '16ch',
                 cell: (tag: (typeof tags)[number]) => (
-                  <SpaceBetween direction="horizontal" size="xs">
+                  <SpaceBetween size="xs">
                     <Button
                       variant="inline-link"
                       ariaLabel={`Edit tag ${nameIdentity(tag.key)}`}
