@@ -135,10 +135,13 @@ function trustStatements(document: string | undefined): Record<string, unknown>[
 }
 
 /** The principals of each statement, preserving the condition of the statement that names them. */
-export function trustedEntityRows(document: string | undefined) {
-  return trustStatements(document).flatMap((statement) =>
-    principalsOf(statement.Principal).map((label) => ({ label, hasCondition: Object.hasOwn(statement, 'Condition') })),
-  );
+export function trustedEntityGroups(document: string | undefined) {
+  return trustStatements(document)
+    .map((statement) => ({
+      principals: principalsOf(statement.Principal),
+      hasCondition: Object.hasOwn(statement, 'Condition'),
+    }))
+    .filter(({ principals }) => principals.length > 0);
 }
 
 /**

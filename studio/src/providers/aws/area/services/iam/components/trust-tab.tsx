@@ -1,9 +1,11 @@
+import './role-detail.css';
+
 import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
-import List from '@cloudscape-design/components/list';
+import { spaceScaledXs } from '@cloudscape-design/design-tokens';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useEffect, useState } from 'react';
 
@@ -11,7 +13,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { Role } from '../api';
 import { decodeDocument } from '../document-text';
-import { isServiceLinked, NO_VALUE, trustedEntityRows } from '../format';
+import { isServiceLinked, NO_VALUE, trustedEntityGroups } from '../format';
 import { EditTrustPolicyDialog } from './edit-trust-policy-dialog';
 import { PolicyDocument } from './policy-document';
 
@@ -37,7 +39,7 @@ export interface TrustTabProps {
 
 export function TrustTab({ role, connection, roleMissing = false, onDialogOpen }: TrustTabProps) {
   const text = decodeDocument(role.trustPolicy);
-  const entities = trustedEntityRows(role.trustPolicy);
+  const statements = trustedEntityGroups(role.trustPolicy);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     onDialogOpen?.(editing);
@@ -56,27 +58,32 @@ export function TrustTab({ role, connection, roleMissing = false, onDialogOpen }
           </Header>
         }
       >
-        {entities.length === 0 ? (
+        {statements.length === 0 ? (
           <Box variant="p">{NO_VALUE}</Box>
         ) : (
-          <List
-            ariaLabel="Trusted entities"
-            disablePaddings
-            disableItemPaddings
-            items={entities.map((entity, index) => ({ ...entity, index }))}
-            renderItem={({ label, hasCondition, index }) => ({
-              id: String(index),
-              content: (
-                <SpaceBetween direction="horizontal" size="xs">
-                  <ValueText
-                    kind="text"
-                    value={serviceLinked && index === entities.length - 1 ? `${label} (Service-linked role)` : label}
-                  />
-                  {hasCondition && <Badge>Has condition</Badge>}
-                </SpaceBetween>
-              ),
-            })}
-          />
+          <SpaceBetween size="m" nativeAttributes={{ role: 'list', 'aria-label': 'Trusted entities' }}>
+            {statements.map(({ principals, hasCondition }, statementIndex) => (
+              <SpaceBetween key={statementIndex} size="xs" nativeAttributes={{ role: 'group' }}>
+                {principals.map((principal, principalIndex) => {
+                  const last = statementIndex === statements.length - 1 && principalIndex === principals.length - 1;
+                  return (
+                    <div
+                      className="aws-iam-trusted-principal"
+                      key={principalIndex}
+                      role="listitem"
+                      style={{ columnGap: spaceScaledXs }}
+                    >
+                      <ValueText
+                        kind="text"
+                        value={serviceLinked && last ? `${principal} (Service-linked role)` : principal}
+                      />
+                      {hasCondition && <Badge>Has condition</Badge>}
+                    </div>
+                  );
+                })}
+              </SpaceBetween>
+            ))}
+          </SpaceBetween>
         )}
       </Container>
       <Container
