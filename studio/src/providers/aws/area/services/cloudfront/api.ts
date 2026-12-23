@@ -45,7 +45,11 @@ export function isStandardDistribution(config: Pick<DistributionConfig, 'Connect
 }
 
 export function isDistributionMissing(error: unknown): boolean {
-  return error instanceof RequestError && reportedServiceCode(error.failure) === 'NoSuchDistribution';
+  return (
+    error instanceof RequestError &&
+    error.failure.kind === 'other' &&
+    reportedServiceCode(error.failure) === 'NoSuchDistribution'
+  );
 }
 
 export async function readDistribution(endpoint: string, id: string, signal: AbortSignal): Promise<DistributionRead> {

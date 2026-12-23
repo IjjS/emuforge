@@ -32,6 +32,12 @@ const read = vi.fn<(input: GetDistributionCommand['input'], signal: AbortSignal)
 let engine: FakeEngine;
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   engine = new FakeEngine();
   engine.healthAnswers = [connectedTo('local')];
   vi.stubGlobal('fetch', engine.fetch);
