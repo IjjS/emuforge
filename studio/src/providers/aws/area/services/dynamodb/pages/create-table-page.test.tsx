@@ -539,39 +539,93 @@ describe('sending', () => {
     expect(engine.of('CreateTable')).toHaveLength(1);
   });
 
-  it('success: the table’s page opens with "Table {name} is being created." handed to it', async () => {
-    const handOver = vi.fn<PageFlash['handOver']>();
-    const show = vi.fn<PageFlash['show']>();
-    const router = createMemoryRouter(
-      [
+  it.each(['without a description', 'on-demand', 'provisioned'] as const)(
+    'success %s: the table’s page opens with "Table {name} is being created." handed to it',
+    async (mode) => {
+      const schema = [{ AttributeName: 'customer', KeyType: 'HASH' }];
+      const definitions = [{ AttributeName: 'customer', AttributeType: 'S' }];
+      if (mode === 'on-demand') {
+        schema.push({ AttributeName: 'placed', KeyType: 'RANGE' });
+        definitions.push({ AttributeName: 'placed', AttributeType: 'N' });
+      }
+      if (mode !== 'without a description') {
+        engine.createAnswer = () => ({
+          status: 200,
+          body: {
+            TableDescription: {
+              TableName: 'orders',
+              TableStatus: 'CREATING',
+              KeySchema: schema,
+              AttributeDefinitions: definitions,
+              ...(mode === 'on-demand'
+                ? { BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } }
+                : { ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 7 } }),
+            },
+          },
+        });
+      }
+      const handOver = vi.fn<PageFlash['handOver']>();
+      const show = vi.fn<PageFlash['show']>();
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/aws/dynamodb/tables/create',
+            element: (
+              <PageFlashContext.Provider value={{ show, handOver }}>
+                <CreateTablePage connection={connection} params={{}} />
+              </PageFlashContext.Provider>
+            ),
+          },
+        ],
+        { initialEntries: [CREATE_PATH] },
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+      fillValid();
+      if (mode === 'on-demand') {
+        type('Sort key', 'placed');
+        chooseKeyType('Sort key', 'N');
+      } else if (mode === 'provisioned') {
+        chooseMode('provisioned');
+        type('Read capacity units', '5');
+        type('Write capacity units', '7');
+      }
+
+      fireEvent.click(createButton());
+
+      await waitFor(() => {
+        expect(handOver).toHaveBeenCalledTimes(1);
+      });
+      const [to, result, note] = handOver.mock.calls[0] ?? [];
+      expect(to).toBe('/aws/dynamodb/tables/table/orders');
+      expect(result?.map((item) => [item.type, item.content])).toEqual([['success', 'Table orders is being created.']]);
+      expect(show).not.toHaveBeenCalled();
+      expect(engine.of('CreateTable').map(({ body }) => body)).toEqual([
         {
-          path: '/aws/dynamodb/tables/create',
-          element: (
-            <PageFlashContext.Provider value={{ show, handOver }}>
-              <CreateTablePage connection={connection} params={{}} />
-            </PageFlashContext.Provider>
-          ),
+          TableName: 'orders',
+          KeySchema: schema,
+          AttributeDefinitions: definitions,
+          ...(mode === 'provisioned'
+            ? { BillingMode: 'PROVISIONED', ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 7 } }
+            : { BillingMode: 'PAY_PER_REQUEST' }),
         },
-      ],
-      { initialEntries: [CREATE_PATH] },
-    );
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    );
-    fillValid();
-
-    fireEvent.click(createButton());
-
-    await waitFor(() => {
-      expect(handOver).toHaveBeenCalledTimes(1);
-    });
-    const [to, result] = handOver.mock.calls[0] ?? [];
-    expect(to).toBe('/aws/dynamodb/tables/table/orders');
-    expect(result?.map((item) => [item.type, item.content])).toEqual([['success', 'Table orders is being created.']]);
-    expect(show).not.toHaveBeenCalled();
-  });
+      ]);
+      expect(note).toEqual(
+        mode === 'without a description'
+          ? undefined
+          : {
+              name: 'orders',
+              status: 'CREATING',
+              partition: 'customer (S)',
+              sort: mode === 'on-demand' ? 'placed (N)' : '-',
+              capacity: mode === 'on-demand' ? 'On-demand' : 'Provisioned (5 read, 7 write)',
+            },
+      );
+    },
+  );
 
   it('refusal: the form kept with its values, the failure with its code and message above the buttons', async () => {
     engine.createAnswer = () => refused(400, 'ResourceInUseException', 'Table already exists: orders');
@@ -594,6 +648,8 @@ describe('sending', () => {
     expect(input('Partition key').value).toBe('customer');
     expect(input('Sort key').value).toBe('placed');
     expect(isDisabled(createButton())).toBe(false);
+    expect(engine.of('CreateTable')).toHaveLength(1);
+    expect(engine.of('DescribeTable')).toHaveLength(0);
   });
 
   it('a refusal of 501 or AccessDenied: their own words', async () => {

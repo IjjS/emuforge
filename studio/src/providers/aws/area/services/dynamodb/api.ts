@@ -659,9 +659,10 @@ export type StreamViewType = 'KEYS_ONLY' | 'NEW_IMAGE' | 'OLD_IMAGE' | 'NEW_AND_
 
 /**
  * The one `CreateTable` of "Create table": the keys and their definitions, and `PAY_PER_REQUEST` with no throughput or
- * `PROVISIONED` with both units. Rejects with the shared module's `RequestError`.
+ * `PROVISIONED` with both units. Returns the matching description if given. Rejects with the shared module's
+ * `RequestError`.
  */
-export async function createTable(endpoint: string, table: NewTable, signal: AbortSignal): Promise<void> {
+export async function createTable(endpoint: string, table: NewTable, signal: AbortSignal): Promise<Table | undefined> {
   const keys = [
     { ...table.partitionKey, role: 'HASH' as const },
     ...(table.sortKey === undefined ? [] : [{ ...table.sortKey, role: 'RANGE' as const }]),
@@ -697,11 +698,12 @@ export async function createTable(endpoint: string, table: NewTable, signal: Abo
       ? {}
       : { Tags: table.tags.map(({ key, value }) => ({ Key: key, Value: value })) }),
   });
-  await sendRequest(
+  const { TableDescription: description } = await sendRequest(
     OPERATIONS.createTable,
     (abortSignal) => dynamodbClient(endpoint).send(command, { abortSignal }),
     signal,
   );
+  return description?.TableName === table.name ? toTable(description, table.name) : undefined;
 }
 
 /** "Delete" / "Delete table": one `DeleteTable`; a protected table is sent too, and the emulator refuses it. */
