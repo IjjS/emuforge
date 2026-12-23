@@ -2,19 +2,17 @@ import type { Origin } from '@aws-sdk/client-cloudfront';
 import Button from '@cloudscape-design/components/button';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
-import ExpandableSection from '@cloudscape-design/components/expandable-section';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Toggle from '@cloudscape-design/components/toggle';
-import { useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { FixedField, NumberField, TextField } from './fields';
 import { CustomFields, S3BucketField, S3Fields, VpcFields } from './kind-fields';
 import { withReferenceRows } from './local-references';
-import { OriginRowSection } from './origin-row-section';
+import { OriginSection } from './origin-section';
 import {
   MAX_HEADERS,
   MAX_ORIGINS,
@@ -72,9 +70,10 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
     >
       <SpaceBetween size="l">
         {rows.map((row, index) => (
-          <OriginRowSection
+          <OriginSection
             key={row.key}
             headerText={`Origin ${index + 1}`}
+            defaultExpanded
             invalid={errors?.rows[row.key] !== undefined}
             headerActions={
               <SpaceBetween size="xs" direction="horizontal">
@@ -110,7 +109,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
               errors={errors?.rows[row.key]}
               onChange={(value) => handleRows(rows.map((each) => (each.key === row.key ? value : each)))}
             />
-          </OriginRowSection>
+          </OriginSection>
         ))}
         <FormField errorText={errors?.list}>
           <Button
@@ -137,8 +136,6 @@ function OriginFields(props: OriginFieldsProps) {
   const { row, errors, onChange } = props;
   const { origin, kind } = row;
   const shield = origin.OriginShield;
-  const [connectionOpen, setConnectionOpen] = useState(false);
-  const [headersOpen, setHeadersOpen] = useState(false);
   const handleField = <K extends keyof Origin>(field: K, value: Origin[K]) =>
     onChange(updateOrigin(row, withField(origin, field, value)));
 
@@ -177,19 +174,15 @@ function OriginFields(props: OriginFieldsProps) {
       {kind === 'custom' && <CustomFields {...props} />}
       {kind === 's3' && <S3Fields {...props} />}
       {kind === 'vpc' && <VpcFields {...props} />}
-      <ExpandableSection
+      <OriginSection
         headerText="Connection and Origin Shield"
-        expanded={
-          connectionOpen ||
-          Boolean(
-            errors?.attempts ||
-            errors?.connectionTimeout ||
-            errors?.responseTimeout ||
-            errors?.shield ||
-            errors?.shieldRegion,
-          )
-        }
-        onChange={({ detail }) => setConnectionOpen(detail.expanded)}
+        invalid={Boolean(
+          errors?.attempts ||
+          errors?.connectionTimeout ||
+          errors?.responseTimeout ||
+          errors?.shield ||
+          errors?.shieldRegion,
+        )}
       >
         <SpaceBetween size="m">
           <ColumnLayout columns={2}>
@@ -241,14 +234,10 @@ function OriginFields(props: OriginFieldsProps) {
             />
           )}
         </SpaceBetween>
-      </ExpandableSection>
-      <ExpandableSection
-        headerText="Custom headers"
-        expanded={headersOpen || Boolean(errors?.headers || errors?.headerRows)}
-        onChange={({ detail }) => setHeadersOpen(detail.expanded)}
-      >
+      </OriginSection>
+      <OriginSection headerText="Custom headers" invalid={Boolean(errors?.headers || errors?.headerRows)}>
         <CustomHeaders row={row} errors={errors} onChange={onChange} />
-      </ExpandableSection>
+      </OriginSection>
     </SpaceBetween>
   );
 }

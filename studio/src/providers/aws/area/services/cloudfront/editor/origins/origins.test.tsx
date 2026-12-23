@@ -1,7 +1,8 @@
 import type { Origin, OriginGroup, OriginGroups, Origins } from '@aws-sdk/client-cloudfront';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -455,7 +456,7 @@ describe('origins', () => {
     });
   });
 
-  it('reveals a collapsed origin and its connection error on submit while keeping valid rows collapsed', () => {
+  it('keeps a revealed origin and its connection section open after repair while valid rows stay collapsed', () => {
     const saved = mount(origins(primary, secondary));
     const first = screen.getByRole('button', { name: 'Origin 1' });
     const second = screen.getByRole('button', { name: 'Origin 2' });
@@ -478,9 +479,84 @@ describe('origins', () => {
     expect(saved).not.toHaveBeenCalled();
 
     enter('Connection attempts', '2');
+    expect(first).toHaveAttribute('aria-expanded', 'true');
+    expect(options).toHaveAttribute('aria-expanded', 'true');
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+    expect(field('Connection attempts').findError()).toBeNull();
+
+    openSection('Connection and Origin Shield');
+    expect(options).toHaveAttribute('aria-expanded', 'false');
+    click('Origin 1');
     expect(first).toHaveAttribute('aria-expanded', 'false');
     submit();
     expect(saved).toHaveBeenCalledOnce();
+  });
+
+  it('keeps focus and accepts continued domain typing in a collapsed origin revealed on submit', async () => {
+    const saved = mount(origins(primary, secondary));
+    enter('Origin domain', '', 1);
+    const section = screen.getByRole('button', { name: 'Origin 2' });
+    click('Origin 2');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+
+    submit();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(field('Origin domain', 1).findError()?.getElement()).toHaveTextContent('Enter an origin domain.');
+    expect(saved).not.toHaveBeenCalled();
+
+    const domain = within(screen.getByRole('group', { name: 'Origin 2' })).getByRole('textbox', {
+      name: 'Origin domain',
+    });
+    domain.focus();
+    const user = userEvent.setup();
+    await user.keyboard('x');
+    expect(field('Origin domain', 1).findError()).toBeNull();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(domain).toHaveFocus();
+    await user.keyboard('.example.test');
+    expect(domain).toHaveValue('x.example.test');
+    expect(domain).toHaveFocus();
+
+    click('Origin 2');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(primary, origin('secondary', 'x.example.test')),
+      OriginGroups: undefined,
+    });
+  });
+
+  it('keeps the revealed custom headers section open after repairing a header name', async () => {
+    const saved = mount(origins(primary));
+    click('Custom headers');
+    toggle('Set custom headers');
+    click('Add header');
+    const section = screen.getByRole('button', { name: 'Custom headers' });
+    click('Custom headers');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+
+    submit();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(field('Header name').findError()?.getElement()).toHaveTextContent('Enter a header name.');
+    expect(saved).not.toHaveBeenCalled();
+
+    const name = screen.getByRole('textbox', { name: 'Header name' });
+    name.focus();
+    await userEvent.keyboard('X-Example');
+    expect(field('Header name').findError()).toBeNull();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(name).toHaveFocus();
+
+    click('Custom headers');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins({
+        ...primary,
+        CustomHeaders: { Quantity: 1, Items: [{ HeaderName: 'X-Example', HeaderValue: '' }] },
+      }),
+      OriginGroups: undefined,
+    });
   });
 
   it.each([0, 1, 100, 101])('validates a collection of %i origins', (count) => {
@@ -756,7 +832,7 @@ describe('origin groups', () => {
     expect(saved).not.toHaveBeenCalled();
   });
 
-  it('reveals the renamed member in a collapsed group and restores its selection and collapse when the ID returns', () => {
+  it('restores the selection in a revealed group when the original ID returns and allows manual collapse', () => {
     const saved = mount(origins(primary, secondary), groups(group()));
     const section = screen.getByRole('button', { name: 'Origin group 1' });
     click('Origin group 1');
@@ -776,10 +852,11 @@ describe('origin groups', () => {
 
     click('Move origin 1 down');
     enter('Origin ID', 'primary', 1);
-    expect(section).toHaveAttribute('aria-expanded', 'false');
-    click('Origin group 1');
+    expect(section).toHaveAttribute('aria-expanded', 'true');
     expect(field('Primary origin').findError()).toBeNull();
     expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent(/primary.*example\.test/);
+    click('Origin group 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     submit();
     expect(saved).toHaveBeenCalledExactlyOnceWith({
       Origins: origins(secondary, primary),
@@ -803,7 +880,7 @@ describe('origin groups', () => {
     });
   });
 
-  it('reveals the removed ID in a collapsed group until replaced and preserves the valid and stored missing members', () => {
+  it('keeps a revealed group open and focused after keyboard repair of a removed member', () => {
     const stored = { ...group('unlisted'), Id: 'stored-group' };
     const saved = mount(origins(primary, secondary), groups(group(), stored));
     const section = screen.getByRole('button', { name: 'Origin group 1' });
@@ -828,11 +905,17 @@ describe('origin groups', () => {
     expect(saved).not.toHaveBeenCalled();
     expect(readChoices).not.toHaveBeenCalled();
 
-    choose('Primary origin', 'secondary');
-    expect(section).toHaveAttribute('aria-expanded', 'false');
-    click('Origin group 1');
-    expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent(/secondary.*spare\.test/);
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 });
+    const choices = screen.getByRole('listbox');
+    expect(choices).toHaveFocus();
+    fireEvent.keyDown(choices, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveTextContent(/secondary.*spare\.test/);
     expect(field('Primary origin').findError()).toBeNull();
+    click('Origin group 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     submit();
     expect(saved).toHaveBeenCalledExactlyOnceWith({
       Origins: origins(secondary),
