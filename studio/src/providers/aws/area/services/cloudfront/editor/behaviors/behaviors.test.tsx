@@ -286,6 +286,22 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
     click(edit ? 'Path behavior 1' : 'Add path behavior');
   }
 
+  it('shows a stored empty field-level encryption config as Not set and preserves it when saving', () => {
+    const starting = { ...CONFIG, FieldLevelEncryptionId: '' };
+    const { saved } = mount({ context, starting });
+    openPath(true);
+
+    const trigger = select('Field-level encryption config').findTrigger().getElement();
+    expect(trigger).toHaveTextContent('Not set');
+    expect(trigger).toHaveTextContent('Leaves this setting out of the request.');
+    submit();
+    expect(savedBehavior(saved, context)?.FieldLevelEncryptionId).toBe('');
+
+    choose('Compress', 'true');
+    submit();
+    expect(savedBehavior(saved, context)).toMatchObject({ FieldLevelEncryptionId: '', Compress: true });
+  });
+
   it.each([false, true])('offers the same required and optional fields and option descriptions (edit=%s)', (edit) => {
     mount({ context, ...(edit ? { starting: CONFIG } : {}) });
     openPath(edit);
