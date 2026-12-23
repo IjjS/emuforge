@@ -69,8 +69,15 @@ function entryCount(count: number) {
 function settingList(name: string, items: unknown[], count = items.length) {
   return (
     <>
-      <Box>{entryCount(count)}</Box>
-      {items.length > 0 ? (
+      <Box>
+        {entryCount(count)}
+        {items.length === 0 && count !== 0 && (
+          <Box variant="span" color="text-body-secondary">
+            {' · Items not returned'}
+          </Box>
+        )}
+      </Box>
+      {items.length > 0 && (
         <ol>
           {items.map((item: unknown, index) => (
             <li key={index}>
@@ -78,8 +85,6 @@ function settingList(name: string, items: unknown[], count = items.length) {
             </li>
           ))}
         </ol>
-      ) : (
-        count !== 0 && <Box>0 entries</Box>
       )}
     </>
   );
@@ -109,24 +114,41 @@ function settingValue(name: string, value: unknown): ReactNode {
       }
       return (
         <SpaceBetween size="xs">
-          {Array.isArray(Items) ? (
-            settingList(name, Items, count)
+          {Items === undefined || Array.isArray(Items) ? (
+            settingList(name, Items ?? [], count)
           ) : (
             <>
               {count !== undefined && <Box>{entryCount(count)}</Box>}
-              {(Items !== undefined || count !== 0) && settingValue(name, Items)}
+              {settingValue(name, Items)}
             </>
           )}
-          {fields.length > 0 && <Fields fields={fields} />}
+          {fields.length > 0 && (
+            <Box margin={{ left: 's' }}>
+              <Fields fields={fields} parent={name} />
+            </Box>
+          )}
         </SpaceBetween>
       );
     }
-    return <Fields fields={Object.entries(value)} />;
+    return (
+      <Box margin={{ left: 's' }}>
+        <Fields fields={Object.entries(value)} parent={name} />
+      </Box>
+    );
   }
   return '-';
 }
 
-function Fields({ fields }: { fields: Field[] }) {
+function settingLabel(name: string, parent?: string) {
+  if (parent !== undefined && name === 'Enabled') {
+    const context = parent === 'GrpcConfig' ? 'gRPC' : fieldLabel(parent);
+    return `${context} enabled`;
+  }
+  if (parent === 'Cookies' && name === 'Forward') return 'Cookie forwarding';
+  return fieldLabel(name);
+}
+
+function Fields({ fields, parent }: { fields: Field[]; parent?: string }) {
   if (fields.length === 0) return 'None';
   const simple: Field[] = [];
   const nested: Field[] = [];
@@ -134,7 +156,7 @@ function Fields({ fields }: { fields: Field[] }) {
     const [, value] = field;
     (value !== null && typeof value === 'object' ? nested : simple).push(field);
   }
-  const pair = ([name, value]: Field) => ({ label: fieldLabel(name), value: settingValue(name, value) });
+  const pair = ([name, value]: Field) => ({ label: settingLabel(name, parent), value: settingValue(name, value) });
 
   return (
     <SpaceBetween size="s">
@@ -178,17 +200,26 @@ export function DistributionConfiguration({ distribution }: { distribution: Dist
   const configurationSections: [title: string, fields: Field[]][] = config
     ? Object.entries(sections).map(([title, fields]) => [title, fields.map((field) => [field, config[field]])])
     : [];
-  if (signerSettings.length > 0) {
+  if (signerSettings.length > 0 && (hasActiveSigners || config === undefined)) {
     const title = hasActiveSigners ? 'Signers and key groups' : 'Security and certificates';
-    const section = configurationSections.find(([name]) => name === title);
-    if (section) section[1].push(...signerSettings);
-    else configurationSections.push([title, signerSettings]);
+    configurationSections.push([title, signerSettings]);
   }
   return (
     <>
       {config === undefined && <Container header={<Header variant="h2">Configuration</Header>}>-</Container>}
       {configurationSections.map(([title, fields]) => (
-        <Container key={title} header={<Header variant="h2">{title}</Header>}>
+        <Container
+          key={title}
+          header={<Header variant="h2">{title}</Header>}
+          footer={
+            config !== undefined &&
+            !hasActiveSigners &&
+            title === 'Security and certificates' &&
+            signerSettings.length > 0 ? (
+              <Fields fields={signerSettings} />
+            ) : undefined
+          }
+        >
           <Fields fields={fields} />
         </Container>
       ))}

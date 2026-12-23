@@ -459,10 +459,13 @@ it('renders complete settings grouped by purpose, retaining item precedence and 
   expect(behaviors).toMatch(/Default behavior.*\/z-priority\/\*.*\/a-last\/\*/);
   expect(origins).toMatch(/Origins3 entries/);
   expect(origins).toMatch(/Origin SSL protocols1 entry/);
+  expect(origins).toMatch(/Origin shieldOrigin shield enabledEnabled/);
   expect(behaviors).toMatch(/Allowed methods3 entriesGETHEADOPTIONSCached methods2 entriesGETHEAD/);
   expect(behaviors).toMatch(/Min TTL0/);
   expect(behaviors).toMatch(/Include bodyDisabled/);
-  expect(behaviors).toMatch(/gRPC configEnabled/);
+  expect(behaviors).toMatch(/gRPC configgRPC enabledEnabled/);
+  expect(behaviors).toMatch(/CookiesCookie forwardingwhitelist/);
+  expect(section('Logging and errors').findContent().getElement()).toHaveTextContent('LoggingLogging enabledEnabled');
   expect(screen.getByText('Anycast IP list ID')).toBeVisible();
   expect(screen.getByText('CloudFront default certificate')).toBeVisible();
   expect(screen.getByText('ACM certificate ARN')).toBeVisible();
@@ -472,10 +475,16 @@ it('renders complete settings grouped by purpose, retaining item precedence and 
   expect(screen.queryByText('Items')).not.toBeInTheDocument();
 });
 
-it('shows empty collections once and keeps the returned count when it differs from the listed items', async () => {
+it('shows empty collections once and keeps the returned count when items differ or are missing', async () => {
   read.mockResolvedValueOnce(
     distribution(
-      { Aliases: { Quantity: 7, Items: ['one.alias.invalid'] }, OriginGroups: { Quantity: 0 } },
+      {
+        Aliases: { Quantity: 7, Items: ['one.alias.invalid'] },
+        Origins: { Quantity: 3, Items: [] },
+        OriginGroups: { Quantity: 0 },
+        CacheBehaviors: { Quantity: 2 },
+        Logging: { Enabled: false },
+      },
       {
         AliasICPRecordals: [],
         ActiveTrustedKeyGroups: { Enabled: false, Quantity: 0, Items: [] },
@@ -486,13 +495,18 @@ it('shows empty collections once and keeps the returned count when it differs fr
   await screen.findByText('one.alias.invalid');
   const general = section('General').findContent().getElement();
   const origins = section('Origins and failover').findContent().getElement();
-  const security = section('Security and certificates').findContent().getElement();
+  const behaviors = section('Cache behaviors').findContent().getElement();
+  const signers = present(section('Security and certificates').findFooter(), 'Signer settings').getElement();
   expect(general).toHaveTextContent('Alternate domain names7 entriesone.alias.invalid');
+  expect(origins).toHaveTextContent('Origins3 entries · Items not returned');
   expect(origins).toHaveTextContent('Failover groups0 entries');
   expect(within(origins).getAllByText('0 entries')).toHaveLength(1);
-  expect(security).toHaveTextContent('Alias ICP recordals0 entries');
-  expect(within(security).getAllByText('0 entries')).toHaveLength(1);
-  expect(security).toHaveTextContent('Active trusted key groups0 entries · Disabled');
+  expect(behaviors).toHaveTextContent('Path behaviors2 entries · Items not returned');
+  expect(within(behaviors).queryByText('0 entries')).not.toBeInTheDocument();
+  expect(signers).toHaveTextContent('Alias ICP recordals0 entries');
+  expect(within(signers).getAllByText('0 entries')).toHaveLength(1);
+  expect(signers).toHaveTextContent('Active trusted key groups0 entries · Disabled');
+  expect(section('Logging and errors').findContent().getElement()).toHaveTextContent('LoggingLogging enabledDisabled');
   expect(screen.queryByText('None')).not.toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Signers and key groups' })).not.toBeInTheDocument();
 });
@@ -501,10 +515,13 @@ it('keeps a returned inactive signer state and count together in Security', asyn
   read.mockResolvedValueOnce(distribution({}, { ActiveTrustedSigners: { Enabled: false, Quantity: 0 } }));
   renderApp(DETAIL);
   await screen.findByRole('heading', { name: 'Security and certificates' });
-  const security = section('Security and certificates').findContent().getElement();
-  expect(security).toHaveTextContent('Active trusted signers0 entries · Disabled');
-  expect(within(security).getAllByText('0 entries · Disabled')).toHaveLength(1);
-  expect(within(security).queryByText('Active trusted key groups')).not.toBeInTheDocument();
+  const security = section('Security and certificates');
+  const signers = present(security.findFooter(), 'Signer settings').getElement();
+  expect(security.findContent().getElement()).toHaveTextContent('Restrictions');
+  expect(security.findContent().getElement()).not.toHaveTextContent('Active trusted signers');
+  expect(signers).toHaveTextContent('Active trusted signers0 entries · Disabled');
+  expect(within(signers).getAllByText('0 entries · Disabled')).toHaveLength(1);
+  expect(within(signers).queryByText('Active trusted key groups')).not.toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Signers and key groups' })).not.toBeInTheDocument();
 });
 
