@@ -2,14 +2,14 @@ import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { fontFamilyBase, fontFamilyMonospace } from '@cloudscape-design/design-tokens';
-import { useState, type Ref } from 'react';
+import { applyTheme } from '@cloudscape-design/components/theming';
+import { fontFamilyMonospace } from '@cloudscape-design/design-tokens';
+import { useEffect, useState, type Ref } from 'react';
 
 import { documentErrorText, indentJson } from '../document-text';
 import { CopyDocument } from './copy-document';
 
-// Scope Cloudscape's font token to the textarea wrapper using the property in the published token.
-const TEXTAREA_FONT = { [fontFamilyBase.slice(4, fontFamilyBase.indexOf(','))]: fontFamilyMonospace };
+const textareaThemeClass = 'iam-document-textarea';
 
 interface DocumentEditorProps {
   label: string;
@@ -39,6 +39,14 @@ export function DocumentEditor({
   const [formatChecked, setFormatChecked] = useState(false);
   const fieldError = errorText ?? (formatChecked ? documentErrorText(value) : undefined);
 
+  useEffect(() => {
+    const { reset } = applyTheme({
+      selector: `.${textareaThemeClass}`,
+      theme: { tokens: { fontFamilyBase: fontFamilyMonospace } },
+    });
+    return reset;
+  }, []);
+
   const handleFormat = () => {
     const invalid = documentErrorText(value) !== undefined;
     setFormatChecked(invalid);
@@ -62,7 +70,7 @@ export function DocumentEditor({
         </SpaceBetween>
       }
     >
-      <div style={TEXTAREA_FONT}>
+      <div className={textareaThemeClass}>
         <Textarea
           ref={ref}
           value={value}
