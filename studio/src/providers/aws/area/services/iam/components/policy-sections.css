@@ -1,0 +1,5 @@
+.aws-iam-policy-document-section:focus-visible {
+  outline: var(--aws-iam-policy-focus-width) solid var(--aws-iam-policy-focus-color);
+  outline-offset: var(--aws-iam-policy-focus-offset);
+  border-radius: var(--aws-iam-policy-focus-radius);
+}
