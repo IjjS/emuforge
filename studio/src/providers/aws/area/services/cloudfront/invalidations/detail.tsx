@@ -121,7 +121,7 @@ function BatchView({ id, batch, connection }: { id: string; batch: string; conne
       header={
         <BatchHeader
           title={batch}
-          id={id}
+          id={parent.value?.found === false || read.parentMissing ? undefined : id}
           onRefresh={handleRefresh}
           refreshDisabled={parent.failure?.kind === 'not-implemented' || read.failure?.kind === 'not-implemented'}
         />

@@ -1,4 +1,3 @@
-import Alert from '@cloudscape-design/components/alert';
 import AttributeEditor from '@cloudscape-design/components/attribute-editor';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
@@ -22,11 +21,10 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import type { ScreenPageProps } from '../../../screens';
-import { MANAGE_WITH_API } from '../detail/messages';
 import { invalidationPath, invalidationsPath } from '../paths';
 import { useDistribution } from '../queries';
 import { createInvalidation, INVALIDATION_OPERATIONS } from './api';
-import { BatchHeader, ParentReadState } from './batch-layout';
+import { BatchHeader, ParentReadState, SpecializedDistributionNotice } from './batch-layout';
 import { useRetireInvalidationReads } from './queries';
 
 const PATH_CONSTRAINT = 'Start each path with / and use no spaces.';
@@ -146,7 +144,7 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
   } else if (!writable) {
     content = (
       <SpaceBetween size="s">
-        <Alert type="info">{MANAGE_WITH_API}</Alert>
+        <SpecializedDistributionNotice config={parent.value.distribution.DistributionConfig} />
         <Link href={returnTo} onFollow={follow}>
           Cancel
         </Link>
@@ -178,7 +176,7 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
           <Container header={<Header variant="h2">Paths</Header>}>
             <div inert={pending}>
               <FormField
-                constraintText={REQUIRED_PATH}
+                constraintText={`${REQUIRED_PATH} ${PATH_CONSTRAINT}`}
                 errorText={checked && !paths.length ? REQUIRED_PATH : undefined}
               >
                 <AttributeEditor
@@ -202,7 +200,6 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
                   definition={[
                     {
                       label: 'Path',
-                      constraintText: PATH_CONSTRAINT,
                       errorText: (path) => (checked ? pathError(path) : undefined),
                       control: (path, index) => (
                         <Input
@@ -213,6 +210,7 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
                             }
                           }}
                           ariaLabel={`Path ${String(index + 1)}`}
+                          placeholder="/assets/*"
                           value={path}
                           autoComplete={false}
                           spellcheck={false}
@@ -237,7 +235,7 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
       header={
         <BatchHeader
           title="Create invalidation"
-          id={id}
+          id={parent.value?.found === false ? undefined : id}
           onRefresh={parent.refresh}
           refreshDisabled={pending || discard || parent.failure?.kind === 'not-implemented'}
         />
