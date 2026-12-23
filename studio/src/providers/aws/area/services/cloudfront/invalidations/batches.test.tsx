@@ -253,6 +253,22 @@ it.each(routes)('opens $path with its R3 title, heading, ancestors, notice and a
   expect(crumbs).toEqual([['EmuForge', '/'], ['AWS', '/aws'], ['CloudFront', CLOUDFRONT_PATH], ...route.crumbs]);
 });
 
+it.each([
+  [LIST, 'link', 'Create invalidation'],
+  [CREATE, 'button', 'Create invalidation'],
+  [DETAIL, 'button', 'Copy distribution ID'],
+] as const)('links the header distribution ID to its encoded detail route from %s', async (path, role, name) => {
+  const { router } = renderApp(path);
+  await screen.findByRole(role, { name });
+  const description = screen.getByText('Distribution ID', { selector: 'p' });
+  const link = within(description).getByRole('link', { name: ID });
+  const target = `${DISTRIBUTIONS_PATH}/DIST%2F%252F`;
+  expect(link).toHaveAttribute('href', target);
+  fireEvent.click(link);
+  expect(await heading(ID)).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(target);
+});
+
 it('keeps the account Invalidations entry informational', async () => {
   const sdk = vi.mocked(CloudFrontClient.prototype.send);
   renderApp(`${CLOUDFRONT_PATH}/invalidations`);
