@@ -45,6 +45,7 @@ function BatchValues({ id, invalidation }: { id: string; invalidation: Invalidat
       <Container header={<Header variant="h2">Details</Header>}>
         <KeyValuePairs
           columns={3}
+          minColumnWidth={256}
           items={[
             { label: 'ID', value: <CopyValue label="ID" kind="name" value={invalidation.Id} none="-" /> },
             { label: 'Distribution ID', value: <CopyValue label="distribution ID" kind="name" value={id} /> },

@@ -625,13 +625,14 @@ it.each(['/contains spaces', 'missing-slash'])(
   async (path) => {
     await openCreate();
     const row = present(createWrapper().findAttributeEditor()?.findRows()[0], 'path row').getElement();
-    const groupConstraint = screen.getByText(`Enter at least one path. ${CONSTRAINT}`);
+    const groupConstraint = screen.getByText(`Enter at least one path. ${CONSTRAINT}`, { exact: false });
     expect(within(row).queryByText(CONSTRAINT)).not.toBeInTheDocument();
-    expect(field()).toHaveAttribute('placeholder', '/assets/*');
+    expect(groupConstraint.compareDocumentPosition(row)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(field()).toHaveAccessibleDescription(expect.stringContaining('/* matches all paths.'));
     enter(path);
     press('Create invalidation');
     expect(within(row).getByText(CONSTRAINT)).toBeInTheDocument();
-    expect(groupConstraint).toBeInTheDocument();
+    expect(field()).toHaveAccessibleDescription(expect.stringContaining('/* matches all paths.'));
     expect(field()).toHaveValue(path);
     expect(createBatch).not.toHaveBeenCalled();
   },
