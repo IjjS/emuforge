@@ -6,6 +6,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { nameIdentity } from '../../../components/name-identity';
@@ -13,7 +14,7 @@ import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import { CloudFrontReadFailure } from '../list/read-failure';
 import { MAX_CLOUDFRONT_TAGS, TAG_LIMIT_MESSAGE } from '../tag-fields/validation';
-import { DETAIL_OPERATIONS } from './api';
+import { DETAIL_OPERATIONS, type DistributionTag } from './api';
 import type { DetailAction } from './detail-action-dialog';
 import type { useDistributionMonitoring, useDistributionTags } from './queries';
 
@@ -38,6 +39,22 @@ export function DistributionTags({
 }: SectionProps & { arn: string | undefined; read: ReturnType<typeof useDistributionTags> }) {
   const tags = read.value;
   const showTagActions = writable && tags !== undefined && tags.length > 0;
+  const tagSection = useRef<HTMLDivElement>(null);
+  const [stackActions, setStackActions] = useState(false);
+
+  useLayoutEffect(() => {
+    const section = tagSection.current;
+    if (!section || !showTagActions) return;
+
+    // Leave room for the value beside the 24ch key and the 16ch actions column.
+    const measure = () => setStackActions(section.clientWidth < 480);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [showTagActions]);
+
   const saveUnavailable = unavailableReason(DETAIL_OPERATIONS.saveTag, unavailable);
   const removeUnavailable = unavailableReason(DETAIL_OPERATIONS.removeTag, unavailable);
   const addUnavailable =
@@ -81,55 +98,62 @@ export function DistributionTags({
     );
   }
 
+  const tagActions = (tag: DistributionTag) => (
+    <SpaceBetween size="xs">
+      <Button
+        variant="inline-link"
+        ariaLabel={`Edit tag ${nameIdentity(tag.key)}`}
+        disabled={saveUnavailable !== undefined}
+        disabledReason={saveUnavailable}
+        onClick={() => onAction({ kind: 'edit-tag', tag })}
+      >
+        Edit tag
+      </Button>
+      <Button
+        variant="inline-link"
+        ariaLabel={`Remove tag ${nameIdentity(tag.key)}`}
+        disabled={removeUnavailable !== undefined}
+        disabledReason={removeUnavailable}
+        onClick={() => onAction({ kind: 'remove-tag', tag })}
+      >
+        Remove tag
+      </Button>
+    </SpaceBetween>
+  );
+
   return (
-    <Table
-      ariaLabels={{ tableLabel: 'Tags' }}
-      header={header}
-      items={tags}
-      trackBy="key"
-      empty={<Box textAlign="center">No tags for this distribution.</Box>}
-      stickyColumns={{ last: showTagActions ? 1 : 0 }}
-      columnDefinitions={[
-        { id: 'key', header: 'Key', minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
-        {
-          id: 'value',
-          header: 'Value',
-          cell: ({ value }) => <ValueText kind="text" value={value} none={value === undefined ? '-' : undefined} />,
-        },
-        ...(showTagActions
-          ? [
-              {
-                id: 'actions',
-                header: 'Actions',
-                width: '16ch',
-                minWidth: '16ch',
-                cell: (tag: (typeof tags)[number]) => (
-                  <SpaceBetween size="xs">
-                    <Button
-                      variant="inline-link"
-                      ariaLabel={`Edit tag ${nameIdentity(tag.key)}`}
-                      disabled={saveUnavailable !== undefined}
-                      disabledReason={saveUnavailable}
-                      onClick={() => onAction({ kind: 'edit-tag', tag })}
-                    >
-                      Edit tag
-                    </Button>
-                    <Button
-                      variant="inline-link"
-                      ariaLabel={`Remove tag ${nameIdentity(tag.key)}`}
-                      disabled={removeUnavailable !== undefined}
-                      disabledReason={removeUnavailable}
-                      onClick={() => onAction({ kind: 'remove-tag', tag })}
-                    >
-                      Remove tag
-                    </Button>
-                  </SpaceBetween>
-                ),
-              },
-            ]
-          : []),
-      ]}
-    />
+    <div ref={tagSection}>
+      <Table
+        ariaLabels={{ tableLabel: 'Tags' }}
+        header={header}
+        items={tags}
+        trackBy="key"
+        empty={<Box textAlign="center">No tags for this distribution.</Box>}
+        columnDefinitions={[
+          { id: 'key', header: 'Key', minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
+          {
+            id: 'value',
+            header: 'Value',
+            cell: (tag) => {
+              const value = (
+                <ValueText kind="text" value={tag.value} none={tag.value === undefined ? '-' : undefined} />
+              );
+              return showTagActions && stackActions ? (
+                <SpaceBetween size="xs">
+                  {value}
+                  {tagActions(tag)}
+                </SpaceBetween>
+              ) : (
+                value
+              );
+            },
+          },
+          ...(showTagActions && !stackActions
+            ? [{ id: 'actions', header: 'Actions', width: '16ch', minWidth: '16ch', cell: tagActions }]
+            : []),
+        ]}
+      />
+    </div>
   );
 }
 
