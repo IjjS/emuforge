@@ -5,9 +5,14 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
-import { spaceScaledXs } from '@cloudscape-design/design-tokens';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useEffect, useState } from 'react';
+import {
+  borderWidthCard,
+  colorBorderDividerDefault,
+  spaceScaledM,
+  spaceScaledXs,
+} from '@cloudscape-design/design-tokens';
+import { Fragment, useEffect, useState, type CSSProperties } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
@@ -25,6 +30,13 @@ import { PolicyDocument } from './policy-document';
 /** Why "Edit trust policy" is unavailable for a service-linked role (requirement, "EmuForge's own text"). */
 export const SERVICE_LINKED_REASON =
   "The emulator does not let a service-linked role's policies or trust policy be changed.";
+
+const TRUST_LIST_STYLE = {
+  '--aws-iam-principal-gap': spaceScaledXs,
+  '--aws-iam-statement-gap': spaceScaledM,
+  '--aws-iam-statement-divider-color': colorBorderDividerDefault,
+  '--aws-iam-statement-divider-width': borderWidthCard,
+} as CSSProperties;
 
 export interface TrustTabProps {
   role: Role;
@@ -61,29 +73,30 @@ export function TrustTab({ role, connection, roleMissing = false, onDialogOpen }
         {statements.length === 0 ? (
           <Box variant="p">{NO_VALUE}</Box>
         ) : (
-          <SpaceBetween size="m" nativeAttributes={{ role: 'list', 'aria-label': 'Trusted entities' }}>
+          <ul className="aws-iam-trusted-entities" role="list" aria-label="Trusted entities" style={TRUST_LIST_STYLE}>
             {statements.map(({ principals, hasCondition }, statementIndex) => (
-              <SpaceBetween key={statementIndex} size="xs" nativeAttributes={{ role: 'group' }}>
-                {principals.map((principal, principalIndex) => {
+              <Fragment key={statementIndex}>
+                {principals.map(({ prefix, value }, principalIndex) => {
                   const last = statementIndex === statements.length - 1 && principalIndex === principals.length - 1;
                   return (
-                    <div
+                    <li
                       className="aws-iam-trusted-principal"
                       key={principalIndex}
-                      role="listitem"
-                      style={{ columnGap: spaceScaledXs }}
+                      data-statement-start={statementIndex > 0 && principalIndex === 0 ? '' : undefined}
+                      data-has-condition={hasCondition ? '' : undefined}
                     >
-                      <ValueText
-                        kind="text"
-                        value={serviceLinked && last ? `${principal} (Service-linked role)` : principal}
-                      />
+                      <span className="aws-area-value">
+                        <ValueText kind="text" value={prefix} />
+                        <ValueText kind={value.startsWith('arn:') ? 'address' : 'text'} value={value} />
+                        {serviceLinked && last && <ValueText kind="text" value=" (Service-linked role)" />}
+                      </span>
                       {hasCondition && <Badge>Has condition</Badge>}
-                    </div>
+                    </li>
                   );
                 })}
-              </SpaceBetween>
+              </Fragment>
             ))}
-          </SpaceBetween>
+          </ul>
         )}
       </Container>
       <Container

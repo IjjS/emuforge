@@ -3,9 +3,27 @@
   display: inline;
 }
 
-/* Reserve the badge's space before wrapping a principal that spans more than one line. */
-.aws-iam-trusted-principal {
+/* A statement boundary separates its principals visually without inserting another list item. */
+.aws-iam-trusted-entities {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.aws-iam-trusted-principal + .aws-iam-trusted-principal {
+  margin-block-start: var(--aws-iam-principal-gap);
+}
+
+.aws-iam-trusted-principal[data-statement-start] {
+  margin-block-start: var(--aws-iam-statement-gap);
+  padding-block-start: var(--aws-iam-statement-gap);
+  border-block-start: var(--aws-iam-statement-divider-width) solid var(--aws-iam-statement-divider-color);
+}
+
+/* Keep the badge adjacent to the first line, and reserve its width when the principal wraps. */
+.aws-iam-trusted-principal[data-has-condition] {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(0, max-content) max-content;
+  column-gap: var(--aws-iam-principal-gap);
   align-items: start;
 }
