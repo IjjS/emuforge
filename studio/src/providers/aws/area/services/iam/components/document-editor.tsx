@@ -2,14 +2,10 @@ import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { fontFamilyBase, fontFamilyMonospace } from '@cloudscape-design/design-tokens';
 import { useState, type Ref } from 'react';
 
 import { documentErrorText, indentJson } from '../document-text';
 import { CopyDocument } from './copy-document';
-
-// Scope Cloudscape's font token to the textarea wrapper using the property in the published token.
-const TEXTAREA_FONT = { [fontFamilyBase.slice(4, fontFamilyBase.indexOf(','))]: fontFamilyMonospace };
 
 interface DocumentEditorProps {
   label: string;
@@ -62,20 +58,18 @@ export function DocumentEditor({
         </SpaceBetween>
       }
     >
-      <div style={TEXTAREA_FONT}>
-        <Textarea
-          ref={ref}
-          value={value}
-          onChange={({ detail }) => {
-            onChange(detail.value);
-          }}
-          disabled={disabled}
-          rows={rows}
-          resize="vertical"
-          spellcheck={false}
-          invalid={fieldError !== undefined}
-        />
-      </div>
+      <Textarea
+        ref={ref}
+        value={value}
+        onChange={({ detail }) => {
+          onChange(detail.value);
+        }}
+        disabled={disabled}
+        rows={rows}
+        resize="vertical"
+        spellcheck={false}
+        invalid={fieldError !== undefined}
+      />
     </FormField>
   );
 }
