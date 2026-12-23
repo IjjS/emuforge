@@ -212,15 +212,15 @@ function enter(label: string, value: string) {
 
 function choose(label: string, value: string, index = 0) {
   const control = select(label, index);
-  control.openDropdown();
-  control.selectOptionByValue(value);
+  act(() => control.openDropdown());
+  act(() => control.selectOptionByValue(value));
 }
 
 function chooseMany(label: string, values: readonly string[]) {
   const control = multi(label);
-  control.openDropdown();
-  for (const value of values) control.selectOptionByValue(value);
-  control.closeDropdown();
+  act(() => control.openDropdown());
+  for (const value of values) act(() => control.selectOptionByValue(value));
+  act(() => control.closeDropdown());
 }
 
 async function chooseHeld(label: string, value: string) {
@@ -232,14 +232,14 @@ async function chooseHeld(label: string, value: string) {
 
 function expectOptions(label: string, options: readonly string[], multiple = false) {
   const control = multiple ? multi(label) : select(label);
-  control.openDropdown();
+  act(() => control.openDropdown());
   const dropdown = control.findDropdown();
   expect(dropdown.findOptions()).toHaveLength(options.length);
   for (const value of options) {
     const description = dropdown.findOptionByValue(value)?.findDescription()?.getElement();
     expect(description).toHaveTextContent(value === '' ? 'Leaves this setting out of the request.' : /^Sends .+\.$/);
   }
-  control.closeDropdown();
+  act(() => control.closeDropdown());
 }
 
 function savedBehavior(saved: ReturnType<typeof mount>['saved'], context: Context) {
@@ -439,11 +439,11 @@ describe('path precedence and targets', () => {
     const control = select('Target origin or origin group');
     expect(control.findTrigger().getElement()).toHaveTextContent('primary');
     expect(control.findTrigger().getElement()).toHaveTextContent('example.test');
-    control.openDropdown();
+    act(() => control.openDropdown());
     expect(control.findDropdown().findOptionByValue('failover')?.findDescription()?.getElement()).toHaveTextContent(
       'primary → spare',
     );
-    control.selectOptionByValue('failover');
+    act(() => control.selectOptionByValue('failover'));
     submit();
     expect(saved).toHaveBeenLastCalledWith({ ...CONFIG, TargetOriginId: 'failover' });
   });
