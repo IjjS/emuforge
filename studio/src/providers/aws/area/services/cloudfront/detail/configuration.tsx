@@ -1,3 +1,5 @@
+import './configuration.css';
+
 import type { Distribution, DistributionConfig } from '@aws-sdk/client-cloudfront';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
@@ -6,7 +8,7 @@ import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { colorBorderDividerDefault, spaceScaledXs } from '@cloudscape-design/design-tokens';
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 
 import { ValueText } from '../../../components/value-text';
 
@@ -52,12 +54,23 @@ function fieldLabel(name: string): string {
   );
 }
 
-function MaskedHeaderValue({ value }: { value: string }) {
+function MaskedHeaderValue({ value, headerNameId }: { value: string; headerNameId: string | undefined }) {
   const [visible, setVisible] = useState(false);
   return (
     <SpaceBetween size="xxs" direction="horizontal">
-      {visible ? <ValueText kind="name" value={value} /> : <span aria-label="Hidden value">••••••••</span>}
-      <Button variant="inline-link" onClick={() => setVisible((current) => !current)}>
+      {visible ? (
+        <ValueText kind="name" value={value} />
+      ) : (
+        <span>
+          <span aria-hidden="true">••••••••</span>
+          <span className="cloudfront-header-mask-text">Hidden value</span>
+        </span>
+      )}
+      <Button
+        variant="inline-link"
+        {...(headerNameId !== undefined && { ariaDescribedby: headerNameId })}
+        onClick={() => setVisible((current) => !current)}
+      >
         {visible ? 'Hide value' : 'Show value'}
       </Button>
     </SpaceBetween>
@@ -92,12 +105,12 @@ function settingList(name: string, items: unknown[], count = items.length) {
   );
 }
 
-function settingValue(name: string, value: unknown): ReactNode {
+function settingValue(name: string, value: unknown, headerNameId?: string): ReactNode {
   if (value === undefined || value === null || value === '') return '-';
   if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
   if (typeof value === 'number') return <ValueText kind="fixed" value={String(value)} />;
   if (typeof value === 'string') {
-    if (name === 'HeaderValue') return <MaskedHeaderValue value={value} />;
+    if (name === 'HeaderValue') return <MaskedHeaderValue value={value} headerNameId={headerNameId} />;
     return <ValueText kind={name === 'Comment' ? 'text' : 'name'} value={value} />;
   }
   if (Array.isArray(value)) return settingList(name, value);
@@ -152,6 +165,7 @@ function NestedFields({ fields, parent }: { fields: Field[]; parent: string }) {
 }
 
 function Fields({ fields, parent }: { fields: Field[]; parent?: string }) {
+  const id = useId();
   if (fields.length === 0) return 'None';
   const simple: Field[] = [];
   const nested: Field[] = [];
@@ -159,7 +173,14 @@ function Fields({ fields, parent }: { fields: Field[]; parent?: string }) {
     const [, value] = field;
     (value !== null && typeof value === 'object' ? nested : simple).push(field);
   }
-  const pair = ([name, value]: Field) => ({ label: settingLabel(name, parent), value: settingValue(name, value) });
+  const headerNameId = parent === 'CustomHeaders' && simple.some(([name]) => name === 'HeaderName') ? id : undefined;
+  const pair = ([name, value]: Field) => {
+    const renderedValue = settingValue(name, value, headerNameId);
+    return {
+      label: settingLabel(name, parent),
+      value: name === 'HeaderName' && headerNameId ? <span id={headerNameId}>{renderedValue}</span> : renderedValue,
+    };
+  };
 
   return (
     <SpaceBetween size="s">
