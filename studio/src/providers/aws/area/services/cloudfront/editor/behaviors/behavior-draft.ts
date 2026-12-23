@@ -8,8 +8,13 @@ import type {
 
 import type { ChoiceOption } from '../../../../components/use-paged-choices';
 import { lambdaParentArn } from '../../choices/sources';
-import { createOriginGroupsDraft, originTargetOptions, type OriginGroupsDraft } from '../origins/groups-draft';
-import { createOriginsDraft, type OriginsDraft } from '../origins/origins-draft';
+import {
+  localReferenceStatus,
+  originTargetOptions,
+  type OriginGroupsDraft,
+  type OriginsDraft,
+  type UnavailableReferences,
+} from '../origins';
 
 export const MAX_PATH_BEHAVIORS = 74;
 export const MAX_FORWARD_NAMES = 10;
@@ -19,13 +24,16 @@ export const REPLACE_TARGET = 'Choose a replacement target for this behavior.';
 
 export interface BehaviorTargets {
   options: readonly ChoiceOption[];
-  starting: readonly ChoiceOption[];
+  currentIds: ReadonlySet<string>;
+  unavailableIds: UnavailableReferences;
 }
 
 export function behaviorTargets(origins: OriginsDraft, groups: OriginGroupsDraft): BehaviorTargets {
+  const options = originTargetOptions(origins, groups);
   return {
-    options: originTargetOptions(origins, groups),
-    starting: originTargetOptions(createOriginsDraft(origins.starting), createOriginGroupsDraft(groups.starting)),
+    options,
+    currentIds: new Set(options.map(({ value }) => value)),
+    unavailableIds: new Map([...origins.unavailableIds, ...groups.unavailableIds]),
   };
 }
 
@@ -143,13 +151,12 @@ export function pathBehaviorsOutput({ rows, starting }: PathBehaviorsDraft): Cac
 }
 
 export function targetStatus(draft: BehaviorDraft, targets: BehaviorTargets) {
-  const id = draft.behavior.TargetOriginId;
-  if (id === undefined) return 'unset';
-  if (targets.options.some(({ value }) => value === id)) return 'current';
-  if (id === draft.starting?.TargetOriginId && !targets.starting.some(({ value }) => value === id)) {
-    return 'missing-stored';
-  }
-  return 'removed';
+  return localReferenceStatus(
+    draft.behavior.TargetOriginId,
+    draft.starting?.TargetOriginId,
+    targets.currentIds,
+    targets.unavailableIds,
+  );
 }
 
 export function lambdaStartingVersion(draft: BehaviorDraft, key: string): string | undefined {

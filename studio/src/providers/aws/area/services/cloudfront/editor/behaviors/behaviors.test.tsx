@@ -17,7 +17,7 @@ import { NOT_IN_LIST } from '../../../../components/choice-select';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import type { ChoiceOption } from '../../../../components/use-paged-choices';
 import type { HeldChoiceSource } from '../../choices/sources';
-import { createOriginGroupsDraft, createOriginsDraft } from '../origins';
+import { createOriginGroupsDraft, createOriginsDraft, withReferenceRows } from '../origins';
 import { addPathBehavior, counted, MAX_PATH_BEHAVIORS } from './behavior-draft';
 import {
   behaviorTargets,
@@ -456,7 +456,7 @@ describe('path precedence and targets', () => {
   });
 
   it('locks the target until an origin or group is entered', () => {
-    mount({ choices: { options: [], starting: [] } });
+    mount({ choices: behaviorTargets(createOriginsDraft(), createOriginGroupsDraft()) });
     expect(screen.getByText('Choose an origin or origin group first.')).toBeVisible();
     expect(select('Target origin or origin group').findTrigger().getElement()).toBeDisabled();
   });
@@ -475,38 +475,121 @@ describe('path precedence and targets', () => {
     expect(saved).toHaveBeenLastCalledWith({ ...CONFIG, TargetOriginId: 'failover' });
   });
 
-  it('flags only a removed group reference, retains its ID visibly and restores it when the group returns', () => {
+  it('clears the path target on a group rename and restores it when the starting ID returns', () => {
     const { saved, setTargets } = mount({ context: 'path', paths: counted([first, second]) });
+    click('Path behavior 1');
     click('Path behavior 2');
-    setTargets(behaviorTargets(origins, { ...groups, rows: [] }));
-    const invalid = screen.getByText('Choose a replacement target for this behavior.');
-    expect(invalid).toBeVisible();
-    expect(select('Target origin or origin group', 0).findTrigger().getElement()).toHaveTextContent('failover');
+    const trigger = select('Target origin or origin group', 0).findTrigger().getElement();
+    expect(trigger).toHaveTextContent('failover');
+
+    const renamed = withReferenceRows(
+      groups,
+      groups.rows.map((row) => ({ ...row, group: { ...row.group, Id: 'renamed-group' } })),
+      ({ group }) => group.Id,
+    );
+    setTargets(behaviorTargets(origins, renamed));
+    expect(trigger).toHaveTextContent(/^Choose a target$/);
+    expect(screen.getByText('Choose a replacement target for this behavior.')).toBeVisible();
     expect(select('Target origin or origin group', 1).findTrigger().getElement()).toHaveTextContent('spare');
     submit();
     expect(saved).not.toHaveBeenCalled();
-    setTargets(targets);
+
+    setTargets(
+      behaviorTargets(
+        origins,
+        withReferenceRows(renamed, groups.rows, ({ group }) => group.Id),
+      ),
+    );
+    expect(trigger).toHaveTextContent('failover');
+    expect(trigger).toHaveTextContent('primary → spare');
     expect(screen.queryByText('Choose a replacement target for this behavior.')).toBeNull();
     submit();
     expect(saved).toHaveBeenLastCalledWith(counted([first, second]));
   });
 
-  it('requires replacement on an origin rename and keeps the choice on a domain change', () => {
-    const { saved, setTargets } = mount({ starting: CONFIG });
-    const row = origins.rows[0];
-    if (row === undefined) throw new Error('Missing starting origin');
-    setTargets(behaviorTargets({ ...origins, rows: [{ ...row, origin: { ...origin, Id: 'renamed' } }] }, groups));
-    expect(screen.getByText('Choose a replacement target for this behavior.')).toBeVisible();
-    choose('Target origin or origin group', 'renamed');
+  it('keeps only the removed group target flagged in the path behaviors until replaced', () => {
+    const missing = { ...second, PathPattern: '/external/*', TargetOriginId: 'external' };
+    const { saved, setTargets } = mount({ context: 'path', paths: counted([first, second, missing]) });
+    click('Path behavior 2');
+    click('Path behavior 3');
     setTargets(
       behaviorTargets(
-        { ...origins, rows: [{ ...row, origin: { Id: 'renamed', DomainName: 'changed.test' } }] },
-        groups,
+        origins,
+        withReferenceRows(groups, [], ({ group }) => group.Id),
       ),
     );
-    expect(select('Target origin or origin group').findTrigger().getElement()).toHaveTextContent('changed.test');
+    expect(screen.getByText('Choose a replacement target for this behavior.')).toBeVisible();
+    const trigger = select('Target origin or origin group', 0).findTrigger().getElement();
+    expect(trigger).toBeVisible();
+    expect(trigger).toHaveTextContent('failover');
+    expect(trigger).toHaveTextContent('No longer a target of this distribution');
+    expect(select('Target origin or origin group', 1).findTrigger().getElement()).toHaveTextContent('spare');
+    const stored = select('Target origin or origin group', 2).findTrigger().getElement();
+    expect(stored).toHaveTextContent('external');
+    expect(stored).toHaveTextContent(NOT_IN_LIST);
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+
+    choose('Target origin or origin group', 'primary');
+    expect(screen.queryByText('Choose a replacement target for this behavior.')).toBeNull();
+    submit();
+    expect(saved).toHaveBeenLastCalledWith(counted([{ ...first, TargetOriginId: 'primary' }, second, missing]));
+  });
+
+  it('clears and restores the default target on an origin rename and keeps the choice on a domain change', () => {
+    const { saved, setTargets } = mount({ starting: CONFIG });
+    const updatePrimary = (draft: typeof origins, id: string, domain: string) =>
+      withReferenceRows(
+        draft,
+        draft.rows.map((row, index) => (index === 0 ? { ...row, origin: { Id: id, DomainName: domain } } : row)),
+        ({ origin }) => origin.Id,
+      );
+    const renamed = updatePrimary(origins, 'renamed', 'example.test');
+    const trigger = select('Target origin or origin group').findTrigger().getElement();
+    expect(trigger).toHaveTextContent('primary');
+
+    setTargets(behaviorTargets(renamed, groups));
+    expect(trigger).toHaveTextContent(/^Choose a target$/);
+    expect(screen.getByText('Choose a replacement target for this behavior.')).toBeVisible();
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+
+    setTargets(behaviorTargets(updatePrimary(renamed, 'primary', 'example.test'), groups));
+    expect(trigger).toHaveTextContent('primary');
+    expect(trigger).toHaveTextContent('example.test');
+    expect(screen.queryByText('Choose a replacement target for this behavior.')).toBeNull();
+    submit();
+    expect(saved).toHaveBeenLastCalledWith(CONFIG);
+
+    setTargets(behaviorTargets(renamed, groups));
+    choose('Target origin or origin group', 'renamed');
+    setTargets(behaviorTargets(updatePrimary(renamed, 'renamed', 'changed.test'), groups));
+    expect(trigger).toHaveTextContent('renamed');
+    expect(trigger).toHaveTextContent('changed.test');
     submit();
     expect(saved).toHaveBeenLastCalledWith({ ...CONFIG, TargetOriginId: 'renamed' });
+  });
+
+  it('keeps a removed default target flagged and blocks saving until replaced', () => {
+    const { saved, setTargets } = mount({ starting: CONFIG });
+    const remaining = withReferenceRows(
+      origins,
+      origins.rows.filter(({ origin }) => origin.Id !== 'primary'),
+      ({ origin }) => origin.Id,
+    );
+    setTargets(behaviorTargets(remaining, groups));
+    const trigger = select('Target origin or origin group').findTrigger().getElement();
+    expect(trigger).toHaveTextContent('primary');
+    expect(trigger).toHaveTextContent('No longer a target of this distribution');
+    expect(screen.getByText('Choose a replacement target for this behavior.')).toBeVisible();
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+
+    choose('Target origin or origin group', 'spare');
+    expect(trigger).toHaveTextContent('spare');
+    expect(screen.queryByText('Choose a replacement target for this behavior.')).toBeNull();
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({ ...CONFIG, TargetOriginId: 'spare' });
   });
 
   it('retains an initially missing external choice until it is replaced', () => {

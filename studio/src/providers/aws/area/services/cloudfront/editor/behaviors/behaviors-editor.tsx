@@ -69,10 +69,13 @@ function BehaviorFields<T extends DefaultCacheBehavior>({
   const id = behavior.TargetOriginId;
   const status = targetStatus(draft, targets);
   const locked = targets.options.length === 0;
-  const targetError = status === 'removed' ? REPLACE_TARGET : errors.TargetOriginId;
+  const targetError = status === 'renamed' || status === 'removed' ? REPLACE_TARGET : errors.TargetOriginId;
+  const description = status === 'removed' ? 'No longer a target of this distribution' : NOT_IN_LIST;
+  // Keep the draft ID so a cleared selection can return with its original option.
   const target =
-    targets.options.find(({ value }) => value === id) ??
-    (id === undefined ? undefined : { value: id, label: id, description: NOT_IN_LIST });
+    id === undefined || status === 'renamed'
+      ? undefined
+      : (targets.options.find(({ value }) => value === id) ?? { value: id, label: id, description });
 
   function change<K extends keyof DefaultCacheBehavior>(field: K, value: DefaultCacheBehavior[K]) {
     onChange({ ...draft, behavior: withField<DefaultCacheBehavior, K>(behavior, field, value) as T });
@@ -170,8 +173,8 @@ function PathBehaviorRow({
 }: BehaviorEditorProps<CacheBehavior> & { index: number; actions: ReactNode }) {
   const [expanded, setExpanded] = useState(draft.starting === undefined);
   const { behavior } = draft;
-  const flagged = targetStatus(draft, props.targets) === 'removed';
-  const invalid = flagged || props.errors !== undefined;
+  const status = targetStatus(draft, props.targets);
+  const invalid = status === 'renamed' || status === 'removed' || props.errors !== undefined;
   return (
     <ExpandableSection
       headerText={`Path behavior ${index + 1}`}
