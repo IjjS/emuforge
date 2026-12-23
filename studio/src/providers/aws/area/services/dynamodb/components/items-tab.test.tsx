@@ -161,10 +161,7 @@ it.each([
   const form = within(screen.getByRole('form', { name: 'Read items' }));
   const run = () => fireEvent.click(form.getByRole('button', { name: 'Run' }));
   const headers = () =>
-    (itemsTable.findColumnHeaders() ?? [])
-      .map((header) => header.getElement())
-      .filter((header) => header.querySelector('input') === null)
-      .map((header) => header.textContent);
+    (itemsTable.findColumnHeaders() ?? []).slice(1).map((header) => header.getElement().textContent);
 
   expect(headers()).toEqual(['pk', 'sk', 'B', 'a', 'b', 'z']);
   if (target === 'index') {
