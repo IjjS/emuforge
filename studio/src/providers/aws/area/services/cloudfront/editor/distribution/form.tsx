@@ -6,7 +6,7 @@ import Form from '@cloudscape-design/components/form';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useNavigate } from 'react-router';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 
 import { type RequestFailure } from '../../../../../../../lib/aws/request';
 import { DiscardDialog } from '../../../../components/discard-dialog';
@@ -32,6 +32,7 @@ import {
 import { CONFIG_OPERATIONS, createDistribution, createTaggedDistribution, updateDistribution } from './api';
 import { configuration, contentKey, createDraft, validateDraft, type Draft } from './draft';
 import { useRetireWrittenDistributionReads } from './queries';
+import { revealError, validationFeedback } from './validation-feedback';
 
 export interface EditSnapshot {
   id: string;
@@ -108,9 +109,13 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
   const [discard, setDiscard] = useState(false);
   const [pending, setPending] = useState(false);
   const [tried, setTried] = useState(false);
+  const [invalidAttempt, setInvalidAttempt] = useState(0);
+  const [feedback, setFeedback] = useState<string>();
   const [conflict, setConflict] = useState(false);
   const [unsupported, setUnsupported] = useState<ReadonlySet<RequestFailure['operation']>>(() => new Set());
   const inFlight = useRef(false);
+  const fields = useRef<HTMLDivElement>(null);
+  const revealedAttempt = useRef(0);
   const retireFailure = useRef<() => void>(undefined);
   const submission = useRef<{ content: string; reference: string }>(undefined);
   const config = configuration(draft, edit?.config);
@@ -118,6 +123,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
   const unchangedEdit = edit !== undefined && !dirty;
   const targets = behaviorTargets(draft.origins, draft.groups);
   const validation = tried ? validateDraft(draft, targets) : undefined;
+  const invalid = validation?.invalid;
   const operation =
     edit !== undefined
       ? CONFIG_OPERATIONS.update
@@ -126,6 +132,34 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
         : CONFIG_OPERATIONS.createTagged;
   const blocked = unsupported.has(operation);
   const showUnchangedReason = unchangedEdit && !conflict && !blocked;
+
+  useEffect(() => {
+    const region = fields.current;
+    if (!invalid || !region) return;
+
+    let observer: MutationObserver | undefined;
+    const frame = requestAnimationFrame(() => {
+      const first = validationFeedback(region);
+      setFeedback(first?.text ?? 'Review the fields with errors.');
+      if (!first || revealedAttempt.current === invalidAttempt) return;
+
+      const reveal = () => {
+        if (revealError(first)) {
+          revealedAttempt.current = invalidAttempt;
+          observer?.disconnect();
+        }
+      };
+
+      // Validation opens invalid rows. Cloudscape clears their inert state in a passive effect.
+      observer = new MutationObserver(reveal);
+      observer.observe(region, { attributes: true, attributeFilter: ['inert'], subtree: true });
+      reveal();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [draft, invalid, invalidAttempt]);
 
   function change<K extends keyof Draft>(section: K, value: Draft[K]) {
     setDraft((current) => ({ ...current, [section]: value }));
@@ -148,7 +182,10 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
     if (inFlight.current || discard || blocked || conflict || unchangedEdit) return;
     setTried(true);
     const checked = validation ?? validateDraft(draft, targets);
-    if (checked.invalid) return;
+    if (checked.invalid) {
+      setInvalidAttempt((attempt) => attempt + 1);
+      return;
+    }
     if (endpoint === undefined) {
       handleFailure({ kind: 'engine-did-not-answer', operation });
       return;
@@ -214,7 +251,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
       <form onSubmit={(event) => void handleSubmit(event)} noValidate>
         <Form
           header={<DistributionFormHeader id={edit?.id} showEditGuidance={!conflict && !blocked} />}
-          errorText={validation?.invalid ? 'Review the fields with errors.' : undefined}
+          errorText={invalid ? feedback : undefined}
           actions={
             <SpaceBetween size="xs">
               {showUnchangedReason && (
@@ -260,7 +297,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
             </SpaceBetween>
           }
         >
-          <div inert={pending}>
+          <div ref={fields} inert={pending}>
             <SpaceBetween size="l">
               <OriginsEditor
                 draft={draft.origins}
