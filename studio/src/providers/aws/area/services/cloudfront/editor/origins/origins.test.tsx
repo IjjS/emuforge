@@ -531,9 +531,39 @@ describe('origins', () => {
     click('Move origin 1 down');
     expect(inputControl('Origin ID', 0)?.getInputValue()).toBe('secondary');
     expect(inputControl('Header value')?.findNativeInput().getElement()).toHaveAttribute('type', 'text');
+    expect(screen.getByRole('button', { name: 'Hide value for header 1' })).toHaveAccessibleDescription('Origin 2');
     submit();
     expect(saved).toHaveBeenCalledExactlyOnceWith({
       Origins: origins(secondary, withHeaders),
+      OriginGroups: undefined,
+    });
+  });
+
+  it('identifies repeated header actions by origin while keeping values masked independently', () => {
+    const first = origin('primary', 'example.test', { CustomHeaders: headers });
+    const second = origin('secondary', 'spare.test', {
+      CustomHeaders: { Quantity: 1, Items: [{ HeaderName: 'X-Spare', HeaderValue: 'spare value' }] },
+    });
+    const saved = mount(origins(first, second));
+    openSection('Custom headers', 0);
+    openSection('Custom headers', 1);
+    const firstValue = screen.getByDisplayValue('first value');
+    const spareValue = screen.getByDisplayValue('spare value');
+    expect(firstValue).toHaveAttribute('type', 'password');
+    expect(spareValue).toHaveAttribute('type', 'password');
+    expect(screen.getByRole('button', { name: 'Show value for header 1', description: 'Origin 1' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Show value for header 1', description: 'Origin 2' }));
+    expect(firstValue).toHaveAttribute('type', 'password');
+    expect(spareValue).toHaveAttribute('type', 'text');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide value for header 1', description: 'Origin 2' }));
+    expect(spareValue).toHaveAttribute('type', 'password');
+    expect(screen.getByRole('button', { name: 'Remove header 1', description: 'Origin 1' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove header 1', description: 'Origin 2' }));
+    expect(firstValue).toBeInTheDocument();
+    expect(spareValue).not.toBeInTheDocument();
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(first, { ...second, CustomHeaders: { Quantity: 0, Items: [] } }),
       OriginGroups: undefined,
     });
   });
@@ -641,10 +671,26 @@ describe('origins', () => {
     });
   });
 
-  it.each([0, 1, 100, 101])('validates a collection of %i origins', (count) => {
-    const draft = createOriginsDraft(origins(...Array.from({ length: count }, (_, index) => origin(String(index)))));
-    const valid = count === 1 || count === 100;
-    expect(validateOrigins(draft).list).toBe(valid ? undefined : 'Use 1 to 100 origins.');
+  it.each([
+    { count: 0, canAdd: true, canSave: false },
+    { count: 1, canAdd: true, canSave: true },
+    { count: 100, canAdd: false, canSave: true },
+    { count: 101, canAdd: false, canSave: false },
+  ])('checks the Add and submit boundaries with $count origins', ({ count, canAdd, canSave }) => {
+    const before = origins(...Array.from({ length: count }, (_, index) => origin(String(index + 1))));
+    const saved = mount(before);
+    const add = screen.getByRole('button', { name: 'Add origin' });
+    if (canAdd) expect(add).toBeEnabled();
+    else expect(add).toBeDisabled();
+
+    submit();
+    if (canSave) {
+      expect(screen.queryByText('Use 1 to 100 origins.')).not.toBeInTheDocument();
+      expect(saved).toHaveBeenCalledExactlyOnceWith({ Origins: before, OriginGroups: undefined });
+    } else {
+      expect(screen.getByText('Use 1 to 100 origins.')).toBeVisible();
+      expect(saved).not.toHaveBeenCalled();
+    }
   });
 
   it.each([10, 11])('enforces the 10-header limit with %i headers', (count) => {
@@ -700,16 +746,81 @@ describe('origins', () => {
     },
   );
 
-  it('shows R6 fields and no request-internal controls on a new or existing origin', () => {
-    mount(origins(primary));
-    click('Add origin');
-    for (const label of ['Origin ID', 'Origin kind', 'Origin domain', 'Origin path']) {
-      expect(field(label, 0)).toBeDefined();
-      expect(field(label, 1)).toBeDefined();
-    }
-    for (const label of ['Quantity', 'Items', 'Caller reference', 'Custom origin config', 'Origin access control ID']) {
-      expect(screen.queryByText(label, { exact: true })).toBeNull();
-    }
+  describe.each(['create', 'edit'] as const)('%s origin fields', (mode) => {
+    it.each([
+      {
+        kind: 'custom',
+        config: { CustomOriginConfig: { HTTPPort: 80, HTTPSPort: 443, OriginProtocolPolicy: 'https-only' } },
+        labels: [
+          'Origin domain',
+          'HTTP port',
+          'HTTPS port',
+          'Origin protocol policy',
+          'Origin SSL protocols',
+          'IP address type',
+          'Origin keepalive timeout (seconds)',
+          'Client certificate',
+        ],
+      },
+      {
+        kind: 's3',
+        config: { S3OriginConfig: { OriginAccessIdentity: '' } },
+        labels: ['S3 bucket', 'S3 origin access'],
+      },
+      {
+        kind: 'vpc',
+        config: { VpcOriginConfig: { VpcOriginId: 'vo-starting' } },
+        labels: ['Origin domain', 'VPC origin', 'Owner account ID', 'Origin keepalive timeout (seconds)'],
+      },
+    ] as const)('offers only the R6 fields for a $kind origin', ({ kind, config, labels }) => {
+      mount(mode === 'edit' ? origins({ ...primary, ...config }) : undefined);
+      if (mode === 'create') {
+        click('Add origin');
+        choose('Origin kind', kind);
+      }
+      if (kind === 'custom') toggle('Set origin SSL protocols');
+      openSection('Connection and Origin Shield');
+      choose('Origin Shield', 'true');
+      openSection('Custom headers');
+      toggle('Set custom headers');
+      click('Add header');
+
+      const expected = [
+        'Origin ID',
+        'Origin kind',
+        'Origin path',
+        'Origin read timeout (seconds)',
+        'Connection attempts',
+        'Connection timeout (seconds)',
+        'Response completion timeout (seconds)',
+        'Origin Shield',
+        'Origin Shield Region',
+        'Header name',
+        'Header value',
+        ...labels,
+      ];
+      const expectFields = (...extra: string[]) => {
+        const fieldLabels = createWrapper(document.body)
+          .findAllFormFields()
+          .flatMap((wrapper) => {
+            const label = wrapper.findLabel()?.getElement();
+            if (!label) return [];
+            expect(label).toBeVisible();
+            return [label.textContent?.trim()];
+          });
+        expect(fieldLabels.sort()).toEqual([...expected, ...extra].sort());
+      };
+      const sslToggle = screen.queryByRole('checkbox', { name: 'Set origin SSL protocols' });
+      if (kind === 'custom') expect(sslToggle).toBeVisible();
+      else expect(sslToggle).not.toBeInTheDocument();
+      expectFields();
+      if (kind === 's3') {
+        choose('S3 origin access', 'identity');
+        expectFields('Origin access identity');
+        choose('S3 origin access', 'control');
+        expectFields('S3 origin access control');
+      }
+    });
   });
 
   it('offers only the R6 fixed values and describes selection and omission', () => {
@@ -828,6 +939,47 @@ describe('origins', () => {
     submit();
     expect(saved).toHaveBeenLastCalledWith({ Origins: origins(before), OriginGroups: undefined });
   });
+
+  it.each([
+    {
+      kind: 'custom',
+      config: {
+        CustomOriginConfig: { HTTPPort: 80, HTTPSPort: 443, OriginProtocolPolicy: 'https-only', OriginReadTimeout: 30 },
+      },
+    },
+    {
+      kind: 'vpc',
+      config: {
+        VpcOriginConfig: { VpcOriginId: 'vo-starting', OwnerAccountId: '000000000000', OriginKeepaliveTimeout: 5 },
+      },
+    },
+  ] as const)(
+    'restores the opening $kind domain and config after a round trip through S3',
+    async ({ kind, config }) => {
+      readChoices.mockResolvedValue({ items: [item('replacement-bucket')] });
+      const before = origin('primary', 'Exact-Origin.example.test.', { ...config, OriginPath: '/assets' });
+      const saved = mount(origins(before));
+
+      choose('Origin kind', 's3');
+      await chooseHeld('S3 bucket', 'replacement-bucket');
+      submit();
+      expect(saved).toHaveBeenCalledExactlyOnceWith({
+        Origins: origins(
+          origin('primary', 'replacement-bucket.s3.amazonaws.com', {
+            OriginPath: '/assets',
+            S3OriginConfig: { OriginAccessIdentity: '' },
+          }),
+        ),
+        OriginGroups: undefined,
+      });
+
+      choose('Origin kind', kind);
+      expect(inputControl('Origin domain')?.getInputValue()).toBe(before.DomainName);
+      submit();
+      expect(saved).toHaveBeenCalledTimes(2);
+      expect(saved.mock.lastCall?.[0]).toStrictEqual({ Origins: origins(before), OriginGroups: undefined });
+    },
+  );
 });
 
 describe('origin groups', () => {

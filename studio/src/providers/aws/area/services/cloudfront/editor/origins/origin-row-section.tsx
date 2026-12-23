@@ -8,7 +8,7 @@ export function OriginRowSection({
   defaultExpanded = false,
   children,
 }: {
-  headerText: string;
+  headerText: ReactNode;
   headerActions?: ReactNode;
   invalid: boolean;
   defaultExpanded?: boolean;

@@ -7,7 +7,7 @@ import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Toggle from '@cloudscape-design/components/toggle';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { preserveStartingEmpty } from '../settings/settings-draft';
@@ -52,6 +52,7 @@ interface OriginsEditorProps {
 
 export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEditorProps) {
   const { rows } = draft;
+  const labelId = useId();
   const handleRows = (next: OriginRow[]) => onChange(withReferenceRows(draft, next, ({ origin }) => origin.Id));
   const handleMove = (index: number, offset: number) => {
     const moved = [...rows];
@@ -74,7 +75,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
         {rows.map((row, index) => (
           <OriginRowSection
             key={row.key}
-            headerText={`Origin ${index + 1}`}
+            headerText={<span id={`${labelId}-${row.key}`}>Origin {index + 1}</span>}
             defaultExpanded
             invalid={errors?.rows[row.key] !== undefined}
             headerActions={
@@ -107,6 +108,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
           >
             <OriginFields
               row={row}
+              originLabelId={`${labelId}-${row.key}`}
               connection={connection}
               errors={errors?.rows[row.key]}
               onChange={(value) => handleRows(rows.map((each) => (each.key === row.key ? value : each)))}
@@ -129,13 +131,14 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
 
 interface OriginFieldsProps {
   row: OriginRow;
+  originLabelId: string;
   connection: AreaConnection;
   errors: OriginErrors | undefined;
   onChange: (row: OriginRow) => void;
 }
 
 function OriginFields(props: OriginFieldsProps) {
-  const { row, errors, onChange } = props;
+  const { row, originLabelId, errors, onChange } = props;
   const { origin, kind } = row;
   const shield = origin.OriginShield;
   const handleField = <K extends keyof Origin>(field: K, value: Origin[K]) =>
@@ -238,13 +241,13 @@ function OriginFields(props: OriginFieldsProps) {
         </SpaceBetween>
       </OriginRowSection>
       <OriginRowSection headerText="Custom headers" invalid={Boolean(errors?.headers || errors?.headerRows)}>
-        <CustomHeaders row={row} errors={errors} onChange={onChange} />
+        <CustomHeaders row={row} originLabelId={originLabelId} errors={errors} onChange={onChange} />
       </OriginRowSection>
     </SpaceBetween>
   );
 }
 
-function CustomHeaders({ row, errors, onChange }: Omit<OriginFieldsProps, 'connection'>) {
+function CustomHeaders({ row, originLabelId, errors, onChange }: Omit<OriginFieldsProps, 'connection'>) {
   const { origin, headerKeys } = row;
   const headers = origin.CustomHeaders?.Items ?? [];
   return (
@@ -261,6 +264,7 @@ function CustomHeaders({ row, errors, onChange }: Omit<OriginFieldsProps, 'conne
             <HeaderFields
               key={headerKeys[index]}
               number={index + 1}
+              originLabelId={originLabelId}
               name={header.HeaderName}
               value={header.HeaderValue}
               errors={errors?.headerRows?.[index]}
@@ -318,6 +322,7 @@ function CustomHeaders({ row, errors, onChange }: Omit<OriginFieldsProps, 'conne
 
 function HeaderFields({
   number,
+  originLabelId,
   name,
   value,
   errors,
@@ -326,6 +331,7 @@ function HeaderFields({
   onRemove,
 }: {
   number: number;
+  originLabelId: string;
   name: string | undefined;
   value: string | undefined;
   errors: { name: string | undefined; value: string | undefined } | undefined;
@@ -344,6 +350,7 @@ function HeaderFields({
             variant="icon"
             iconName="remove"
             ariaLabel={`Remove header ${number}`}
+            ariaDescribedby={originLabelId}
             formAction="none"
             onClick={onRemove}
           />
@@ -367,6 +374,7 @@ function HeaderFields({
         variant="inline-link"
         formAction="none"
         ariaLabel={`${visible ? 'Hide' : 'Show'} value for header ${number}`}
+        ariaDescribedby={originLabelId}
         onClick={() => setVisible(!visible)}
       >
         {visible ? 'Hide value' : 'Show value'}
