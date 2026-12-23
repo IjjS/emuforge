@@ -414,8 +414,11 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
     expect(allowedMethods.compareDocumentPosition(clearAllowed)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(clearAllowed.compareDocumentPosition(cachedMethods)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(cachedMethods.compareDocumentPosition(clearCached)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const addHeader = screen.getByRole('button', { name: 'Add header name' });
+    const clearForwarded = screen.getByRole('button', { name: 'Clear forwarded values' });
+    expect(addHeader.compareDocumentPosition(clearForwarded)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
-    click('Clear forwarded values');
+    fireEvent.click(clearForwarded);
     click('Clear allowed methods');
     choose('gRPC', '');
     submit();
