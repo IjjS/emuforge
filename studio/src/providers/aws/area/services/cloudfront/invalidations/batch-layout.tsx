@@ -1,3 +1,5 @@
+import type { DistributionConfig } from '@aws-sdk/client-cloudfront';
+import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
@@ -10,6 +12,7 @@ import type { ReactNode } from 'react';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { NameText } from '../../../components/name-text';
 import { useFollow } from '../../../components/use-follow';
+import { distributionModeReason, MANAGE_WITH_API } from '../detail/messages';
 import { CloudFrontReadFailure } from '../list/read-failure';
 import { DISTRIBUTIONS_PATH } from '../paths';
 import type { useDistribution } from '../queries';
@@ -22,7 +25,7 @@ export function BatchHeader({
   action,
 }: {
   title: string;
-  id: string;
+  id?: string | undefined;
   onRefresh: () => void;
   refreshDisabled?: boolean | undefined;
   action?: ReactNode;
@@ -31,9 +34,11 @@ export function BatchHeader({
     <Header
       variant="h1"
       description={
-        <>
-          Distribution ID <NameText name={id} />
-        </>
+        id === undefined ? undefined : (
+          <>
+            Distribution ID <NameText name={id} />
+          </>
+        )
       }
       actions={
         <SpaceBetween direction="horizontal" size="xs">
@@ -44,6 +49,21 @@ export function BatchHeader({
     >
       <NameText name={title} />
     </Header>
+  );
+}
+
+export function SpecializedDistributionNotice({ config }: { config: DistributionConfig | undefined }) {
+  const reason = distributionModeReason(config);
+  return (
+    <Alert type="info">
+      <span>{MANAGE_WITH_API}</span>
+      {reason && (
+        <>
+          <br />
+          <span>{reason}</span>
+        </>
+      )}
+    </Alert>
   );
 }
 

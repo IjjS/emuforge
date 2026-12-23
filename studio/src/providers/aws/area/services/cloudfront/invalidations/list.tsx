@@ -1,5 +1,4 @@
 import type { InvalidationSummary } from '@aws-sdk/client-cloudfront';
-import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import ContentLayout from '@cloudscape-design/components/content-layout';
@@ -15,11 +14,11 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import { MANAGE_WITH_API } from '../detail/messages';
+import type { DistributionRead } from '../api';
 import { CloudFrontReadFailure } from '../list/read-failure';
 import { createInvalidationPath, invalidationPath } from '../paths';
 import { useDistribution } from '../queries';
-import { BatchHeader, MissingDistribution, ParentReadState } from './batch-layout';
+import { BatchHeader, MissingDistribution, ParentReadState, SpecializedDistributionNotice } from './batch-layout';
 import { useInvalidationListing } from './queries';
 
 function BatchLink({ id, batch }: { id: string; batch: string | undefined }) {
@@ -33,12 +32,24 @@ function BatchLink({ id, batch }: { id: string; batch: string | undefined }) {
   );
 }
 
-function BatchTable({ id, endpoint, connection }: { id: string; endpoint: string; connection: AreaConnection }) {
-  const listing = useInvalidationListing(endpoint, id);
-  if (listing.parentMissing) return <MissingDistribution id={id} />;
-
+function BatchTable({
+  id,
+  listing,
+  connection,
+}: {
+  id: string;
+  listing: ReturnType<typeof useInvalidationListing>;
+  connection: AreaConnection;
+}) {
   const columns: TableProps.ColumnDefinition<InvalidationSummary>[] = [
-    { id: 'id', header: 'ID', isRowHeader: true, cell: ({ Id }) => <BatchLink id={id} batch={Id} /> },
+    {
+      id: 'id',
+      header: 'ID',
+      isRowHeader: true,
+      // Reserve enough room for a 26-character batch ID and the cell padding.
+      minWidth: 'calc(26em + 32px)',
+      cell: ({ Id }) => <BatchLink id={id} batch={Id} />,
+    },
     {
       id: 'created',
       header: 'Created',
@@ -93,21 +104,30 @@ function BatchTable({ id, endpoint, connection }: { id: string; endpoint: string
   );
 }
 
-function ListView({ id, connection }: { id: string; connection: AreaConnection }) {
+function LoadedListView({
+  id,
+  connection,
+  endpoint,
+  distribution,
+  onRefresh,
+}: {
+  id: string;
+  connection: AreaConnection;
+  endpoint: string;
+  distribution: Extract<DistributionRead, { found: true }>;
+  onRefresh: () => void;
+}) {
   const follow = useFollow();
-  const endpoint = connection.engineOrigin;
-  const parent = useDistribution(endpoint, id);
+  const listing = useInvalidationListing(endpoint, id);
   return (
     <ContentLayout
       header={
         <BatchHeader
           title="Invalidations"
-          id={id}
-          onRefresh={parent.refresh}
-          refreshDisabled={parent.failure?.kind === 'not-implemented'}
+          id={listing.parentMissing ? undefined : id}
+          onRefresh={onRefresh}
           action={
-            parent.value?.found &&
-            parent.value.standard && (
+            distribution.standard && (
               <Button href={createInvalidationPath(id)} onFollow={follow} variant="primary">
                 Create invalidation
               </Button>
@@ -116,14 +136,46 @@ function ListView({ id, connection }: { id: string; connection: AreaConnection }
         />
       }
     >
-      {parent.value?.found && endpoint !== undefined ? (
-        <SpaceBetween size="l">
-          {!parent.value.standard && <Alert type="info">{MANAGE_WITH_API}</Alert>}
-          <BatchTable id={id} endpoint={endpoint} connection={connection} />
-        </SpaceBetween>
+      {listing.parentMissing ? (
+        <MissingDistribution id={id} />
       ) : (
-        <ParentReadState read={parent} id={id} connection={connection} />
+        <SpaceBetween size="l">
+          {!distribution.standard && (
+            <SpecializedDistributionNotice config={distribution.distribution.DistributionConfig} />
+          )}
+          <BatchTable id={id} listing={listing} connection={connection} />
+        </SpaceBetween>
       )}
+    </ContentLayout>
+  );
+}
+
+function ListView({ id, connection }: { id: string; connection: AreaConnection }) {
+  const endpoint = connection.engineOrigin;
+  const parent = useDistribution(endpoint, id);
+  if (parent.value?.found && endpoint !== undefined) {
+    return (
+      <LoadedListView
+        id={id}
+        connection={connection}
+        endpoint={endpoint}
+        distribution={parent.value}
+        onRefresh={parent.refresh}
+      />
+    );
+  }
+  return (
+    <ContentLayout
+      header={
+        <BatchHeader
+          title="Invalidations"
+          id={parent.value?.found === false ? undefined : id}
+          onRefresh={parent.refresh}
+          refreshDisabled={parent.failure?.kind === 'not-implemented'}
+        />
+      }
+    >
+      <ParentReadState read={parent} id={id} connection={connection} />
     </ContentLayout>
   );
 }

@@ -308,6 +308,7 @@ it.each([LIST, DETAIL, CREATE])('offers Distributions when the required parent i
   renderApp(path);
   expect(await screen.findByRole('link', { name: 'Go to Distributions' })).toHaveAttribute('href', DISTRIBUTIONS_PATH);
   expect(screen.getByRole('main')).toHaveTextContent(MISSING_PARENT);
+  expect(screen.queryByText('Distribution ID')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Create invalidation' })).not.toBeInTheDocument();
   expect(createBatch).not.toHaveBeenCalled();
 });
@@ -321,24 +322,26 @@ it('blocks creation when the successful read identifies a different parent', asy
   expect(createBatch).not.toHaveBeenCalled();
 });
 
-it.each([{ Staging: true }, { ConnectionMode: 'tenant-only' as const }])(
-  'keeps batches readable for %j and shows guidance in place of creation',
-  async (mode) => {
-    getParent.mockResolvedValue(parent(ID, { ...config, ...mode }));
-    listBatches.mockResolvedValue(listing([summary(BATCH)]));
-    const { router } = renderApp(LIST);
-    const row = await screen.findByRole('link', { name: BATCH });
-    expect(screen.getByText(GUIDANCE)).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Create invalidation' })).not.toBeInTheDocument();
-    fireEvent.click(row);
-    expect(await screen.findByText('external-reference')).toBeInTheDocument();
-    await act(() => router.navigate(CREATE));
-    expect(await screen.findByText(GUIDANCE)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', LIST);
-    expect(screen.queryByRole('button', { name: 'Create invalidation' })).not.toBeInTheDocument();
-    expect(createBatch).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  [{ Staging: true }, 'This is a staging distribution.'],
+  [{ ConnectionMode: 'tenant-only' as const }, 'This distribution is tenant-only.'],
+] as const)('keeps batches readable for %j and shows guidance in place of creation', async (mode, reason) => {
+  getParent.mockResolvedValue(parent(ID, { ...config, ...mode }));
+  listBatches.mockResolvedValue(listing([summary(BATCH)]));
+  const { router } = renderApp(LIST);
+  const row = await screen.findByRole('link', { name: BATCH });
+  expect(screen.getByText(GUIDANCE)).toBeInTheDocument();
+  expect(screen.getByText(reason)).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Create invalidation' })).not.toBeInTheDocument();
+  fireEvent.click(row);
+  expect(await screen.findByText('external-reference')).toBeInTheDocument();
+  await act(() => router.navigate(CREATE));
+  expect(await screen.findByText(GUIDANCE)).toBeInTheDocument();
+  expect(screen.getByText(reason)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', LIST);
+  expect(screen.queryByRole('button', { name: 'Create invalidation' })).not.toBeInTheDocument();
+  expect(createBatch).not.toHaveBeenCalled();
+});
 
 it('uses positive MaxItems, no initial marker and the parent ID for an empty first page', async () => {
   renderApp(LIST);
@@ -439,6 +442,7 @@ it.each([LIST, DETAIL])(
       DISTRIBUTIONS_PATH,
     );
     expect(screen.getByRole('main')).toHaveTextContent(MISSING_PARENT);
+    expect(screen.queryByText('Distribution ID')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Go to Invalidations' })).not.toBeInTheDocument();
   },
 );
@@ -617,14 +621,17 @@ it('requires at least one path and rejects a blank path row', async () => {
 });
 
 it.each(['/contains spaces', 'missing-slash'])(
-  'shows the path limit before entry and beside the error for %s',
+  'shows the path limit for the group and the error for %s in its row',
   async (path) => {
     await openCreate();
     const row = present(createWrapper().findAttributeEditor()?.findRows()[0], 'path row').getElement();
-    expect(within(row).getByText(CONSTRAINT)).toBeInTheDocument();
+    const groupConstraint = screen.getByText(`Enter at least one path. ${CONSTRAINT}`);
+    expect(within(row).queryByText(CONSTRAINT)).not.toBeInTheDocument();
+    expect(field()).toHaveAttribute('placeholder', '/assets/*');
     enter(path);
     press('Create invalidation');
-    expect(within(row).getAllByText(CONSTRAINT)).toHaveLength(2);
+    expect(within(row).getByText(CONSTRAINT)).toBeInTheDocument();
+    expect(groupConstraint).toBeInTheDocument();
     expect(field()).toHaveValue(path);
     expect(createBatch).not.toHaveBeenCalled();
   },
