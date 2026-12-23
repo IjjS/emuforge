@@ -8,6 +8,7 @@ import {
   ListCachePoliciesCommand,
   ListContinuousDeploymentPoliciesCommand,
   ListDistributionsCommand,
+  ListFieldLevelEncryptionConfigsCommand,
   ListTagsForResourceCommand,
   UpdateDistributionCommand,
   type DefaultCacheBehavior,
@@ -35,6 +36,7 @@ const DETAIL = distributionPath(ID);
 const ETAG = '"config/1+"';
 const POLICY = 'held-cache-policy';
 const DEPLOYMENT = 'held-deployment-policy';
+const ENCRYPTION = 'held-encryption-config';
 const INITIAL_COMMENT = 'From the configuration read';
 const CHANGED = 'Changed in Studio';
 const NO_TAGS = 'No tags for this distribution.';
@@ -74,7 +76,8 @@ type ReadCommand =
   | GetMonitoringSubscriptionCommand
   | ListDistributionsCommand
   | ListCachePoliciesCommand
-  | ListContinuousDeploymentPoliciesCommand;
+  | ListContinuousDeploymentPoliciesCommand
+  | ListFieldLevelEncryptionConfigsCommand;
 type WriteCommand = CreateDistributionCommand | CreateDistributionWithTagsCommand | UpdateDistributionCommand;
 const readParent = vi.fn<(input: GetDistributionCommand['input'], signal: AbortSignal) => Promise<unknown>>();
 const readConfig = vi.fn<(input: GetDistributionConfigCommand['input'], signal: AbortSignal) => Promise<unknown>>();
@@ -145,6 +148,9 @@ beforeEach(() => {
     }
     if (command instanceof ListContinuousDeploymentPoliciesCommand) {
       return { ContinuousDeploymentPolicyList: { Items: [{ ContinuousDeploymentPolicy: { Id: DEPLOYMENT } }] } };
+    }
+    if (command instanceof ListFieldLevelEncryptionConfigsCommand) {
+      return { FieldLevelEncryptionList: { Items: [{ Id: ENCRYPTION }], Quantity: 1 } };
     }
     if (
       command instanceof CreateDistributionCommand ||
@@ -763,6 +769,47 @@ it('disables Save and cancels Edit immediately after restoring explicitly empty 
   enter('Logging prefix', '');
   expect(save).toBeDisabled();
   expect(save).toHaveAccessibleDescription(NO_CHANGES);
+
+  press('Cancel');
+  expect(router.state.location.pathname).toBe(DETAIL);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('disables Save and cancels Edit immediately after reverting an empty origin path and encryption config', async () => {
+  readConfig.mockResolvedValueOnce(
+    configResponse({
+      ...snapshot,
+      Origins: { Quantity: 1, Items: [{ ...origin, OriginPath: '' }] },
+      DefaultCacheBehavior: {
+        ...present(snapshot.DefaultCacheBehavior, 'default cache behavior'),
+        FieldLevelEncryptionId: '',
+      },
+    }),
+  );
+  const { router } = await openEdit();
+  const user = userEvent.setup();
+  const save = button('Save changes');
+  const path = input('Origin path');
+  const encryptionLabel = 'Field-level encryption config';
+  const encryption = select(encryptionLabel).findTrigger().getElement();
+  expect(path).toHaveValue('');
+  expect(encryption).toHaveTextContent('Not set');
+  expect(save).toBeDisabled();
+
+  await user.type(path, '/assets');
+  expect(path).toHaveValue('/assets');
+  expect(save).toBeEnabled();
+  await user.clear(path);
+  expect(path).toHaveValue('');
+  expect(save).toBeDisabled();
+
+  await chooseHeld(encryptionLabel, ENCRYPTION);
+  expect(encryption).toHaveTextContent(ENCRYPTION);
+  expect(save).toBeEnabled();
+  await chooseHeld(encryptionLabel, '');
+  expect(encryption).toHaveTextContent('Not set');
+  expect(save).toBeDisabled();
 
   press('Cancel');
   expect(router.state.location.pathname).toBe(DETAIL);
