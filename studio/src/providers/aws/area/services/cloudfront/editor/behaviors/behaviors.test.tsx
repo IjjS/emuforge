@@ -124,7 +124,7 @@ type Context = 'default' | 'path';
 interface Fixture {
   context?: Context;
   starting?: DefaultCacheBehavior;
-  paths?: CacheBehaviors;
+  paths?: CacheBehaviors | undefined;
   pathValidation?: { editing: boolean };
   choices?: BehaviorTargets;
 }
