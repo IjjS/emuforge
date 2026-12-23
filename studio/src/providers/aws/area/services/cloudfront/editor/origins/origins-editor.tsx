@@ -14,6 +14,7 @@ import type { AreaConnection } from '../../../../components/emulator-line';
 import { FixedField, NumberField, TextField } from './fields';
 import { CustomFields, S3BucketField, S3Fields, VpcFields } from './kind-fields';
 import { withReferenceRows } from './local-references';
+import { OriginRowSection } from './origin-row-section';
 import {
   MAX_HEADERS,
   MAX_ORIGINS,
@@ -71,10 +72,10 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
     >
       <SpaceBetween size="l">
         {rows.map((row, index) => (
-          <ExpandableSection
+          <OriginRowSection
             key={row.key}
-            defaultExpanded
             headerText={`Origin ${index + 1}`}
+            invalid={errors?.rows[row.key] !== undefined}
             headerActions={
               <SpaceBetween size="xs" direction="horizontal">
                 <Button
@@ -109,7 +110,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
               errors={errors?.rows[row.key]}
               onChange={(value) => handleRows(rows.map((each) => (each.key === row.key ? value : each)))}
             />
-          </ExpandableSection>
+          </OriginRowSection>
         ))}
         <FormField errorText={errors?.list}>
           <Button

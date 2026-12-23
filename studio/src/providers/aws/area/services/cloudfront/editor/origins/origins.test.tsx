@@ -455,6 +455,34 @@ describe('origins', () => {
     });
   });
 
+  it('reveals a collapsed origin and its connection error on submit while keeping valid rows collapsed', () => {
+    const saved = mount(origins(primary, secondary));
+    const first = screen.getByRole('button', { name: 'Origin 1' });
+    const second = screen.getByRole('button', { name: 'Origin 2' });
+    const options = screen.getAllByRole('button', { name: 'Connection and Origin Shield' })[0];
+    openSection('Connection and Origin Shield');
+    enter('Connection attempts', '0');
+    openSection('Connection and Origin Shield');
+    click('Origin 1');
+    click('Origin 2');
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+
+    submit();
+
+    expect(first).toHaveAttribute('aria-expanded', 'true');
+    expect(options).toHaveAttribute('aria-expanded', 'true');
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+    expect(field('Connection attempts').findError()?.getElement()).toBeVisible();
+    expect(inputControl('Connection attempts')?.findNativeInput().getElement()).toHaveAttribute('aria-invalid', 'true');
+    expect(saved).not.toHaveBeenCalled();
+
+    enter('Connection attempts', '2');
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+    submit();
+    expect(saved).toHaveBeenCalledOnce();
+  });
+
   it.each([0, 1, 100, 101])('validates a collection of %i origins', (count) => {
     const draft = createOriginsDraft(origins(...Array.from({ length: count }, (_, index) => origin(String(index)))));
     const valid = count === 1 || count === 100;
@@ -681,12 +709,17 @@ describe('origin groups', () => {
     ]);
   });
 
-  it('blocks a group with missing members, and gives a specific error for each empty slot', () => {
+  it('reveals a collapsed group with missing members on submit and gives a specific error for each empty slot', () => {
     const saved = mount(origins(primary, secondary));
     click('Add origin group');
     enter('Origin group ID', 'failover');
     chooseMany('Failover status codes', ['503']);
+    const section = screen.getByRole('button', { name: 'Origin group 1' });
+    click('Origin group 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     submit();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    expect(select('Primary origin').findTrigger().getElement()).toHaveAttribute('aria-invalid', 'true');
     expect(field('Primary origin').findError()?.getElement()).toHaveTextContent('Choose a primary origin.');
     expect(field('Secondary origin').findError()?.getElement()).toHaveTextContent('Choose a secondary origin.');
     expect(saved).not.toHaveBeenCalled();
@@ -709,19 +742,27 @@ describe('origin groups', () => {
     });
   });
 
-  it('requires at least one failover status code', () => {
+  it('reveals the required failover status codes error in a collapsed group on submit', () => {
     const saved = mount(origins(primary, secondary), groups(group()));
     chooseMany('Failover status codes', ['503']);
+    const section = screen.getByRole('button', { name: 'Origin group 1' });
+    click('Origin group 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     submit();
+    expect(section).toHaveAttribute('aria-expanded', 'true');
     expect(field('Failover status codes').findError()?.getElement()).toHaveTextContent(
       'Choose at least one failover status code.',
     );
     expect(saved).not.toHaveBeenCalled();
   });
 
-  it('clears only the renamed member and restores its selection when the starting ID returns', () => {
+  it('reveals the renamed member in a collapsed group and restores its selection and collapse when the ID returns', () => {
     const saved = mount(origins(primary, secondary), groups(group()));
+    const section = screen.getByRole('button', { name: 'Origin group 1' });
+    click('Origin group 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     enter('Origin ID', 'renamed');
+    expect(section).toHaveAttribute('aria-expanded', 'true');
     const trigger = select('Primary origin').findTrigger().getElement();
     expect(trigger).toHaveTextContent(/^Choose primary origin$/);
     expect(field('Primary origin').findError()?.getElement()).toHaveTextContent(
@@ -735,6 +776,8 @@ describe('origin groups', () => {
 
     click('Move origin 1 down');
     enter('Origin ID', 'primary', 1);
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    click('Origin group 1');
     expect(field('Primary origin').findError()).toBeNull();
     expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent(/primary.*example\.test/);
     submit();
@@ -760,11 +803,16 @@ describe('origin groups', () => {
     });
   });
 
-  it('flags the removed ID until replaced and preserves the valid and stored missing members', () => {
+  it('reveals the removed ID in a collapsed group until replaced and preserves the valid and stored missing members', () => {
     const stored = { ...group('unlisted'), Id: 'stored-group' };
     const saved = mount(origins(primary, secondary), groups(group(), stored));
+    const section = screen.getByRole('button', { name: 'Origin group 1' });
+    click('Origin group 1');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     click('Move origin 1 down');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
     click('Remove origin 2');
+    expect(section).toHaveAttribute('aria-expanded', 'true');
     const trigger = select('Primary origin').findTrigger().getElement();
     expect(trigger).toHaveTextContent(/primary.*No longer an origin of this distribution/);
     expect(field('Primary origin').findError()?.getElement()).toHaveTextContent(
@@ -781,6 +829,8 @@ describe('origin groups', () => {
     expect(readChoices).not.toHaveBeenCalled();
 
     choose('Primary origin', 'secondary');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    click('Origin group 1');
     expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent(/secondary.*spare\.test/);
     expect(field('Primary origin').findError()).toBeNull();
     submit();

@@ -2,7 +2,6 @@ import type { OriginGroup, OriginGroupSelectionCriteria } from '@aws-sdk/client-
 import Button from '@cloudscape-design/components/button';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
-import ExpandableSection from '@cloudscape-design/components/expandable-section';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Select from '@cloudscape-design/components/select';
@@ -25,6 +24,7 @@ import {
   type OriginGroupsErrors,
 } from './groups-draft';
 import { withReferenceRows } from './local-references';
+import { OriginRowSection } from './origin-row-section';
 import { withField, type OriginsDraft } from './origins-draft';
 
 const SELECTION = [
@@ -55,14 +55,19 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
         {rows.map((row, index) => {
           const { group, key } = row;
           const error = errors?.[key];
+          const members = ['Primary origin', 'Secondary origin'].map((label, at) => {
+            const status = groupMemberStatus(row, at, current, origins.unavailableIds);
+            const issue = status === 'removed' || status === 'renamed' ? REPLACE_GROUP_MEMBER : error?.members[at];
+            return { label, status, issue } as const;
+          });
           const handleGroup = (value: OriginGroup) => {
             handleRows(rows.map((each) => (each.key === key ? { ...each, group: value } : each)));
           };
           return (
-            <ExpandableSection
+            <OriginRowSection
               key={key}
               headerText={`Origin group ${index + 1}`}
-              defaultExpanded
+              invalid={error !== undefined || members.some(({ issue }) => issue !== undefined)}
               headerActions={
                 <Button
                   iconName="remove"
@@ -81,23 +86,18 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
                   onChange={(value) => handleGroup(withField(group, 'Id', value || undefined))}
                 />
                 <ColumnLayout columns={2}>
-                  {['Primary origin', 'Secondary origin'].map((label, at) => {
-                    const status = groupMemberStatus(row, at, current, origins.unavailableIds);
-                    const issue =
-                      status === 'removed' || status === 'renamed' ? REPLACE_GROUP_MEMBER : error?.members[at];
-                    return (
-                      <MemberField
-                        key={label}
-                        row={row}
-                        index={at}
-                        label={label}
-                        options={options}
-                        status={status}
-                        error={issue}
-                        onChange={(value) => handleGroup(chooseGroupMember(group, at, value))}
-                      />
-                    );
-                  })}
+                  {members.map(({ label, status, issue }, at) => (
+                    <MemberField
+                      key={label}
+                      row={row}
+                      index={at}
+                      label={label}
+                      options={options}
+                      status={status}
+                      error={issue}
+                      onChange={(value) => handleGroup(chooseGroupMember(group, at, value))}
+                    />
+                  ))}
                 </ColumnLayout>
                 <FixedMultiField
                   label="Failover status codes"
@@ -118,7 +118,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
                   onChange={(value) => handleGroup(withField(group, 'SelectionCriteria', value))}
                 />
               </SpaceBetween>
-            </ExpandableSection>
+            </OriginRowSection>
           );
         })}
         <Button formAction="none" onClick={() => handleRows([...rows, newOriginGroup()])}>
