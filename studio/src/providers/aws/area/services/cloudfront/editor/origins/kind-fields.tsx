@@ -168,6 +168,7 @@ export function S3BucketField({ row, connection, errors, onChange }: KindFieldsP
   return (
     <HeldField
       label="S3 bucket"
+      placeholder="Choose S3 bucket"
       connection={connection}
       source={bucketChoices(connection.engineOrigin)}
       starting={s3Bucket(row.starting?.DomainName)}
@@ -255,6 +256,7 @@ export function VpcFields({ row, connection, errors, onChange }: KindFieldsProps
     <SpaceBetween size="m">
       <HeldField
         label="VPC origin"
+        placeholder="Choose VPC origin"
         connection={connection}
         source={vpcOriginChoices(connection.engineOrigin)}
         starting={starting?.VpcOriginConfig?.VpcOriginId}

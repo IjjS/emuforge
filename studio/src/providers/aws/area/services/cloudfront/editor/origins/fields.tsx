@@ -119,6 +119,7 @@ export function FixedMultiField<T extends string>({
 
 export function HeldField({
   label,
+  placeholder = `Choose ${label.toLowerCase()}`,
   connection,
   source,
   starting,
@@ -127,6 +128,7 @@ export function HeldField({
   optional,
   onChange,
 }: Field & {
+  placeholder?: string;
   connection: AreaConnection;
   source: HeldChoiceSource;
   starting: string | undefined;
@@ -146,7 +148,7 @@ export function HeldField({
         things={source.things}
         none={source.none}
         value={selected}
-        placeholder={`Choose ${label.toLowerCase()}`}
+        placeholder={placeholder}
         fixed={optional ? NOT_SET.label : undefined}
         fixedDescription={optional ? NOT_SET.description : undefined}
         invalid={Boolean(error)}

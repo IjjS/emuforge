@@ -340,6 +340,8 @@ function HeaderFields({
   onRemove: () => void;
 }) {
   const [visible, setVisible] = useState(false);
+  const labelId = useId();
+  const rowLabels = `${originLabelId} ${labelId}-heading`;
 
   return (
     <SpaceBetween size="xs">
@@ -356,12 +358,20 @@ function HeaderFields({
           />
         }
       >
-        Header {number}
+        <span id={`${labelId}-heading`}>Header {number}</span>
       </Header>
       <ColumnLayout columns={2}>
-        <TextField label="Header name" value={name} error={errors?.name} onChange={onName} />
-        <FormField label="Header value" errorText={errors?.value}>
+        <FormField label={<span id={`${labelId}-name`}>Header name</span>} errorText={errors?.name}>
           <Input
+            ariaLabelledby={`${labelId}-name ${rowLabels}`}
+            value={name ?? ''}
+            invalid={Boolean(errors?.name)}
+            onChange={({ detail }) => onName(detail.value)}
+          />
+        </FormField>
+        <FormField label={<span id={`${labelId}-value`}>Header value</span>} errorText={errors?.value}>
+          <Input
+            ariaLabelledby={`${labelId}-value ${rowLabels}`}
             type={visible ? 'text' : 'password'}
             autoComplete={false}
             value={value ?? ''}

@@ -568,6 +568,41 @@ describe('origins', () => {
     });
   });
 
+  it('names both header inputs by origin and header position as the rows change', () => {
+    const first = origin('primary', 'example.test', { CustomHeaders: headers });
+    const second = origin('secondary', 'spare.test', {
+      CustomHeaders: { Quantity: 1, Items: [{ HeaderName: 'X-Spare', HeaderValue: 'spare value' }] },
+    });
+    mount(origins(first, second));
+    openSection('Custom headers', 0);
+    openSection('Custom headers', 1);
+
+    const expectHeader = (position: string, name: string, value: string) => {
+      const nameInput = screen.getByRole('textbox', { name: `Header name ${position}` });
+      const valueInput = screen.getByLabelText(`Header value ${position}`);
+      expect(nameInput).toHaveValue(name);
+      expect(valueInput).toHaveAccessibleName(`Header value ${position}`);
+      expect(valueInput).not.toHaveAccessibleDescription();
+      expect(valueInput).toHaveAttribute('type', 'password');
+      expect(valueInput).toHaveAttribute('autocomplete', 'off');
+      expect(valueInput).toHaveValue(value);
+      expect(screen.queryByText(value, { exact: true })).not.toBeInTheDocument();
+    };
+
+    expectHeader('Origin 1 Header 1', 'X-First', 'first value');
+    expectHeader('Origin 1 Header 2', 'X-Second', 'second value');
+    expectHeader('Origin 2 Header 1', 'X-Spare', 'spare value');
+
+    click('Move origin 1 down');
+    expectHeader('Origin 1 Header 1', 'X-Spare', 'spare value');
+    expectHeader('Origin 2 Header 1', 'X-First', 'first value');
+    expectHeader('Origin 2 Header 2', 'X-Second', 'second value');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove header 1', description: 'Origin 2' }));
+    expectHeader('Origin 2 Header 1', 'X-Second', 'second value');
+    expect(screen.queryByLabelText('Header value Origin 2 Header 2')).not.toBeInTheDocument();
+  });
+
   it('keeps a revealed origin and its connection section open after repair while valid rows stay collapsed', () => {
     const saved = mount(origins(primary, secondary));
     const first = screen.getByRole('button', { name: 'Origin 1' });
@@ -652,7 +687,8 @@ describe('origins', () => {
     expect(field('Header name').findError()?.getElement()).toHaveTextContent('Enter a header name.');
     expect(saved).not.toHaveBeenCalled();
 
-    const name = screen.getByRole('textbox', { name: 'Header name' });
+    const name = screen.getByRole('textbox', { name: 'Header name Origin 1 Header 1' });
+    expect(name).toHaveAccessibleDescription('Enter a header name.');
     name.focus();
     await userEvent.keyboard('X-Example');
     expect(field('Header name').findError()).toBeNull();
@@ -745,6 +781,17 @@ describe('origins', () => {
       expect(saved).toHaveBeenCalledTimes(2);
     },
   );
+
+  it.each([
+    { kind: 's3', label: 'S3 bucket' },
+    { kind: 'vpc', label: 'VPC origin' },
+  ])('preserves acronym casing in the $label placeholder', ({ kind, label }) => {
+    mount();
+    click('Add origin');
+    choose('Origin kind', kind);
+
+    expect(select(label).findTrigger().getElement()).toHaveTextContent(`Choose ${label}`);
+  });
 
   describe.each(['create', 'edit'] as const)('%s origin fields', (mode) => {
     it.each([
