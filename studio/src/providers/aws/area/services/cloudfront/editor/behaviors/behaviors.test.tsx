@@ -95,6 +95,8 @@ const LAMBDA_A = 'arn:aws:lambda:us-east-1:000000000000:function:edge';
 const LAMBDA_B = 'arn:aws:lambda:us-east-1:111122223333:function:edge';
 const LIVE = 'arn:aws:cloudfront::000000000000:function/viewer';
 const LOG = 'arn:aws:cloudfront::000000000000:realtime-log-config/requests';
+const ENCRYPTION_LABEL = 'Field-level encryption config';
+const ENCRYPTION_ID = 'encryption-id';
 
 const FIXTURES: Record<string, ChoiceOption[]> = {
   ListCachePolicies: [{ value: 'cache-id', label: 'cache-id', description: 'Cached · managed · Policy for tests' }],
@@ -113,7 +115,7 @@ const FIXTURES: Record<string, ChoiceOption[]> = {
     { value: LAMBDA_A, label: 'edge', description: `${LAMBDA_A} · python3.12 · Edge function` },
     { value: LAMBDA_B, label: 'edge', description: `${LAMBDA_B} · python3.12 · Other account` },
   ],
-  ListFieldLevelEncryptionConfigs: [{ value: 'encryption-id', label: 'encryption-id', description: 'Protect fields' }],
+  ListFieldLevelEncryptionConfigs: [{ value: ENCRYPTION_ID, label: ENCRYPTION_ID, description: 'Protect fields' }],
   ListRealtimeLogConfigs: [{ value: LOG, label: LOG, description: 'requests · 25%' }],
 };
 
@@ -224,8 +226,8 @@ function chooseMany(label: string, values: readonly string[]) {
   act(() => control.closeDropdown());
 }
 
-async function chooseHeld(label: string, value: string) {
-  const control = select(label);
+async function chooseHeld(label: string, value: string, index = 0) {
+  const control = select(label, index);
   await act(async () => control.openDropdown());
   await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
   await act(async () => control.selectOptionByValue(value));
@@ -301,6 +303,44 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
     choose('Compress', 'true');
     submit();
     expect(savedBehavior(saved, context)).toMatchObject({ FieldLevelEncryptionId: '', Compress: true });
+  });
+
+  it.each([
+    ['empty', { ...CONFIG, FieldLevelEncryptionId: '' }],
+    ['absent', CONFIG],
+  ] as const)(
+    'restores the %s encryption setting after choosing a config and returning to Not set',
+    async (_, starting) => {
+      const { saved } = mount({ context, starting });
+      openPath(true);
+      const trigger = select(ENCRYPTION_LABEL).findTrigger().getElement();
+      const expected = context === 'path' ? { ...starting, PathPattern: '/assets/*' } : starting;
+      expect(trigger).toHaveTextContent('Not set');
+
+      await chooseHeld(ENCRYPTION_LABEL, ENCRYPTION_ID);
+      expect(trigger).toHaveTextContent(ENCRYPTION_ID);
+      submit();
+      expect(savedBehavior(saved, context)).toStrictEqual({ ...expected, FieldLevelEncryptionId: ENCRYPTION_ID });
+
+      await chooseHeld(ENCRYPTION_LABEL, '');
+      expect(trigger).toHaveTextContent('Not set');
+      submit();
+      expect(savedBehavior(saved, context)).toStrictEqual(expected);
+    },
+  );
+
+  it('omits a stored nonempty encryption ID when deliberately cleared', async () => {
+    const { saved } = mount({ context, starting: { ...CONFIG, FieldLevelEncryptionId: ENCRYPTION_ID } });
+    openPath(true);
+    const trigger = select(ENCRYPTION_LABEL).findTrigger().getElement();
+    expect(trigger).toHaveTextContent(ENCRYPTION_ID);
+
+    await chooseHeld(ENCRYPTION_LABEL, '');
+    expect(trigger).toHaveTextContent('Not set');
+    submit();
+    expect(savedBehavior(saved, context)).toStrictEqual(
+      context === 'path' ? { ...CONFIG, PathPattern: '/assets/*' } : CONFIG,
+    );
   });
 
   it.each([false, true])('offers the same required and optional fields and option descriptions (edit=%s)', (edit) => {
@@ -395,6 +435,13 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
       ViewerProtocolPolicy: 'allow-all',
       CachePolicyId: 'cache-id',
     });
+
+    await chooseHeld(ENCRYPTION_LABEL, ENCRYPTION_ID);
+    expect(select(ENCRYPTION_LABEL).findTrigger().getElement()).toHaveTextContent(ENCRYPTION_ID);
+    await chooseHeld(ENCRYPTION_LABEL, '');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(savedBehavior(saved, context)).not.toHaveProperty('FieldLevelEncryptionId');
   });
 
   it('omits cleared settings with their children', () => {
@@ -476,6 +523,28 @@ describe('path precedence and targets', () => {
     click('Move behavior 2 up');
     submit();
     expect(saved).toHaveBeenLastCalledWith(counted([second, first]));
+  });
+
+  it('restores each reordered path row to its own starting encryption setting', async () => {
+    const empty = { ...first, FieldLevelEncryptionId: '' };
+    const { saved } = mount({ context: 'path', paths: counted([empty, second]) });
+    click('Path behavior 1');
+    click('Path behavior 2');
+    await chooseHeld(ENCRYPTION_LABEL, ENCRYPTION_ID, 0);
+    await chooseHeld(ENCRYPTION_LABEL, ENCRYPTION_ID, 1);
+    click('Move behavior 1 down');
+    submit();
+    expect(saved.mock.lastCall?.[0]).toStrictEqual(
+      counted([
+        { ...second, FieldLevelEncryptionId: ENCRYPTION_ID },
+        { ...empty, FieldLevelEncryptionId: ENCRYPTION_ID },
+      ]),
+    );
+
+    await chooseHeld(ENCRYPTION_LABEL, '', 0);
+    await chooseHeld(ENCRYPTION_LABEL, '', 1);
+    submit();
+    expect(saved.mock.lastCall?.[0]).toStrictEqual(counted([second, empty]));
   });
 
   it('accepts 74 backed rows and prevents a 75th', () => {
