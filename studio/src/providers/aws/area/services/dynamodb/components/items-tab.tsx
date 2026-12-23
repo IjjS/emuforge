@@ -1,5 +1,5 @@
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import CollectionPreferences, {
   type CollectionPreferencesProps,
 } from '@cloudscape-design/components/collection-preferences';
@@ -7,26 +7,26 @@ import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
-import Link from '@cloudscape-design/components/link';
+import Link, { type LinkProps } from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import SegmentedControl from '@cloudscape-design/components/segmented-control';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import { useAreaModalRoot } from '../../../components/area-modal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { readFailureState, ReadFailure, type ReadFailureState } from '../../../components/failure-states';
-import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import { keyOfItem, type Item, type Table as TableDescription } from '../api';
 import { cellText } from '../format';
+import { itemIdentity, itemKeyId } from '../item-identity';
 import { compareCodePoints } from '../item-json';
-import { DeleteItemsDialog, keyText } from './delete-items';
-import { useItemEditor } from './item-editor';
+import { DeleteItemsDialog } from './delete-items';
+import { useItemEditor, type ItemEditor } from './item-editor';
 import { ItemsFilter } from './items-filter';
 import {
   ANY,
@@ -80,6 +80,32 @@ function Cell({ item, name, kind }: { item: Item; name: string; kind: 'name' | '
       </Box>{' '}
       {kind === 'name' ? <NameText name={shown.text} /> : <ValueText kind="text" value={shown.text} />}
     </span>
+  );
+}
+
+function ItemOpener({
+  item,
+  name,
+  identity,
+  open,
+}: {
+  item: Item;
+  name: string;
+  identity: string;
+  open: ItemEditor['open'];
+}) {
+  const opener = useRef<LinkProps.Ref>(null);
+  return (
+    <Link
+      ref={opener}
+      ariaLabel={`Edit item with ${identity}`}
+      onFollow={(event) => {
+        event.preventDefault();
+        open(item, () => opener.current?.focus());
+      }}
+    >
+      <Cell item={item} name={name} kind="name" />
+    </Link>
   );
 }
 
@@ -351,7 +377,7 @@ export interface ItemsTabProps {
   table: TableDescription;
   explorer: ItemsExplorer;
   connection: AreaConnection;
-  /** The keys of the selected items, as `keyText` writes them; the page keeps them across its tabs. */
+  /** The keys of the selected items, as `itemKeyId` writes them; the page keeps them across its tabs. */
   selection: readonly string[];
   onSelectionChange: (selection: readonly string[]) => void;
 }
@@ -361,6 +387,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
   const modalRoot = useAreaModalRoot();
   const { exploration, applied, unreadable } = explorer;
   const editor = useItemEditor(table, connection.engineOrigin);
+  const createOpener = useRef<ButtonProps.Ref>(null);
   const [deleting, setDeleting] = useState<Item[]>();
 
   if (unreadable !== undefined) {
@@ -383,9 +410,18 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
       : undefined;
   const { keys, others } = columnNames(table, items);
   const tableKeys = keysOf(table, '');
-  const trackBy = (item: Item) => keyText(item, tableKeys);
+  const trackBy = (item: Item) => itemKeyId(item, tableKeys);
   // The selected items of the page shown, in the page's order: a selection is of the page it was made on.
   const selected = items.filter((item) => selection.includes(trackBy(item)));
+  const [firstSelected] = selected;
+  const selectedIdentity =
+    selected.length === 1 && firstSelected !== undefined ? itemIdentity(firstSelected, tableKeys) : undefined;
+  const deleteLabel =
+    selected.length === 0
+      ? 'Delete'
+      : selected.length === 1
+        ? 'Delete item'
+        : `Delete ${String(selected.length)} items`;
   const columns: TableProps.ColumnDefinition<Item>[] = [
     ...keys.map((name, position) => ({
       id: `key-${String(position)}`,
@@ -394,15 +430,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
       minWidth: NAME_MIN_WIDTH,
       cell: (item: Item) =>
         position === 0 ? (
-          <Link
-            ariaLabel={nameIdentity(trackBy(item))}
-            onFollow={(event) => {
-              event.preventDefault();
-              editor.open(item);
-            }}
-          >
-            <Cell item={item} name={name} kind="name" />
-          </Link>
+          <ItemOpener item={item} name={name} identity={itemIdentity(item, tableKeys)} open={editor.open} />
         ) : (
           <Cell item={item} name={name} kind="name" />
         ),
@@ -425,7 +453,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
         variant="container"
         items={items}
         selectionType="multi"
-        stickyColumns={{ first: 1 }}
+        stickyColumns={{ first: keys.length }}
         trackBy={trackBy}
         selectedItems={selected}
         onSelectionChange={({ detail }) => {
@@ -434,7 +462,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
         ariaLabels={{
           tableLabel: 'Items',
           allItemsSelectionLabel: () => 'Select every item of the page',
-          itemSelectionLabel: (_, item) => `Select ${nameIdentity(trackBy(item))}`,
+          itemSelectionLabel: (_, item) => `Select item with ${itemIdentity(item, tableKeys)}`,
           selectionGroupLabel: 'Item selection',
         }}
         columnDefinitions={columns}
@@ -445,20 +473,46 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
         header={
           <Header
             variant="h2"
-            {...(count === undefined ? {} : { description: count })}
-            counter={exploration.items === undefined ? undefined : `(${String(exploration.items.length)})`}
+            description={
+              exploration.more ? (
+                <SpaceBetween size="xxs">
+                  <span>Another page can be requested.</span>
+                  {count}
+                </SpaceBetween>
+              ) : (
+                count
+              )
+            }
+            counter={
+              exploration.items === undefined
+                ? undefined
+                : `(${String(exploration.items.length)}${exploration.more ? '+' : ''})`
+            }
             actions={
-              <SpaceBetween direction="horizontal" size="xs">
+              <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                {selectedIdentity !== undefined && (
+                  <Box>
+                    Selected item with <ValueText kind="name" value={selectedIdentity} />
+                  </Box>
+                )}
                 <Button
+                  {...(selectedIdentity === undefined ? {} : { ariaLabel: `Delete item with ${selectedIdentity}` })}
                   disabled={selected.length === 0}
                   disabledReason="Select items first"
                   onClick={() => {
                     setDeleting(selected.map((item) => keyOfItem(item, tableKeys)));
                   }}
                 >
-                  Delete
+                  {deleteLabel}
                 </Button>
-                <Button onClick={editor.create}>Create item</Button>
+                <Button
+                  ref={createOpener}
+                  onClick={() => {
+                    editor.create(() => createOpener.current?.focus());
+                  }}
+                >
+                  Create item
+                </Button>
               </SpaceBetween>
             }
           >
