@@ -172,8 +172,8 @@ function enter(value: string, index = 1) {
   fireEvent.change(field(index), { target: { value } });
 }
 
-function batchPaths() {
-  const paths = present(screen.getByRole('main').querySelector('ol'), 'ordered invalidation paths');
+function batchPaths(first: string) {
+  const paths = present(screen.getByText(first).closest('ol'), 'ordered invalidation paths');
   return within(paths)
     .getAllByRole('listitem')
     .map((item) => item.textContent);
@@ -235,12 +235,14 @@ const routes: { path: string; title: string; crumbs: Crumb[]; notice: string }[]
 
 it.each(routes)('opens $path with its R3 title, heading, ancestors, notice and active entry', async (route) => {
   renderApp(route.path);
-  expect(await heading(route.title)).toBeInTheDocument();
-  expect(document.title).toBe(`${route.title} | EmuForge Studio`);
+  await waitFor(() => {
+    expect(screen.getByRole('heading', { level: 1, name: route.title })).toBeInTheDocument();
+    expect(document.title).toBe(`${route.title} | EmuForge Studio`);
+    expect(screen.getByText(`These ${route.notice} are in your local emulator`)).toBeInTheDocument();
+  });
   const wrapper = createWrapper();
   const nav = present(wrapper.findSideNavigation(), 'CloudFront side navigation').getElement();
   expect(within(nav).getByRole('link', { name: 'Distributions' })).toHaveAttribute('aria-current', 'page');
-  expect(screen.getByText(`These ${route.notice} are in your local emulator`)).toBeInTheDocument();
   const crumbs = present(wrapper.findBreadcrumbGroup(), 'CloudFront breadcrumbs')
     .findBreadcrumbLinks()
     .map((crumb) => {
@@ -262,11 +264,14 @@ it('keeps the account Invalidations entry informational', async () => {
 
 it('links distribution detail, the batches list and the scoped creation form', async () => {
   const { router } = renderApp(distributionPath(ID));
-  const main = await screen.findByRole('main');
-  const invalidations = await within(main).findByRole('link', { name: 'Invalidations' });
-  expect(invalidations).toHaveAttribute('href', LIST);
+  const invalidations = await waitFor(() =>
+    present(
+      screen.getAllByRole('link', { name: 'Invalidations' }).find((link) => link.getAttribute('href') === LIST),
+      'distribution-scoped invalidations link',
+    ),
+  );
   fireEvent.click(invalidations);
-  const create = await within(main).findByRole('link', { name: 'Create invalidation' });
+  const create = await screen.findByRole('link', { name: 'Create invalidation' });
   expect(create).toHaveAttribute('href', CREATE);
   fireEvent.click(create);
   expect(await screen.findByRole('button', { name: 'Create invalidation' })).toBeInTheDocument();
@@ -410,7 +415,7 @@ it('reads both IDs and renders the returned identity, creation time, status, ref
     ['Caller reference', 'external-reference'],
     ['Path count', '3'],
   ]);
-  expect(batchPaths()).toEqual(['/last/*', '/first', '/한국어']);
+  expect(batchPaths('/last/*')).toEqual(['/last/*', '/first', '/한국어']);
   expect(screen.getByRole('button', { name: 'Copy ID' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Copy distribution ID' })).toBeInTheDocument();
 });
@@ -481,8 +486,10 @@ describe.each(readCases)(
       const pending = hold();
       mock.mockReturnValueOnce(pending.promise);
       renderApp(path);
-      expect(await screen.findByText(`Loading ${resource}…`)).toBeInTheDocument();
-      await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+      await waitFor(() => {
+        expect(mock).toHaveBeenCalledTimes(1);
+        expect(screen.getByText(`Loading ${resource}…`)).toBeInTheDocument();
+      });
       await act(() => pending.resolve(recovered()));
       expect(await ready()).toBeInTheDocument();
     });
@@ -577,7 +584,9 @@ it('keeps changed paths on Keep editing and discards them back to the scoped lis
   expect(field()).toHaveValue('/keep');
   expect(field(2)).toHaveValue('/also-keep');
   press('Cancel');
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
+  const reopened = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+  fireEvent.click(within(reopened).getByRole('button', { name: 'Discard' }));
+  await heading('Invalidations');
   expect(app.router.state.location.pathname).toBe(LIST);
   expect(createBatch).not.toHaveBeenCalled();
 });
@@ -702,7 +711,7 @@ it('retires affected reads, follows the returned ID and shows the fresh normaliz
   expect(app.router.state.location.pathname).toBe(invalidationPath(ID, CREATED));
   expect(flash()).toHaveTextContent(SUCCESS);
   await screen.findByText('/repeat');
-  expect(batchPaths()).toEqual(['/repeat']);
+  expect(batchPaths('/repeat')).toEqual(['/repeat']);
   const details = present(createWrapper().findKeyValuePairs(), 'batch details');
   const count = details.findItems().find((item) => item.findLabel()?.getElement().textContent === 'Path count');
   expect(count?.findValue()?.getElement()).toHaveTextContent('1');
