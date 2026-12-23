@@ -14,6 +14,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import {
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -24,6 +25,7 @@ import {
   type RefObject,
 } from 'react';
 
+import { AreaRootContext, holdsModal } from '../../../area-root';
 import { useAreaModalRoot } from '../../../components/area-modal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { readFailureState, ReadFailure, useAnnouncer, type ReadFailureState } from '../../../components/failure-states';
@@ -53,8 +55,16 @@ import {
 // starts a new exploration at page 1; the pages follow the emulator's own `LastEvaluatedKey`. Every value from the
 // emulator is rendered as text.
 
-/** A key column keeps room for a name of 24 characters (`aws-area.md`, entry 4), as the table list's name column. */
-const NAME_MIN_WIDTH = '28ch';
+/** At most 24 characters' worth of name, allowing full-width glyphs, the type tag and cell spacing. */
+function keyColumnWidth(name: string, items: readonly Item[]): string {
+  let length = [...name].length;
+  for (const item of items) {
+    const value = item[name];
+    if (value !== undefined) length = Math.max(length, [...cellText(value).text].length);
+    if (length >= 24) break;
+  }
+  return `max(28ch, ${String(Math.min(length, 24) + 4)}em)`;
+}
 
 /** Every other attribute's column keeps this floor, so the items scroll inside the table instead of narrowing. */
 const VALUE_MIN_WIDTH = '16ch';
@@ -272,13 +282,14 @@ function targetOptions(table: TableDescription): SelectProps.Option[] {
 interface RequestProps {
   table: TableDescription;
   explorer: ItemsExplorer;
+  narrow: boolean;
   formRef: RefObject<HTMLFormElement | null>;
   onFocus: (event: FocusEvent<HTMLFormElement>) => void;
   onRun: () => void;
 }
 
 /** The request: scan or query, the table or an index, the query's key fields, and "Run". */
-function Request({ table, explorer, formRef, onFocus, onRun }: RequestProps) {
+function Request({ table, explorer, narrow, formRef, onFocus, onRun }: RequestProps) {
   const { fields, errors, change } = explorer;
   // The segmented controls are named by their fields' labels, so a narrow screen's select names no label again.
   const readId = useId();
@@ -303,7 +314,7 @@ function Request({ table, explorer, formRef, onFocus, onRun }: RequestProps) {
 
   return (
     <form ref={formRef} onFocus={onFocus} onSubmit={handleSubmit} aria-label="Read items">
-      <SpaceBetween size="xxs">
+      <SpaceBetween size={narrow ? 'xxs' : 'm'}>
         <SpaceBetween direction="horizontal" size="xs" alignItems="end">
           <FormField label={<span id={readId}>Read</span>}>
             <SegmentedControl
@@ -386,6 +397,7 @@ function Request({ table, explorer, formRef, onFocus, onRun }: RequestProps) {
           conditions={fields.conditions}
           errors={errors.conditions}
           applied={(explorer.applied.filter?.length ?? 0) > 0}
+          narrow={narrow}
           runAction={
             <Button formAction="submit" variant="primary">
               Run
@@ -401,27 +413,34 @@ function Request({ table, explorer, formRef, onFocus, onRun }: RequestProps) {
   );
 }
 
-/** The request scrolls past the app chrome while the result heading, actions, and columns stay in view. */
+/** The request scrolls past the app chrome while the selection tools and columns stay in view. */
 function useItemsStickyOffset(
+  region: RefObject<HTMLDivElement | null>,
   header: RefObject<HTMLDivElement | null>,
   form: RefObject<HTMLFormElement | null>,
-  heading: RefObject<HTMLDivElement | null>,
+  summary: RefObject<HTMLDivElement | null>,
   pagination: RefObject<HTMLDivElement | null>,
   readable: boolean,
 ) {
+  const root = useContext(AreaRootContext);
   const [offset, setOffset] = useState<number>();
+  const [clip, setClip] = useState<number>();
+  const [isNarrow, setIsNarrow] = useState(false);
   const chromeHeight = useRef(0);
   useLayoutEffect(() => {
     if (!readable || typeof ResizeObserver === 'undefined') return;
     const tools = header.current?.parentElement;
-    if (!tools || !form.current || !heading.current || !pagination.current) return;
+    const table = region.current;
+    if (!tools || !table || !form.current || !summary.current || !pagination.current) return;
     const narrow = window.matchMedia?.('(max-width: 688px)');
     if (narrow === undefined) return;
 
     const appBar = document.getElementById('studio-bar');
+    const area = root.current;
     const main = tools.closest('main');
     let breadcrumbBar: HTMLElement | null = null;
     const measure = () => {
+      setIsNarrow(narrow.matches);
       let breadcrumbs = main?.querySelector<HTMLElement>('nav[aria-label="Breadcrumbs"]') ?? null;
       while (breadcrumbs !== null && breadcrumbs !== main && getComputedStyle(breadcrumbs).position !== 'sticky') {
         breadcrumbs = breadcrumbs.parentElement;
@@ -433,9 +452,13 @@ function useItemsStickyOffset(
         breadcrumbBar = bar;
       }
       chromeHeight.current = (appBar?.offsetHeight ?? 0) + (breadcrumbBar?.offsetHeight ?? 0);
+      // While the area is raised for a modal, keep the table behind the Studio bar and mobile navigation.
+      const covered = area !== null && holdsModal(area) ? chromeHeight.current - table.getBoundingClientRect().top : 0;
+      setClip(covered > 0 ? covered : undefined);
       const bounds = tools.getBoundingClientRect();
+      const summaryBounds = summary.current?.getBoundingClientRect();
       const resultTop = Math.min(
-        heading.current?.getBoundingClientRect().top ?? bounds.bottom,
+        summaryBounds?.height ? summaryBounds.top : bounds.bottom,
         pagination.current?.getBoundingClientRect().top ?? bounds.bottom,
       );
       // Cloudscape subtracts the tools' height from the mobile offset to show only the column headers.
@@ -446,14 +469,18 @@ function useItemsStickyOffset(
     measure();
     observer.observe(tools);
     observer.observe(form.current);
+    observer.observe(summary.current);
     if (appBar !== null) observer.observe(appBar);
+    const modalObserver = new MutationObserver(measure);
+    if (area !== null) modalObserver.observe(area, { childList: true });
     narrow.addEventListener('change', measure);
     return () => {
       observer.disconnect();
+      modalObserver.disconnect();
       narrow.removeEventListener('change', measure);
     };
-  }, [form, header, heading, pagination, readable]);
-  return { offset, chromeHeight };
+  }, [form, header, pagination, readable, region, root, summary]);
+  return { offset, clip, chromeHeight, narrow: isNarrow };
 }
 
 export interface ItemsTabProps {
@@ -474,16 +501,15 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
   const [deleting, setDeleting] = useState<Item[]>();
   const form = useRef<HTMLFormElement>(null);
   const header = useRef<HTMLDivElement>(null);
-  const heading = useRef<HTMLDivElement>(null);
+  const summary = useRef<HTMLDivElement>(null);
   const pagination = useRef<HTMLDivElement>(null);
-  const tableStart = useRef<HTMLDivElement>(null);
-  const { offset: stickyOffset, chromeHeight } = useItemsStickyOffset(
-    header,
-    form,
-    heading,
-    pagination,
-    unreadable === undefined,
-  );
+  const tableRegion = useRef<HTMLDivElement>(null);
+  const {
+    offset: stickyOffset,
+    clip,
+    chromeHeight,
+    narrow,
+  } = useItemsStickyOffset(tableRegion, header, form, summary, pagination, unreadable === undefined);
   const focusInvalid = useRef(false);
   useLayoutEffect(() => {
     if (focusInvalid.current) {
@@ -511,7 +537,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
     focusInvalid.current = !explorer.run();
   };
   const handleFormFocus = (event: FocusEvent<HTMLFormElement>) => {
-    const start = tableStart.current?.getBoundingClientRect().top;
+    const start = tableRegion.current?.getBoundingClientRect().top;
     if (start !== undefined && event.target.getBoundingClientRect().top < chromeHeight.current) {
       window.scrollBy({ top: start - chromeHeight.current, behavior: 'instant' });
     }
@@ -541,6 +567,11 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
   const [firstSelected] = selected;
   const selectedIdentity =
     selected.length === 1 && firstSelected !== undefined ? itemIdentity(firstSelected, tableKeys) : undefined;
+  const partitionIdentity =
+    selectedIdentity !== undefined && firstSelected !== undefined
+      ? itemIdentity(firstSelected, { partition: tableKeys.partition })
+      : '';
+  const sortIdentity = selectedIdentity?.slice(partitionIdentity === '' ? 0 : partitionIdentity.length + 2);
   const deleteLabel =
     selected.length === 0
       ? 'Delete'
@@ -552,7 +583,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
       id: `key-${String(position)}`,
       header: <ValueText kind="name" value={name} />,
       isRowHeader: position === 0,
-      minWidth: NAME_MIN_WIDTH,
+      minWidth: keyColumnWidth(name, items),
       cell: (item: Item) =>
         position === 0 ? (
           <ItemOpener item={item} name={name} identity={itemIdentity(item, tableKeys)} open={editor.open} />
@@ -572,41 +603,23 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
     explorer.setPageSize(detail.pageSize ?? explorer.pageSize);
   };
 
-  const itemActions = (
-    <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-      {selectedIdentity !== undefined && (
-        <Box>
-          Selected item with <ValueText kind="name" value={selectedIdentity} />
-        </Box>
-      )}
-      <Button
-        variant="inline-link"
-        {...(selectedIdentity === undefined ? {} : { ariaLabel: `Delete item with ${selectedIdentity}` })}
-        disabled={selected.length === 0}
-        disabledReason="Select items first"
-        onClick={() => {
-          setDeleting(selected.map((item) => keyOfItem(item, tableKeys)));
-        }}
-      >
-        {deleteLabel}
-      </Button>
-      <Button
-        variant="inline-link"
-        ref={createOpener}
-        onClick={() => {
-          editor.create(() => createOpener.current?.focus());
-        }}
-      >
-        Create item
-      </Button>
-    </SpaceBetween>
+  const deleteAction = (
+    <Button
+      {...(selectedIdentity === undefined ? {} : { ariaLabel: `Delete item with ${selectedIdentity}` })}
+      disabled={selected.length === 0}
+      disabledReason="Select items first"
+      onClick={() => {
+        setDeleting(selected.map((item) => keyOfItem(item, tableKeys)));
+      }}
+    >
+      {deleteLabel}
+    </Button>
   );
 
   return (
-    <>
+    <div ref={tableRegion} style={clip === undefined ? undefined : { clipPath: `inset(${String(clip)}px 0 0)` }}>
       {changedAnnouncement}
       {refusalAnnouncement}
-      <div ref={tableStart} />
       <Table<Item>
         variant="borderless"
         contentDensity="compact"
@@ -640,35 +653,64 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
             }}
           />
         }
-        header={<div ref={header} />}
-        filter={
-          <>
-            <Request table={table} explorer={explorer} formRef={form} onFocus={handleFormFocus} onRun={handleRun} />
-            <div ref={heading}>
-              <Box variant="h2" fontSize="heading-s" display="inline">
-                {applied.read.kind === 'scan' ? 'Scan of ' : 'Query of '}
-                <ValueText kind="name" value={target} />
-                {filtered > 0 && `, filtered by ${String(filtered)} ${filtered === 1 ? 'condition' : 'conditions'}`}
-                {exploration.items !== undefined && (
-                  <>
-                    {' '}
-                    <Box variant="span" color="text-body-secondary">
-                      {`(${String(exploration.items.length)}${exploration.more ? '+' : ''})`}
-                    </Box>
-                  </>
-                )}
-              </Box>
-              {exploration.more && (
-                <>
-                  {' '}
-                  <Box variant="small" color="text-body-secondary" display="inline">
+        header={
+          <div ref={header}>
+            <SpaceBetween direction="horizontal" size={narrow ? 'xxxs' : 's'} alignItems="center">
+              <Box>
+                <Box variant="h2" fontSize={narrow ? 'body-m' : 'heading-s'}>
+                  {applied.read.kind === 'scan' ? 'Scan of ' : 'Query of '}
+                  <ValueText kind="name" value={target} />
+                  {filtered > 0 && `, filtered by ${String(filtered)} ${filtered === 1 ? 'condition' : 'conditions'}`}
+                  {exploration.items !== undefined && (
+                    <>
+                      {' '}
+                      <Box variant="span" color="text-body-secondary">
+                        {`(${String(exploration.items.length)}${exploration.more ? '+' : ''})`}
+                      </Box>
+                    </>
+                  )}
+                </Box>
+                {exploration.more && (
+                  <Box variant="small" color="text-body-secondary">
                     {CONTINUATION}
                   </Box>
-                </>
-              )}
-              {count !== undefined && (
-                <Box variant="small" color="text-body-secondary">
-                  {count}
+                )}
+                {count !== undefined && (
+                  <Box variant="small" color="text-body-secondary">
+                    {count}
+                  </Box>
+                )}
+              </Box>
+              <Button
+                ref={createOpener}
+                onClick={() => {
+                  editor.create(() => createOpener.current?.focus());
+                }}
+              >
+                Create item
+              </Button>
+            </SpaceBetween>
+          </div>
+        }
+        filter={
+          <>
+            <Request
+              table={table}
+              explorer={explorer}
+              narrow={narrow}
+              formRef={form}
+              onFocus={handleFormFocus}
+              onRun={handleRun}
+            />
+            <div ref={summary}>
+              {selectedIdentity !== undefined && (
+                <Box padding={{ top: 'xs' }}>
+                  Selected item with <ValueText kind="name" value={partitionIdentity || sortIdentity} />
+                  {partitionIdentity && sortIdentity && (
+                    <>
+                      , <ValueText kind="name" value={sortIdentity} />
+                    </>
+                  )}
                 </Box>
               )}
             </div>
@@ -677,7 +719,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
         pagination={
           <div ref={pagination}>
             <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-              {itemActions}
+              {deleteAction}
               <Pagination
                 currentPageIndex={exploration.currentPage}
                 pagesCount={exploration.pagesCount}
@@ -724,6 +766,6 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
           setDeleting(undefined);
         }}
       />
-    </>
+    </div>
   );
 }

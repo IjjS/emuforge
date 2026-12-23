@@ -1,7 +1,6 @@
 import Box from '@cloudscape-design/components/box';
 import AttributeEditor, { type AttributeEditorProps } from '@cloudscape-design/components/attribute-editor';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
-import Grid from '@cloudscape-design/components/grid';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -44,6 +43,7 @@ export interface ItemsFilterProps {
   errors: readonly (ConditionErrors | undefined)[] | undefined;
   /** "Run" applied a filter of at least one condition. */
   applied: boolean;
+  narrow?: boolean;
   runAction?: ReactNode;
   status?: ReactNode;
   onAdd: () => void;
@@ -78,6 +78,7 @@ export function ItemsFilter({
   conditions,
   errors,
   applied,
+  narrow = false,
   runAction,
   status,
   onAdd,
@@ -235,38 +236,41 @@ export function ItemsFilter({
     },
   ];
 
+  const emptyActions = (
+    <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+      <Button ref={addButton} formAction="none" onClick={handleAdd}>
+        Add condition
+      </Button>
+      {runAction}
+    </SpaceBetween>
+  );
+
   return (
     <>
-      <SpaceBetween size="xxs">
-        <Box>
-          <Box variant="h3" display="inline">
-            Filter
-          </Box>{' '}
-          <Box variant="small" display="inline" color="text-body-secondary">
-            {FILTER_DESCRIPTION}
-          </Box>
-        </Box>
-        {!empty && (
-          <Box variant="small" color="text-body-secondary">
-            {FILTER_HELP}
-          </Box>
-        )}
-        <div role="group" aria-label="Filter">
-          {empty ? (
-            <Grid
-              disableGutters
-              gridDefinition={[{ colspan: { default: 7, xs: 3 } }, { colspan: { default: 5, xs: 9 } }]}
-            >
-              <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-                <Button ref={addButton} variant="inline-link" formAction="none" onClick={handleAdd}>
-                  Add condition
-                </Button>
-                {runAction}
-              </SpaceBetween>
-              <Box variant="small" color="text-body-secondary" padding={{ left: 'xxs' }}>
-                {emptyMessage}
+      <div role="group" aria-label="Filter">
+        <SpaceBetween size={narrow ? 'xxs' : 'm'}>
+          <SpaceBetween size="xxs">
+            <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+              <Box variant="h3">Filter</Box>
+              {empty && narrow && emptyActions}
+            </SpaceBetween>
+            <Box variant="small" color="text-body-secondary">
+              {FILTER_DESCRIPTION}
+              {empty && narrow && (
+                <>
+                  {' '}
+                  <span>{emptyMessage}</span>
+                </>
+              )}
+            </Box>
+            {(!empty || !narrow) && (
+              <Box variant="small" color="text-body-secondary">
+                {empty ? emptyMessage : FILTER_HELP}
               </Box>
-            </Grid>
+            )}
+          </SpaceBetween>
+          {empty ? (
+            !narrow && emptyActions
           ) : (
             <AttributeEditor<Condition>
               items={conditions}
@@ -289,9 +293,9 @@ export function ItemsFilter({
               )}
             />
           )}
-        </div>
-        {status}
-      </SpaceBetween>
+          {status}
+        </SpaceBetween>
+      </div>
       {announcement}
     </>
   );
