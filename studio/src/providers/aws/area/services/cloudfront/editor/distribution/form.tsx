@@ -1,11 +1,12 @@
 import type { DistributionConfig } from '@aws-sdk/client-cloudfront';
+import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Form from '@cloudscape-design/components/form';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useNavigate } from 'react-router';
-import { useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 
 import { type RequestFailure } from '../../../../../../../lib/aws/request';
 import { DiscardDialog } from '../../../../components/discard-dialog';
@@ -42,7 +43,7 @@ export interface EditSnapshot {
 
 export function DistributionFormHeader({
   id,
-  showEditGuidance = true,
+  showEditGuidance = false,
 }: {
   id?: string | undefined;
   showEditGuidance?: boolean | undefined;
@@ -100,6 +101,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
   const retireReads = useRetireWrittenDistributionReads();
+  const unchangedReasonId = useId();
   const [announcement, announce] = useAnnouncer();
   const [draft, setDraft] = useState(() => createDraft(edit?.config));
   const [openingKey] = useState(() => contentKey(configuration(draft, edit?.config), draft.tags));
@@ -123,6 +125,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
         ? CONFIG_OPERATIONS.create
         : CONFIG_OPERATIONS.createTagged;
   const blocked = unsupported.has(operation);
+  const showUnchangedReason = unchangedEdit && !conflict && !blocked;
 
   function change<K extends keyof Draft>(section: K, value: Draft[K]) {
     setDraft((current) => ({ ...current, [section]: value }));
@@ -210,48 +213,50 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
       {announcement}
       <form onSubmit={(event) => void handleSubmit(event)} noValidate>
         <Form
-          header={<DistributionFormHeader id={edit?.id} />}
+          header={<DistributionFormHeader id={edit?.id} showEditGuidance={!conflict && !blocked} />}
           errorText={validation?.invalid ? 'Review the fields with errors.' : undefined}
           actions={
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                formAction="none"
-                variant="link"
-                disabled={pending}
-                onClick={() => {
-                  if (dirty) setDiscard(true);
-                  else leave();
-                }}
-              >
-                Cancel
-              </Button>
-              {conflict && edit !== undefined && (
+            <SpaceBetween size="xs">
+              {showUnchangedReason && (
+                <Box textAlign="right" color="text-body-secondary" nativeAttributes={{ id: unchangedReasonId }}>
+                  No changes to save.
+                </Box>
+              )}
+              <SpaceBetween direction="horizontal" size="xs">
                 <Button
                   formAction="none"
+                  variant="link"
+                  disabled={pending}
                   onClick={() => {
-                    retireFailure.current?.();
-                    edit.onReload();
+                    if (dirty) setDiscard(true);
+                    else leave();
                   }}
                 >
-                  Reload distribution
+                  Cancel
                 </Button>
-              )}
-              <Button
-                formAction="submit"
-                variant="primary"
-                loading={pending}
-                loadingText="Saving…"
-                disabled={conflict || blocked || unchangedEdit}
-                disabledReason={
-                  blocked
-                    ? `${operation} is not implemented by the emulator.`
-                    : unchangedEdit && !conflict
-                      ? 'No changes to save.'
-                      : undefined
-                }
-              >
-                {edit === undefined ? 'Create distribution' : 'Save changes'}
-              </Button>
+                {conflict && edit !== undefined && (
+                  <Button
+                    formAction="none"
+                    onClick={() => {
+                      retireFailure.current?.();
+                      edit.onReload();
+                    }}
+                  >
+                    Reload distribution
+                  </Button>
+                )}
+                <Button
+                  formAction="submit"
+                  variant="primary"
+                  loading={pending}
+                  loadingText="Saving…"
+                  disabled={conflict || blocked || unchangedEdit}
+                  disabledReason={blocked ? `${operation} is not implemented by the emulator.` : undefined}
+                  {...(showUnchangedReason && { ariaDescribedby: unchangedReasonId })}
+                >
+                  {edit === undefined ? 'Create distribution' : 'Save changes'}
+                </Button>
+              </SpaceBetween>
             </SpaceBetween>
           }
         >

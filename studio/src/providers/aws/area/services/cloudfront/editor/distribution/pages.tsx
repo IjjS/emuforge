@@ -27,17 +27,9 @@ export function CreateDistributionPage({ connection }: ScreenPageProps) {
   return <DistributionForm key={connection.engineOrigin} connection={connection} />;
 }
 
-function EditReadState({
-  id,
-  children,
-  showEditGuidance,
-}: {
-  id: string;
-  children: ReactNode;
-  showEditGuidance?: boolean;
-}) {
+function EditReadState({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <ContentLayout header={<DistributionFormHeader id={id} showEditGuidance={showEditGuidance} />}>
+    <ContentLayout header={<DistributionFormHeader id={id} />}>
       <Container>{children}</Container>
     </ContentLayout>
   );
@@ -46,7 +38,7 @@ function EditReadState({
 function MissingDistribution({ id }: { id: string }) {
   const follow = useFollow();
   return (
-    <EditReadState id={id} showEditGuidance={false}>
+    <EditReadState id={id}>
       <SpaceBetween size="s">
         <Box>
           Distribution <NameText name={id} /> was not found in your local emulator.
