@@ -1,0 +1,915 @@
+import {
+  CloudFrontClient,
+  CreateDistributionCommand,
+  CreateDistributionWithTagsCommand,
+  GetDistributionCommand,
+  GetDistributionConfigCommand,
+  GetMonitoringSubscriptionCommand,
+  ListCachePoliciesCommand,
+  ListContinuousDeploymentPoliciesCommand,
+  ListDistributionsCommand,
+  ListTagsForResourceCommand,
+  UpdateDistributionCommand,
+  type DefaultCacheBehavior,
+  type DistributionConfig,
+} from '@aws-sdk/client-cloudfront';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { preloadArea } from '../../../../../../../test/area-preload';
+import { connectedTo, FakeEngine, present, renderApp } from '../../../../../../../test/home-test-kit';
+import { monitoringKey, tagsKey } from '../../actions/queries';
+import { CREATE_DISTRIBUTION_PATH, distributionPath, DISTRIBUTIONS_PATH, editDistributionPath } from '../../paths';
+import { distributionConfigKey, distributionKey, DISTRIBUTIONS_KEY } from '../../queries';
+
+await preloadArea(() => import('../../../../index'));
+
+const ID = 'EXTERNAL/%2F';
+const CREATED = 'CREATED/%2F';
+const ARN = 'arn:aws:cloudfront::000000000000:distribution/held';
+const EDIT = editDistributionPath(ID);
+const DETAIL = distributionPath(ID);
+const ETAG = '"config/1+"';
+const POLICY = 'held-cache-policy';
+const DEPLOYMENT = 'held-deployment-policy';
+const INITIAL_COMMENT = 'From the configuration read';
+const CHANGED = 'Changed in Studio';
+const NO_TAGS = 'No tags for this distribution.';
+const NO_MONITORING = 'No monitoring subscription for this distribution.';
+const MISSING = `Distribution ${ID} was not found in your local emulator.`;
+const GUIDANCE = 'Manage this configuration with the CloudFront API.';
+const CONFLICT = 'The distribution changed. Reload it before saving or deleting.';
+
+const origin = { Id: 'primary', DomainName: 'primary.example.test' };
+const spare = { Id: 'secondary', DomainName: 'secondary.example.test' };
+const behavior: DefaultCacheBehavior = {
+  TargetOriginId: 'primary',
+  ViewerProtocolPolicy: 'https-only',
+  CachePolicyId: POLICY,
+};
+const minimal: DistributionConfig = {
+  CallerReference: 'created-by-studio',
+  Origins: { Quantity: 1, Items: [origin] },
+  DefaultCacheBehavior: behavior,
+  Comment: '',
+  Enabled: false,
+};
+const snapshot: DistributionConfig = {
+  ...minimal,
+  CallerReference: 'created-elsewhere',
+  Comment: INITIAL_COMMENT,
+  PriceClass: 'None',
+  DefaultCacheBehavior: { ...behavior, Compress: false, SmoothStreaming: false },
+};
+
+type ReadCommand =
+  | GetDistributionCommand
+  | GetDistributionConfigCommand
+  | ListTagsForResourceCommand
+  | GetMonitoringSubscriptionCommand
+  | ListDistributionsCommand
+  | ListCachePoliciesCommand
+  | ListContinuousDeploymentPoliciesCommand;
+type WriteCommand = CreateDistributionCommand | CreateDistributionWithTagsCommand | UpdateDistributionCommand;
+const readParent = vi.fn<(input: GetDistributionCommand['input'], signal: AbortSignal) => Promise<unknown>>();
+const readConfig = vi.fn<(input: GetDistributionConfigCommand['input'], signal: AbortSignal) => Promise<unknown>>();
+const readTags = vi.fn<(input: ListTagsForResourceCommand['input'], signal: AbortSignal) => Promise<unknown>>();
+const readMonitoring =
+  vi.fn<(input: GetMonitoringSubscriptionCommand['input'], signal: AbortSignal) => Promise<unknown>>();
+const write = vi.fn<(command: WriteCommand, signal: AbortSignal) => Promise<unknown>>();
+
+function parent(id = ID, config = snapshot) {
+  return {
+    ETag: 'different-parent-etag',
+    Distribution: { Id: id, ARN, DistributionConfig: config },
+  };
+}
+
+function configResponse(config = snapshot, version = ETAG) {
+  return { DistributionConfig: config, ETag: version };
+}
+
+function refusal(status: number, code = 'SyntaxError', message?: string) {
+  return {
+    name: code,
+    message,
+    $metadata: { httpStatusCode: status },
+    ...(code === 'SyntaxError' ? {} : { $fault: status < 500 ? 'client' : 'server' }),
+  };
+}
+
+function hold() {
+  let resolve!: (value: unknown) => void;
+  const promise = new Promise<unknown>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  const engine = new FakeEngine();
+  engine.healthAnswers = [connectedTo('local')];
+  vi.stubGlobal('fetch', engine.fetch);
+  readParent.mockReset().mockImplementation(async ({ Id }) => parent(Id));
+  readConfig.mockReset().mockResolvedValue(configResponse());
+  readTags.mockReset().mockResolvedValue({ Tags: { Items: [] } });
+  readMonitoring.mockReset().mockRejectedValue(refusal(404, 'NoSuchMonitoringSubscription'));
+  write.mockReset().mockRejectedValue(refusal(400, 'InvalidArgument', 'Unexpected distribution write'));
+
+  vi.spyOn(
+    CloudFrontClient.prototype as {
+      send: (command: ReadCommand | WriteCommand, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+    },
+    'send',
+  ).mockImplementation(async (command, { abortSignal }) => {
+    if (command instanceof GetDistributionCommand) return readParent(command.input, abortSignal);
+    if (command instanceof GetDistributionConfigCommand) return readConfig(command.input, abortSignal);
+    if (command instanceof ListTagsForResourceCommand) return readTags(command.input, abortSignal);
+    if (command instanceof GetMonitoringSubscriptionCommand) return readMonitoring(command.input, abortSignal);
+    if (command instanceof ListDistributionsCommand) {
+      return { DistributionList: { Items: [{ Id: ID }], Quantity: 1 } };
+    }
+    if (command instanceof ListCachePoliciesCommand) {
+      return { CachePolicyList: { Items: [{ Type: 'managed', CachePolicy: { Id: POLICY } }] } };
+    }
+    if (command instanceof ListContinuousDeploymentPoliciesCommand) {
+      return { ContinuousDeploymentPolicyList: { Items: [{ ContinuousDeploymentPolicy: { Id: DEPLOYMENT } }] } };
+    }
+    if (
+      command instanceof CreateDistributionCommand ||
+      command instanceof CreateDistributionWithTagsCommand ||
+      command instanceof UpdateDistributionCommand
+    ) {
+      return write(command, abortSignal);
+    }
+    throw new Error('Unexpected CloudFront command');
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function button(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+function press(name: string) {
+  fireEvent.click(button(name));
+}
+
+function main() {
+  return screen.getByRole('main');
+}
+
+function heading(name: string) {
+  return within(main()).findByRole('heading', { name, level: 1 });
+}
+
+function field(label: string, index = 0) {
+  const formFields = createWrapper(main())
+    .findAllFormFields()
+    .filter((wrapper) => wrapper.findLabel()?.getElement().textContent?.trim() === label);
+  return present(formFields[index], label);
+}
+
+function input(label: string, index?: number) {
+  return present(createWrapper(field(label, index).getElement()).findInput(), label)
+    .findNativeInput()
+    .getElement();
+}
+
+function enter(label: string, value: string, index?: number) {
+  fireEvent.change(input(label, index), { target: { value } });
+}
+
+function select(label: string, index?: number) {
+  return present(createWrapper(field(label, index).getElement()).findSelect(), label);
+}
+
+function choose(label: string, value: string, index?: number) {
+  const control = select(label, index);
+  act(() => control.openDropdown());
+  act(() => control.selectOptionByValue(value));
+}
+
+async function chooseHeld(label: string, value: string, index?: number) {
+  const control = select(label, index);
+  await act(async () => control.openDropdown());
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
+  act(() => control.selectOptionByValue(value));
+}
+
+function chooseMany(label: string, values: string[]) {
+  const control = present(createWrapper(field(label).getElement()).findMultiselect(), label);
+  act(() => control.openDropdown());
+  for (const value of values) act(() => control.selectOptionByValue(value));
+  act(() => control.closeDropdown());
+}
+
+function writeInput<T extends WriteCommand>(command: new (...args: never[]) => T, index = 0): T['input'] {
+  const request = present(write.mock.calls[index], `distribution write ${index + 1}`)[0];
+  expect(request).toBeInstanceOf(command);
+  if (!(request instanceof command)) throw new Error('Unexpected distribution write');
+  return request.input;
+}
+
+function flash() {
+  return present(createWrapper().findFlashbar(), 'distribution result').getElement();
+}
+
+function addOrigin(value = origin, index = 0) {
+  press('Add origin');
+  enter('Origin ID', value.Id, index);
+  enter('Origin domain', value.DomainName, index);
+}
+
+async function fillCreate() {
+  addOrigin();
+  choose('Target origin or origin group', origin.Id);
+  choose('Viewer protocol policy', 'https-only');
+  await chooseHeld('Cache policy', POLICY);
+  choose('Enabled', 'false');
+}
+
+function tag(key: string, value: string, index = 0) {
+  press('Add tag');
+  const name = present(screen.getAllByRole('textbox', { name: 'Key' })[index], 'tag key');
+  const text = present(screen.getAllByRole('textbox', { name: 'Value' })[index], 'tag value');
+  fireEvent.change(name, { target: { value: key } });
+  fireEvent.change(text, { target: { value } });
+}
+
+async function openCreate() {
+  const app = renderApp(CREATE_DISTRIBUTION_PATH);
+  await heading('Create distribution');
+  return app;
+}
+
+async function openEdit() {
+  const app = renderApp(EDIT);
+  await screen.findByRole('button', { name: 'Save changes' });
+  return app;
+}
+
+it('opens Create from the list with the matching title, heading, guidance and notice', async () => {
+  const { router } = renderApp(DISTRIBUTIONS_PATH);
+  fireEvent.click(await screen.findByRole('link', { name: 'Create distribution' }));
+  expect(await heading('Create distribution')).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(CREATE_DISTRIBUTION_PATH);
+  expect(document.title).toBe('Create distribution | EmuForge Studio');
+  expect(screen.getByText('Optional settings you leave unset are omitted from the request.')).toBeInTheDocument();
+  expect(screen.getByText('These distributions are in your local emulator')).toBeInTheDocument();
+  expect(readConfig).not.toHaveBeenCalled();
+});
+
+it('opens Edit from detail with the encoded route, ID and replacement guidance, and cancels back to that ID', async () => {
+  const { router } = renderApp(DETAIL);
+  const edit = await screen.findByRole('link', { name: 'Edit' });
+  expect(edit).toHaveAttribute('href', EDIT);
+  fireEvent.click(edit);
+  await heading('Edit distribution');
+  expect(router.state.location.pathname).toBe(EDIT);
+  expect(document.title).toBe('Edit distribution | EmuForge Studio');
+  expect(main()).toHaveTextContent(`Distribution ID ${ID}`);
+  expect(
+    screen.getByText('Saving sends the full configuration. Clearing an optional setting can restore its default.'),
+  ).toBeInTheDocument();
+  await screen.findByRole('button', { name: 'Save changes' });
+  enter('Comment', CHANGED);
+  press('Cancel');
+  await heading(ID);
+  expect(router.state.location.pathname).toBe(DETAIL);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('cancels clean create immediately (reverted=%s)', async (reverted) => {
+  const { router } = await openCreate();
+  if (reverted) {
+    enter('Comment', CHANGED);
+    enter('Comment', '');
+    press('Add origin');
+    press('Remove origin 1');
+  }
+  press('Cancel');
+  expect(router.state.location.pathname).toBe(DISTRIBUTIONS_PATH);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['field', () => enter('Comment', CHANGED)],
+  ['choice', () => choose('Enabled', 'false')],
+  ['row', () => press('Add origin')],
+] as const)('asks before discarding a changed %s, then returns without a write', async (_kind, change) => {
+  const { router } = await openCreate();
+  change();
+  press('Cancel');
+  const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
+  expect(router.state.location.pathname).toBe(DISTRIBUTIONS_PATH);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each(['Keep editing', 'Escape', 'Close'])('retains the form and restores focus from %s', async (action) => {
+  const user = userEvent.setup();
+  await openCreate();
+  enter('Comment', CHANGED);
+  const cancel = button('Cancel');
+  await user.click(cancel);
+  const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+  if (action === 'Escape') await user.keyboard('{Escape}');
+  else await user.click(within(dialog).getByRole('button', { name: action }));
+  await waitFor(() => expect(cancel).toHaveFocus());
+  expect(input('Comment')).toHaveValue(CHANGED);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('sends only the required minimal configuration and selected cache policy on untagged creation', async () => {
+  await openCreate();
+  await fillCreate();
+  press('Create distribution');
+  const request = writeInput(CreateDistributionCommand);
+  expect(request).toStrictEqual({ DistributionConfig: { ...minimal, CallerReference: expect.any(String) } });
+  expect(request.DistributionConfig?.CallerReference).toBeTruthy();
+});
+
+it('composes all configured sections into a rich untagged request with exact quantities', async () => {
+  await openCreate();
+  await fillCreate();
+  addOrigin(spare, 1);
+  press('Add origin group');
+  enter('Origin group ID', 'failover');
+  choose('Primary origin', origin.Id);
+  choose('Secondary origin', spare.Id);
+  chooseMany('Failover status codes', ['503', '504']);
+  choose('Target origin or origin group', 'failover');
+  press('Add path behavior');
+  enter('Path pattern', '/assets/*');
+  choose('Target origin or origin group', spare.Id, 1);
+  choose('Viewer protocol policy', 'https-only', 1);
+  await chooseHeld('Cache policy', POLICY, 1);
+  choose('Compress', 'false', 1);
+  enter('Comment', 'Rich deployment');
+  enter('Default root object', 'index.html');
+  choose('IPv6', 'false');
+  choose('Price class', 'None');
+  choose('Certificate source', 'cloudfront');
+  await chooseHeld('Continuous deployment policy', DEPLOYMENT);
+  choose('Restriction type', 'whitelist');
+  press('Add location');
+  enter('Location 1', 'US');
+  press('Set logging');
+  choose('Logging enabled', 'false');
+  press('Add custom error');
+  enter('Error code 1', '404');
+  enter('Response page path 1', '/missing.html');
+  press('Create distribution');
+  expect(writeInput(CreateDistributionCommand)).toStrictEqual({
+    DistributionConfig: {
+      ...minimal,
+      CallerReference: expect.any(String),
+      Origins: { Quantity: 2, Items: [origin, spare] },
+      OriginGroups: {
+        Quantity: 1,
+        Items: [
+          {
+            Id: 'failover',
+            Members: { Quantity: 2, Items: [{ OriginId: origin.Id }, { OriginId: spare.Id }] },
+            FailoverCriteria: { StatusCodes: { Quantity: 2, Items: [503, 504] } },
+          },
+        ],
+      },
+      DefaultCacheBehavior: { ...behavior, TargetOriginId: 'failover' },
+      CacheBehaviors: {
+        Quantity: 1,
+        Items: [{ ...behavior, TargetOriginId: spare.Id, PathPattern: '/assets/*', Compress: false }],
+      },
+      Comment: 'Rich deployment',
+      DefaultRootObject: 'index.html',
+      IsIPV6Enabled: false,
+      PriceClass: 'None',
+      ViewerCertificate: { CloudFrontDefaultCertificate: true },
+      ContinuousDeploymentPolicyId: DEPLOYMENT,
+      Restrictions: { GeoRestriction: { RestrictionType: 'whitelist', Quantity: 1, Items: ['US'] } },
+      Logging: { Enabled: false },
+      CustomErrorResponses: { Quantity: 1, Items: [{ ErrorCode: 404, ResponsePagePath: '/missing.html' }] },
+    },
+  });
+});
+
+it('uses the tagged envelope with ordered, trimmed tags and an explicit empty value', async () => {
+  await openCreate();
+  await fillCreate();
+  tag(' team ', ' operations ');
+  tag(' env ', ' ', 1);
+  press('Create distribution');
+  expect(writeInput(CreateDistributionWithTagsCommand)).toStrictEqual({
+    DistributionConfigWithTags: {
+      DistributionConfig: { ...minimal, CallerReference: expect.any(String) },
+      Tags: {
+        Items: [
+          { Key: 'team', Value: 'operations' },
+          { Key: 'env', Value: '' },
+        ],
+      },
+    },
+  });
+});
+
+it('switches back to the untagged envelope when the final tag is removed', async () => {
+  await openCreate();
+  await fillCreate();
+  tag('team', 'operations');
+  press('Remove tag team');
+  press('Create distribution');
+  expect(writeInput(CreateDistributionCommand)).toStrictEqual({
+    DistributionConfig: { ...minimal, CallerReference: expect.any(String) },
+  });
+});
+
+it('reuses the caller reference on an identical failure retry and replaces it when submitted content changes', async () => {
+  await openCreate();
+  await fillCreate();
+  async function submit() {
+    press('Create distribution');
+    await screen.findByText('Could not create distribution.');
+    expect(button('Create distribution')).toBeEnabled();
+  }
+  await submit();
+  await submit();
+  enter('Comment', CHANGED);
+  await submit();
+  const first = writeInput(CreateDistributionCommand, 0).DistributionConfig;
+  const retry = writeInput(CreateDistributionCommand, 1).DistributionConfig;
+  const changed = writeInput(CreateDistributionCommand, 2).DistributionConfig;
+  expect(first).toEqual(retry);
+  expect(changed).toEqual({ ...first, Comment: CHANGED, CallerReference: expect.any(String) });
+  expect(changed?.CallerReference).not.toBe(first?.CallerReference);
+});
+
+it('shows a nested validation error and retains field limits before and after validation', async () => {
+  await openCreate();
+  expect(field('Comment').findConstraint()?.getElement()).toHaveTextContent('Up to 128 characters.');
+  expect(field('Default root object').findConstraint()?.getElement()).toHaveTextContent('Up to 255 characters.');
+  press('Add origin');
+  enter('Origin ID', origin.Id);
+  enter('Comment', 'c'.repeat(129));
+  press('Create distribution');
+  expect(field('Origin domain').findError()?.getElement()).toHaveTextContent('Enter an origin domain.');
+  expect(field('Comment').findError()?.getElement()).toHaveTextContent('Use at most 128 characters.');
+  expect(field('Comment').findConstraint()?.getElement()).toHaveTextContent('Up to 128 characters.');
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('reads the parent and configuration freshly by route ID and displays only the configuration snapshot in the form', async () => {
+  readParent.mockResolvedValueOnce(parent(ID, { ...snapshot, Comment: 'Comment from parent only' }));
+  await openEdit();
+  expect(readParent.mock.calls.map(([input]) => input)).toStrictEqual([{ Id: ID }]);
+  expect(readConfig.mock.calls.map(([input]) => input)).toStrictEqual([{ Id: ID }]);
+  expect(input('Comment')).toHaveValue(INITIAL_COMMENT);
+});
+
+it.each([
+  ['parent', readParent],
+  ['config', readConfig],
+] as const)('handles missing %s without offering Save', async (part, request) => {
+  request.mockRejectedValueOnce(refusal(404, 'NoSuchDistribution'));
+  renderApp(EDIT);
+  expect(await screen.findByText(MISSING)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Go to Distributions' })).toHaveAttribute('href', DISTRIBUTIONS_PATH);
+  expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+  if (part === 'parent') expect(readConfig).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('blocks editing when GetDistribution answers with a different ID', async () => {
+  readParent.mockResolvedValueOnce(parent('OTHER'));
+  renderApp(EDIT);
+  expect(await screen.findByText('The response did not identify the requested distribution')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+  expect(readConfig).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['staging parent', { Staging: true }, {}],
+  ['tenant-only parent', { ConnectionMode: 'tenant-only' }, {}],
+  ['staging config', {}, { Staging: true }],
+  ['tenant-only config', {}, { ConnectionMode: 'tenant-only' }],
+] as const)('blocks editing a %s', async (_name, parentMode, configMode) => {
+  readParent.mockResolvedValueOnce(parent(ID, { ...snapshot, ...parentMode }));
+  readConfig.mockResolvedValueOnce(configResponse({ ...snapshot, ...configMode }));
+  renderApp(EDIT);
+  expect(await screen.findByText(GUIDANCE)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', DETAIL);
+  expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+});
+
+it.each([
+  ['ETag', { DistributionConfig: snapshot }],
+  ['DistributionConfig', { ETag: ETAG }],
+  ['CallerReference', configResponse({ ...snapshot, CallerReference: undefined })],
+  ['PriceClass', configResponse({ ...snapshot, PriceClass: undefined })],
+  [
+    'DefaultCacheBehavior.Compress',
+    configResponse({ ...snapshot, DefaultCacheBehavior: { ...behavior, SmoothStreaming: false } }),
+  ],
+  [
+    'DefaultCacheBehavior.SmoothStreaming',
+    configResponse({ ...snapshot, DefaultCacheBehavior: { ...behavior, Compress: false } }),
+  ],
+] as const)('blocks Save when the edit snapshot lacks %s', async (missing, response) => {
+  readConfig.mockResolvedValueOnce(response);
+  renderApp(EDIT);
+  expect(await screen.findByText(`Missing required value: ${missing}.`)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+});
+
+it('disables Save on unchanged and reverted edit drafts', async () => {
+  await openEdit();
+  expect(button('Save changes')).toBeDisabled();
+  enter('Comment', CHANGED);
+  expect(button('Save changes')).toBeEnabled();
+  enter('Comment', INITIAL_COMMENT);
+  expect(button('Save changes')).toBeDisabled();
+  expect(write).not.toHaveBeenCalled();
+});
+
+const richSnapshot: DistributionConfig = {
+  ...snapshot,
+  Origins: {
+    Quantity: 2,
+    Items: [
+      {
+        ...origin,
+        CustomHeaders: { Quantity: 1, Items: [{ HeaderName: 'X-Access', HeaderValue: 'stored-header-value' }] },
+        ResponseCompletionTimeout: 10,
+      },
+      spare,
+    ],
+  },
+  IsIPV6Enabled: false,
+  Staging: false,
+  ConnectionMode: 'direct',
+  AnycastIpListId: 'retained-outside-editor',
+  ViewerCertificate: {
+    CloudFrontDefaultCertificate: false,
+    ACMCertificateArn: 'arn:aws:acm:us-east-1:000000000000:certificate/external',
+    Certificate: 'legacy-certificate-property',
+    CertificateSource: 'acm',
+  },
+  Aliases: { Quantity: 2, Items: ['duplicate.example.test', 'duplicate.example.test'] },
+  Logging: { Enabled: false, Bucket: 'logs.example.test', IncludeCookies: false },
+  CacheBehaviors: {
+    Quantity: 2,
+    Items: [
+      { ...behavior, PathPattern: '/assets/*' },
+      { ...behavior, PathPattern: '/files/*', TargetOriginId: spare.Id },
+    ],
+  },
+  CustomErrorResponses: {
+    Quantity: 1,
+    Items: [{ ErrorCode: 404, ErrorCachingMinTTL: 0 }],
+  },
+};
+
+it('builds a full replacement from the versioned read and preserves masked, duplicate and unoffered values', async () => {
+  readConfig.mockResolvedValueOnce(configResponse(richSnapshot));
+  await openEdit();
+  press('Custom headers');
+  expect(button('Show value for header 1')).toBeInTheDocument();
+  expect(screen.queryByDisplayValue('stored-header-value')).not.toBeInTheDocument();
+  enter('Comment', CHANGED);
+  press('Save changes');
+  expect(writeInput(UpdateDistributionCommand)).toStrictEqual({
+    Id: ID,
+    IfMatch: ETAG,
+    DistributionConfig: { ...richSnapshot, Comment: CHANGED },
+  });
+});
+
+it('reorders origins and path behaviors and clears selected optional branches without changing other members', async () => {
+  readConfig.mockResolvedValueOnce(configResponse(richSnapshot));
+  await openEdit();
+  press('Move origin 2 up');
+  press('Path behavior 2');
+  press('Move behavior 2 up');
+  press('Clear logging');
+  press('Remove custom error 1');
+  press('Save changes');
+  const { Logging: _logging, CustomErrorResponses: _errors, Origins, CacheBehaviors, ...retained } = richSnapshot;
+  expect(writeInput(UpdateDistributionCommand)).toStrictEqual({
+    Id: ID,
+    IfMatch: ETAG,
+    DistributionConfig: {
+      ...retained,
+      Origins: { Quantity: 2, Items: [...(Origins?.Items ?? [])].reverse() },
+      CacheBehaviors: { Quantity: 2, Items: [...(CacheBehaviors?.Items ?? [])].reverse() },
+    },
+  });
+});
+
+it('keeps a stale draft without retry and reloads explicitly before the next versioned write', async () => {
+  write.mockRejectedValueOnce(refusal(412, 'PreconditionFailed', 'The ETag is stale'));
+  await openEdit();
+  enter('Comment', CHANGED);
+  press('Save changes');
+  expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+  expect(input('Comment')).toHaveValue(CHANGED);
+  expect(button('Save changes')).toBeDisabled();
+  expect(readConfig).toHaveBeenCalledTimes(1);
+  expect(readParent).toHaveBeenCalledTimes(1);
+  expect(write).toHaveBeenCalledTimes(1);
+
+  const external = { ...snapshot, DefaultRootObject: 'external.html', Comment: 'Changed outside Studio' };
+  readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
+  press('Reload distribution');
+  expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+  expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+  expect(readConfig).toHaveBeenCalledTimes(2);
+  expect(readParent).toHaveBeenCalledTimes(2);
+  expect(button('Save changes')).toBeDisabled();
+  enter('Comment', CHANGED);
+  press('Save changes');
+  expect(writeInput(UpdateDistributionCommand, 1)).toStrictEqual({
+    Id: ID,
+    IfMatch: 'new-version',
+    DistributionConfig: { ...external, Comment: CHANGED },
+  });
+});
+
+it('shows the logging bucket refusal and retains the bucket choice and other edited data', async () => {
+  readConfig.mockResolvedValueOnce(configResponse(richSnapshot));
+  write.mockRejectedValueOnce(refusal(400, 'InvalidArgument', 'The logging bucket does not grant ACL access'));
+  await openEdit();
+  choose('Logging enabled', 'true');
+  enter('Logging prefix', 'logs/');
+  press('Save changes');
+  expect(await screen.findByText('Could not update distribution.')).toBeInTheDocument();
+  expect(flash()).toHaveTextContent('The logging bucket does not grant ACL access');
+  expect(select('Logging bucket').findTrigger().getElement()).toHaveTextContent('logs.example.test');
+  expect(input('Logging prefix')).toHaveValue('logs/');
+  expect(writeInput(UpdateDistributionCommand).DistributionConfig?.Logging).toStrictEqual({
+    Enabled: true,
+    Bucket: 'logs.example.test',
+    IncludeCookies: false,
+    Prefix: 'logs/',
+  });
+});
+
+describe.each([
+  {
+    operation: 'GetDistribution',
+    resource: 'distribution',
+    request: readParent,
+    answer: (id: string, comment: string) => parent(id, { ...snapshot, Comment: comment }),
+  },
+  {
+    operation: 'GetDistributionConfig',
+    resource: 'distribution configuration',
+    request: readConfig,
+    answer: (_id: string, comment: string) => configResponse({ ...snapshot, Comment: comment }),
+  },
+])('$operation', ({ operation, resource, request, answer }) => {
+  it('announces loading while the read is pending', async () => {
+    const pending = hold();
+    request.mockReturnValueOnce(pending.promise);
+    renderApp(EDIT);
+    expect(await screen.findByText(`Loading ${resource}…`)).toBeInTheDocument();
+    await waitFor(() => expect(request).toHaveBeenCalledWith({ Id: ID }, expect.any(AbortSignal)));
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    await act(() => pending.resolve(answer(ID, INITIAL_COMMENT)));
+    expect(await screen.findByDisplayValue(INITIAL_COMMENT)).toBeInTheDocument();
+  });
+
+  it('reopens following external changes and reads both answers afresh', async () => {
+    const { router } = await openEdit();
+    enter('Comment', CHANGED);
+    await act(() => router.navigate(DISTRIBUTIONS_PATH));
+    const rec = hold();
+    request.mockReturnValueOnce(rec.promise);
+    if (operation === 'GetDistribution') {
+      readConfig.mockResolvedValueOnce(configResponse({ ...snapshot, Comment: 'Reopened read' }));
+    }
+    await act(() => router.navigate(EDIT));
+    expect(await screen.findByText(`Loading ${resource}…`)).toBeInTheDocument();
+    expect(screen.queryByDisplayValue(CHANGED)).not.toBeInTheDocument();
+    await act(() => rec.resolve(answer(ID, 'Reopened read')));
+    expect(await screen.findByDisplayValue('Reopened read')).toBeInTheDocument();
+    expect(readConfig).toHaveBeenCalledTimes(2);
+    expect(readParent).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [
+      'denied',
+      refusal(403, 'AccessDenied', 'Denied by the local policy'),
+      ['Access denied', 'Denied by the local policy'],
+    ],
+    [
+      'engine unreachable',
+      new TypeError('network error'),
+      ['The EmuForge engine did not answer.', 'Reconnect to the engine and retry.'],
+    ],
+    [
+      'emulator unreachable',
+      refusal(503, 'EmulatorUnavailable', 'Port did not answer'),
+      ['The emulator did not answer.', 'Start the local emulator and retry.', 'Port did not answer'],
+    ],
+    [
+      'service refusal',
+      refusal(400, 'InvalidArgument', 'Could not inspect this resource'),
+      ['InvalidArgument', 'Could not inspect this resource'],
+    ],
+    ['unreadable refusal', refusal(403, 'SyntaxError', 'SDK failed to decode response'), ['HTTP 403']],
+  ] as const)('shows the %s state', async (_name, error, lines) => {
+    request.mockRejectedValueOnce(error);
+    renderApp(EDIT);
+    const failure = await screen.findByRole('alert');
+    for (const line of lines) expect(failure).toHaveTextContent(line);
+    if (lines[0] === 'InvalidArgument' || lines[0] === 'HTTP 403') {
+      expect(failure).toHaveTextContent(`Could not load ${resource}.`);
+    }
+    expect(failure).not.toHaveTextContent('SDK failed to decode response');
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the unsupported operation and leaves editing unavailable', async () => {
+    request.mockRejectedValueOnce(refusal(501, 'NotImplemented'));
+    renderApp(EDIT);
+    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        `The emulator answered 501 Not Implemented for ${operation}, so Studio cannot show the ${resource}.`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('retries a recoverable failure and replaces it with the current settings', async () => {
+    request.mockRejectedValueOnce(refusal(400, 'InvalidArgument', 'Recoverable refusal'));
+    renderApp(EDIT);
+    fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByDisplayValue(INITIAL_COMMENT)).toBeInTheDocument();
+    expect(request.mock.calls.map(([input]) => input)).toStrictEqual([{ Id: ID }, { Id: ID }]);
+    expect(screen.queryByText('Recoverable refusal')).not.toBeInTheDocument();
+  });
+
+  it('aborts a superseded read and ignores it if the reply arrives last', async () => {
+    const old = hold();
+    request.mockReturnValueOnce(old.promise);
+    const { router } = renderApp(EDIT);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    const current = 'CURRENT';
+    readParent.mockImplementation(async ({ Id }) => parent(Id));
+    readConfig.mockResolvedValue(configResponse({ ...snapshot, Comment: 'New visit' }));
+    await act(() => router.navigate(editDistributionPath(current)));
+    const field = await screen.findByDisplayValue('New visit');
+    await act(() => old.resolve(answer(ID, 'Old visit')));
+    expect(request.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(field).toHaveValue('New visit');
+    expect(screen.queryByDisplayValue('Old visit')).not.toBeInTheDocument();
+    expect(request.mock.calls.map(([input]) => input)).toStrictEqual([{ Id: ID }, { Id: current }]);
+  });
+});
+
+describe.each([
+  { operation: 'CreateDistribution', tagged: false, editing: false, id: CREATED },
+  { operation: 'CreateDistributionWithTags', tagged: true, editing: false, id: CREATED },
+  { operation: 'UpdateDistribution', tagged: false, editing: true, id: ID },
+])('$operation', ({ operation, tagged, editing, id }) => {
+  const action = editing ? 'Save changes' : 'Create distribution';
+  const result = `${editing ? 'Updated' : 'Created'} distribution ${id} in your local emulator.`;
+
+  async function prepare() {
+    const view = editing ? await openEdit() : await openCreate();
+    if (!editing) await fillCreate();
+    if (tagged) tag('team', 'operations');
+    enter('Comment', CHANGED);
+    return view;
+  }
+
+  it('announces pending work and blocks a second submission while the request is in flight', async () => {
+    const pending = hold();
+    write.mockReturnValueOnce(pending.promise);
+    await prepare();
+    const form = present(button(action).closest('form'), 'distribution form');
+    press(action);
+    fireEvent.submit(form);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(main().querySelector('[aria-live="polite"].aws-area-announcer')).toHaveTextContent('Saving…');
+    expect(button('Cancel')).toBeDisabled();
+    await act(() => pending.resolve(parent(CREATED)));
+    expect(await screen.findByText(result)).toBeInTheDocument();
+  });
+
+  it('reports the refused operation and reason, retains inputs and does not retry automatically', async () => {
+    write.mockRejectedValueOnce(refusal(400, 'InvalidArgument', 'The emulator refused the configuration'));
+    await prepare();
+    press(action);
+    expect(
+      await screen.findByText(editing ? 'Could not update distribution.' : 'Could not create distribution.'),
+    ).toBeInTheDocument();
+    expect(flash()).toHaveTextContent(operation);
+    expect(flash()).toHaveTextContent('InvalidArgument');
+    expect(flash()).toHaveTextContent('The emulator refused the configuration');
+    expect(input('Comment')).toHaveValue(CHANGED);
+    if (tagged) expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('team');
+    expect(button(action)).toBeEnabled();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the submitted action visible but unavailable after an actual 501', async () => {
+    write.mockRejectedValueOnce(refusal(501, 'NotImplemented'));
+    await prepare();
+    press(action);
+    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
+    expect(flash()).toHaveTextContent(operation);
+    expect(button(action)).toHaveAttribute('aria-disabled', 'true');
+    expect(input('Comment')).toHaveValue(CHANGED);
+    press(action);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalidates affected reads and keeps the success message as detail opens before auxiliary reads', async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    const tags = hold();
+    const monitoring = hold();
+    readTags.mockReturnValueOnce(tags.promise);
+    readMonitoring.mockReturnValueOnce(monitoring.promise);
+    write.mockResolvedValueOnce(parent(CREATED));
+    const { router } = await prepare();
+    press(action);
+    await heading(id);
+    expect(router.state.location.pathname).toBe(distributionPath(id));
+    expect(flash()).toHaveTextContent(result);
+    for (const key of [
+      DISTRIBUTIONS_KEY,
+      distributionKey(id),
+      distributionConfigKey(id),
+      tagsKey(ARN),
+      monitoringKey(id),
+    ]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: key, refetchType: 'none' });
+    }
+    expect(readParent.mock.lastCall?.[0]).toStrictEqual({ Id: id });
+    await waitFor(() => {
+      expect(readTags.mock.lastCall?.[0]).toStrictEqual({ Resource: ARN });
+      expect(readMonitoring.mock.lastCall?.[0]).toStrictEqual({ DistributionId: id });
+    });
+    expect(screen.queryByText(NO_TAGS)).not.toBeInTheDocument();
+    expect(screen.queryByText(NO_MONITORING)).not.toBeInTheDocument();
+    await act(() => tags.resolve({ Tags: { Items: [] } }));
+    expect(await screen.findByText(NO_TAGS)).toBeInTheDocument();
+    expect(flash()).toHaveTextContent(result);
+    await act(() =>
+      monitoring.resolve({
+        MonitoringSubscription: { RealtimeMetricsSubscriptionConfig: { RealtimeMetricsSubscriptionStatus: 'Enabled' } },
+      }),
+    );
+    expect(await screen.findByRole('heading', { name: 'Monitoring subscription' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Loading monitoring subscription…')).not.toBeInTheDocument());
+    expect(flash()).toHaveTextContent(result);
+  });
+
+  it('keeps the success handover when monitoring finishes before tags', async () => {
+    const tags = hold();
+    readTags.mockReturnValueOnce(tags.promise);
+    write.mockResolvedValueOnce(parent(CREATED));
+    await prepare();
+    press(action);
+    expect(await screen.findByText(NO_MONITORING)).toBeInTheDocument();
+    expect(screen.queryByText(NO_TAGS)).not.toBeInTheDocument();
+    expect(flash()).toHaveTextContent(result);
+    expect(readTags).toHaveBeenCalledTimes(1);
+    await act(() => tags.resolve({ Tags: { Items: [] } }));
+    expect(await screen.findByText(NO_TAGS)).toBeInTheDocument();
+    expect(flash()).toHaveTextContent(result);
+  });
+
+  it('keeps success beside a fresh destination read failure on the correct detail route', async () => {
+    write.mockResolvedValueOnce(parent(CREATED));
+    const { router } = await prepare();
+    readParent.mockRejectedValueOnce(refusal(400, 'InvalidArgument', 'Detail could not be read'));
+    press(action);
+    expect(await screen.findByText('Could not load distribution.')).toBeInTheDocument();
+    expect(screen.getByText('Detail could not be read')).toBeInTheDocument();
+    expect(flash()).toHaveTextContent(result);
+    expect(router.state.location.pathname).toBe(distributionPath(id));
+    expect(readParent.mock.lastCall?.[0]).toStrictEqual({ Id: id });
+    expect(readTags).not.toHaveBeenCalled();
+    expect(readMonitoring).not.toHaveBeenCalled();
+  });
+});
