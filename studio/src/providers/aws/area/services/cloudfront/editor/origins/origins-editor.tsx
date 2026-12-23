@@ -7,6 +7,7 @@ import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Toggle from '@cloudscape-design/components/toggle';
+import { useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { FixedField, NumberField, TextField } from './fields';
