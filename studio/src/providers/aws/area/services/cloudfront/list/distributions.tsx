@@ -17,6 +17,9 @@ import { CREATE_DISTRIBUTION_PATH, distributionPath, DISTRIBUTIONS_TITLE } from 
 import { useDistributionListing } from '../queries';
 import { CloudFrontReadFailure } from './read-failure';
 
+// Leave room for 24-character names and the table cell padding.
+const NAME_COLUMN_MIN_WIDTH = 'calc(28ch + 32px)';
+
 function DistributionLink({ id }: { id: string | undefined }) {
   const follow = useFollow();
   return id ? (
@@ -33,11 +36,13 @@ const columns: TableProps.ColumnDefinition<DistributionSummary>[] = [
     id: 'id',
     header: 'ID',
     isRowHeader: true,
+    minWidth: NAME_COLUMN_MIN_WIDTH,
     cell: ({ Id }) => <DistributionLink id={Id} />,
   },
   {
     id: 'domain',
     header: 'Domain name',
+    minWidth: NAME_COLUMN_MIN_WIDTH,
     cell: ({ DomainName }) => <ValueText kind="name" value={DomainName} none="-" />,
   },
   {
@@ -58,6 +63,7 @@ const columns: TableProps.ColumnDefinition<DistributionSummary>[] = [
   {
     id: 'origins',
     header: 'Origins',
+    minWidth: NAME_COLUMN_MIN_WIDTH,
     cell: ({ Origins }) =>
       Origins?.Items?.length
         ? Origins.Items.map(({ DomainName }, index) => (
