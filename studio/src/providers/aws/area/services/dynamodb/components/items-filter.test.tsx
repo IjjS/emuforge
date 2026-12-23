@@ -90,19 +90,31 @@ function announced(): string {
 }
 
 describe('the filter', () => {
-  it('no condition: "Filter", its description, its help and "No conditions. Every item read is shown."', () => {
+  it('keeps the description and shows the extra help only while there are conditions', () => {
     render(<Host />);
 
     expect(screen.getByRole('heading', { name: 'Filter' })).toBeInTheDocument();
-    const shown = text(document.body);
-    expect(shown).toContain(
-      'Keeps the items every condition matches. The emulator reads a page of items first and filters it after, so a page can show fewer items than it read.',
-    );
-    expect(shown).toContain(
-      'A name is one top-level attribute, written exactly. A condition matches only values of its type: the Number 10 is not the String “10”. An index filters only the attributes it holds.',
-    );
-    expect(shown).toContain('No conditions. Every item read is shown.');
+    const description =
+      'Keeps the items every condition matches. The emulator reads a page of items first and filters it after, so a page can show fewer items than it read.';
+    const help =
+      'A name is one top-level attribute, written exactly. A condition matches only values of its type: the Number 10 is not the String “10”. An index filters only the attributes it holds.';
+    expect(text(document.body)).toContain(description);
+    expect(screen.queryByText(help)).toBeNull();
+    expect(text(document.body)).toContain('No conditions. Every item read is shown.');
     expect(screen.getByRole('group', { name: 'Filter' })).toBeInTheDocument();
+
+    add();
+    expect(screen.getByText(help)).toBeVisible();
+    add();
+    expect(input('Attribute name, condition 2')).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove condition 1' }));
+    expect(screen.getByText(help)).toBeVisible();
+    expect(input('Attribute name, condition 1')).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove condition 1' }));
+    expect(screen.queryByText(help)).toBeNull();
+    expect(screen.getByText(description)).toBeVisible();
+    expect(screen.getByText('No conditions. Every item read is shown.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Add condition' })).toHaveFocus();
   });
 
   it('no condition while a filter is applied: "No conditions. Run to show every item read."', () => {

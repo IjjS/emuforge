@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { assert, beforeEach, expect, it, vi } from 'vitest';
@@ -138,6 +138,73 @@ it('draws a single key without hidden whitespace as the attribute type and value
   const button = itemButton(itemsTable, 1);
   expect(button).toHaveAccessibleName('Edit item with partition key pk = "a b"');
   expect(button.textContent).toBe('S a b');
+});
+
+it.each([
+  ['Scan', 'table'],
+  ['Scan', 'index'],
+  ['Query', 'table'],
+  ['Query', 'index'],
+] as const)('%s on the %s orders columns by the applied filter on each page', async (operation, target) => {
+  const indexedTable: Table = {
+    ...sortedTable,
+    indexes: [
+      { name: 'by-gpk', kind: 'global', partitionKey: { name: 'gpk', type: 'S' }, projection: { type: 'ALL' } },
+    ],
+  };
+  const first: Item = { ...singleSpaceItem, z: { S: 'z' }, a: { S: 'a' }, B: { S: 'B' }, b: { S: 'b' } };
+  const second: Item = { ...twoSpaceItem, a: { S: 'a' }, c: { S: 'c' }, D: { S: 'D' } };
+  const itemsTable = await open(indexedTable, [first]);
+  vi.mocked(readItems).mockImplementation(async (_endpoint, request, start) =>
+    start !== undefined ? { items: [second] } : { items: [first], ...(request.filter ? { next: first } : {}) },
+  );
+  const form = within(screen.getByRole('form', { name: 'Read items' }));
+  const run = () => fireEvent.click(form.getByRole('button', { name: 'Run' }));
+  const headers = () =>
+    (itemsTable.findColumnHeaders() ?? [])
+      .map((header) => header.getElement())
+      .filter((header) => header.querySelector('input') === null)
+      .map((header) => header.textContent);
+
+  expect(headers()).toEqual(['pk', 'sk', 'B', 'a', 'b', 'z']);
+  if (target === 'index') {
+    const select = createWrapper(document.body)
+      .findAllFormFields()
+      .find((field) => field.findLabel()?.getElement().textContent === 'Table or index')
+      ?.findControl()
+      ?.findSelect();
+    assert(select);
+    select.openDropdown();
+    select.selectOptionByValue('by-gpk');
+  }
+  if (operation === 'Query') {
+    fireEvent.click(form.getByRole('button', { name: 'Query' }));
+    fireEvent.change(form.getByRole('textbox', { name: target === 'index' ? 'gpk (String)' : 'pk (String)' }), {
+      target: { value: 'p' },
+    });
+  }
+  const name = (row: number) => form.getByRole('textbox', { name: `Attribute name, condition ${String(row)}` });
+  for (const [position, attribute] of ['z', 'missing', 'a', 'z', 'sk'].entries()) {
+    fireEvent.click(form.getByRole('button', { name: 'Add condition' }));
+    fireEvent.change(name(position + 1), { target: { value: attribute } });
+  }
+  run();
+  await waitFor(() => expect(headers()).toEqual(['pk', 'sk', 'z', 'a', 'B', 'b']));
+  expect(vi.mocked(readItems).mock.lastCall?.[1]).toMatchObject({
+    read: { kind: operation === 'Scan' ? 'scan' : 'query' },
+    ...(target === 'index' ? { index: 'by-gpk' } : { table: indexedTable.name }),
+  });
+
+  fireEvent.change(name(1), { target: { value: 'b' } });
+  expect(headers()).toEqual(['pk', 'sk', 'z', 'a', 'B', 'b']);
+  itemsTable.findPagination()?.findNextPageButton().click();
+  await waitFor(() => expect(headers()).toEqual(['pk', 'sk', 'a', 'D', 'c']));
+
+  for (let row = 5; row > 0; row -= 1) {
+    fireEvent.click(form.getByRole('button', { name: `Remove condition ${String(row)}` }));
+  }
+  run();
+  await waitFor(() => expect(headers()).toEqual(['pk', 'sk', 'B', 'a', 'b', 'z']));
 });
 
 it('preserves unusual names and exact String, Number and Binary values in table key order', async () => {
