@@ -83,8 +83,8 @@ function NotFound({ name }: { name: string }) {
             <Quoted
               before="The emulator holds no role named "
               name={name}
-              quote
-              after=". It may have been deleted, or the emulator restarted."
+              quoteAndStop
+              after=" It may have been deleted, or the emulator restarted."
             />
           </Box>
           <Link href={ROLES_PATH} onFollow={handleFollow}>
