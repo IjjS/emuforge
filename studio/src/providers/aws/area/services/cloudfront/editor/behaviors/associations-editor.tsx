@@ -1,5 +1,6 @@
 import type { DefaultCacheBehavior, FunctionAssociation } from '@aws-sdk/client-cloudfront';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { lambdaFunctionChoices, liveFunctionChoices, publishedVersionChoices } from '../../choices/sources';
@@ -32,7 +33,7 @@ export function AssociationsEditor<T extends DefaultCacheBehavior>({
   const endpoint = connection.engineOrigin;
 
   return (
-    <>
+    <SpaceBetween size="l">
       <ListRows
         label="CloudFront function associations"
         item="CloudFront function"
@@ -138,6 +139,6 @@ export function AssociationsEditor<T extends DefaultCacheBehavior>({
           );
         }}
       />
-    </>
+    </SpaceBetween>
   );
 }

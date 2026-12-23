@@ -26,7 +26,6 @@ export function MethodsEditor({
         label="allowed methods"
         enabled={methods !== undefined}
         onChange={(enabled) => onChange(enabled ? counted([]) : undefined)}
-        actionAfterContent
       >
         {methods !== undefined && (
           <FixedMultiField
@@ -42,7 +41,6 @@ export function MethodsEditor({
           label="cached methods"
           enabled={methods.CachedMethods !== undefined}
           onChange={(enabled) => onChange(withField(methods, 'CachedMethods', enabled ? counted([]) : undefined))}
-          actionAfterContent
         >
           <FixedMultiField
             label="Cached methods"
