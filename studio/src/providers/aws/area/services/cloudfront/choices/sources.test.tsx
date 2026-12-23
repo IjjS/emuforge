@@ -156,8 +156,8 @@ const fixtures: Fixture[] = [
         ),
       ),
     parameters: query,
-    firstParameters: { 'max-buckets': '1' },
-    nextParameters: { 'max-buckets': '1', 'continuation-token': TOKEN },
+    firstParameters: { 'max-buckets': '1', 'x-id': 'ListBuckets' },
+    nextParameters: { 'max-buckets': '1', 'continuation-token': TOKEN, 'x-id': 'ListBuckets' },
     value: (name) => name,
     label: (name) => name,
     description: creationDateText(new Date(DATE)),
@@ -561,6 +561,11 @@ function deferredResponse() {
   return { promise, resolve };
 }
 
+function required<T>(value: T | undefined, description: string): T {
+  if (value === undefined) throw new Error(`Missing ${description}`);
+  return value;
+}
+
 describe.each(fixtures)('$operation ($protocol)', (fixture) => {
   const { source, operation, protocol, reply, parameters, firstParameters, nextParameters, value, label, description } =
     fixture;
@@ -590,11 +595,11 @@ describe.each(fixtures)('$operation ($protocol)', (fixture) => {
     mount(source(endpoint));
     select().openDropdown();
     await waitFor(() => expectChoice(value('1'), label('1'), description));
-    expect(await parameters(requests[0]!)).toEqual(firstParameters);
+    expect(await parameters(required(requests[0], 'first request'))).toEqual(firstParameters);
 
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
     await waitFor(() => expectChoice(value('2'), label('2')));
-    expect(await parameters(requests[1]!)).toEqual(nextParameters);
+    expect(await parameters(required(requests[1], 'continuation request'))).toEqual(nextParameters);
     expectChoice(value('1'), label('1'), description);
     const second = dropdown().findOptionByValue(value('2'));
     expect(second?.findDescription()?.getElement().textContent ?? '').not.toContain(description);
@@ -670,9 +675,10 @@ describe.each(fixtures)('$operation ($protocol)', (fixture) => {
 
   it('shows an unreadable refusal by HTTP status with no invented reason', async () => {
     answer = () => new Response('!!', { status: 418, headers: { 'Content-Type': 'text/plain' } });
-    mount(source(endpoint));
+    const choices = source(endpoint);
+    mount(choices);
     select().openDropdown();
-    await assertFailure(/could not be loaded: HTTP 418$/);
+    expect(await screen.findByText(`The ${choices.things} could not be loaded: HTTP 418`)).toBeVisible();
   });
 
   it('keeps a superseded response from replacing the newer visit', async () => {
@@ -694,7 +700,10 @@ describe.each(fixtures)('$operation ($protocol)', (fixture) => {
 });
 
 it('sends the S3 prefix with and without a continuation token and retains the bucket creation date', async () => {
-  const fixture = fixtures[0]!;
+  const fixture = required(
+    fixtures.find(({ operation }) => operation === 'ListBuckets'),
+    'S3 fixture',
+  );
   answer = () => (requests.length < 3 ? fixture.reply('assets', TOKEN) : fixture.reply('assets-more'));
   const source = bucketChoices(endpoint, 1);
   const signal = new AbortController().signal;
@@ -705,9 +714,9 @@ it('sends the S3 prefix with and without a continuation token and retains the bu
   expect(filtered).toEqual(unfiltered);
   expect(continued.items.map(({ value }) => value)).toEqual(['assets-more']);
   expect(await Promise.all(requests.map(query))).toEqual([
-    { 'max-buckets': '1' },
-    { 'max-buckets': '1', prefix: 'assets' },
-    { 'max-buckets': '1', prefix: 'assets', 'continuation-token': TOKEN },
+    { 'max-buckets': '1', 'x-id': 'ListBuckets' },
+    { 'max-buckets': '1', prefix: 'assets', 'x-id': 'ListBuckets' },
+    { 'max-buckets': '1', prefix: 'assets', 'continuation-token': TOKEN, 'x-id': 'ListBuckets' },
   ]);
 });
 
@@ -719,7 +728,7 @@ describe.each(policies)('$operation managed and custom traversal', ({ source, ki
       policyReply(kind)('custom-1', 'custom-2', true, 'custom'),
       policyReply(kind)('custom-2', undefined, true, 'custom'),
     ];
-    answer = () => responses[requests.length - 1]!;
+    answer = () => required(responses[requests.length - 1], 'policy page');
     const choices = source(endpoint, 1);
     const signal = new AbortController().signal;
     const first = await choices.read(endpoint, '', undefined, signal);
@@ -749,14 +758,17 @@ it.each([
 ])(
   'skips ineligible $operation pages before and after the first visible page',
   async ({ operation, rejected, eligible }) => {
-    const fixture = fixtures.find((entry) => entry.operation === operation && entry.protocol === 'xml')!;
+    const fixture = required(
+      fixtures.find((entry) => entry.operation === operation && entry.protocol === 'xml'),
+      operation,
+    );
     const replies = [
       fixture.reply('hidden-1', 'm1', true, rejected),
       fixture.reply('1', 'm2', true, eligible),
       fixture.reply('hidden-2', 'm3', true, rejected),
       fixture.reply('2', undefined, true, eligible),
     ];
-    answer = () => replies[requests.length - 1]!;
+    answer = () => required(replies[requests.length - 1], 'filtered page');
     mount(fixture.source(endpoint));
     select().openDropdown();
     await waitFor(() => expectChoice('1', '1', fixture.description));
@@ -777,7 +789,7 @@ it.each([
 it('continues past latest-only pages using the same exact parent ARN', async () => {
   const version = versionReply(PARENT);
   const replies = [version('$LATEST', 'first'), version('1', 'second'), version('$LATEST', 'third'), version('2')];
-  answer = () => replies[requests.length - 1]!;
+  answer = () => required(replies[requests.length - 1], 'version page');
   mount(publishedVersionChoices(endpoint, PARENT, 1));
   select().openDropdown();
   await waitFor(() => expectChoice(`${PARENT}:1`, '1', `${PARENT}:1 · Published release`));
