@@ -136,16 +136,13 @@ export function chooseS3Access(row: OriginRow, access: S3Access): OriginRow {
   const { origin, starting } = row;
   if (row.access === access) return row;
   const initial = starting && s3Access(starting) === access ? starting : undefined;
-  const next = withField(
-    origin,
-    'OriginAccessControlId',
-    access === 'control' ? initial?.OriginAccessControlId : undefined,
-  );
+  const startingEmptyControl = starting?.OriginAccessControlId === '' && kindOf(starting) === 's3' ? '' : undefined;
+  const control = access === 'control' ? initial?.OriginAccessControlId : startingEmptyControl;
   return {
     ...row,
     access,
     origin: {
-      ...next,
+      ...withField(origin, 'OriginAccessControlId', control),
       S3OriginConfig: {
         ...origin.S3OriginConfig,
         OriginAccessIdentity: access === 'identity' ? initial?.S3OriginConfig?.OriginAccessIdentity : '',
@@ -156,7 +153,7 @@ export function chooseS3Access(row: OriginRow, access: S3Access): OriginRow {
 
 export function chooseIdentity(origin: Origin, id: string): Origin {
   return {
-    ...withField(origin, 'OriginAccessControlId', undefined),
+    ...origin,
     S3OriginConfig: {
       ...origin.S3OriginConfig,
       OriginAccessIdentity:
