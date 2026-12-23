@@ -213,10 +213,12 @@ function sameErrorResponse(a: CustomErrorResponse, b: CustomErrorResponse): bool
 
 export function settingsOutput(draft: SettingsDraft): SettingsOutput {
   const { ViewerMtlsConfig: mtls, ...fields } = draft.fields;
-  // Keep an untouched snapshot value, including an empty structure saved externally.
+  // Keep an empty structure saved externally when the edit restores its original contents.
   const includeMtls =
     mtls !== undefined &&
-    (mtls === draft.starting?.ViewerMtlsConfig || mtls.Mode !== undefined || mtls.TrustStoreConfig !== undefined);
+    (mtls.Mode !== undefined ||
+      mtls.TrustStoreConfig !== undefined ||
+      JSON.stringify(mtls) === JSON.stringify(draft.starting?.ViewerMtlsConfig));
   const aliases = collectionOutput(
     draft.aliases.map(({ value }) => value),
     draft.starting?.Aliases,
