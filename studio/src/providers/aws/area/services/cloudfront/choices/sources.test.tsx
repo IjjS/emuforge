@@ -554,7 +554,10 @@ function refusal(protocol: Protocol, status: number, code: string, reason: strin
 }
 
 function deferredResponse() {
-  const { promise, resolve } = Promise.withResolvers<Response>();
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
@@ -641,7 +644,13 @@ describe.each(fixtures)('$operation ($protocol)', (fixture) => {
     answer = () => refusal(protocol, 424, 'EmulatorUnavailable', 'Emulator is not running');
     mount(
       source(endpoint),
-      connection({ kind: 'emulator-unreachable', checkedAt: 0, emulator: localEmulator, reason: 'not_started' }),
+      connection({
+        kind: 'emulator-unreachable',
+        checkedAt: 0,
+        emulator: localEmulator,
+        reason: 'not_started',
+        message: 'Emulator is not running',
+      }),
     );
     select().openDropdown();
     await assertFailure(`Not started on port ${localEmulator.port}`);
