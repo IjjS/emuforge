@@ -519,6 +519,7 @@ describe.each([
       fireEvent.change(dirty.item, { target: { value: 'different text' } });
       await dismiss(dirty.dialog, method);
       const question = await screen.findByRole('dialog', { name: DISCARD });
+      expect(within(question).getByText('What you entered in this dialog is not kept.')).toBeVisible();
       await userEvent.click(within(question).getByRole('button', { name: 'Discard' }));
       expect(dirty.dialog).not.toBeInTheDocument();
       expect(question).not.toBeInTheDocument();
