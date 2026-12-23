@@ -401,6 +401,28 @@ describe('the table list, loaded', () => {
     ]);
   });
 
+  it('exposes the full name and key of a long-named table with its selection radio', async () => {
+    const name = 'orders-'.repeat(35);
+    const partition = 'customer'.repeat(30);
+    await openLoaded([
+      {
+        ...ORDERS,
+        TableName: name,
+        KeySchema: [{ AttributeName: partition, KeyType: 'HASH' }],
+        AttributeDefinitions: [{ AttributeName: partition, AttributeType: 'S' }],
+      },
+    ]);
+
+    expect(rows()).toEqual([[name, 'Active', `${partition} (S)`, '-', '2', 'On-demand']]);
+    expect(screen.getByRole('link', { name, exact: true })).toHaveAttribute(
+      'href',
+      `/aws/dynamodb/tables/table/${name}`,
+    );
+    const radio = screen.getByRole('radio', { name: `Select ${name}`, exact: true });
+    fireEvent.click(radio);
+    expect(radio).toBeChecked();
+  });
+
   it('a table deleted between ListTables and its DescribeTable is left out of the page', async () => {
     engine.hold(ORDERS, USERS);
     engine.on('DescribeTable', (body) =>
@@ -720,6 +742,7 @@ describe('"Delete"', () => {
       'orders and every item in it are deleted from your local emulator. This cannot be undone.',
     );
     expect(text(dialog())).not.toContain('Deletion protection');
+    expect(text(dialog())).not.toContain('UpdateTable');
     expect(isDisabled(confirmButton())).toBe(true);
     typeName('Orders');
     expect(isDisabled(confirmButton())).toBe(true);
@@ -735,8 +758,15 @@ describe('"Delete"', () => {
     const warning = modal().findContent().findAlert();
     expect(warning?.getElement().querySelector('[class*="type-warning"]')).not.toBeNull();
     expect(text(warning?.findContent().getElement() as HTMLElement)).toBe(
-      'Deletion protection is on for users. The emulator refuses to delete it while it is on.',
+      'Deletion protection is on for users. The emulator refuses to delete it while it is on. ' +
+        'To turn off deletion protection, use a tool connected to your local emulator to call UpdateTable with DeletionProtectionEnabled set to false.',
     );
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(dialogShown()).toBe(false);
+    });
+    expect(engine.of('DeleteTable')).toHaveLength(0);
+    expect(engine.of('UpdateTable')).toHaveLength(0);
   });
 
   it('success: one DeleteTable, "Table orders is being deleted." and a new listing without it', async () => {
@@ -765,7 +795,10 @@ describe('"Delete"', () => {
       ),
     );
     await openDialog('users');
+    typeName('Users');
+    expect(isDisabled(confirmButton())).toBe(true);
     typeName('users');
+    expect(isDisabled(confirmButton())).toBe(false);
 
     fireEvent.click(confirmButton());
 
@@ -775,6 +808,8 @@ describe('"Delete"', () => {
         'ValidationException: Resource cannot be deleted as it is currently protected against deletion. Disable deletion protection first.',
       ],
     ]);
+    expect(engine.of('DeleteTable').map(({ body }) => body)).toEqual([{ TableName: 'users' }]);
+    expect(engine.of('UpdateTable')).toHaveLength(0);
     expect(dialogShown()).toBe(false);
     await expectNames(['orders', 'users']);
   });

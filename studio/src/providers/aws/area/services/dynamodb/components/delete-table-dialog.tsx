@@ -74,7 +74,9 @@ export function DeleteTableDialog({ table, engineOrigin, onDeleted, onClose }: D
           {table?.deletionProtection === true && (
             <Box margin={{ bottom: 's' }}>
               <Alert type="warning">
-                Deletion protection is on for {name}. The emulator refuses to delete it while it is on.
+                Deletion protection is on for {name}. The emulator refuses to delete it while it is on. To turn off
+                deletion protection, use a tool connected to your local emulator to call UpdateTable with
+                DeletionProtectionEnabled set to false.
               </Alert>
             </Box>
           )}

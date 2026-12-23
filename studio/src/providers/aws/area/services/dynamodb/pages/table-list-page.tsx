@@ -43,7 +43,7 @@ const REFRESHED = 'Tables refreshed';
 const READING = 'Reading the tables';
 const SELECT_FIRST = 'Select a table first';
 
-/** A table's name, and a key's name with its type, keeps room for 24 characters (`aws-area.md`, entry 4). */
+/** The resource name column keeps room for 24 characters (`aws-area.md`, entry 4). */
 const NAME_MIN_WIDTH = '28ch';
 
 /** A status is a fixed word after its icon: its column is as wide as the longest ("Creating", "Updating", "Deleting"). */
@@ -298,13 +298,13 @@ export function TableListPage({ connection }: ScreenPageProps) {
     {
       id: 'partitionKey',
       header: 'Partition key',
-      minWidth: NAME_MIN_WIDTH,
+      minWidth: '14ch',
       cell: (table) => <ValueText kind="name" value={keyText(table.partitionKey)} none={NO_VALUE} />,
     },
     {
       id: 'sortKey',
       header: 'Sort key',
-      minWidth: NAME_MIN_WIDTH,
+      minWidth: '12ch',
       cell: (table) => <ValueText kind="name" value={keyText(table.sortKey)} none={NO_VALUE} />,
     },
     {
@@ -315,7 +315,8 @@ export function TableListPage({ connection }: ScreenPageProps) {
     {
       id: 'capacity',
       header: 'Capacity mode',
-      cell: (table) => <ValueText kind="text" value={capacityText(table.capacity)} />,
+      minWidth: '15ch',
+      cell: (table) => <ValueText kind="fixed" value={capacityText(table.capacity)} />,
     },
   ];
 
