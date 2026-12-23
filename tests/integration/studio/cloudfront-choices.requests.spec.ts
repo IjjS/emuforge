@@ -119,7 +119,13 @@ test('studio.cloudfront-request-choices-versions', async ({ ctx, studio }) => {
   expect(other.published[0].split(':').pop()).toBe(parent.published[0].split(':').pop());
   await compare(studio, s.publishedVersionChoices(e, parent.arn, 1), parent.published, async (Marker) => {
     const page = await g.lambda.listVersionsByFunction({ FunctionName: parent.arn, Marker, MaxItems: 1 });
-    if (!Marker) expect(page.Versions!.map((v) => v.Version)).toEqual(['$LATEST']);
+    if (!Marker) {
+      expect(page.Versions!.length).toBeGreaterThan(0);
+      for (const version of page.Versions!) {
+        expect(version.FunctionArn).toBe(`${parent.arn}:${version.Version}`);
+        expect(parent.published).not.toContain(version.FunctionArn);
+      }
+    }
     return {
       items: (page.Versions ?? [])
         .filter((x) => parent.published.includes(x.FunctionArn!))

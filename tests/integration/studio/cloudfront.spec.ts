@@ -1,9 +1,9 @@
 import { expect, startStack, test } from './support';
 import { headerHeading, modalDialog } from './support/service-screens';
-import { given } from './services/cloudfront/direct';
-import { rich } from './services/cloudfront/requests';
+import { expectPairs } from './support/aws-entries';
+import { given, rich } from './services/cloudfront/direct';
 import {
-  detailValue,
+  expectTags,
   main,
   select,
   button,
@@ -24,20 +24,17 @@ test('studio.cloudfront-inspect', async ({ ctx, page }) => {
   await page.goto('/aws/cloudfront');
   await page.getByRole('link', { name: 'Distributions' }).first().click();
   await follow(page, id);
-  for (const value of [
-    distribution.DomainName,
-    distribution.Status,
-    config.Enabled ? 'Enabled' : 'Disabled',
-    config.Origins!.Items![0].DomainName,
-    config.DefaultCacheBehavior!.TargetOriginId,
-    config.DefaultCacheBehavior!.CachePolicyId,
-    config.Comment,
-  ])
-    await expect(main(page)).toContainText(value!);
-  for (const pair of await g.pairs(distribution.ARN!)) {
-    await expect(main(page)).toContainText(pair.Key!);
-    if (pair.Value) await expect(main(page)).toContainText(pair.Value);
-  }
+  await expect(main(page)).toContainText(distribution.DomainName!);
+  // This fixture has no path behaviors. The target and policy belong to its default behavior.
+  await expectPairs(page, {
+    Status: distribution.Status!,
+    'Enabled state': config.Enabled ? 'Enabled' : 'Disabled',
+    'Origin domain': config.Origins!.Items![0].DomainName!,
+    'Target origin ID': config.DefaultCacheBehavior!.TargetOriginId!,
+    'Cache policy ID': config.DefaultCacheBehavior!.CachePolicyId!,
+    Comment: config.Comment!,
+  });
+  await expectTags(page, await g.pairs(distribution.ARN!));
   await g.update(id, { ...config, Comment: g.name() }, etag);
   const changed = await g.read(id);
   await button(page, 'Refresh').click();
@@ -83,7 +80,7 @@ test('studio.cloudfront-edit', async ({ ctx, page }) => {
   const { config, distribution } = await g.read(id);
   const pairs = await g.pairs(distribution.ARN!);
   await page.goto(list + '/' + id);
-  await expect(detailValue(page, 'Enabled state')).toHaveText('Enabled');
+  await expectPairs(page, { 'Enabled state': 'Enabled' });
   await link(page, 'Edit').click();
   const field = input(page, 'Origin domain');
   await expect(field).toHaveValue(config.Origins!.Items![0].DomainName!);
@@ -94,7 +91,7 @@ test('studio.cloudfront-edit', async ({ ctx, page }) => {
   await expect(flash(page)).toContainText(id);
   await expect(headerHeading(page)).toHaveText(id);
   await expect(main(page)).toContainText(domain);
-  await expect(detailValue(page, 'Enabled state')).toHaveText('Disabled');
+  await expectPairs(page, { 'Enabled state': 'Disabled' });
   config.Origins!.Items![0].DomainName = domain;
   config.Enabled = false;
   expect((await g.read(id)).config).toEqual(config);

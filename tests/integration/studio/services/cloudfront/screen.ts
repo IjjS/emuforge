@@ -21,10 +21,11 @@ export async function select(page: Page, label: string, value: string) {
   await choices.choose(value);
 }
 
-export function detailValue(page: Page, label: string) {
-  const items = ui.findKeyValuePairs().findItems();
-  const first = items.get(1);
-  const below = (selector: string) => selector.slice(first.toSelector().length).trim();
-  const key = page.locator(below(first.findLabel().toSelector())).filter({ hasText: label });
-  return page.locator(items.toSelector()).filter({ has: key }).locator(below(first.findValue().toSelector()));
+export async function expectTags(page: Page, pairs: { Key?: string; Value?: string }[]) {
+  const tags = ui.findTable();
+  await expect(page.locator(tags.findRows().toSelector())).toHaveCount(pairs.length);
+  for (const [index, pair] of pairs.entries()) {
+    await expect(page.locator(tags.findBodyCell(index + 1, 1).toSelector())).toHaveText(pair.Key!);
+    await expect(page.locator(tags.findBodyCell(index + 1, 2).toSelector())).toHaveText(pair.Value!);
+  }
 }

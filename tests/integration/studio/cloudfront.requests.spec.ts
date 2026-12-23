@@ -1,6 +1,6 @@
 import { test, expect } from './support/request-check';
-import { given, rows, tags } from './services/cloudfront/direct';
-import { api, rich, complete, associations, refused, sameFailure } from './services/cloudfront/requests';
+import { given, rows, tags, rich, complete, associations } from './services/cloudfront/direct';
+import { api, refused, sameFailure } from './services/cloudfront/requests';
 test('studio.cloudfront-request-distributions', async ({ ctx, studio }) => {
   const g = given(ctx);
   const { cf } = g;
