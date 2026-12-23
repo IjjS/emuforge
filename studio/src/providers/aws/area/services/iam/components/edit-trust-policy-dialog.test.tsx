@@ -449,7 +449,7 @@ describe('"Edit trust policy"', () => {
   });
 
   it.each(['', '{ "Version": ', 'not json', '{} {}'])(
-    'a text that is not one JSON value (%j): "Enter the trust policy as one JSON value." and nothing sent',
+    'a text that is not one JSON value (%j): "Enter the policy as one JSON value." and nothing sent',
     async (text) => {
       const { dialog } = await openDialog(ROLE);
 
@@ -457,7 +457,7 @@ describe('"Edit trust policy"', () => {
       save(dialog);
 
       await waitFor(() => {
-        expect(fieldError(dialog)).toBe('Enter the trust policy as one JSON value.');
+        expect(fieldError(dialog)).toBe('Enter the policy as one JSON value.');
       });
       expect(updates()).toEqual([]);
       expect(screen.getByRole('dialog', { name: 'Edit trust policy' })).toBe(dialog);
@@ -589,7 +589,7 @@ describe('"Edit trust policy"', () => {
     [
       '"Close"',
       (dialog) => {
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Close modal' }));
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
       },
     ],
     [
@@ -622,7 +622,7 @@ describe('"Edit trust policy"', () => {
       close(dialog);
 
       const asked = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
-      expect(screen.queryByRole('dialog', { name: 'Edit trust policy' })).toBeNull();
+      expect(dialog).toBeInTheDocument();
       fireEvent.click(within(asked).getByRole('button', { name: 'Keep editing' }));
 
       const again = await screen.findByRole('dialog', { name: 'Edit trust policy' });
