@@ -230,6 +230,10 @@ function flash() {
   return present(createWrapper().findFlashbar(), 'distribution result').getElement();
 }
 
+function formFeedback() {
+  return createWrapper(main()).findForm()?.findError()?.getElement();
+}
+
 function addOrigin(value = origin, index = 0) {
   press('Add origin');
   enter('Origin ID', value.Id, index);
@@ -491,16 +495,106 @@ it('reuses the caller reference on an identical failure retry and replaces it wh
 });
 
 it('shows a nested validation error and retains field limits before and after validation', async () => {
-  await openCreate();
+  const { router } = await openCreate();
   expect(field('Comment').findConstraint()?.getElement()).toHaveTextContent('Up to 128 characters.');
   expect(field('Default root object').findConstraint()?.getElement()).toHaveTextContent('Up to 255 characters.');
   press('Add origin');
   enter('Origin ID', origin.Id);
   enter('Comment', 'c'.repeat(129));
-  press('Create distribution');
+  const row = button('Origin 1');
+  fireEvent.click(row);
+  expect(row).toHaveAttribute('aria-expanded', 'false');
+  await userEvent.click(button('Create distribution'));
+  await waitFor(() => expect(input('Origin domain')).toHaveFocus());
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  expect(formFeedback()).toHaveTextContent('6 fields need attention. First: Origin 1, Origin domain.');
   expect(field('Origin domain').findError()?.getElement()).toHaveTextContent('Enter an origin domain.');
   expect(field('Comment').findError()?.getElement()).toHaveTextContent('Use at most 128 characters.');
   expect(field('Comment').findConstraint()?.getElement()).toHaveTextContent('Up to 128 characters.');
+
+  await userEvent.click(button('Create distribution'));
+  await waitFor(() => expect(input('Origin domain')).toHaveFocus());
+  expect(router.state.location.pathname).toBe(CREATE_DISTRIBUTION_PATH);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('scrolls to the origin list error on each empty Create without moving focus to the locked target', async () => {
+  const { router } = await openCreate();
+  const scrolled = vi.fn();
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+  try {
+    const submit = button('Create distribution');
+    await userEvent.click(submit);
+    await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+    expect(scrolled.mock.contexts[0]).toHaveTextContent('Use 1 to 100 origins.');
+    expect(formFeedback()).toHaveTextContent('5 fields need attention. First: Origins.');
+    expect(select('Target origin or origin group').findTrigger().getElement()).toBeDisabled();
+    expect(submit).toHaveFocus();
+
+    await userEvent.click(submit);
+    await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(2));
+    expect(scrolled.mock.contexts[1]).toHaveTextContent('Use 1 to 100 origins.');
+    expect(submit).toHaveFocus();
+    expect(router.state.location.pathname).toBe(CREATE_DISTRIBUTION_PATH);
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  }
+});
+
+it('focuses renamed references in display order on repeat Save after collapsed rows reopen', async () => {
+  readConfig.mockResolvedValueOnce(
+    configResponse({
+      ...snapshot,
+      Origins: { Quantity: 2, Items: [origin, spare] },
+      OriginGroups: {
+        Quantity: 1,
+        Items: [
+          {
+            Id: 'failover',
+            FailoverCriteria: { StatusCodes: { Quantity: 1, Items: [500] } },
+            Members: { Quantity: 2, Items: [{ OriginId: origin.Id }, { OriginId: spare.Id }] },
+          },
+        ],
+      },
+      CacheBehaviors: { Quantity: 1, Items: [{ ...behavior, PathPattern: '/assets/*' }] },
+    }),
+  );
+  const { router } = await openEdit();
+  const group = button('Origin group 1');
+  const path = button('Path behavior 1');
+  fireEvent.click(group);
+  expect(group).toHaveAttribute('aria-expanded', 'false');
+  expect(path).toHaveAttribute('aria-expanded', 'false');
+
+  enter('Origin ID', 'renamed-primary');
+  expect(group).toHaveAttribute('aria-expanded', 'true');
+  expect(path).toHaveAttribute('aria-expanded', 'true');
+  const primary = select('Primary origin').findTrigger().getElement();
+  const target = select('Target origin or origin group').findTrigger().getElement();
+  expect(primary).toHaveTextContent('Choose primary origin');
+  expect(target).toHaveTextContent('Choose a target');
+  expect(field('Primary origin').findError()?.getElement()).toHaveTextContent('Choose a replacement origin');
+  expect(field('Target origin or origin group', 1).findError()?.getElement()).toHaveTextContent(
+    'Choose a replacement target',
+  );
+
+  const save = button('Save changes');
+  await userEvent.click(save);
+  await waitFor(() => expect(primary).toHaveFocus());
+  expect(formFeedback()).toHaveTextContent('3 fields need attention. First: Origin group 1, Primary origin.');
+  await userEvent.click(save);
+  await waitFor(() => expect(primary).toHaveFocus());
+
+  choose('Primary origin', 'renamed-primary');
+  await userEvent.click(save);
+  await waitFor(() => expect(target).toHaveFocus());
+  expect(formFeedback()).toHaveTextContent(
+    '2 fields need attention. First: Default behavior, Target origin or origin group.',
+  );
+  expect(router.state.location.pathname).toBe(EDIT);
   expect(write).not.toHaveBeenCalled();
 });
 
