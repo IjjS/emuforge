@@ -235,7 +235,8 @@ export interface ItemsExplorer {
   changeCondition: (position: number, change: Partial<Condition>) => void;
   /** Removes the filter row at `position`, and its messages. */
   removeCondition: (position: number) => void;
-  run: () => void;
+  /** Applies the current fields and starts a read. Returns false if validation reported errors. */
+  run: () => boolean;
   setPageSize: (size: number) => void;
 }
 
@@ -285,12 +286,13 @@ export function useItemsExplorer(table: TableDescription, connection: AreaConnec
     const read = readOf(table, fields);
     if ('errors' in read) {
       setErrors(read.errors);
-      return;
+      return false;
     }
     setErrors({});
     setApplied(read.applied);
     setAppliedText(requestText(table, fields));
     setRuns((current) => current + 1);
+    return true;
   };
 
   return {

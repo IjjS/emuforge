@@ -11,7 +11,7 @@ import { useCallback, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
-import { usePageFlash, type FlashResult } from '../../../components/page-flash';
+import { useHandOverNote, usePageFlash, type FlashResult } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
@@ -20,9 +20,10 @@ import type { Table, TableRead, TimeToLiveRead } from '../api';
 import { DeleteTableDialog, type TableToDelete } from '../components/delete-table-dialog';
 import { useItemsExplorer } from '../components/items-explorer';
 import { ItemsTab } from '../components/items-tab';
-import { TableDetails } from '../components/table-details';
+import { PendingTableDetails, TableDetails } from '../components/table-details';
 import { TABLES_PATH } from '../format';
 import { useTableReading } from '../queries';
+import { tableCreationSummary } from '../table-handover';
 import { TABLES_TITLE } from './table-list-page';
 
 // A table's page, S2 (issue 496, design.md tasks 1, 2 and 5): its name, "Refresh" and "Delete table" in the header,
@@ -125,10 +126,16 @@ export function TablePage({ connection, params }: ScreenPageProps) {
   useShowsResources('tables');
   const name = params['name'] ?? '';
   const flash = usePageFlash();
+  const note = useHandOverNote();
   const [announcement, announce] = useAnnouncer();
   const connected = connection.result?.kind === 'connected';
   const reading = useTableReading({ endpoint: connection.engineOrigin, name, connected });
   const { failure, refresh } = reading;
+  const [firstReadFinished, setFirstReadFinished] = useState(false);
+  if (!firstReadFinished && (reading.read !== undefined || failure !== undefined)) {
+    setFirstReadFinished(true);
+  }
+  const preview = firstReadFinished ? undefined : tableCreationSummary(note, name);
   // While the table is read again ("Refresh", the connection's return) the last answer stays shown, so the tabs keep
   // their state and the page of items is read again with its start key.
   const [last, setLast] = useState(reading.read);
@@ -200,13 +207,16 @@ export function TablePage({ connection, params }: ScreenPageProps) {
       </Container>
     );
   } else if (read === undefined) {
-    content = (
-      <Container>
-        <Box textAlign="center" color="inherit">
-          <StatusIndicator type="loading">Loading table</StatusIndicator>
-        </Box>
-      </Container>
-    );
+    content =
+      preview !== undefined ? (
+        <PendingTableDetails summary={preview} />
+      ) : (
+        <Container>
+          <Box textAlign="center" color="inherit">
+            <StatusIndicator type="loading">Loading table</StatusIndicator>
+          </Box>
+        </Container>
+      );
   } else if (found === undefined) {
     content = <NotFound name={name} />;
   } else {

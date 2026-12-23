@@ -1,7 +1,7 @@
 import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
-import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import KeyValuePairs, { type KeyValuePairsProps } from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
@@ -11,7 +11,6 @@ import { creationDateText } from '../../../components/format-date';
 import { ValueText } from '../../../components/value-text';
 import type { Index, Table as TableDescription, TimeToLiveRead } from '../api';
 import {
-  capacityText,
   deletionProtectionText,
   encryptionText,
   indexKindText,
@@ -23,6 +22,7 @@ import {
   tableClassText,
   timeToLiveText,
 } from '../format';
+import { tableSummary, type TableSummary } from '../table-handover';
 
 // S2's "Details" tab (issue 496, design.md task 1): what a table is, from one `DescribeTable` and one
 // `DescribeTimeToLive`. No item count and no size: the emulator keeps both at 0 whatever the table holds. Every value
@@ -52,6 +52,26 @@ function TimeToLive({ timeToLive }: { timeToLive: TimeToLiveRead }) {
   const shown = timeToLiveText(timeToLive);
   const value = <ValueText kind="name" value={shown.text} />;
   return shown.type === undefined ? value : <StatusIndicator type={shown.type}>{value}</StatusIndicator>;
+}
+
+function summaryItems({ status, partition, sort, capacity }: TableSummary): KeyValuePairsProps.Item[] {
+  return [
+    { label: 'Status', value: <Status status={status} /> },
+    { label: 'Partition key', value: <ValueText kind="name" value={partition} /> },
+    { label: 'Sort key', value: <ValueText kind="name" value={sort} /> },
+    { label: 'Capacity mode', value: <ValueText kind="text" value={capacity} /> },
+  ];
+}
+
+export function PendingTableDetails({ summary }: { summary: TableSummary }) {
+  return (
+    <Container header={<Header variant="h2">Table details</Header>}>
+      <SpaceBetween size="m">
+        <KeyValuePairs columns={3} minColumnWidth={MIN_COLUMN_WIDTH} items={summaryItems(summary)} />
+        <StatusIndicator type="loading">Loading table</StatusIndicator>
+      </SpaceBetween>
+    </Container>
+  );
 }
 
 const INDEX_COLUMNS: TableProps.ColumnDefinition<Index>[] = [
@@ -90,10 +110,7 @@ export function TableDetails({ table, timeToLive }: TableDetailsProps) {
           columns={3}
           minColumnWidth={MIN_COLUMN_WIDTH}
           items={[
-            { label: 'Status', value: <Status status={table.status} /> },
-            { label: 'Partition key', value: <ValueText kind="name" value={keyText(table.partitionKey)} /> },
-            { label: 'Sort key', value: <ValueText kind="name" value={keyText(table.sortKey)} /> },
-            { label: 'Capacity mode', value: <ValueText kind="text" value={capacityText(table.capacity)} /> },
+            ...summaryItems(tableSummary(table)),
             {
               label: 'Deletion protection',
               value: <ValueText kind="fixed" value={deletionProtectionText(table.deletionProtection)} />,
