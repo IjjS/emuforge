@@ -40,7 +40,13 @@ export interface EditSnapshot {
   onReload: () => void;
 }
 
-export function DistributionFormHeader({ id }: { id?: string | undefined }) {
+export function DistributionFormHeader({
+  id,
+  showEditGuidance = true,
+}: {
+  id?: string | undefined;
+  showEditGuidance?: boolean | undefined;
+}) {
   return (
     <Header
       variant="h1"
@@ -52,7 +58,9 @@ export function DistributionFormHeader({ id }: { id?: string | undefined }) {
             <div>
               Distribution ID <NameText name={id} />
             </div>
-            <div>Saving sends the full configuration. Clearing an optional setting can restore its default.</div>
+            {showEditGuidance && (
+              <div>Saving sends the full configuration. Clearing an optional setting can restore its default.</div>
+            )}
           </SpaceBetween>
         )
       }
@@ -105,6 +113,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
   const submission = useRef<{ content: string; reference: string }>(undefined);
   const config = configuration(draft, edit?.config);
   const dirty = openingKey !== contentKey(config, draft.tags);
+  const unchangedEdit = edit !== undefined && !dirty;
   const targets = behaviorTargets(draft.origins, draft.groups);
   const validation = tried ? validateDraft(draft, targets) : undefined;
   const operation =
@@ -133,7 +142,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || discard || blocked || conflict || (edit !== undefined && !dirty)) return;
+    if (inFlight.current || discard || blocked || conflict || unchangedEdit) return;
     setTried(true);
     const checked = validation ?? validateDraft(draft, targets);
     if (checked.invalid) return;
@@ -210,7 +219,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
                 variant="link"
                 disabled={pending}
                 onClick={() => {
-                  if (edit === undefined && dirty) setDiscard(true);
+                  if (dirty) setDiscard(true);
                   else leave();
                 }}
               >
@@ -232,8 +241,14 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
                 variant="primary"
                 loading={pending}
                 loadingText="Saving…"
-                disabled={conflict || blocked || (edit !== undefined && !dirty)}
-                disabledReason={blocked ? `${operation} is not implemented by the emulator.` : undefined}
+                disabled={conflict || blocked || unchangedEdit}
+                disabledReason={
+                  blocked
+                    ? `${operation} is not implemented by the emulator.`
+                    : unchangedEdit && !conflict
+                      ? 'No changes to save.'
+                      : undefined
+                }
               >
                 {edit === undefined ? 'Create distribution' : 'Save changes'}
               </Button>

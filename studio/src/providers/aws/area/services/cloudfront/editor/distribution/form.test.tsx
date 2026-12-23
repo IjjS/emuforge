@@ -41,6 +41,8 @@ const NO_TAGS = 'No tags for this distribution.';
 const NO_MONITORING = 'No monitoring subscription for this distribution.';
 const MISSING = `Distribution ${ID} was not found in your local emulator.`;
 const GUIDANCE = 'Manage this configuration with the CloudFront API.';
+const EDIT_GUIDANCE = 'Saving sends the full configuration. Clearing an optional setting can restore its default.';
+const NO_CHANGES = 'No changes to save.';
 const CONFLICT = 'The distribution changed. Reload it before saving or deleting.';
 
 const origin = { Id: 'primary', DomainName: 'primary.example.test' };
@@ -273,7 +275,7 @@ it('opens Create from the list with the matching title, heading, guidance and no
   expect(readConfig).not.toHaveBeenCalled();
 });
 
-it('opens Edit from detail with the encoded route, ID and replacement guidance, and cancels back to that ID', async () => {
+it('opens Edit from detail and lets the user keep or discard a changed Comment without writing', async () => {
   const { router } = renderApp(DETAIL);
   const edit = await screen.findByRole('link', { name: 'Edit' });
   expect(edit).toHaveAttribute('href', EDIT);
@@ -282,14 +284,36 @@ it('opens Edit from detail with the encoded route, ID and replacement guidance, 
   expect(router.state.location.pathname).toBe(EDIT);
   expect(document.title).toBe('Edit distribution | EmuForge Studio');
   expect(main()).toHaveTextContent(`Distribution ID ${ID}`);
-  expect(
-    screen.getByText('Saving sends the full configuration. Clearing an optional setting can restore its default.'),
-  ).toBeInTheDocument();
+  expect(screen.getByText(EDIT_GUIDANCE)).toBeInTheDocument();
   await screen.findByRole('button', { name: 'Save changes' });
   enter('Comment', CHANGED);
   press('Cancel');
+  const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+  expect(router.state.location.pathname).toBe(EDIT);
+  expect(write).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(EDIT);
+  expect(input('Comment')).toHaveValue(CHANGED);
+  expect(write).not.toHaveBeenCalled();
+
+  press('Cancel');
+  const confirmation = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Discard' }));
   await heading(ID);
   expect(router.state.location.pathname).toBe(DETAIL);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('cancels clean edit immediately without writing (reverted=%s)', async (reverted) => {
+  const { router } = await openEdit();
+  if (reverted) {
+    enter('Comment', CHANGED);
+    enter('Comment', INITIAL_COMMENT);
+  }
+  press('Cancel');
+  expect(router.state.location.pathname).toBe(DETAIL);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(write).not.toHaveBeenCalled();
 });
 
@@ -495,6 +519,8 @@ it.each([
   request.mockRejectedValueOnce(refusal(404, 'NoSuchDistribution'));
   renderApp(EDIT);
   expect(await screen.findByText(/was not found in your local emulator\./)).toHaveTextContent(MISSING);
+  expect(main()).toHaveTextContent(`Distribution ID ${ID}`);
+  expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Go to Distributions' })).toHaveAttribute('href', DISTRIBUTIONS_PATH);
   expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
   if (part === 'parent') expect(readConfig).not.toHaveBeenCalled();
@@ -510,15 +536,16 @@ it('blocks editing when GetDistribution answers with a different ID', async () =
 });
 
 it.each([
-  ['staging parent', { Staging: true }, {}],
-  ['tenant-only parent', { ConnectionMode: 'tenant-only' }, {}],
-  ['staging config', {}, { Staging: true }],
-  ['tenant-only config', {}, { ConnectionMode: 'tenant-only' }],
-] as const)('blocks editing a %s', async (_name, parentMode, configMode) => {
+  ['staging parent', { Staging: true }, {}, 'This is a staging distribution.'],
+  ['tenant-only parent', { ConnectionMode: 'tenant-only' }, {}, 'This distribution is tenant-only.'],
+  ['staging config', {}, { Staging: true }, 'This is a staging distribution.'],
+  ['tenant-only config', {}, { ConnectionMode: 'tenant-only' }, 'This distribution is tenant-only.'],
+] as const)('blocks editing a %s and explains why', async (_name, parentMode, configMode, reason) => {
   readParent.mockResolvedValueOnce(parent(ID, { ...snapshot, ...parentMode }));
   readConfig.mockResolvedValueOnce(configResponse({ ...snapshot, ...configMode }));
   renderApp(EDIT);
   expect(await screen.findByText(GUIDANCE)).toBeInTheDocument();
+  expect(screen.getByText(reason)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', DETAIL);
   expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
 });
@@ -543,13 +570,16 @@ it.each([
   expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
 });
 
-it('disables Save on unchanged and reverted edit drafts', async () => {
+it('disables Save on unchanged and reverted edit drafts and explains why', async () => {
   await openEdit();
-  expect(button('Save changes')).toBeDisabled();
+  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+  expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
   enter('Comment', CHANGED);
-  expect(button('Save changes')).toBeEnabled();
+  expect(button('Save changes')).not.toHaveAttribute('aria-disabled');
+  expect(button('Save changes')).not.toHaveAccessibleDescription(NO_CHANGES);
   enter('Comment', INITIAL_COMMENT);
-  expect(button('Save changes')).toBeDisabled();
+  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+  expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
   expect(write).not.toHaveBeenCalled();
 });
 
@@ -651,7 +681,8 @@ it('keeps a stale draft without retry and reloads explicitly before the next ver
   expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
   expect(readConfig).toHaveBeenCalledTimes(2);
   expect(readParent).toHaveBeenCalledTimes(2);
-  expect(button('Save changes')).toBeDisabled();
+  expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
+  expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
   enter('Comment', CHANGED);
   press('Save changes');
   expect(writeInput(UpdateDistributionCommand, 1)).toStrictEqual({

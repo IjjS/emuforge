@@ -1,3 +1,4 @@
+import type { DistributionConfig } from '@aws-sdk/client-cloudfront';
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
@@ -13,7 +14,7 @@ import { useShowsResources } from '../../../../components/page-resources';
 import { useFollow } from '../../../../components/use-follow';
 import type { ScreenPageProps } from '../../../../screens';
 import { isStandardDistribution } from '../../api';
-import { MANAGE_WITH_API } from '../../detail/messages';
+import { distributionModeReason, MANAGE_WITH_API } from '../../detail/messages';
 import { CloudFrontReadFailure } from '../../list/read-failure';
 import { distributionPath, DISTRIBUTIONS_PATH } from '../../paths';
 import { useDistribution } from '../../queries';
@@ -26,9 +27,17 @@ export function CreateDistributionPage({ connection }: ScreenPageProps) {
   return <DistributionForm key={connection.engineOrigin} connection={connection} />;
 }
 
-function EditReadState({ id, children }: { id: string; children: ReactNode }) {
+function EditReadState({
+  id,
+  children,
+  showEditGuidance,
+}: {
+  id: string;
+  children: ReactNode;
+  showEditGuidance?: boolean;
+}) {
   return (
-    <ContentLayout header={<DistributionFormHeader id={id} />}>
+    <ContentLayout header={<DistributionFormHeader id={id} showEditGuidance={showEditGuidance} />}>
       <Container>{children}</Container>
     </ContentLayout>
   );
@@ -37,7 +46,7 @@ function EditReadState({ id, children }: { id: string; children: ReactNode }) {
 function MissingDistribution({ id }: { id: string }) {
   const follow = useFollow();
   return (
-    <EditReadState id={id}>
+    <EditReadState id={id} showEditGuidance={false}>
       <SpaceBetween size="s">
         <Box>
           Distribution <NameText name={id} /> was not found in your local emulator.
@@ -61,6 +70,18 @@ function EditUnavailable({ id, children }: { id: string; children: ReactNode }) 
         </Link>
       </SpaceBetween>
     </EditReadState>
+  );
+}
+
+function SpecializedDistribution({ id, config }: { id: string; config: DistributionConfig | undefined }) {
+  const reason = distributionModeReason(config);
+  return (
+    <EditUnavailable id={id}>
+      <Alert type="info">
+        <div>{MANAGE_WITH_API}</div>
+        {reason && <div>{reason}</div>}
+      </Alert>
+    </EditUnavailable>
   );
 }
 
@@ -101,11 +122,7 @@ function EditConfig({
 
   const { config, etag } = read.value;
   if (config !== undefined && !isStandardDistribution(config)) {
-    return (
-      <EditUnavailable id={id}>
-        <Alert type="info">{MANAGE_WITH_API}</Alert>
-      </EditUnavailable>
-    );
+    return <SpecializedDistribution id={id} config={config} />;
   }
   const missing = missingSnapshotValue(config, etag);
   if (missing !== undefined || config === undefined || etag === undefined) {
@@ -143,11 +160,7 @@ function EditDistributionView({ connection, id }: { connection: AreaConnection; 
   }
   if (!read.value.found) return <MissingDistribution id={id} />;
   if (!read.value.standard) {
-    return (
-      <EditUnavailable id={id}>
-        <Alert type="info">{MANAGE_WITH_API}</Alert>
-      </EditUnavailable>
-    );
+    return <SpecializedDistribution id={id} config={read.value.distribution.DistributionConfig} />;
   }
   return (
     <EditConfig
