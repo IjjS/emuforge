@@ -50,6 +50,8 @@ interface Fixture {
   value: (item: string) => string;
   label: (item: string) => string;
   description: string;
+  sparseDescription?: string;
+  emptyMessage: string;
 }
 
 function xmlResponse(body: string, status = 200) {
@@ -77,8 +79,8 @@ async function xmlBody(request: Request) {
   );
 }
 
-type CfFixture = Pick<Fixture, 'source' | 'operation' | 'reply' | 'description'> &
-  Partial<Pick<Fixture, 'parameters' | 'value' | 'label'>>;
+type CfFixture = Pick<Fixture, 'source' | 'operation' | 'reply' | 'description' | 'emptyMessage'> &
+  Partial<Pick<Fixture, 'parameters' | 'value' | 'label' | 'sparseDescription'>>;
 function cfFixture(config: CfFixture, filter: Record<string, string> = {}): Fixture {
   return {
     protocol: 'xml',
@@ -109,9 +111,24 @@ function versionReply(parent: string): ListReply {
 }
 
 const policies = [
-  { source: cachePolicyChoices, operation: 'ListCachePolicies', kind: 'CachePolicy' },
-  { source: originRequestPolicyChoices, operation: 'ListOriginRequestPolicies', kind: 'OriginRequestPolicy' },
-  { source: responseHeadersPolicyChoices, operation: 'ListResponseHeadersPolicies', kind: 'ResponseHeadersPolicy' },
+  {
+    source: cachePolicyChoices,
+    operation: 'ListCachePolicies',
+    kind: 'CachePolicy',
+    emptyMessage: 'No cache policies available.',
+  },
+  {
+    source: originRequestPolicyChoices,
+    operation: 'ListOriginRequestPolicies',
+    kind: 'OriginRequestPolicy',
+    emptyMessage: 'No origin request policies available.',
+  },
+  {
+    source: responseHeadersPolicyChoices,
+    operation: 'ListResponseHeadersPolicies',
+    kind: 'ResponseHeadersPolicy',
+    emptyMessage: 'No response headers policies available.',
+  },
 ] as const;
 
 function policyReply(kind: string): ListReply {
@@ -161,6 +178,7 @@ const fixtures: Fixture[] = [
     value: (name) => name,
     label: (name) => name,
     description: creationDateText(new Date(DATE)),
+    emptyMessage: 'No buckets available.',
   },
   {
     source: (endpoint) => certificateChoices(endpoint, 1),
@@ -185,6 +203,7 @@ const fixtures: Fixture[] = [
     value: (arn) => arn,
     label: (arn) => arn,
     description: 'example.invalid',
+    emptyMessage: 'No ACM certificates available.',
   },
   {
     source: (endpoint) => serverCertificateChoices(endpoint, 1),
@@ -217,6 +236,7 @@ const fixtures: Fixture[] = [
     value: (id) => id,
     label: (id) => id,
     description: 'Certificate name',
+    emptyMessage: 'No IAM server certificates available.',
   },
   {
     source: lambdaFunctionChoices,
@@ -241,7 +261,9 @@ const fixtures: Fixture[] = [
     nextParameters: { Marker: TOKEN },
     value: (item) => `${PARENT}-${item}`,
     label: (item) => `orders-${item}`,
-    description: 'python3.12 · Function description',
+    description: `${PARENT}-1 · python3.12 · Function description`,
+    sparseDescription: `${PARENT}-2`,
+    emptyMessage: 'No Lambda functions available.',
   },
   {
     source: (endpoint) => publishedVersionChoices(endpoint, PARENT, 1),
@@ -257,6 +279,8 @@ const fixtures: Fixture[] = [
     value: (item) => `${PARENT}:${item}`,
     label: (item) => item,
     description: `${PARENT}:1 · Published release`,
+    sparseDescription: `${PARENT}:2`,
+    emptyMessage: 'No published versions for this function.',
   },
   cfFixture({
     source: (endpoint) => originIdentityChoices(endpoint, 1),
@@ -273,6 +297,7 @@ const fixtures: Fixture[] = [
         marker,
       ),
     description: 'Identity comment',
+    emptyMessage: 'No origin access identities available.',
   }),
   cfFixture({
     source: (endpoint) => originControlChoices(endpoint, 1),
@@ -291,6 +316,8 @@ const fixtures: Fixture[] = [
         marker,
       ),
     description: 'Control name · s3 · always',
+    sparseDescription: 's3',
+    emptyMessage: 'No S3 origin access controls available.',
   }),
   cfFixture({
     source: (endpoint) => vpcOriginChoices(endpoint, 1),
@@ -310,6 +337,7 @@ const fixtures: Fixture[] = [
         marker,
       ),
     description: 'VPC name · Deployed · 000000000000',
+    emptyMessage: 'No VPC origins available.',
   }),
   cfFixture({
     source: (endpoint) => keyGroupChoices(endpoint, 1),
@@ -330,6 +358,7 @@ const fixtures: Fixture[] = [
         marker,
       ),
     description: 'Group name · Group comment',
+    emptyMessage: 'No key groups available.',
   }),
   cfFixture(
     {
@@ -350,6 +379,7 @@ const fixtures: Fixture[] = [
           marker,
         ),
       description: 'Function name · cloudfront-js-2.0',
+      emptyMessage: 'No published CloudFront functions available.',
     },
     { Stage: 'LIVE' },
   ),
@@ -365,6 +395,7 @@ const fixtures: Fixture[] = [
         marker,
       ),
     description: 'Encryption comment',
+    emptyMessage: 'No field-level encryption configs available.',
   }),
   cfFixture({
     source: (endpoint) => realtimeLogChoices(endpoint, 1),
@@ -378,6 +409,7 @@ const fixtures: Fixture[] = [
         marker,
       ),
     description: 'Log name · 15%',
+    emptyMessage: 'No realtime log configs available.',
   }),
   cfFixture({
     source: (endpoint) => deploymentChoices(endpoint, 1),
@@ -407,6 +439,7 @@ const fixtures: Fixture[] = [
         marker,
       ),
     description: 'a.example.invalid · b.example.invalid',
+    emptyMessage: 'No continuous deployment policies available.',
   }),
   cfFixture({
     source: (endpoint) => connectionFunctionChoices(endpoint, 1),
@@ -428,6 +461,7 @@ const fixtures: Fixture[] = [
         ),
       ),
     description: 'Connection name · DEVELOPMENT',
+    emptyMessage: 'No connection functions available.',
   }),
   cfFixture({
     source: (endpoint) => trustStoreChoices(endpoint, 1),
@@ -449,14 +483,17 @@ const fixtures: Fixture[] = [
         ),
       ),
     description: 'Trust store name · deployed',
+    emptyMessage: 'No trust stores available.',
   }),
-  ...policies.map(({ source, operation, kind }) =>
+  ...policies.map(({ source, operation, kind, emptyMessage }) =>
     cfFixture(
       {
         source: (endpoint) => source(endpoint, 1, 'managed'),
         operation,
         reply: policyReply(kind),
         description: 'Policy name · managed · Policy comment',
+        sparseDescription: 'managed',
+        emptyMessage,
       },
       { Type: 'managed' },
     ),
@@ -537,10 +574,12 @@ function dropdown() {
   return select().findDropdown();
 }
 
-function expectChoice(value: string, label: string, description?: string) {
+function expectChoice(value: string, label: string, description?: string | null) {
   const option = dropdown().findOptionByValue(value);
   expect(option?.findLabel().getElement()).toHaveTextContent(label);
-  if (description !== undefined) expect(option?.findDescription()?.getElement()).toHaveTextContent(description);
+  if (description !== undefined) {
+    expect(option?.findDescription()?.getElement().textContent ?? null).toBe(description);
+  }
 }
 
 function assertFailure(message: string | RegExp) {
@@ -598,20 +637,17 @@ describe.each(fixtures)('$operation ($protocol)', (fixture) => {
     expect(await parameters(required(requests[0], 'first request'))).toEqual(firstParameters);
 
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    await waitFor(() => expectChoice(value('2'), label('2')));
+    await waitFor(() => expectChoice(value('2'), label('2'), fixture.sparseDescription ?? null));
     expect(await parameters(required(requests[1], 'continuation request'))).toEqual(nextParameters);
     expectChoice(value('1'), label('1'), description);
-    const second = dropdown().findOptionByValue(value('2'));
-    expect(second?.findDescription()?.getElement().textContent ?? '').not.toContain(description);
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 
   it('shows a contextual empty state once the source is exhausted', async () => {
     answer = () => reply();
-    const choices = source(endpoint);
-    mount(choices);
+    mount(source(endpoint));
     select().openDropdown();
-    await waitFor(() => expect(dropdown().getElement()).toHaveTextContent(choices.none));
+    expect(await screen.findByText(fixture.emptyMessage)).toBeVisible();
     expect(requests).toHaveLength(1);
   });
 
@@ -720,7 +756,7 @@ it('sends the S3 prefix with and without a continuation token and retains the bu
   ]);
 });
 
-describe.each(policies)('$operation managed and custom traversal', ({ source, kind }) => {
+describe.each(policies)('$operation managed and custom traversal', ({ source, kind, emptyMessage }) => {
   it('traverses two pages per policy type without sending a marker to another type', async () => {
     const responses = [
       policyReply(kind)('managed-1', 'managed-2'),
@@ -750,6 +786,47 @@ describe.each(policies)('$operation managed and custom traversal', ({ source, ki
       { MaxItems: '1', Type: 'custom', Marker: 'custom-2' },
     ]);
   });
+
+  it('offers custom policies when the managed list is empty', async () => {
+    const reply = policyReply(kind);
+    answer = (request) =>
+      new URL(request.url).searchParams.get('Type') === 'custom'
+        ? reply('custom-1', undefined, true, 'custom')
+        : reply();
+    mount(source(endpoint, 1));
+    select().openDropdown();
+
+    await waitFor(() => expectChoice('custom-1', 'custom-1', 'Policy name · custom · Policy comment'));
+    expect(screen.queryByText(emptyMessage)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(await Promise.all(requests.map(query))).toEqual([
+      { MaxItems: '1', Type: 'managed' },
+      { MaxItems: '1', Type: 'custom' },
+    ]);
+  });
+
+  it('shows the empty message only after both policy types are exhausted', async () => {
+    const reply = policyReply(kind);
+    const custom = deferredResponse();
+    answer = (request) => (new URL(request.url).searchParams.get('Type') === 'custom' ? custom.promise : reply());
+    mount(source(endpoint, 1));
+    select().openDropdown();
+
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(await Promise.all(requests.map(query))).toEqual([
+      { MaxItems: '1', Type: 'managed' },
+      { MaxItems: '1', Type: 'custom' },
+    ]);
+    expect(screen.queryByText(emptyMessage)).toBeNull();
+    custom.resolve(reply());
+    expect(await screen.findByText(emptyMessage)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+});
+
+it('scopes the two ListFunctions choice keys by service', () => {
+  expect(lambdaFunctionChoices(endpoint).key).toEqual(['aws', 'cloudfront', 'choices', 'ListFunctions', 'lambda']);
+  expect(liveFunctionChoices(endpoint, 1).key).toEqual(['aws', 'cloudfront', 'choices', 'ListFunctions', 1]);
 });
 
 it.each([
@@ -811,15 +888,16 @@ it('continues past latest-only pages using the same exact parent ARN', async () 
 });
 
 it('shows the published version empty message only after the last latest-only page', async () => {
+  const emptyMessage = 'No published versions for this function.';
   const second = deferredResponse();
   answer = () => (requests.length === 1 ? versionReply(PARENT)('$LATEST', TOKEN) : second.promise);
   const source = publishedVersionChoices(endpoint, PARENT, 1);
   mount(source);
   select().openDropdown();
   await waitFor(() => expect(requests).toHaveLength(2));
-  expect(dropdown().getElement()).not.toHaveTextContent(source.none);
+  expect(screen.queryByText(emptyMessage)).toBeNull();
   second.resolve(versionReply(PARENT)('$LATEST'));
-  await waitFor(() => expect(dropdown().getElement()).toHaveTextContent('No published versions for this function.'));
+  expect(await screen.findByText(emptyMessage)).toBeVisible();
 });
 
 it('keeps the latest parent when the previous function answers last', async () => {

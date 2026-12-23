@@ -96,12 +96,18 @@ export function serverCertificateChoices(endpoint: string | undefined, pageSize 
 
 export function lambdaFunctionChoices(endpoint: string | undefined) {
   const source = sharedLambdaFunctionChoices(endpoint);
-  return heldSource(endpoint, source.operation, 'Lambda functions', async (at, text, token, signal) => {
-    const page = await source.read(at, text, token, signal);
-    return pageOf(page.items, page.next, ({ arn, name, runtime, description }) =>
-      option(arn, name, arn, runtime, description),
-    );
-  });
+  return heldSource(
+    endpoint,
+    source.operation,
+    'Lambda functions',
+    async (at, text, token, signal) => {
+      const page = await source.read(at, text, token, signal);
+      return pageOf(page.items, page.next, ({ arn, name, runtime, description }) =>
+        option(arn, name, arn, runtime, description),
+      );
+    },
+    { scope: ['lambda'] },
+  );
 }
 
 /** Recover the exact starting parent from a stored numbered association ARN. */
