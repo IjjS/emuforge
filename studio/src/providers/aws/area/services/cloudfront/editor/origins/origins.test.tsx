@@ -909,6 +909,7 @@ describe('origin groups', () => {
     fireEvent.keyDown(trigger, { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 });
     const choices = screen.getByRole('listbox');
     expect(choices).toHaveFocus();
+    fireEvent.keyDown(choices, { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 });
     fireEvent.keyDown(choices, { key: 'Enter', code: 'Enter', keyCode: 13 });
     expect(section).toHaveAttribute('aria-expanded', 'true');
     expect(trigger).toHaveFocus();
