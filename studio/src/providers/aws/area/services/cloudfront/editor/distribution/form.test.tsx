@@ -591,6 +591,35 @@ it('disables Save on unchanged and reverted edit drafts and explains why', async
   expect(write).not.toHaveBeenCalled();
 });
 
+it('disables Save and cancels Edit immediately after restoring explicitly empty settings', async () => {
+  readConfig.mockResolvedValueOnce(
+    configResponse({
+      ...snapshot,
+      DefaultRootObject: '',
+      Logging: { Enabled: false, IncludeCookies: false, Bucket: '', Prefix: '' },
+    }),
+  );
+  const { router } = await openEdit();
+  const save = button('Save changes');
+  expect(input('Default root object')).toHaveValue('');
+  expect(input('Logging prefix')).toHaveValue('');
+  expect(save).toBeDisabled();
+
+  enter('Default root object', 'index.html');
+  expect(save).toBeEnabled();
+  enter('Logging prefix', 'edge/');
+  enter('Default root object', '');
+  expect(save).toBeEnabled();
+  enter('Logging prefix', '');
+  expect(save).toBeDisabled();
+  expect(save).toHaveAccessibleDescription(NO_CHANGES);
+
+  press('Cancel');
+  expect(router.state.location.pathname).toBe(DETAIL);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(write).not.toHaveBeenCalled();
+});
+
 const richSnapshot: DistributionConfig = {
   ...snapshot,
   Origins: {
