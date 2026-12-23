@@ -67,6 +67,7 @@ export function OriginGroupsEditor({ draft, origins, errors, onChange }: OriginG
             <OriginRowSection
               key={key}
               headerText={`Origin group ${index + 1}`}
+              defaultExpanded
               invalid={error !== undefined || members.some(({ issue }) => issue !== undefined)}
               headerActions={
                 <Button

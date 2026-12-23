@@ -2,7 +2,6 @@ import type { Origin } from '@aws-sdk/client-cloudfront';
 import Button from '@cloudscape-design/components/button';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
-import ExpandableSection from '@cloudscape-design/components/expandable-section';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
@@ -75,6 +74,7 @@ export function OriginsEditor({ draft, connection, errors, onChange }: OriginsEd
           <OriginRowSection
             key={row.key}
             headerText={`Origin ${index + 1}`}
+            defaultExpanded
             invalid={errors?.rows[row.key] !== undefined}
             headerActions={
               <SpaceBetween size="xs" direction="horizontal">
@@ -137,8 +137,6 @@ function OriginFields(props: OriginFieldsProps) {
   const { row, errors, onChange } = props;
   const { origin, kind } = row;
   const shield = origin.OriginShield;
-  const [connectionOpen, setConnectionOpen] = useState(false);
-  const [headersOpen, setHeadersOpen] = useState(false);
   const handleField = <K extends keyof Origin>(field: K, value: Origin[K]) =>
     onChange(updateOrigin(row, withField(origin, field, value)));
 
@@ -177,19 +175,15 @@ function OriginFields(props: OriginFieldsProps) {
       {kind === 'custom' && <CustomFields {...props} />}
       {kind === 's3' && <S3Fields {...props} />}
       {kind === 'vpc' && <VpcFields {...props} />}
-      <ExpandableSection
+      <OriginRowSection
         headerText="Connection and Origin Shield"
-        expanded={
-          connectionOpen ||
-          Boolean(
-            errors?.attempts ||
-            errors?.connectionTimeout ||
-            errors?.responseTimeout ||
-            errors?.shield ||
-            errors?.shieldRegion,
-          )
-        }
-        onChange={({ detail }) => setConnectionOpen(detail.expanded)}
+        invalid={Boolean(
+          errors?.attempts ||
+          errors?.connectionTimeout ||
+          errors?.responseTimeout ||
+          errors?.shield ||
+          errors?.shieldRegion,
+        )}
       >
         <SpaceBetween size="m">
           <ColumnLayout columns={2}>
@@ -241,14 +235,10 @@ function OriginFields(props: OriginFieldsProps) {
             />
           )}
         </SpaceBetween>
-      </ExpandableSection>
-      <ExpandableSection
-        headerText="Custom headers"
-        expanded={headersOpen || Boolean(errors?.headers || errors?.headerRows)}
-        onChange={({ detail }) => setHeadersOpen(detail.expanded)}
-      >
+      </OriginRowSection>
+      <OriginRowSection headerText="Custom headers" invalid={Boolean(errors?.headers || errors?.headerRows)}>
         <CustomHeaders row={row} errors={errors} onChange={onChange} />
-      </ExpandableSection>
+      </OriginRowSection>
     </SpaceBetween>
   );
 }
