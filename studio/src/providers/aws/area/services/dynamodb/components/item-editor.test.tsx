@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -301,7 +302,7 @@ async function expectRows(expected: string[][]) {
 function itemsButton(name: string): HTMLElement {
   const header = itemsTable().findHeaderSlot()?.getElement();
   expect(header).toBeDefined();
-  return within(header as HTMLElement).getByRole('button', { name });
+  return within(header as HTMLElement).getByRole('button', { name, exact: true });
 }
 
 function isDisabled(element: Element): boolean {
@@ -330,28 +331,39 @@ async function expectFlash(expected: [string, string, string][]) {
   });
 }
 
+const CREATE_EDITOR = 'Create item in orders';
+const EDIT_EDITOR = 'Edit item with partition key customer = "ann", sort key placed = 1 in orders';
+const DISCARD = 'Discard what you entered?';
+
+function findEditor() {
+  return (
+    screen.queryByRole('dialog', { name: CREATE_EDITOR, exact: true }) ??
+    screen.queryByRole('dialog', { name: EDIT_EDITOR, exact: true })
+  );
+}
+
 function modal() {
-  const found = PAGE.findModal();
-  expect(found, 'a dialog').not.toBeNull();
-  return found as NonNullable<typeof found>;
+  const found = findEditor();
+  expect(found, 'the editor dialog').not.toBeNull();
+  return found as HTMLElement;
 }
 
 function dialogButton(name: string): HTMLElement {
-  return within(modal().getElement()).getByRole('button', { name });
+  return within(modal()).getByRole('button', { name, exact: true });
 }
 
 function textarea() {
-  const found = modal().findContent().findTextarea();
+  const found = createWrapper(modal()).findTextarea();
   expect(found, 'the editor').not.toBeNull();
   return found as NonNullable<typeof found>;
 }
 
 function editorError(): string {
-  return text(modal().findContent().findFormField()?.findError()?.getElement() ?? document.createElement('i'));
+  return text(createWrapper(modal()).findFormField()?.findError()?.getElement() ?? document.createElement('i'));
 }
 
 function editorAlert(): [string, string] {
-  const alert = modal().findContent().findAlert();
+  const alert = createWrapper(modal()).findAlert();
   return [
     text(alert?.findHeader()?.getElement() ?? document.createElement('i')),
     text(alert?.findContent().getElement() ?? document.createElement('i')),
@@ -366,10 +378,13 @@ function openRow(row: number) {
 }
 
 async function openedEditor(header: string) {
+  const dialog = await screen.findByRole('dialog', { name: header, exact: true });
+  expect(text(within(dialog).getByRole('heading', { name: header, exact: true }))).toBe(header);
+  const item = within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: 'Item', exact: true });
   await waitFor(() => {
-    expect(PAGE.findModal()).not.toBeNull();
+    expect(item).toHaveFocus();
   });
-  expect(text(modal().findHeader().getElement())).toBe(header);
+  return { dialog, item };
 }
 
 function save() {
@@ -388,10 +403,10 @@ describe('opening the editor', () => {
     await openOrders(ANN);
 
     fireEvent.click(itemsButton('Create item'));
-    await openedEditor('Create item');
+    await openedEditor(CREATE_EDITOR);
 
     expect(textarea().getTextareaValue()).toBe(written({ customer: { S: '' }, placed: { N: '' } }));
-    expect(text(modal().findContent().getElement())).toContain(
+    expect(text(modal())).toContain(
       "The item in DynamoDB JSON: each attribute's type and value, as the AWS CLI writes it.",
     );
     expect(engine.of('GetItem')).toHaveLength(0);
@@ -403,7 +418,7 @@ describe('opening the editor', () => {
     engine.items.set('orders', [order('ann', 1, { total: { N: '13' }, note: { S: 'hi' }, Zeta: { BOOL: true } })]);
 
     openRow(1);
-    await openedEditor('Edit item');
+    await openedEditor(EDIT_EDITOR);
 
     expect(engine.of('GetItem').map((sent) => sent.body)).toEqual([
       { TableName: 'orders', Key: { customer: { S: 'ann' }, placed: { N: '1' } } },
@@ -424,7 +439,7 @@ describe('opening the editor', () => {
     await openOrders(ANN);
 
     openRow(1);
-    await openedEditor('Edit item');
+    await openedEditor(EDIT_EDITOR);
 
     expect(engine.of('GetItem').map((sent) => sent.body)).toEqual([
       { TableName: 'orders', Key: { customer: { S: 'ann' }, placed: { N: '1' } } },
@@ -441,7 +456,7 @@ describe('an item GetItem does not find', () => {
     openRow(1);
 
     await expectFlash([['warning', '', 'This item is no longer in orders. It may have been deleted.']]);
-    expect(PAGE.findModal()).toBeNull();
+    expect(findEditor()).toBeNull();
     await waitFor(() => {
       expect(engine.of('Scan')).toHaveLength(2);
     });
@@ -449,11 +464,77 @@ describe('an item GetItem does not find', () => {
   });
 });
 
+const dismissalMethods = ['Cancel', 'Close dialog', 'Escape', 'backdrop'] as const;
+type Dismissal = (typeof dismissalMethods)[number] | 'Close' | 'Keep editing';
+
+async function dismiss(dialog: HTMLElement, method: Dismissal) {
+  if (method === 'Escape') {
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Escape', keyCode: 27 });
+  } else if (method === 'backdrop') {
+    await userEvent.click(dialog);
+  } else {
+    await userEvent.click(within(dialog).getByRole('button', { name: method, exact: true }));
+  }
+}
+
+describe.each([
+  { mode: 'create', heading: CREATE_EDITOR },
+  { mode: 'edit', heading: EDIT_EDITOR },
+])('$mode editor dismissal', ({ mode, heading }) => {
+  async function open() {
+    if (mode === 'create') fireEvent.click(itemsButton('Create item'));
+    else openRow(1);
+    return openedEditor(heading);
+  }
+
+  it.each(dismissalMethods)(
+    '%s closes untouched and restored text, and asks before discarding changes',
+    async (method) => {
+      await openOrders(ANN);
+
+      const untouched = await open();
+      await dismiss(untouched.dialog, method);
+      expect(untouched.dialog).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: DISCARD, exact: true })).not.toBeInTheDocument();
+
+      const { dialog, item } = await open();
+      const initial = item.value;
+      const draft = `${initial}\n  `;
+      fireEvent.change(item, { target: { value: draft } });
+      for (const keep of ['Keep editing', 'Close', 'Escape'] as const) {
+        await dismiss(dialog, method);
+        const question = await screen.findByRole('dialog', { name: DISCARD, exact: true });
+        await waitFor(() => {
+          expect(question).toContainElement(document.activeElement as HTMLElement);
+        });
+        await dismiss(question, keep);
+        expect(question).not.toBeInTheDocument();
+        expect(item).toHaveValue(draft);
+        expect(item).toHaveFocus();
+      }
+
+      fireEvent.change(item, { target: { value: initial } });
+      await dismiss(dialog, method);
+      expect(dialog).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: DISCARD, exact: true })).not.toBeInTheDocument();
+
+      const dirty = await open();
+      fireEvent.change(dirty.item, { target: { value: 'different text' } });
+      await dismiss(dirty.dialog, method);
+      const question = await screen.findByRole('dialog', { name: DISCARD, exact: true });
+      await userEvent.click(within(question).getByRole('button', { name: 'Discard', exact: true }));
+      expect(dirty.dialog).not.toBeInTheDocument();
+      expect(question).not.toBeInTheDocument();
+      expect(engine.of('PutItem')).toHaveLength(0);
+    },
+  );
+});
+
 describe('Save, checked before sending', () => {
   it('a failing check: its message under the editor, nothing sent', async () => {
     await openOrders(ANN);
     fireEvent.click(itemsButton('Create item'));
-    await openedEditor('Create item');
+    await openedEditor(CREATE_EDITOR);
 
     const cases: [string, string][] = [
       ['nope', 'Enter the item as a JSON object of attribute values.'],
@@ -477,15 +558,16 @@ describe('Save, checked before sending', () => {
       });
     }
     expect(engine.of('PutItem')).toHaveLength(0);
-    expect(PAGE.findModal()).not.toBeNull();
+    expect(findEditor()).not.toBeNull();
   });
 
   it('on edit, a key attribute changed: "The key cannot change. …", nothing sent', async () => {
     await openOrders(ANN);
     openRow(1);
-    await openedEditor('Edit item');
+    await openedEditor(EDIT_EDITOR);
 
     textarea().setTextareaValue(written({ customer: { S: 'ann' }, placed: { N: '2' }, note: { S: 'hi' } }));
+    expect(modal()).toHaveAccessibleName(EDIT_EDITOR);
     save();
 
     await waitFor(() => {
@@ -494,14 +576,18 @@ describe('Save, checked before sending', () => {
     expect(engine.of('PutItem')).toHaveLength(0);
   });
 
-  it('in flight: "Save" disabled, a second press sends nothing', async () => {
+  it.each([
+    { mode: 'create', heading: CREATE_EDITOR, value: { customer: { S: 'bo' }, placed: { N: '2' } } },
+    { mode: 'edit', heading: EDIT_EDITOR, value: { ...ANN, note: { S: 'changed' } } },
+  ])('in flight on $mode: dismissal and repeated Save are blocked', async ({ mode, heading, value }) => {
     let answer: (value: Answer) => void = () => undefined;
     engine.on('PutItem', () => new Promise<Answer>((resolve) => (answer = resolve)));
     await openOrders(ANN);
-    fireEvent.click(itemsButton('Create item'));
-    await openedEditor('Create item');
+    if (mode === 'create') fireEvent.click(itemsButton('Create item'));
+    else openRow(1);
+    const { dialog, item } = await openedEditor(heading);
 
-    textarea().setTextareaValue(written({ customer: { S: 'bo' }, placed: { N: '2' } }));
+    textarea().setTextareaValue(written(value));
     save();
     await waitFor(() => {
       expect(engine.of('PutItem')).toHaveLength(1);
@@ -510,10 +596,16 @@ describe('Save, checked before sending', () => {
     save();
     fireEvent.click(dialogButton('Save'));
     expect(engine.of('PutItem')).toHaveLength(1);
+    for (const method of dismissalMethods) {
+      item.focus();
+      await dismiss(dialog, method);
+      expect(dialog).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: DISCARD, exact: true })).not.toBeInTheDocument();
+    }
 
     answer(ok({}));
     await waitFor(() => {
-      expect(PAGE.findModal()).toBeNull();
+      expect(findEditor()).toBeNull();
     });
     expect(engine.of('PutItem')).toHaveLength(1);
   });
@@ -523,13 +615,13 @@ describe('Save, answered', () => {
   it('create: one PutItem on condition no item has the key; closed, "Item created in orders.", the page read again', async () => {
     await openOrders(ANN);
     fireEvent.click(itemsButton('Create item'));
-    await openedEditor('Create item');
+    await openedEditor(CREATE_EDITOR);
 
     textarea().setTextareaValue('{"customer": {"S": "bo"}, "placed": {"N": "2"}, "m": {"M": {"x": {"B": "aGk="}}}}');
     save();
 
     await expectFlash([['success', '', 'Item created in orders.']]);
-    expect(PAGE.findModal()).toBeNull();
+    expect(findEditor()).toBeNull();
     expect(engine.of('PutItem').map((sent) => sent.body)).toEqual([
       {
         TableName: 'orders',
@@ -552,13 +644,13 @@ describe('Save, answered', () => {
   it('edit: one PutItem on condition the item exists; closed, "Item saved in orders.", the page read again', async () => {
     await openOrders(ANN);
     openRow(1);
-    await openedEditor('Edit item');
+    await openedEditor(EDIT_EDITOR);
 
     textarea().setTextareaValue(written({ customer: { S: 'ann' }, placed: { N: '1' }, note: { S: 'changed' } }));
     save();
 
     await expectFlash([['success', '', 'Item saved in orders.']]);
-    expect(PAGE.findModal()).toBeNull();
+    expect(findEditor()).toBeNull();
     expect(engine.of('PutItem').map((sent) => sent.body)).toEqual([
       {
         TableName: 'orders',
@@ -576,7 +668,7 @@ describe('Save, answered', () => {
   it('create refused by the condition: its sentence before the code and message; the dialog kept with its text', async () => {
     await openOrders(ANN);
     fireEvent.click(itemsButton('Create item'));
-    await openedEditor('Create item');
+    await openedEditor(CREATE_EDITOR);
     const entered = written({ customer: { S: 'ann' }, placed: { N: '1' } });
 
     textarea().setTextareaValue(entered);
@@ -591,13 +683,20 @@ describe('Save, answered', () => {
     expect(textarea().getTextareaValue()).toBe(entered);
     expect(flashItems()).toEqual([]);
     expect(isDisabled(dialogButton('Save'))).toBe(false);
+    await dismiss(modal(), 'Cancel');
+    const question = await screen.findByRole('dialog', { name: DISCARD, exact: true });
+    await dismiss(question, 'Keep editing');
+    expect(textarea().getTextareaValue()).toBe(entered);
+    expect(textarea().findNativeTextarea().getElement()).toHaveFocus();
+    expect(engine.of('PutItem')).toHaveLength(1);
   });
 
   it('edit refused by the condition: "This item is no longer in orders. …" before the code and message', async () => {
     await openOrders(ANN);
     openRow(1);
-    await openedEditor('Edit item');
-    const entered = textarea().getTextareaValue();
+    await openedEditor(EDIT_EDITOR);
+    const entered = `${textarea().getTextareaValue()}\n`;
+    textarea().setTextareaValue(entered);
     // Another tool deleted it while the editor was open.
     engine.items.set('orders', []);
 
@@ -611,6 +710,12 @@ describe('Save, answered', () => {
     });
     expect(textarea().getTextareaValue()).toBe(entered);
     expect(engine.items.get('orders')).toEqual([]);
+    await dismiss(modal(), 'Close dialog');
+    const question = await screen.findByRole('dialog', { name: DISCARD, exact: true });
+    await dismiss(question, 'Keep editing');
+    expect(textarea().getTextareaValue()).toBe(entered);
+    expect(textarea().findNativeTextarea().getElement()).toHaveFocus();
+    expect(engine.of('PutItem')).toHaveLength(1);
   });
 
   it('any other refusal: its code and message as they came; 501 and AccessDenied: their words', async () => {
@@ -627,7 +732,7 @@ describe('Save, answered', () => {
     engine.on('PutItem', () => answers[next++]);
     await openOrders(ANN);
     fireEvent.click(itemsButton('Create item'));
-    await openedEditor('Create item');
+    await openedEditor(CREATE_EDITOR);
     textarea().setTextareaValue(written({ customer: { S: 'bo' }, placed: { N: '2' }, s: { SS: ['a', 'a'] } }));
 
     const expected: [string, string][] = [
@@ -645,7 +750,7 @@ describe('Save, answered', () => {
       });
     }
     expect(engine.of('PutItem')).toHaveLength(3);
-    expect(PAGE.findModal()).not.toBeNull();
+    expect(findEditor()).not.toBeNull();
     expect(engine.of('Scan')).toHaveLength(1);
   });
 });

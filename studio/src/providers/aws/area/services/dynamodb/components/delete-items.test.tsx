@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -301,7 +301,7 @@ async function expectRows(expected: string[][]) {
 function itemsButton(name: string): HTMLElement {
   const header = itemsTable().findHeaderSlot()?.getElement();
   expect(header).toBeDefined();
-  return within(header as HTMLElement).getByRole('button', { name });
+  return within(header as HTMLElement).getByRole('button', { name, exact: true });
 }
 
 function isDisabled(element: Element): boolean {
@@ -330,16 +330,6 @@ async function expectFlash(expected: [string, string, string][]) {
   });
 }
 
-function modal() {
-  const found = PAGE.findModal();
-  expect(found, 'a dialog').not.toBeNull();
-  return found as NonNullable<typeof found>;
-}
-
-function dialogButton(name: string): HTMLElement {
-  return within(modal().getElement()).getByRole('button', { name });
-}
-
 function select(...rowNumbers: number[]) {
   for (const row of rowNumbers) {
     itemsTable().findRowSelectionArea(row)?.click();
@@ -353,25 +343,36 @@ function selectedRows(): string[] {
     .map((row) => rows()[Number(row.getElement().getAttribute('aria-rowindex')) - 2]?.[0] ?? '');
 }
 
-async function openDialog() {
-  fireEvent.click(itemsButton('Delete'));
-  await waitFor(() => {
-    expect(PAGE.findModal()).not.toBeNull();
+function dialogButton(dialog: HTMLElement, name: string): HTMLElement {
+  return within(dialog).getByRole('button', { name, exact: true });
+}
+
+async function openDialog(count: number, name: string) {
+  fireEvent.click(itemsButton(name));
+  return screen.findByRole('dialog', {
+    name: count === 1 ? 'Delete 1 item from orders?' : `Delete ${String(count)} items from orders?`,
+    exact: true,
   });
 }
 
-function typeWord(value: string) {
-  fireEvent.change(within(modal().getElement()).getByRole('textbox'), { target: { value } });
+function typeWord(dialog: HTMLElement, value: string) {
+  fireEvent.change(
+    within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.', exact: true }),
+    {
+      target: { value },
+    },
+  );
 }
 
-async function confirmDelete() {
-  await openDialog();
-  typeWord('delete');
-  fireEvent.click(dialogButton('Delete'));
+async function confirmDelete(count: number, name: string) {
+  const dialog = await openDialog(count, name);
+  typeWord(dialog, 'delete');
+  fireEvent.click(dialogButton(dialog, 'Delete'));
+  return dialog;
 }
 
 const KEY_TEXT = (customer: string, placed: number) =>
-  `{"customer":{"S":"${customer}"},"placed":{"N":"${String(placed)}"}}`;
+  `partition key customer = "${customer}", sort key placed = ${String(placed)}`;
 
 const A = order('a', 1, { note: { S: 'first' } });
 const B = order('b', 2);
@@ -392,25 +393,27 @@ describe('"Delete" and its dialog', () => {
 
     select(1);
     await waitFor(() => {
-      expect(isDisabled(itemsButton('Delete'))).toBe(false);
+      expect(isDisabled(itemsButton(`Delete item with ${KEY_TEXT('a', 1)}`))).toBe(false);
     });
   });
 
   it('several items: "Delete {n} items from {table}?", confirmed only once "delete" is typed', async () => {
     await openOrders(A, B, C);
     select(1, 3);
-    await openDialog();
+    const dialog = await openDialog(2, 'Delete 2 items');
 
-    expect(text(modal().findHeader().getElement())).toBe('Delete 2 items from orders?');
-    expect(text(modal().getElement())).toContain('They are deleted from your local emulator. This cannot be undone.');
-    expect(isDisabled(dialogButton('Delete'))).toBe(true);
-    typeWord('Delete');
-    expect(isDisabled(dialogButton('Delete'))).toBe(true);
-    typeWord('delete');
-    expect(isDisabled(dialogButton('Delete'))).toBe(false);
+    expect(text(within(dialog).getByRole('heading', { name: 'Delete 2 items from orders?', exact: true }))).toBe(
+      'Delete 2 items from orders?',
+    );
+    expect(text(dialog)).toContain('They are deleted from your local emulator. This cannot be undone.');
+    expect(isDisabled(dialogButton(dialog, 'Delete'))).toBe(true);
+    typeWord(dialog, 'Delete');
+    expect(isDisabled(dialogButton(dialog, 'Delete'))).toBe(true);
+    typeWord(dialog, 'delete');
+    expect(isDisabled(dialogButton(dialog, 'Delete'))).toBe(false);
     expect(engine.of('DeleteItem')).toHaveLength(0);
 
-    fireEvent.click(dialogButton('Cancel'));
+    fireEvent.click(dialogButton(dialog, 'Cancel'));
     await waitFor(() => {
       expect(PAGE.findModal()).toBeNull();
     });
@@ -420,10 +423,12 @@ describe('"Delete" and its dialog', () => {
   it('one item: "Delete 1 item from {table}?" and "It is deleted …"', async () => {
     await openOrders(A, B, C);
     select(2);
-    await openDialog();
+    const dialog = await openDialog(1, `Delete item with ${KEY_TEXT('b', 2)}`);
 
-    expect(text(modal().findHeader().getElement())).toBe('Delete 1 item from orders?');
-    expect(text(modal().getElement())).toContain('It is deleted from your local emulator. This cannot be undone.');
+    expect(text(within(dialog).getByRole('heading', { name: 'Delete 1 item from orders?', exact: true }))).toBe(
+      'Delete 1 item from orders?',
+    );
+    expect(text(dialog)).toContain('It is deleted from your local emulator. This cannot be undone.');
   });
 
   it.each([
@@ -434,20 +439,20 @@ describe('"Delete" and its dialog', () => {
     const twoSpaces = order('a  b', 1);
     await openOrders(oneSpace, twoSpaces);
     select(row);
-    await openDialog();
-
-    const dialog = modal();
-    expect(dialog.getElement()).toHaveAccessibleName('Delete 1 item from orders?');
-    expect(text(dialog.findHeader().getElement())).toBe('Delete 1 item from orders?');
-    const list = within(dialog.findContent().getElement()).getByRole('list');
+    const dialog = await openDialog(1, `Delete item with ${KEY_TEXT(identity, 1)}`);
+    expect(dialog).toHaveAccessibleName('Delete 1 item from orders?');
+    expect(text(within(dialog).getByRole('heading', { name: 'Delete 1 item from orders?', exact: true }))).toBe(
+      'Delete 1 item from orders?',
+    );
+    const list = within(dialog).getByRole('list');
     const entry = within(list).getByRole('listitem');
     expect(entry).toBeVisible();
     expect(entry.textContent).toBe(KEY_TEXT(identity, 1));
-    expect(isDisabled(dialogButton('Delete'))).toBe(true);
-    typeWord('delete');
-    fireEvent.click(dialogButton('Delete'));
+    expect(isDisabled(dialogButton(dialog, 'Delete'))).toBe(true);
+    typeWord(dialog, 'delete');
+    fireEvent.click(dialogButton(dialog, 'Delete'));
 
-    await expectFlash([['success', '', '1 item deleted from orders.']]);
+    await expectFlash([['success', '', `Item with ${KEY_TEXT(identity, 1)} deleted from orders.`]]);
     expect(engine.of('DeleteItem').map((sent) => sent.body)).toEqual([{ TableName: 'orders', Key: order(name, 1) }]);
     expect(engine.items.get('orders')).toEqual([row === 1 ? twoSpaces : oneSpace]);
   });
@@ -455,12 +460,12 @@ describe('"Delete" and its dialog', () => {
   it('lists every selected key in page order', async () => {
     await openOrders(order('a b', 1), B, order('a  b', 1));
     select(3, 1);
-    await openDialog();
-
-    const dialog = modal();
-    expect(dialog.getElement()).toHaveAccessibleName('Delete 2 items from orders?');
-    expect(text(dialog.findHeader().getElement())).toBe('Delete 2 items from orders?');
-    const list = within(dialog.findContent().getElement()).getByRole('list');
+    const dialog = await openDialog(2, 'Delete 2 items');
+    expect(dialog).toHaveAccessibleName('Delete 2 items from orders?');
+    expect(text(within(dialog).getByRole('heading', { name: 'Delete 2 items from orders?', exact: true }))).toBe(
+      'Delete 2 items from orders?',
+    );
+    const list = within(dialog).getByRole('list');
     expect(
       within(list)
         .getAllByRole('listitem')
@@ -470,21 +475,29 @@ describe('"Delete" and its dialog', () => {
 });
 
 describe('the deletes and their report', () => {
-  it('all deleted: one DeleteItem per item, keys only, in the page’s order, each after the previous answer', async () => {
+  it('all deleted from an index result: one DeleteItem per item, table keys only and in the page’s order', async () => {
     let answerFirst: (value: Answer) => void = () => undefined;
     engine.on('DeleteItem', (body) =>
       JSON.stringify(body['Key']) === JSON.stringify({ customer: { S: 'a' }, placed: { N: '1' } })
         ? new Promise<Answer>((resolve) => (answerFirst = resolve))
         : undefined,
     );
-    await openOrders(A, B, C);
+    await openOrders({ ...A, status: { S: 'open' } }, { ...B, status: { S: 'open' } }, { ...C, status: { S: 'open' } });
+    const target = itemsTable().findFilterSlot()?.findSelect();
+    target?.openDropdown();
+    target?.selectOptionByValue('by-status');
+    fireEvent.click(screen.getByRole('button', { name: 'Run', exact: true }));
+    await waitFor(() => {
+      expect(engine.of('Scan').at(-1)?.body).toMatchObject({ IndexName: 'by-status' });
+      expect(rows()).toHaveLength(3);
+    });
     select(3, 1);
-    await confirmDelete();
+    const dialog = await confirmDelete(2, 'Delete 2 items');
 
     await waitFor(() => {
       expect(engine.of('DeleteItem')).toHaveLength(1);
     });
-    expect(isDisabled(dialogButton('Delete'))).toBe(true);
+    expect(isDisabled(dialogButton(dialog, 'Delete'))).toBe(true);
     engine.items.set('orders', [B, C]);
     answerFirst(ok({}));
 
@@ -496,12 +509,12 @@ describe('the deletes and their report', () => {
     expect(PAGE.findModal()).toBeNull();
   });
 
-  it('one deleted: "1 item deleted from orders."', async () => {
+  it('names the whole key of a single deleted item', async () => {
     await openOrders(A, B, C);
     select(2);
-    await confirmDelete();
+    await confirmDelete(1, `Delete item with ${KEY_TEXT('b', 2)}`);
 
-    await expectFlash([['success', '', '1 item deleted from orders.']]);
+    await expectFlash([['success', '', `Item with ${KEY_TEXT('b', 2)} deleted from orders.`]]);
   });
 
   it('some failed: the success item for the others, one error item per failed item with its key, code and message', async () => {
@@ -512,17 +525,44 @@ describe('the deletes and their report', () => {
     );
     await openOrders(A, B, C);
     select(1, 2, 3);
-    await confirmDelete();
+    await confirmDelete(3, 'Delete 3 items');
 
     await expectFlash([
       ['success', '', '2 items deleted from orders.'],
       [
         'error',
         'Deleting the item failed',
-        `Item ${KEY_TEXT('b', 2)}ValidationException: The provided key element does not match the schema`,
+        `Item with ${KEY_TEXT('b', 2)} could not be deleted. ValidationException: The provided key element does not match the schema`,
       ],
     ]);
     expect(engine.of('DeleteItem')).toHaveLength(3);
+  });
+
+  it('names the single successful deletion in a partial failure', async () => {
+    engine.on('DeleteItem', (body) =>
+      JSON.stringify(body['Key']) === JSON.stringify(order('b', 2))
+        ? undefined
+        : refused(400, 'ValidationException', 'could not delete'),
+    );
+    await openOrders(A, B, C);
+    select(1, 2, 3);
+    await confirmDelete(3, 'Delete 3 items');
+
+    await expectFlash([
+      ['success', '', `Item with ${KEY_TEXT('b', 2)} deleted from orders.`],
+      [
+        'error',
+        'Deleting the item failed',
+        `Item with ${KEY_TEXT('a', 1)} could not be deleted. ValidationException: could not delete`,
+      ],
+      [
+        'error',
+        'Deleting the item failed',
+        `Item with ${KEY_TEXT('c', 3)} could not be deleted. ValidationException: could not delete`,
+      ],
+    ]);
+    expect(engine.of('DeleteItem')).toHaveLength(3);
+    expect(engine.items.get('orders')).toEqual([A, C]);
   });
 
   it('all failed: no success item; 501 and AccessDenied in their words, each with its key', async () => {
@@ -531,15 +571,19 @@ describe('the deletes and their report', () => {
     engine.on('DeleteItem', () => answers[next++]);
     await openOrders(A, B, C);
     select(1, 2);
-    await confirmDelete();
+    await confirmDelete(2, 'Delete 2 items');
 
     await expectFlash([
       [
         'info',
         'Not implemented by the emulator',
-        `Item ${KEY_TEXT('a', 1)}The emulator answered 501 Not Implemented for DeleteItem.`,
+        `Item with ${KEY_TEXT('a', 1)} could not be deleted. The emulator answered 501 Not Implemented for DeleteItem. NotImplemented: not here`,
       ],
-      ['error', 'Access denied', `Item ${KEY_TEXT('b', 2)}DeleteItem was refused: no delete`],
+      [
+        'error',
+        'Access denied',
+        `Item with ${KEY_TEXT('b', 2)} could not be deleted. AccessDeniedException: no delete`,
+      ],
     ]);
   });
 });
@@ -551,7 +595,7 @@ describe('after the deletes', () => {
     await waitFor(() => {
       expect(selectedRows()).toEqual(['S a', 'S b']);
     });
-    await confirmDelete();
+    await confirmDelete(2, 'Delete 2 items');
 
     await expectFlash([['success', '', '2 items deleted from orders.']]);
     await waitFor(() => {
@@ -566,7 +610,7 @@ describe('after the deletes', () => {
     engine.on('DeleteItem', () => refused(400, 'ValidationException', 'no'));
     await openOrders(A, B, C);
     select(1);
-    await confirmDelete();
+    await confirmDelete(1, `Delete item with ${KEY_TEXT('a', 1)}`);
 
     await waitFor(() => {
       expect(engine.of('Scan')).toHaveLength(2);

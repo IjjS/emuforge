@@ -530,6 +530,14 @@ async function openTable(description: Description = ORDERS, items: WireItem[] = 
   return opened;
 }
 
+function holdAnswer() {
+  let release: (answer: Answer) => void = () => undefined;
+  const answer = new Promise<Answer>((resolve) => {
+    release = resolve;
+  });
+  return { answer, release: (value: Answer) => act(() => release(value)) };
+}
+
 describe('the first table reading after creation', () => {
   const CREATE = '/aws/dynamodb/tables/create';
   const ADDRESS = '/aws/dynamodb/tables/table/orders';
@@ -545,14 +553,6 @@ describe('the first table reading after creation', () => {
       { AttributeName: 'returned-sk', AttributeType: 'N' },
     ],
   });
-
-  function holdAnswer() {
-    let release: (answer: Answer) => void = () => undefined;
-    const answer = new Promise<Answer>((resolve) => {
-      release = resolve;
-    });
-    return { answer, release: (value: Answer) => act(() => release(value)) };
-  }
 
   async function submit() {
     await screen.findByRole('heading', { level: 1, name: 'Create table' });
@@ -1564,6 +1564,151 @@ function onFiltered(operation: string, answer: (body: Record<string, unknown>) =
 const C1 = order('c1', 1, { status: { S: 'open' } });
 const C2 = order('c2', 2, { status: { S: 'closed' } });
 
+describe('the page counter', () => {
+  it.each([
+    { operation: 'Scan', filtered: false },
+    { operation: 'Query', filtered: false },
+    { operation: 'Scan', filtered: true },
+    { operation: 'Query', filtered: true },
+  ])(
+    '$operation with filtered=$filtered counts displayed items and describes its own continuation',
+    async ({ operation, filtered }) => {
+      await openTable(ORDERS, [C1, C2]);
+      const first = holdAnswer();
+      const last = holdAnswer();
+      const key = keyOf(C1, ORDERS);
+      engine.on(operation, (body) => ('ExclusiveStartKey' in body ? last.answer : first.answer));
+      if (operation === 'Query') {
+        segment('Query');
+        type('customer (String)', 'c1');
+      }
+      if (filtered) {
+        addCondition();
+        typeCondition('Attribute name, condition 1', 'status');
+      }
+      const label = `${operation} of orders${filtered ? ', filtered by 1 condition' : ''}`;
+      const more = 'Another page can be requested.';
+      run();
+      await waitFor(() => {
+        expect(itemsTable().findLoadingText()).not.toBeNull();
+        expect(heading()).toBe(label);
+        expect(headerText()).not.toContain(more);
+      });
+
+      first.release(filteredPage(filtered ? [] : [C1], 25, key));
+      await waitFor(() => {
+        expect(heading()).toBe(`${label} (${filtered ? '0' : '1'}+)`);
+        expect(headerText()).toContain(more);
+      });
+      fireEvent.click(nextPage());
+      last.release(filteredPage([], 0));
+      await waitFor(() => {
+        expect(heading()).toBe(`${label} (0)`);
+        expect(headerText()).not.toContain(more);
+      });
+      expect(engine.of(operation).at(-1)?.body).toMatchObject({ ExclusiveStartKey: key });
+    },
+  );
+});
+
+describe('item actions', () => {
+  const key = 'partition key customer = "c1", sort key placed = 1';
+
+  it.each([
+    { opener: 'Create item', heading: 'Create item in orders' },
+    { opener: `Edit item with ${key}`, heading: `Edit item with ${key} in orders` },
+  ])('returns focus to $opener after clean dismissal or confirmed discard', async ({ opener, heading: name }) => {
+    engine.on('GetItem', () => ok({ Item: C1 }));
+    await openTable(ORDERS, [C1, C2]);
+    const button = within(tabContent()).getByRole('button', { name: opener, exact: true });
+    await userEvent.click(button);
+    const clean = await screen.findByRole('dialog', { name, exact: true });
+    await userEvent.click(within(clean).getByRole('button', { name: 'Cancel', exact: true }));
+    expect(clean).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    await userEvent.click(button);
+    const dirty = await screen.findByRole('dialog', { name, exact: true });
+    fireEvent.change(within(dirty).getByRole('textbox', { name: 'Item', exact: true }), {
+      target: { value: 'draft' },
+    });
+    await userEvent.click(within(dirty).getByRole('button', { name: 'Close dialog', exact: true }));
+    const discard = await screen.findByRole('dialog', { name: 'Discard what you entered?', exact: true });
+    await userEvent.click(within(discard).getByRole('button', { name: 'Discard', exact: true }));
+    expect(dirty).not.toBeInTheDocument();
+    expect(discard).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(engine.of('PutItem')).toHaveLength(0);
+  });
+
+  it.each([
+    { operation: 'PutItem', itemReadFirst: true },
+    { operation: 'PutItem', itemReadFirst: false },
+    { operation: 'DeleteItem', itemReadFirst: true },
+    { operation: 'DeleteItem', itemReadFirst: false },
+  ])(
+    '$operation keeps its success after both refreshes (items first=$itemReadFirst)',
+    async ({ operation, itemReadFirst }) => {
+      await openTable(ORDERS, [C1, C2]);
+      const itemRead = holdAnswer();
+      const detailRead = holdAnswer();
+      engine.on('Scan', () => itemRead.answer);
+      engine.on('DescribeTable', () => detailRead.answer);
+      engine.on(operation, () => ok({}));
+      const c3 = order('c3', 3);
+      const creating = operation === 'PutItem';
+      if (creating) {
+        fireEvent.click(within(tabContent()).getByRole('button', { name: 'Create item', exact: true }));
+        const dialog = await screen.findByRole('dialog', { name: 'Create item in orders', exact: true });
+        fireEvent.change(within(dialog).getByRole('textbox', { name: 'Item', exact: true }), {
+          target: { value: JSON.stringify(c3) },
+        });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Save', exact: true }));
+      } else {
+        fireEvent.click(within(tabContent()).getByRole('checkbox', { name: `Select item with ${key}`, exact: true }));
+        fireEvent.click(within(tabContent()).getByRole('button', { name: `Delete item with ${key}`, exact: true }));
+        const dialog = await screen.findByRole('dialog', { name: 'Delete 1 item from orders?', exact: true });
+        fireEvent.change(
+          within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.', exact: true }),
+          {
+            target: { value: 'delete' },
+          },
+        );
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Delete', exact: true }));
+      }
+      await waitFor(() => {
+        expect(engine.of('Scan')).toHaveLength(2);
+        expect(engine.of('DescribeTable')).toHaveLength(2);
+      });
+      const rows = creating ? [C1, C2, c3] : [C2];
+      const answerItems = () => itemRead.release(ok({ Items: rows }));
+      const answerDetails = () => detailRead.release(ok({ Table: ORDERS }));
+      if (itemReadFirst) {
+        await answerItems();
+        await answerDetails();
+      } else {
+        await answerDetails();
+        await answerItems();
+      }
+      const message = creating ? 'Item created in orders.' : `Item with ${key} deleted from orders.`;
+      await waitFor(() => {
+        expect(PAGE.findFlashbar()?.getElement()).toHaveTextContent(message);
+      });
+      await expectFirstCells(creating ? ['S c1', 'S c2', 'S c3'] : ['S c2']);
+      expect(engine.of(operation).map(({ body }) => body)).toEqual([
+        creating
+          ? {
+              TableName: 'orders',
+              Item: c3,
+              ConditionExpression: 'attribute_not_exists(#pk)',
+              ExpressionAttributeNames: { '#pk': 'customer' },
+            }
+          : { TableName: 'orders', Key: keyOf(C1, ORDERS) },
+      ]);
+    },
+  );
+});
+
 describe('the filter', () => {
   it('conditions added and not run: the request sent before, the heading and the rows unchanged', async () => {
     await openTable(ORDERS, [C1, C2]);
@@ -1906,31 +2051,33 @@ describe('the filter', () => {
     await readAgain(50);
 
     fireEvent.click(
-      within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', { name: 'Create item' }),
+      within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', {
+        name: 'Create item',
+        exact: true,
+      }),
     );
-    const editor = await waitFor(() => {
-      const found = PAGE.findModal();
-      expect(found).not.toBeNull();
-      return found as NonNullable<typeof found>;
+    const editor = await screen.findByRole('dialog', { name: 'Create item in orders', exact: true });
+    fireEvent.change(within(editor).getByRole('textbox', { name: 'Item', exact: true }), {
+      target: { value: JSON.stringify({ customer: { S: 'c3' }, placed: { N: '3' } }, null, 2) },
     });
-    editor
-      .findContent()
-      .findTextarea()
-      ?.setTextareaValue(JSON.stringify({ customer: { S: 'c3' }, placed: { N: '3' } }, null, 2));
-    fireEvent.click(within(editor.getElement()).getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save', exact: true }));
     await readAgain(50);
 
     itemsTable().findRowSelectionArea(1)?.click();
     fireEvent.click(
-      within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', { name: 'Delete' }),
+      within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', {
+        name: 'Delete item with partition key customer = "c1", sort key placed = 1',
+        exact: true,
+      }),
     );
-    const dialog = await waitFor(() => {
-      const found = PAGE.findModal();
-      expect(found).not.toBeNull();
-      return found as NonNullable<typeof found>;
-    });
-    fireEvent.change(within(dialog.getElement()).getByRole('textbox'), { target: { value: 'delete' } });
-    fireEvent.click(within(dialog.getElement()).getByRole('button', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete 1 item from orders?', exact: true });
+    fireEvent.change(
+      within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.', exact: true }),
+      {
+        target: { value: 'delete' },
+      },
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete', exact: true }));
     await readAgain(50);
   });
 });
