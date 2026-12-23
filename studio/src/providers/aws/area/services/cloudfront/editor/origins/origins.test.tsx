@@ -1,7 +1,7 @@
 import type { Origin, OriginGroup, OriginGroups, Origins } from '@aws-sdk/client-cloudfront';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -171,9 +171,9 @@ function choose(label: string, value: string, index = 0) {
 
 async function chooseHeld(label: string, value: string) {
   const picker = select(label);
-  picker.openDropdown();
+  await act(async () => picker.openDropdown());
   await waitFor(() => expect(picker.findDropdown().findOptionByValue(value)).not.toBeNull());
-  picker.selectOptionByValue(value);
+  await act(async () => picker.selectOptionByValue(value));
 }
 
 function chooseMany(label: string, values: readonly string[], index = 0) {
@@ -824,6 +824,8 @@ const heldFixtures = [
     value: 'assets',
     description: 'Dec 23, 2026',
     rest: { DomainName: 'assets.s3.us-east-1.amazonaws.com', S3OriginConfig: { OriginAccessIdentity: '' } },
+    replacement: 'other-bucket',
+    edited: { DomainName: 'other-bucket.s3.amazonaws.com' },
   },
   {
     label: 'Origin access identity',
@@ -834,6 +836,8 @@ const heldFixtures = [
       DomainName: 'assets.s3.amazonaws.com',
       S3OriginConfig: { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-1' },
     },
+    replacement: 'identity-2',
+    edited: { S3OriginConfig: { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-2' } },
   },
   {
     label: 'S3 origin access control',
@@ -845,6 +849,8 @@ const heldFixtures = [
       S3OriginConfig: { OriginAccessIdentity: '' },
       OriginAccessControlId: 'control-1',
     },
+    replacement: 'control-2',
+    edited: { OriginAccessControlId: 'control-2' },
   },
   {
     label: 'VPC origin',
@@ -852,6 +858,8 @@ const heldFixtures = [
     value: 'vo-held',
     description: 'Private origin · Deployed · 000000000000',
     rest: { VpcOriginConfig: { VpcOriginId: 'vo-held' } },
+    replacement: 'vo-other',
+    edited: { VpcOriginConfig: { VpcOriginId: 'vo-other' } },
   },
   {
     label: 'Client certificate',
@@ -866,10 +874,27 @@ const heldFixtures = [
         OriginMtlsConfig: { ClientCertificateArn: CERTIFICATE },
       },
     },
+    replacement: CERTIFICATE + '-other',
+    edited: {
+      CustomOriginConfig: {
+        HTTPPort: 80,
+        HTTPSPort: 443,
+        OriginProtocolPolicy: 'https-only',
+        OriginMtlsConfig: { ClientCertificateArn: CERTIFICATE + '-other' },
+      },
+    },
   },
-] satisfies { label: string; operation: string; value: string; description: string; rest: Partial<Origin> }[];
+] satisfies {
+  label: string;
+  operation: string;
+  value: string;
+  description: string;
+  rest: Partial<Origin>;
+  replacement: string;
+  edited: Partial<Origin>;
+}[];
 
-describe.each(heldFixtures)('$label', ({ label, operation, value, description, rest }) => {
+describe.each(heldFixtures)('$label', ({ label, operation, value, description, rest, replacement, edited }) => {
   const original = origin('primary', 'example.test', rest);
 
   it('opens with the stored choice selected and reads its real option description', async () => {
@@ -907,10 +932,14 @@ describe.each(heldFixtures)('$label', ({ label, operation, value, description, r
       Origins: origins({ ...original, OriginPath: '/kept' }),
       OriginGroups: undefined,
     });
-    await chooseHeld(label, 'alternate-first');
+    readChoices.mockResolvedValue({ items: [item(replacement)] });
+    await chooseHeld(label, replacement);
     submit();
     expect(saved).toHaveBeenCalledTimes(2);
-    expect(saved.mock.lastCall?.[0].Origins.Items?.[0]).not.toEqual({ ...original, OriginPath: '/kept' });
+    expect(saved).toHaveBeenLastCalledWith({
+      Origins: origins({ ...original, ...edited, OriginPath: '/kept' }),
+      OriginGroups: undefined,
+    });
   });
 
   it('retains the stored value when lookup fails and retries on request', async () => {
