@@ -664,6 +664,7 @@ export function tableScreen(page: Page) {
     tab: (name: string) => page.getByRole('tab', { name, exact: true }),
     /** The table of the shown tab: the items, or on "Details" the indexes. */
     table: panel.locator(TABLE).first(),
+    resultHeader: panel.locator(TABLE).first().locator(belowTable(tableParts.findHeaderSlot())),
     refresh: page.getByRole('button', { name: REFRESH, exact: true }).first(),
     deleteTable: page.getByRole('button', { name: DELETE_TABLE, exact: true }),
     deleteItems: (label: string) => panel.getByRole('button', { name: label, exact: true }),

@@ -290,7 +290,7 @@ test('studio.dynamodb-delete-items', async ({ ctx, page }) => {
   const s = tableScreen(page);
 
   await lines.line(
-    'Select `a` and `b`, "Delete", type "delete", confirm → "2 items deleted from {table}."; the page lists `c` alone, and the emulator reports `c` alone',
+    'Select a and b, choose "Delete 2 items", verify both keys and type "delete" → "2 items deleted from {table}." Only c remains on the page and in the emulator.',
     async () => {
       await open(page, tablePath(name), name);
       await expect

@@ -406,8 +406,12 @@ test('studio.dynamodb-filtered-pages-say-what-they-read', async ({ ctx, page }) 
   };
   const next = () => answered(page, 'Query', () => s.nextPage.click(ACTION));
   const inlineNext = () => answered(page, 'Query', () => s.inlineNext.click(ACTION));
-  const counter = (count: string) =>
-    expect(heading(page)).toHaveText(`${filteredHeading('Query', name, 1)} (${count})`);
+  const counter = async (count: string) => {
+    await expect(heading(page)).toHaveText(`${filteredHeading('Query', name, 1)} (${count})`);
+    const explanation = s.resultHeader.getByText('Another page can be requested.', { exact: true });
+    if (count.endsWith('+')) await expect(explanation).toBeVisible();
+    else await expect(explanation).toHaveCount(0);
+  };
   /** The page shown is page `n`, and it matched none of the 25 items it read while more remain. */
   const expectNoneOf25 = async (n: number) => {
     await expect(s.pageButton(n), `page ${String(n)} is the page shown`).toHaveAttribute('aria-current', 'true', {
@@ -432,7 +436,7 @@ test('studio.dynamodb-filtered-pages-say-what-they-read', async ({ ctx, page }) 
   );
 
   await lines.line(
-    '"Next page" → the same texts (page 2); "Next page" → the items `sk` 51 to 55, "10 items read, 5 match the filter.", "Next page" unavailable; back to page 1 → its texts again',
+    'Late matches, pages 1–3 → inline Next page then pagination, back to 1 then pagination and inline Next page. Both routes show (0+) on pages 1 and 2, then (5) with sk 51–55, 10 read and no next page.',
     async () => {
       await queryOfKind('late');
       await expectNoneOf25(1);
@@ -457,7 +461,7 @@ test('studio.dynamodb-filtered-pages-say-what-they-read', async ({ ctx, page }) 
   );
 
   await lines.line(
-    'Change the value to `early`, "Run" → `sk` 1 to 3 and "25 items read, 3 match the filter."; "Next page" → "No matching items on this page"; "Next page" → "No more matching items" and "None of the 10 items this page read matches the filter.", "Next page" unavailable',
+    'Change to early and Run → (3+) with sk 1–3 from 25 read. Pagination → (0+) with no matches. Inline Next page → (0) with no more matches from 10 read, disabled pagination and no inline action.',
     async () => {
       await queryOfKind('late');
       await expectNoneOf25(1);
