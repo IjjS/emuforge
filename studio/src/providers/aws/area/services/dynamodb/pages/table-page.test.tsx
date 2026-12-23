@@ -1464,9 +1464,11 @@ describe('"Delete table"', () => {
     expect(engine.of('DeleteTable')).toHaveLength(0);
 
     fireEvent.click(headerButton('Delete table'));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Delete users?' }));
+    const opened = await screen.findByRole('dialog', { name: 'Delete users?' });
+    expect(PAGE.findModal()?.getElement()).toBe(opened);
+    const dialog = within(opened);
     const confirm = dialog.getByRole('button', { name: 'Delete' });
-    const name = dialog.getByRole('textbox');
+    const name = dialog.getByRole('textbox', { name: 'To confirm, type “users” in the field.' });
     fireEvent.change(name, { target: { value: 'Users' } });
     expect(isDisabled(confirm)).toBe(true);
     fireEvent.change(name, { target: { value: 'users' } });
