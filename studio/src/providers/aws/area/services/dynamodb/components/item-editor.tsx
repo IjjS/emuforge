@@ -185,6 +185,7 @@ function EditorDialog({ table, engineOrigin, editing, onClose }: EditorDialogPro
       {asking && (
         <DiscardDialog
           visible
+          variant="dialog"
           onAnswer={(answer) => {
             if (answer === 'discard') onClose();
             else setAsking(false);
