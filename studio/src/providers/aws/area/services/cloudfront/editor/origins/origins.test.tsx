@@ -170,8 +170,8 @@ function choose(label: string, value: string, index = 0) {
   picker.selectOptionByValue(value);
 }
 
-async function chooseHeld(label: string, value: string) {
-  const picker = select(label);
+async function chooseHeld(label: string, value: string, index = 0) {
+  const picker = select(label, index);
   await act(async () => picker.openDropdown());
   await waitFor(() => expect(picker.findDropdown().findOptionByValue(value)).not.toBeNull());
   await act(async () => picker.selectOptionByValue(value));
@@ -235,6 +235,25 @@ describe('origins', () => {
       },
       OriginGroups: undefined,
     });
+  });
+
+  it('restores empty and absent paths from their original rows after reordering', () => {
+    const empty = origin('duplicate', 'empty.test', { OriginPath: '' });
+    const absent = origin('duplicate', 'absent.test');
+    const configured = origin('configured', 'configured.test', { OriginPath: '/original' });
+    const saved = mount(origins(empty, absent, configured));
+
+    click('Move origin 2 up');
+    for (const index of [0, 1]) {
+      enter('Origin path', '/temporary', index);
+      enter('Origin path', '', index);
+    }
+    enter('Origin path', '', 2);
+    submit();
+
+    expect(saved.mock.lastCall?.[0]?.Origins).toStrictEqual(
+      origins(absent, empty, origin('configured', 'configured.test')),
+    );
   });
 
   it('creates a custom origin with the R6 settings and the selected certificate', async () => {
@@ -348,12 +367,12 @@ describe('origins', () => {
   ])('sends only the chosen S3 association ($access)', async ({ access, label, value, identity, control }) => {
     if (value !== undefined) readChoices.mockResolvedValue({ items: [item(value)] });
     const previous =
-      access === 'identity' ? { OriginAccessIdentity: '' } : { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-1' };
+      access === 'control' ? { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-1' } : { OriginAccessIdentity: '' };
     const saved = mount(
       origins(
         origin('primary', 'assets.s3.us-east-1.amazonaws.com', {
           S3OriginConfig: previous,
-          ...(access === 'identity' ? { OriginAccessControlId: 'control-1' } : {}),
+          ...(access === 'control' ? {} : { OriginAccessControlId: 'control-1' }),
         }),
       ),
     );
@@ -369,6 +388,69 @@ describe('origins', () => {
       ),
       OriginGroups: undefined,
     });
+  });
+
+  it.each(['none', 'identity'] as const)(
+    'restores empty and absent S3 controls after reordering and returning to %s',
+    async (access) => {
+      readChoices.mockResolvedValue({ items: [item('control-1')] });
+      const config = { OriginAccessIdentity: access === 'identity' ? IDENTITY_PREFIX + 'identity-1' : '' };
+      const empty = origin('duplicate', 'empty.s3.amazonaws.com', {
+        S3OriginConfig: config,
+        OriginAccessControlId: '',
+      });
+      const absent = origin('duplicate', 'absent.s3.amazonaws.com', { S3OriginConfig: config });
+      const saved = mount(origins(empty, absent));
+
+      click('Move origin 2 up');
+      choose('S3 origin access', 'control', 0);
+      choose('S3 origin access', 'control', 1);
+      await chooseHeld('S3 origin access control', 'control-1', 0);
+      await chooseHeld('S3 origin access control', 'control-1', 1);
+      choose('S3 origin access', access, 0);
+      choose('S3 origin access', access, 1);
+      submit();
+
+      expect(saved.mock.lastCall?.[0]?.Origins).toStrictEqual(origins(absent, empty));
+    },
+  );
+
+  it('preserves an empty S3 control when replacing the access identity', async () => {
+    readChoices.mockResolvedValue({ items: [item('identity-2')] });
+    const original = origin('primary', 'assets.s3.amazonaws.com', {
+      S3OriginConfig: { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-1' },
+      OriginAccessControlId: '',
+    });
+    const saved = mount(origins(original));
+
+    await chooseHeld('Origin access identity', 'identity-2');
+    submit();
+
+    expect(saved.mock.lastCall?.[0]?.Origins).toStrictEqual(
+      origins({ ...original, S3OriginConfig: { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-2' } }),
+    );
+  });
+
+  it('omits a reverted origin path and access control on create', async () => {
+    readChoices.mockImplementation(async (operation: string) => ({
+      items: [item(operation === 'ListBuckets' ? 'assets' : 'control-1')],
+    }));
+    const saved = mount();
+
+    click('Add origin');
+    enter('Origin ID', 'primary');
+    choose('Origin kind', 's3');
+    await chooseHeld('S3 bucket', 'assets');
+    enter('Origin path', '/temporary');
+    enter('Origin path', '');
+    choose('S3 origin access', 'control');
+    await chooseHeld('S3 origin access control', 'control-1');
+    choose('S3 origin access', 'none');
+    submit();
+
+    expect(saved.mock.lastCall?.[0]?.Origins).toStrictEqual(
+      origins(origin('primary', 'assets.s3.amazonaws.com', { S3OriginConfig: { OriginAccessIdentity: '' } })),
+    );
   });
 
   it('takes a VPC choice and keeps its domain independent of the chosen ID', async () => {
@@ -714,6 +796,7 @@ describe('origins', () => {
 
   it.each([
     { S3OriginConfig: { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-1' } },
+    { S3OriginConfig: { OriginAccessIdentity: '' }, OriginAccessControlId: '' },
     { S3OriginConfig: { OriginAccessIdentity: '' }, OriginAccessControlId: 'control-1' },
   ])('switches away from S3 and restores its original choices on return ($OriginAccessControlId)', (access) => {
     const before = origin('primary', 'assets.s3.us-east-1.amazonaws.com', {

@@ -10,6 +10,7 @@ import Toggle from '@cloudscape-design/components/toggle';
 import { useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
+import { preserveStartingEmpty } from '../settings/settings-draft';
 import { FixedField, NumberField, TextField } from './fields';
 import { CustomFields, S3BucketField, S3Fields, VpcFields } from './kind-fields';
 import { withReferenceRows } from './local-references';
@@ -169,7 +170,7 @@ function OriginFields(props: OriginFieldsProps) {
         <TextField
           label="Origin path"
           value={origin.OriginPath}
-          onChange={(value) => handleField('OriginPath', value || undefined)}
+          onChange={(value) => handleField('OriginPath', preserveStartingEmpty(value, row.starting?.OriginPath))}
         />
       </ColumnLayout>
       {kind === 'custom' && <CustomFields {...props} />}
