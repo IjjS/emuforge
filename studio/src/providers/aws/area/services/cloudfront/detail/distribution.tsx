@@ -35,7 +35,7 @@ import {
 } from '../actions/queries';
 import type { DistributionRead } from '../api';
 import { CloudFrontReadFailure } from '../list/read-failure';
-import { DISTRIBUTIONS_PATH, editDistributionPath } from '../paths';
+import { DISTRIBUTIONS_PATH, editDistributionPath, invalidationsPath } from '../paths';
 import { useDistribution } from '../queries';
 import { DistributionConfiguration } from './configuration';
 import {
@@ -263,6 +263,11 @@ function DistributionView({
               {reading?.standard && (
                 <Button href={editDistributionPath(id)} onFollow={follow} disabled={pending}>
                   Edit
+                </Button>
+              )}
+              {reading !== undefined && (
+                <Button href={invalidationsPath(id)} onFollow={follow} disabled={pending}>
+                  Invalidations
                 </Button>
               )}
               {auxiliary !== undefined && AdditionalActions !== undefined && <AdditionalActions {...auxiliary} />}
