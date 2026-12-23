@@ -665,6 +665,9 @@ describe('Configuration drafts during reconnect', () => {
         reportHealth();
         await screen.findByText('Verifying the function');
         await waitFor(() => expect(readDetail()).toBe(2));
+        const tags = within(section('Tags').findContent().getElement());
+        expect(tags.getByText('Loading tags')).toBeVisible();
+        expect(tags.queryByText(/^[-–—]$/)).toBeNull();
         expectDraft();
         expectBlockedSave();
 

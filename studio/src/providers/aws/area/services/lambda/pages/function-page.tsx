@@ -398,6 +398,11 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     setEventSourceDraft({ scope: functionScope });
   }
   const verificationScope = JSON.stringify([sessionScope, network.revision]);
+  // The retained function is for rendering only. Verification and dependent reads use the current detail.
+  const reconnectingFunction =
+    active === 'configuration' && read === undefined && reconnectingConfiguration?.scope === sessionScope
+      ? reconnectingConfiguration.fn
+      : undefined;
   const tags = useFunctionTags(
     connection.engineOrigin,
     name,
@@ -803,13 +808,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     }
   };
 
-  // Keep Configuration's editors mounted while a same-session reconnect reads the detail again.
-  // The retained function is for rendering only. Verification and dependent reads use the current detail.
-  const displayedFunction =
-    fn ??
-    (active === 'configuration' && read === undefined && reconnectingConfiguration?.scope === sessionScope
-      ? reconnectingConfiguration.fn
-      : undefined);
+  const displayedFunction = fn ?? reconnectingFunction;
   let content;
   if (failureState !== undefined) {
     content = (
@@ -850,7 +849,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
             rememberPickerRefusal,
             submit: submitLayers,
           }}
-          tags={tags}
+          tags={reconnectingFunction === undefined ? tags : { ...tags, loading: true }}
           concurrency={concurrency}
           asyncInvocation={asyncInvocation}
           sessionScope={sessionScope}
