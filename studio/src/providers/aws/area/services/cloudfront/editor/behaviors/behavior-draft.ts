@@ -56,10 +56,11 @@ export function counted<T>(items: T[]) {
 
 export type ValueList = 'cookies' | 'headers' | 'queryKeys' | 'signers' | 'keyGroups';
 
-interface LambdaDraft {
+export interface LambdaDraft {
   association: LambdaFunctionAssociation;
   parent: string | undefined;
   restoreStarting?: boolean;
+  needsVersionReplacement?: boolean;
 }
 
 export interface BehaviorDraft<T extends DefaultCacheBehavior = DefaultCacheBehavior> {
@@ -176,12 +177,15 @@ export function changeLambdaParent(
   const returning = parent === startingParent;
   const clearedStarting = starting !== undefined && value.association.LambdaFunctionARN === starting;
   const restoreStarting = value.restoreStarting === true || clearedStarting;
+  const restored = returning && restoreStarting;
   return {
     parent,
     restoreStarting: !returning && restoreStarting,
+    needsVersionReplacement:
+      !restored && (value.needsVersionReplacement === true || value.association.LambdaFunctionARN !== undefined),
     association: {
       ...value.association,
-      LambdaFunctionARN: returning && restoreStarting ? starting : undefined,
+      LambdaFunctionARN: restored ? starting : undefined,
     },
   };
 }
