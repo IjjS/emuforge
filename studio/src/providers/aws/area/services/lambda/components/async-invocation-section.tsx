@@ -1,0 +1,99 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Container from '@cloudscape-design/components/container';
+import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useState } from 'react';
+
+import type { AreaConnection } from '../../../components/emulator-line';
+import { usePageFlash } from '../../../components/page-flash';
+import { ValueText } from '../../../components/value-text';
+import type { AsyncInvocationSettings } from '../api';
+import { EDIT_ASYNC_INVOCATION, MAXIMUM_EVENT_AGE, MAXIMUM_RETRY_ATTEMPTS } from '../async-invocation-form';
+import { useReadAgain, type useAsyncInvocation } from '../queries';
+import { AsyncInvocationDialog } from './async-invocation-dialog';
+import { AsyncInvocationFailure } from './async-invocation-failure';
+
+interface AsyncInvocationSectionProps {
+  name: string;
+  connection: AreaConnection;
+  ready: boolean;
+  reading: ReturnType<typeof useAsyncInvocation>;
+}
+
+export function AsyncInvocationSection({ name, connection, ready, reading }: AsyncInvocationSectionProps) {
+  const { settings, loading, failure, refresh } = reading;
+  const endpoint = connection.engineOrigin;
+  const available =
+    ready && connection.result?.kind === 'connected' && !loading && failure === undefined && settings !== undefined;
+  const [initial, setInitial] = useState<AsyncInvocationSettings | null>();
+  const [unavailable, setUnavailable] = useState<Partial<Record<'put' | 'update', true>>>({});
+  const editUnavailable = unavailable[settings === null ? 'put' : 'update'] === true;
+  const flash = usePageFlash();
+  const reread = useReadAgain(endpoint, name, true);
+
+  return (
+    <Container
+      header={
+        <Header
+          variant="h2"
+          actions={
+            settings !== undefined &&
+            failure === undefined && (
+              <Button
+                disabled={!available || editUnavailable}
+                disabledReason={editUnavailable ? 'Not implemented by the emulator' : undefined}
+                onClick={() => setInitial(settings)}
+              >
+                {settings === null ? 'Set asynchronous invocation settings' : EDIT_ASYNC_INVOCATION}
+              </Button>
+            )
+          }
+        >
+          Asynchronous invocation
+        </Header>
+      }
+    >
+      {loading ? (
+        <StatusIndicator type="loading">Loading asynchronous invocation settings…</StatusIndicator>
+      ) : failure !== undefined ? (
+        <AsyncInvocationFailure failure={failure} endpoint={endpoint} onRetry={() => void refresh()} />
+      ) : settings === null ? (
+        <Box>No asynchronous invocation settings.</Box>
+      ) : settings !== undefined ? (
+        <KeyValuePairs
+          columns={2}
+          items={[
+            {
+              label: MAXIMUM_RETRY_ATTEMPTS,
+              value: <ValueText kind="fixed" value={settings.maximumRetryAttempts?.toString()} none="Not set" />,
+            },
+            {
+              label: MAXIMUM_EVENT_AGE,
+              value: <ValueText kind="fixed" value={settings.maximumEventAgeInSeconds?.toString()} none="Not set" />,
+            },
+          ]}
+        />
+      ) : null}
+      {initial !== undefined && endpoint !== undefined && (
+        <AsyncInvocationDialog
+          initial={initial}
+          name={name}
+          endpoint={endpoint}
+          available={available}
+          onClose={() => setInitial(undefined)}
+          onUnavailable={() =>
+            setUnavailable((current) => ({ ...current, [initial === null ? 'put' : 'update']: true }))
+          }
+          onSaved={() => {
+            setInitial(undefined);
+            flash.show([{ type: 'success', content: 'Asynchronous invocation settings saved.' }]);
+            void refresh();
+            void reread();
+          }}
+        />
+      )}
+    </Container>
+  );
+}

@@ -1,0 +1,110 @@
+import Alert from '@cloudscape-design/components/alert';
+import Button from '@cloudscape-design/components/button';
+import Container from '@cloudscape-design/components/container';
+import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useState } from 'react';
+
+import type { AreaConnection } from '../../../components/emulator-line';
+import { usePageFlash } from '../../../components/page-flash';
+import { ValueText } from '../../../components/value-text';
+import { useReadAgain, type useFunctionConcurrency } from '../queries';
+import {
+  ConcurrencyDialog,
+  EDIT_RESERVATION,
+  REMOVE_RESERVATION,
+  SET_RESERVATION,
+  ZERO_RESERVATION_WARNING,
+  type ConcurrencyAction,
+} from './concurrency-dialog';
+import { CONCURRENCY_UNAVAILABLE, ConcurrencyFailure } from './concurrency-failure';
+
+interface FunctionConcurrencyProps {
+  name: string;
+  connection: AreaConnection;
+  ready: boolean;
+  reading: ReturnType<typeof useFunctionConcurrency>;
+}
+
+export function FunctionConcurrency({ name, connection, ready, reading }: FunctionConcurrencyProps) {
+  const { reservation, loading, failure, refresh } = reading;
+  const endpoint = connection.engineOrigin;
+  const available =
+    ready && connection.result?.kind === 'connected' && !loading && failure === undefined && reservation !== undefined;
+  const [action, setAction] = useState<ConcurrencyAction>();
+  const [unavailable, setUnavailable] = useState<Partial<Record<ConcurrencyAction['kind'], true>>>({});
+  const flash = usePageFlash();
+  const reread = useReadAgain(endpoint, name, true);
+
+  return (
+    <Container
+      header={
+        <Header
+          variant="h2"
+          actions={
+            reservation !== undefined && (
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button
+                  disabled={!available || unavailable.edit === true}
+                  disabledReason={unavailable.edit ? CONCURRENCY_UNAVAILABLE : undefined}
+                  onClick={() => setAction({ kind: 'edit', initial: reservation })}
+                >
+                  {reservation === null ? SET_RESERVATION : EDIT_RESERVATION}
+                </Button>
+                {reservation !== null && (
+                  <Button
+                    disabled={!available || unavailable.remove === true}
+                    disabledReason={unavailable.remove ? CONCURRENCY_UNAVAILABLE : undefined}
+                    onClick={() => setAction({ kind: 'remove' })}
+                  >
+                    {REMOVE_RESERVATION}
+                  </Button>
+                )}
+              </SpaceBetween>
+            )
+          }
+        >
+          Reserved concurrency
+        </Header>
+      }
+    >
+      {loading ? (
+        <StatusIndicator type="loading">Loading reserved concurrency…</StatusIndicator>
+      ) : failure !== undefined ? (
+        <ConcurrencyFailure failure={failure} endpoint={endpoint} onRetry={() => void refresh()} />
+      ) : (
+        <SpaceBetween size="s">
+          <KeyValuePairs
+            columns={1}
+            items={[
+              {
+                label: 'Reserved concurrent executions',
+                value:
+                  reservation === null ? 'Not reserved' : <ValueText kind="fixed" value={reservation?.toString()} />,
+              },
+            ]}
+          />
+          {reservation === 0 && <Alert type="warning">{ZERO_RESERVATION_WARNING}</Alert>}
+        </SpaceBetween>
+      )}
+      {action !== undefined && endpoint !== undefined && (
+        <ConcurrencyDialog
+          action={action}
+          name={name}
+          endpoint={endpoint}
+          available={available}
+          onClose={() => setAction(undefined)}
+          onUnavailable={(kind) => setUnavailable((current) => ({ ...current, [kind]: true }))}
+          onSaved={(message) => {
+            setAction(undefined);
+            flash.show([{ type: 'success', content: message }]);
+            void refresh();
+            void reread();
+          }}
+        />
+      )}
+    </Container>
+  );
+}
