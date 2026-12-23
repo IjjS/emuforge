@@ -105,6 +105,7 @@ export function CustomFields({ row, connection, errors, onChange }: KindFieldsPr
       {ssl && (
         <FixedMultiField
           label="Origin SSL protocols"
+          placeholder="Choose origin SSL protocols"
           options={SSL_PROTOCOLS.map((value) => ({
             value,
             label: value,
