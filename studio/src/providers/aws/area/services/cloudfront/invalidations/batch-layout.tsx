@@ -14,7 +14,7 @@ import { NameText } from '../../../components/name-text';
 import { useFollow } from '../../../components/use-follow';
 import { distributionModeReason, MANAGE_WITH_API } from '../detail/messages';
 import { CloudFrontReadFailure } from '../list/read-failure';
-import { DISTRIBUTIONS_PATH } from '../paths';
+import { distributionPath, DISTRIBUTIONS_PATH } from '../paths';
 import type { useDistribution } from '../queries';
 
 export function BatchHeader({
@@ -30,13 +30,17 @@ export function BatchHeader({
   refreshDisabled?: boolean | undefined;
   action?: ReactNode;
 }) {
+  const follow = useFollow();
   return (
     <Header
       variant="h1"
       description={
         id === undefined ? undefined : (
           <>
-            Distribution ID <NameText name={id} />
+            Distribution ID{' '}
+            <Link href={distributionPath(id)} onFollow={follow}>
+              <NameText name={id} />
+            </Link>
           </>
         )
       }
