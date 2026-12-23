@@ -1,9 +1,10 @@
 import Alert from '@cloudscape-design/components/alert';
 
 import type { RequestFailure } from '../../../../../../../lib/aws/request';
+import { DialogRefusal } from '../../../../components/dialog-refusal';
 import { actionFailureItem } from '../../../../components/failure-states';
 
-export function ActionFeedback({ failure }: { failure: RequestFailure }) {
+export function ActionFeedback({ failure, occurrence }: { failure: RequestFailure; occurrence?: object }) {
   const item = actionFailureItem(failure, failure.operation, undefined);
   let header = item.header;
   let content = item.content;
@@ -20,11 +21,15 @@ export function ActionFeedback({ failure }: { failure: RequestFailure }) {
       header = `${failure.operation} failed.`;
       break;
   }
-  return (
-    <div role="alert">
-      <Alert type={item.type} header={header}>
-        {content}
-      </Alert>
-    </div>
+  const alert = (
+    <Alert type={item.type} header={header}>
+      {content}
+    </Alert>
+  );
+
+  return occurrence === undefined ? (
+    <div role="alert">{alert}</div>
+  ) : (
+    <DialogRefusal occurrence={occurrence}>{alert}</DialogRefusal>
   );
 }
