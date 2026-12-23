@@ -21,6 +21,7 @@ import {
   chooseCertificate,
   chooseCertificateSource,
   MAX_ALIASES,
+  preserveStartingEmpty,
   withSettingsField,
   type CertificateSource,
 } from './settings-draft';
@@ -198,7 +199,7 @@ function ViewerMtlsEditor({ draft, connection, errors, onChange }: ConnectedSect
 
 export function SecurityAssociationsEditor(props: ConnectedSectionProps) {
   const { draft, connection, onChange } = props;
-  const { fields } = draft;
+  const { fields, starting } = draft;
   return (
     <Container header={<Header variant="h2">Security associations</Header>}>
       <SpaceBetween size="m">
@@ -210,7 +211,10 @@ export function SecurityAssociationsEditor(props: ConnectedSectionProps) {
             value={fields.ContinuousDeploymentPolicyId || undefined}
             error={undefined}
             optional
-            onChange={(id) => onChange(withSettingsField(draft, 'ContinuousDeploymentPolicyId', id))}
+            onChange={(id) => {
+              const policyId = preserveStartingEmpty(id, starting?.ContinuousDeploymentPolicyId);
+              onChange(withSettingsField(draft, 'ContinuousDeploymentPolicyId', policyId));
+            }}
           />
           <HeldBehaviorField
             label="Connection function"

@@ -100,6 +100,10 @@ export function withSettingsField<K extends keyof SettingsFields>(
   return { ...draft, fields: withField(draft.fields, field, value) };
 }
 
+export function preserveStartingEmpty(value: string | undefined, starting: string | undefined): string | undefined {
+  return value || (starting === '' ? '' : undefined);
+}
+
 export function chooseCertificateSource(draft: SettingsDraft, source: CertificateSource | undefined): SettingsDraft {
   if (source !== undefined && source === draft.certificateSource) return draft;
 

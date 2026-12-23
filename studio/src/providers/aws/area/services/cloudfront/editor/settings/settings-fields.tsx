@@ -14,6 +14,7 @@ import { withField } from '../origins/origins-draft';
 import {
   MAX_COMMENT,
   MAX_ROOT_OBJECT,
+  preserveStartingEmpty,
   withSettingsField,
   type ErrorResponseDraft,
   type SettingsDraft,
@@ -40,7 +41,7 @@ export interface SettingsSectionProps {
 }
 
 export function GeneralSettingsEditor({ draft, errors, onChange }: SettingsSectionProps) {
-  const { fields } = draft;
+  const { fields, starting } = draft;
   return (
     <Container header={<Header variant="h2">General settings</Header>}>
       <SpaceBetween size="m">
@@ -72,7 +73,10 @@ export function GeneralSettingsEditor({ draft, errors, onChange }: SettingsSecti
             value={fields.DefaultRootObject}
             constraint={`Up to ${MAX_ROOT_OBJECT} characters.`}
             error={errors.DefaultRootObject}
-            onChange={(value) => onChange(withSettingsField(draft, 'DefaultRootObject', value || undefined))}
+            onChange={(value) => {
+              const rootObject = preserveStartingEmpty(value, starting?.DefaultRootObject);
+              onChange(withSettingsField(draft, 'DefaultRootObject', rootObject));
+            }}
           />
           <FixedField
             label="Price class"
@@ -161,6 +165,7 @@ export function GeoRestrictionsEditor({ draft, errors, onChange }: SettingsSecti
 
 export function LoggingEditor({ draft, connection, onChange }: SettingsSectionProps & { connection: AreaConnection }) {
   const logging = draft.fields.Logging;
+  const starting = draft.starting?.Logging;
   const domain = logging?.Bucket;
   const bucket = domain?.endsWith(BUCKET_SUFFIX) ? domain.slice(0, -BUCKET_SUFFIX.length) : domain || undefined;
   return (
@@ -195,22 +200,21 @@ export function LoggingEditor({ draft, connection, onChange }: SettingsSectionPr
               value={bucket}
               error={undefined}
               optional
-              onChange={(name) =>
-                onChange(
-                  withSettingsField(
-                    draft,
-                    'Logging',
-                    withField(logging, 'Bucket', name ? `${name}${BUCKET_SUFFIX}` : undefined),
-                  ),
-                )
-              }
+              onChange={(name) => {
+                const bucketDomain = preserveStartingEmpty(
+                  name ? `${name}${BUCKET_SUFFIX}` : undefined,
+                  starting?.Bucket,
+                );
+                onChange(withSettingsField(draft, 'Logging', withField(logging, 'Bucket', bucketDomain)));
+              }}
             />
             <TextField
               label="Logging prefix"
               value={logging.Prefix}
-              onChange={(value) =>
-                onChange(withSettingsField(draft, 'Logging', withField(logging, 'Prefix', value || undefined)))
-              }
+              onChange={(value) => {
+                const prefix = preserveStartingEmpty(value, starting?.Prefix);
+                onChange(withSettingsField(draft, 'Logging', withField(logging, 'Prefix', prefix)));
+              }}
             />
           </ColumnLayout>
         )}
