@@ -26,5 +26,5 @@ export function detailValue(page: Page, label: string) {
   const first = items.get(1);
   const below = (selector: string) => selector.slice(first.toSelector().length).trim();
   const key = page.locator(below(first.findLabel().toSelector())).filter({ hasText: label });
-  return main(page).locator(items.toSelector()).filter({ has: key }).locator(below(first.findValue().toSelector()));
+  return page.locator(items.toSelector()).filter({ has: key }).locator(below(first.findValue().toSelector()));
 }
