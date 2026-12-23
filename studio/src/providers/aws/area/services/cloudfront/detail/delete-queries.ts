@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { DISTRIBUTIONS_KEY, distributionConfigKey, distributionKey, useInvalidateDistributionReads } from '../queries';
 
-export function useRetireDeletedDistributionReads() {
+export function useRetireDistributionReads() {
   const client = useQueryClient();
   const invalidate = useInvalidateDistributionReads();
 
