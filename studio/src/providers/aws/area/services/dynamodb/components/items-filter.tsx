@@ -1,13 +1,13 @@
 import Box from '@cloudscape-design/components/box';
 import AttributeEditor, { type AttributeEditorProps } from '@cloudscape-design/components/attribute-editor';
-import Button from '@cloudscape-design/components/button';
-import Header from '@cloudscape-design/components/header';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
+import Grid from '@cloudscape-design/components/grid';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
-import '../../../styles/emulator-line.css';
+import { useAnnouncer } from '../../../components/failure-states';
 import {
   COMPARISONS,
   takesNoValue,
@@ -44,6 +44,8 @@ export interface ItemsFilterProps {
   errors: readonly (ConditionErrors | undefined)[] | undefined;
   /** "Run" applied a filter of at least one condition. */
   applied: boolean;
+  runAction?: ReactNode;
+  status?: ReactNode;
   onAdd: () => void;
   onChange: (position: number, change: Partial<Condition>) => void;
   onRemove: (position: number) => void;
@@ -54,7 +56,7 @@ type Focus = { kind: 'row'; position: number } | { kind: 'add' };
 
 /** The columns line up on a wide screen with "Remove" at the row's end; a narrow one stacks them, a line between rows. */
 const GRID: readonly AttributeEditorProps.GridLayout[] = [
-  { breakpoint: 's', rows: [[3, 3, 2, 3, 3]], removeButton: { width: 'auto' } },
+  { breakpoint: 'xs', rows: [[3, 3, 3, 3, 3]], removeButton: { width: 'auto' } },
   {
     breakpoint: 'xxs',
     rows: [
@@ -72,12 +74,21 @@ function NotUsed() {
 }
 
 /** The filter's rows, "Add condition", and the announcement of a removed row. */
-export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRemove }: ItemsFilterProps) {
+export function ItemsFilter({
+  conditions,
+  errors,
+  applied,
+  runAction,
+  status,
+  onAdd,
+  onChange,
+  onRemove,
+}: ItemsFilterProps) {
   const names = useRef(new Map<number, InputProps.Ref>());
-  const editor = useRef<AttributeEditorProps.Ref>(null);
+  const addButton = useRef<ButtonProps.Ref>(null);
   // Set by an add or a remove, and taken by the render that follows it.
   const focus = useRef<Focus>(undefined);
-  const [said, setSaid] = useState({ text: '', id: 0 });
+  const [announcement, announce] = useAnnouncer();
 
   useEffect(() => {
     const target = focus.current;
@@ -86,7 +97,7 @@ export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRe
     }
     focus.current = undefined;
     if (target.kind === 'add') {
-      editor.current?.focusAddButton();
+      addButton.current?.focus();
     } else {
       names.current.get(target.position)?.focus();
     }
@@ -106,7 +117,7 @@ export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRe
         : position > 0
           ? { kind: 'row', position: position - 1 }
           : { kind: 'add' };
-    setSaid((current) => ({ text: `Condition ${String(position + 1)} removed.`, id: current.id + 1 }));
+    announce(`Condition ${String(position + 1)} removed.`);
   };
 
   const handleComparison = (position: number, condition: Condition, comparison: Comparison) => {
@@ -116,6 +127,10 @@ export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRe
       ...(types.length > 0 && !types.includes(condition.type) ? { type: 'S' as const } : {}),
     });
   };
+  const empty = conditions.length === 0;
+  const emptyMessage = applied
+    ? 'No conditions. Run to show every item read.'
+    : 'No conditions. Every item read is shown.';
 
   /** A text field of row `position`, named with the row's position. */
   const textField = (condition: Condition, position: number, field: 'value' | 'upper', label: string) => {
@@ -221,39 +236,63 @@ export function ItemsFilter({ conditions, errors, applied, onAdd, onChange, onRe
   ];
 
   return (
-    <SpaceBetween size="s">
-      <Header variant="h3" description={FILTER_DESCRIPTION}>
-        Filter
-      </Header>
-      <Box variant="small" color="text-body-secondary">
-        {FILTER_HELP}
-      </Box>
-      <div role="group" aria-label="Filter">
-        <AttributeEditor<Condition>
-          ref={editor}
-          items={conditions}
-          definition={definition}
-          gridLayout={GRID}
-          addButtonText="Add condition"
-          empty={applied ? 'No conditions. Run to show every item read.' : 'No conditions. Every item read is shown.'}
-          onAddButtonClick={handleAdd}
-          customRowActions={({ itemIndex, ref }) => (
-            <Button
-              ref={ref}
-              formAction="none"
-              ariaLabel={`Remove condition ${String(itemIndex + 1)}`}
-              onClick={() => {
-                handleRemove(itemIndex);
-              }}
+    <>
+      <SpaceBetween size="xxs">
+        <Box>
+          <Box variant="h3" display="inline">
+            Filter
+          </Box>{' '}
+          <Box variant="small" display="inline" color="text-body-secondary">
+            {FILTER_DESCRIPTION}
+          </Box>
+        </Box>
+        {!empty && (
+          <Box variant="small" color="text-body-secondary">
+            {FILTER_HELP}
+          </Box>
+        )}
+        <div role="group" aria-label="Filter">
+          {empty ? (
+            <Grid
+              disableGutters
+              gridDefinition={[{ colspan: { default: 7, xs: 3 } }, { colspan: { default: 5, xs: 9 } }]}
             >
-              Remove
-            </Button>
+              <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                <Button ref={addButton} variant="inline-link" formAction="none" onClick={handleAdd}>
+                  Add condition
+                </Button>
+                {runAction}
+              </SpaceBetween>
+              <Box variant="small" color="text-body-secondary" padding={{ left: 'xxs' }}>
+                {emptyMessage}
+              </Box>
+            </Grid>
+          ) : (
+            <AttributeEditor<Condition>
+              items={conditions}
+              definition={definition}
+              gridLayout={GRID}
+              addButtonText="Add condition"
+              additionalActions={runAction}
+              onAddButtonClick={handleAdd}
+              customRowActions={({ itemIndex, ref }) => (
+                <Button
+                  ref={ref}
+                  formAction="none"
+                  ariaLabel={`Remove condition ${String(itemIndex + 1)}`}
+                  onClick={() => {
+                    handleRemove(itemIndex);
+                  }}
+                >
+                  Remove
+                </Button>
+              )}
+            />
           )}
-        />
-      </div>
-      <div className="aws-area-announcer" aria-live="polite" aria-atomic="true">
-        {said.text !== '' && <span key={said.id}>{said.text}</span>}
-      </div>
-    </SpaceBetween>
+        </div>
+        {status}
+      </SpaceBetween>
+      {announcement}
+    </>
   );
 }

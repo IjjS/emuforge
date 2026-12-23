@@ -5,7 +5,6 @@ import CollectionPreferences, {
 } from '@cloudscape-design/components/collection-preferences';
 import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
-import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import Link, { type LinkProps } from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
@@ -14,11 +13,20 @@ import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 
 import { useAreaModalRoot } from '../../../components/area-modal';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { readFailureState, ReadFailure, type ReadFailureState } from '../../../components/failure-states';
+import { readFailureState, ReadFailure, useAnnouncer, type ReadFailureState } from '../../../components/failure-states';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import { keyOfItem, type Item, type Table as TableDescription } from '../api';
@@ -34,6 +42,7 @@ import {
   keyLabel,
   keysOf,
   PAGE_SIZES,
+  type Applied,
   type ConditionChoice,
   type ItemsExplorer,
 } from './items-explorer';
@@ -50,8 +59,12 @@ const NAME_MIN_WIDTH = '28ch';
 /** Every other attribute's column keeps this floor, so the items scroll inside the table instead of narrowing. */
 const VALUE_MIN_WIDTH = '16ch';
 
-/** The result's columns: the table's partition key and sort key, then every other name on the page by code point. */
-function columnNames(table: TableDescription, items: readonly Item[]): { keys: string[]; others: string[] } {
+const CHANGED = 'Changed since the last run. Run to apply.';
+const FILTER_GUIDANCE = 'Check the filter conditions and run again.';
+const CONTINUATION = 'Another page can be requested.';
+
+/** The table keys, present applied filter attributes, then the remaining names on this page by code point. */
+function columnNames(table: TableDescription, items: readonly Item[], filter: Applied['filter']) {
   const keys = [table.partitionKey?.name, table.sortKey?.name].filter(
     (name): name is string => name !== undefined && name !== '',
   );
@@ -63,7 +76,13 @@ function columnNames(table: TableDescription, items: readonly Item[]): { keys: s
       }
     }
   }
-  return { keys, others: [...others].sort(compareCodePoints) };
+  const filtered: string[] = [];
+  for (const { name } of filter ?? []) {
+    if (others.delete(name)) {
+      filtered.push(name);
+    }
+  }
+  return { keys, others: [...filtered, ...[...others].sort(compareCodePoints)] };
 }
 
 /** A cell: the attribute's type name, then its value as text; an attribute the item lacks is an empty cell. */
@@ -115,15 +134,27 @@ type BodyState =
   | { kind: 'loading' }
   | { kind: 'failure'; failure: ReadFailureState }
   /** The emulator refused a filtered read: its action runs the request as the fields now hold it. */
-  | { kind: 'refused'; failure: ReadFailureState }
-  | { kind: 'none'; title: string; text?: ReactNode };
+  | { kind: 'refused'; failure: ReadFailureState; announcement: string }
+  | { kind: 'none'; title: string; text?: ReactNode; nextPage?: true };
 
 function bodyState(explorer: ItemsExplorer, target: string, connection: AreaConnection): BodyState {
   const { exploration, applied } = explorer;
-  if (exploration.failure !== undefined) {
-    const failure = readFailureState(exploration.failure, connection, 'items');
-    const refused = exploration.failure.kind === 'other' && !failure.recovery && (applied.filter?.length ?? 0) > 0;
-    return { kind: refused ? 'refused' : 'failure', failure };
+  const requestFailure = exploration.failure;
+  if (requestFailure !== undefined) {
+    const failure = readFailureState(requestFailure, connection, 'items');
+    if (
+      requestFailure.kind === 'other' &&
+      !requestFailure.sessionRefused &&
+      !failure.recovery &&
+      (applied.filter?.length ?? 0) > 0
+    ) {
+      const detail =
+        requestFailure.message === undefined
+          ? requestFailure.code
+          : `${requestFailure.code}: ${requestFailure.message}`;
+      return { kind: 'refused', failure, announcement: `${failure.firstText}. ${detail} ${FILTER_GUIDANCE}` };
+    }
+    return { kind: 'failure', failure };
   }
   if (exploration.items === undefined) {
     return { kind: 'loading' };
@@ -154,14 +185,15 @@ function noneOfRead(read: number): string {
     : `None of the ${String(read)} items this page read matches the filter.`;
 }
 
-/** A filtered page that matched none, by whether more remain, its position and the read's kind (design.md). */
+/** A filtered page that matched none, by its continuation, its position and the read's kind (design.md). */
 function filteredNone(exploration: ItemsExplorer['exploration'], kind: 'scan' | 'query', name: ReactNode): BodyState {
   const read = exploration.read ?? 0;
   if (exploration.more) {
     return {
       kind: 'none',
       title: 'No matching items on this page',
-      text: `${noneOfRead(read)} More items remain: go to the next page.`,
+      text: `${noneOfRead(read)} ${CONTINUATION}`,
+      nextPage: true,
     };
   }
   if (exploration.currentPage === 1) {
@@ -188,7 +220,17 @@ function countLine(read: number, matched: number): string {
   return `${reads}, ${matches} the filter.`;
 }
 
-function Body({ state, onRetry, onRun }: { state: BodyState; onRetry: () => void; onRun: () => void }) {
+function Body({
+  state,
+  onRetry,
+  onRun,
+  onNextPage,
+}: {
+  state: BodyState;
+  onRetry: () => void;
+  onRun: () => void;
+  onNextPage: () => void;
+}) {
   switch (state.kind) {
     case 'rows':
     case 'loading':
@@ -196,22 +238,7 @@ function Body({ state, onRetry, onRun }: { state: BodyState; onRetry: () => void
     case 'failure':
       return <ReadFailure state={state.failure} onRetry={onRetry} />;
     case 'refused':
-      // The area's failure state, its action "Run": sending the refused filter again would be refused again.
-      return (
-        <Box textAlign="center" color="inherit">
-          <SpaceBetween size="xxs">
-            <StatusIndicator type={state.failure.type}>{state.failure.first}</StatusIndicator>
-            {state.failure.detail !== undefined && (
-              <Box variant="p" color="inherit">
-                {state.failure.detail}
-              </Box>
-            )}
-          </SpaceBetween>
-          <Box margin={{ top: 's' }}>
-            <Button onClick={onRun}>Run</Button>
-          </Box>
-        </Box>
-      );
+      return <ReadFailure state={state.failure} onRetry={onRun} actionLabel="Run" guidance={FILTER_GUIDANCE} />;
     case 'none':
       return (
         <Box textAlign="center" color="inherit">
@@ -224,6 +251,7 @@ function Body({ state, onRetry, onRun }: { state: BodyState; onRetry: () => void
                 {state.text}
               </Box>
             )}
+            {state.nextPage && <Button onClick={onNextPage}>Next page</Button>}
           </SpaceBetween>
         </Box>
       );
@@ -244,16 +272,14 @@ function targetOptions(table: TableDescription): SelectProps.Option[] {
 interface RequestProps {
   table: TableDescription;
   explorer: ItemsExplorer;
+  formRef: RefObject<HTMLFormElement | null>;
+  onFocus: (event: FocusEvent<HTMLFormElement>) => void;
+  onRun: () => void;
 }
 
 /** The request: scan or query, the table or an index, the query's key fields, and "Run". */
-function Request({ table, explorer }: RequestProps) {
+function Request({ table, explorer, formRef, onFocus, onRun }: RequestProps) {
   const { fields, errors, change } = explorer;
-  const run = (
-    <Button formAction="submit" variant="primary">
-      Run
-    </Button>
-  );
   // The segmented controls are named by their fields' labels, so a narrow screen's select names no label again.
   const readId = useId();
   const orderId = useId();
@@ -265,7 +291,7 @@ function Request({ table, explorer }: RequestProps) {
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    explorer.run();
+    onRun();
   };
 
   const handleTarget = ({ detail }: { detail: SelectProps.ChangeDetail }) => {
@@ -276,9 +302,9 @@ function Request({ table, explorer }: RequestProps) {
   };
 
   return (
-    <form onSubmit={handleSubmit} aria-label="Read items">
-      <SpaceBetween size="m">
-        <SpaceBetween direction="horizontal" size="m" alignItems="end">
+    <form ref={formRef} onFocus={onFocus} onSubmit={handleSubmit} aria-label="Read items">
+      <SpaceBetween size="xxs">
+        <SpaceBetween direction="horizontal" size="xs" alignItems="end">
           <FormField label={<span id={readId}>Read</span>}>
             <SegmentedControl
               ariaLabelledby={readId}
@@ -301,7 +327,7 @@ function Request({ table, explorer }: RequestProps) {
           </FormField>
         </SpaceBetween>
         {fields.kind === 'query' && (
-          <SpaceBetween direction="horizontal" size="m" alignItems="start">
+          <SpaceBetween direction="horizontal" size="xs" alignItems="start">
             <FormField label={keyLabel(keys.partition)} errorText={errors.partition}>
               <Input
                 value={fields.partition}
@@ -360,17 +386,74 @@ function Request({ table, explorer }: RequestProps) {
           conditions={fields.conditions}
           errors={errors.conditions}
           applied={(explorer.applied.filter?.length ?? 0) > 0}
+          runAction={
+            <Button formAction="submit" variant="primary">
+              Run
+            </Button>
+          }
+          status={explorer.changed ? <StatusIndicator type="info">{CHANGED}</StatusIndicator> : undefined}
           onAdd={explorer.addCondition}
           onChange={explorer.changeCondition}
           onRemove={explorer.removeCondition}
         />
-        <SpaceBetween direction="horizontal" size="s" alignItems="center">
-          {run}
-          {explorer.changed && <StatusIndicator type="info">Changed since the last run. Run to apply.</StatusIndicator>}
-        </SpaceBetween>
       </SpaceBetween>
     </form>
   );
+}
+
+/** The request scrolls past the app chrome while the result heading, actions, and columns stay in view. */
+function useItemsStickyOffset(
+  header: RefObject<HTMLDivElement | null>,
+  form: RefObject<HTMLFormElement | null>,
+  heading: RefObject<HTMLDivElement | null>,
+  pagination: RefObject<HTMLDivElement | null>,
+  readable: boolean,
+) {
+  const [offset, setOffset] = useState<number>();
+  const chromeHeight = useRef(0);
+  useLayoutEffect(() => {
+    if (!readable || typeof ResizeObserver === 'undefined') return;
+    const tools = header.current?.parentElement;
+    if (!tools || !form.current || !heading.current || !pagination.current) return;
+    const narrow = window.matchMedia?.('(max-width: 688px)');
+    if (narrow === undefined) return;
+
+    const appBar = document.getElementById('studio-bar');
+    const main = tools.closest('main');
+    let breadcrumbBar: HTMLElement | null = null;
+    const measure = () => {
+      let breadcrumbs = main?.querySelector<HTMLElement>('nav[aria-label="Breadcrumbs"]') ?? null;
+      while (breadcrumbs !== null && breadcrumbs !== main && getComputedStyle(breadcrumbs).position !== 'sticky') {
+        breadcrumbs = breadcrumbs.parentElement;
+      }
+      const bar = breadcrumbs === main ? null : breadcrumbs;
+      if (breadcrumbBar !== bar) {
+        if (breadcrumbBar !== null) observer.unobserve(breadcrumbBar);
+        if (bar !== null) observer.observe(bar);
+        breadcrumbBar = bar;
+      }
+      chromeHeight.current = (appBar?.offsetHeight ?? 0) + (breadcrumbBar?.offsetHeight ?? 0);
+      const bounds = tools.getBoundingClientRect();
+      const resultTop = Math.min(
+        heading.current?.getBoundingClientRect().top ?? bounds.bottom,
+        pagination.current?.getBoundingClientRect().top ?? bounds.bottom,
+      );
+      // Cloudscape subtracts the tools' height from the mobile offset to show only the column headers.
+      const mobileAdjustment = narrow.matches ? bounds.height : 0;
+      setOffset(chromeHeight.current - (resultTop - bounds.top) + mobileAdjustment);
+    };
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(tools);
+    observer.observe(form.current);
+    if (appBar !== null) observer.observe(appBar);
+    narrow.addEventListener('change', measure);
+    return () => {
+      observer.disconnect();
+      narrow.removeEventListener('change', measure);
+    };
+  }, [form, header, heading, pagination, readable]);
+  return { offset, chromeHeight };
 }
 
 export interface ItemsTabProps {
@@ -389,6 +472,50 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
   const editor = useItemEditor(table, connection.engineOrigin);
   const createOpener = useRef<ButtonProps.Ref>(null);
   const [deleting, setDeleting] = useState<Item[]>();
+  const form = useRef<HTMLFormElement>(null);
+  const header = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLDivElement>(null);
+  const pagination = useRef<HTMLDivElement>(null);
+  const tableStart = useRef<HTMLDivElement>(null);
+  const { offset: stickyOffset, chromeHeight } = useItemsStickyOffset(
+    header,
+    form,
+    heading,
+    pagination,
+    unreadable === undefined,
+  );
+  const focusInvalid = useRef(false);
+  useLayoutEffect(() => {
+    if (focusInvalid.current) {
+      focusInvalid.current = false;
+      form.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
+    }
+  }, [explorer.errors]);
+
+  const target = applied.index ?? table.name;
+  const state = bodyState(explorer, target, connection);
+  const [changedAnnouncement, announceChanged] = useAnnouncer();
+  const [wasChanged, setWasChanged] = useState(false);
+  if (explorer.changed !== wasChanged) {
+    setWasChanged(explorer.changed);
+    announceChanged(explorer.changed ? CHANGED : '');
+  }
+  const [refusalAnnouncement, announceRefusal] = useAnnouncer();
+  const [lastRefusal, setLastRefusal] = useState<string>();
+  if (exploration.failureAttempt !== lastRefusal) {
+    setLastRefusal(exploration.failureAttempt);
+    announceRefusal(state.kind === 'refused' ? state.announcement : '');
+  }
+
+  const handleRun = () => {
+    focusInvalid.current = !explorer.run();
+  };
+  const handleFormFocus = (event: FocusEvent<HTMLFormElement>) => {
+    const start = tableStart.current?.getBoundingClientRect().top;
+    if (start !== undefined && event.target.getBoundingClientRect().top < chromeHeight.current) {
+      window.scrollBy({ top: start - chromeHeight.current, behavior: 'instant' });
+    }
+  };
 
   if (unreadable !== undefined) {
     return (
@@ -400,15 +527,13 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
     );
   }
 
-  const target = applied.index ?? table.name;
   const items = exploration.items ?? [];
-  const state = bodyState(explorer, target, connection);
   const filtered = applied.filter?.length ?? 0;
   const count =
     filtered > 0 && state.kind === 'rows' && exploration.items !== undefined
       ? countLine(exploration.read ?? exploration.items.length, exploration.items.length)
       : undefined;
-  const { keys, others } = columnNames(table, items);
+  const { keys, others } = columnNames(table, items, applied.filter);
   const tableKeys = keysOf(table, '');
   const trackBy = (item: Item) => itemKeyId(item, tableKeys);
   // The selected items of the page shown, in the page's order: a selection is of the page it was made on.
@@ -447,12 +572,48 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
     explorer.setPageSize(detail.pageSize ?? explorer.pageSize);
   };
 
+  const itemActions = (
+    <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+      {selectedIdentity !== undefined && (
+        <Box>
+          Selected item with <ValueText kind="name" value={selectedIdentity} />
+        </Box>
+      )}
+      <Button
+        variant="inline-link"
+        {...(selectedIdentity === undefined ? {} : { ariaLabel: `Delete item with ${selectedIdentity}` })}
+        disabled={selected.length === 0}
+        disabledReason="Select items first"
+        onClick={() => {
+          setDeleting(selected.map((item) => keyOfItem(item, tableKeys)));
+        }}
+      >
+        {deleteLabel}
+      </Button>
+      <Button
+        variant="inline-link"
+        ref={createOpener}
+        onClick={() => {
+          editor.create(() => createOpener.current?.focus());
+        }}
+      >
+        Create item
+      </Button>
+    </SpaceBetween>
+  );
+
   return (
     <>
+      {changedAnnouncement}
+      {refusalAnnouncement}
+      <div ref={tableStart} />
       <Table<Item>
-        variant="container"
+        variant="borderless"
+        contentDensity="compact"
         items={items}
         selectionType="multi"
+        stickyHeader
+        {...(stickyOffset === undefined ? {} : { stickyHeaderVerticalOffset: stickyOffset })}
         stickyColumns={{ first: keys.length }}
         trackBy={trackBy}
         selectedItems={selected}
@@ -469,74 +630,70 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
         wrapLines
         loading={state.kind === 'loading'}
         loadingText="Reading items"
-        empty={<Body state={state} onRetry={exploration.refresh} onRun={explorer.run} />}
-        header={
-          <Header
-            variant="h2"
-            description={
-              exploration.more ? (
-                <SpaceBetween size="xxs">
-                  <span>Another page can be requested.</span>
-                  {count}
-                </SpaceBetween>
-              ) : (
-                count
-              )
-            }
-            counter={
-              exploration.items === undefined
-                ? undefined
-                : `(${String(exploration.items.length)}${exploration.more ? '+' : ''})`
-            }
-            actions={
-              <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-                {selectedIdentity !== undefined && (
-                  <Box>
-                    Selected item with <ValueText kind="name" value={selectedIdentity} />
-                  </Box>
-                )}
-                <Button
-                  {...(selectedIdentity === undefined ? {} : { ariaLabel: `Delete item with ${selectedIdentity}` })}
-                  disabled={selected.length === 0}
-                  disabledReason="Select items first"
-                  onClick={() => {
-                    setDeleting(selected.map((item) => keyOfItem(item, tableKeys)));
-                  }}
-                >
-                  {deleteLabel}
-                </Button>
-                <Button
-                  ref={createOpener}
-                  onClick={() => {
-                    editor.create(() => createOpener.current?.focus());
-                  }}
-                >
-                  Create item
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            {applied.read.kind === 'scan' ? 'Scan of ' : 'Query of '}
-            <ValueText kind="name" value={target} />
-            {filtered > 0 && `, filtered by ${String(filtered)} ${filtered === 1 ? 'condition' : 'conditions'}`}
-          </Header>
-        }
-        filter={<Request table={table} explorer={explorer} />}
-        pagination={
-          <Pagination
-            currentPageIndex={exploration.currentPage}
-            pagesCount={exploration.pagesCount}
-            openEnd={exploration.openEnd}
-            disabled={exploration.loading}
-            ariaLabels={{
-              nextPageLabel: 'Next page',
-              previousPageLabel: 'Previous page',
-              pageLabel: (page) => `Page ${String(page)}`,
-            }}
-            onChange={({ detail }) => {
-              exploration.goToPage(detail.currentPageIndex);
+        empty={
+          <Body
+            state={state}
+            onRetry={exploration.refresh}
+            onRun={handleRun}
+            onNextPage={() => {
+              exploration.goToPage(exploration.currentPage + 1);
             }}
           />
+        }
+        header={<div ref={header} />}
+        filter={
+          <>
+            <Request table={table} explorer={explorer} formRef={form} onFocus={handleFormFocus} onRun={handleRun} />
+            <div ref={heading}>
+              <Box variant="h2" fontSize="heading-s" display="inline">
+                {applied.read.kind === 'scan' ? 'Scan of ' : 'Query of '}
+                <ValueText kind="name" value={target} />
+                {filtered > 0 && `, filtered by ${String(filtered)} ${filtered === 1 ? 'condition' : 'conditions'}`}
+                {exploration.items !== undefined && (
+                  <>
+                    {' '}
+                    <Box variant="span" color="text-body-secondary">
+                      {`(${String(exploration.items.length)}${exploration.more ? '+' : ''})`}
+                    </Box>
+                  </>
+                )}
+              </Box>
+              {exploration.more && (
+                <>
+                  {' '}
+                  <Box variant="small" color="text-body-secondary" display="inline">
+                    {CONTINUATION}
+                  </Box>
+                </>
+              )}
+              {count !== undefined && (
+                <Box variant="small" color="text-body-secondary">
+                  {count}
+                </Box>
+              )}
+            </div>
+          </>
+        }
+        pagination={
+          <div ref={pagination}>
+            <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+              {itemActions}
+              <Pagination
+                currentPageIndex={exploration.currentPage}
+                pagesCount={exploration.pagesCount}
+                openEnd={exploration.openEnd}
+                disabled={exploration.loading}
+                ariaLabels={{
+                  nextPageLabel: 'Next page',
+                  previousPageLabel: 'Previous page',
+                  pageLabel: (page) => `Page ${String(page)}`,
+                }}
+                onChange={({ detail }) => {
+                  exploration.goToPage(detail.currentPageIndex);
+                }}
+              />
+            </SpaceBetween>
+          </div>
         }
         preferences={
           <CollectionPreferences
