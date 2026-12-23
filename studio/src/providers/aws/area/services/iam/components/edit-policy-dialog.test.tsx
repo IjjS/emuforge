@@ -102,7 +102,7 @@ describe('"Edit" of a policy', () => {
 
     expect(await field()).toHaveValue('');
     const dialog = within(screen.getByRole('dialog', { name: 'Edit p-five' }));
-    expect(dialog.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
     expect(dialog.queryByText('The emulator holds no document for this policy version.')).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalledOnce();
@@ -169,7 +169,7 @@ describe('"Edit" of a policy', () => {
     }
     const ways: [string, () => void][] = [
       ['Esc', pressEsc],
-      ['X', () => fireEvent.click(within(editDialog()).getByRole('button', { name: 'Close dialog' }))],
+      ['X', () => fireEvent.click(within(editDialog()).getByRole('button', { name: 'Close' }))],
       ['Cancel', () => fireEvent.click(within(editDialog()).getByRole('button', { name: 'Cancel' }))],
     ];
 

@@ -266,8 +266,17 @@ function entitiesTable() {
 
 function rowsOf(table: ReturnType<typeof versionsTable>, skipFirst: boolean): string[][] {
   return (table.findRows() ?? []).map((row) =>
-    [...row.getElement().querySelectorAll('td, th')].slice(skipFirst ? 1 : 0).map((cell) => text(cell)),
+    [...row.getElement().querySelectorAll('td, th')]
+      .slice(skipFirst ? 1 : 0)
+      .map((cell, index) => text(skipFirst && index === 0 ? cell.querySelector('.aws-area-value') : cell)),
   );
+}
+
+function versionRow(id: string) {
+  const index = rowsOf(versionsTable(), true).findIndex((row) => row[0] === id);
+  const row = versionsTable().findRows()[index];
+  if (row === undefined) throw new Error(`Version ${id} is not in the table`);
+  return row.getElement();
 }
 
 function chooseVersion(id: string) {
@@ -297,9 +306,16 @@ async function showsReason(element: HTMLElement, reason: string) {
 }
 
 function documentDescription(): string {
-  return text(
-    screen.getByRole('heading', { level: 2, name: 'Policy document' }).closest('[class*="awsui_root"]')?.parentElement,
-  );
+  const section = screen.getByRole('region', { name: 'Policy document' });
+  return text(document.getElementById(section.getAttribute('aria-describedby') ?? ''));
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => {
+    resolve = finish;
+  });
+  return { promise, resolve };
 }
 
 describe("a policy's page", () => {
@@ -394,32 +410,126 @@ describe("a policy's page", () => {
     expect(screen.queryByText(NO_DOCUMENT)).toBeNull();
   });
 
-  it('shows another version on "Show document", and the default again once that version is deleted', async () => {
+  it.each(['list first', 'document first'])(
+    'shows the default again after deleting the shown version (%s)',
+    async (order) => {
+      open();
+      await loaded();
+      await waitFor(() => {
+        expect(documentText()).toBe(DOC_B);
+      });
+
+      chooseVersion('v1');
+      fireEvent.click(versionButton('Show document'));
+      await waitFor(() => {
+        expect(documentText()).toBe(DOC_A);
+      });
+      expect(documentDescription()).toContain('Version v1.');
+      expect(documentDescription()).not.toContain('the default');
+
+      const remove = deferred<void>();
+      const list = deferred<void>();
+      const documents = deferred<void>();
+      const removeAnswer = deletePolicyVersion.getMockImplementation()!;
+      const listAnswer = getPolicy.getMockImplementation()!;
+      const documentAnswer = getPolicyDocument.getMockImplementation()!;
+      deletePolicyVersion.mockImplementationOnce(async (...args) => {
+        await remove.promise;
+        return removeAnswer(...args);
+      });
+      getPolicy.mockImplementationOnce(async (...args) => {
+        await list.promise;
+        return listAnswer(...args);
+      });
+      getPolicyDocument.mockImplementation(async (...args) => {
+        await documents.promise;
+        return documentAnswer(...args);
+      });
+
+      fireEvent.click(versionButton('Delete'));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'delete' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      expect(await within(dialog).findByRole('button', { name: 'Deleting' })).toBeDisabled();
+      expect(deletePolicyVersion.mock.calls.map(([, arn, id]) => [arn, id])).toEqual([[ARN, 'v1']]);
+
+      remove.resolve();
+      await waitFor(() => expect(getPolicy).toHaveBeenCalledTimes(2));
+      if (order === 'list first') {
+        list.resolve();
+        expect(await screen.findByText('1 of 5 versions')).toBeInTheDocument();
+        expect(documentDescription()).toContain('Version v2, the default.');
+        expect(documentText()).toBeUndefined();
+        documents.resolve();
+      } else {
+        documents.resolve();
+        await waitFor(() => expect(documentText()).toBeUndefined());
+        expect(documentDescription()).toContain('Version v1.');
+        expect(screen.queryByText('Policy not found')).toBeNull();
+        list.resolve();
+      }
+      expect(await screen.findByText('Version v1 of p-doc deleted.')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(documentText()).toBe(DOC_B);
+      });
+      expect(documentDescription()).toContain('Version v2, the default.');
+      expect(screen.getByText('1 of 5 versions')).toBeInTheDocument();
+    },
+  );
+
+  it('focuses and copies the shown version independently of selection and ignores an older read', async () => {
+    const older = deferred<api.ManagedDocumentRead>();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     open();
     await loaded();
-    await waitFor(() => {
-      expect(documentText()).toBe(DOC_B);
-    });
+    await waitFor(() => expect(documentText()).toBe(DOC_B));
+    const section = screen.getByRole('region', { name: 'Policy document' });
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(section, 'scrollIntoView', { value: scrollIntoView });
+    expect(within(versionRow('v2')).getByText('Showing document')).toBeInTheDocument();
 
     chooseVersion('v1');
+    expect(within(versionRow('v1')).queryByText('Showing document')).toBeNull();
     fireEvent.click(versionButton('Show document'));
-    await waitFor(() => {
-      expect(documentText()).toBe(DOC_A);
-    });
-    expect(documentDescription()).toContain('Version v1.');
-    expect(documentDescription()).not.toContain('the default');
+    expect(section).toHaveFocus();
+    expect(section).toHaveAccessibleDescription('Version v1.');
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    await waitFor(() => expect(documentText()).toBe(DOC_A));
+    expect(within(versionRow('v1')).getByText('Showing document')).toBeInTheDocument();
+    expect(within(versionRow('v2')).queryByText('Showing document')).toBeNull();
+    expect(within(versionRow('v2')).getByText('Yes')).toBeInTheDocument();
+    const edit = within(section).getByRole('button', { name: 'Edit' });
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+    await showsReason(edit, 'Show the default version to edit this policy.');
+    fireEvent.click(within(section).getByRole('button', { name: 'Copy document' }));
+    expect(await within(section).findByText('Document copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(DOC_A);
 
-    fireEvent.click(versionButton('Delete'));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'delete' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => {
-      expect(documentText()).toBe(DOC_B);
+    chooseVersion('v2');
+    expect(within(versionRow('v1')).getByText('Showing document')).toBeInTheDocument();
+    fireEvent.click(versionButton('Show document'));
+    await waitFor(() => expect(documentText()).toBe(DOC_B));
+
+    getPolicyDocument.mockReturnValueOnce(older.promise);
+    chooseVersion('v1');
+    fireEvent.click(versionButton('Show document'));
+    await waitFor(() => expect(getPolicyDocument.mock.lastCall?.[2]).toBe('v1'));
+    expect(section).toHaveAccessibleDescription('Version v1.');
+    expect(documentText()).toBeUndefined();
+    chooseVersion('v2');
+    fireEvent.click(versionButton('Show document'));
+    await waitFor(() => expect(documentText()).toBe(DOC_B));
+    await act(async () => {
+      older.resolve({ kind: 'found', text: DOC_A, versionId: 'v1', isDefault: false });
+      await older.promise;
     });
-    expect(documentDescription()).toContain('Version v2, the default.');
+    expect(documentText()).toBe(DOC_B);
+    expect(section).toHaveAccessibleDescription('Version v2, the default.');
+    expect(edit).not.toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('shows the default again once a new default is saved by "Edit"', async () => {
+  it.each(['metadata first', 'document first'])('shows the new default after "Edit" (%s)', async (order) => {
     open();
     await loaded();
     chooseVersion('v1');
@@ -428,17 +538,53 @@ describe("a policy's page", () => {
       expect(documentText()).toBe(DOC_A);
     });
 
+    chooseVersion('v2');
+    fireEvent.click(versionButton('Show document'));
+    await waitFor(() => expect(documentText()).toBe(DOC_B));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Edit p-doc' });
     const field = await within(dialog).findByRole('textbox');
-    fireEvent.change(field, { target: { value: '{"Version": "2012-10-17", "Statement": []}' } });
+    const typed = '{"Version": "2012-10-17", "Statement": []}';
+    const metadata = deferred<void>();
+    const documents = deferred<void>();
+    const policyAnswer = getPolicy.getMockImplementation()!;
+    const documentAnswer = getPolicyDocument.getMockImplementation()!;
+    getPolicy.mockImplementationOnce(async (...args) => {
+      await metadata.promise;
+      return policyAnswer(...args);
+    });
+    getPolicyDocument.mockImplementation(async (...args) => {
+      await documents.promise;
+      return documentAnswer(...args);
+    });
+    const policyReads = getPolicy.mock.calls.length;
+    const documentReads = getPolicyDocument.mock.calls.length;
+    fireEvent.change(field, { target: { value: typed } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => {
+      expect(getPolicy.mock.calls.length).toBeGreaterThan(policyReads);
+      expect(getPolicyDocument.mock.calls.length).toBeGreaterThan(documentReads);
+    });
+    expect(createPolicyVersion.mock.calls.map(([, arn, input]) => [arn, input])).toEqual([[ARN, typed]]);
+
+    if (order === 'metadata first') {
+      metadata.resolve();
+      expect(await screen.findByText('3 of 5 versions')).toBeInTheDocument();
+      expect(documentText()).toBeUndefined();
+      documents.resolve();
+    } else {
+      documents.resolve();
+      await waitFor(() => expect(documentText()).toBe(DOC_B));
+      expect(documentDescription()).toContain('Version v2, the default.');
+      metadata.resolve();
+    }
 
     expect(await screen.findByText('p-doc saved as version v3, now the default.')).toBeTruthy();
     await waitFor(() => {
       expect(documentText()).toBe('{\n  "Version": "2012-10-17",\n  "Statement": []\n}');
     });
     expect(documentDescription()).toContain('Version v3, the default.');
+    expect(within(versionRow('v3')).getByText('Showing document')).toBeInTheDocument();
   });
 
   it('sets a version as the default with one request and reports it; unavailable for the default', async () => {
@@ -492,7 +638,10 @@ describe("a policy's page", () => {
       arn: AWS_ARN,
       name: 'AWSLambdaBasicExecutionRole',
       defaultVersion: 'v1',
-      documents: [{ id: 'v1', text: DOC_A }],
+      documents: [
+        { id: 'v1', text: DOC_A },
+        { id: 'v0', text: DOC_B },
+      ],
       entities: [],
     };
     open(pathOf(AWS_ARN));
@@ -513,6 +662,16 @@ describe("a policy's page", () => {
     await showsReason(versionButton('Delete'), reason);
     expect(screen.queryByText('The default version cannot be deleted.')).toBeNull();
     expect(versionButton('Show document')).not.toHaveAttribute('aria-disabled', 'true');
+
+    chooseVersion('v0');
+    fireEvent.click(versionButton('Show document'));
+    await waitFor(() => expect(documentText()).toBe(DOC_B));
+    await showsReason(screen.getByRole('button', { name: 'Edit' }), reason);
+    chooseVersion('v1');
+    fireEvent.click(versionButton('Show document'));
+    await waitFor(() => expect(documentText()).toBe(DOC_A));
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-disabled', 'true');
+    await showsReason(screen.getByRole('button', { name: 'Edit' }), reason);
   });
 
   it('says "Policy not found" with the link "Policies" for an address without an arn, and sends nothing', async () => {
@@ -533,6 +692,7 @@ describe("a policy's page", () => {
     open();
 
     expect(await screen.findByText('Policy not found', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(document.body).toHaveTextContent(`The emulator holds no policy with ARN ${ARN}.`);
     expect(notFoundLink()).toHaveAttribute('href', '/aws/iam/policies');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('p-doc');
   });
@@ -542,6 +702,104 @@ describe("a policy's page", () => {
     open();
 
     expect(await screen.findByText('Loading policy', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(screen.getByText('The emulator keeps up to 5 versions of a policy.')).toBeInTheDocument();
+    expect(screen.queryByText('0 of 5 versions')).toBeNull();
+  });
+
+  it('reports the versions count and explains actions before a choice', async () => {
+    open();
+    await loaded();
+    expect(screen.getByText('2 of 5 versions')).toBeInTheDocument();
+    for (const action of ['Show document', 'Set as default', 'Delete']) {
+      const button = versionButton(action);
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      await showsReason(button, 'Select a version first.');
+    }
+  });
+
+  it('names the ARN when the editor’s own read is missing', async () => {
+    const answer = getPolicyDocument.getMockImplementation()!;
+    getPolicyDocument.mockImplementation((...args) =>
+      args[2] === undefined ? Promise.resolve({ kind: 'not-found' }) : answer(...args),
+    );
+    open();
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit p-doc' });
+    expect(await within(dialog).findByText('Policy not found')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(`The emulator holds no policy with ARN ${ARN}.`);
+    expect(dialog).not.toHaveTextContent('A role can still name it');
+    expect(within(dialog).queryByRole('button', { name: 'Copy document' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  it.each([false, true])('opens an unchanged editor with formatting and copy (empty: %s)', async (empty) => {
+    const compact = '{"Statement":[]}';
+    const initial = empty ? '' : '{\n  "Statement": []\n}';
+    held = { ...holdDoc(), documents: [{ id: 'v2', ...(empty ? {} : { text: compact }) }] };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    open();
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit p-doc' }));
+    const field = await dialog.findByRole('textbox', { name: 'Policy document' });
+    const save = dialog.getByRole('button', { name: 'Save changes' });
+    const format = dialog.getByRole('button', { name: 'Format JSON' });
+    expect(field).toHaveValue(initial);
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: '{"changed":true}' } });
+    fireEvent.click(format);
+    const formatted = '{\n  "changed": true\n}';
+    expect(field).toHaveValue(formatted);
+    fireEvent.click(dialog.getByRole('button', { name: 'Copy document' }));
+    expect(await dialog.findByText('Document copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(formatted);
+    expect(save).toBeEnabled();
+    fireEvent.change(field, { target: { value: initial } });
+    expect(save).toBeDisabled();
+    expect(createPolicyVersion).not.toHaveBeenCalled();
+  });
+
+  const quotaNotice = 'This policy has 5 versions. Delete a non-default version before saving changes.';
+
+  it('warns about five versions before an edit is submitted', async () => {
+    const policy = holdDoc();
+    policy.documents.push(...['v0', 'v3', 'v4'].map((id) => ({ id, text: DOC_A })));
+    held = policy;
+    open();
+    await loaded();
+    expect(screen.getByText('5 of 5 versions')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit p-doc' }));
+    expect(dialog.getByText(quotaNotice)).toBeInTheDocument();
+    expect(createPolicyVersion).not.toHaveBeenCalled();
+  });
+
+  it('keeps a draft and announces a concurrent quota refusal', async () => {
+    open();
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit p-doc' }));
+    const field = await dialog.findByRole('textbox', { name: 'Policy document' });
+    expect(dialog.queryByText(quotaNotice)).toBeNull();
+    const typed = '{"Statement": []}';
+    fireEvent.change(field, { target: { value: typed } });
+    held?.documents.push(...['v0', 'v3', 'v4'].map((id) => ({ id, text: DOC_A })));
+    createPolicyVersion.mockRejectedValueOnce(
+      new api.IamError({
+        kind: 'other',
+        operation: 'CreatePolicyVersion',
+        code: 'LimitExceeded',
+        message: 'The policy already has five versions.',
+      }),
+    );
+    fireEvent.click(dialog.getByRole('button', { name: 'Save changes' }));
+    const refusal = await dialog.findByRole('group', { name: /LimitExceeded: The policy already has five versions/ });
+    expect(refusal).toHaveFocus();
+    expect(field).toHaveValue(typed);
+    expect(dialog.getByText(quotaNotice)).toBeInTheDocument();
+    expect(createPolicyVersion.mock.calls.map(([, arn, input]) => [arn, input])).toEqual([[ARN, typed]]);
   });
 
   it.each<[string, IamFailure, string]>([
@@ -591,6 +849,8 @@ describe("a policy's page", () => {
     await loaded();
 
     expect(text(versionsTable().findEmptySlot()?.getElement())).toContain('The policy versions could not be read');
+    expect(screen.getByText('The emulator keeps up to 5 versions of a policy.')).toBeInTheDocument();
+    expect(screen.queryByText('0 of 5 versions')).toBeNull();
     expect(text(entitiesTable().findEmptySlot()?.getElement())).toContain(
       'ListEntitiesForPolicy was refused: no entities',
     );
@@ -933,7 +1193,7 @@ describe('"Delete" of the policy, whatever order the reads after it answer in', 
     expect(screen.queryByRole('dialog', { name: 'Delete p-doc?' })).toBeNull();
   });
 
-  it('while the deletion is in flight → the dialog stays, its "Delete" in progress, and no result is shown', async () => {
+  it('while the deletion is in flight → the dialog says "Deleting", and no result is shown', async () => {
     await openShown();
     deletePolicy.mockImplementation(() => new Promise(() => undefined));
     const policyReads = getPolicy.mock.calls.length;
@@ -944,7 +1204,7 @@ describe('"Delete" of the policy, whatever order the reads after it answer in', 
     expect(screen.getByRole('dialog', { name: 'Delete p-doc?' })).toBe(dialog);
     const button = createWrapper(dialog)
       .findAllButtons()
-      .find((found) => text(found.getElement()) === 'Delete');
+      .find((found) => text(found.getElement()) === 'Deleting');
     expect(button).toBeDefined();
     expect(button?.isDisabled()).toBe(true);
     expect(button?.findLoadingIndicator()).not.toBeNull();
