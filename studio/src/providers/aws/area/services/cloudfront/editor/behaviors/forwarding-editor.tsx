@@ -1,4 +1,5 @@
 import type { DefaultCacheBehavior, ForwardedValues } from '@aws-sdk/client-cloudfront';
+import Box from '@cloudscape-design/components/box';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 
@@ -107,6 +108,12 @@ export function ForwardingEditor<T extends DefaultCacheBehavior>({
 
   return (
     <SpaceBetween size="m">
+      {!behavior.CachePolicyId && (
+        <Box color="text-body-secondary">
+          Without a cache policy, enter a Minimum TTL and configure Forwarded values. Choose a value for Forward query
+          strings and a Cookie forwarding mode.
+        </Box>
+      )}
       <OptionSection
         label="forwarded values"
         enabled={forwarded !== undefined}

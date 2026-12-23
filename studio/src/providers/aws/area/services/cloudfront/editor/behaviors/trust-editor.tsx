@@ -26,11 +26,15 @@ export function TrustEditor<T extends DefaultCacheBehavior>({
 
   function changeTrust(list: 'signers' | 'keyGroups', enabled: boolean | undefined, rows: Row<string>[]) {
     const field = list === 'signers' ? 'TrustedSigners' : 'TrustedKeyGroups';
+    const starting = draft.starting?.[field];
     const retained = enabled === true ? rows : [];
-    const configured =
-      enabled === undefined
-        ? undefined
-        : { ...behavior[field], Enabled: enabled, ...counted(retained.map(({ value }) => value)) };
+    let configured;
+    if (enabled !== undefined) {
+      configured =
+        enabled === false && starting?.Enabled === false
+          ? starting
+          : { ...behavior[field], Enabled: enabled, ...counted(retained.map(({ value }) => value)) };
+    }
     onChange({
       ...draft,
       behavior: withField(behavior, field, configured),
