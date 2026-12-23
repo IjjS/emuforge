@@ -1,20 +1,22 @@
+import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
+import List from '@cloudscape-design/components/list';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useEffect, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { Role } from '../api';
-import { decodeDocument, indentJson } from '../document-text';
-import { isServiceLinked, NO_VALUE, trustedEntitiesText } from '../format';
+import { decodeDocument } from '../document-text';
+import { isServiceLinked, NO_VALUE, trustedEntityRows } from '../format';
 import { EditTrustPolicyDialog } from './edit-trust-policy-dialog';
 import { PolicyDocument } from './policy-document';
 
-// The tab "Trust relationships" of a role's page (issue 535, task 1): "Trusted entities", as the role list's column
-// writes them, and "Trust policy", the role's document from the page's one read, indented; no further call.
+// The tab "Trust relationships" of a role's page shows one row per principal and the trust document
+// from the page's one read.
 // "Edit trust policy" (task 4) opens its dialog with the document as shown; unavailable for a service-linked role,
 // whose trust policy the emulator does not let be changed.
 
@@ -30,15 +32,12 @@ export interface TrustTabProps {
    * of the role behind the dialog (issue 535, fix-s6).
    */
   onDialogOpen?: (open: boolean) => void;
+  roleMissing?: boolean;
 }
 
-/** The trust policy as it is shown: percent-decoded once, indented when it is JSON, as it came otherwise. */
-function trustPolicyText(role: Role): string {
-  return indentJson(decodeDocument(role.trustPolicy));
-}
-
-export function TrustTab({ role, connection, onDialogOpen }: TrustTabProps) {
-  const text = trustPolicyText(role);
+export function TrustTab({ role, connection, roleMissing = false, onDialogOpen }: TrustTabProps) {
+  const text = decodeDocument(role.trustPolicy);
+  const entities = trustedEntityRows(role.trustPolicy);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     onDialogOpen?.(editing);
@@ -57,9 +56,28 @@ export function TrustTab({ role, connection, onDialogOpen }: TrustTabProps) {
           </Header>
         }
       >
-        <Box variant="p">
-          <ValueText kind="text" value={trustedEntitiesText(role.trustPolicy, role.path)} />
-        </Box>
+        {entities.length === 0 ? (
+          <Box variant="p">{NO_VALUE}</Box>
+        ) : (
+          <List
+            ariaLabel="Trusted entities"
+            disablePaddings
+            disableItemPaddings
+            items={entities.map((entity, index) => ({ ...entity, index }))}
+            renderItem={({ label, hasCondition, index }) => ({
+              id: String(index),
+              content: (
+                <SpaceBetween direction="horizontal" size="xs">
+                  <ValueText
+                    kind="text"
+                    value={serviceLinked && index === entities.length - 1 ? `${label} (Service-linked role)` : label}
+                  />
+                  {hasCondition && <Badge>Has condition</Badge>}
+                </SpaceBetween>
+              ),
+            })}
+          />
+        )}
       </Container>
       <Container
         header={
@@ -92,6 +110,7 @@ export function TrustTab({ role, connection, onDialogOpen }: TrustTabProps) {
         <EditTrustPolicyDialog
           role={role.name}
           document={text}
+          roleMissing={roleMissing}
           engineOrigin={connection.engineOrigin}
           onClose={() => {
             setEditing(false);

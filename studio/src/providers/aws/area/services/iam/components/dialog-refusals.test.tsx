@@ -172,6 +172,7 @@ describe('IAM dialog refusals', () => {
       <EditTrustPolicyDialog role={ROLE} document={INITIAL_DOCUMENT} engineOrigin={ORIGIN} onClose={onClose} />,
     );
     const editor = within(dialog).getByRole('textbox', { name: 'Trust policy' });
+    const initial = (editor as HTMLTextAreaElement).value;
     fireEvent.change(editor, { target: { value: DRAFT } });
 
     const heading = `Saving the trust policy of ${ROLE} failed`;
@@ -189,8 +190,8 @@ describe('IAM dialog refusals', () => {
     const reopenedEditor = within(reopened).getByRole('textbox', { name: 'Trust policy' });
     expect(reopenedEditor).toHaveValue(DRAFT);
     expect(refusalIn(reopened, heading)).not.toHaveFocus();
-    fireEvent.change(reopenedEditor, { target: { value: INITIAL_DOCUMENT } });
-    expect(reopenedEditor).toHaveValue(INITIAL_DOCUMENT);
+    fireEvent.change(reopenedEditor, { target: { value: initial } });
+    expect(reopenedEditor).toHaveValue(initial);
     fireEvent.click(within(reopened).getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalledOnce();
   });

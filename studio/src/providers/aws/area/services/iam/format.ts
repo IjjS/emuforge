@@ -128,16 +128,26 @@ function principalsOf(principal: unknown): string[] {
   });
 }
 
+function trustStatements(document: string | undefined): Record<string, unknown>[] {
+  const parsed = readPolicyDocument(document);
+  const statement = isRecord(parsed) ? parsed.Statement : undefined;
+  return (Array.isArray(statement) ? statement : [statement]).filter(isRecord);
+}
+
+/** The principals of each statement, preserving the condition of the statement that names them. */
+export function trustedEntityRows(document: string | undefined) {
+  return trustStatements(document).flatMap((statement) =>
+    principalsOf(statement.Principal).map((label) => ({ label, hasCondition: Object.hasOwn(statement, 'Condition') })),
+  );
+}
+
 /**
  * "Trusted entities" (R4.2): every principal of every statement of the trust policy, in the document's order, each
  * once, joined by ", "; " (Service-linked role)" at the end for a role under `/aws-service-role/`. "-" for a document
  * without a principal, or one that cannot be read as JSON.
  */
 export function trustedEntitiesText(document: string | undefined, path: string | undefined): string {
-  const parsed = readPolicyDocument(document);
-  const statement = isRecord(parsed) ? parsed.Statement : undefined;
-  const statements = Array.isArray(statement) ? (statement as unknown[]) : isRecord(statement) ? [statement] : [];
-  const principals = [...new Set(statements.flatMap((item) => (isRecord(item) ? principalsOf(item.Principal) : [])))];
+  const principals = [...new Set(trustStatements(document).flatMap((statement) => principalsOf(statement.Principal)))];
   if (principals.length === 0) {
     return NO_VALUE;
   }

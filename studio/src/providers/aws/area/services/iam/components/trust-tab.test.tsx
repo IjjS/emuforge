@@ -65,16 +65,13 @@ function disabledReason(element: HTMLElement): string {
 }
 
 function entities(): string {
-  const heading = screen.getByRole('heading', { level: 2, name: 'Trusted entities' });
-  const trust = screen.getByRole('heading', { level: 2, name: 'Trust policy' });
-  return [...document.querySelectorAll('.aws-area-value')]
-    .filter(
-      (value) =>
-        heading.compareDocumentPosition(value) & Node.DOCUMENT_POSITION_FOLLOWING &&
-        value.compareDocumentPosition(trust) & Node.DOCUMENT_POSITION_FOLLOWING,
-    )
-    .map((value) => value.textContent ?? '')
-    .join('');
+  const content = createWrapper(document.body)
+    .findAllContainers()
+    .find((container) => container.findHeader()?.getElement().textContent?.includes('Trusted entities'))
+    ?.findContent()
+    .getElement();
+  expect(content).toBeDefined();
+  return content?.textContent ?? '';
 }
 
 function trustPolicy(): string | undefined {
@@ -95,6 +92,43 @@ describe('"Trust relationships"', () => {
     expect(entities()).toBe('AWS Service: lambda');
     expect(trustPolicy()).toBe(JSON.stringify(JSON.parse(LAMBDA), null, 2));
     expect(trustPolicy()?.split('\n').length).toBeGreaterThan(5);
+  });
+
+  it('keeps a separate row for each principal and gives the condition to every principal of its statement', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    try {
+      const policy = {
+        Statement: [
+          { Principal: { Service: ['ec2.amazonaws.com', 'lambda.amazonaws.com'] } },
+          {
+            Principal: { Service: 'lambda.amazonaws.com', AWS: 'arn:aws:iam::000000000000:root' },
+            Condition: { StringEquals: { 'aws:SourceAccount': '000000000000' } },
+          },
+        ],
+      };
+      show(role(JSON.stringify(policy)));
+
+      const rows = within(screen.getByRole('list', { name: 'Trusted entities' })).getAllByRole('listitem');
+      expect(
+        rows.map((row) => ({
+          principal: row.querySelector('.aws-area-value')?.textContent,
+          hasCondition: within(row).queryByText('Has condition') !== null,
+        })),
+      ).toEqual([
+        { principal: 'AWS Service: ec2', hasCondition: false },
+        { principal: 'AWS Service: lambda', hasCondition: false },
+        { principal: 'AWS Service: lambda', hasCondition: true },
+        { principal: 'AWS: arn:aws:iam::000000000000:root', hasCondition: true },
+      ]);
+      const text = JSON.stringify(policy, null, 2);
+      expect(trustPolicy()).toBe(text);
+      fireEvent.click(screen.getByRole('button', { name: 'Copy document' }));
+      expect(await screen.findByText('Document copied')).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('the section "Trusted entities" shows the description "Who may assume this role." (fix s6)', () => {
