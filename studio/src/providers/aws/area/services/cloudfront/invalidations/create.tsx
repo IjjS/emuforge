@@ -1,4 +1,4 @@
-import AttributeEditor from '@cloudscape-design/components/attribute-editor';
+import AttributeEditor, { type AttributeEditorProps } from '@cloudscape-design/components/attribute-editor';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
@@ -8,7 +8,7 @@ import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import { refusalMessage, type RequestFailure } from '../../../../../../lib/aws/request';
@@ -75,15 +75,35 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
   const [announcement, announce] = useAnnouncer();
   const [paths, setPaths] = useState(['']);
   const [checked, setChecked] = useState(false);
+  const [focusRequest, setFocusRequest] = useState<{ index: number; reveal?: boolean }>();
   const [discard, setDiscard] = useState(false);
   const [pending, setPending] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const editor = useRef<AttributeEditorProps.Ref>(null);
   const inFlight = useRef(false);
   const retireFailure = useRef<() => void>(undefined);
   const submission = useRef<{ content: string; reference: string }>(undefined);
-  const newPath = useRef<number>(undefined);
   const dirty = paths.length !== 1 || paths[0] !== '';
-  const invalid = paths.length === 0 || paths.some((path) => pathError(path) !== undefined);
+  const errors = paths.map(pathError);
+  const firstInvalid = errors.findIndex(Boolean);
+  const errorCount = paths.length === 0 ? 1 : errors.filter(Boolean).length;
+  const firstField = firstInvalid === -1 ? 'Paths' : `Path ${firstInvalid + 1}`;
+  const countText = errorCount === 1 ? '1 field needs attention.' : `${errorCount} fields need attention.`;
+  const validationSummary = errorCount > 0 ? `${countText} First: ${firstField}.` : undefined;
+
+  useLayoutEffect(() => {
+    if (!focusRequest) return;
+    if (focusRequest.index === -1) {
+      editor.current?.focusAddButton();
+      return;
+    }
+    const input = form.current?.elements.namedItem(`path-${focusRequest.index}`);
+    if (input instanceof HTMLInputElement) {
+      input.focus({ preventScroll: focusRequest.reveal === true });
+      if (focusRequest.reveal) input.scrollIntoView?.({ block: 'center' });
+    }
+  }, [focusRequest]);
 
   function leave() {
     void navigate(returnTo);
@@ -94,11 +114,21 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
     else leave();
   }
 
+  function handleRemovePath(index: number) {
+    const remaining = paths.filter((_, at) => at !== index);
+    setPaths(remaining);
+    setFocusRequest({ index: Math.min(index, remaining.length - 1) });
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!writable || endpoint === undefined || inFlight.current || discard || unsupported) return;
     setChecked(true);
-    if (invalid) return;
+    if (validationSummary) {
+      announce(validationSummary);
+      setFocusRequest({ index: firstInvalid, reveal: true });
+      return;
+    }
     const content = JSON.stringify(paths);
     if (submission.current?.content !== content) {
       submission.current = { content, reference: crypto.randomUUID() };
@@ -153,9 +183,9 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
     );
   } else {
     content = (
-      <form noValidate onSubmit={(event) => void handleSubmit(event)}>
+      <form ref={form} noValidate onSubmit={(event) => void handleSubmit(event)}>
         <Form
-          errorText={checked && invalid ? 'Review the fields with errors.' : undefined}
+          errorText={checked ? validationSummary : undefined}
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button formAction="none" variant="link" disabled={pending} onClick={handleCancel}>
@@ -181,6 +211,7 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
                 errorText={checked && !paths.length ? REQUIRED_PATH : undefined}
               >
                 <AttributeEditor
+                  ref={editor}
                   items={paths}
                   addButtonText="Add path"
                   removeButtonText="Remove"
@@ -189,27 +220,22 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
                       ref={ref}
                       formAction="none"
                       ariaLabel={`Remove path ${String(itemIndex + 1)}`}
-                      onClick={() => setPaths(paths.filter((_, index) => index !== itemIndex))}
+                      onClick={() => handleRemovePath(itemIndex)}
                     >
                       Remove
                     </Button>
                   )}
                   onAddButtonClick={() => {
-                    newPath.current = paths.length;
                     setPaths([...paths, '']);
+                    setFocusRequest({ index: paths.length });
                   }}
                   definition={[
                     {
                       label: 'Object path',
-                      errorText: (path) => (checked ? pathError(path) : undefined),
+                      errorText: (_, index) => (checked ? errors[index] : undefined),
                       control: (path, index) => (
                         <Input
-                          ref={(input) => {
-                            if (input !== null && newPath.current === index) {
-                              newPath.current = undefined;
-                              input.focus();
-                            }
-                          }}
+                          name={`path-${index}`}
                           ariaLabel={`Path ${String(index + 1)}`}
                           value={path}
                           autoComplete={false}

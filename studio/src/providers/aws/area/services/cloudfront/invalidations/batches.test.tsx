@@ -190,6 +190,17 @@ async function openCreate() {
   return app;
 }
 
+function validationSummary() {
+  return present(createWrapper().findForm()?.findError(), 'invalidation validation summary').getElement();
+}
+
+function liveRegion() {
+  return present(
+    createWrapper().findContentLayout()?.findContent().find('[aria-live="polite"][aria-atomic="true"]'),
+    'invalidation live region',
+  ).getElement();
+}
+
 type Crumb = [string, string | null];
 const distributionsCrumb: Crumb = ['Distributions', DISTRIBUTIONS_PATH];
 const distributionCrumb: Crumb = [ID, distributionPath(ID)];
@@ -666,12 +677,85 @@ it('requires at least one path and rejects a blank path row', async () => {
   press('Create invalidation');
   const editor = present(createWrapper().findAttributeEditor(), 'paths editor');
   expect(editor.findRow(1)?.findField(1)?.findError()?.getElement()).toHaveTextContent(/^Enter a path\.$/u);
+  expect(validationSummary()).toHaveTextContent(/^1 field needs attention\. First: Path 1\.$/u);
+  expect(liveRegion()).toHaveTextContent(/^1 field needs attention\. First: Path 1\.$/u);
+  expect(field()).toHaveFocus();
   press('Remove path 1');
+  expect(button('Add path')).toHaveFocus();
+  button('Create invalidation').focus();
   press('Create invalidation');
   expect(editor.findRows()).toHaveLength(0);
-  expect(screen.getByText('Review the fields with errors.')).toBeInTheDocument();
+  expect(validationSummary()).toHaveTextContent(/^1 field needs attention\. First: Paths\.$/u);
+  expect(liveRegion()).toHaveTextContent(/^1 field needs attention\. First: Paths\.$/u);
+  expect(button('Add path')).toHaveFocus();
   const pathsError = createWrapper().findForm()?.findContent()?.findFormField()?.findError()?.getElement();
   expect(pathsError).toHaveTextContent(/^Enter at least one path\.$/u);
+  expect(createBatch).not.toHaveBeenCalled();
+});
+
+it('announces, focuses and scrolls the first invalid path on every blocked submit in a long list', async () => {
+  await openCreate();
+  enter('/valid/1');
+  for (let index = 2; index <= 15; index += 1) {
+    press('Add path');
+    enter(`/valid/${index}`, index);
+  }
+  enter('bad path', 3);
+  enter('', 12);
+  const firstPath = field(3);
+  const laterPath = field(12);
+  const scrollFirst = vi.fn();
+  const scrollLater = vi.fn();
+  Object.defineProperty(firstPath, 'scrollIntoView', { value: scrollFirst });
+  Object.defineProperty(laterPath, 'scrollIntoView', { value: scrollLater });
+  const create = button('Create invalidation');
+  const region = liveRegion();
+  let previousAnnouncement: Element | null = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    create.focus();
+    press('Create invalidation');
+    expect(validationSummary()).toHaveTextContent(/^2 fields need attention\. First: Path 3\.$/u);
+    expect(region).toHaveTextContent(/^2 fields need attention\. First: Path 3\.$/u);
+    expect(region.firstElementChild).not.toBe(previousAnnouncement);
+    previousAnnouncement = region.firstElementChild;
+    expect(firstPath).toHaveFocus();
+    expect(scrollFirst).toHaveBeenCalledTimes(attempt);
+    expect(scrollFirst).toHaveBeenLastCalledWith({ block: 'center' });
+    expect(scrollLater).not.toHaveBeenCalled();
+    expect(createBatch).not.toHaveBeenCalled();
+  }
+
+  enter('/fixed', 3);
+  create.focus();
+  press('Create invalidation');
+  expect(validationSummary()).toHaveTextContent(/^1 field needs attention\. First: Path 12\.$/u);
+  expect(region).toHaveTextContent(/^1 field needs attention\. First: Path 12\.$/u);
+  expect(laterPath).toHaveFocus();
+  expect(scrollLater).toHaveBeenCalledExactlyOnceWith({ block: 'center' });
+  expect(createBatch).not.toHaveBeenCalled();
+});
+
+it('focuses the next path after a middle removal and the previous path after a tail removal', async () => {
+  await openCreate();
+  enter('/first');
+  press('Add path');
+  enter('/middle', 2);
+  press('Add path');
+  enter('/last', 3);
+
+  button('Remove path 2').focus();
+  press('Remove path 2');
+  expect(field(2)).toHaveValue('/last');
+  expect(field(2)).toHaveFocus();
+
+  button('Remove path 2').focus();
+  press('Remove path 2');
+  expect(field()).toHaveValue('/first');
+  expect(field()).toHaveFocus();
+
+  button('Remove path 1').focus();
+  press('Remove path 1');
+  expect(button('Add path')).toHaveFocus();
   expect(createBatch).not.toHaveBeenCalled();
 });
 
@@ -750,10 +834,7 @@ it('announces pending, disables resubmission and sends only one request', async 
   await openCreate();
   enter('/pending');
   const form = present(field().closest('form'), 'invalidation form');
-  const announcement = present(
-    createWrapper().findContentLayout()?.findContent().find('[aria-live="polite"][aria-atomic="true"]'),
-    'invalidation live region',
-  ).getElement();
+  const announcement = liveRegion();
   expect(announcement).toBeEmptyDOMElement();
   act(() => {
     fireEvent.submit(form);
