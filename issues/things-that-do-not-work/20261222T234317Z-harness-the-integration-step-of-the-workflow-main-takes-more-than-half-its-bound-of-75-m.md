@@ -25,6 +25,8 @@ all-service time the bound was set from.
   printed `every service: .github/workflows/main.yml is shared by the services (1 path)`.
 - Step times read with `gh run view 51187166268 --json jobs`; the log is kept on the PM's machine at
   `.pm/run/ci-02ca99e87.full.log`.
+- A second run past half the bound: https://github.com/IjjS/emuforge/actions/runs/51203936614 (push `34831568`, the
+  merge of issue 103, every service selected, conclusion `success`): `integration` took 38 min 22 s.
 
 ## Steps to Reproduce
 

@@ -13,7 +13,9 @@ import { ValueText } from '../../../components/value-text';
 import type { EnvironmentVariable, LambdaFunction } from '../api';
 import { NOT_READY } from '../configuration-form';
 import { memoryText, NONE, timeoutText } from '../format';
-import type { useFunctionTags } from '../queries';
+import type { useAsyncInvocation, useFunctionConcurrency, useFunctionTags } from '../queries';
+import { AsyncInvocationSection } from './async-invocation-section';
+import { FunctionConcurrency } from './concurrency-section';
 import { EditGeneralDialog } from './edit-general-dialog';
 import type { EditDialogProps } from './edit-runtime-dialog';
 import { EditVariablesDialog } from './edit-variables-dialog';
@@ -33,8 +35,11 @@ export interface ConfigurationTabProps {
   connection: AreaConnection;
   /** False while the function is being created or updated: an action that changes it is unavailable. */
   ready: boolean;
+  verified?: boolean;
   urlChanges: FunctionUrlChanges;
   tags: ReturnType<typeof useFunctionTags>;
+  concurrency?: ReturnType<typeof useFunctionConcurrency> | undefined;
+  asyncInvocation?: ReturnType<typeof useAsyncInvocation> | undefined;
   layerChanges?: FunctionLayerChanges | undefined;
 }
 
@@ -166,25 +171,48 @@ function EnvironmentVariables(props: SectionProps) {
 }
 
 /** The function’s Configuration sections, in display order. */
-export function ConfigurationTab(props: ConfigurationTabProps) {
+export function ConfigurationTab({ verified = true, ...props }: ConfigurationTabProps) {
+  const ready = props.ready && verified;
   return (
     <SpaceBetween size="l">
-      <GeneralConfiguration {...props} />
-      <EnvironmentVariables {...props} />
+      <GeneralConfiguration {...props} ready={ready} />
+      <EnvironmentVariables {...props} ready={ready} />
       <FunctionUrlActions
         url={props.fn.url}
         name={props.name}
         engineOrigin={props.connection.engineOrigin}
-        ready={props.ready}
+        ready={ready}
         changes={props.urlChanges}
       />
       <FunctionLayers
         key={props.layerChanges?.scope}
         connection={props.connection}
-        ready={props.ready}
+        ready={ready}
         changes={props.layerChanges}
       />
-      <FunctionTags reading={props.tags} connection={props.connection} />
+      <FunctionTags
+        reading={props.tags}
+        connection={props.connection}
+        name={props.name}
+        arn={props.fn.arn}
+        verified={verified}
+      />
+      {props.concurrency !== undefined && (
+        <FunctionConcurrency
+          name={props.name}
+          connection={props.connection}
+          ready={ready}
+          reading={props.concurrency}
+        />
+      )}
+      {props.asyncInvocation !== undefined && (
+        <AsyncInvocationSection
+          name={props.name}
+          connection={props.connection}
+          ready={ready}
+          reading={props.asyncInvocation}
+        />
+      )}
     </SpaceBetween>
   );
 }

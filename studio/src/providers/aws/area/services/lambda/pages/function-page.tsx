@@ -38,12 +38,14 @@ import { INVOKE_TARGET_RESET, InvocationResult, TestTab, type TestTabProps } fro
 import { VersionsTab, type VersionsTabProps } from '../components/versions-tab';
 import { useEventSources } from '../event-source-queries';
 import { FUNCTIONS_PATH, functionTabHref, releaseSuccessText, TAB_PARAMETER, tabOf } from '../format';
-import { invokeOutcome } from '../invoke-result';
+import { invocationAnnouncement, invokeOutcome } from '../invoke-result';
 import { useFunctionPolicy } from '../policy-queries';
 import {
   isChanging,
+  useAsyncInvocation,
   useCreateFunctionUrl,
   useDeleteFunctionUrl,
+  useFunctionConcurrency,
   useFunctionLayersReading,
   useFunctionLayersUpdate,
   useFunctionReading,
@@ -76,6 +78,9 @@ interface FunctionTabsProps {
   urlChanges: FunctionUrlChanges;
   layerChanges: FunctionLayerChanges;
   tags: ConfigurationTabProps['tags'];
+  concurrency: ConfigurationTabProps['concurrency'];
+  asyncInvocation: ConfigurationTabProps['asyncInvocation'];
+  sessionScope: string;
   testScope: string;
   test: Omit<TestTabProps, 'functionName' | 'connection' | 'versions' | 'aliases'>;
   releases: Pick<VersionsTabProps, 'versions' | 'aliases' | 'mutation' | 'onAliasConfirmationChange'>;
@@ -101,6 +106,9 @@ function FunctionTabs({
   urlChanges,
   layerChanges,
   tags,
+  concurrency,
+  asyncInvocation,
+  sessionScope,
   testScope,
   test,
   releases,
@@ -169,13 +177,17 @@ function FunctionTabs({
       href: functionTabHref(name, 'configuration'),
       content: (
         <ConfigurationTab
+          key={JSON.stringify([sessionScope, fn.arn])}
           fn={fn}
           name={name}
           connection={connection}
           ready={ready}
+          verified={test.verified}
           urlChanges={urlChanges}
           layerChanges={layerChanges}
           tags={tags}
+          concurrency={concurrency}
+          asyncInvocation={asyncInvocation}
         />
       ),
     },
@@ -306,6 +318,9 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     revalidateOnReconnect: true,
   });
   const { read, failure, refresh } = reading;
+  const fn = read?.found === true ? read.function : undefined;
+  const functionScope = JSON.stringify([connection.engineOrigin, name]);
+  const sessionScope = JSON.stringify([functionScope, reading.session]);
   const [network, setNetwork] = useState(() => ({
     online: navigator.onLine,
     revision: 0,
@@ -336,11 +351,22 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     (result !== undefined && result !== reconnect.previous && startedAtOf(result) >= reconnect.at);
   const healthCheckedAfterReconnect = reconnect === undefined || (connected && freshHealth);
   const [readNetworkRevision, setReadNetworkRevision] = useState(0);
+  const [reconnectingConfiguration, setReconnectingConfiguration] = useState<{ scope: string; fn: LambdaFunction }>();
   if (network.online && healthCheckedAfterReconnect && readNetworkRevision !== network.revision) {
     setReadNetworkRevision(network.revision);
+    if (active === 'configuration' && fn !== undefined) {
+      setReconnectingConfiguration({ scope: sessionScope, fn });
+    }
     refresh();
+  } else if (
+    reconnectingConfiguration !== undefined &&
+    (active !== 'configuration' ||
+      reconnectingConfiguration.scope !== sessionScope ||
+      read !== undefined ||
+      failure !== undefined)
+  ) {
+    setReconnectingConfiguration(undefined);
   }
-  const fn = read?.found === true ? read.function : undefined;
   const ready = !isChanging(read);
   const flash = usePageFlash();
   const reread = useReadAgain(connection.engineOrigin, name);
@@ -364,7 +390,6 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, [areaRoot, settledUrlDeletes]);
-  const functionScope = JSON.stringify([connection.engineOrigin, name]);
   // The area remounts this page on a target change. Keep a refused source across tabs on this function's page.
   const [eventSourceDraft, setEventSourceDraft] = useState<{ scope: string; draft?: EventSourceDraft | undefined }>({
     scope: functionScope,
@@ -372,13 +397,29 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
   if (eventSourceDraft.scope !== functionScope) {
     setEventSourceDraft({ scope: functionScope });
   }
-  const sessionScope = JSON.stringify([functionScope, reading.session]);
   const verificationScope = JSON.stringify([sessionScope, network.revision]);
+  // The retained function is for rendering only. Verification and dependent reads use the current detail.
+  const reconnectingFunction =
+    active === 'configuration' && read === undefined && reconnectingConfiguration?.scope === sessionScope
+      ? reconnectingConfiguration.fn
+      : undefined;
   const tags = useFunctionTags(
     connection.engineOrigin,
     name,
     active === 'configuration' ? fn?.arn : undefined,
     verificationScope,
+  );
+  const concurrency = useFunctionConcurrency(
+    connection.engineOrigin,
+    name,
+    verificationScope,
+    active === 'configuration' && fn !== undefined && connected,
+  );
+  const asyncInvocation = useAsyncInvocation(
+    connection.engineOrigin,
+    name,
+    verificationScope,
+    active === 'configuration' && fn !== undefined && connected,
   );
   const invoke = useInvoke(connection.engineOrigin, name, reading.session, network.revision);
   const invocationPanel = useRef<HTMLDivElement>(null);
@@ -740,7 +781,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
       const words =
         invoke.error?.kind === 'not-implemented' && invoke.qualifier !== undefined
           ? 'Not implemented by the emulator'
-          : invokeOutcome(invoke.data, invoke.error)?.words;
+          : invocationAnnouncement(invokeOutcome(invoke.data, invoke.error, invoke.reservationExplanations));
       if (words !== undefined) {
         toSay.push(words);
       }
@@ -756,6 +797,10 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     if (active === 'configuration') {
       attachedLayers.refresh();
       if (fn?.arn !== undefined) tags.refresh();
+      if (fn !== undefined) {
+        void concurrency.refresh();
+        void asyncInvocation.refresh();
+      }
     }
     if (active === 'versions' || active === 'test') {
       releases.versions.refresh();
@@ -763,6 +808,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     }
   };
 
+  const displayedFunction = fn ?? reconnectingFunction;
   let content;
   if (failureState !== undefined) {
     content = (
@@ -770,7 +816,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
         <ReadFailure state={failureState} onRetry={refresh} />
       </Container>
     );
-  } else if (read === undefined) {
+  } else if (read === undefined && displayedFunction === undefined) {
     content = (
       <Container>
         <Box textAlign="center" color="inherit">
@@ -778,15 +824,15 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
         </Box>
       </Container>
     );
-  } else if (fn === undefined) {
+  } else if (displayedFunction === undefined) {
     content = <NotFound name={name} />;
   } else {
     content = (
       <SpaceBetween size="l">
-        <FunctionOverview fn={fn} />
+        <FunctionOverview fn={displayedFunction} />
         <FunctionTabs
           name={name}
-          fn={fn}
+          fn={displayedFunction}
           connection={connection}
           ready={ready}
           urlChanges={{
@@ -803,7 +849,10 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
             rememberPickerRefusal,
             submit: submitLayers,
           }}
-          tags={tags}
+          tags={reconnectingFunction === undefined ? tags : { ...tags, loading: true }}
+          concurrency={concurrency}
+          asyncInvocation={asyncInvocation}
+          sessionScope={sessionScope}
           testScope={verificationScope}
           test={{
             invoke,

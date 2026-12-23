@@ -130,7 +130,21 @@ test('studio.dynamodb-filter-a-scan-by-attribute-values', async ({ ctx, page }) 
     await open(page, tablePath(name), name);
     await expectOrders(page, ALL, 'the scan at start');
   };
-  const run = () => answered(page, 'Scan', () => s.run.click(ACTION));
+  // Keep one action budget without waiting for pointer stability across animation frames.
+  const activateRun = async () => {
+    const deadline = performance.now() + ACTION.timeout;
+    const remaining = () => {
+      const timeout = Math.ceil(deadline - performance.now());
+      if (timeout <= 0) throw new Error('Timed out activating Run');
+      return { timeout };
+    };
+    await expect(s.run).toBeVisible(remaining());
+    await expect(s.run).toBeEnabled(remaining());
+    await s.run.focus(remaining());
+    await expect(s.run).toBeFocused(remaining());
+    await s.run.press('Enter', remaining());
+  };
+  const run = () => answered(page, 'Scan', activateRun);
   const STATUS_OPEN = { name: 'status', comparison: 'Equal to', type: 'String', value: 'open' } as const;
 
   await lines.line(
@@ -213,7 +227,7 @@ test('studio.dynamodb-filter-a-scan-by-attribute-values', async ({ ctx, page }) 
     async () => {
       await fresh();
       await setCondition(page, 1, { name: 'total', comparison: 'Greater than', type: 'Number', value: 'abc' });
-      const refusal = await refused(page, 'Scan', () => s.run.click(ACTION));
+      const refusal = await refused(page, 'Scan', activateRun);
       expect(refusal.code, "the emulator's code").toBe('ValidationException');
       expect(refusal.message, "the emulator's message").toBe(
         'The parameter cannot be converted to a numeric value: abc',

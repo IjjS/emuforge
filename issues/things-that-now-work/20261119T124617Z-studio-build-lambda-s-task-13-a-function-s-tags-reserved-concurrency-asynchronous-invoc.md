@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|lambda.tags-concurrency-async-role|task
-Issue-Check-Ids:
+Issue-Check-Ids: studio.lambda-function-settings-reach-the-emulator studio.lambda-request-tag-function studio.lambda-request-untag-function studio.lambda-request-role-only studio.lambda-request-role-general-fields studio.lambda-request-read-concurrency studio.lambda-request-put-concurrency studio.lambda-request-delete-concurrency studio.lambda-request-read-async-settings studio.lambda-request-reservation-refusal-default studio.lambda-request-reservation-refusal-version studio.lambda-request-reservation-refusal-alias studio.lambda-request-put-async-retries studio.lambda-request-put-async-age studio.lambda-request-put-async-both studio.lambda-request-update-async-retries studio.lambda-request-update-async-age studio.lambda-request-update-async-both
 Issue-Commit: 7b260c508348edd256975ce57d7da11104dc8891
 
 # Build Lambda's task 13: a function's tags, reserved concurrency, asynchronous invocation settings and execution role
