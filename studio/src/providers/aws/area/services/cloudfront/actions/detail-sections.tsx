@@ -99,6 +99,7 @@ export function DistributionTags({
               {
                 id: 'actions',
                 header: 'Actions',
+                minWidth: 'calc(18ch + 32px)',
                 cell: (tag: (typeof tags)[number]) => (
                   <SpaceBetween direction="horizontal" size="xs">
                     <Button
