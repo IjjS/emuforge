@@ -301,7 +301,7 @@ async function expectRows(expected: string[][]) {
 function itemsButton(name: string): HTMLElement {
   const header = itemsTable().findHeaderSlot()?.getElement();
   expect(header).toBeDefined();
-  return within(header as HTMLElement).getByRole('button', { name, exact: true });
+  return within(header as HTMLElement).getByRole('button', { name });
 }
 
 function isDisabled(element: Element): boolean {
@@ -344,24 +344,20 @@ function selectedRows(): string[] {
 }
 
 function dialogButton(dialog: HTMLElement, name: string): HTMLElement {
-  return within(dialog).getByRole('button', { name, exact: true });
+  return within(dialog).getByRole('button', { name });
 }
 
 async function openDialog(count: number, name: string) {
   fireEvent.click(itemsButton(name));
   return screen.findByRole('dialog', {
     name: count === 1 ? 'Delete 1 item from orders?' : `Delete ${String(count)} items from orders?`,
-    exact: true,
   });
 }
 
 function typeWord(dialog: HTMLElement, value: string) {
-  fireEvent.change(
-    within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.', exact: true }),
-    {
-      target: { value },
-    },
-  );
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.' }), {
+    target: { value },
+  });
 }
 
 async function confirmDelete(count: number, name: string) {
@@ -402,7 +398,7 @@ describe('"Delete" and its dialog', () => {
     select(1, 3);
     const dialog = await openDialog(2, 'Delete 2 items');
 
-    expect(text(within(dialog).getByRole('heading', { name: 'Delete 2 items from orders?', exact: true }))).toBe(
+    expect(text(within(dialog).getByRole('heading', { name: 'Delete 2 items from orders?' }))).toBe(
       'Delete 2 items from orders?',
     );
     expect(text(dialog)).toContain('They are deleted from your local emulator. This cannot be undone.');
@@ -425,7 +421,7 @@ describe('"Delete" and its dialog', () => {
     select(2);
     const dialog = await openDialog(1, `Delete item with ${KEY_TEXT('b', 2)}`);
 
-    expect(text(within(dialog).getByRole('heading', { name: 'Delete 1 item from orders?', exact: true }))).toBe(
+    expect(text(within(dialog).getByRole('heading', { name: 'Delete 1 item from orders?' }))).toBe(
       'Delete 1 item from orders?',
     );
     expect(text(dialog)).toContain('It is deleted from your local emulator. This cannot be undone.');
@@ -441,7 +437,7 @@ describe('"Delete" and its dialog', () => {
     select(row);
     const dialog = await openDialog(1, `Delete item with ${KEY_TEXT(identity, 1)}`);
     expect(dialog).toHaveAccessibleName('Delete 1 item from orders?');
-    expect(text(within(dialog).getByRole('heading', { name: 'Delete 1 item from orders?', exact: true }))).toBe(
+    expect(text(within(dialog).getByRole('heading', { name: 'Delete 1 item from orders?' }))).toBe(
       'Delete 1 item from orders?',
     );
     const list = within(dialog).getByRole('list');
@@ -462,7 +458,7 @@ describe('"Delete" and its dialog', () => {
     select(3, 1);
     const dialog = await openDialog(2, 'Delete 2 items');
     expect(dialog).toHaveAccessibleName('Delete 2 items from orders?');
-    expect(text(within(dialog).getByRole('heading', { name: 'Delete 2 items from orders?', exact: true }))).toBe(
+    expect(text(within(dialog).getByRole('heading', { name: 'Delete 2 items from orders?' }))).toBe(
       'Delete 2 items from orders?',
     );
     const list = within(dialog).getByRole('list');
@@ -483,10 +479,16 @@ describe('the deletes and their report', () => {
         : undefined,
     );
     await openOrders({ ...A, status: { S: 'open' } }, { ...B, status: { S: 'open' } }, { ...C, status: { S: 'open' } });
-    const target = itemsTable().findFilterSlot()?.findSelect();
+    const target = itemsTable()
+      .findFilterSlot()
+      ?.findAllFormFields()
+      .find((field) => field.findLabel()?.getElement().textContent === 'Table or index')
+      ?.findControl()
+      ?.findSelect();
+    expect(target).toBeDefined();
     target?.openDropdown();
     target?.selectOptionByValue('by-status');
-    fireEvent.click(screen.getByRole('button', { name: 'Run', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() => {
       expect(engine.of('Scan').at(-1)?.body).toMatchObject({ IndexName: 'by-status' });
       expect(rows()).toHaveLength(3);

@@ -1620,21 +1620,21 @@ describe('item actions', () => {
   ])('returns focus to $opener after clean dismissal or confirmed discard', async ({ opener, heading: name }) => {
     engine.on('GetItem', () => ok({ Item: C1 }));
     await openTable(ORDERS, [C1, C2]);
-    const button = within(tabContent()).getByRole('button', { name: opener, exact: true });
+    const button = within(tabContent()).getByRole('button', { name: opener });
     await userEvent.click(button);
-    const clean = await screen.findByRole('dialog', { name, exact: true });
-    await userEvent.click(within(clean).getByRole('button', { name: 'Cancel', exact: true }));
+    const clean = await screen.findByRole('dialog', { name });
+    await userEvent.click(within(clean).getByRole('button', { name: 'Cancel' }));
     expect(clean).not.toBeInTheDocument();
     expect(button).toHaveFocus();
 
     await userEvent.click(button);
-    const dirty = await screen.findByRole('dialog', { name, exact: true });
-    fireEvent.change(within(dirty).getByRole('textbox', { name: 'Item', exact: true }), {
+    const dirty = await screen.findByRole('dialog', { name });
+    fireEvent.change(within(dirty).getByRole('textbox', { name: 'Item' }), {
       target: { value: 'draft' },
     });
-    await userEvent.click(within(dirty).getByRole('button', { name: 'Close dialog', exact: true }));
-    const discard = await screen.findByRole('dialog', { name: 'Discard what you entered?', exact: true });
-    await userEvent.click(within(discard).getByRole('button', { name: 'Discard', exact: true }));
+    await userEvent.click(within(dirty).getByRole('button', { name: 'Close dialog' }));
+    const discard = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+    await userEvent.click(within(discard).getByRole('button', { name: 'Discard' }));
     expect(dirty).not.toBeInTheDocument();
     expect(discard).not.toBeInTheDocument();
     expect(button).toHaveFocus();
@@ -1658,23 +1658,20 @@ describe('item actions', () => {
       const c3 = order('c3', 3);
       const creating = operation === 'PutItem';
       if (creating) {
-        fireEvent.click(within(tabContent()).getByRole('button', { name: 'Create item', exact: true }));
-        const dialog = await screen.findByRole('dialog', { name: 'Create item in orders', exact: true });
-        fireEvent.change(within(dialog).getByRole('textbox', { name: 'Item', exact: true }), {
+        fireEvent.click(within(tabContent()).getByRole('button', { name: 'Create item' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Create item in orders' });
+        fireEvent.change(within(dialog).getByRole('textbox', { name: 'Item' }), {
           target: { value: JSON.stringify(c3) },
         });
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Save', exact: true }));
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
       } else {
-        fireEvent.click(within(tabContent()).getByRole('checkbox', { name: `Select item with ${key}`, exact: true }));
-        fireEvent.click(within(tabContent()).getByRole('button', { name: `Delete item with ${key}`, exact: true }));
-        const dialog = await screen.findByRole('dialog', { name: 'Delete 1 item from orders?', exact: true });
-        fireEvent.change(
-          within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.', exact: true }),
-          {
-            target: { value: 'delete' },
-          },
-        );
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Delete', exact: true }));
+        fireEvent.click(within(tabContent()).getByRole('checkbox', { name: `Select item with ${key}` }));
+        fireEvent.click(within(tabContent()).getByRole('button', { name: `Delete item with ${key}` }));
+        const dialog = await screen.findByRole('dialog', { name: 'Delete 1 item from orders?' });
+        fireEvent.change(within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.' }), {
+          target: { value: 'delete' },
+        });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
       }
       await waitFor(() => {
         expect(engine.of('Scan')).toHaveLength(2);
@@ -2053,31 +2050,26 @@ describe('the filter', () => {
     fireEvent.click(
       within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', {
         name: 'Create item',
-        exact: true,
       }),
     );
-    const editor = await screen.findByRole('dialog', { name: 'Create item in orders', exact: true });
-    fireEvent.change(within(editor).getByRole('textbox', { name: 'Item', exact: true }), {
+    const editor = await screen.findByRole('dialog', { name: 'Create item in orders' });
+    fireEvent.change(within(editor).getByRole('textbox', { name: 'Item' }), {
       target: { value: JSON.stringify({ customer: { S: 'c3' }, placed: { N: '3' } }, null, 2) },
     });
-    fireEvent.click(within(editor).getByRole('button', { name: 'Save', exact: true }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
     await readAgain(50);
 
     itemsTable().findRowSelectionArea(1)?.click();
     fireEvent.click(
       within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', {
         name: 'Delete item with partition key customer = "c1", sort key placed = 1',
-        exact: true,
       }),
     );
-    const dialog = await screen.findByRole('dialog', { name: 'Delete 1 item from orders?', exact: true });
-    fireEvent.change(
-      within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.', exact: true }),
-      {
-        target: { value: 'delete' },
-      },
-    );
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete', exact: true }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete 1 item from orders?' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.' }), {
+      target: { value: 'delete' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await readAgain(50);
   });
 });

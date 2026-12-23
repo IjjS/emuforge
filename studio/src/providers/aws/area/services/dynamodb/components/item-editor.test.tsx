@@ -302,7 +302,7 @@ async function expectRows(expected: string[][]) {
 function itemsButton(name: string): HTMLElement {
   const header = itemsTable().findHeaderSlot()?.getElement();
   expect(header).toBeDefined();
-  return within(header as HTMLElement).getByRole('button', { name, exact: true });
+  return within(header as HTMLElement).getByRole('button', { name });
 }
 
 function isDisabled(element: Element): boolean {
@@ -336,10 +336,7 @@ const EDIT_EDITOR = 'Edit item with partition key customer = "ann", sort key pla
 const DISCARD = 'Discard what you entered?';
 
 function findEditor() {
-  return (
-    screen.queryByRole('dialog', { name: CREATE_EDITOR, exact: true }) ??
-    screen.queryByRole('dialog', { name: EDIT_EDITOR, exact: true })
-  );
+  return screen.queryByRole('dialog', { name: CREATE_EDITOR }) ?? screen.queryByRole('dialog', { name: EDIT_EDITOR });
 }
 
 function modal() {
@@ -349,7 +346,7 @@ function modal() {
 }
 
 function dialogButton(name: string): HTMLElement {
-  return within(modal()).getByRole('button', { name, exact: true });
+  return within(modal()).getByRole('button', { name });
 }
 
 function textarea() {
@@ -378,9 +375,9 @@ function openRow(row: number) {
 }
 
 async function openedEditor(header: string) {
-  const dialog = await screen.findByRole('dialog', { name: header, exact: true });
-  expect(text(within(dialog).getByRole('heading', { name: header, exact: true }))).toBe(header);
-  const item = within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: 'Item', exact: true });
+  const dialog = await screen.findByRole('dialog', { name: header });
+  expect(text(within(dialog).getByRole('heading', { name: header }))).toBe(header);
+  const item = within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: 'Item' });
   await waitFor(() => {
     expect(item).toHaveFocus();
   });
@@ -473,7 +470,7 @@ async function dismiss(dialog: HTMLElement, method: Dismissal) {
   } else if (method === 'backdrop') {
     await userEvent.click(dialog);
   } else {
-    await userEvent.click(within(dialog).getByRole('button', { name: method, exact: true }));
+    await userEvent.click(within(dialog).getByRole('button', { name: method }));
   }
 }
 
@@ -495,7 +492,7 @@ describe.each([
       const untouched = await open();
       await dismiss(untouched.dialog, method);
       expect(untouched.dialog).not.toBeInTheDocument();
-      expect(screen.queryByRole('dialog', { name: DISCARD, exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: DISCARD })).not.toBeInTheDocument();
 
       const { dialog, item } = await open();
       const initial = item.value;
@@ -503,7 +500,7 @@ describe.each([
       fireEvent.change(item, { target: { value: draft } });
       for (const keep of ['Keep editing', 'Close', 'Escape'] as const) {
         await dismiss(dialog, method);
-        const question = await screen.findByRole('dialog', { name: DISCARD, exact: true });
+        const question = await screen.findByRole('dialog', { name: DISCARD });
         await waitFor(() => {
           expect(question).toContainElement(document.activeElement as HTMLElement);
         });
@@ -516,13 +513,13 @@ describe.each([
       fireEvent.change(item, { target: { value: initial } });
       await dismiss(dialog, method);
       expect(dialog).not.toBeInTheDocument();
-      expect(screen.queryByRole('dialog', { name: DISCARD, exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: DISCARD })).not.toBeInTheDocument();
 
       const dirty = await open();
       fireEvent.change(dirty.item, { target: { value: 'different text' } });
       await dismiss(dirty.dialog, method);
-      const question = await screen.findByRole('dialog', { name: DISCARD, exact: true });
-      await userEvent.click(within(question).getByRole('button', { name: 'Discard', exact: true }));
+      const question = await screen.findByRole('dialog', { name: DISCARD });
+      await userEvent.click(within(question).getByRole('button', { name: 'Discard' }));
       expect(dirty.dialog).not.toBeInTheDocument();
       expect(question).not.toBeInTheDocument();
       expect(engine.of('PutItem')).toHaveLength(0);
@@ -600,7 +597,7 @@ describe('Save, checked before sending', () => {
       item.focus();
       await dismiss(dialog, method);
       expect(dialog).toBeInTheDocument();
-      expect(screen.queryByRole('dialog', { name: DISCARD, exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: DISCARD })).not.toBeInTheDocument();
     }
 
     answer(ok({}));
@@ -684,7 +681,7 @@ describe('Save, answered', () => {
     expect(flashItems()).toEqual([]);
     expect(isDisabled(dialogButton('Save'))).toBe(false);
     await dismiss(modal(), 'Cancel');
-    const question = await screen.findByRole('dialog', { name: DISCARD, exact: true });
+    const question = await screen.findByRole('dialog', { name: DISCARD });
     await dismiss(question, 'Keep editing');
     expect(textarea().getTextareaValue()).toBe(entered);
     expect(textarea().findNativeTextarea().getElement()).toHaveFocus();
@@ -711,7 +708,7 @@ describe('Save, answered', () => {
     expect(textarea().getTextareaValue()).toBe(entered);
     expect(engine.items.get('orders')).toEqual([]);
     await dismiss(modal(), 'Close dialog');
-    const question = await screen.findByRole('dialog', { name: DISCARD, exact: true });
+    const question = await screen.findByRole('dialog', { name: DISCARD });
     await dismiss(question, 'Keep editing');
     expect(textarea().getTextareaValue()).toBe(entered);
     expect(textarea().findNativeTextarea().getElement()).toHaveFocus();

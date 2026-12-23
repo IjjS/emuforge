@@ -115,7 +115,7 @@ it('opens the editor for the item whose sort key has two spaces', async () => {
   expect(button).toHaveAccessibleName(`Edit item with ${twoSpaceKey}`);
   await userEvent.click(button);
   const heading = `Edit item with ${twoSpaceKey} in items`;
-  const dialog = await screen.findByRole('dialog', { name: heading, exact: true });
+  const dialog = await screen.findByRole('dialog', { name: heading });
   expect(dialog).toHaveRole('dialog');
   expect(dialog).toHaveAccessibleName(heading);
   expect(vi.mocked(getItem)).toHaveBeenCalledExactlyOnceWith(
@@ -125,7 +125,7 @@ it('opens the editor for the item whose sort key has two spaces', async () => {
     twoSpaceItem,
     expect.any(AbortSignal),
   );
-  const field = within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: 'Item', exact: true });
+  const field = within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: 'Item' });
   assert(field);
   expect(field).toHaveRole('textbox');
   expect(field).toHaveAccessibleName('Item');
@@ -176,24 +176,20 @@ it('names the selected item beside the actions and clears that summary for a mul
   const header = itemsTable.findHeaderSlot()?.getElement();
   assert(header);
   const actions = within(header);
-  expect(actions.getByRole('button', { name: 'Delete', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  expect(actions.getByRole('button', { name: 'Delete' })).toHaveAttribute('aria-disabled', 'true');
 
-  const first = screen.getByRole('checkbox', { name: `Select item with ${singleSpaceKey}`, exact: true });
-  const second = screen.getByRole('checkbox', { name: `Select item with ${twoSpaceKey}`, exact: true });
+  const first = screen.getByRole('checkbox', { name: `Select item with ${singleSpaceKey}` });
+  const second = screen.getByRole('checkbox', { name: `Select item with ${twoSpaceKey}` });
   await userEvent.click(first);
-  expect(actions.getByRole('button', { name: `Delete item with ${singleSpaceKey}`, exact: true })).toHaveTextContent(
-    'Delete item',
-  );
+  expect(actions.getByRole('button', { name: `Delete item with ${singleSpaceKey}` })).toHaveTextContent('Delete item');
   expect(header).toHaveTextContent(`Selected item with ${singleSpaceKey}`);
 
   await userEvent.click(second);
-  expect(actions.getByRole('button', { name: 'Delete 2 items', exact: true })).toHaveTextContent('Delete 2 items');
+  expect(actions.getByRole('button', { name: 'Delete 2 items' })).toHaveTextContent('Delete 2 items');
   expect(header).not.toHaveTextContent('Selected item with');
 
   await userEvent.click(first);
-  expect(actions.getByRole('button', { name: `Delete item with ${twoSpaceKey}`, exact: true })).toHaveTextContent(
-    'Delete item',
-  );
+  expect(actions.getByRole('button', { name: `Delete item with ${twoSpaceKey}` })).toHaveTextContent('Delete item');
   expect(header).toHaveTextContent(`Selected item with ${twoSpaceKey}`);
   expect(first).not.toBeChecked();
   expect(second).toBeChecked();
