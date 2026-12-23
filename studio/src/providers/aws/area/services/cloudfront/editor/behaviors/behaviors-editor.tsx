@@ -21,6 +21,7 @@ import {
 } from '../../choices/sources';
 import { FixedField, TextField } from '../origins/fields';
 import { withField } from '../origins/origins-draft';
+import { preserveStartingEmpty } from '../settings/settings-draft';
 import { AssociationsEditor } from './associations-editor';
 import {
   addPathBehavior,
@@ -146,7 +147,12 @@ function BehaviorFields<T extends DefaultCacheBehavior>({
             value={field === 'FieldLevelEncryptionId' && behavior[field] === '' ? undefined : behavior[field]}
             error={errors[field]}
             optional
-            onChange={(value) => change(field, value)}
+            onChange={(value) =>
+              change(
+                field,
+                field === 'FieldLevelEncryptionId' ? preserveStartingEmpty(value, draft.starting?.[field]) : value,
+              )
+            }
           />
         ))}
       </ColumnLayout>
