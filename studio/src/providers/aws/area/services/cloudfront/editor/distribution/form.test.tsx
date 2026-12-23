@@ -597,7 +597,8 @@ it('builds a full replacement from the versioned read and preserves masked, dupl
   const firstHeaders = present(screen.getAllByRole('button', { name: 'Custom headers' })[0], 'first origin headers');
   fireEvent.click(firstHeaders);
   expect(button('Show value for header 1')).toBeInTheDocument();
-  expect(screen.queryByDisplayValue('stored-header-value')).not.toBeInTheDocument();
+  expect(screen.getByDisplayValue('stored-header-value')).toHaveAttribute('type', 'password');
+  expect(screen.queryByText('stored-header-value')).not.toBeInTheDocument();
   enter('Comment', CHANGED);
   press('Save changes');
   expect(writeInput(UpdateDistributionCommand)).toStrictEqual({
