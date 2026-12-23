@@ -104,7 +104,8 @@ function expectNoCloudFrontReads() {
 
 it('opens the CloudFront landing with its introduction and one built resource in the ordered group', async () => {
   renderApp('/aws');
-  fireEvent.click(await screen.findByRole('link', { name: 'Amazon CloudFront' }));
+  const services = await screen.findByRole('list', { name: 'Services' });
+  fireEvent.click(within(services).getByRole('link', { name: 'Amazon CloudFront' }));
   expect(await screen.findByRole('heading', { name: 'Amazon CloudFront', level: 1 })).toBeInTheDocument();
   expect(
     screen.getByText('Use CloudFront to configure distributions and submit invalidations for cached paths.'),
@@ -130,12 +131,15 @@ it.each(deferred)(
     expect(router.state.location.pathname).toBe(`${CLOUDFRONT_PATH}/${path}`);
     const main = screen.getByRole('main');
     expect(within(main).getByText(operation)).toBeInTheDocument();
-    if (parent) {
-      expect(within(main).getByText('Listed inside')).toBeInTheDocument();
-      expect(within(main).getByText(parent)).toBeInTheDocument();
-    } else {
-      expect(within(main).queryByText('Listed inside')).not.toBeInTheDocument();
-    }
+    const details = present(createWrapper(main).findKeyValuePairs(), 'Entry metadata');
+    const metadata = details
+      .findItems()
+      .map((item) => [item.findLabel()?.getElement().textContent, item.findValue()?.getElement().textContent]);
+    expect(metadata).toEqual([
+      ['Resource kind', label],
+      ['Listed by', operation],
+      ...(parent === undefined ? [] : [['Listed inside', parent]]),
+    ]);
     expect(within(main).getByRole('link', { name: `Go to ${parent ?? 'CloudFront'}` })).toHaveAttribute(
       'href',
       parentPath === undefined ? CLOUDFRONT_PATH : `${CLOUDFRONT_PATH}/${parentPath}`,
@@ -404,7 +408,12 @@ it.each([
 });
 
 function refusal(status: number, code = 'SyntaxError', message?: string) {
-  return { name: code, message, $metadata: { httpStatusCode: status } };
+  return {
+    name: code,
+    message,
+    $metadata: { httpStatusCode: status },
+    ...(code === 'SyntaxError' ? {} : { $fault: status < 500 ? 'client' : 'server' }),
+  };
 }
 
 it('recognizes a reported NoSuchDistribution as the missing parent, without treating all 404s as absence', async () => {
