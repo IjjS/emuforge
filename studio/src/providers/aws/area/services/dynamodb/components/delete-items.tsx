@@ -15,6 +15,13 @@ import { useDeleteItems } from '../queries';
 // The Flashbar reports how many were deleted and, one item each, every one that failed with its key and the code and
 // message as they came. The page of items is read again either way.
 
+/** Keep names and values together inside the formatted identity, including quoted strings and their escapes. */
+export function ItemIdentityText({ identity }: { identity: string }) {
+  // Capture quoted tokens, bare names and unquoted values. Keep each comma with the value before it.
+  const parts = identity.split(/("(?:[^"\\]|\\.)*",?|[^\s]+(?= = )|(?<= = )[^,]+,?)/gu);
+  return parts.map((part, index) => (index % 2 === 1 ? <ValueText key={index} kind="name" value={part} /> : part));
+}
+
 export interface DeleteItemsDialogProps {
   /** The table's name. */
   table: string;
@@ -113,7 +120,12 @@ export function DeleteItemsDialog({ table, keys, items, engineOrigin, onDeleted,
   return (
     <ConfirmDialog
       visible={items !== undefined}
-      header={count === 1 ? `Delete 1 item from ${table}?` : `Delete ${String(count)} items from ${table}?`}
+      header={
+        <>
+          {count === 1 ? 'Delete 1 item from ' : `Delete ${String(count)} items from `}
+          <ValueText kind="name" value={`${table}?`} />
+        </>
+      }
       body={
         <>
           {count === 1
@@ -122,7 +134,7 @@ export function DeleteItemsDialog({ table, keys, items, engineOrigin, onDeleted,
           <Box variant="span" display="block" margin={{ top: 'xs' }} nativeAttributes={{ role: 'list' }}>
             {items?.map((item) => (
               <Box variant="span" display="block" key={itemKeyId(item, keys)} nativeAttributes={{ role: 'listitem' }}>
-                <ValueText kind="name" value={itemIdentity(item, keys)} />
+                <ItemIdentityText identity={itemIdentity(item, keys)} />
               </Box>
             ))}
           </Box>

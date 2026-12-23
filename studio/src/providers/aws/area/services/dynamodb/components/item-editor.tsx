@@ -16,6 +16,7 @@ import { CONDITION_FAILED, keyOfItem, NO_SUCH_ITEM, OPERATIONS, type Item, type 
 import { itemIdentity } from '../item-identity';
 import { itemText, newItemText, parseItem } from '../item-json';
 import { useOpenItem, usePutItem } from '../queries';
+import { ItemIdentityText } from './delete-items';
 import { keysOf } from './items-explorer';
 
 // The item editor of S2's "Items" tab (issue 496, design.md task 3): one dialog for "Create item" and for an item
@@ -133,10 +134,13 @@ function EditorDialog({ table, engineOrigin, editing, onClose }: EditorDialogPro
         size="large"
         header={
           mode === 'create' ? (
-            `Create item in ${table.name}`
+            <>
+              Create item in <ValueText kind="name" value={table.name} />
+            </>
           ) : (
             <>
-              Edit item with <ValueText kind="name" value={editing.identity} /> in {table.name}
+              Edit item with <ItemIdentityText identity={editing.identity} /> in{' '}
+              <ValueText kind="name" value={table.name} />
             </>
           )
         }
