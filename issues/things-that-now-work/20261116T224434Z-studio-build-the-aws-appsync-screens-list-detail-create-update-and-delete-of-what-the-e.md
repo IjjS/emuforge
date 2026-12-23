@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: studio|appsync|service-screens
-Issue-Check-Ids:
+Issue-Check-Ids: studio.appsync-list studio.appsync-create studio.appsync-change studio.appsync-delete studio.appsync-restart studio.appsync-request-list studio.appsync-request-list-next studio.appsync-request-get studio.appsync-request-get-missing studio.appsync-request-tags studio.appsync-request-tags-gone studio.appsync-request-tag studio.appsync-request-retag studio.appsync-request-tag-refused studio.appsync-request-untag studio.appsync-request-untag-gone studio.appsync-request-delete studio.appsync-request-delete-gone studio.appsync-request-roles studio.appsync-request-roles-next studio.appsync-request-functions studio.appsync-request-functions-next studio.appsync-request-pools studio.appsync-request-pools-next studio.appsync-request-create-minimal studio.appsync-request-create-merged studio.appsync-request-create-iam studio.appsync-request-create-oidc studio.appsync-request-create-lambda studio.appsync-request-create-refused studio.appsync-request-update-retain studio.appsync-request-update-iam studio.appsync-request-update-oidc studio.appsync-request-update-lambda studio.appsync-request-update-clear studio.appsync-request-update-odd studio.appsync-request-update-gone studio.appsync-request-create-pool studio.appsync-request-create-function-minimal studio.appsync-request-create-issuer-minimal studio.appsync-request-update-pool studio.appsync-request-update-partial-clear studio.appsync-request-untag-absent
 Issue-Commit: a90c718db39c8be1555ceb5aa4d341463e7341fb
 
 # Build the AWS AppSync screens: list, detail, create, update and delete of what the emulator holds
