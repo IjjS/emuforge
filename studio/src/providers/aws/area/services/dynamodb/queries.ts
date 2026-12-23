@@ -171,8 +171,6 @@ export interface TableListing {
   tables: Table[] | undefined;
   /** Why the shown page could not be read; `undefined` while it is read or once it is. */
   failure: RequestFailure | undefined;
-  /** Identifies a failed attempt, even when multiple attempts return the same failure. */
-  failureAttempt: string | undefined;
   /** A read of the shown page is in flight. */
   loading: boolean;
   /** `undefined` while no page of this listing has been read. */
@@ -444,6 +442,8 @@ export interface ItemExploration {
   items: Item[] | undefined;
   /** Why the shown page could not be read; `undefined` while it is read or once it is. */
   failure: RequestFailure | undefined;
+  /** Identifies a failed attempt, even when multiple attempts return the same failure. */
+  failureAttempt: string | undefined;
   /** A read of the shown page is in flight and none of it is shown. */
   loading: boolean;
   /** The shown page, from 1. */
