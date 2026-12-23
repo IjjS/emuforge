@@ -16,6 +16,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { EngineCommandSessionRefusal } from '../../../../../../lib/aws/engine-session';
 import { preloadArea } from '../../../../../../test/area-preload';
 import { connectedTo, FakeEngine, present, renderApp } from '../../../../../../test/home-test-kit';
 import { creationDateText } from '../../../components/format-date';
@@ -260,7 +261,11 @@ it.each([
 ] as const)('links the header distribution ID to its encoded detail route from %s', async (path, role, name) => {
   const { router } = renderApp(path);
   await screen.findByRole(role, { name });
-  const description = screen.getByText('Distribution ID', { selector: 'p' });
+  const description = present(
+    createWrapper().findContentLayout()?.findHeader()?.findHeader()?.findDescription(),
+    'invalidation header description',
+  ).getElement();
+  expect(description).toHaveTextContent(`Distribution ID ${ID}`);
   const link = within(description).getByRole('link', { name: ID });
   const target = `${DISTRIBUTIONS_PATH}/DIST%2F%252F`;
   expect(link).toHaveAttribute('href', target);
@@ -316,6 +321,23 @@ it.each([
     await screen.findByText(EMPTY);
     expect(listBatches).toHaveBeenCalledTimes(2);
   }
+  expect(createBatch).not.toHaveBeenCalled();
+});
+
+it.each([
+  [LIST, 'link'],
+  [CREATE, 'button'],
+] as const)('applies staging mode on Refresh and replaces creation with guidance at %s', async (path, role) => {
+  renderApp(path);
+  expect(await screen.findByRole(role, { name: 'Create invalidation' })).toBeInTheDocument();
+  if (path === LIST) await screen.findByText(EMPTY);
+  getParent.mockResolvedValueOnce(parent(ID, { ...config, Staging: true }));
+  press('Refresh');
+  expect(await screen.findByText(GUIDANCE)).toBeInTheDocument();
+  expect(screen.getByText('This is a staging distribution.')).toBeInTheDocument();
+  expect(screen.queryByRole(role, { name: 'Create invalidation' })).not.toBeInTheDocument();
+  expect(getParent.mock.calls.map(([input]) => input)).toEqual([{ Id: ID }, { Id: ID }]);
+  if (path === LIST) expect(await screen.findByText(EMPTY)).toBeInTheDocument();
   expect(createBatch).not.toHaveBeenCalled();
 });
 
@@ -447,6 +469,16 @@ it('returns to the parent list for a specifically missing batch', async () => {
   expect(screen.getByRole('main')).toHaveTextContent(`Invalidation ${BATCH} was not found in your local emulator.`);
 });
 
+it('shows a session refusal carrying NoSuchInvalidation as a read failure', async () => {
+  getBatch.mockRejectedValueOnce(
+    new EngineCommandSessionRefusal(refusal(401, 'NoSuchInvalidation', 'The engine refused the session.')),
+  );
+  renderApp(DETAIL);
+  expect(await screen.findByText('Could not load invalidation.')).toBeInTheDocument();
+  expect(screen.getByRole('main')).toHaveTextContent('NoSuchInvalidation: The engine refused the session.');
+  expect(screen.queryByRole('link', { name: 'Go to Invalidations' })).not.toBeInTheDocument();
+});
+
 it.each([LIST, DETAIL])(
   'returns to Distributions if the parent disappears before the child read at %s',
   async (path) => {
@@ -549,6 +581,12 @@ describe.each(readCases)(
       if (kind === 'unavailable') {
         expect(main).toHaveTextContent(operation);
         expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+        if (operation === 'ListInvalidations') {
+          expect(button('Refresh')).toBeDisabled();
+          press('Refresh');
+          expect(getParent).toHaveBeenCalledTimes(1);
+          expect(listBatches).toHaveBeenCalledTimes(1);
+        }
       }
       if (kind === 'unreadable refusal') expect(main).not.toHaveTextContent('Invented decoder reason');
       expect(screen.queryByRole('link', { name: 'Go to Invalidations' })).not.toBeInTheDocument();
@@ -626,13 +664,14 @@ it('returns to the scoped list immediately when path edits are reverted', async 
 it('requires at least one path and rejects a blank path row', async () => {
   await openCreate();
   press('Create invalidation');
-  expect(screen.getByText('Enter a path.')).toBeInTheDocument();
+  const editor = present(createWrapper().findAttributeEditor(), 'paths editor');
+  expect(editor.findRow(1)?.findField(1)?.findError()?.getElement()).toHaveTextContent(/^Enter a path\.$/u);
   press('Remove path 1');
   press('Create invalidation');
-  const editor = present(createWrapper().findAttributeEditor(), 'paths editor');
   expect(editor.findRows()).toHaveLength(0);
   expect(screen.getByText('Review the fields with errors.')).toBeInTheDocument();
-  expect(screen.getAllByText('Enter at least one path.').length).toBeGreaterThan(0);
+  const pathsError = createWrapper().findForm()?.findContent()?.findFormField()?.findError()?.getElement();
+  expect(pathsError).toHaveTextContent(/^Enter at least one path\.$/u);
   expect(createBatch).not.toHaveBeenCalled();
 });
 
@@ -711,12 +750,18 @@ it('announces pending, disables resubmission and sends only one request', async 
   await openCreate();
   enter('/pending');
   const form = present(field().closest('form'), 'invalidation form');
+  const announcement = present(
+    createWrapper().findContentLayout()?.findContent().find('[aria-live="polite"][aria-atomic="true"]'),
+    'invalidation live region',
+  ).getElement();
+  expect(announcement).toBeEmptyDOMElement();
   act(() => {
     fireEvent.submit(form);
     fireEvent.submit(form);
   });
   expect(createBatch).toHaveBeenCalledTimes(1);
-  expect(screen.getAllByText('Saving…').length).toBeGreaterThan(0);
+  expect(announcement).toHaveTextContent(/^Saving…$/u);
+  expect(button('Create invalidation')).toHaveAttribute('aria-disabled', 'true');
   await act(() => pending.resolve(batch(CREATED)));
   expect(await heading(CREATED)).toBeInTheDocument();
 });

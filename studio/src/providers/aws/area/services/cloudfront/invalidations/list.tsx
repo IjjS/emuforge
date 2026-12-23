@@ -128,6 +128,7 @@ function LoadedListView({
           title="Invalidations"
           id={listing.parentMissing ? undefined : id}
           onRefresh={onRefresh}
+          refreshDisabled={listing.failure?.kind === 'not-implemented'}
           action={
             distribution.standard && (
               <Button href={createInvalidationPath(id)} onFollow={follow} variant="primary">
