@@ -40,14 +40,22 @@ export function validationFeedback(fields: HTMLElement) {
 export function revealError({ field, message }: NonNullable<ReturnType<typeof validationFeedback>>) {
   if (message.closest('[inert]')) return false;
 
-  const control = [...field.querySelectorAll<HTMLElement>('input, select, textarea, button[aria-haspopup]')].find(
+  const controls = [...field.querySelectorAll<HTMLElement>('input, select, textarea, button')].filter(
     (item) =>
       item.closest(`[${LABEL_SLOT}], [${ERROR_SLOT}]`) === field &&
-      item.getAttribute('aria-describedby')?.split(/\s+/).includes(message.id) &&
+      !item.closest('[inert], [hidden]') &&
       !item.matches(':disabled, [aria-disabled="true"], [readonly], [aria-readonly="true"], [type="hidden"]'),
   );
+  const control =
+    controls.find((item) => item.getAttribute('aria-describedby')?.split(/\s+/).includes(message.id)) ??
+    controls.find((item) => item.matches('button'));
   control?.focus({ preventScroll: true });
-  const target = control === field.ownerDocument.activeElement ? control : message;
+  let target = control;
+  if (!target || target !== field.ownerDocument.activeElement) {
+    message.tabIndex = -1;
+    message.focus({ preventScroll: true });
+    target = message;
+  }
   target.scrollIntoView?.({ block: 'center' });
   return true;
 }

@@ -518,30 +518,86 @@ it('shows a nested validation error and retains field limits before and after va
   expect(write).not.toHaveBeenCalled();
 });
 
-it('scrolls to the origin list error on each empty Create without moving focus to the locked target', async () => {
+it('focuses the Add origin button on each empty Create without moving focus to the locked target', async () => {
   const { router } = await openCreate();
   const scrolled = vi.fn();
   const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
   try {
     const submit = button('Create distribution');
+    const add = button('Add origin');
     await userEvent.click(submit);
     await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
-    expect(scrolled.mock.contexts[0]).toHaveTextContent('Use 1 to 100 origins.');
+    expect(scrolled.mock.contexts[0]).toBe(add);
+    expect(screen.getAllByText('Use 1 to 100 origins.')[0]).toBeVisible();
     expect(formFeedback()).toHaveTextContent('5 fields need attention. First: Origins.');
     expect(select('Target origin or origin group').findTrigger().getElement()).toBeDisabled();
-    expect(submit).toHaveFocus();
+    expect(add).toHaveFocus();
 
     await userEvent.click(submit);
     await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(2));
-    expect(scrolled.mock.contexts[1]).toHaveTextContent('Use 1 to 100 origins.');
-    expect(submit).toHaveFocus();
+    expect(scrolled.mock.contexts[1]).toBe(add);
+    expect(add).toHaveFocus();
     expect(router.state.location.pathname).toBe(CREATE_DISTRIBUTION_PATH);
     expect(write).not.toHaveBeenCalled();
   } finally {
     if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor);
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   }
+});
+
+it('keeps a revealed Edit origin expanded and focused throughout keyboard repair', async () => {
+  const { router } = await openEdit();
+  const user = userEvent.setup();
+  const row = button('Origin 1');
+  const domain = input('Origin domain');
+  await user.clear(domain);
+  await user.click(row);
+  expect(row).toHaveAttribute('aria-expanded', 'false');
+
+  await user.click(button('Save changes'));
+  await waitFor(() => expect(domain).toHaveFocus());
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  expect(formFeedback()).toHaveTextContent('1 field needs attention. First: Origin 1, Origin domain.');
+
+  await user.keyboard('repaired.example.test');
+  expect(domain).toHaveValue('repaired.example.test');
+  expect(domain).toHaveFocus();
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  expect(field('Origin domain').findError()).toBeNull();
+  expect(router.state.location.pathname).toBe(EDIT);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('focuses Add signer for an empty signer list on Save', async () => {
+  const { router } = await openEdit();
+  choose('Trusted signers', 'true');
+  await userEvent.click(button('Save changes'));
+  await waitFor(() => expect(button('Add signer')).toHaveFocus());
+  expect(formFeedback()).toHaveTextContent('1 field needs attention. First: Default behavior, Trusted signer entries.');
+  expect(router.state.location.pathname).toBe(EDIT);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('focuses the list error message on Save when the list control is disabled', async () => {
+  const headers = Array.from({ length: 11 }, (_, index) => ({ HeaderName: `X-Test-${index}`, HeaderValue: 'test' }));
+  readConfig.mockResolvedValueOnce(
+    configResponse({
+      ...snapshot,
+      Origins: {
+        Quantity: 1,
+        Items: [{ ...origin, CustomHeaders: { Quantity: headers.length, Items: headers } }],
+      },
+    }),
+  );
+  const { router } = await openEdit();
+  enter('Comment', CHANGED);
+  await userEvent.click(button('Save changes'));
+  await waitFor(() => expect(document.activeElement).toHaveTextContent('Use up to 10 custom headers.'));
+  expect(document.activeElement).toHaveAttribute('tabindex', '-1');
+  expect(button('Add header')).toBeDisabled();
+  expect(router.state.location.pathname).toBe(EDIT);
+  expect(write).not.toHaveBeenCalled();
 });
 
 it('focuses renamed references in display order on repeat Save after collapsed rows reopen', async () => {
