@@ -233,7 +233,11 @@ function refusal(status: number, code = 'SyntaxError', message?: string) {
 }
 
 function hold() {
-  return Promise.withResolvers<unknown>();
+  let resolve!: (value: unknown) => void;
+  const promise = new Promise<unknown>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
 }
 
 beforeEach(() => {
@@ -279,7 +283,7 @@ function section(title: string) {
 }
 
 function details() {
-  const pairs = present(section('Details').findKeyValuePairs(), 'Distribution identity');
+  const pairs = present(createWrapper(section('Details').getElement()).findKeyValuePairs(), 'Distribution identity');
   return new Map(pairs.findItems().map((pair) => [pair.findLabel()?.getElement().textContent, pair.findValue()]));
 }
 
@@ -633,7 +637,7 @@ async function openDelete() {
   fireEvent.click(trigger);
   const dialog = await screen.findByRole('dialog', { name: 'Delete distribution' });
   const modal = present(createWrapper().findModal(), 'Delete distribution dialog');
-  const input = present(modal.findInput(), 'Confirmation input');
+  const input = present(createWrapper(modal.findContent().getElement()).findInput(), 'Confirmation input');
   const confirm = within(present(modal.findFooter(), 'Confirmation footer').getElement()).getByRole('button', {
     name: 'Delete',
   });
