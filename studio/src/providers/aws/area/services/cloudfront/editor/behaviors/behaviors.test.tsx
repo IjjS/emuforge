@@ -407,6 +407,14 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
       },
     });
     openPath(true);
+    const allowedMethods = field('Allowed methods').getElement();
+    const clearAllowed = screen.getByRole('button', { name: 'Clear allowed methods' });
+    const cachedMethods = field('Cached methods').getElement();
+    const clearCached = screen.getByRole('button', { name: 'Clear cached methods' });
+    expect(allowedMethods.compareDocumentPosition(clearAllowed)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(clearAllowed.compareDocumentPosition(cachedMethods)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(cachedMethods.compareDocumentPosition(clearCached)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
     click('Clear forwarded values');
     click('Clear allowed methods');
     choose('gRPC', '');
