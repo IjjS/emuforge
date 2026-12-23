@@ -252,7 +252,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
                   loadingText="Saving…"
                   disabled={conflict || blocked || unchangedEdit}
                   disabledReason={blocked ? `${operation} is not implemented by the emulator.` : undefined}
-                  ariaDescribedby={showUnchangedReason ? unchangedReasonId : undefined}
+                  {...(showUnchangedReason && { ariaDescribedby: unchangedReasonId })}
                 >
                   {edit === undefined ? 'Create distribution' : 'Save changes'}
                 </Button>
