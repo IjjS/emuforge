@@ -404,7 +404,7 @@ function Request({ table, explorer, formRef, onRun }: RequestProps) {
 function useItemsStickyOffset(header: RefObject<HTMLDivElement | null>, readable: boolean) {
   const [offset, setOffset] = useState<number>();
   useLayoutEffect(() => {
-    if (!readable) return;
+    if (!readable || typeof ResizeObserver === 'undefined') return;
     const tools = header.current?.parentElement;
     if (tools === undefined || tools === null) return;
     const narrow = window.matchMedia?.('(max-width: 688px)');
