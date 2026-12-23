@@ -10,6 +10,7 @@ import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
+import { useTableListing } from '../queries';
 
 // DynamoDB's table page, S2, rendered inside the area's layout as Studio's frame renders the area, against a fake
 // engine behind the page's `fetch` that answers DynamoDB's JSON 1.0 protocol (issue 496, test-criteria.md, "Unit s3 —
@@ -236,6 +237,7 @@ const USERS = table('users', {
 
 class Connection {
   value: AreaConnection = { result: undefined, engineOrigin: undefined };
+  generation = 0;
   private readonly listeners = new Set<() => void>();
 
   readonly subscribe = (listener: () => void) => {
@@ -254,6 +256,12 @@ class Connection {
         listener();
       }
     });
+  }
+
+  changeTarget() {
+    this.generation += 1;
+    const port = EMULATOR_PORT + this.generation;
+    this.set({ kind: 'connected', checkedAt: Date.now(), emulator: { port, endpoint: `https://127.0.0.1:${port}` } });
   }
 }
 
@@ -280,7 +288,17 @@ let engine: FakeEngine;
 let connection: Connection;
 let engineOrigin: string;
 
-function AreaWithStudioProps() {
+function ConcurrentListing({ endpoint }: { endpoint: string | undefined }) {
+  const listing = useTableListing({ endpoint, connected: true, search: '', pageSize: 25 });
+  return (
+    <output aria-label="Concurrent listing">
+      {listing.tables?.map(({ name, partitionKey }) => `${name}: ${partitionKey?.name ?? ''}`).join(', ') ??
+        'Loading list'}
+    </output>
+  );
+}
+
+function AreaWithStudioProps({ readListing }: { readListing: boolean }) {
   const { pathname } = useLocation();
   const [seen, setSeen] = useState({ pathname, changes: 0 });
   const current = useSyncExternalStore(connection.subscribe, connection.get);
@@ -290,13 +308,17 @@ function AreaWithStudioProps() {
     setSeen({ pathname, changes });
   }
   return (
-    <AwsArea
-      headerSelector="#top-bar"
-      onPageTitle={() => undefined}
-      onContentTarget={() => undefined}
-      routeChanges={changes}
-      connection={current}
-    />
+    <>
+      {readListing && <ConcurrentListing endpoint={current.engineOrigin} />}
+      <AwsArea
+        headerSelector="#top-bar"
+        onPageTitle={() => undefined}
+        onContentTarget={() => undefined}
+        routeChanges={changes}
+        targetGeneration={connection.generation}
+        connection={current}
+      />
+    </>
   );
 }
 
@@ -324,11 +346,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path = '/aws/dynamodb/tables/table/orders') {
+function open(path = '/aws/dynamodb/tables/table/orders', readListing = false) {
   const router = createMemoryRouter(
     [
       { path: '/', element: <p>Studio&apos;s Home</p> },
-      { path: '/aws/*', element: <AreaWithStudioProps /> },
+      { path: '/aws/*', element: <AreaWithStudioProps readListing={readListing} /> },
     ],
     { initialEntries: [path] },
   );
@@ -373,8 +395,8 @@ function showTab(id: 'items' | 'details') {
 }
 
 /** "Table details" as label and value text, in their order. */
-function details(): [string, string][] {
-  const pairs = createWrapper(tabContent()).findKeyValuePairs();
+function details(wrapper = createWrapper(tabContent())): [string, string][] {
+  const pairs = wrapper.findKeyValuePairs();
   return (pairs?.findItems() ?? []).map((item) => [
     text(item.findLabel()?.getElement() ?? document.createElement('i')),
     text(item.findValue()?.getElement() ?? document.createElement('i')),
@@ -507,6 +529,259 @@ async function openTable(description: Description = ORDERS, items: WireItem[] = 
   });
   return opened;
 }
+
+function holdAnswer() {
+  let release: (answer: Answer) => void = () => undefined;
+  const answer = new Promise<Answer>((resolve) => {
+    release = resolve;
+  });
+  return { answer, release: (value: Answer) => act(() => release(value)) };
+}
+
+describe('the first table reading after creation', () => {
+  const CREATE = '/aws/dynamodb/tables/create';
+  const ADDRESS = '/aws/dynamodb/tables/table/orders';
+  const FLASH = 'Table orders is being created.';
+  const CREATED = table('orders', {
+    TableStatus: 'CREATING',
+    KeySchema: [
+      { AttributeName: 'returned-pk', KeyType: 'HASH' },
+      { AttributeName: 'returned-sk', KeyType: 'RANGE' },
+    ],
+    AttributeDefinitions: [
+      { AttributeName: 'returned-pk', AttributeType: 'B' },
+      { AttributeName: 'returned-sk', AttributeType: 'N' },
+    ],
+  });
+
+  async function submit() {
+    await screen.findByRole('heading', { level: 1, name: 'Create table' });
+    fireEvent.change(screen.getByRole('textbox', { name: /^Table name/ }), { target: { value: 'orders' } });
+    fireEvent.change(screen.getByRole('textbox', { name: /^Partition key/ }), { target: { value: 'form-pk' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create table' }));
+    await screen.findByText(FLASH);
+  }
+
+  function expectOrdinaryLoading() {
+    expect(screen.getByText('Loading table')).toBeInTheDocument();
+    expect(PAGE.findKeyValuePairs()).toBeNull();
+    expect(PAGE.findTabs()).toBeNull();
+  }
+
+  it.each([
+    {
+      description: CREATED,
+      status: 'Creating',
+      sort: 'returned-sk (N)',
+      key: 'returned-pk (B)',
+      capacity: 'On-demand',
+    },
+    {
+      description: table('orders', {
+        TableStatus: 'ACTIVE',
+        BillingModeSummary: undefined,
+        ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 7 },
+      }),
+      status: 'Active',
+      sort: '-',
+      key: 'pk (S)',
+      capacity: 'Provisioned (5 read, 7 write)',
+    },
+  ])('shows the returned $status and $capacity summary while both reads are pending', async (scenario) => {
+    const { description, status, sort, key, capacity } = scenario;
+    const describe = holdAnswer();
+    const ttl = holdAnswer();
+    engine.on('CreateTable', () => ok({ TableDescription: description }));
+    engine.on('DescribeTable', () => describe.answer);
+    engine.on('DescribeTimeToLive', () => ttl.answer);
+    open(CREATE);
+
+    await submit();
+    await waitFor(() => {
+      expect(engine.of('DescribeTable').map(({ body }) => body)).toEqual([{ TableName: 'orders' }]);
+      expect(engine.of('DescribeTimeToLive').map(({ body }) => body)).toEqual([{ TableName: 'orders' }]);
+    });
+    expect(h1()).toHaveTextContent('orders');
+    expect(details(PAGE)).toEqual([
+      ['Status', status],
+      ['Partition key', key],
+      ['Sort key', sort],
+      ['Capacity mode', capacity],
+    ]);
+    expect(PAGE.findTabs()).toBeNull();
+    expect(engine.of('Scan')).toHaveLength(0);
+    expect(engine.of('Query')).toHaveLength(0);
+  });
+
+  it.each(['list first', 'detail first'] as const)(
+    'uses each real reading when its response arrives (%s)',
+    async (order) => {
+      const describe = holdAnswer();
+      const ttl = holdAnswer();
+      const list = holdAnswer();
+      engine.on('CreateTable', () => ok({ TableDescription: CREATED }));
+      engine.on('ListTables', () => (engine.of('ListTables').length === 1 ? ok({ TableNames: [] }) : list.answer));
+      engine.on('DescribeTable', () => (engine.of('DescribeTable').length === 1 ? describe.answer : undefined));
+      engine.on('DescribeTimeToLive', () => ttl.answer);
+      engine.hold(USERS, table('orders'));
+      open(CREATE, true);
+      const listing = screen.getByRole('status', { name: 'Concurrent listing' });
+      await waitFor(() => expect(listing).toBeEmptyDOMElement());
+      await submit();
+      await waitFor(() => {
+        expect(engine.of('ListTables')).toHaveLength(2);
+        expect(engine.of('DescribeTable')).toHaveLength(1);
+        expect(engine.of('DescribeTimeToLive')).toHaveLength(1);
+      });
+
+      async function resolveList() {
+        list.release(ok({ TableNames: ['orders', 'users'] }));
+        await waitFor(() => expect(listing).toHaveTextContent('orders: pk, users: pk'));
+        expect(listing).not.toHaveTextContent('returned-pk');
+      }
+
+      if (order === 'list first') {
+        await resolveList();
+        expect(details(PAGE)).toContainEqual(['Partition key', 'returned-pk (B)']);
+        ttl.release(ok({ TimeToLiveDescription: { TimeToLiveStatus: 'ENABLED', AttributeName: 'expiry' } }));
+      }
+      describe.release(ok({ Table: ORDERS }));
+      if (order === 'detail first') {
+        expect(details(PAGE)).toContainEqual(['Partition key', 'returned-pk (B)']);
+        ttl.release(ok({ TimeToLiveDescription: { TimeToLiveStatus: 'ENABLED', AttributeName: 'expiry' } }));
+      }
+      await screen.findByRole('tab', { name: 'Details' });
+      showTab('details');
+      expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+      expect(details()).toContainEqual(['Time to live', 'On: expiry']);
+      if (order === 'detail first') {
+        await resolveList();
+        expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+      }
+      expect(screen.queryByText('returned-pk (B)')).toBeNull();
+      expect(screen.getByText(FLASH)).toBeInTheDocument();
+      expect(engine.of('DescribeTable')).toHaveLength(3);
+      expect(engine.of('DescribeTimeToLive')).toHaveLength(1);
+    },
+  );
+
+  it('continues reading a real Creating table to Active without reloading', async () => {
+    const first = holdAnswer();
+    const active = holdAnswer();
+    engine.hold(ORDERS);
+    engine.on('CreateTable', () => ok({ TableDescription: CREATED }));
+    engine.on('DescribeTable', () => (engine.of('DescribeTable').length === 1 ? first.answer : active.answer));
+    open(CREATE);
+    await submit();
+    expect(engine.of('Scan')).toHaveLength(0);
+
+    first.release(ok({ Table: { ...ORDERS, TableStatus: 'CREATING' } }));
+    await screen.findByText('The table is being created. Its items can be read once it is active.');
+    showTab('details');
+    expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+    expect(details()).toContainEqual(['Status', 'Creating']);
+    await waitFor(() => expect(engine.of('DescribeTable')).toHaveLength(2));
+    expect(engine.of('Scan')).toHaveLength(0);
+
+    active.release(ok({ Table: ORDERS }));
+    await waitFor(() => expect(details()).toContainEqual(['Status', 'Active']));
+    await waitFor(() => expect(engine.of('Scan')).toHaveLength(1));
+    expect(screen.getByText(FLASH)).toBeInTheDocument();
+  });
+
+  it.each(['missing', 'failed'] as const)('replaces the preview when the first real reading is %s', async (outcome) => {
+    const first = holdAnswer();
+    const retry = holdAnswer();
+    engine.hold(ORDERS);
+    engine.on('CreateTable', () => ok({ TableDescription: CREATED }));
+    engine.on('DescribeTable', () => (engine.of('DescribeTable').length === 1 ? first.answer : retry.answer));
+    const { router } = open(CREATE);
+    await submit();
+    expect(details(PAGE)).toContainEqual(['Status', 'Creating']);
+
+    if (outcome === 'missing') {
+      first.release(refused(400, 'ResourceNotFoundException', 'gone'));
+      await waitFor(() => expect(document.body).toHaveTextContent('No table named orders'));
+      expect(PAGE.findKeyValuePairs()).toBeNull();
+      const content = PAGE.findContentLayout()?.getElement() as HTMLElement;
+      expect(within(content).getByRole('link', { name: 'Tables' })).toHaveAttribute('href', '/aws/dynamodb/tables');
+      expect(engine.of('Scan')).toHaveLength(0);
+    } else {
+      first.release(refused(400, 'ValidationException', 'cannot describe this table'));
+      const retryButton = await screen.findByRole('button', { name: 'Retry' });
+      expect(PAGE.findContentLayout()?.getElement()).toHaveTextContent(
+        'ValidationException: cannot describe this table',
+      );
+      expect(PAGE.findKeyValuePairs()).toBeNull();
+      fireEvent.click(retryButton);
+      expectOrdinaryLoading();
+      retry.release(ok({ Table: ORDERS }));
+      await screen.findByRole('tab', { name: 'Details' });
+      showTab('details');
+      expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+    }
+    expect(router.state.location.pathname).toBe(ADDRESS);
+    expect(screen.getByText(FLASH)).toBeInTheDocument();
+  });
+
+  it.each([undefined, { TableName: 'orders' }, { ...CREATED, TableName: 'different' }])(
+    'loads ordinarily after a successful create with an unusable description (%j)',
+    async (description) => {
+      engine.on('CreateTable', () => ok({ TableDescription: description }));
+      engine.on('DescribeTable', () => holdAnswer().answer);
+      open(CREATE);
+      await submit();
+      expectOrdinaryLoading();
+    },
+  );
+
+  it('loads ordinarily on a direct address', async () => {
+    engine.on('DescribeTable', () => holdAnswer().answer);
+    open(ADDRESS);
+    await screen.findByText('Loading table');
+    expectOrdinaryLoading();
+    expect(screen.queryByText(FLASH)).toBeNull();
+  });
+
+  it.each(['another table and back', 'reload', 'target change'] as const)(
+    'retires the pending summary on %s and ignores the old answer',
+    async (change) => {
+      const old = holdAnswer();
+      const current = holdAnswer();
+      engine.hold(ORDERS);
+      engine.on('CreateTable', () => ok({ TableDescription: CREATED }));
+      engine.on('DescribeTable', () => (engine.of('DescribeTable').length === 1 ? old.answer : current.answer));
+      const { router, unmount } = open(CREATE);
+      await submit();
+      await waitFor(() => expect(engine.of('DescribeTable')).toHaveLength(1));
+      expect(details(PAGE)).toContainEqual(['Status', 'Creating']);
+
+      if (change === 'another table and back') {
+        await act(() => router.navigate('/aws/dynamodb/tables/table/different'));
+        expect(h1()).toHaveTextContent('different');
+        expectOrdinaryLoading();
+        await act(() => router.navigate(ADDRESS));
+      } else if (change === 'reload') {
+        unmount();
+        open(ADDRESS);
+      } else {
+        connection.changeTarget();
+      }
+      await screen.findByText('Loading table');
+      expectOrdinaryLoading();
+      expect(screen.queryByText(FLASH)).toBeNull();
+
+      old.release(ok({ Table: CREATED }));
+      await waitFor(() => expect(engine.of('DescribeTable').length).toBeGreaterThan(1));
+      expectOrdinaryLoading();
+      expect(engine.of('Scan')).toHaveLength(0);
+      current.release(ok({ Table: ORDERS }));
+      await screen.findByRole('tab', { name: 'Details' });
+      showTab('details');
+      expect(details()).toContainEqual(['Partition key', 'customer (S)']);
+    },
+  );
+});
 
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1172,6 +1447,54 @@ describe('"Delete table"', () => {
       expect(document.body.textContent).toContain('Table orders is being deleted.');
     });
   });
+
+  it('explains protection, permits an exact match and displays the real refusal', async () => {
+    const { router } = await openTable(USERS);
+    engine.on('DeleteTable', () => refused(400, 'ValidationException', 'Deletion protection is enabled.'));
+
+    fireEvent.click(headerButton('Delete table'));
+    const beforeCancel = await screen.findByRole('dialog', { name: 'Delete users?' });
+    const warning = createWrapper(beforeCancel).findAlert();
+    expect(warning?.findContent().getElement()).toHaveTextContent(
+      'Deletion protection is on for users. The emulator refuses to delete it while it is on. ' +
+        'To turn off deletion protection, use a tool connected to your local emulator to call UpdateTable with DeletionProtectionEnabled set to false.',
+    );
+    fireEvent.click(within(beforeCancel).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(engine.of('DeleteTable')).toHaveLength(0);
+
+    fireEvent.click(headerButton('Delete table'));
+    const opened = await screen.findByRole('dialog', { name: 'Delete users?' });
+    expect(PAGE.findModal()?.getElement()).toBe(opened);
+    const dialog = within(opened);
+    const confirm = dialog.getByRole('button', { name: 'Delete' });
+    const name = dialog.getByRole('textbox', { name: 'To confirm, type “users” in the field.' });
+    fireEvent.change(name, { target: { value: 'Users' } });
+    expect(isDisabled(confirm)).toBe(true);
+    fireEvent.change(name, { target: { value: 'users' } });
+    expect(isDisabled(confirm)).toBe(false);
+    fireEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(PAGE.findFlashbar()?.getElement()).toHaveTextContent(
+        'ValidationException: Deletion protection is enabled.',
+      );
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(engine.of('DeleteTable').map(({ body }) => body)).toEqual([{ TableName: 'users' }]);
+    expect(engine.of('UpdateTable')).toHaveLength(0);
+    expect(router.state.location.pathname).toBe('/aws/dynamodb/tables/table/users');
+    expect(screen.queryByText('Table users is being deleted.')).toBeNull();
+  });
+
+  it.each([false, undefined])('omits guidance when protection is %s', async (protection) => {
+    await openTable({ ...ORDERS, DeletionProtectionEnabled: protection });
+
+    fireEvent.click(headerButton('Delete table'));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete orders?' });
+    expect(createWrapper(dialog).findAlert()).toBeNull();
+    expect(dialog).not.toHaveTextContent('UpdateTable');
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1184,6 +1507,10 @@ function addCondition() {
 
 function conditionInput(label: string): HTMLInputElement {
   return within(tabContent()).getByRole('textbox', { name: label });
+}
+
+function politeMessages(message: string): Element[] {
+  return [...tabContent().querySelectorAll('[aria-live="polite"] > span')].filter((node) => text(node) === message);
 }
 
 function typeCondition(label: string, value: string) {
@@ -1241,6 +1568,148 @@ function onFiltered(operation: string, answer: (body: Record<string, unknown>) =
 const C1 = order('c1', 1, { status: { S: 'open' } });
 const C2 = order('c2', 2, { status: { S: 'closed' } });
 
+describe('the page counter', () => {
+  it.each([
+    { operation: 'Scan', filtered: false },
+    { operation: 'Query', filtered: false },
+    { operation: 'Scan', filtered: true },
+    { operation: 'Query', filtered: true },
+  ])(
+    '$operation with filtered=$filtered counts displayed items and describes its own continuation',
+    async ({ operation, filtered }) => {
+      await openTable(ORDERS, [C1, C2]);
+      const first = holdAnswer();
+      const last = holdAnswer();
+      const key = keyOf(C1, ORDERS);
+      engine.on(operation, (body) => ('ExclusiveStartKey' in body ? last.answer : first.answer));
+      if (operation === 'Query') {
+        segment('Query');
+        type('customer (String)', 'c1');
+      }
+      if (filtered) {
+        addCondition();
+        typeCondition('Attribute name, condition 1', 'status');
+      }
+      const label = `${operation} of orders${filtered ? ', filtered by 1 condition' : ''}`;
+      const more = 'Another page can be requested.';
+      run();
+      await waitFor(() => {
+        expect(itemsTable().findLoadingText()).not.toBeNull();
+        expect(heading()).toBe(label);
+        expect(headerText()).not.toContain(more);
+      });
+
+      first.release(filteredPage(filtered ? [] : [C1], 25, key));
+      await waitFor(() => {
+        expect(heading()).toBe(`${label} (${filtered ? '0' : '1'}+)`);
+        expect(headerText()).toContain(more);
+      });
+      fireEvent.click(nextPage());
+      last.release(filteredPage([], 0));
+      await waitFor(() => {
+        expect(heading()).toBe(`${label} (0)`);
+        expect(headerText()).not.toContain(more);
+      });
+      expect(engine.of(operation).at(-1)?.body).toMatchObject({ ExclusiveStartKey: key });
+    },
+  );
+});
+
+describe('item actions', () => {
+  const key = 'partition key customer = "c1", sort key placed = 1';
+
+  it.each([
+    { opener: 'Create item', heading: 'Create item in orders' },
+    { opener: `Edit item with ${key}`, heading: `Edit item with ${key} in orders` },
+  ])('returns focus to $opener after clean dismissal or confirmed discard', async ({ opener, heading: name }) => {
+    engine.on('GetItem', () => ok({ Item: C1 }));
+    await openTable(ORDERS, [C1, C2]);
+    const button = within(tabContent()).getByRole('button', { name: opener });
+    await userEvent.click(button);
+    const clean = await screen.findByRole('dialog', { name });
+    await userEvent.click(within(clean).getByRole('button', { name: 'Cancel' }));
+    expect(clean).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    await userEvent.click(button);
+    const dirty = await screen.findByRole('dialog', { name });
+    fireEvent.change(within(dirty).getByRole('textbox', { name: 'Item' }), {
+      target: { value: 'draft' },
+    });
+    await userEvent.click(within(dirty).getByRole('button', { name: 'Close dialog' }));
+    const discard = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+    await userEvent.click(within(discard).getByRole('button', { name: 'Discard' }));
+    expect(dirty).not.toBeInTheDocument();
+    expect(discard).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(engine.of('PutItem')).toHaveLength(0);
+  });
+
+  it.each([
+    { operation: 'PutItem', itemReadFirst: true },
+    { operation: 'PutItem', itemReadFirst: false },
+    { operation: 'DeleteItem', itemReadFirst: true },
+    { operation: 'DeleteItem', itemReadFirst: false },
+  ])(
+    '$operation keeps its success after both refreshes (items first=$itemReadFirst)',
+    async ({ operation, itemReadFirst }) => {
+      await openTable(ORDERS, [C1, C2]);
+      const itemRead = holdAnswer();
+      const detailRead = holdAnswer();
+      engine.on('Scan', () => itemRead.answer);
+      engine.on('DescribeTable', () => detailRead.answer);
+      engine.on(operation, () => ok({}));
+      const c3 = order('c3', 3);
+      const creating = operation === 'PutItem';
+      if (creating) {
+        fireEvent.click(within(tabContent()).getByRole('button', { name: 'Create item' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Create item in orders' });
+        fireEvent.change(within(dialog).getByRole('textbox', { name: 'Item' }), {
+          target: { value: JSON.stringify(c3) },
+        });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      } else {
+        fireEvent.click(within(tabContent()).getByRole('checkbox', { name: `Select item with ${key}` }));
+        fireEvent.click(within(tabContent()).getByRole('button', { name: `Delete item with ${key}` }));
+        const dialog = await screen.findByRole('dialog', { name: 'Delete 1 item from orders?' });
+        fireEvent.change(within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.' }), {
+          target: { value: 'delete' },
+        });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      }
+      await waitFor(() => {
+        expect(engine.of('Scan')).toHaveLength(2);
+        expect(engine.of('DescribeTable')).toHaveLength(2);
+      });
+      const rows = creating ? [C1, C2, c3] : [C2];
+      const answerItems = () => itemRead.release(ok({ Items: rows }));
+      const answerDetails = () => detailRead.release(ok({ Table: ORDERS }));
+      if (itemReadFirst) {
+        await answerItems();
+        await answerDetails();
+      } else {
+        await answerDetails();
+        await answerItems();
+      }
+      const message = creating ? 'Item created in orders.' : `Item with ${key} deleted from orders.`;
+      await waitFor(() => {
+        expect(PAGE.findFlashbar()?.getElement()).toHaveTextContent(message);
+      });
+      await expectFirstCells(creating ? ['S c1', 'S c2', 'S c3'] : ['S c2']);
+      expect(engine.of(operation).map(({ body }) => body)).toEqual([
+        creating
+          ? {
+              TableName: 'orders',
+              Item: c3,
+              ConditionExpression: 'attribute_not_exists(#pk)',
+              ExpressionAttributeNames: { '#pk': 'customer' },
+            }
+          : { TableName: 'orders', Key: keyOf(C1, ORDERS) },
+      ]);
+    },
+  );
+});
+
 describe('the filter', () => {
   it('conditions added and not run: the request sent before, the heading and the rows unchanged', async () => {
     await openTable(ORDERS, [C1, C2]);
@@ -1279,6 +1748,44 @@ describe('the filter', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(engine.of('Scan')).toHaveLength(1);
     expect(engine.of('Query')).toHaveLength(0);
+  });
+
+  it('focuses the first error on each Run, in key order and then in condition order', async () => {
+    await openTable(BLOBS);
+    segment('Query');
+    choose('Sort key condition', 'between');
+    addCondition();
+    addCondition();
+    chooseCondition('Comparison, condition 1', 'between');
+    chooseCondition('Type, condition 1', 'B');
+    typeCondition('Value, condition 1', 'not base64');
+    typeCondition('Upper bound, condition 1', 'also invalid');
+
+    for (const name of ['id (Binary)', 'part (Binary)', 'part (Binary), upper bound']) {
+      run();
+      expect(errorOf(name)).toContain('Enter a value for');
+      expect(conditionInput(name)).toHaveFocus();
+      expect(engine.of('Query')).toHaveLength(0);
+      type(name, 'AQI=');
+    }
+    for (const [name, correction] of [
+      ['Attribute name, condition 1', 'data'],
+      ['Value, condition 1', 'AQI='],
+      ['Upper bound, condition 1', 'AwQ='],
+      ['Attribute name, condition 2', 'status'],
+    ] as const) {
+      run();
+      expect(conditionInput(name)).toHaveAttribute('aria-invalid', 'true');
+      expect(conditionInput(name)).toHaveFocus();
+      expect(engine.of('Query')).toHaveLength(0);
+      typeCondition(name, correction);
+    }
+
+    onFiltered('Query', () => filteredPage([], 0));
+    run();
+    await waitFor(() => expect(heading()).toBe('Query of blobs, filtered by 2 conditions (0)'));
+    expect(engine.of('Scan')).toHaveLength(1);
+    expect(engine.of('Query')).toHaveLength(1);
   });
 
   it('"Run" with one condition, then two: the filtered heading; for a query "Query of"; for an index its name', async () => {
@@ -1388,18 +1895,92 @@ describe('the filter', () => {
       await filtered([filteredPage([], 25, LAST), filteredPage([], 1, LAST)]);
       await expectSlot([
         'No matching items on this page',
-        'None of the 25 items this page read matches the filter. More items remain: go to the next page.',
+        'None of the 25 items this page read matches the filter. Another page can be requested.',
       ]);
       expect(isDisabled(nextPage())).toBe(false);
 
       fireEvent.click(nextPage());
       await expectSlot([
         'No matching items on this page',
-        'The 1 item this page read does not match the filter. More items remain: go to the next page.',
+        'The 1 item this page read does not match the filter. Another page can be requested.',
       ]);
       expect(engine.of('Scan').at(-1)?.body).toMatchObject({ ExclusiveStartKey: LAST, FilterExpression: '#f0 = :f0' });
       expect(isDisabled(nextPage())).toBe(false);
     });
+
+    it.each(['Scan', 'Query'] as const)(
+      '%s: both next-page actions reuse the same applied request',
+      async (operation) => {
+        const laterKey = { customer: { S: 'c1' }, placed: { N: '2' }, status: { S: 'open' } };
+        const firstKey = { customer: { S: 'c1' }, placed: { N: '1' }, status: { S: 'open' } };
+        await openTable();
+        onFiltered(operation, (body) => {
+          const key = body['ExclusiveStartKey'] as WireItem | undefined;
+          if (key === undefined) {
+            return filteredPage([], 7, firstKey);
+          }
+          if (key['placed']?.N === '1') {
+            return filteredPage([C1], 1, laterKey);
+          }
+          return filteredPage([], operation === 'Scan' ? 0 : 2);
+        });
+        choose('Table or index', 'by-status');
+        if (operation === 'Query') {
+          segment('Query');
+          type('status (String)', 'open');
+        }
+        addCondition();
+        typeCondition('Attribute name, condition 1', 'total');
+        typeCondition('Value, condition 1', 'applied');
+        run();
+        const firstPage = [
+          'No matching items on this page',
+          'None of the 7 items this page read matches the filter. Another page can be requested.',
+        ];
+        await expectSlot(firstPage);
+        const firstRequest = engine.of(operation).at(-1)?.body;
+        expect(firstRequest).toEqual({
+          TableName: 'orders',
+          IndexName: 'by-status',
+          Limit: 25,
+          ...(operation === 'Query' ? { KeyConditionExpression: '#pk = :pk' } : {}),
+          FilterExpression: '#f0 = :f0',
+          ExpressionAttributeNames: { ...(operation === 'Query' ? { '#pk': 'status' } : {}), '#f0': 'total' },
+          ExpressionAttributeValues: {
+            ...(operation === 'Query' ? { ':pk': { S: 'open' } } : {}),
+            ':f0': { S: 'applied' },
+          },
+        });
+        typeCondition('Value, condition 1', 'draft');
+        choose('Table or index', '');
+
+        async function takeNext(button: HTMLButtonElement) {
+          const count = engine.of(operation).length;
+          fireEvent.click(button);
+          await expectFirstCells(['S c1']);
+          const sent = engine
+            .of(operation)
+            .slice(count)
+            .map((request) => request.body);
+          expect(sent).toEqual([{ ...firstRequest, ExclusiveStartKey: firstKey }]);
+          return sent;
+        }
+
+        const inline = await takeNext(within(slot()).getByRole('button', { name: 'Next page' }));
+        itemsTable().findPagination()?.findPreviousPageButton().click();
+        await expectSlot(firstPage);
+        expect(await takeNext(nextPage())).toEqual(inline);
+        fireEvent.click(nextPage());
+        const final =
+          operation === 'Scan'
+            ? ['No more items']
+            : ['No more matching items', 'None of the 2 items this page read matches the filter.'];
+        await expectSlot(final, ['Another page can be requested.']);
+        expect(within(slot()).queryByRole('button', { name: 'Next page' })).toBeNull();
+        expect(isDisabled(nextPage())).toBe(true);
+        expect(heading()).toBe(`${operation} of by-status, filtered by 1 condition (0)`);
+      },
+    );
 
     it('no key on page 1 of a scan: "No item of {target} matches the filter."', async () => {
       await filtered([filteredPage([], 10)]);
@@ -1583,31 +2164,28 @@ describe('the filter', () => {
     await readAgain(50);
 
     fireEvent.click(
-      within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', { name: 'Create item' }),
+      within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', {
+        name: 'Create item',
+      }),
     );
-    const editor = await waitFor(() => {
-      const found = PAGE.findModal();
-      expect(found).not.toBeNull();
-      return found as NonNullable<typeof found>;
+    const editor = await screen.findByRole('dialog', { name: 'Create item in orders' });
+    fireEvent.change(within(editor).getByRole('textbox', { name: 'Item' }), {
+      target: { value: JSON.stringify({ customer: { S: 'c3' }, placed: { N: '3' } }, null, 2) },
     });
-    editor
-      .findContent()
-      .findTextarea()
-      ?.setTextareaValue(JSON.stringify({ customer: { S: 'c3' }, placed: { N: '3' } }, null, 2));
-    fireEvent.click(within(editor.getElement()).getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
     await readAgain(50);
 
     itemsTable().findRowSelectionArea(1)?.click();
     fireEvent.click(
-      within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', { name: 'Delete' }),
+      within(itemsTable().findHeaderSlot()?.getElement() as HTMLElement).getByRole('button', {
+        name: 'Delete item with partition key customer = "c1", sort key placed = 1',
+      }),
     );
-    const dialog = await waitFor(() => {
-      const found = PAGE.findModal();
-      expect(found).not.toBeNull();
-      return found as NonNullable<typeof found>;
+    const dialog = await screen.findByRole('dialog', { name: 'Delete 1 item from orders?' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'To confirm, type “delete” in the field.' }), {
+      target: { value: 'delete' },
     });
-    fireEvent.change(within(dialog.getElement()).getByRole('textbox'), { target: { value: 'delete' } });
-    fireEvent.click(within(dialog.getElement()).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await readAgain(50);
   });
 });
@@ -1655,6 +2233,30 @@ describe('the fields and the last run (issue 512, critique final r1)', () => {
     expect(text(requestForm())).toContain(CHANGED);
   });
 
+  it('announces the changed state once per entry, including after applying another run', async () => {
+    await openTable(ORDERS, [C1]);
+    onFiltered('Scan', () => filteredPage([C1], 1));
+    addCondition();
+    typeCondition('Attribute name, condition 1', 'status');
+    run();
+    await expectFirstCells(['S c1']);
+    expect(politeMessages(CHANGED)).toEqual([]);
+
+    typeCondition('Value, condition 1', 'x');
+    expect(politeMessages(CHANGED)).toHaveLength(1);
+    const [first] = politeMessages(CHANGED);
+    typeCondition('Value, condition 1', 'xy');
+    expect(politeMessages(CHANGED)).toHaveLength(1);
+    expect(politeMessages(CHANGED)[0]).toBe(first);
+
+    run();
+    await expectFirstCells(['S c1']);
+    expect(politeMessages(CHANGED)).toEqual([]);
+    typeCondition('Value, condition 1', 'xyz');
+    expect(politeMessages(CHANGED)).toHaveLength(1);
+    expect(politeMessages(CHANGED)[0]).not.toBe(first);
+  });
+
   it('every condition removed while a filter is applied: "No conditions. Run to show every item read." and the changed status', async () => {
     await openTable(ORDERS, [C1, C2]);
     expect(text(requestForm())).toContain('No conditions. Every item read is shown.');
@@ -1674,30 +2276,62 @@ describe('the fields and the last run (issue 512, critique final r1)', () => {
     expect(heading()).toBe('Scan of orders, filtered by 1 condition (1)');
   });
 
-  it('a refused filtered read: its action is "Run", which runs the request as the fields now hold it', async () => {
-    await openTable(ORDERS, [C1]);
-    onFiltered('Scan', (body) =>
-      JSON.stringify(body['ExpressionAttributeValues']).includes('abc')
-        ? refused(400, 'ValidationException', 'The parameter cannot be converted to a numeric value: abc')
-        : filteredPage([C1], 1),
-    );
-    addCondition();
-    typeCondition('Attribute name, condition 1', 'total');
-    chooseCondition('Type, condition 1', 'N');
-    typeCondition('Value, condition 1', 'abc');
-    run();
-    await waitFor(() => {
-      expect(text(slot())).toContain('ValidationException: The parameter cannot be converted to a numeric value: abc');
-    });
-    expect(within(slot()).queryByRole('button', { name: 'Retry' })).toBeNull();
+  it.each(['Scan', 'Query'] as const)(
+    'a refused filtered %s: announces each refusal and applies the current fields',
+    async (operation) => {
+      await openTable(ORDERS, [C1]);
+      onFiltered(operation, (body) =>
+        JSON.stringify(body['ExpressionAttributeValues']).includes('abc')
+          ? refused(400, 'ValidationException', 'The parameter cannot be converted to a numeric value: abc')
+          : filteredPage([C1], 1),
+      );
+      if (operation === 'Query') {
+        segment('Query');
+        type('customer (String)', 'c1');
+      }
+      addCondition();
+      typeCondition('Attribute name, condition 1', 'total');
+      chooseCondition('Type, condition 1', 'N');
+      typeCondition('Value, condition 1', 'abc');
+      run();
+      await waitFor(() => {
+        expect(text(slot())).toContain(
+          'ValidationException: The parameter cannot be converted to a numeric value: abc',
+        );
+      });
+      expect(within(slot()).queryByRole('button', { name: 'Retry' })).toBeNull();
+      const guidance = 'Check the filter conditions and run again.';
+      const announcement = `The items could not be read. ValidationException: The parameter cannot be converted to a numeric value: abc ${guidance}`;
+      expect(within(slot()).getByText(guidance)).toBeVisible();
+      expect(politeMessages(announcement)).toHaveLength(1);
+      const [first] = politeMessages(announcement);
+      const runAgain = () => fireEvent.click(within(slot()).getByRole('button', { name: 'Run' }));
 
-    typeCondition('Value, condition 1', '10');
-    fireEvent.click(within(slot()).getByRole('button', { name: 'Run' }));
+      runAgain();
+      await waitFor(() => {
+        expect(politeMessages(announcement)).toHaveLength(1);
+        expect(politeMessages(announcement)[0]).not.toBe(first);
+      });
+      const [second] = politeMessages(announcement);
+      const attempts = engine.of(operation).length;
+      typeCondition('Attribute name, condition 1', '');
+      runAgain();
+      expect(conditionInput('Attribute name, condition 1')).toHaveFocus();
+      expect(conditionInput('Attribute name, condition 1')).toHaveAttribute('aria-invalid', 'true');
+      expect(engine.of(operation)).toHaveLength(attempts);
+      expect(politeMessages(announcement)[0]).toBe(second);
 
-    await expectFirstCells(['S c1']);
-    expect(engine.of('Scan').at(-1)?.body).toMatchObject({ ExpressionAttributeValues: { ':f0': { N: '10' } } });
-    expect(text(requestForm())).not.toContain(CHANGED);
-  });
+      typeCondition('Attribute name, condition 1', 'total');
+      typeCondition('Value, condition 1', '10');
+      runAgain();
+
+      await expectFirstCells(['S c1']);
+      expect(engine.of(operation)).toHaveLength(attempts + 1);
+      expect(engine.of(operation).at(-1)?.body).toMatchObject({ ExpressionAttributeValues: { ':f0': { N: '10' } } });
+      expect(politeMessages(announcement)).toEqual([]);
+      expect(text(requestForm())).not.toContain(CHANGED);
+    },
+  );
 
   it('a refused read without a filter keeps its "Retry"', async () => {
     engine.on('Scan', () => refused(400, 'ValidationException', 'boom'));

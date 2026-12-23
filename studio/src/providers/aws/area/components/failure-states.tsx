@@ -157,8 +157,18 @@ export function readFailureState(failure: RequestFailure, connection: AreaConnec
   }
 }
 
-/** A failed read in the place of its data, with Cloudscape's status and a "Retry". */
-export function ReadFailure({ state, onRetry }: { state: ReadFailureState; onRetry: () => void }) {
+/** A failed read in the place of its data, with Cloudscape's status and a recovery action. */
+export function ReadFailure({
+  state,
+  onRetry,
+  actionLabel = 'Retry',
+  guidance,
+}: {
+  state: ReadFailureState;
+  onRetry: () => void;
+  actionLabel?: string;
+  guidance?: ReactNode;
+}) {
   const handleFollow = useFollow();
   return (
     <Box textAlign="center" color="inherit">
@@ -169,6 +179,11 @@ export function ReadFailure({ state, onRetry }: { state: ReadFailureState; onRet
             {state.detail}
           </Box>
         )}
+        {guidance !== undefined && (
+          <Box variant="p" color="inherit">
+            {guidance}
+          </Box>
+        )}
         {state.recovery && (
           <Link href="/" onFollow={handleFollow}>
             Connection status
@@ -176,7 +191,7 @@ export function ReadFailure({ state, onRetry }: { state: ReadFailureState; onRet
         )}
       </SpaceBetween>
       <Box margin={{ top: 's' }}>
-        <Button onClick={onRetry}>Retry</Button>
+        <Button onClick={onRetry}>{actionLabel}</Button>
       </Box>
     </Box>
   );

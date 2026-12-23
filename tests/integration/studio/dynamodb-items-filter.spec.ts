@@ -22,6 +22,7 @@ import {
   expectRows,
   filteredHeading,
   filterScreen,
+  headersOf,
   itemsDirect,
   NO_CONDITIONS,
   NO_MATCHING_ITEMS,
@@ -156,6 +157,7 @@ test('studio.dynamodb-filter-a-scan-by-attribute-values', async ({ ctx, page }) 
       await run();
       await expectOrders(page, ['c1/1', 'c1/2', 'c2/1', 'c3/1'], '`status` equal to `open`');
       await expect(heading(page), 'the heading').toContainText(filteredHeading('Scan', name, 1));
+      expect(await headersOf(s.table)).toEqual(['pk', 'sk', 'status', 'bin', 'name', 'paid', 'tags', 'total']);
       await expect(s.panel.getByText(readAndMatched(10, 4), { exact: true }), 'the count line').toBeVisible();
     },
   );
@@ -169,6 +171,7 @@ test('studio.dynamodb-filter-a-scan-by-attribute-values', async ({ ctx, page }) 
       await run();
       await expectOrders(page, ['c1/2'], '`status` `open` and `total` above 10');
       await expect(heading(page), 'the heading').toContainText(filteredHeading('Scan', name, 2));
+      expect(await headersOf(s.table)).toEqual(['pk', 'sk', 'status', 'total', 'bin', 'name', 'paid']);
       await expect(s.panel.getByText(readAndMatched(10, 1), { exact: true }), 'the count line').toBeVisible();
     },
   );
@@ -321,6 +324,8 @@ test('studio.dynamodb-filter-a-query-and-a-refused-filter', async ({ ctx, page }
       expect(refusal.message, "the emulator's message").toBe(REFUSAL);
       await expect(s.panel, 'the code').toContainText('ValidationException', { timeout: 15_000 });
       await expect(s.panel, "the emulator's message").toContainText(REFUSAL);
+      await expect(s.panel).toContainText('Check the filter conditions and run again.');
+      await expect(s.failureRun).toBeEnabled();
       expect(await rowsOf(s.table), 'no item is shown').toEqual([]);
       await expect(f.name(1), 'the name still reads `sk`').toHaveValue('sk');
       await expect(f.select('Comparison', 1), 'the comparison').toContainText('Greater than');
@@ -400,6 +405,13 @@ test('studio.dynamodb-filtered-pages-say-what-they-read', async ({ ctx, page }) 
     await answered(page, 'Query', () => s.run.click(ACTION));
   };
   const next = () => answered(page, 'Query', () => s.nextPage.click(ACTION));
+  const inlineNext = () => answered(page, 'Query', () => s.inlineNext.click(ACTION));
+  const counter = async (count: string) => {
+    await expect(heading(page)).toHaveText(`${filteredHeading('Query', name, 1)} (${count})`);
+    const explanation = s.resultHeader.getByText('Another page can be requested.', { exact: true });
+    if (count.endsWith('+')) await expect(explanation).toBeVisible();
+    else await expect(explanation).toHaveCount(0);
+  };
   /** The page shown is page `n`, and it matched none of the 25 items it read while more remain. */
   const expectNoneOf25 = async (n: number) => {
     await expect(s.pageButton(n), `page ${String(n)} is the page shown`).toHaveAttribute('aria-current', 'true', {
@@ -410,11 +422,13 @@ test('studio.dynamodb-filtered-pages-say-what-they-read', async ({ ctx, page }) 
     });
     await expect(text(noneOfRead(25, true)), 'its sentence with the number read').toBeVisible();
     expect(await rowsOf(s.table), 'no item is shown').toEqual([]);
+    await counter('0+');
+    await expect(s.inlineNext).toBeEnabled();
     await expect(s.nextPage, '"Next page" is available').toBeEnabled();
   };
 
   await lines.line(
-    '"Query", `pk` `p`, the condition `kind` "Equal to" String `late`, items per page 25, "Run" → no items, "No matching items on this page" and "None of the 25 items this page read matches the filter. More items remain: go to the next page.", "Next page" available',
+    '"Query", `pk` `p`, the condition `kind` "Equal to" String `late`, items per page 25, "Run" → no items, "No matching items on this page" and "None of the 25 items this page read matches the filter. Another page can be requested.", "Next page" available',
     async () => {
       await queryOfKind('late');
       await expectNoneOf25(1);
@@ -422,23 +436,32 @@ test('studio.dynamodb-filtered-pages-say-what-they-read', async ({ ctx, page }) 
   );
 
   await lines.line(
-    '"Next page" → the same texts (page 2); "Next page" → the items `sk` 51 to 55, "10 items read, 5 match the filter.", "Next page" unavailable; back to page 1 → its texts again',
+    'Late matches, pages 1–3 → inline Next page then pagination, back to 1 then pagination and inline Next page. Both routes show (0+) on pages 1 and 2, then (5) with sk 51–55, 10 read and no next page.',
     async () => {
       await queryOfKind('late');
+      await expectNoneOf25(1);
+      const expectLate = async () => {
+        await expectRows(s.table, sks, ['N 51', 'N 52', 'N 53', 'N 54', 'N 55'], 'page 3');
+        await expect(text(readAndMatched(10, 5)), 'the count line').toBeVisible();
+        await counter('5');
+        await expect(s.nextPage, '"Next page" is unavailable').toBeDisabled();
+        await expect(s.inlineNext).toHaveCount(0);
+      };
+      await inlineNext();
+      await expectNoneOf25(2);
+      await next();
+      await expectLate();
+      await answered(page, 'Query', () => s.pageButton(1).click(ACTION));
       await expectNoneOf25(1);
       await next();
       await expectNoneOf25(2);
-      await next();
-      await expectRows(s.table, sks, ['N 51', 'N 52', 'N 53', 'N 54', 'N 55'], 'page 3');
-      await expect(text(readAndMatched(10, 5)), 'the count line').toBeVisible();
-      await expect(s.nextPage, '"Next page" is unavailable').toBeDisabled();
-      await answered(page, 'Query', () => s.pageButton(1).click(ACTION));
-      await expectNoneOf25(1);
+      await inlineNext();
+      await expectLate();
     },
   );
 
   await lines.line(
-    'Change the value to `early`, "Run" → `sk` 1 to 3 and "25 items read, 3 match the filter."; "Next page" → "No matching items on this page"; "Next page" → "No more matching items" and "None of the 10 items this page read matches the filter.", "Next page" unavailable',
+    'Change to early and Run → (3+) with sk 1–3 from 25 read. Pagination → (0+) with no matches. Inline Next page → (0) with no more matches from 10 read, disabled pagination and no inline action.',
     async () => {
       await queryOfKind('late');
       await expectNoneOf25(1);
@@ -446,10 +469,13 @@ test('studio.dynamodb-filtered-pages-say-what-they-read', async ({ ctx, page }) 
       await answered(page, 'Query', () => s.run.click(ACTION));
       await expectRows(s.table, sks, ['N 1', 'N 2', 'N 3'], 'page 1');
       await expect(text(readAndMatched(25, 3)), 'the count line').toBeVisible();
+      await counter('3+');
       await next();
       await expectNoneOf25(2);
-      await next();
+      await inlineNext();
       await expect(text(NO_MORE_MATCHING), `"${NO_MORE_MATCHING}"`).toBeVisible({ timeout: 15_000 });
+      await counter('0');
+      await expect(s.inlineNext).toHaveCount(0);
       await expect(text(noneOfRead(10, false)), 'its sentence with the number read').toBeVisible();
       expect(await rowsOf(s.table), 'no item is shown').toEqual([]);
       await expect(s.nextPage, '"Next page" is unavailable').toBeDisabled();

@@ -3,16 +3,20 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Textarea from '@cloudscape-design/components/textarea';
-import { useRef, useState, type ReactNode } from 'react';
+import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
+import { DiscardDialog } from '../../../components/discard-dialog';
 import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
+import { ValueText } from '../../../components/value-text';
 import { CONDITION_FAILED, keyOfItem, NO_SUCH_ITEM, OPERATIONS, type Item, type Table } from '../api';
+import { itemIdentity } from '../item-identity';
 import { itemText, newItemText, parseItem } from '../item-json';
 import { useOpenItem, usePutItem } from '../queries';
+import { ItemIdentityText } from './delete-items';
 import { keysOf } from './items-explorer';
 
 // The item editor of S2's "Items" tab (issue 496, design.md task 3): one dialog for "Create item" and for an item
@@ -39,7 +43,7 @@ function failureOf(error: unknown, operation: string): RequestFailure {
 }
 
 /** What the dialog edits: a new item, or the item `GetItem` returned, whose key `key` is kept. */
-type Editing = { mode: 'create'; text: string } | { mode: 'edit'; text: string; key: Item };
+type Editing = { mode: 'create'; text: string } | { mode: 'edit'; text: string; key: Item; identity: string };
 
 interface EditorDialogProps {
   table: Table;
@@ -58,9 +62,16 @@ function EditorDialog({ table, engineOrigin, editing, onClose }: EditorDialogPro
   const [error, setError] = useState<string>();
   const [failed, setFailed] = useState<FlashItem>();
   const [saving, setSaving] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [field, setField] = useState<TextareaProps.Ref | null>(null);
   // Set at the press itself, so a second press before the next render sends nothing.
   const inFlight = useRef(false);
   const { mode } = editing;
+
+  // The field mounts in the portal after the dialog opens. On "Keep editing", focus it after the question unmounts.
+  useEffect(() => {
+    if (!asking) field?.focus();
+  }, [asking, field]);
 
   const handleSave = () => {
     if (inFlight.current) {
@@ -111,59 +122,82 @@ function EditorDialog({ table, engineOrigin, editing, onClose }: EditorDialogPro
   };
 
   const handleDismiss = () => {
-    if (!inFlight.current) {
-      onClose();
-    }
+    if (inFlight.current) return;
+    if (text === editing.text) onClose();
+    else setAsking(true);
   };
 
   return (
-    <AreaModal
-      visible
-      size="large"
-      header={mode === 'create' ? 'Create item' : 'Edit item'}
-      closeAriaLabel="Close dialog"
-      onDismiss={handleDismiss}
-      footer={
-        <Box float="right">
-          <SpaceBetween direction="horizontal" size="xs">
-            <Button variant="link" disabled={saving} onClick={handleDismiss}>
-              Cancel
-            </Button>
-            <Button variant="primary" loading={saving} onClick={handleSave}>
-              Save
-            </Button>
-          </SpaceBetween>
-        </Box>
-      }
-    >
-      <SpaceBetween size="m">
-        <FormField label="Item" constraintText={EDITOR_DESCRIPTION} errorText={error} stretch>
-          <Textarea
-            value={text}
-            rows={14}
-            spellcheck={false}
-            disableBrowserAutocorrect
-            onChange={({ detail }) => {
-              setText(detail.value);
-            }}
-          />
-        </FormField>
-        {failed !== undefined && (
-          <Alert type={failed.type} header={failed.header}>
-            {failed.content}
-          </Alert>
-        )}
-      </SpaceBetween>
-    </AreaModal>
+    <>
+      <AreaModal
+        visible
+        size="large"
+        header={
+          mode === 'create' ? (
+            <>
+              Create item in <ValueText kind="name" value={table.name} />
+            </>
+          ) : (
+            <>
+              Edit item with <ItemIdentityText identity={editing.identity} /> in{' '}
+              <ValueText kind="name" value={table.name} />
+            </>
+          )
+        }
+        closeAriaLabel="Close dialog"
+        onDismiss={handleDismiss}
+        footer={
+          <Box float="right">
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button variant="link" disabled={saving} onClick={handleDismiss}>
+                Cancel
+              </Button>
+              <Button variant="primary" loading={saving} onClick={handleSave}>
+                Save
+              </Button>
+            </SpaceBetween>
+          </Box>
+        }
+      >
+        <SpaceBetween size="m">
+          <FormField label="Item" constraintText={EDITOR_DESCRIPTION} errorText={error} stretch>
+            <Textarea
+              ref={setField}
+              value={text}
+              rows={14}
+              spellcheck={false}
+              disableBrowserAutocorrect
+              onChange={({ detail }) => {
+                setText(detail.value);
+              }}
+            />
+          </FormField>
+          {failed !== undefined && (
+            <Alert type={failed.type} header={failed.header}>
+              {failed.content}
+            </Alert>
+          )}
+        </SpaceBetween>
+      </AreaModal>
+      {asking && (
+        <DiscardDialog
+          visible
+          onAnswer={(answer) => {
+            if (answer === 'discard') onClose();
+            else setAsking(false);
+          }}
+        />
+      )}
+    </>
   );
 }
 
 /** What the "Items" tab uses of the editor: its two ways in, and the dialog to render. */
 export interface ItemEditor {
   /** "Create item": the table's key attributes with empty values of their types. */
-  create: () => void;
+  create: (focusOpener: () => void) => void;
   /** Opens the item whose key `row` holds (a row of the table or of an index), read again from the table. */
-  open: (row: Item) => void;
+  open: (row: Item, focusOpener: () => void) => void;
   /** The `GetItem` of an item opened is in flight. */
   opening: boolean;
   /** The dialog, while it is open; `null` otherwise. */
@@ -179,11 +213,12 @@ export function useItemEditor(table: Table, engineOrigin: string | undefined): I
   const reading = useRef(false);
   const keys = keysOf(table, '');
 
-  const create = () => {
+  const create = (focusOpener: () => void) => {
+    focusOpener();
     setEditing({ mode: 'create', text: newItemText(keys) });
   };
 
-  const open = (row: Item) => {
+  const open = (row: Item, focusOpener: () => void) => {
     if (reading.current) {
       return;
     }
@@ -195,7 +230,13 @@ export function useItemEditor(table: Table, engineOrigin: string | undefined): I
           flash.show([noLongerThere(table.name)]);
           return;
         }
-        setEditing({ mode: 'edit', text: itemText(item, keys), key: keyOfItem(item, keys) });
+        focusOpener();
+        setEditing({
+          mode: 'edit',
+          text: itemText(item, keys),
+          key: keyOfItem(item, keys),
+          identity: itemIdentity(row, keys),
+        });
       },
       (reason: unknown) => {
         reading.current = false;

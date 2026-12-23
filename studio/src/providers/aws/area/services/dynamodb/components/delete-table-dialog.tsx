@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { ConfirmDialog } from '../../../components/confirm-dialog';
 import { actionFailureItem } from '../../../components/failure-states';
 import { usePageFlash, type FlashResult } from '../../../components/page-flash';
+import { ValueText } from '../../../components/value-text';
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import { OPERATIONS } from '../api';
 import { useDeleteTable } from '../queries';
@@ -74,7 +75,9 @@ export function DeleteTableDialog({ table, engineOrigin, onDeleted, onClose }: D
           {table?.deletionProtection === true && (
             <Box margin={{ bottom: 's' }}>
               <Alert type="warning">
-                Deletion protection is on for {name}. The emulator refuses to delete it while it is on.
+                Deletion protection is on for <ValueText kind="name" value={name} />. The emulator refuses to delete it
+                while it is on. To turn off deletion protection, use a tool connected to your local emulator to call
+                UpdateTable with DeletionProtectionEnabled set to false.
               </Alert>
             </Box>
           )}

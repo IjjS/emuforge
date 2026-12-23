@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|dynamodb.table-page|creating-during-the-emulator-hold
-Issue-Check-Ids:
+Issue-Check-Ids: studio.dynamodb-create-a-table-and-its-first-item studio.dynamodb-create-table-provisioned-and-refused studio.dynamodb-request-create-on-demand studio.dynamodb-request-create-provisioned
 Issue-Commit: 041c721196b7be93e005837f6a10ba3b9ba9a8bc
 
 # Show a new DynamoDB table as "Creating" while the emulator holds its first read

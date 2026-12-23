@@ -442,6 +442,8 @@ export interface ItemExploration {
   items: Item[] | undefined;
   /** Why the shown page could not be read; `undefined` while it is read or once it is. */
   failure: RequestFailure | undefined;
+  /** Identifies a failed attempt, even when multiple attempts return the same failure. */
+  failureAttempt: string | undefined;
   /** A read of the shown page is in flight and none of it is shown. */
   loading: boolean;
   /** The shown page, from 1. */
@@ -572,6 +574,9 @@ export function useItemExploration({ endpoint, request, run, connected }: ItemEx
     failure: failed
       ? failureOf(query.error, request?.read.kind === 'query' ? OPERATIONS.query : OPERATIONS.scan)
       : undefined,
+    failureAttempt: failed
+      ? JSON.stringify([exploration, generation, refreshes, position.page, position.visit, query.errorUpdateCount])
+      : undefined,
     loading: request !== undefined && answer === undefined && (query.isFetching || endpoint === undefined),
     currentPage: position.page + 1,
     pagesCount: Math.max(reads.length, position.page + 1),
@@ -626,8 +631,8 @@ export interface TableCreation {
   create: (table: NewTable) => void;
   /** It is in flight. */
   pending: boolean;
-  /** The name of the table the emulator accepted; `undefined` until it did. */
-  created: string | undefined;
+  /** The accepted name and the emulator's description, if given. */
+  created: { name: string; description: Table | undefined } | undefined;
   /** Why the last attempt failed; `undefined` while none did. */
   failure: RequestFailure | undefined;
 }
@@ -636,10 +641,10 @@ export interface TableCreation {
 export function useCreateTable(endpoint: string | undefined): TableCreation {
   const mutation = useAction(
     endpoint,
-    async (at: string, table: NewTable, signal: AbortSignal) => {
-      await createTable(at, table, signal);
-      return table.name;
-    },
+    async (at: string, table: NewTable, signal: AbortSignal) => ({
+      name: table.name,
+      description: await createTable(at, table, signal),
+    }),
     'success',
   );
   const { mutate, isPending, data, error } = mutation;

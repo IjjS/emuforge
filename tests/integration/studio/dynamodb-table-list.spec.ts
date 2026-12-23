@@ -195,7 +195,8 @@ test('studio.dynamodb-table-search-and-pages', async ({ ctx, page }) => {
       await search(page, first);
       await expectRows(s.table, (r) => r.Name, names, 'the 12 tables of the prefix, at the start\'s page size');
       await page.getByRole('button', { name: PREFERENCES, exact: true }).click(ACTION);
-      const dialog = page.getByRole('dialog', { name: PREFERENCES });
+      const dialog = s.dialog;
+      await expect(dialog).toHaveAccessibleName(PREFERENCES);
       await dialog.getByRole('radio', { name: '10 tables', exact: true }).check(ACTION);
       await dialog.getByRole('button', { name: 'Confirm', exact: true }).click(ACTION);
       await expect(dialog, 'the preferences close').toHaveCount(0);

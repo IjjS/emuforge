@@ -27,6 +27,7 @@ import type { KeyType, NewTable, StreamViewType } from '../api';
 import { tablePath, TABLES_PATH } from '../format';
 import { useCreateTable } from '../queries';
 import { MAX_NAME_LENGTH, MIN_NAME_LENGTH, NAME_ALPHABET } from '../start-name';
+import { tableCreationNote } from '../table-handover';
 
 // DynamoDB's "Create table", S3 (issue 496, design.md task 4): a name, a partition key and an optional sort key with
 // their types, and the capacity mode. Nothing is read on opening, and nothing typed is kept anywhere: the form lives
@@ -264,7 +265,12 @@ export function CreateTablePage({ connection }: ScreenPageProps) {
   useEffect(() => {
     if (created !== undefined && !handedOver.current) {
       handedOver.current = true;
-      flash.handOver(tablePath(created), [{ type: 'success', content: `Table ${created} is being created.` }]);
+      const { name, description } = created;
+      flash.handOver(
+        tablePath(name),
+        [{ type: 'success', content: `Table ${name} is being created.` }],
+        tableCreationNote(description),
+      );
     }
   }, [created, flash]);
 
