@@ -1,0 +1,963 @@
+import type { Origin, OriginGroup, OriginGroups, Origins } from '@aws-sdk/client-cloudfront';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { RequestError } from '../../../../../../../lib/aws/request';
+import type { AreaConnection } from '../../../../components/emulator-line';
+import type { ChoiceOption } from '../../../../components/use-paged-choices';
+import type { HeldChoiceSource } from '../../choices/sources';
+import { FAILOVER_CODES } from './groups-draft';
+import {
+  OriginGroupsEditor,
+  OriginsEditor,
+  createOriginGroupsDraft,
+  createOriginsDraft,
+  hasOriginErrors,
+  originGroupsOutput,
+  originTargetOptions,
+  originsOutput,
+  validateOriginGroups,
+  validateOrigins,
+} from './index';
+
+const readChoices = vi.hoisted(() => vi.fn());
+
+vi.mock(import('../../choices/sources'), async (importOriginal) => {
+  const actual = await importOriginal();
+  const fixture = (factory: (endpoint: string | undefined) => HeldChoiceSource) => (endpoint: string | undefined) => {
+    const source = factory(endpoint);
+    return {
+      ...source,
+      read: (_at: string, _text: string, token: string | undefined) => readChoices(source.operation, token),
+    };
+  };
+  return {
+    ...actual,
+    bucketChoices: fixture(actual.bucketChoices),
+    certificateChoices: fixture(actual.certificateChoices),
+    originControlChoices: fixture(actual.originControlChoices),
+    originIdentityChoices: fixture(actual.originIdentityChoices),
+    vpcOriginChoices: fixture(actual.vpcOriginChoices),
+  };
+});
+
+const connection: AreaConnection = { result: undefined, engineOrigin: 'http://127.0.0.1:9111' };
+const CERTIFICATE = 'arn:aws:acm:us-east-1:000000000000:certificate/test';
+const IDENTITY_PREFIX = 'origin-access-identity/cloudfront/';
+
+function origin(id = 'primary', domain = 'example.test', rest: Partial<Origin> = {}): Origin {
+  return { Id: id, DomainName: domain, ...rest };
+}
+
+function origins(...items: Origin[]): Origins {
+  return { Quantity: items.length, Items: items };
+}
+
+function group(primary = 'primary', secondary = 'secondary'): OriginGroup {
+  return {
+    Id: 'failover',
+    FailoverCriteria: { StatusCodes: { Quantity: 1, Items: [503] } },
+    Members: { Quantity: 2, Items: [{ OriginId: primary }, { OriginId: secondary }] },
+  };
+}
+
+function groups(...items: OriginGroup[]): OriginGroups {
+  return { Quantity: items.length, Items: items };
+}
+
+const primary = origin();
+const secondary = origin('secondary', 'spare.test');
+
+function mount(starting?: Origins, startingGroups?: OriginGroups) {
+  const saved = vi.fn<(value: { Origins: Origins; OriginGroups: OriginGroups | undefined }) => void>();
+  function Edit() {
+    const [draft, setDraft] = useState(() => createOriginsDraft(starting));
+    const [groupDraft, setGroupDraft] = useState(() => createOriginGroupsDraft(startingGroups));
+    const [attempted, setAttempted] = useState(false);
+    const originErrors = validateOrigins(draft);
+    const groupErrors = validateOriginGroups(groupDraft, draft);
+    return (
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          setAttempted(true);
+          if (!hasOriginErrors(originErrors) && !Object.keys(groupErrors).length) {
+            saved({ Origins: originsOutput(draft), OriginGroups: originGroupsOutput(groupDraft) });
+          }
+        }}
+      >
+        <OriginsEditor
+          draft={draft}
+          connection={connection}
+          {...(attempted ? { errors: originErrors } : {})}
+          onChange={setDraft}
+        />
+        <OriginGroupsEditor
+          draft={groupDraft}
+          origins={draft}
+          {...(attempted ? { errors: groupErrors } : {})}
+          onChange={setGroupDraft}
+        />
+        <button type="submit">Save changes</button>
+      </form>
+    );
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Edit />
+    </QueryClientProvider>,
+  );
+  return saved;
+}
+
+function click(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
+function submit() {
+  click('Save changes');
+}
+
+function field(label: string, index = 0) {
+  const fields = createWrapper(document.body)
+    .findAllFormFields()
+    .filter((item) => item.findLabel()?.getElement().textContent?.trim() === label);
+  const result = fields[index];
+  if (!result) throw new Error(`Missing field ${label} (${index})`);
+  return result;
+}
+
+function inputControl(label: string, index = 0) {
+  return createWrapper(field(label, index).getElement()).findInput();
+}
+
+function multiselect(label: string, index = 0) {
+  return createWrapper(field(label, index).getElement()).findMultiselect();
+}
+
+function enter(label: string, value: string, index = 0) {
+  const input = inputControl(label, index)?.findNativeInput().getElement();
+  if (!input) throw new Error(`Missing input for ${label}`);
+  fireEvent.change(input, { target: { value } });
+}
+
+function select(label: string, index = 0) {
+  const result = createWrapper(field(label, index).getElement()).findSelect();
+  if (!result) throw new Error(`Missing select for ${label}`);
+  return result;
+}
+
+function toggle(name: string, index = 0) {
+  const input = screen.getAllByRole('checkbox', { name })[index];
+  if (!input) throw new Error(`Missing switch ${name}`);
+  fireEvent.click(input);
+}
+
+function openSection(name: string, index = 0) {
+  const section = screen.getAllByRole('button', { name })[index];
+  if (!section) throw new Error(`Missing section ${name}`);
+  fireEvent.click(section);
+}
+
+function choose(label: string, value: string, index = 0) {
+  const picker = select(label, index);
+  picker.openDropdown();
+  picker.selectOptionByValue(value);
+}
+
+async function chooseHeld(label: string, value: string) {
+  const picker = select(label);
+  await act(async () => picker.openDropdown());
+  await waitFor(() => expect(picker.findDropdown().findOptionByValue(value)).not.toBeNull());
+  await act(async () => picker.selectOptionByValue(value));
+}
+
+function chooseMany(label: string, values: readonly string[], index = 0) {
+  const picker = multiselect(label, index);
+  if (!picker) throw new Error(`Missing multiselect for ${label}`);
+  picker.openDropdown();
+  for (const value of values) {
+    picker.selectOptionByValue(value);
+  }
+  picker.closeDropdown();
+}
+
+function expectOptions(label: string, values: readonly string[], multi = false) {
+  const control = multi ? multiselect(label) : select(label);
+  if (!control) throw new Error(`Missing choices for ${label}`);
+  control.openDropdown();
+  const dropdown = control.findDropdown();
+  expect(dropdown.findOptions()).toHaveLength(values.length);
+  for (const value of values) {
+    expect(dropdown.findOptionByValue(value)?.findDescription()?.getElement()).toHaveTextContent(/\.$/);
+  }
+  control.closeDropdown();
+}
+
+function item(value: string, description = 'Held resource'): ChoiceOption {
+  return { value, label: value, description };
+}
+
+beforeEach(() => {
+  readChoices.mockReset();
+  readChoices.mockResolvedValue({ items: [] });
+});
+
+describe('origins', () => {
+  it('retains duplicate IDs and exact external domains and structures when another setting changes', () => {
+    const before = origins(
+      origin('duplicate', 'https://UPPER/local?one', {
+        CustomOriginConfig: { HTTPPort: 80, HTTPSPort: 443, OriginProtocolPolicy: 'http-only' },
+        S3OriginConfig: { OriginAccessIdentity: '' },
+      }),
+      origin('duplicate', 'host_name:8080'),
+      origin('', ''),
+    );
+    const saved = mount(before);
+    enter('Origin path', '/assets', 1);
+    submit();
+    expect(saved).toHaveBeenCalledWith({
+      Origins: {
+        Quantity: 3,
+        Items: [before.Items?.[0], { ...before.Items?.[1], OriginPath: '/assets' }, before.Items?.[2]],
+      },
+      OriginGroups: undefined,
+    });
+  });
+
+  it('creates a custom origin with the R6 settings and the selected certificate', async () => {
+    readChoices.mockResolvedValue({ items: [item(CERTIFICATE, 'example.test')] });
+    const saved = mount();
+    click('Add origin');
+    enter('Origin ID', 'origin ID');
+    enter('Origin domain', 'https://outside.test/path');
+    enter('Origin path', '/static');
+    choose('Origin kind', 'custom');
+    enter('HTTP port', '8080');
+    enter('HTTPS port', '8443');
+    choose('Origin protocol policy', 'match-viewer');
+    toggle('Set origin SSL protocols');
+    chooseMany('Origin SSL protocols', ['TLSv1.2', 'TLSv1.1']);
+    choose('IP address type', 'dualstack');
+    enter('Origin read timeout (seconds)', '60');
+    enter('Origin keepalive timeout (seconds)', '7');
+    await chooseHeld('Client certificate', CERTIFICATE);
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(
+        origin('origin ID', 'https://outside.test/path', {
+          OriginPath: '/static',
+          CustomOriginConfig: {
+            HTTPPort: 8080,
+            HTTPSPort: 8443,
+            OriginProtocolPolicy: 'match-viewer',
+            OriginSslProtocols: { Quantity: 2, Items: ['TLSv1.2', 'TLSv1.1'] },
+            IpAddressType: 'dualstack',
+            OriginReadTimeout: 60,
+            OriginKeepaliveTimeout: 7,
+            OriginMtlsConfig: { ClientCertificateArn: CERTIFICATE },
+          },
+        }),
+      ),
+      OriginGroups: undefined,
+    });
+  });
+
+  it('counts newly supplied lists, including empty lists, and omits unset settings', () => {
+    const config = { HTTPPort: 80, HTTPSPort: 443, OriginProtocolPolicy: 'https-only' } as const;
+    const saved = mount(
+      origins(
+        origin('primary', 'example.test', { CustomOriginConfig: config }),
+        origin('secondary', 'spare.test', { CustomOriginConfig: config }),
+      ),
+    );
+    for (const index of [0, 1]) {
+      toggle('Set origin SSL protocols', index);
+      openSection('Custom headers', index);
+      toggle('Set custom headers', index);
+    }
+    chooseMany('Origin SSL protocols', ['TLSv1', 'TLSv1.2']);
+    const add = screen.getAllByRole('button', { name: 'Add header' })[0];
+    if (!add) throw new Error('Missing first origin header editor');
+    fireEvent.click(add);
+    fireEvent.click(add);
+    enter('Header name', 'X-First', 0);
+    enter('Header value', 'one', 0);
+    enter('Header name', 'X-Second', 1);
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(
+        origin('primary', 'example.test', {
+          CustomOriginConfig: { ...config, OriginSslProtocols: { Quantity: 2, Items: ['TLSv1', 'TLSv1.2'] } },
+          CustomHeaders: {
+            Quantity: 2,
+            Items: [
+              { HeaderName: 'X-First', HeaderValue: 'one' },
+              { HeaderName: 'X-Second', HeaderValue: '' },
+            ],
+          },
+        }),
+        origin('secondary', 'spare.test', {
+          CustomOriginConfig: { ...config, OriginSslProtocols: { Quantity: 0, Items: [] } },
+          CustomHeaders: { Quantity: 0, Items: [] },
+        }),
+      ),
+      OriginGroups: undefined,
+    });
+  });
+
+  it('derives the S3 domain from the selected bucket and sends the read timeout', async () => {
+    readChoices.mockResolvedValue({ items: [item('assets.bucket', 'Dec 23, 2026')] });
+    const saved = mount(origins(primary));
+    choose('Origin kind', 's3');
+    await chooseHeld('S3 bucket', 'assets.bucket');
+    enter('Origin read timeout (seconds)', '30');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(
+        origin('primary', 'assets.bucket.s3.amazonaws.com', {
+          S3OriginConfig: { OriginAccessIdentity: '', OriginReadTimeout: 30 },
+        }),
+      ),
+      OriginGroups: undefined,
+    });
+  });
+
+  it.each([
+    {
+      access: 'identity',
+      label: 'Origin access identity',
+      value: 'identity-2',
+      identity: IDENTITY_PREFIX + 'identity-2',
+      control: undefined,
+    },
+    { access: 'control', label: 'S3 origin access control', value: 'control-2', identity: '', control: 'control-2' },
+    { access: 'none', label: undefined, value: undefined, identity: '', control: undefined },
+  ])('sends only the chosen S3 association ($access)', async ({ access, label, value, identity, control }) => {
+    if (value !== undefined) readChoices.mockResolvedValue({ items: [item(value)] });
+    const previous =
+      access === 'identity' ? { OriginAccessIdentity: '' } : { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-1' };
+    const saved = mount(
+      origins(
+        origin('primary', 'assets.s3.us-east-1.amazonaws.com', {
+          S3OriginConfig: previous,
+          ...(access === 'identity' ? { OriginAccessControlId: 'control-1' } : {}),
+        }),
+      ),
+    );
+    choose('S3 origin access', access);
+    if (label && value) await chooseHeld(label, value);
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(
+        origin('primary', 'assets.s3.us-east-1.amazonaws.com', {
+          S3OriginConfig: { OriginAccessIdentity: identity },
+          ...(control ? { OriginAccessControlId: control } : {}),
+        }),
+      ),
+      OriginGroups: undefined,
+    });
+  });
+
+  it('takes a VPC choice and keeps its domain independent of the chosen ID', async () => {
+    readChoices.mockResolvedValue({ items: [item('vo-held', 'Ingress · Deployed · 000000000000')] });
+    const saved = mount(origins(primary));
+    choose('Origin kind', 'vpc');
+    await chooseHeld('VPC origin', 'vo-held');
+    enter('Owner account ID', '000000000000');
+    enter('Origin read timeout (seconds)', '30');
+    enter('Origin keepalive timeout (seconds)', '5');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(
+        origin('primary', 'example.test', {
+          VpcOriginConfig: {
+            VpcOriginId: 'vo-held',
+            OwnerAccountId: '000000000000',
+            OriginReadTimeout: 30,
+            OriginKeepaliveTimeout: 5,
+          },
+        }),
+      ),
+      OriginGroups: undefined,
+    });
+  });
+
+  it('keeps both timeouts, attempts, a shield region, false and zero', () => {
+    const saved = mount(origins(primary));
+    openSection('Connection and Origin Shield');
+    enter('Connection attempts', '3');
+    enter('Connection timeout (seconds)', '8');
+    enter('Response completion timeout (seconds)', '0');
+    choose('Origin Shield', 'false');
+    enter('Origin Shield Region', 'eu-west-1');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(
+        origin('primary', 'example.test', {
+          ConnectionAttempts: 3,
+          ConnectionTimeout: 8,
+          ResponseCompletionTimeout: 0,
+          OriginShield: { Enabled: false, OriginShieldRegion: 'eu-west-1' },
+        }),
+      ),
+      OriginGroups: undefined,
+    });
+  });
+
+  const headers = {
+    Quantity: 2,
+    Items: [
+      { HeaderName: 'X-First', HeaderValue: 'first value' },
+      { HeaderName: 'X-Second', HeaderValue: 'second value' },
+    ],
+  };
+
+  it('reveals only the requested header and saves both original values', () => {
+    const before = origins(origin('primary', 'example.test', { CustomHeaders: headers }));
+    const saved = mount(before);
+    openSection('Custom headers');
+    const inputs = [0, 1].map((index) => inputControl('Header value', index)?.findNativeInput().getElement());
+    inputs.forEach((input) => expect(input).toHaveAttribute('type', 'password'));
+    click('Show value for header 1');
+    expect(inputs[0]).toHaveAttribute('type', 'text');
+    expect(inputs[0]).toHaveValue('first value');
+    expect(inputs[1]).toHaveAttribute('type', 'password');
+    click('Hide value for header 1');
+    expect(inputs[0]).toHaveAttribute('type', 'password');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ Origins: before, OriginGroups: undefined });
+  });
+
+  it('moves origins with their own headers and their disclosure state', () => {
+    const withHeaders = origin('primary', 'example.test', { CustomHeaders: headers });
+    const saved = mount(origins(withHeaders, secondary));
+    openSection('Custom headers');
+    click('Show value for header 1');
+    click('Move origin 1 down');
+    expect(inputControl('Origin ID', 0)?.getInputValue()).toBe('secondary');
+    expect(inputControl('Header value')?.findNativeInput().getElement()).toHaveAttribute('type', 'text');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(secondary, withHeaders),
+      OriginGroups: undefined,
+    });
+  });
+
+  it.each([0, 1, 100, 101])('validates a collection of %i origins', (count) => {
+    const draft = createOriginsDraft(origins(...Array.from({ length: count }, (_, index) => origin(String(index)))));
+    const valid = count === 1 || count === 100;
+    expect(validateOrigins(draft).list).toBe(valid ? undefined : 'Use 1 to 100 origins.');
+  });
+
+  it.each([10, 11])('enforces the 10-header limit with %i headers', (count) => {
+    const before = origin('primary', 'example.test', {
+      CustomHeaders: {
+        Quantity: count,
+        Items: Array.from({ length: count }, (_, index) => ({ HeaderName: `X-${index}`, HeaderValue: '' })),
+      },
+    });
+    const saved = mount(origins(before));
+    openSection('Custom headers');
+    expect(screen.getByRole('button', { name: 'Add header' })).toBeDisabled();
+    submit();
+    if (count === 10) expect(saved).toHaveBeenCalledOnce();
+    else {
+      expect(inputControl('Header name')?.getInputValue()).toBe('X-0');
+      expect(screen.getByText('Use up to 10 custom headers.')).toBeVisible();
+      expect(saved).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    ['Connection attempts', 1, 3, 'Connection and Origin Shield'],
+    ['Connection timeout (seconds)', 1, 10, 'Connection and Origin Shield'],
+    ['HTTP port', 1, 65535, undefined],
+    ['HTTPS port', 1, 65535, undefined],
+  ] as const)(
+    'uses the inclusive bounds for %s and shows them before and after validation',
+    (label, min, max, section) => {
+      const saved = mount(
+        origins(
+          origin('primary', 'example.test', {
+            CustomOriginConfig: { HTTPPort: 80, HTTPSPort: 443, OriginProtocolPolicy: 'https-only' },
+          }),
+        ),
+      );
+      if (section) openSection(section);
+      const message = `Enter a whole number from ${min} to ${max}.`;
+      expect(field(label).findConstraint()?.getElement()).toHaveTextContent(message);
+      for (const value of [min - 1, max + 1]) {
+        enter(label, String(value));
+        submit();
+        expect(field(label).findError()?.getElement()).toHaveTextContent(message);
+        expect(field(label).findConstraint()?.getElement()).toHaveTextContent(message);
+        expect(saved).not.toHaveBeenCalled();
+      }
+      for (const value of [min, max]) {
+        enter(label, String(value));
+        submit();
+        expect(field(label).findError()).toBeNull();
+      }
+      expect(saved).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('shows R6 fields and no request-internal controls on a new or existing origin', () => {
+    mount(origins(primary));
+    click('Add origin');
+    for (const label of ['Origin ID', 'Origin kind', 'Origin domain', 'Origin path']) {
+      expect(field(label, 0)).toBeDefined();
+      expect(field(label, 1)).toBeDefined();
+    }
+    for (const label of ['Quantity', 'Items', 'Caller reference', 'Custom origin config', 'Origin access control ID']) {
+      expect(screen.queryByText(label, { exact: true })).toBeNull();
+    }
+  });
+
+  it('offers only the R6 fixed values and describes selection and omission', () => {
+    mount(
+      origins(
+        origin('primary', 'example.test', {
+          CustomOriginConfig: { HTTPPort: 80, HTTPSPort: 443, OriginProtocolPolicy: 'https-only' },
+        }),
+        origin('bucket', 'assets.s3.amazonaws.com', { S3OriginConfig: { OriginAccessIdentity: '' } }),
+      ),
+    );
+    expectOptions('Origin kind', ['', 'custom', 's3', 'vpc']);
+    expectOptions('Origin protocol policy', ['http-only', 'match-viewer', 'https-only']);
+    expectOptions('IP address type', ['', 'ipv4', 'ipv6', 'dualstack']);
+    toggle('Set origin SSL protocols');
+    expectOptions('Origin SSL protocols', ['SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2'], true);
+    openSection('Connection and Origin Shield');
+    expectOptions('Origin Shield', ['', 'true', 'false']);
+    expectOptions('S3 origin access', ['none', 'identity', 'control']);
+  });
+
+  it('blocks a custom origin with missing required fields and reveals their inline errors', () => {
+    const saved = mount();
+    click('Add origin');
+    choose('Origin kind', 'custom');
+    submit();
+    expect(field('Origin ID').findError()?.getElement()).toHaveTextContent('Enter an origin ID.');
+    expect(field('Origin domain').findError()?.getElement()).toHaveTextContent('Enter an origin domain.');
+    for (const label of ['HTTP port', 'HTTPS port', 'Origin protocol policy'])
+      expect(field(label).findError()).not.toBeNull();
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it('omits optional origin structures when left unset on create', () => {
+    const saved = mount();
+    click('Add origin');
+    enter('Origin ID', 'primary');
+    enter('Origin domain', 'example.test');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ Origins: origins(primary), OriginGroups: undefined });
+  });
+
+  it('clears optional structures with their old children', async () => {
+    const saved = mount(
+      origins(
+        origin('primary', 'example.test', {
+          CustomHeaders: headers,
+          OriginShield: { Enabled: false, OriginShieldRegion: 'us-east-1' },
+          CustomOriginConfig: {
+            HTTPPort: 80,
+            HTTPSPort: 443,
+            OriginProtocolPolicy: 'https-only',
+            OriginSslProtocols: { Quantity: 1, Items: ['TLSv1.2'] },
+            OriginMtlsConfig: { ClientCertificateArn: CERTIFICATE },
+          },
+        }),
+      ),
+    );
+    openSection('Custom headers');
+    toggle('Set custom headers');
+    toggle('Set origin SSL protocols');
+    openSection('Connection and Origin Shield');
+    choose('Origin Shield', '');
+    await chooseHeld('Client certificate', '');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(
+        origin('primary', 'example.test', {
+          CustomOriginConfig: { HTTPPort: 80, HTTPSPort: 443, OriginProtocolPolicy: 'https-only' },
+        }),
+      ),
+      OriginGroups: undefined,
+    });
+  });
+
+  it.each([
+    { S3OriginConfig: { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-1' } },
+    { S3OriginConfig: { OriginAccessIdentity: '' }, OriginAccessControlId: 'control-1' },
+  ])('switches away from S3 and restores its original choices on return ($OriginAccessControlId)', (access) => {
+    const before = origin('primary', 'assets.s3.us-east-1.amazonaws.com', {
+      ...access,
+      OriginPath: '/assets',
+      ConnectionAttempts: 2,
+      ResponseCompletionTimeout: 0,
+      CustomHeaders: headers,
+    });
+    const saved = mount(origins(before));
+    choose('Origin kind', 'custom');
+    enter('HTTP port', '80');
+    enter('HTTPS port', '443');
+    choose('Origin protocol policy', 'https-only');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({
+      Origins: origins(
+        origin('primary', 'assets.s3.us-east-1.amazonaws.com', {
+          OriginPath: '/assets',
+          ConnectionAttempts: 2,
+          ResponseCompletionTimeout: 0,
+          CustomHeaders: headers,
+          CustomOriginConfig: { HTTPPort: 80, HTTPSPort: 443, OriginProtocolPolicy: 'https-only' },
+        }),
+      ),
+      OriginGroups: undefined,
+    });
+    choose('Origin kind', 's3');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({ Origins: origins(before), OriginGroups: undefined });
+  });
+});
+
+describe('origin groups', () => {
+  it('locks both members until the draft contains an origin ID', () => {
+    mount();
+    click('Add origin group');
+    for (const label of ['Primary origin', 'Secondary origin']) {
+      expect(select(label).isDisabled()).toBe(true);
+      expect(field(label).findConstraint()?.getElement()).toHaveTextContent('Choose an origin ID first.');
+    }
+    click('Add origin');
+    enter('Origin ID', 'available');
+    expect(select('Primary origin').isDisabled()).toBe(false);
+    expect(readChoices).not.toHaveBeenCalled();
+  });
+
+  it('offers current IDs with domains, sends both members in slot order, and exposes group targets', () => {
+    const saved = mount(origins(primary, secondary));
+    click('Add origin group');
+    enter('Origin group ID', 'failover');
+    const picker = select('Primary origin');
+    picker.openDropdown();
+    expect(picker.findDropdown().findOptionByValue('secondary')?.findDescription()?.getElement()).toHaveTextContent(
+      'spare.test',
+    );
+    picker.selectOptionByValue('secondary');
+    choose('Secondary origin', 'primary');
+    chooseMany('Failover status codes', ['503']);
+    submit();
+    const expected = groups(group('secondary', 'primary'));
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ Origins: origins(primary, secondary), OriginGroups: expected });
+    expect(
+      originTargetOptions(createOriginsDraft(origins(primary, secondary)), createOriginGroupsDraft(expected)),
+    ).toEqual([
+      { value: 'primary', label: 'primary', description: 'example.test' },
+      { value: 'secondary', label: 'secondary', description: 'spare.test' },
+      { value: 'failover', label: 'failover', description: 'secondary → primary' },
+    ]);
+  });
+
+  it('blocks a group with missing members, and gives a specific error for each empty slot', () => {
+    const saved = mount(origins(primary, secondary));
+    click('Add origin group');
+    enter('Origin group ID', 'failover');
+    chooseMany('Failover status codes', ['503']);
+    submit();
+    expect(field('Primary origin').findError()?.getElement()).toHaveTextContent('Choose a primary origin.');
+    expect(field('Secondary origin').findError()?.getElement()).toHaveTextContent('Choose a secondary origin.');
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it('offers the R6 failover codes and selection criteria and counts the chosen codes', () => {
+    const saved = mount(origins(primary, secondary), groups(group()));
+    expectOptions('Failover status codes', FAILOVER_CODES.map(String), true);
+    expectOptions('Selection criterion', ['', 'default', 'media-quality-based']);
+    chooseMany('Failover status codes', ['400', '416', '429']);
+    choose('Selection criterion', 'media-quality-based');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(primary, secondary),
+      OriginGroups: groups({
+        ...group(),
+        FailoverCriteria: { StatusCodes: { Quantity: 4, Items: [503, 400, 416, 429] } },
+        SelectionCriteria: 'media-quality-based',
+      }),
+    });
+  });
+
+  it('requires at least one failover status code', () => {
+    const saved = mount(origins(primary, secondary), groups(group()));
+    chooseMany('Failover status codes', ['503']);
+    submit();
+    expect(field('Failover status codes').findError()?.getElement()).toHaveTextContent(
+      'Choose at least one failover status code.',
+    );
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it.each(['rename', 'remove'])('invalidates and retains only the affected member on origin %s', (action) => {
+    const saved = mount(origins(primary, secondary), groups(group()));
+    if (action === 'rename') enter('Origin ID', 'renamed');
+    else click('Remove origin 1');
+    const trigger = select('Primary origin').findTrigger().getElement();
+    expect(trigger).toHaveTextContent('primary');
+    expect(trigger).toHaveTextContent('No longer an origin of this distribution');
+    expect(field('Primary origin').findError()?.getElement()).toHaveTextContent(
+      'Choose a replacement origin for this group.',
+    );
+    expect(select('Secondary origin').findTrigger().getElement()).toHaveTextContent('secondary');
+    expect(field('Secondary origin').findError()).toBeNull();
+    submit();
+    expect(saved).not.toHaveBeenCalled();
+    expect(readChoices).not.toHaveBeenCalled();
+    if (action === 'rename') choose('Primary origin', 'renamed');
+    else choose('Primary origin', 'secondary');
+    submit();
+    const replacement = action === 'rename' ? 'renamed' : 'secondary';
+    expect(saved).toHaveBeenLastCalledWith({
+      Origins: action === 'rename' ? origins(origin('renamed'), secondary) : origins(secondary),
+      OriginGroups: groups(group(replacement, 'secondary')),
+    });
+  });
+
+  it('restores the starting member when its origin ID returns', () => {
+    const saved = mount(origins(primary, secondary), groups(group()));
+    enter('Origin ID', 'renamed');
+    expect(field('Primary origin').findError()).not.toBeNull();
+    enter('Origin ID', 'primary');
+    expect(field('Primary origin').findError()).toBeNull();
+    expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent('example.test');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(primary, secondary),
+      OriginGroups: groups(group()),
+    });
+  });
+
+  it('preserves both chosen members when their origins stay on the form', () => {
+    const saved = mount(origins(primary, secondary), groups(group()));
+    enter('Origin domain', 'different.example');
+    click('Move origin 1 down');
+    expect(select('Primary origin').findTrigger().getElement()).toHaveTextContent('different.example');
+    expect(select('Secondary origin').findTrigger().getElement()).toHaveTextContent('spare.test');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      Origins: origins(secondary, origin('primary', 'different.example')),
+      OriginGroups: groups(group()),
+    });
+  });
+
+  it('shows offered group fields on create and edit without quantity, wrappers or a third member', () => {
+    const saved = mount(origins(primary, secondary), groups(group()));
+    click('Add origin group');
+    for (const label of [
+      'Origin group ID',
+      'Primary origin',
+      'Secondary origin',
+      'Failover status codes',
+      'Selection criterion',
+    ]) {
+      expect(field(label, 0)).toBeDefined();
+      expect(field(label, 1)).toBeDefined();
+    }
+    expect(screen.queryByText('Third origin', { exact: true })).toBeNull();
+    expect(screen.queryByText('Quantity', { exact: true })).toBeNull();
+    submit();
+    expect(field('Origin group ID', 1).findError()?.getElement()).toHaveTextContent('Enter an origin group ID.');
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it('omits unconfigured groups and drops the optional structure after removing its final group', () => {
+    expect(originGroupsOutput(createOriginGroupsDraft())).toBeUndefined();
+    const saved = mount(origins(primary, secondary), groups(group()));
+    click('Remove origin group 1');
+    submit();
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ Origins: origins(primary, secondary), OriginGroups: undefined });
+  });
+
+  it('shows the stored member with its description when it is in the origin list', () => {
+    mount(origins(primary, secondary), groups(group()));
+    const picker = select('Primary origin');
+    expect(picker.findTrigger().getElement()).toHaveTextContent('example.test');
+    picker.openDropdown();
+    expect(picker.findDropdown().findOptionByValue('primary')?.findDescription()?.getElement()).toHaveTextContent(
+      'example.test',
+    );
+    expect(picker.findDropdown().findSelectedOptions()).toHaveLength(1);
+  });
+
+  it('preserves a stored missing member on an unrelated edit until replaced', () => {
+    const saved = mount(origins(primary, secondary), groups(group('unlisted')));
+    const picker = select('Primary origin');
+    expect(picker.findTrigger().getElement()).toHaveTextContent('unlisted');
+    expect(picker.findTrigger().getElement()).toHaveTextContent("Not in the emulator's list");
+    picker.openDropdown();
+    expect(picker.findDropdown().findOptionByValue('unlisted')).toBeNull();
+    picker.closeDropdown();
+    enter('Origin path', '/edit');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({
+      Origins: origins(origin('primary', 'example.test', { OriginPath: '/edit' }), secondary),
+      OriginGroups: groups(group('unlisted')),
+    });
+    choose('Primary origin', 'primary');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({
+      Origins: origins(origin('primary', 'example.test', { OriginPath: '/edit' }), secondary),
+      OriginGroups: groups(group()),
+    });
+  });
+});
+
+const heldFixtures = [
+  {
+    label: 'S3 bucket',
+    operation: 'ListBuckets',
+    value: 'assets',
+    description: 'Dec 23, 2026',
+    rest: { DomainName: 'assets.s3.us-east-1.amazonaws.com', S3OriginConfig: { OriginAccessIdentity: '' } },
+    replacement: 'other-bucket',
+    edited: { DomainName: 'other-bucket.s3.amazonaws.com' },
+  },
+  {
+    label: 'Origin access identity',
+    operation: 'ListCloudFrontOriginAccessIdentities',
+    value: 'identity-1',
+    description: 'Read-only access',
+    rest: {
+      DomainName: 'assets.s3.amazonaws.com',
+      S3OriginConfig: { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-1' },
+    },
+    replacement: 'identity-2',
+    edited: { S3OriginConfig: { OriginAccessIdentity: IDENTITY_PREFIX + 'identity-2' } },
+  },
+  {
+    label: 'S3 origin access control',
+    operation: 'ListOriginAccessControls',
+    value: 'control-1',
+    description: 'Site access · s3 · always',
+    rest: {
+      DomainName: 'assets.s3.amazonaws.com',
+      S3OriginConfig: { OriginAccessIdentity: '' },
+      OriginAccessControlId: 'control-1',
+    },
+    replacement: 'control-2',
+    edited: { OriginAccessControlId: 'control-2' },
+  },
+  {
+    label: 'VPC origin',
+    operation: 'ListVpcOrigins',
+    value: 'vo-held',
+    description: 'Private origin · Deployed · 000000000000',
+    rest: { VpcOriginConfig: { VpcOriginId: 'vo-held' } },
+    replacement: 'vo-other',
+    edited: { VpcOriginConfig: { VpcOriginId: 'vo-other' } },
+  },
+  {
+    label: 'Client certificate',
+    operation: 'ListCertificates',
+    value: CERTIFICATE,
+    description: 'origin.example.test',
+    rest: {
+      CustomOriginConfig: {
+        HTTPPort: 80,
+        HTTPSPort: 443,
+        OriginProtocolPolicy: 'https-only',
+        OriginMtlsConfig: { ClientCertificateArn: CERTIFICATE },
+      },
+    },
+    replacement: CERTIFICATE + '-other',
+    edited: {
+      CustomOriginConfig: {
+        HTTPPort: 80,
+        HTTPSPort: 443,
+        OriginProtocolPolicy: 'https-only',
+        OriginMtlsConfig: { ClientCertificateArn: CERTIFICATE + '-other' },
+      },
+    },
+  },
+] satisfies {
+  label: string;
+  operation: string;
+  value: string;
+  description: string;
+  rest: Partial<Origin>;
+  replacement: string;
+  edited: Partial<Origin>;
+}[];
+
+describe.each(heldFixtures)('$label', ({ label, operation, value, description, rest, replacement, edited }) => {
+  const original = origin('primary', 'example.test', rest);
+
+  it('opens with the stored choice selected and reads its real option description', async () => {
+    readChoices.mockResolvedValue({ items: [item(value, description)] });
+    mount(origins(original));
+    const picker = select(label);
+    expect(picker.findTrigger().getElement()).toHaveTextContent(value);
+    expect(readChoices).not.toHaveBeenCalled();
+    picker.openDropdown();
+    await waitFor(() => expect(picker.findTrigger().getElement()).toHaveTextContent(description));
+    const options = picker.findDropdown();
+    expect(options.findOptionByValue(value)?.findDescription()?.getElement()).toHaveTextContent(description);
+    expect(options.findSelectedOptions()).toHaveLength(1);
+    expect(readChoices).toHaveBeenCalledExactlyOnceWith(operation, undefined);
+  });
+
+  it('keeps the stored choice until pagination proves it missing and the developer replaces it', async () => {
+    readChoices.mockImplementation(async (_operation: string, token: string | undefined) =>
+      token === undefined ? { items: [item('alternate-first')], next: 'next' } : { items: [item('alternate-last')] },
+    );
+    const saved = mount(origins(original));
+    const picker = select(label);
+    const trigger = picker.findTrigger().getElement();
+    picker.openDropdown();
+    await waitFor(() => expect(picker.findDropdown().findOptionByValue('alternate-first')).not.toBeNull());
+    expect(trigger).not.toHaveTextContent("Not in the emulator's list");
+    click('Load more');
+    await waitFor(() => expect(trigger).toHaveTextContent("Not in the emulator's list"));
+    expect(trigger).toHaveTextContent(value);
+    expect(readChoices).toHaveBeenLastCalledWith(operation, 'next');
+    picker.closeDropdown();
+    enter('Origin path', '/kept');
+    submit();
+    expect(saved).toHaveBeenLastCalledWith({
+      Origins: origins({ ...original, OriginPath: '/kept' }),
+      OriginGroups: undefined,
+    });
+    readChoices.mockResolvedValue({ items: [item(replacement)] });
+    await chooseHeld(label, replacement);
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(saved).toHaveBeenLastCalledWith({
+      Origins: origins({ ...original, ...edited, OriginPath: '/kept' }),
+      OriginGroups: undefined,
+    });
+  });
+
+  it('retains the stored value when lookup fails and retries on request', async () => {
+    readChoices.mockRejectedValueOnce(
+      new RequestError({ kind: 'other', operation, code: 'LookupFailed', message: 'Read refused' }),
+    );
+    readChoices.mockResolvedValue({ items: [item(value, description)] });
+    mount(origins(original));
+    const picker = select(label);
+    const trigger = picker.findTrigger().getElement();
+    picker.openDropdown();
+    await waitFor(() =>
+      expect(picker.findDropdown().findFooterRegion()?.getElement()).toHaveTextContent('LookupFailed'),
+    );
+    expect(trigger).toHaveTextContent(value);
+    expect(trigger).not.toHaveTextContent("Not in the emulator's list");
+    expect(picker.findErrorRecoveryButton()?.getElement()).toBeVisible();
+    picker.findErrorRecoveryButton()?.click();
+    await waitFor(() => expect(trigger).toHaveTextContent(description));
+  });
+});
