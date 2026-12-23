@@ -38,22 +38,23 @@ export function DistributionTags({
   onAction,
 }: SectionProps & { arn: string | undefined; read: ReturnType<typeof useDistributionTags> }) {
   const tags = read.value;
-  const showTagActions = writable && tags !== undefined && tags.length > 0;
+  const hasTags = tags !== undefined && tags.length > 0;
+  const showTagActions = writable && hasTags;
   const tagSection = useRef<HTMLDivElement>(null);
-  const [stackActions, setStackActions] = useState(false);
+  const [narrow, setNarrow] = useState(false);
 
   useLayoutEffect(() => {
     const section = tagSection.current;
-    if (!section || !showTagActions) return;
+    if (!section || !hasTags) return;
 
     // Leave room for the value beside the 24ch key and the 16ch actions column.
-    const measure = () => setStackActions(section.clientWidth < 480);
+    const measure = () => setNarrow(section.clientWidth < 480);
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(section);
     return () => observer.disconnect();
-  }, [showTagActions]);
+  }, [hasTags]);
 
   const saveUnavailable = unavailableReason(DETAIL_OPERATIONS.saveTag, unavailable);
   const removeUnavailable = unavailableReason(DETAIL_OPERATIONS.removeTag, unavailable);
@@ -99,24 +100,24 @@ export function DistributionTags({
   }
 
   const tagActions = (tag: DistributionTag) => (
-    <SpaceBetween size="xs">
+    <SpaceBetween size="xs" direction={narrow ? 'horizontal' : 'vertical'}>
       <Button
-        variant="inline-link"
+        {...(narrow ? { variant: 'icon', iconName: 'edit' } : { variant: 'inline-link' })}
         ariaLabel={`Edit tag ${nameIdentity(tag.key)}`}
         disabled={saveUnavailable !== undefined}
         disabledReason={saveUnavailable}
         onClick={() => onAction({ kind: 'edit-tag', tag })}
       >
-        Edit tag
+        {!narrow && 'Edit tag'}
       </Button>
       <Button
-        variant="inline-link"
+        {...(narrow ? { variant: 'icon', iconName: 'remove' } : { variant: 'inline-link' })}
         ariaLabel={`Remove tag ${nameIdentity(tag.key)}`}
         disabled={removeUnavailable !== undefined}
         disabledReason={removeUnavailable}
         onClick={() => onAction({ kind: 'remove-tag', tag })}
       >
-        Remove tag
+        {!narrow && 'Remove tag'}
       </Button>
     </SpaceBetween>
   );
@@ -128,17 +129,27 @@ export function DistributionTags({
         header={header}
         items={tags}
         trackBy="key"
+        wrapLines
+        cellVerticalAlign="top"
+        contentDensity={narrow ? 'compact' : 'comfortable'}
         empty={<Box textAlign="center">No tags for this distribution.</Box>}
         columnDefinitions={[
-          { id: 'key', header: 'Key', minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
+          {
+            id: 'key',
+            header: 'Key',
+            minWidth: '24ch',
+            maxWidth: narrow ? '29ch' : 'none',
+            cell: ({ key }) => <NameText name={key} />,
+          },
           {
             id: 'value',
             header: 'Value',
+            maxWidth: narrow ? '13ch' : '48ch',
             cell: (tag) => {
               const value = (
                 <ValueText kind="text" value={tag.value} none={tag.value === undefined ? '-' : undefined} />
               );
-              return showTagActions && stackActions ? (
+              return showTagActions && narrow ? (
                 <SpaceBetween size="xs">
                   {value}
                   {tagActions(tag)}
@@ -148,7 +159,7 @@ export function DistributionTags({
               );
             },
           },
-          ...(showTagActions && !stackActions
+          ...(showTagActions && !narrow
             ? [{ id: 'actions', header: 'Actions', width: '16ch', minWidth: '16ch', cell: tagActions }]
             : []),
         ]}
