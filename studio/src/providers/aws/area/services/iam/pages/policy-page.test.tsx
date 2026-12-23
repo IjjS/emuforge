@@ -436,7 +436,7 @@ describe("a policy's page", () => {
 
     expect(await screen.findByText('p-doc saved as version v3, now the default.')).toBeTruthy();
     await waitFor(() => {
-      expect(documentText()).toBe('{"Version": "2012-10-17", "Statement": []}');
+      expect(documentText()).toBe('{\n  "Version": "2012-10-17",\n  "Statement": []\n}');
     });
     expect(documentDescription()).toContain('Version v3, the default.');
   });

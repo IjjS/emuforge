@@ -21,11 +21,22 @@ export interface ConfirmDialogProps {
   action: string;
   /** The action's request is in flight: neither button acts, and the dialog stays. */
   pending: boolean;
+  /** Optional button label and announcement during the request. */
+  pendingText?: string | undefined;
   onConfirm: () => void;
   onDismiss: () => void;
 }
 
-function Dialog({ header, body, word, action, pending, onConfirm, onDismiss }: Omit<ConfirmDialogProps, 'visible'>) {
+function Dialog({
+  header,
+  body,
+  word,
+  action,
+  pending,
+  pendingText,
+  onConfirm,
+  onDismiss,
+}: Omit<ConfirmDialogProps, 'visible'>) {
   const [typed, setTyped] = useState('');
   const confirmed = typed === word;
   const handleConfirm = () => {
@@ -50,8 +61,14 @@ function Dialog({ header, body, word, action, pending, onConfirm, onDismiss }: O
             <Button variant="link" disabled={pending} onClick={handleDismiss}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={!confirmed || pending} loading={pending} onClick={handleConfirm}>
-              {action}
+            <Button
+              variant="primary"
+              disabled={!confirmed || pending}
+              loading={pending}
+              {...(pendingText !== undefined && { loadingText: pendingText })}
+              onClick={handleConfirm}
+            >
+              {pending ? (pendingText ?? action) : action}
             </Button>
           </SpaceBetween>
         </Box>

@@ -13,7 +13,13 @@ interface Handlers {
   onDismiss: () => void;
 }
 
-function Page({ pending, visible = true, onConfirm, onDismiss }: Handlers & { pending: boolean; visible?: boolean }) {
+function Page({
+  pending,
+  pendingText,
+  visible = true,
+  onConfirm,
+  onDismiss,
+}: Handlers & { pending: boolean; pendingText?: string; visible?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   return (
     <div ref={root}>
@@ -25,6 +31,7 @@ function Page({ pending, visible = true, onConfirm, onDismiss }: Handlers & { pe
           word="delete"
           action="Delete"
           pending={pending}
+          pendingText={pendingText}
           onConfirm={onConfirm}
           onDismiss={onDismiss}
         />
@@ -125,6 +132,8 @@ describe('ConfirmDialog, a removal confirmed by a typed word', () => {
 
     rerender(<Page pending onConfirm={onConfirm} onDismiss={onDismiss} />);
 
+    expect(confirm).toHaveAccessibleName('Delete');
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close dialog' })).toBeInTheDocument();
     expect(isDisabled(confirm)).toBe(true);
     expect(isDisabled(cancel)).toBe(true);
     fireEvent.click(confirm);
@@ -135,6 +144,21 @@ describe('ConfirmDialog, a removal confirmed by a typed word', () => {
     expect(onConfirm).not.toHaveBeenCalled();
     expect(onDismiss).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('shows the requested deletion progress while waiting for the action', async () => {
+    const { dialog, field, confirm, onConfirm, onDismiss, rerender } = await open();
+    type(field, 'delete');
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    rerender(<Page pending pendingText="Deleting" onConfirm={onConfirm} onDismiss={onDismiss} />);
+    expect(within(dialog).getByRole('button', { name: 'Deleting' })).toBeVisible();
+    expect(isDisabled(confirm)).toBe(true);
+    expect(within(dialog).getByRole('button', { name: 'Close dialog' })).toBeInTheDocument();
+
+    rerender(<Page pending={false} pendingText="Deleting" onConfirm={onConfirm} onDismiss={onDismiss} />);
+    expect(confirm).toHaveAccessibleName('Delete');
   });
 
   it('not visible: nothing is rendered; shown again, its field starts empty', async () => {

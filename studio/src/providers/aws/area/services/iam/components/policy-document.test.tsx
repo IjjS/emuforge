@@ -34,9 +34,14 @@ function show(state: Partial<DocumentQuery<InlineDocumentRead | ManagedDocumentR
 }
 
 describe('a policy document', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('says "Loading the policy document" while it is read', () => {
     show({ loading: true });
     expect(screen.getByText('Loading the policy document')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Copy document' })).toBeNull();
   });
 
   it('shows the text exactly, line breaks and spaces kept, and markup as text', () => {
@@ -56,6 +61,7 @@ describe('a policy document', () => {
     expect(container.textContent).toContain(
       `The emulator holds no policy with the ARN ${ARN}. A role can still name it.`,
     );
+    expect(screen.queryByRole('button', { name: 'Copy document' })).toBeNull();
   });
 
   it('shows only the explanatory text when a managed version has no document', () => {
@@ -65,6 +71,7 @@ describe('a policy document', () => {
     expect(container.querySelector('.aws-iam-policy-document')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.queryByText('Policy not found')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy document' })).toBeNull();
   });
 
   it('keeps the code box for a present empty document', () => {
@@ -81,6 +88,29 @@ describe('a policy document', () => {
     expect(screen.getByText('Access denied')).toBeTruthy();
     expect(container.textContent).toContain('GetPolicyVersion was refused: not authorized');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Copy document' })).toBeNull();
+  });
+
+  it.each([
+    ['compact', '{"a":[1,2]}', '{\n  "a": [\n    1,\n    2\n  ]\n}'],
+    ['already indented', '{\n\t"a":  1 \n}', '{\n\t"a":  1 \n}'],
+    ['invalid', '{"a": ', '{"a": '],
+  ])('copies the text exactly as displayed for %s source', async (_kind, text, displayed) => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValueOnce(undefined);
+    writeText.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const { container } = show({ read: { kind: 'found', text } });
+    const shown = container.querySelector('.aws-iam-policy-document');
+    const copy = screen.getByRole('button', { name: 'Copy document' });
+
+    expect(shown?.textContent).toBe(displayed);
+    expect(shown).not.toContainElement(copy);
+    fireEvent.click(copy);
+    expect(await screen.findByText('Document copied')).toBeInTheDocument();
+    fireEvent.click(copy);
+    expect(await screen.findByText('Document could not be copied')).toBeInTheDocument();
+    expect(writeText.mock.calls).toEqual([[displayed], [displayed]]);
+    expect(shown?.textContent).toBe(displayed);
   });
 });
 
@@ -144,7 +174,7 @@ describe('a failed policy document read with "Retry"', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => {
-      expect(container.querySelector('.aws-iam-policy-document')?.textContent).toBe('{"a": 1}');
+      expect(container.querySelector('.aws-iam-policy-document')?.textContent).toBe('{\n  "a": 1\n}');
     });
     expect(sent.length).toBe(before + 1);
     expect(sent.at(-1)).toBe('GetRolePolicy');

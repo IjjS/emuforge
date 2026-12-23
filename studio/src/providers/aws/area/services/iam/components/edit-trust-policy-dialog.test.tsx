@@ -334,7 +334,9 @@ function sectionText(heading: string): string {
     .findAllContainers()
     .find((found) => (found.findHeader()?.getElement().textContent ?? '').includes(heading));
   expect(container, heading).toBeDefined();
-  return container?.findContent().getElement().textContent ?? '';
+  const content = container?.findContent().getElement();
+  const value = heading === 'Trust policy' ? content?.querySelector('.aws-iam-policy-document') : content;
+  return value?.textContent ?? '';
 }
 
 function editButton(): HTMLElement {
