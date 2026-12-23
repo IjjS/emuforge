@@ -162,7 +162,7 @@ describe('managed policy editor dismissal', () => {
       expect(dialog).toBeInTheDocument();
       expect(dialog).toContainElement(input);
       expectDraft(input);
-      expect(question).toContainElement(document.activeElement);
+      expect(question.contains(document.activeElement)).toBe(true);
 
       act(() => answer(question));
       expect(await editor()).toBe(dialog);
@@ -203,7 +203,7 @@ describe('managed policy editor dismissal', () => {
     cancel(dialog);
     const question = await screen.findByRole('dialog', { name: QUESTION });
     expect(dialog).toContainElement(refusal);
-    expect(question).toContainElement(document.activeElement);
+    expect(question.contains(document.activeElement)).toBe(true);
     fireEvent.click(within(question).getByRole('button', { name: 'Keep editing' }));
 
     expect(dialog).toContainElement(refusal);
