@@ -18,9 +18,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type FocusEvent,
   type FormEvent,
   type ReactNode,
-  type Ref,
   type RefObject,
 } from 'react';
 
@@ -272,12 +272,13 @@ function targetOptions(table: TableDescription): SelectProps.Option[] {
 interface RequestProps {
   table: TableDescription;
   explorer: ItemsExplorer;
-  formRef: Ref<HTMLFormElement>;
+  formRef: RefObject<HTMLFormElement | null>;
+  onFocus: (event: FocusEvent<HTMLFormElement>) => void;
   onRun: () => void;
 }
 
 /** The request: scan or query, the table or an index, the query's key fields, and "Run". */
-function Request({ table, explorer, formRef, onRun }: RequestProps) {
+function Request({ table, explorer, formRef, onFocus, onRun }: RequestProps) {
   const { fields, errors, change } = explorer;
   // The segmented controls are named by their fields' labels, so a narrow screen's select names no label again.
   const readId = useId();
@@ -301,7 +302,7 @@ function Request({ table, explorer, formRef, onRun }: RequestProps) {
   };
 
   return (
-    <form ref={formRef} onSubmit={handleSubmit} aria-label="Read items">
+    <form ref={formRef} onFocus={onFocus} onSubmit={handleSubmit} aria-label="Read items">
       <SpaceBetween size="xxs">
         <SpaceBetween direction="horizontal" size="xs" alignItems="end">
           <FormField label={<span id={readId}>Read</span>}>
@@ -400,13 +401,20 @@ function Request({ table, explorer, formRef, onRun }: RequestProps) {
   );
 }
 
-/** On narrow screens Cloudscape offsets the table tools above the visible sticky column headers. */
-function useItemsStickyOffset(header: RefObject<HTMLDivElement | null>, readable: boolean) {
+/** The request scrolls past the app chrome while the result heading, actions, and columns stay in view. */
+function useItemsStickyOffset(
+  header: RefObject<HTMLDivElement | null>,
+  form: RefObject<HTMLFormElement | null>,
+  heading: RefObject<HTMLDivElement | null>,
+  pagination: RefObject<HTMLDivElement | null>,
+  readable: boolean,
+) {
   const [offset, setOffset] = useState<number>();
+  const chromeHeight = useRef(0);
   useLayoutEffect(() => {
     if (!readable || typeof ResizeObserver === 'undefined') return;
     const tools = header.current?.parentElement;
-    if (tools === undefined || tools === null) return;
+    if (!tools || !form.current || !heading.current || !pagination.current) return;
     const narrow = window.matchMedia?.('(max-width: 688px)');
     if (narrow === undefined) return;
 
@@ -424,20 +432,28 @@ function useItemsStickyOffset(header: RefObject<HTMLDivElement | null>, readable
         if (bar !== null) observer.observe(bar);
         breadcrumbBar = bar;
       }
-      const chrome = (appBar?.offsetHeight ?? 0) + (breadcrumbBar?.offsetHeight ?? 0);
-      setOffset(narrow.matches ? tools.getBoundingClientRect().height + chrome : undefined);
+      chromeHeight.current = (appBar?.offsetHeight ?? 0) + (breadcrumbBar?.offsetHeight ?? 0);
+      const bounds = tools.getBoundingClientRect();
+      const resultTop = Math.min(
+        heading.current?.getBoundingClientRect().top ?? bounds.bottom,
+        pagination.current?.getBoundingClientRect().top ?? bounds.bottom,
+      );
+      // Cloudscape subtracts the tools' height from the mobile offset to show only the column headers.
+      const mobileAdjustment = narrow.matches ? bounds.height : 0;
+      setOffset(chromeHeight.current - (resultTop - bounds.top) + mobileAdjustment);
     };
     const observer = new ResizeObserver(measure);
     measure();
     observer.observe(tools);
+    observer.observe(form.current);
     if (appBar !== null) observer.observe(appBar);
     narrow.addEventListener('change', measure);
     return () => {
       observer.disconnect();
       narrow.removeEventListener('change', measure);
     };
-  }, [header, readable]);
-  return offset;
+  }, [form, header, heading, pagination, readable]);
+  return { offset, chromeHeight };
 }
 
 export interface ItemsTabProps {
@@ -458,7 +474,16 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
   const [deleting, setDeleting] = useState<Item[]>();
   const form = useRef<HTMLFormElement>(null);
   const header = useRef<HTMLDivElement>(null);
-  const stickyOffset = useItemsStickyOffset(header, unreadable === undefined);
+  const heading = useRef<HTMLDivElement>(null);
+  const pagination = useRef<HTMLDivElement>(null);
+  const tableStart = useRef<HTMLDivElement>(null);
+  const { offset: stickyOffset, chromeHeight } = useItemsStickyOffset(
+    header,
+    form,
+    heading,
+    pagination,
+    unreadable === undefined,
+  );
   const focusInvalid = useRef(false);
   useLayoutEffect(() => {
     if (focusInvalid.current) {
@@ -484,6 +509,12 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
 
   const handleRun = () => {
     focusInvalid.current = !explorer.run();
+  };
+  const handleFormFocus = (event: FocusEvent<HTMLFormElement>) => {
+    const start = tableStart.current?.getBoundingClientRect().top;
+    if (start !== undefined && event.target.getBoundingClientRect().top < chromeHeight.current) {
+      window.scrollBy({ top: start - chromeHeight.current, behavior: 'instant' });
+    }
   };
 
   if (unreadable !== undefined) {
@@ -575,7 +606,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
     <>
       {changedAnnouncement}
       {refusalAnnouncement}
-      <Request table={table} explorer={explorer} formRef={form} onRun={handleRun} />
+      <div ref={tableStart} />
       <Table<Item>
         variant="borderless"
         contentDensity="compact"
@@ -609,54 +640,60 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
             }}
           />
         }
-        header={
-          <div ref={header}>
-            <Box variant="h2" fontSize="heading-s" display="inline">
-              {applied.read.kind === 'scan' ? 'Scan of ' : 'Query of '}
-              <ValueText kind="name" value={target} />
-              {filtered > 0 && `, filtered by ${String(filtered)} ${filtered === 1 ? 'condition' : 'conditions'}`}
-              {exploration.items !== undefined && (
+        header={<div ref={header} />}
+        filter={
+          <>
+            <Request table={table} explorer={explorer} formRef={form} onFocus={handleFormFocus} onRun={handleRun} />
+            <div ref={heading}>
+              <Box variant="h2" fontSize="heading-s" display="inline">
+                {applied.read.kind === 'scan' ? 'Scan of ' : 'Query of '}
+                <ValueText kind="name" value={target} />
+                {filtered > 0 && `, filtered by ${String(filtered)} ${filtered === 1 ? 'condition' : 'conditions'}`}
+                {exploration.items !== undefined && (
+                  <>
+                    {' '}
+                    <Box variant="span" color="text-body-secondary">
+                      {`(${String(exploration.items.length)}${exploration.more ? '+' : ''})`}
+                    </Box>
+                  </>
+                )}
+              </Box>
+              {exploration.more && (
                 <>
                   {' '}
-                  <Box variant="span" color="text-body-secondary">
-                    {`(${String(exploration.items.length)}${exploration.more ? '+' : ''})`}
+                  <Box variant="small" color="text-body-secondary" display="inline">
+                    {CONTINUATION}
                   </Box>
                 </>
               )}
-            </Box>
-            {exploration.more && (
-              <>
-                {' '}
-                <Box variant="small" color="text-body-secondary" display="inline">
-                  {CONTINUATION}
+              {count !== undefined && (
+                <Box variant="small" color="text-body-secondary">
+                  {count}
                 </Box>
-              </>
-            )}
-            {count !== undefined && (
-              <Box variant="small" color="text-body-secondary">
-                {count}
-              </Box>
-            )}
-          </div>
+              )}
+            </div>
+          </>
         }
         pagination={
-          <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-            {itemActions}
-            <Pagination
-              currentPageIndex={exploration.currentPage}
-              pagesCount={exploration.pagesCount}
-              openEnd={exploration.openEnd}
-              disabled={exploration.loading}
-              ariaLabels={{
-                nextPageLabel: 'Next page',
-                previousPageLabel: 'Previous page',
-                pageLabel: (page) => `Page ${String(page)}`,
-              }}
-              onChange={({ detail }) => {
-                exploration.goToPage(detail.currentPageIndex);
-              }}
-            />
-          </SpaceBetween>
+          <div ref={pagination}>
+            <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+              {itemActions}
+              <Pagination
+                currentPageIndex={exploration.currentPage}
+                pagesCount={exploration.pagesCount}
+                openEnd={exploration.openEnd}
+                disabled={exploration.loading}
+                ariaLabels={{
+                  nextPageLabel: 'Next page',
+                  previousPageLabel: 'Previous page',
+                  pageLabel: (page) => `Page ${String(page)}`,
+                }}
+                onChange={({ detail }) => {
+                  exploration.goToPage(detail.currentPageIndex);
+                }}
+              />
+            </SpaceBetween>
+          </div>
         }
         preferences={
           <CollectionPreferences

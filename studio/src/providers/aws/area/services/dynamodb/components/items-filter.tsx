@@ -236,61 +236,63 @@ export function ItemsFilter({
   ];
 
   return (
-    <SpaceBetween size="xxs">
-      <Box>
-        <Box variant="h3" display="inline">
-          Filter
-        </Box>{' '}
-        <Box variant="small" display="inline" color="text-body-secondary">
-          {FILTER_DESCRIPTION}
+    <>
+      <SpaceBetween size="xxs">
+        <Box>
+          <Box variant="h3" display="inline">
+            Filter
+          </Box>{' '}
+          <Box variant="small" display="inline" color="text-body-secondary">
+            {FILTER_DESCRIPTION}
+          </Box>
         </Box>
-      </Box>
-      {!empty && (
-        <Box variant="small" color="text-body-secondary">
-          {FILTER_HELP}
-        </Box>
-      )}
-      <div role="group" aria-label="Filter">
-        {empty ? (
-          <Grid
-            disableGutters
-            gridDefinition={[{ colspan: { default: 7, xs: 3 } }, { colspan: { default: 5, xs: 9 } }]}
-          >
-            <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-              <Button ref={addButton} variant="inline-link" formAction="none" onClick={handleAdd}>
-                Add condition
-              </Button>
-              {runAction}
-            </SpaceBetween>
-            <Box variant="small" color="text-body-secondary" padding={{ top: 'xxs', left: 'xxs' }}>
-              {emptyMessage}
-            </Box>
-          </Grid>
-        ) : (
-          <AttributeEditor<Condition>
-            items={conditions}
-            definition={definition}
-            gridLayout={GRID}
-            addButtonText="Add condition"
-            additionalActions={runAction}
-            onAddButtonClick={handleAdd}
-            customRowActions={({ itemIndex, ref }) => (
-              <Button
-                ref={ref}
-                formAction="none"
-                ariaLabel={`Remove condition ${String(itemIndex + 1)}`}
-                onClick={() => {
-                  handleRemove(itemIndex);
-                }}
-              >
-                Remove
-              </Button>
-            )}
-          />
+        {!empty && (
+          <Box variant="small" color="text-body-secondary">
+            {FILTER_HELP}
+          </Box>
         )}
-      </div>
-      {status}
+        <div role="group" aria-label="Filter">
+          {empty ? (
+            <Grid
+              disableGutters
+              gridDefinition={[{ colspan: { default: 7, xs: 3 } }, { colspan: { default: 5, xs: 9 } }]}
+            >
+              <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                <Button ref={addButton} variant="inline-link" formAction="none" onClick={handleAdd}>
+                  Add condition
+                </Button>
+                {runAction}
+              </SpaceBetween>
+              <Box variant="small" color="text-body-secondary" padding={{ left: 'xxs' }}>
+                {emptyMessage}
+              </Box>
+            </Grid>
+          ) : (
+            <AttributeEditor<Condition>
+              items={conditions}
+              definition={definition}
+              gridLayout={GRID}
+              addButtonText="Add condition"
+              additionalActions={runAction}
+              onAddButtonClick={handleAdd}
+              customRowActions={({ itemIndex, ref }) => (
+                <Button
+                  ref={ref}
+                  formAction="none"
+                  ariaLabel={`Remove condition ${String(itemIndex + 1)}`}
+                  onClick={() => {
+                    handleRemove(itemIndex);
+                  }}
+                >
+                  Remove
+                </Button>
+              )}
+            />
+          )}
+        </div>
+        {status}
+      </SpaceBetween>
       {announcement}
-    </SpaceBetween>
+    </>
   );
 }
