@@ -458,23 +458,27 @@ it('renders complete settings grouped by purpose, retaining item precedence and 
   expect(origins).toMatch(/failover-first.*503.*504.*origin-primary.*origin-secondary.*failover-second.*502/);
   expect(behaviors).toMatch(/Default behavior.*\/z-priority\/\*.*\/a-last\/\*/);
   expect(origins).toMatch(/Origins3 entries/);
-  expect(origins).toMatch(/Origin SSL Protocols1 entry/);
-  expect(behaviors).toMatch(/Cached Methods2 entries.*3 entries/);
+  expect(origins).toMatch(/Origin SSL protocols1 entry/);
+  expect(behaviors).toMatch(/Allowed methods3 entriesGETHEADOPTIONSCached methods2 entriesGETHEAD/);
   expect(behaviors).toMatch(/Min TTL0/);
-  expect(behaviors).toMatch(/Include BodyDisabled/);
-  expect(behaviors).toMatch(/gRPC ConfigEnabled/);
-  expect(screen.getByText('Anycast IP List ID')).toBeVisible();
-  expect(screen.getByText('CloudFront Default Certificate')).toBeVisible();
+  expect(behaviors).toMatch(/Include bodyDisabled/);
+  expect(behaviors).toMatch(/gRPC configEnabled/);
+  expect(screen.getByText('Anycast IP list ID')).toBeVisible();
+  expect(screen.getByText('CloudFront default certificate')).toBeVisible();
+  expect(screen.getByText('ACM certificate ARN')).toBeVisible();
+  expect(screen.getByText('Default root object')).toBeVisible();
+  expect(screen.getByText('Price class')).toBeVisible();
   expect(screen.queryByText('Quantity')).not.toBeInTheDocument();
   expect(screen.queryByText('Items')).not.toBeInTheDocument();
 });
 
-it('shows empty collections and uses the returned count while omitting an absent signer group', async () => {
+it('shows empty collections once and keeps the returned count when it differs from the listed items', async () => {
   read.mockResolvedValueOnce(
     distribution(
       { Aliases: { Quantity: 7, Items: ['one.alias.invalid'] }, OriginGroups: { Quantity: 0 } },
       {
         AliasICPRecordals: [],
+        ActiveTrustedKeyGroups: { Enabled: false, Quantity: 0, Items: [] },
       },
     ),
   );
@@ -482,18 +486,26 @@ it('shows empty collections and uses the returned count while omitting an absent
   await screen.findByText('one.alias.invalid');
   const general = section('General').findContent().getElement();
   const origins = section('Origins and failover').findContent().getElement();
+  const security = section('Security and certificates').findContent().getElement();
   expect(general).toHaveTextContent('Alternate domain names7 entriesone.alias.invalid');
-  expect(origins).toHaveTextContent('Failover groups0 entriesNone');
+  expect(origins).toHaveTextContent('Failover groups0 entries');
+  expect(within(origins).getAllByText('0 entries')).toHaveLength(1);
+  expect(security).toHaveTextContent('Alias ICP recordals0 entries');
+  expect(within(security).getAllByText('0 entries')).toHaveLength(1);
+  expect(security).toHaveTextContent('Active trusted key groups0 entries · Disabled');
+  expect(screen.queryByText('None')).not.toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Signers and key groups' })).not.toBeInTheDocument();
 });
 
-it('keeps a returned signer state and count even when there are no signer entries', async () => {
+it('keeps a returned inactive signer state and count together in Security', async () => {
   read.mockResolvedValueOnce(distribution({}, { ActiveTrustedSigners: { Enabled: false, Quantity: 0 } }));
   renderApp(DETAIL);
-  await screen.findByRole('heading', { name: 'Signers and key groups' });
-  const signers = section('Signers and key groups').findContent().getElement();
-  expect(signers).toHaveTextContent('Active Trusted SignersEnabledDisabled0 entriesNone');
-  expect(within(signers).queryByText('Active Trusted Key Groups')).not.toBeInTheDocument();
+  await screen.findByRole('heading', { name: 'Security and certificates' });
+  const security = section('Security and certificates').findContent().getElement();
+  expect(security).toHaveTextContent('Active trusted signers0 entries · Disabled');
+  expect(within(security).getAllByText('0 entries · Disabled')).toHaveLength(1);
+  expect(within(security).queryByText('Active trusted key groups')).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Signers and key groups' })).not.toBeInTheDocument();
 });
 
 it('copies the original identity and version values without turning the domain into a link', async () => {

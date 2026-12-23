@@ -75,6 +75,7 @@ function DistributionIdentity({ distribution, etag }: { distribution: Distributi
     <Container header={<Header variant="h2">Details</Header>}>
       <KeyValuePairs
         columns={3}
+        minColumnWidth={200}
         items={[
           { label: 'ID', value: <CopyValue label="ID" kind="name" value={distribution.Id} none="-" /> },
           { label: 'ARN', value: <CopyValue label="ARN" value={distribution.ARN} none="-" /> },
