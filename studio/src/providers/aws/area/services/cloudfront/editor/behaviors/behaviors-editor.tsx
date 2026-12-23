@@ -140,7 +140,7 @@ function BehaviorFields<T extends DefaultCacheBehavior>({
             label={label}
             connection={connection}
             source={source(connection.engineOrigin)}
-            value={behavior[field]}
+            value={field === 'FieldLevelEncryptionId' && behavior[field] === '' ? undefined : behavior[field]}
             error={errors[field]}
             optional
             onChange={(value) => change(field, value)}
