@@ -46,8 +46,8 @@ function BatchTable({
       id: 'id',
       header: 'ID',
       isRowHeader: true,
-      // Reserve enough room for a 26-character batch ID and the cell padding.
-      minWidth: 'calc(26em + 32px)',
+      // Allow for uppercase letters wider than a digit in a 26-character batch ID.
+      minWidth: 'calc(32ch + 32px)',
       cell: ({ Id }) => <BatchLink id={id} batch={Id} />,
     },
     {

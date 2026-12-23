@@ -29,6 +29,7 @@ import { useRetireInvalidationReads } from './queries';
 
 const PATH_CONSTRAINT = 'Start each path with / and use no spaces.';
 const REQUIRED_PATH = 'Enter at least one path.';
+const WILDCARD_GUIDANCE = 'Use * as a wildcard. /assets/* matches paths under /assets/, and /* matches all paths.';
 const CREATE = INVALIDATION_OPERATIONS.create;
 
 function pathError(value: string) {
@@ -176,7 +177,7 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
           <Container header={<Header variant="h2">Paths</Header>}>
             <div inert={pending}>
               <FormField
-                constraintText={`${REQUIRED_PATH} ${PATH_CONSTRAINT}`}
+                description={`${REQUIRED_PATH} ${PATH_CONSTRAINT} ${WILDCARD_GUIDANCE}`}
                 errorText={checked && !paths.length ? REQUIRED_PATH : undefined}
               >
                 <AttributeEditor
@@ -199,7 +200,7 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
                   }}
                   definition={[
                     {
-                      label: 'Path',
+                      label: 'Object path',
                       errorText: (path) => (checked ? pathError(path) : undefined),
                       control: (path, index) => (
                         <Input
@@ -210,7 +211,6 @@ function CreateView({ id, connection }: { id: string; connection: AreaConnection
                             }
                           }}
                           ariaLabel={`Path ${String(index + 1)}`}
-                          placeholder="/assets/*"
                           value={path}
                           autoComplete={false}
                           spellcheck={false}
