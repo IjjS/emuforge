@@ -22,6 +22,7 @@ export function isInvalidationMissing(error: unknown): boolean {
   return (
     error instanceof RequestError &&
     error.failure.kind === 'other' &&
+    error.failure.sessionRefused !== true &&
     reportedServiceCode(error.failure) === 'NoSuchInvalidation'
   );
 }
