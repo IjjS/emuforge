@@ -43,7 +43,6 @@ export interface ItemsFilterProps {
   errors: readonly (ConditionErrors | undefined)[] | undefined;
   /** "Run" applied a filter of at least one condition. */
   applied: boolean;
-  narrow?: boolean;
   runAction?: ReactNode;
   status?: ReactNode;
   onAdd: () => void;
@@ -78,7 +77,6 @@ export function ItemsFilter({
   conditions,
   errors,
   applied,
-  narrow = false,
   runAction,
   status,
   onAdd,
@@ -248,29 +246,18 @@ export function ItemsFilter({
   return (
     <>
       <div role="group" aria-label="Filter">
-        <SpaceBetween size={narrow ? 'xxs' : 'm'}>
+        <SpaceBetween size="m">
           <SpaceBetween size="xxs">
-            <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-              <Box variant="h3">Filter</Box>
-              {empty && narrow && emptyActions}
-            </SpaceBetween>
+            <Box variant="h3">Filter</Box>
             <Box variant="small" color="text-body-secondary">
               {FILTER_DESCRIPTION}
-              {empty && narrow && (
-                <>
-                  {' '}
-                  <span>{emptyMessage}</span>
-                </>
-              )}
             </Box>
-            {(!empty || !narrow) && (
-              <Box variant="small" color="text-body-secondary">
-                {empty ? emptyMessage : FILTER_HELP}
-              </Box>
-            )}
+            <Box variant="small" color="text-body-secondary">
+              {empty ? emptyMessage : FILTER_HELP}
+            </Box>
           </SpaceBetween>
           {empty ? (
-            !narrow && emptyActions
+            emptyActions
           ) : (
             <AttributeEditor<Condition>
               items={conditions}

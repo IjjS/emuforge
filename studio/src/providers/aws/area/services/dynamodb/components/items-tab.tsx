@@ -282,14 +282,13 @@ function targetOptions(table: TableDescription): SelectProps.Option[] {
 interface RequestProps {
   table: TableDescription;
   explorer: ItemsExplorer;
-  narrow: boolean;
   formRef: RefObject<HTMLFormElement | null>;
   onFocus: (event: FocusEvent<HTMLFormElement>) => void;
   onRun: () => void;
 }
 
 /** The request: scan or query, the table or an index, the query's key fields, and "Run". */
-function Request({ table, explorer, narrow, formRef, onFocus, onRun }: RequestProps) {
+function Request({ table, explorer, formRef, onFocus, onRun }: RequestProps) {
   const { fields, errors, change } = explorer;
   // The segmented controls are named by their fields' labels, so a narrow screen's select names no label again.
   const readId = useId();
@@ -314,7 +313,7 @@ function Request({ table, explorer, narrow, formRef, onFocus, onRun }: RequestPr
 
   return (
     <form ref={formRef} onFocus={onFocus} onSubmit={handleSubmit} aria-label="Read items">
-      <SpaceBetween size={narrow ? 'xxs' : 'm'}>
+      <SpaceBetween size="m">
         <SpaceBetween direction="horizontal" size="xs" alignItems="end">
           <FormField label={<span id={readId}>Read</span>}>
             <SegmentedControl
@@ -397,7 +396,6 @@ function Request({ table, explorer, narrow, formRef, onFocus, onRun }: RequestPr
           conditions={fields.conditions}
           errors={errors.conditions}
           applied={(explorer.applied.filter?.length ?? 0) > 0}
-          narrow={narrow}
           runAction={
             <Button formAction="submit" variant="primary">
               Run
@@ -685,6 +683,7 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
                     {CONTINUATION}
                   </Box>
                 )}
+                {exploration.more && count !== undefined && ' '}
                 {count !== undefined && (
                   <Box variant="small" color="text-body-secondary">
                     {count}
@@ -704,14 +703,9 @@ export function ItemsTab({ table, explorer, connection, selection, onSelectionCh
         }
         filter={
           <>
-            <Request
-              table={table}
-              explorer={explorer}
-              narrow={narrow}
-              formRef={form}
-              onFocus={handleFormFocus}
-              onRun={handleRun}
-            />
+            <Box padding={{ bottom: narrow ? 'xs' : 'n' }}>
+              <Request table={table} explorer={explorer} formRef={form} onFocus={handleFormFocus} onRun={handleRun} />
+            </Box>
             <div ref={summary}>
               {selectedIdentity !== undefined && (
                 <Box padding={{ top: 'xs' }}>
