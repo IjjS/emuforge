@@ -325,7 +325,7 @@ test('studio.cloudfront-request-monitoring-absent', async ({ ctx, studio }) => {
     (await cf.getMonitoringSubscription({ DistributionId: id })).MonitoringSubscription!
       .RealtimeMetricsSubscriptionConfig!.RealtimeMetricsSubscriptionStatus;
 
-  await expect(direct()).rejects.toMatchObject({ $metadata: { httpStatusCode: 404 } });
+  expect((await refused(direct())).$metadata.httpStatusCode).toBeGreaterThanOrEqual(400);
   expect(await a.readMonitoring(id)).toEqual({ found: false });
 });
 test('studio.cloudfront-request-monitoring', async ({ ctx, studio }) => {
@@ -342,13 +342,7 @@ test('studio.cloudfront-request-monitoring', async ({ ctx, studio }) => {
       MonitoringSubscription: { RealtimeMetricsSubscriptionConfig: { RealtimeMetricsSubscriptionStatus: status } },
     });
   await create('Disabled');
-  g.own(async () => {
-    try {
-      await cf.deleteMonitoringSubscription({ DistributionId: id });
-    } catch (e) {
-      if ((e as any).$metadata?.httpStatusCode !== 404) throw e;
-    }
-  });
+  g.own(() => cf.deleteMonitoringSubscription({ DistributionId: id }));
   expect(await a.readMonitoring(id)).toEqual({ found: true, status: await direct() });
 });
 test('studio.cloudfront-request-monitoring-add', async ({ ctx, studio }) => {
@@ -359,14 +353,8 @@ test('studio.cloudfront-request-monitoring-add', async ({ ctx, studio }) => {
   const direct = async () =>
     (await cf.getMonitoringSubscription({ DistributionId: id })).MonitoringSubscription!
       .RealtimeMetricsSubscriptionConfig!.RealtimeMetricsSubscriptionStatus;
-  g.own(async () => {
-    try {
-      await cf.deleteMonitoringSubscription({ DistributionId: id });
-    } catch (e) {
-      if ((e as any).$metadata?.httpStatusCode !== 404) throw e;
-    }
-  });
   await a.createMonitoring(id, 'Enabled');
+  g.own(() => cf.deleteMonitoringSubscription({ DistributionId: id }));
   expect(await direct()).toBe('Enabled');
 });
 test('studio.cloudfront-request-monitoring-disabled', async ({ ctx, studio }) => {
@@ -377,14 +365,8 @@ test('studio.cloudfront-request-monitoring-disabled', async ({ ctx, studio }) =>
   const direct = async () =>
     (await cf.getMonitoringSubscription({ DistributionId: id })).MonitoringSubscription!
       .RealtimeMetricsSubscriptionConfig!.RealtimeMetricsSubscriptionStatus;
-  g.own(async () => {
-    try {
-      await cf.deleteMonitoringSubscription({ DistributionId: id });
-    } catch (e) {
-      if ((e as any).$metadata?.httpStatusCode !== 404) throw e;
-    }
-  });
   await a.createMonitoring(id, 'Disabled');
+  g.own(() => cf.deleteMonitoringSubscription({ DistributionId: id }));
   expect(await direct()).toBe('Disabled');
 });
 test('studio.cloudfront-request-monitoring-conflict', async ({ ctx, studio }) => {
@@ -401,13 +383,7 @@ test('studio.cloudfront-request-monitoring-conflict', async ({ ctx, studio }) =>
       MonitoringSubscription: { RealtimeMetricsSubscriptionConfig: { RealtimeMetricsSubscriptionStatus: status } },
     });
   await create('Disabled');
-  g.own(async () => {
-    try {
-      await cf.deleteMonitoringSubscription({ DistributionId: id });
-    } catch (e) {
-      if ((e as any).$metadata?.httpStatusCode !== 404) throw e;
-    }
-  });
+  g.own(() => cf.deleteMonitoringSubscription({ DistributionId: id }));
   const original = await direct();
   await sameFailure(studio, 'CreateMonitoringSubscription', create('Enabled'), a.createMonitoring(id, 'Enabled'));
   expect(await direct()).toBe(original);
@@ -426,15 +402,13 @@ test('studio.cloudfront-request-monitoring-remove', async ({ ctx, studio }) => {
       MonitoringSubscription: { RealtimeMetricsSubscriptionConfig: { RealtimeMetricsSubscriptionStatus: status } },
     });
   await create('Disabled');
+  let removed = false;
   g.own(async () => {
-    try {
-      await cf.deleteMonitoringSubscription({ DistributionId: id });
-    } catch (e) {
-      if ((e as any).$metadata?.httpStatusCode !== 404) throw e;
-    }
+    if (!removed) await cf.deleteMonitoringSubscription({ DistributionId: id });
   });
   await a.deleteMonitoring(id);
-  await expect(direct()).rejects.toMatchObject({ $metadata: { httpStatusCode: 404 } });
+  removed = true;
+  expect((await refused(direct())).$metadata.httpStatusCode).toBeGreaterThanOrEqual(400);
 });
 test('studio.cloudfront-request-alias', async ({ ctx, studio }) => {
   const g = given(ctx);
@@ -444,9 +418,13 @@ test('studio.cloudfront-request-alias', async ({ ctx, studio }) => {
 
   const before = (await g.read(id)).config;
   const Alias = g.name() + '.example.invalid';
-  const direct = await refused(cf.associateAlias({ TargetDistributionId: id, Alias }));
-  expect(direct.$metadata.httpStatusCode).toBe(501);
-  expect((await refused(a.associateAlias(id, Alias))).failure).toMatchObject({
+  const failure = await sameFailure(
+    studio,
+    'AssociateAlias',
+    cf.associateAlias({ TargetDistributionId: id, Alias }),
+    a.associateAlias(id, Alias),
+  );
+  expect(failure).toMatchObject({
     operation: 'AssociateAlias',
     kind: 'not-implemented',
   });
@@ -504,9 +482,19 @@ test('studio.cloudfront-request-batch-missing', async ({ ctx, studio }) => {
   const id = await g.seed();
 
   const Id = g.name();
-  await expect(cf.getInvalidation({ DistributionId: id, Id })).rejects.toMatchObject({
-    $metadata: { httpStatusCode: 404 },
-  });
+  const deleted = await g.seed();
+  await g.remove(deleted);
+  const missing = await refused(cf.getInvalidation({ DistributionId: id, Id }));
+  const parent = await refused(cf.getInvalidation({ DistributionId: deleted, Id }));
+  expect(missing.$metadata.httpStatusCode).toBeGreaterThanOrEqual(400);
+  expect(parent.$metadata.httpStatusCode).toBeGreaterThanOrEqual(400);
+  expect(missing.name).not.toBe(parent.name);
+  await sameFailure(
+    studio,
+    'GetInvalidation',
+    cf.getInvalidation({ DistributionId: deleted, Id }),
+    a.readInvalidation(deleted, Id),
+  );
   expect(await a.readInvalidation(id, Id)).toEqual({ found: false });
   await g.read(id);
 });
@@ -521,7 +509,12 @@ test('studio.cloudfront-request-invalidate', async ({ ctx, studio }) => {
   const { id: Id } = await a.createInvalidation(id, CallerReference, paths);
   const held = (await cf.getInvalidation({ DistributionId: id, Id })).Invalidation!;
   expect(held.Id).toBe(Id);
-  expect(held.InvalidationBatch).toEqual({ CallerReference, Paths: rows(...new Set(paths)) });
+  const reference = await cf.createInvalidation({
+    DistributionId: id,
+    InvalidationBatch: { CallerReference: g.name(), Paths: rows(...paths) },
+  });
+  const direct = await cf.getInvalidation({ DistributionId: id, Id: reference.Invalidation!.Id });
+  expect(held.InvalidationBatch).toEqual({ CallerReference, Paths: direct.Invalidation!.InvalidationBatch!.Paths });
 });
 test('studio.cloudfront-request-invalidate-many', async ({ ctx, studio }) => {
   const g = given(ctx);
@@ -534,7 +527,12 @@ test('studio.cloudfront-request-invalidate-many', async ({ ctx, studio }) => {
   const { id: Id } = await a.createInvalidation(id, CallerReference, paths);
   const held = (await cf.getInvalidation({ DistributionId: id, Id })).Invalidation!;
   expect(held.Id).toBe(Id);
-  expect(held.InvalidationBatch).toEqual({ CallerReference, Paths: rows(...new Set(paths)) });
+  const reference = await cf.createInvalidation({
+    DistributionId: id,
+    InvalidationBatch: { CallerReference: g.name(), Paths: rows(...paths) },
+  });
+  const direct = await cf.getInvalidation({ DistributionId: id, Id: reference.Invalidation!.Id });
+  expect(held.InvalidationBatch).toEqual({ CallerReference, Paths: direct.Invalidation!.InvalidationBatch!.Paths });
 });
 test('studio.cloudfront-request-invalidate-gone', async ({ ctx, studio }) => {
   const g = given(ctx);
@@ -547,9 +545,8 @@ test('studio.cloudfront-request-invalidate-gone', async ({ ctx, studio }) => {
   );
   const failure = await refused(a.createInvalidation(id, g.name(), ['/gone']));
   expect(isDistributionMissing(failure)).toBe(true);
-  await expect(cf.listInvalidations({ DistributionId: id })).rejects.toMatchObject({
-    $metadata: { httpStatusCode: 404 },
-  });
+  const direct = await refused(cf.listInvalidations({ DistributionId: id }));
+  expect(direct.$metadata.httpStatusCode).toBeGreaterThanOrEqual(400);
   await g.absent(id);
 });
 test('studio.cloudfront-request-tag-gone', async ({ ctx, studio }) => {

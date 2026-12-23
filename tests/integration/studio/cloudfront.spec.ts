@@ -2,7 +2,19 @@ import { expect, startStack, test } from './support';
 import { headerHeading, modalDialog } from './support/service-screens';
 import { given } from './services/cloudfront/direct';
 import { rich } from './services/cloudfront/requests';
-import { main, select, button, link, flash, table, ui, input, follow, list } from './services/cloudfront/screen';
+import {
+  detailValue,
+  main,
+  select,
+  button,
+  link,
+  flash,
+  table,
+  ui,
+  input,
+  follow,
+  list,
+} from './services/cloudfront/screen';
 
 test('studio.cloudfront-inspect', async ({ ctx, page }) => {
   await startStack(ctx);
@@ -71,6 +83,7 @@ test('studio.cloudfront-edit', async ({ ctx, page }) => {
   const { config, distribution } = await g.read(id);
   const pairs = await g.pairs(distribution.ARN!);
   await page.goto(list + '/' + id);
+  await expect(detailValue(page, 'Enabled state')).toHaveText('Enabled');
   await link(page, 'Edit').click();
   const field = input(page, 'Origin domain');
   await expect(field).toHaveValue(config.Origins!.Items![0].DomainName!);
@@ -81,7 +94,7 @@ test('studio.cloudfront-edit', async ({ ctx, page }) => {
   await expect(flash(page)).toContainText(id);
   await expect(headerHeading(page)).toHaveText(id);
   await expect(main(page)).toContainText(domain);
-  await expect(main(page)).toContainText('Disabled');
+  await expect(detailValue(page, 'Enabled state')).toHaveText('Disabled');
   config.Origins!.Items![0].DomainName = domain;
   config.Enabled = false;
   expect((await g.read(id)).config).toEqual(config);

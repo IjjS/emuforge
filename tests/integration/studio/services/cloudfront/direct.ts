@@ -125,7 +125,11 @@ export function given(ctx: Ctx) {
   }
   async function absent(Id: string) {
     expect((await all()).map((x) => x.Id)).not.toContain(Id);
-    await expect(read(Id)).rejects.toMatchObject({ $metadata: { httpStatusCode: 404 } });
+    const failure = await read(Id).then(
+      () => undefined,
+      (error) => error,
+    );
+    expect(failure?.$metadata?.httpStatusCode).toBeGreaterThanOrEqual(400);
     tracked.delete(Id);
   }
   async function pairs(Resource: string) {

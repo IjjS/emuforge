@@ -20,3 +20,11 @@ export async function select(page: Page, label: string, value: string) {
   const choices = await openSelect(formField(main(page), label));
   await choices.choose(value);
 }
+
+export function detailValue(page: Page, label: string) {
+  const items = ui.findKeyValuePairs().findItems();
+  const first = items.get(1);
+  const below = (selector: string) => selector.slice(first.toSelector().length).trim();
+  const key = page.locator(below(first.findLabel().toSelector())).filter({ hasText: label });
+  return main(page).locator(items.toSelector()).filter({ has: key }).locator(below(first.findValue().toSelector()));
+}
