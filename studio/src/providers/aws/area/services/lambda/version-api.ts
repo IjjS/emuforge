@@ -2,19 +2,19 @@ import {
   CreateAliasCommand,
   DeleteAliasCommand,
   ListAliasesCommand,
-  ListVersionsByFunctionCommand,
   PublishVersionCommand,
   UpdateAliasCommand,
   type AliasConfiguration,
 } from '@aws-sdk/client-lambda';
 
 import { RequestError, sendRequest, UNREADABLE_ANSWER, type RequestFailure } from '../../../../../lib/aws/request';
+import { LIST_VERSIONS, listFunctionVersionPage } from '../../components/lambda-version-list';
 import { lambdaClient } from './api';
 
 /** Failure view shared by release management and the Test target lists. */
 export type ReleaseFailure = RequestFailure & { reportedCode?: string };
 
-export const LIST_VERSIONS = 'ListVersionsByFunction';
+export { LIST_VERSIONS };
 export const LIST_ALIASES = 'ListAliases';
 
 export interface FunctionVersion {
@@ -68,9 +68,7 @@ export async function listVersionPage(
   marker: string | undefined,
   signal: AbortSignal,
 ): Promise<ReleasePage<FunctionVersion>> {
-  const client = lambdaClient(endpoint);
-  const command = new ListVersionsByFunctionCommand({ FunctionName: name, Marker: marker });
-  const answer = await sendRequest(LIST_VERSIONS, (abortSignal) => client.send(command, { abortSignal }), signal);
+  const answer = await listFunctionVersionPage(endpoint, name, marker, signal);
   return {
     items: (answer.Versions ?? []).flatMap(({ Version, Description }) =>
       Version ? [{ version: Version, ...(Description ? { description: Description } : {}) }] : [],
