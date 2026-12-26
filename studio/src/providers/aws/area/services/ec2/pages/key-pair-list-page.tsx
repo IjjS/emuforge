@@ -131,6 +131,12 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
   // The key pair of the open tag action, only while it is still the selected one under the ID it was opened with.
   const tagTarget = selected?.id !== undefined && selected.id === tagWrites.action?.target.id ? selected : undefined;
 
+  /** What the developer selects. Unlike a reading that lost the key pair, it ends the tag action of any other. */
+  const choose = (keyPair: Identity | undefined) => {
+    setSelection(keyPair);
+    if (tagWrites.action !== undefined && tagWrites.action.target.id !== keyPair?.id) tagWrites.abandon();
+  };
+
   const handleRetry = useCallback(() => {
     refresh();
   }, [refresh]);
@@ -138,7 +144,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
   const handleClearFilter = () => {
     setFilterText('');
     setPageIndex(1);
-    setSelection(undefined);
+    choose(undefined);
   };
 
   const handleDelete = () => {
@@ -155,7 +161,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
         }
         setDeleting(false);
         setDeleteFor(undefined);
-        setSelection(undefined);
+        choose(undefined);
         flash.show([{ type: 'success', content: `Deleted key pair ${name}` }]);
       },
       (error: unknown) => {
@@ -245,7 +251,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
         selectionType="single"
         selectedItems={selected === undefined ? [] : [selected]}
         onSelectionChange={({ detail }) => {
-          setSelection(detail.selectedItems[0]);
+          choose(detail.selectedItems[0]);
         }}
         ariaLabels={{
           selectionGroupLabel: 'Key pair selection',
@@ -269,7 +275,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
             onChange={({ detail }) => {
               setFilterText(detail.filteringText);
               setPageIndex(1);
-              setSelection(undefined);
+              choose(undefined);
             }}
           />
         }
@@ -322,7 +328,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
               pageLabel: (number) => `Page ${String(number)}`,
             }}
             onChange={({ detail }) => {
-              setSelection(undefined);
+              choose(undefined);
               setPageIndex(detail.currentPageIndex);
             }}
           />

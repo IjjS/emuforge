@@ -139,6 +139,13 @@ async function answer(settle: () => void) {
   });
 }
 
+/** Lets every answer already given reach the screen: a timer runs once no microtask is left. Order, not time. */
+async function settled() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 const refused = (operation: string, code: string, message: string) =>
   new RequestError({ kind: 'other', operation, code, message });
 
@@ -153,6 +160,7 @@ interface HeldRead {
 interface Subject {
   word: string;
   id: string;
+  otherId: string;
   name: string;
   idLabel: string;
   path: string;
@@ -162,6 +170,8 @@ interface Subject {
   holds: (tags: Tag[] | undefined) => void;
   fails: (error: unknown) => void;
   holdReads: () => HeldRead;
+  /** How many reads the page has made. */
+  reads: () => number;
   /** The resource's page once read, with the resource selected where the page has several. */
   choose: () => Promise<void>;
   /** Brings another resource with the tag `other` in place of the first. */
@@ -178,6 +188,7 @@ const OTHER_PAIR: keyPairs.KeyPair = { name: 'ops', id: 'key-z', tags: [{ key: '
 const groupSubject: Subject = {
   word: 'security group',
   id: 'sg-a',
+  otherId: 'sg-z',
   name: 'web',
   idLabel: 'Group ID',
   path: '/aws/ec2/security-groups/group/sg-a',
@@ -194,6 +205,7 @@ const groupSubject: Subject = {
         ),
       ),
   fails: (error) => void vi.mocked(groups.getSecurityGroup).mockRejectedValue(error),
+  reads: () => vi.mocked(groups.getSecurityGroup).mock.calls.length,
   holdReads: () => {
     const reads = hold(groups.getSecurityGroup);
     return {
@@ -212,6 +224,7 @@ const groupSubject: Subject = {
 const keyPairSubject: Subject = {
   word: 'key pair',
   id: 'key-a',
+  otherId: 'key-z',
   name: 'dev key',
   idLabel: 'Key pair ID',
   path: '/aws/ec2/key-pairs',
@@ -219,6 +232,7 @@ const keyPairSubject: Subject = {
   goneCode: 'InvalidKeyPair.NotFound',
   holds: (tags) => void vi.mocked(keyPairs.listKeyPairs).mockResolvedValue([withTags(PAIR, tags), OTHER_PAIR]),
   fails: (error) => void vi.mocked(keyPairs.listKeyPairs).mockRejectedValue(error),
+  reads: () => vi.mocked(keyPairs.listKeyPairs).mock.calls.length,
   holdReads: () => {
     const reads = hold(keyPairs.listKeyPairs);
     return {
@@ -301,7 +315,7 @@ describe.each([
 
   async function start(label: string) {
     fireEvent.click(button(label));
-    await waitFor(() => expect(PAGE.findModal()?.findContent().findKeyValuePairs()).not.toBeNull());
+    await waitFor(() => expect(dialog().findContent().findKeyValuePairs()).not.toBeNull());
   }
 
   /** Opens the action, fills it in and leaves only its button to press, which is returned. */
@@ -670,34 +684,60 @@ describe.each([
       expect(requests()).toEqual([]);
     });
 
-    it.each(['resource', 'target'])(
-      'another %s while the request is in flight → nothing of it reaches that one',
-      async (what) => {
+    const late: [string, (call: { resolve: (value: undefined) => void; reject: (error: unknown) => void }) => void][] =
+      [
+        ['success', (call) => call.resolve(undefined)],
+        ['refusal', (call) => call.reject(refused(operation, 'InvalidParameterValue', 'late refusal'))],
+        ['missing resource', (call) => call.reject(refused(operation, subject.goneCode, 'late refusal'))],
+        ['501', (call) => call.reject(new RequestError({ kind: 'not-implemented', operation }))],
+      ];
+    it.each(
+      ['resource', 'target'].flatMap((what) => late.map(([outcome, settle]) => [what, outcome, settle] as const)),
+    )(
+      'another %s while the request is in flight, then its %s → nothing of it reaches that one',
+      async (what, _outcome, settle) => {
         const { router, write, writes } = await submitted();
-        const reads = what === 'target' ? subject.holdReads() : undefined;
-        if (reads === undefined) await subject.switchTo(router);
-        else hand(CONNECTED, 1);
-        if (reads !== undefined || subject === groupSubject) {
-          // The visit is over, and its request with it.
-          await closed();
-          expect(writes[0]?.signal?.aborted).toBe(true);
-        }
-        await write((call) => call.resolve(undefined));
-        await closed();
-        if (reads === undefined) {
-          await tagsShown([['other', 'z']]);
-        } else {
-          await reads.returns(0, [TEAM]);
+        if (what === 'target') {
+          subject.holds([TEAM]);
+          hand(CONNECTED, 1);
           await subject.choose();
-          await tagsShown(rowsOf([TEAM]));
-          expect(reads.count()).toBe(1);
-          expect(text(document.body)).not.toContain(action.result);
+        } else {
+          await subject.switchTo(router);
         }
+        // The action is over, and its request with it, before any answer.
+        await closed();
+        expect(writes[0]?.signal?.aborted).toBe(true);
+        const fresh = what === 'target' ? rowsOf([TEAM]) : [['other', 'z']];
+        await tagsShown(fresh);
+        const reads = subject.reads();
+        await write(settle);
+        await settled();
+        expect(flash()).not.toMatch(/saved|succeeded|failed|late refusal|Not implemented/);
+        expect(PAGE.findModal()).toBeNull();
+        expect(subject.reads()).toBe(reads);
+        expect(shown()).toEqual(fresh);
         expect(requests()).toHaveLength(1);
+        // The next action is a new one, on what is shown now.
+        expect(isDisabled(button(`Delete tag ${fresh[0]?.[0] ?? ''}`))).toBe(false);
         await start('Add tag');
+        expect(pairs()[subject.idLabel]).toBe(what === 'target' ? id : subject.otherId);
         expect([field('Key').value, field('Value').value]).toEqual(['', '']);
+        expect(text(dialog().getElement())).not.toContain('late refusal');
       },
     );
+
+    it('refused, then another resource → the dialog and its draft gone', async () => {
+      const { router, write } = await submitted();
+      await write((call) => call.reject(refused(operation, 'InvalidParameterValue', 'aws: is reserved')));
+      await waitFor(() => expect(text(dialog().getElement())).toContain('aws: is reserved'));
+      await subject.switchTo(router);
+      await closed();
+      await tagsShown([['other', 'z']]);
+      await start('Add tag');
+      expect([field('Key').value, field('Value').value]).toEqual(['', '']);
+      expect(text(dialog().getElement())).not.toContain('aws: is reserved');
+      expect(requests()).toHaveLength(1);
+    });
   });
 
   it('a failed reading under an open action → its reason and "Retry" in the dialog, what was typed kept', async () => {

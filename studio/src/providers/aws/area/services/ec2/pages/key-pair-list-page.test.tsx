@@ -543,13 +543,6 @@ describe('"Tags" of the selected key pair', () => {
   const changes: [string, () => Promise<void>][] = [
     ['the ID lost', () => reread(withoutId('dev'), tagged('ops'))],
     ['the key pair replaced under its name', () => reread(tagged('dev', 'key-new'), tagged('ops'))],
-    [
-      'another key pair selected',
-      () => {
-        selectRow('ops');
-        return Promise.resolve();
-      },
-    ],
   ];
   it.each(changes.flatMap(([what, change]) => ACTIONS.map((label) => [what, label, change] as const)))(
     '%s before "%s" is submitted → nothing sent for either',
@@ -566,6 +559,59 @@ describe('"Tags" of the selected key pair', () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expectNoWrite();
+    },
+  );
+
+  it.each(ACTIONS)(
+    'another key pair selected before "%s" is submitted → the action over, nothing sent',
+    async (label) => {
+      listIs(tagged('dev'), tagged('ops'));
+      await choose('dev');
+      const submit = await fill(label);
+      selectRow('ops');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      fireEvent.click(submit);
+      expectNoWrite();
+      fireEvent.click(button(label));
+      expect(text(await screen.findByRole('dialog'))).toContain('key-ops');
+    },
+  );
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      'the filter',
+      () => {
+        typeFilter('ops');
+        return Promise.resolve();
+      },
+    ],
+    ['a reading without it', () => reread(tagged('ops'))],
+  ])(
+    'a save in flight, its key pair unselected by %s, then another selected → nothing of it after',
+    async (_, unselect) => {
+      let save: () => void = () => undefined;
+      vi.mocked(putResourceTag).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            save = () => resolve(undefined);
+          }),
+      );
+      listIs(tagged('dev'), tagged('ops'));
+      await choose('dev');
+      fireEvent.click(await fill('Edit tag env'));
+      await waitFor(() => expect(putResourceTag).toHaveBeenCalledOnce());
+      await unselect();
+      await waitFor(() => expect(names()).toEqual(['ops']));
+      selectRow('ops');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const reads = vi.mocked(api.listKeyPairs).mock.calls.length;
+      await act(async () => {
+        save();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(text(document.body)).not.toContain('Tag env saved');
+      expect(api.listKeyPairs).toHaveBeenCalledTimes(reads);
+      expect(screen.getByRole('radio', { name: 'ops' })).toBeChecked();
     },
   );
 

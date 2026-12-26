@@ -27,7 +27,8 @@ export type ResourceTagWrites = ReturnType<typeof useResourceTagWrites>;
 /**
  * The tag actions of a page, one at a time and for as long as the page is open, so what is typed and a request in
  * flight outlast a new reading of the resource. The result is said in the area's flash, a refusal in the open dialog
- * too. Once a change succeeds, or finds the resource gone, the reads under `readKey` are made again.
+ * too. Once a change succeeds, or finds the resource gone, the reads under `readKey` are made again. A page that shows
+ * another resource in place of the action's ends it with `abandon`, and nothing of it is said or read after that.
  */
 export function useResourceTagWrites(
   endpoint: string | undefined,
@@ -36,7 +37,8 @@ export function useResourceTagWrites(
 ) {
   const client = useQueryClient();
   const flash = usePageFlash();
-  const active = useRef(false);
+  /** What ends the request in flight, while there is one. */
+  const active = useRef<AbortController>(undefined);
   const [action, setAction] = useState<TagAction>();
   const [pending, setPending] = useState(false);
   const [refusal, setRefusal] = useState<FlashItem>();
@@ -49,11 +51,13 @@ export function useResourceTagWrites(
   };
 
   const submit = async (change: TagChange) => {
-    if (action === undefined || active.current || endpoint === undefined) return;
+    if (action === undefined || active.current !== undefined || endpoint === undefined) return;
     const { id } = action.target;
     const key = change.kind === 'put' ? change.tag.key : change.key;
-    const signal = pageSignal();
-    active.current = true;
+    const submission = new AbortController();
+    const { signal } = submission;
+    pageSignal().addEventListener('abort', () => submission.abort(), { signal });
+    active.current = submission;
     setPending(true);
     setRefusal(undefined);
     let failure: RequestFailure | undefined;
@@ -63,9 +67,9 @@ export function useResourceTagWrites(
     } catch (error) {
       failure = failureOf(error, TAG_OPERATIONS[change.kind]);
     }
-    active.current = false;
-    // The page was left, or another target took its place.
+    // The page was left, or shows another resource.
     if (signal.aborted) return;
+    active.current = undefined;
     setPending(false);
 
     if (failure === undefined) {
@@ -102,12 +106,20 @@ export function useResourceTagWrites(
       unsupported.has(TAG_OPERATIONS[kind]) ? `Not implemented by the emulator (${TAG_OPERATIONS[kind]}).` : undefined,
     submit,
     open: (next: TagAction) => {
-      if (active.current) return;
+      if (active.current !== undefined) return;
       setRefusal(undefined);
       setAction(next);
     },
     close: () => {
-      if (!active.current) setAction(undefined);
+      if (active.current === undefined) setAction(undefined);
+    },
+    /** Ends the action, its request included: its resource is no longer the one shown. */
+    abandon: () => {
+      active.current?.abort();
+      active.current = undefined;
+      setPending(false);
+      setRefusal(undefined);
+      setAction(undefined);
     },
     /** Lets the operations be asked for again, once a lost connection is back. */
     clearUnsupported: () => setUnsupported(new Set()),
