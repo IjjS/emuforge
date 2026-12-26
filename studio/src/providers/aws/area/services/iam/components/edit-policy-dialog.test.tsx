@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, type ReactNode } from 'react';
@@ -116,6 +117,85 @@ describe('"Edit" of a policy', () => {
     expect(await screen.findByText('Enter the policy as one JSON value.')).toBeTruthy();
     expect(createPolicyVersion).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // Test criteria, "Unit s3 — …/edit-policy-dialog.test.tsx" (issue 852).
+  describe('the JSON error', () => {
+    const MALFORMED = '{\n  "Statement": [],\n  }';
+    const SHIFTED = '{\n  "Statement": [],\n }';
+    const CORRECTED = '{\n  "Statement": []\n  }';
+    const SENTENCE = 'Enter the policy as one JSON value.';
+
+    async function openEditor() {
+      open();
+      const text = await field();
+      const error = () =>
+        createWrapper(screen.getByRole('dialog')).findFormField()?.findError()?.getElement().textContent;
+      return {
+        text,
+        type: (value: string) => fireEvent.change(text, { target: { value } }),
+        expectError: (message: string) => {
+          expect(error()).toBe(message);
+          expect(text).toHaveAttribute('aria-invalid', 'true');
+        },
+        expectNoError: () => {
+          expect(error()).toBeUndefined();
+          expect(text).not.toHaveAttribute('aria-invalid', 'true');
+        },
+      };
+    }
+
+    it('says where on "Save changes" and "Format JSON" alone, and follows the text between', async () => {
+      const { text, type, expectError, expectNoError } = await openEditor();
+      type(MALFORMED);
+      expectNoError();
+      save();
+      expectError(`${SENTENCE} Line 3, column 3.`);
+      expect(text).toHaveValue(MALFORMED);
+
+      type(SHIFTED);
+      expectError(SENTENCE);
+      type(MALFORMED);
+      expectError(SENTENCE);
+
+      type(SHIFTED);
+      fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+      expect(text).toHaveValue(SHIFTED);
+      expectError(`${SENTENCE} Line 3, column 2.`);
+      type(MALFORMED);
+      expectError(SENTENCE);
+      save();
+      expectError(`${SENTENCE} Line 3, column 3.`);
+
+      type(CORRECTED);
+      expectNoError();
+      fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+      expect(text).toHaveValue('{\n  "Statement": []\n}');
+      expectNoError();
+      type(MALFORMED);
+      expectError(SENTENCE);
+      expect(createPolicyVersion).not.toHaveBeenCalled();
+    });
+
+    it('follows the text after a first save the service refused, before another save', async () => {
+      createPolicyVersion.mockRejectedValue(
+        new api.IamError({
+          kind: 'other',
+          operation: 'CreatePolicyVersion',
+          code: 'MalformedPolicyDocument',
+          message: 'Syntax errors in policy.',
+        }),
+      );
+      const { type, expectError, expectNoError } = await openEditor();
+      type(DOC_B);
+      save();
+      expect(await screen.findByText(/Syntax errors in policy\./)).toBeInTheDocument();
+      expectNoError();
+
+      type(MALFORMED);
+      expectError(SENTENCE);
+      expect(createPolicyVersion).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('sends one request for a valid text; a success reports the new version and closes', async () => {

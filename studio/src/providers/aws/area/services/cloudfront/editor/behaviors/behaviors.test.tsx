@@ -736,6 +736,7 @@ describe('path precedence and targets', () => {
     expect(saved.mock.lastCall?.[0]).toStrictEqual(counted([second, empty]));
   });
 
+  // Bound: each Select renders again in jsdom (width 0), so 74 rows take 43 to 51 s locally; CI needs headroom (#852).
   it('accepts 74 backed rows and prevents a 75th', () => {
     const rows = Array.from({ length: MAX_PATH_BEHAVIORS }, (_, index) => ({ ...CONFIG, PathPattern: `/${index}` }));
     const draft = createPathBehaviorsDraft(counted(rows));
@@ -748,7 +749,7 @@ describe('path precedence and targets', () => {
     expect(validatePathBehaviors(tooMany, targets).list).toBe('Use at most 74 path behaviors.');
     mount({ context: 'path', paths: counted(rows) });
     expect(screen.getByRole('button', { name: 'Add path behavior' })).toBeDisabled();
-  });
+  }, 180_000);
 
   it('locks the target until an origin or group is entered', () => {
     mount({ choices: behaviorTargets(createOriginsDraft(), createOriginGroupsDraft()) });
