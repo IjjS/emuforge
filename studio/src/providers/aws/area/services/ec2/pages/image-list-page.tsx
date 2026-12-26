@@ -57,6 +57,8 @@ function visibility(isPublic: boolean | undefined): string | undefined {
 }
 
 const COLUMNS: TableProps.ColumnDefinition<CatalogueImage>[] = [
+  // First, so that it is in view at every width, and what it opens stands beside the image's name, ID and state.
+  { id: 'details', header: 'More', minWidth: '15ch', cell: (image) => <ImageDetails image={image} /> },
   {
     id: 'name',
     header: 'Name',
@@ -100,7 +102,6 @@ const COLUMNS: TableProps.ColumnDefinition<CatalogueImage>[] = [
     header: 'Root device type',
     cell: ({ rootDeviceType }) => <ValueText kind="fixed" value={rootDeviceType} none={NONE} />,
   },
-  { id: 'details', header: 'More', minWidth: '30ch', cell: (image) => <ImageDetails image={image} /> },
 ];
 
 function listFailure(failure: RequestFailure, connection: AreaConnection): ReadFailureState {
@@ -244,7 +245,7 @@ export function ImageListPage({ connection }: ScreenPageProps) {
         items={items ?? []}
         columnDefinitions={COLUMNS}
         wrapLines
-        stickyColumns={{ first: 1 }}
+        stickyColumns={{ first: 2 }}
         {...(own && {
           selectionType: 'single' as const,
           selectedItems: selected === undefined ? [] : [selected],

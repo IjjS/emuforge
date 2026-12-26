@@ -16,20 +16,33 @@ interface ImageDeregisterDialogProps {
 }
 
 export function ImageDeregisterDialog({ image, pending, failure, onConfirm, onDismiss }: ImageDeregisterDialogProps) {
-  const { id, name } = image;
+  const { id, name, snapshotIds } = image;
   return (
     <ConfirmDialog
       visible
       header="Deregister image?"
       body={
         <>
-          Deregister this image and keep its snapshots. The image lists and the launch form no longer offer{' '}
-          {name !== undefined && (
+          Deregister this image and keep its snapshots. After deregistration, the image lists and the launch form will
+          no longer offer{' '}
+          {name === undefined ? (
+            <ValueText kind="name" value={id} />
+          ) : (
             <>
-              <ValueText kind="name" value={name} />,{' '}
+              <ValueText kind="name" value={name} /> (<ValueText kind="name" value={id} />)
             </>
           )}
-          <ValueText kind="name" value={id} />.
+          .
+          {snapshotIds.length > 0 && (
+            <Box variant="span" display="block" margin={{ top: 's' }}>
+              Snapshots that will be kept:
+              {snapshotIds.map((snapshotId, index) => (
+                <Box key={index} variant="span" display="block">
+                  <ValueText kind="name" value={snapshotId} />
+                </Box>
+              ))}
+            </Box>
+          )}
           {failure !== undefined && (
             <Box variant="span" display="block" margin={{ top: 's' }}>
               <DialogRefusal as="span" occurrence={failure}>

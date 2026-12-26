@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -370,6 +370,26 @@ describe('snapshot choice', () => {
 });
 
 describe('register image', () => {
+  it('shows and names the whole description of a closed choice, on lines that wrap', async () => {
+    await open();
+    chooseRoot('ebs');
+    const expectClosed = (label: string, option: string, description: string) => {
+      const trigger = select(label).findTrigger().getElement();
+      expect(trigger).toHaveAccessibleName(`${label} ${option} ${description}`);
+      expect(within(trigger).getByText(description)).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
+    };
+    expectClosed(
+      'Architecture - optional',
+      'Not set',
+      'Leave the architecture out of the request. The emulator’s default may not match your instance type.',
+    );
+    expectClosed('Virtualization type', 'Not set', 'Leave the virtualization type out of the request.');
+    const deletion = 'When a launched instance terminates - optional';
+    expectClosed(deletion, 'Not set', 'Leave the deletion behavior out of the request.');
+    pick(deletion, 'keep');
+    expectClosed(deletion, 'Keep the volume', 'Send false for delete on termination.');
+  });
+
   it('offers the fixed sets, each choice saying what it sends', async () => {
     await open();
     chooseRoot('ebs');
