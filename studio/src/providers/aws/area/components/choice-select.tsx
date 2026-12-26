@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Ref,
 import { flushSync } from 'react-dom';
 
 import type { RequestFailure } from '../../../../lib/aws/request';
+import { MOBILE_BAR_SELECTOR } from './area-flash';
 import type { AreaConnection } from './emulator-line';
 import { readFailureState } from './failure-states';
 import { identityOption, optionMatches } from './name-identity';
@@ -47,6 +48,47 @@ export function optional<T extends object>(values: T): { [K in keyof T]?: Exclud
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as {
     [K in keyof T]?: Exclude<T[K], undefined>;
   };
+}
+
+const TRIGGER_SELECTOR = 'button[aria-haspopup][aria-expanded]';
+const OPEN_LIST_SELECTOR = '[data-open="true"]';
+/** The part of the open list whose height Cloudscape limits; the filter, the options and the footer are in it. */
+const LIST_CONTENT_SELECTOR = '[class*="awsui_dropdown-content_"]';
+/** The space left between the bars and a list that opens upward. */
+const LIST_GAP = 8;
+/** The height "Load more" keeps for the filter, some options and the footer, scrolling the page for it. */
+const LEAST_LIST_HEIGHT = 160;
+
+/** Where the page can be seen from: below Studio's bar, which `html`'s scroll padding states, and the area's own. */
+function visibleTop(): number {
+  const padding = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+  const toolbar = document.querySelector(MOBILE_BAR_SELECTOR)?.getBoundingClientRect().bottom ?? 0;
+  return Math.max(Number.isNaN(padding) ? 0 : padding, toolbar);
+}
+
+/**
+ * Keep the start of the open list, where its filter is, clear of the bars fixed over the page. Cloudscape measures the
+ * room above a field to the viewport's edge, so a list that opens upward is limited here to the room under the bars.
+ * As a list opens the page must stay where it is: the list opens on the press, and a field moved from under the pointer
+ * makes the release a click outside, which closes it.
+ */
+function keepListClear(field: HTMLElement, mayScroll: boolean) {
+  const list = field.querySelector<HTMLElement>(OPEN_LIST_SELECTOR);
+  const content = list?.querySelector<HTMLElement>(LIST_CONTENT_SELECTOR);
+  const trigger = field.querySelector(TRIGGER_SELECTOR)?.getBoundingClientRect();
+  // An open dialog is drawn above the bars, and the page behind it does not scroll.
+  if (!list || !content || !trigger || field.closest('[role="dialog"]') !== null) return;
+
+  const clear = visibleTop();
+  let top = trigger.bottom;
+  if (list.className.includes('awsui_dropdown-drop-up_')) {
+    const room = Math.max(trigger.top - clear - LIST_GAP, mayScroll ? LEAST_LIST_HEIGHT : 0);
+    const placed = Number.parseFloat(content.style.maxBlockSize);
+    if (room < placed) content.style.maxBlockSize = `${String(room)}px`;
+    // The list may still grow to its limit as its options arrive, and it is not placed again then.
+    top = trigger.top - Math.min(placed, room);
+  }
+  if (mayScroll && top < clear) window.scrollBy({ top: top - clear, behavior: 'instant' });
 }
 
 /** What both fields are given besides their value. */
@@ -172,7 +214,7 @@ export function useChoiceField<T>(
   });
 
   useEffect(() => {
-    const trigger = fieldRef.current?.querySelector('button[aria-haspopup][aria-expanded]');
+    const trigger = fieldRef.current?.querySelector(TRIGGER_SELECTOR);
     if (trigger === undefined || trigger === null) return;
 
     // Cloudscape only requests items when the filtering text changes. Its trigger reports every opening.
@@ -188,6 +230,18 @@ export function useChoiceField<T>(
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (field === null) return;
+    // Cloudscape places the list again as it opens and as its options come and go, each time writing its height.
+    const observer = new MutationObserver((records) => {
+      const placed = records.some(({ target }) => target instanceof Element && target.matches(LIST_CONTENT_SELECTOR));
+      if (placed) keepListClear(field, false);
+    });
+    observer.observe(field, { subtree: true, attributes: true, attributeFilter: ['style'] });
+    return () => observer.disconnect();
+  }, []);
+
   // "Load more" leaves the list while its page is read. Focus moves as it is pressed, never when the page arrives, to
   // where Cloudscape puts it after "Retry": the filter, or the list of a field without one. Both stand before "Retry".
   const handleLoadMore = () => {
@@ -196,6 +250,8 @@ export function useChoiceField<T>(
       field?.querySelector<HTMLElement>('input[role="combobox"]') ??
       field?.querySelector<HTMLElement>('[role="listbox"]');
     target?.focus({ preventScroll: true });
+    // The page may have been scrolled since the list opened, leaving the filter under the bars.
+    if (field !== null) keepListClear(field, true);
     choices.loadMore();
   };
   const items = choices.choices ?? [];
