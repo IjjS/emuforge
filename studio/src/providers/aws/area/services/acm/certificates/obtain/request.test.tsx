@@ -356,8 +356,10 @@ it('blocks and explains a removed name, a row without its choices and a tag with
 
 it('blocks a blank primary name and focuses it', async () => {
   await open('  ');
+  expect(field('Domain name').findConstraint()?.getElement()).toHaveTextContent('Enter the primary domain name.');
   submit();
   expect(field('Domain name').findError()?.getElement()).toHaveTextContent('Enter the primary domain name.');
+  expect(field('Domain name').findConstraint()).toBeNull();
   await waitFor(() => expect(primary()).toHaveFocus());
   expect(request).not.toHaveBeenCalled();
 });
@@ -582,6 +584,7 @@ it.each(['at once', 'after the receipt'] as const)(
     const flash = receipt();
     expect(flash).toHaveTextContent(`ARN: ${ARN}`);
     expect(within(flash).getByRole('link', { name: ID })).toHaveAttribute('href', certificatePath(ARN));
+    expect(within(flash).getByRole('link', { name: ID })).toHaveTextContent(`View certificate ${ID}`);
     expect(flash).not.toHaveTextContent(/issued/i);
   },
 );

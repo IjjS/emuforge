@@ -35,7 +35,7 @@ export function DomainNames({
         <FormField
           label="Domain name"
           description="Start with *. for a wildcard name, such as *.example.com."
-          constraintText="Enter the primary domain name."
+          constraintText={error === undefined ? 'Enter the primary domain name.' : undefined}
           errorText={error}
         >
           <Input

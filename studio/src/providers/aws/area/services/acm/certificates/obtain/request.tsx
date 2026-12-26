@@ -38,23 +38,23 @@ function CertificateSettings({ draft, onChange }: Omit<RequestSectionProps, 'tri
           onChange={(managedBy) => onChange({ managedBy })}
         />
         {draft.issuer === 'public' && (
-          <>
-            <FixedChoice
-              label="Certificate transparency logging"
-              member="the transparency logging preference"
-              values={['ENABLED', 'DISABLED']}
-              value={draft.transparency}
-              onChange={(transparency) => onChange({ transparency })}
-            />
-            <FixedChoice
-              label="Export"
-              member="the export option"
-              description="Choose export when requesting the certificate. It cannot be changed later."
-              values={['ENABLED', 'DISABLED']}
-              value={draft.exportOption}
-              onChange={(exportOption) => onChange({ exportOption })}
-            />
-          </>
+          <FixedChoice
+            label="Certificate transparency logging"
+            member="the transparency logging preference"
+            values={['ENABLED', 'DISABLED']}
+            value={draft.transparency}
+            onChange={(transparency) => onChange({ transparency })}
+          />
+        )}
+        {draft.issuer === 'public' && (
+          <FixedChoice
+            label="Export"
+            member="the export option"
+            description="Choose export when requesting the certificate. It cannot be changed later."
+            values={['ENABLED', 'DISABLED']}
+            value={draft.exportOption}
+            onChange={(exportOption) => onChange({ exportOption })}
+          />
         )}
       </SpaceBetween>
     </Container>
