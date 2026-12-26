@@ -1,9 +1,12 @@
+import { DescribeDeliveryStreamCommand, FirehoseClient, ListDeliveryStreamsCommand } from '@aws-sdk/client-firehose';
 import { AddPermissionCommand, GetFunctionCommand, GetPolicyCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import {
   CreateTopicCommand,
   DeleteTopicCommand,
   GetSubscriptionAttributesCommand,
   GetTopicAttributesCommand,
+  ListEndpointsByPlatformApplicationCommand,
+  ListPlatformApplicationsCommand,
   ListSubscriptionsByTopicCommand,
   ListTagsForResourceCommand,
   ListTopicsCommand,
@@ -26,12 +29,12 @@ import {
 
 import { createAwsClient } from '../../../../../lib/aws/client-factory';
 import { RequestError, sendRequest } from '../../../../../lib/aws/request';
-import { endpointName, topicName } from './format';
+import { endpointName, redrivePolicyOf, topicName } from './format';
 import { permissionStatementId, policySids, queuePolicyWithStatement, readPolicy, type PolicyReading } from './policy';
 
 // The calls of SNS's screens (issue 536, design tasks 1 to 6), through the engine, mapped to plain typed results: the
-// SNS client, and an SQS and a Lambda client made by the same factory for the policies of the queues and functions a
-// topic delivers to. Every command goes through the shared `sendRequest` with its operation's name, so a failed
+// SNS client, an SQS and a Lambda client made by the same factory for the policies of the queues and functions a topic
+// delivers to, and a Firehose client for the delivery streams a subscription can name (issue 546, R2). Every command goes through the shared `sendRequest` with its operation's name, so a failed
 // request rejects with its `RequestError` and an aborted one with the signal's reason. Every value is the emulator's,
 // as it came; a queue URL is never followed (`useQueueUrlAsEndpoint: false`).
 
@@ -50,6 +53,10 @@ export const OPERATIONS = {
   deleteTopic: 'DeleteTopic',
   subscribe: 'Subscribe',
   unsubscribe: 'Unsubscribe',
+  listPlatformApplications: 'ListPlatformApplications',
+  listEndpointsByPlatformApplication: 'ListEndpointsByPlatformApplication',
+  listDeliveryStreams: 'ListDeliveryStreams',
+  describeDeliveryStream: 'DescribeDeliveryStream',
   publish: 'Publish',
   getQueueUrl: 'GetQueueUrl',
   getQueueAttributes: 'GetQueueAttributes',
@@ -74,6 +81,7 @@ const LAMBDA_NOT_FOUND = 'ResourceNotFoundException';
 const snsClients = new Map<string, SNSClient>();
 const sqsClients = new Map<string, SQSClient>();
 const lambdaClients = new Map<string, LambdaClient>();
+const firehoseClients = new Map<string, FirehoseClient>();
 
 function snsClient(endpoint: string): SNSClient {
   let client = snsClients.get(endpoint);
@@ -98,6 +106,15 @@ function lambdaClient(endpoint: string): LambdaClient {
   if (client === undefined) {
     client = createAwsClient(LambdaClient, { endpoint });
     lambdaClients.set(endpoint, client);
+  }
+  return client;
+}
+
+function firehoseClient(endpoint: string): FirehoseClient {
+  let client = firehoseClients.get(endpoint);
+  if (client === undefined) {
+    client = createAwsClient(FirehoseClient, { endpoint });
+    firehoseClients.set(endpoint, client);
   }
   return client;
 }
@@ -458,15 +475,23 @@ export async function setSubscriptionSetting(
   );
 }
 
-/** The two protocols S4 subscribes, and whose delivery the subscriptions table reads. */
+/** The two protocols whose delivery the subscriptions table reads and whose policy "Allow delivery" changes. */
 export type DeliveryProtocol = 'sqs' | 'lambda';
+
+/** The protocols whose endpoint is typed: an address no list of the emulator holds. */
+export type AddressProtocol = 'email' | 'email-json' | 'http' | 'https' | 'sms';
+
+/** Every protocol S4 subscribes (issue 546, R2). */
+export type SubscriptionProtocol = DeliveryProtocol | AddressProtocol | 'application' | 'firehose';
 
 /** What `Subscribe` sends. */
 export interface NewSubscription {
   topicArn: string;
-  protocol: DeliveryProtocol;
-  /** The queue's or the function's ARN. */
+  protocol: SubscriptionProtocol;
+  /** The ARN of the queue, the function, the platform endpoint or the delivery stream, or the address as typed. */
   endpoint: string;
+  /** The role a `firehose` subscription delivers with: `Attributes.SubscriptionRoleArn`. */
+  subscriptionRoleArn?: string;
   /** The queue the subscription records for the messages it cannot deliver: `Attributes.RedrivePolicy`. */
   deadLetterTargetArn?: string;
 }
@@ -477,6 +502,13 @@ export async function subscribe(
   subscription: NewSubscription,
   signal: AbortSignal,
 ): Promise<string | undefined> {
+  const attributes: Record<string, string> = {};
+  if (subscription.subscriptionRoleArn !== undefined) {
+    attributes['SubscriptionRoleArn'] = subscription.subscriptionRoleArn;
+  }
+  if (subscription.deadLetterTargetArn !== undefined) {
+    attributes['RedrivePolicy'] = redrivePolicyOf(subscription.deadLetterTargetArn);
+  }
   const output = await sendRequest(
     OPERATIONS.subscribe,
     (abortSignal) =>
@@ -486,13 +518,7 @@ export async function subscribe(
           Protocol: subscription.protocol,
           Endpoint: subscription.endpoint,
           ReturnSubscriptionArn: true,
-          ...(subscription.deadLetterTargetArn === undefined
-            ? {}
-            : {
-                Attributes: {
-                  RedrivePolicy: JSON.stringify({ deadLetterTargetArn: subscription.deadLetterTargetArn }),
-                },
-              }),
+          ...(Object.keys(attributes).length === 0 ? {} : { Attributes: attributes }),
         }),
         { abortSignal },
       ),
@@ -508,6 +534,152 @@ export async function unsubscribe(endpoint: string, subscriptionArn: string, sig
       snsClient(endpoint).send(new UnsubscribeCommand({ SubscriptionArn: subscriptionArn }), { abortSignal }),
     signal,
   );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Platform applications, their endpoints and delivery streams: what a subscription can name (issue 546, R2)
+
+/** A platform application or a platform endpoint, as its list gives it. */
+export interface PlatformItem {
+  arn: string;
+  /** `Attributes.Enabled` as reported; absent when the answer lacks it. */
+  enabled?: string;
+}
+
+/** One page of platform applications or endpoints, in the emulator's order, and its token when more follow. */
+export interface PlatformPage {
+  items: PlatformItem[];
+  nextToken?: string;
+}
+
+function platformPage(
+  items: readonly { arn: string | undefined; attributes: Record<string, string> | undefined }[],
+  nextToken: string | undefined,
+): PlatformPage {
+  const page: PlatformPage = {
+    items: items.flatMap(({ arn, attributes }): PlatformItem[] => {
+      if (arn === undefined || arn === '') {
+        return [];
+      }
+      const enabled = text(attributes?.['Enabled']);
+      return [enabled === undefined ? { arn } : { arn, enabled }];
+    }),
+  };
+  const next = text(nextToken);
+  if (next !== undefined) {
+    page.nextToken = next;
+  }
+  return page;
+}
+
+export async function listPlatformApplications(
+  endpoint: string,
+  token: string | undefined,
+  signal: AbortSignal,
+): Promise<PlatformPage> {
+  const output = await sendRequest(
+    OPERATIONS.listPlatformApplications,
+    (abortSignal) =>
+      snsClient(endpoint).send(new ListPlatformApplicationsCommand(token === undefined ? {} : { NextToken: token }), {
+        abortSignal,
+      }),
+    signal,
+  );
+  return platformPage(
+    (output.PlatformApplications ?? []).map((each) => ({
+      arn: each.PlatformApplicationArn,
+      attributes: each.Attributes,
+    })),
+    output.NextToken,
+  );
+}
+
+/** One page of the endpoints of the platform application `applicationArn`. */
+export async function listPlatformEndpoints(
+  endpoint: string,
+  applicationArn: string,
+  token: string | undefined,
+  signal: AbortSignal,
+): Promise<PlatformPage> {
+  const output = await sendRequest(
+    OPERATIONS.listEndpointsByPlatformApplication,
+    (abortSignal) =>
+      snsClient(endpoint).send(
+        new ListEndpointsByPlatformApplicationCommand({
+          PlatformApplicationArn: applicationArn,
+          ...(token === undefined ? {} : { NextToken: token }),
+        }),
+        { abortSignal },
+      ),
+    signal,
+  );
+  return platformPage(
+    (output.Endpoints ?? []).map((each) => ({ arn: each.EndpointArn, attributes: each.Attributes })),
+    output.NextToken,
+  );
+}
+
+/** One page of delivery stream names: the list gives no ARN. */
+export interface DeliveryStreamPage {
+  names: string[];
+  /** The page's last name while more streams follow: the next page starts after it. */
+  nextStart?: string;
+}
+
+/** `ListDeliveryStreams`, from after the stream named `start` when given. */
+export async function listDeliveryStreams(
+  endpoint: string,
+  start: string | undefined,
+  signal: AbortSignal,
+): Promise<DeliveryStreamPage> {
+  const output = await sendRequest(
+    OPERATIONS.listDeliveryStreams,
+    (abortSignal) =>
+      firehoseClient(endpoint).send(
+        new ListDeliveryStreamsCommand(start === undefined ? {} : { ExclusiveStartDeliveryStreamName: start }),
+        { abortSignal },
+      ),
+    signal,
+  );
+  const names = output.DeliveryStreamNames ?? [];
+  const last = names.at(-1);
+  return output.HasMoreDeliveryStreams === true && last !== undefined ? { names, nextStart: last } : { names };
+}
+
+/** A delivery stream as `DescribeDeliveryStream` gives it; a value the answer lacks is absent. */
+export interface DeliveryStream {
+  name: string;
+  arn?: string;
+  type?: string;
+  status?: string;
+}
+
+export async function describeDeliveryStream(
+  endpoint: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<DeliveryStream> {
+  const output = await sendRequest(
+    OPERATIONS.describeDeliveryStream,
+    (abortSignal) =>
+      firehoseClient(endpoint).send(new DescribeDeliveryStreamCommand({ DeliveryStreamName: name }), { abortSignal }),
+    signal,
+  );
+  const description = output.DeliveryStreamDescription;
+  const stream: DeliveryStream = { name };
+  const arn = text(description?.DeliveryStreamARN);
+  if (arn !== undefined) {
+    stream.arn = arn;
+  }
+  const type = text(description?.DeliveryStreamType);
+  if (type !== undefined) {
+    stream.type = type;
+  }
+  const status = text(description?.DeliveryStreamStatus);
+  if (status !== undefined) {
+    stream.status = status;
+  }
+  return stream;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
