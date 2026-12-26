@@ -458,7 +458,7 @@ describe('a write', () => {
 
 describe('a write that settles on a later visit', () => {
   const EMULATOR = { port: 9300, endpoint: 'https://127.0.0.1:9300' };
-  const on = (target: string, engineOrigin = ENGINE): AreaConnection => ({
+  const on = (target: string | undefined, engineOrigin = ENGINE): AreaConnection => ({
     result: { kind: 'connected', checkedAt: 1, emulator: EMULATOR, target } as CheckResult,
     engineOrigin,
   });
@@ -476,21 +476,29 @@ describe('a write that settles on a later visit', () => {
   }
   const READ_COUNT = Object.keys(READS).length + 1;
 
-  /** One page after another over one query client. Another `visit` mounts the page again, as the area's layout does. */
-  function visits(use: WriteCase['use']) {
+  /**
+   * One page after another over one query client, `first` the connection of the first. Another `visit` mounts the page
+   * again, as the area's layout does.
+   */
+  function visits(use: WriteCase['use'], first = on('a')) {
     let submit: Submit = () => undefined;
     const Writer = hooks.boundToTarget(() => {
       submit = use().submit;
       return null;
     });
-    const Reader = hooks.boundToTarget(useVisitedReads);
+    const Reader = hooks.boundToTarget((props) => {
+      submit = use().submit;
+      return useVisitedReads(props);
+    });
     const tree = (Page: typeof Reader, connection: AreaConnection, visit: number) =>
       createElement(QueryClientProvider, { client }, createElement(Page, { key: visit, connection, params: {} }));
-    const view = render(tree(Writer, on('a'), 0));
+    const view = render(tree(Writer, first, 0));
     return {
+      /** The write of the page shown. */
       write: async () => {
+        const before = calls.length;
         act(() => submit(() => undefined));
-        return call(1);
+        return call(before + 1);
       },
       /** The reads the visit starts. */
       read: async (connection: AreaConnection, visit = 1) => {
@@ -617,6 +625,45 @@ describe('a write that settles on a later visit', () => {
       await waitFor(() => expect(calls).toHaveLength(1 + READ_COUNT + again.length));
       expect(stopped(reads)).toEqual(again);
     }
+  });
+
+  describe.each([
+    { engine: 'has not answered', unnamed: UNANSWERED },
+    { engine: 'names no target', unnamed: on(undefined) },
+  ])('sent while the engine $engine', ({ unnamed }) => {
+    it.each([
+      { order: 'before', namedFirst: false },
+      { order: 'after', namedFirst: true },
+    ])('leaves a later visit alone when it settles $order the next target is named', async ({ namedFirst }) => {
+      const { write, read, hear } = visits(versionWrite.use, unnamed);
+      const sent = await write();
+      const reads = await read(unnamed);
+      if (namedFirst) hear(on('b'));
+      await sent.answer(versionWrite.output);
+      await expectUntouched(reads);
+      if (!namedFirst) hear(on('b'));
+
+      // The later visit's own write is the only one that starts its reads again, and it does so once.
+      const own = await write();
+      await own.answer(versionWrite.output);
+      await waitFor(() => expect(calls).toHaveLength(2 + READ_COUNT + VERSION_READS.length));
+      expect(stopped(reads)).toEqual(VERSION_READS);
+      expect(invalidate).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      { until: 'still unnamed', name: undefined },
+      { until: 'named by then', name: 'a' },
+    ])('starts the reads of its own visit again, $until', async ({ name }) => {
+      const { write, read, hear } = visits(versionWrite.use, unnamed);
+      const reads = await read(unnamed);
+      const sent = await write();
+      if (name !== undefined) hear(on(name));
+      await sent.answer(versionWrite.output);
+      await waitFor(() => expect(calls).toHaveLength(1 + READ_COUNT + VERSION_READS.length));
+      expect(stopped(reads)).toEqual(VERSION_READS);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+    });
   });
 
   it.each([

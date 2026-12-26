@@ -58,7 +58,7 @@ export const EKS_KEYS = {
 
 /** The target a page's requests go to. One engine address can lead to another target later. */
 interface EksTarget {
-  /** Its name, `''` when the engine names none. `undefined` until the engine has answered. */
+  /** Its name, `undefined` until an answer of the engine names it. A page that is gone names it no more. */
   name: () => string | undefined;
   setName: (name: string) => void;
   /** Settles once the name is known. */
@@ -82,9 +82,9 @@ function createTarget(initial: string | undefined): EksTarget {
   };
 }
 
-/** The name in the engine's latest answer, or `undefined` when it gave no answer that could name one. */
+/** The name in the engine's latest answer, or `undefined` when there is no answer or it names none. */
 function nameOfTarget({ result }: AreaConnection): string | undefined {
-  return result?.kind === 'connected' || result?.kind === 'emulator-unreachable' ? (targetOf(result) ?? '') : undefined;
+  return result === undefined ? undefined : targetOf(result);
 }
 
 const TARGET_META = 'eksTarget';
@@ -99,7 +99,7 @@ export function boundToTarget(Page: ComponentType<ScreenPageProps>): ComponentTy
     const name = nameOfTarget(props.connection);
     const [target, setTarget] = useState(() => createTarget(name));
     const known = target.name();
-    // While the engine does not answer, the page stays with the target last named.
+    // While the engine names none, the page stays with the target last named.
     if (known !== undefined && name !== undefined && known !== name) setTarget(createTarget(name));
     useLayoutEffect(() => {
       if (name !== undefined && target.name() === undefined) target.setName(name);
@@ -132,7 +132,8 @@ async function reread(client: QueryClient, reads: QueryFilters): Promise<void> {
 
 /**
  * Read again what a write to `target` through `endpoint` changed under `keys`, on whichever visit it is shown now.
- * Another target's reads are left alone. A read whose target is not named yet waits for the name to decide.
+ * Another target's reads are left alone. A read whose target is not named yet waits for the name to decide. A write
+ * whose own target was never named changed only its own page's reads: nothing tells whether a later page's is the same.
  */
 function rereadAffected(
   client: QueryClient,
@@ -140,17 +141,16 @@ function rereadAffected(
   target: EksTarget | undefined,
   keys: readonly QueryKey[],
 ): void {
+  const name = target?.name();
   const same = new Set<Query>();
   for (const queryKey of keys) {
     for (const read of client.getQueryCache().findAll({ queryKey })) {
       if (!read.queryKey.includes(endpoint)) continue;
       const other = targetIn(read.meta);
-      if (target?.name() === other?.name()) {
+      if (other === target || (name !== undefined && name === other?.name())) {
         same.add(read);
-      } else if (target !== undefined && other !== undefined && other.name() === undefined) {
-        void other.named.then(() =>
-          reread(client, { predicate: (query) => query === read && target.name() === other.name() }),
-        );
+      } else if (name !== undefined && other !== undefined && other.name() === undefined) {
+        void other.named.then(() => reread(client, { predicate: (query) => query === read && name === other.name() }));
       }
     }
   }
