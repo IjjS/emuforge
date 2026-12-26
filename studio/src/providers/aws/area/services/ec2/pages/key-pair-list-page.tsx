@@ -41,8 +41,8 @@ const KEY_PAIRS_PAGE_SIZE = 25;
 const SELECT_ONE = 'Select one key pair.';
 const NO_ID = 'To change tags, the key pair must have a key pair ID.';
 
-/** A name and a key pair ID keep room for 24 characters (`aws-area.md`, entry 4). */
-const NAME_MIN_WIDTH = '24ch';
+/** A name and a key pair ID keep room for 24 characters (`aws-area.md`, entry 4); 5 more hold the cell's padding. */
+const NAME_MIN_WIDTH = '29ch';
 
 /** What tells a key pair from every other one, one made later under its name included. */
 type Identity = Pick<KeyPair, 'name' | 'id'>;

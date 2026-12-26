@@ -221,8 +221,8 @@ describe('the key pairs list', () => {
     open();
     await waitFor(() => expect(names()).toEqual(['dev']));
     const minWidthOf = (name: string) => screen.getByRole<HTMLElement>('columnheader', { name }).style.minWidth;
-    expect(minWidthOf('Name')).toBe('24ch');
-    expect(minWidthOf('Key pair ID')).toBe('24ch');
+    expect(minWidthOf('Name')).toBe('29ch');
+    expect(minWidthOf('Key pair ID')).toBe('29ch');
   });
 
   it('none → "No key pairs" with "Create key pair", which leads to the create address', async () => {
