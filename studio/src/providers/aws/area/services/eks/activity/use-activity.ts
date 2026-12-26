@@ -1,3 +1,4 @@
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import {
   useEffect,
   useEffectEvent,
@@ -19,6 +20,32 @@ export function useRefreshes(refreshes: number, refresh: () => void): void {
     last.current = refreshes;
     run();
   }, [refreshes]);
+}
+
+/**
+ * The answers held at this moment for the reads under a key. When a write is accepted these are the ones from before
+ * it, those not rendered yet included, and they are out of date until another answer comes.
+ */
+export function useHeldAnswers(): (queryKey: QueryKey) => ReadonlySet<unknown> {
+  const client = useQueryClient();
+  return (queryKey) => new Set(client.getQueriesData({ queryKey }).map(([, answer]) => answer));
+}
+
+/**
+ * Keeps the first 501 of a read for the rest of the visit. `unavailable` is given to the read, which is then asked
+ * without an endpoint, so nothing sends its operation again: no refresh, page, page size or write.
+ */
+export function useKeptUnavailable() {
+  const [unavailable, setUnavailable] = useState<RequestFailure>();
+  return {
+    unavailable,
+    /** `read` as it is, or with the kept 501 as its failure. */
+    kept: <Read extends { failure: RequestFailure | undefined; loading: boolean }>(read: Read): Read => {
+      if (unavailable !== undefined) return { ...read, failure: unavailable, loading: false };
+      if (read.failure?.kind === 'not-implemented') setUnavailable(read.failure);
+      return read;
+    },
+  };
 }
 
 /** Room above a detail brought into view: on a narrow page the area's toolbar, 40 px high, sticks below Studio's bar. */

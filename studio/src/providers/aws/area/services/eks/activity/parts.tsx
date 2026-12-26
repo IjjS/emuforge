@@ -49,11 +49,14 @@ export function ListPreferences({
   title,
   things,
   pageSize,
+  disabled,
   onChange,
 }: {
   title: string;
   things: string;
   pageSize: number;
+  /** The list answered 501, so no other page of it can be read. */
+  disabled: boolean;
   onChange: (pageSize: number) => void;
 }) {
   const modalRoot = useAreaModalRoot();
@@ -64,6 +67,7 @@ export function ListPreferences({
       confirmLabel="Confirm"
       cancelLabel="Cancel"
       closeAriaLabel="Close modal"
+      disabled={disabled}
       preferences={{ pageSize }}
       pageSizePreference={{
         title: 'Page size',

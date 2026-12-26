@@ -12,6 +12,7 @@ import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import type { ClusterSectionProps } from '../contracts';
 import {
+  EKS_KEYS,
   useInsight,
   useInsightListing,
   useInsightsRefresh,
@@ -24,7 +25,15 @@ import type { InsightRow, InsightsRefresh, StartedInsightsRefresh } from '../req
 import { InsightFields } from './insight-detail';
 import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState, StatusText } from './parts';
 import { insightStatusType, refreshStatusType } from './status';
-import { REVEAL_MARGIN, useRefreshes, useReveal, useRowActivation, useUnavailable } from './use-activity';
+import {
+  REVEAL_MARGIN,
+  useHeldAnswers,
+  useKeptUnavailable,
+  useRefreshes,
+  useReveal,
+  useRowActivation,
+  useUnavailable,
+} from './use-activity';
 import { WriteRefusal } from './write-dialog';
 
 type RefreshRead = ReturnType<typeof useInsightsRefresh>['value'];
@@ -86,26 +95,37 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
   const [selected, setSelected] = useState<string>();
 
   const [pageSize, setPageSize] = useState(LIST_PAGE_SIZE);
-  const listing = useInsightListing(endpoint, name, pageSize);
-  const insight = useInsight(endpoint, name, selected);
+  const list = useKeptUnavailable();
+  const listing = list.kept(useInsightListing(list.unavailable ? undefined : endpoint, name, pageSize));
+  const detail = useKeptUnavailable();
+  const insight = detail.kept(useInsight(detail.unavailable ? undefined : endpoint, name, selected));
   const { target: insightRef, reveal } = useReveal(!insight.loading);
   const activation = useRowActivation(reveal);
   // The height of the detail left for another one, kept while that is read: a shorter page would move the list.
   const [leftHeight, setLeftHeight] = useState<number>();
-  const status = useInsightsRefresh(endpoint, name);
+  const record = useKeptUnavailable();
+  const status = record.kept(useInsightsRefresh(record.unavailable ? undefined : endpoint, name));
   const reload = () => {
     status.refresh();
     listing.refresh();
     insight.refresh();
   };
   useRefreshes(refreshes, reload);
+  const nothingToReload =
+    list.unavailable !== undefined &&
+    record.unavailable !== undefined &&
+    (selected === undefined || detail.unavailable !== undefined);
 
   const start = useStartInsightsRefresh(endpoint, name);
   const unavailable = useUnavailable(OPERATIONS.startInsightsRefresh, start.failure);
-  // The status read before the refresh was accepted is out of date until another read replaces it.
-  const [accepted, setAccepted] = useState<{ refresh: StartedInsightsRefresh; replaces: RefreshRead }>();
+  const heldAnswers = useHeldAnswers();
+  // Shown in place of the answers from before it, and gone for good once a newer one is there.
+  const [accepted, setAccepted] = useState<{ refresh: StartedInsightsRefresh; replaces: ReadonlySet<unknown> }>();
+  if (accepted !== undefined && status.value !== undefined && !accepted.replaces.has(status.value)) {
+    setAccepted(undefined);
+  }
   const shownStatus: EksRead<NonNullable<RefreshRead>> =
-    accepted !== undefined && status.failure === undefined && status.value === accepted.replaces
+    accepted !== undefined && status.failure === undefined
       ? { ...status, value: { found: true, value: { startedAt: undefined, endedAt: undefined, ...accepted.refresh } } }
       : status;
 
@@ -113,7 +133,7 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
     const isCurrent = beginVisit();
     start.submit(undefined, (refresh) => {
       if (!isCurrent()) return;
-      setAccepted({ refresh, replaces: status.value });
+      setAccepted({ refresh, replaces: heldAnswers(EKS_KEYS.insightsRefresh(name)) });
       onResult([
         {
           type: 'success',
@@ -136,7 +156,12 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
           description="What EKS reports after checking this cluster."
           actions={
             <SpaceBetween direction="horizontal" size="xs">
-              <Button iconName="refresh" onClick={reload}>
+              <Button
+                iconName="refresh"
+                disabled={nothingToReload}
+                disabledReason={nothingToReload ? 'The emulator implements none of these reads.' : undefined}
+                onClick={reload}
+              >
                 Reload
               </Button>
               <Button
@@ -206,6 +231,7 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
                 title="Insight list preferences"
                 things="insights"
                 pageSize={pageSize}
+                disabled={list.unavailable !== undefined}
                 onChange={setPageSize}
               />
             }

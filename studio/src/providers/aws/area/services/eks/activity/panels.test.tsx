@@ -193,22 +193,53 @@ const FIRST_UPDATES = { name: NAME, maxResults: 25 };
 const FIRST_INSIGHTS = { clusterName: NAME, maxResults: 25 };
 const describing = (...ids: string[]) => ids.map((updateId) => ({ name: NAME, updateId }));
 
+const listOf = (things: 'updates' | 'insights') => tableOf(things === 'updates' ? 'Updates' : 'Insights');
+
+function preferencesOf(things: 'updates' | 'insights') {
+  const preferences = listOf(things).findCollectionPreferences();
+  if (preferences === null) throw new Error(`No preferences of ${things}`);
+  return preferences;
+}
+
+/** What the table of one list says in place of rows. */
+const emptyTextOf = (things: 'updates' | 'insights') => listOf(things).findEmptySlot()?.getElement();
+
+const nextPageOf = (things: 'updates' | 'insights') =>
+  listOf(things).findPagination()?.findNextPageButton().getElement();
+
+function openNextPage(things: 'updates' | 'insights') {
+  const next = nextPageOf(things);
+  if (next === undefined) throw new Error(`No next page of ${things}`);
+  fireEvent.click(next);
+}
+
 /** Opens the preferences of one list, chooses `size` and returns the sizes offered. */
 async function choosePageSize(things: 'updates' | 'insights', size: number) {
-  press(things === 'updates' ? 'Update list preferences' : 'Insight list preferences');
-  const preferences = within(await dialog());
-  const offered = preferences.getAllByRole('radio').map((radio) => radio.getAttribute('value'));
-  fireEvent.click(preferences.getByRole('radio', { name: `${String(size)} ${things}` }));
-  fireEvent.click(preferences.getByRole('button', { name: 'Confirm' }));
+  const preferences = preferencesOf(things);
+  preferences.findTriggerButton().click();
+  await waitFor(() => expect(preferences.findModal()).not.toBeNull());
+  const modal = preferences.findModal();
+  const options = modal?.findPageSizePreference()?.findOptions() ?? [];
+  const radios = options.map((option) => option.findNativeInput().getElement());
+  const chosen = radios.find(({ value }) => value === String(size));
+  if (chosen === undefined) throw new Error(`No page size ${String(size)}`);
+  fireEvent.click(chosen);
+  modal?.findConfirmButton()?.click();
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  return offered;
+  return radios.map(({ value }) => value);
 }
 
 describe('lists and selections', () => {
   it('says both lists are empty and that no refresh is recorded', async () => {
+    const updates = hold(requests.ListUpdates);
+    const insights = hold(requests.ListInsights);
     await renderPage();
-    expect(await screen.findByText('No cluster updates')).toBeInTheDocument();
-    expect(await screen.findByText('No insights')).toBeInTheDocument();
+    expect(listOf('updates').findLoadingText()?.getElement()).toHaveTextContent('Loading updates');
+    expect(listOf('insights').findLoadingText()?.getElement()).toHaveTextContent('Loading insights');
+    await updates.answer({ updateIds: [] });
+    await insights.answer({ insights: [] });
+    await waitFor(() => expect(emptyTextOf('updates')).toHaveTextContent('No cluster updates'));
+    await waitFor(() => expect(emptyTextOf('insights')).toHaveTextContent('No insights'));
     expect(await screen.findByText('No refresh recorded')).toBeInTheDocument();
     expect(valueOf('Insight refresh record')).toHaveTextContent(/^No refresh recorded$/);
     expect(inputs('ListUpdates')).toEqual([FIRST_UPDATES]);
@@ -220,8 +251,8 @@ describe('lists and selections', () => {
 
   it('gives each list a page size of its own, and offers no page of updates above 25', async () => {
     await renderPage();
-    await screen.findByText('No cluster updates');
-    await screen.findByText('No insights');
+    await waitFor(() => expect(emptyTextOf('updates')).toHaveTextContent('No cluster updates'));
+    await waitFor(() => expect(emptyTextOf('insights')).toHaveTextContent('No insights'));
     expect(await choosePageSize('updates', 2)).toEqual(['2', '10', '25']);
     await waitFor(() => expect(inputs('ListUpdates')).toEqual([FIRST_UPDATES, { name: NAME, maxResults: 2 }]));
     expect(inputs('ListInsights')).toEqual([FIRST_INSIGHTS]);
@@ -293,7 +324,7 @@ describe('lists and selections', () => {
     expect(screen.queryByText('Nodes did not join.')).not.toBeInTheDocument();
     expect(valueOf('Cancellation status')).toBeUndefined();
 
-    press('Next page of updates');
+    openNextPage('updates');
     await screen.findByRole('radio', { name: 'Update u-m' });
     expect(await updateDetail('u-a')).toBeInTheDocument();
     choose('Update u-m');
@@ -419,7 +450,7 @@ describe('lists and selections', () => {
     expect(screen.queryByText('Compares the versions.')).not.toBeInTheDocument();
     expect(within(other).queryByText('Affected resources')).not.toBeInTheDocument();
 
-    press('Next page of insights');
+    openNextPage('insights');
     await screen.findByRole('radio', { name: 'Insight i-gone' });
     choose('Insight i-gone');
     expect(await screen.findByText('Insight i-gone was not found.')).toBeInTheDocument();
@@ -724,6 +755,70 @@ describe('insight refresh', () => {
     },
   );
 
+  describe.each(['while the refresh is pending', 'after the refresh was accepted'])(
+    'a status read from before the refresh that answers %s',
+    (when) => {
+      it.each(['status first', 'list first'])('never replaces the accepted one, with the %s after', async (order) => {
+        requests.ListInsights.mockResolvedValue({ insights: [finding] });
+        const before = hold(requests.DescribeInsightsRefresh);
+        const start = hold(requests.StartInsightsRefresh);
+        await renderPage();
+        await screen.findByRole('radio', { name: 'Insight Skew' });
+        press('Refresh insights');
+        if (when === 'while the refresh is pending') {
+          await before.answer(COMPLETED);
+          await waitFor(() => expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED'));
+        }
+
+        const status = hold(requests.DescribeInsightsRefresh);
+        const list = hold(requests.ListInsights);
+        await start.answer({ status: 'IN_PROGRESS', message: 'It is running.' });
+        const expectAccepted = () => {
+          expect(valueOf('Refresh status')).toHaveTextContent('IN_PROGRESS');
+          expect(valueOf('Refresh message')).toHaveTextContent('It is running.');
+        };
+        await waitFor(expectAccepted);
+        await waitFor(() => expect(requests.DescribeInsightsRefresh).toHaveBeenCalledTimes(2));
+        if (when === 'after the refresh was accepted') await before.answer(COMPLETED);
+        expectAccepted();
+
+        const answerList = async () => {
+          await list.answer({ insights: [{ ...finding, name: 'Fresh skew' }] });
+          await screen.findByRole('radio', { name: 'Insight Fresh skew' });
+        };
+        if (order === 'list first') {
+          await answerList();
+          expectAccepted();
+        }
+        await status.answer({ ...COMPLETED, message: 'Done again.' });
+        await waitFor(() => expect(valueOf('Refresh message')).toHaveTextContent('Done again.'));
+        expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED');
+        if (order === 'status first') await answerList();
+        expect(valueOf('Refresh message')).toHaveTextContent('Done again.');
+        expect(inputs('StartInsightsRefresh')).toEqual([{ clusterName: NAME }]);
+        expect(requests.DescribeInsightsRefresh).toHaveBeenCalledTimes(2);
+      });
+    },
+  );
+
+  it('does not bring the accepted status back once a fresh one was read', async () => {
+    await renderPage();
+    await screen.findByText('No refresh recorded');
+    requests.StartInsightsRefresh.mockResolvedValueOnce({ status: 'IN_PROGRESS' });
+    requests.DescribeInsightsRefresh.mockResolvedValueOnce(COMPLETED);
+    press('Refresh insights');
+    await waitFor(() => expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED'));
+    requests.DescribeInsightsRefresh.mockRejectedValueOnce(refused('DescribeInsightsRefresh', 'denied'));
+    press('Reload');
+    const alert = await screen.findByRole('alert');
+    const again = hold(requests.DescribeInsightsRefresh);
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Loading refresh status')).toBeInTheDocument();
+    expect(screen.queryByText('IN_PROGRESS')).not.toBeInTheDocument();
+    await again.answer(COMPLETED);
+    await waitFor(() => expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED'));
+  });
+
   it.each(['denied', 'unimplemented'] as const)(
     'sends one refresh and keeps the findings when it is %s',
     async (why) => {
@@ -841,6 +936,24 @@ describe('a submitted update and its cancellation', () => {
     await waitFor(() => expect(requests.ListUpdates).toHaveBeenCalledTimes(2));
   });
 
+  it('keeps the answer over a read from before it that came while the cancellation was pending', async () => {
+    await renderPage('u-roll');
+    await screen.findByRole('button', { name: 'Cancel rollback' });
+    const before = hold(requests.DescribeUpdate);
+    press('Refresh updates');
+    press('Cancel rollback');
+    const cancel = hold(requests.CancelUpdate);
+    fireEvent.click(within(await dialog()).getByRole('button', { name: 'Cancel rollback' }));
+    await before.answer({ update: { ...rollback, params: [{ type: 'Version', value: '1.33' }] } });
+    await waitFor(() => expect(rowsOf('Update parameters')).toEqual([['Version', '1.33']]));
+
+    const after = hold(requests.DescribeUpdate);
+    await cancel.answer({ update: { ...rollback, status: 'Cancelled' } });
+    await waitFor(() => expect(valueOf('Status')).toHaveTextContent('Cancelled'));
+    await after.answer({ update: { ...rollback, status: 'Successful' } });
+    await waitFor(() => expect(valueOf('Status')).toHaveTextContent('Successful'));
+  });
+
   it('shows the answer in the row of the rollback too', async () => {
     requests.ListUpdates.mockResolvedValue({ updateIds: ['u-roll'] });
     const { confirm } = await openCancellation();
@@ -911,6 +1024,21 @@ describe('version change', () => {
     if (!select) throw new Error('No version field');
     return select;
   };
+  /** The error of the field that holds the version choice. */
+  const versionError = () =>
+    createWrapper()
+      .findModal()
+      ?.findContent()
+      .findAllFormFields()
+      .find((field) => field.findControl()?.findSelect() != null)
+      ?.findError()
+      ?.getElement();
+  /** The choice of Force with `value`. */
+  function forceChoice(value: 'true' | 'false') {
+    const input = createWrapper().findModal()?.findContent().findRadioGroup()?.findInputByValue(value);
+    if (!input) throw new Error(`No Force choice ${value}`);
+    return input.getElement();
+  }
   const offered = () =>
     versionSelect()
       .findDropdown()
@@ -940,7 +1068,7 @@ describe('version change', () => {
     const { opened } = await openDialog();
     expect(valueOf('Current version', opened)).toHaveTextContent('1.35');
     fireEvent.click(submitButton(opened));
-    expect(await within(opened).findByText('Choose a new version.')).toBeInTheDocument();
+    await waitFor(() => expect(versionError()).toHaveTextContent('Choose a new version.'));
     act(() => versionSelect().openDropdown());
     await waitFor(() => expect(offered()).toEqual(['1.36']));
     fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
@@ -951,14 +1079,14 @@ describe('version change', () => {
 
   it.each([
     ['omitted', undefined, {}],
-    ['off', 'Off', { force: false }],
+    ['off', 'false', { force: false }],
   ] as const)('sends an upgrade with force %s at once', async (_case, option, expected) => {
     requests.UpdateClusterVersion.mockResolvedValueOnce({ update: { id: 'u-new' } });
     requests.DescribeUpdate.mockResolvedValue({ update: { id: 'u-new', type: 'VersionUpdate' } });
     await renderPage();
-    const { opened, inside } = await openDialog();
+    const { opened } = await openDialog();
     await chooseVersion('1.36');
-    if (option !== undefined) fireEvent.click(inside.getByRole('radio', { name: new RegExp(`^${option}`) }));
+    if (option !== undefined) fireEvent.click(forceChoice(option));
     fireEvent.click(submitButton(opened));
     await updateDetail('u-new');
     expect(inputs('UpdateClusterVersion')).toEqual([{ name: NAME, version: '1.36', ...expected }]);
@@ -986,7 +1114,7 @@ describe('version change', () => {
     await renderPage();
     const { opened, inside } = await openDialog();
     await chooseVersion(version);
-    if (forced) fireEvent.click(inside.getByRole('radio', { name: /^On/ }));
+    if (forced) fireEvent.click(forceChoice('true'));
     fireEvent.click(submitButton(opened, 'Continue'));
     expect(opened).toHaveTextContent(text);
 
@@ -1024,12 +1152,12 @@ describe('version change', () => {
     requests.UpdateClusterVersion.mockRejectedValueOnce(
       refused('UpdateClusterVersion', { code: 'ClientException', message: 'Refused again.' }),
     );
-    fireEvent.click(inside.getByRole('radio', { name: /^On/ }));
+    fireEvent.click(forceChoice('true'));
     fireEvent.click(submitButton(opened, 'Continue'));
     expect(opened).toHaveTextContent('Force the upgrade of orders');
     fireEvent.click(submitButton(opened));
     expect(await inside.findByText(/Refused again\./)).toBeInTheDocument();
-    expect(inside.getByRole('radio', { name: /^On/ })).toBeChecked();
+    expect(forceChoice('true')).toBeChecked();
     expect(versionSelect().findTrigger().getElement()).toHaveTextContent('1.36');
     expect(inputs('UpdateClusterVersion')).toEqual([
       { name: NAME, version: '1.36' },
@@ -1124,4 +1252,128 @@ describe('a failed read', () => {
       expect(inputs(operation)[1]).toEqual(inputs(operation)[0]);
     },
   );
+});
+
+describe('a read the emulator does not implement', () => {
+  const finding: Insight = { id: 'i-1', name: 'Skew', description: 'About skew.' };
+  const READS = [
+    'ListUpdates',
+    'DescribeUpdate',
+    'ListInsights',
+    'DescribeInsight',
+    'DescribeInsightsRefresh',
+  ] as const;
+  const notImplemented = (operation: Operation) => `The emulator answered 501 Not Implemented for ${operation}`;
+  const calls = (operation: Operation) => requests[operation].mock.calls.length;
+
+  beforeEach(() => {
+    requests.DescribeCluster.mockResolvedValue(clusterOf(AUTO_MODE));
+    requests.ListUpdates.mockResolvedValue({ updateIds: ['u-roll'] });
+    requests.DescribeUpdate.mockResolvedValue({ update: rollback });
+    requests.ListInsights.mockResolvedValue({ insights: [finding] });
+    requests.DescribeInsight.mockResolvedValue({ insight: finding });
+    requests.DescribeInsightsRefresh.mockResolvedValue({ status: 'COMPLETED' });
+    requests.StartInsightsRefresh.mockResolvedValue({ status: 'IN_PROGRESS' });
+    requests.CancelUpdate.mockResolvedValue({ update: { ...rollback, status: 'Cancelled' } });
+  });
+
+  /** Renders the page with an insight chosen where the list has one, and waits until `operation` says it is missing. */
+  async function renderWithout(operation: (typeof READS)[number]) {
+    requests[operation].mockRejectedValue(refused(operation, 'unimplemented'));
+    const page = await renderPage('u-roll');
+    if (operation !== 'ListInsights') {
+      await screen.findByRole('radio', { name: 'Insight Skew' });
+      choose('Insight Skew');
+      await waitFor(() => expect(requests.DescribeInsight).toHaveBeenCalled());
+    }
+    expect((await screen.findAllByText(new RegExp(notImplemented(operation)))).length).toBeGreaterThan(0);
+    return page;
+  }
+
+  it.each(READS)('%s is not sent again by any refresh or write, and the other reads are', async (operation) => {
+    await renderWithout(operation);
+    const sent = calls(operation);
+    const others = READS.filter((each) => each !== operation && calls(each) > 0);
+
+    const readAgain = async (control: string, reads: readonly Operation[]) => {
+      const before = new Map(reads.map((each) => [each, calls(each)]));
+      press(control);
+      await waitFor(() => {
+        for (const [each, count] of before) expect(calls(each)).toBeGreaterThan(count);
+      });
+      expect(screen.getAllByText(new RegExp(notImplemented(operation))).length).toBeGreaterThan(0);
+      expect(calls(operation)).toBe(sent);
+    };
+    const ofUpdates = others.filter((each) => each.includes('Update'));
+    const ofInsights = others.filter((each) => each.includes('Insight'));
+    await readAgain('Refresh updates', ['DescribeCluster', ...ofUpdates]);
+    await readAgain('Reload', ofInsights);
+    await readAgain('Refresh page', others);
+    await readAgain('Refresh insights', ['StartInsightsRefresh', ...ofInsights]);
+
+    if (operation !== 'DescribeUpdate') {
+      press('Cancel rollback');
+      const before = calls('DescribeUpdate');
+      fireEvent.click(within(await dialog()).getByRole('button', { name: 'Cancel rollback' }));
+      await waitFor(() => expect(flash()).toHaveTextContent('Cancellation requested for u-roll.'));
+      await waitFor(() => expect(calls('DescribeUpdate')).toBeGreaterThan(before));
+      expect(calls(operation)).toBe(sent);
+    }
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { things: 'updates', operation: 'ListUpdates', refresh: 'Refresh updates', first: { updateIds: ['u-roll'] } },
+    { things: 'insights', operation: 'ListInsights', refresh: 'Reload', first: { insights: [finding] } },
+  ] as const)(
+    'offers no page and no page size of $things once a further page is not implemented',
+    async ({ things, operation, refresh, first }) => {
+      requests[operation].mockResolvedValueOnce({ ...first, nextToken: 'n1' });
+      requests[operation].mockRejectedValue(refused(operation, 'unimplemented'));
+      await renderPage();
+      await waitFor(() => expect(nextPageOf(things)).toBeDefined());
+      expect(isInactive(preferencesOf(things).findTriggerButton().getElement())).toBe(false);
+      openNextPage(things);
+      await waitFor(() => expect(emptyTextOf(things)).toHaveTextContent(notImplemented(operation)));
+
+      expect(listOf(things).findPagination()?.getElement()).toBeEmptyDOMElement();
+      const preferences = preferencesOf(things);
+      expect(isInactive(preferences.findTriggerButton().getElement())).toBe(true);
+      preferences.findTriggerButton().click();
+      expect(preferences.findModal()).toBeNull();
+      const other = things === 'updates' ? 'insights' : 'updates';
+      expect(isInactive(preferencesOf(other).findTriggerButton().getElement())).toBe(false);
+
+      const sibling = things === 'updates' ? 'DescribeCluster' : 'DescribeInsightsRefresh';
+      const before = calls(sibling);
+      press(refresh);
+      await waitFor(() => expect(calls(sibling)).toBeGreaterThan(before));
+      expect(emptyTextOf(things)).toHaveTextContent(notImplemented(operation));
+      expect(calls(operation)).toBe(2);
+    },
+  );
+
+  it('says so for an update submitted or listed later without asking for it', async () => {
+    const { submit } = await renderWithout('DescribeUpdate');
+    const sent = calls('DescribeUpdate');
+    requests.ListUpdates.mockResolvedValue({ updateIds: ['u-later'] });
+    submit('u-new');
+    expect(await updateDetail('u-new')).toHaveTextContent(notImplemented('DescribeUpdate'));
+    press('Refresh updates');
+    await waitFor(() =>
+      expect(rowsOf('Updates')).toEqual([['u-later', expect.stringContaining(notImplemented('DescribeUpdate'))]]),
+    );
+    expect(calls('DescribeUpdate')).toBe(sent);
+  });
+
+  it('offers no Reload when none of the insight reads is implemented', async () => {
+    requests.DescribeInsightsRefresh.mockRejectedValue(refused('DescribeInsightsRefresh', 'unimplemented'));
+    await renderWithout('ListInsights');
+    await waitFor(() => expect(isInactive(button('Reload'))).toBe(true));
+    press('Reload');
+    press('Refresh page');
+    await waitFor(() => expect(calls('ListUpdates')).toBe(2));
+    expect(calls('ListInsights')).toBe(1);
+    expect(calls('DescribeInsightsRefresh')).toBe(1);
+  });
 });

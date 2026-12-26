@@ -1,6 +1,7 @@
 import { useQueries, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { failureOf, noEndpoint } from '../../../components/use-token-listing';
 import { EKS_KEYS, type EksRead } from '../queries';
 import { OPERATIONS, type RecordRead } from '../requests/client';
@@ -13,7 +14,8 @@ let mounts = 0;
 
 /**
  * One read for each of `ids`, however often an ID is named: a row of the list and the selected update share it. An
- * ID named anew is read afresh, and one no longer named drops its read.
+ * ID named anew is read afresh, and one no longer named drops its read. After a 501 the operation is not sent again
+ * for any ID, and an ID without an answer has that 501 as its failure.
  */
 export function useUpdateReads(
   endpoint: string | undefined,
@@ -22,6 +24,7 @@ export function useUpdateReads(
 ): ReadonlyMap<string, UpdateRead> {
   const client = useQueryClient();
   const [mount] = useState(() => (mounts += 1));
+  const [unavailable, setUnavailable] = useState<RequestFailure>();
   const distinct = [...new Set(ids)];
   const keyOf = (id: string): QueryKey => [...EKS_KEYS.update(name, id), endpoint, 'activity', mount];
 
@@ -36,7 +39,7 @@ export function useUpdateReads(
       queryKey: keyOf(id),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         endpoint === undefined ? noEndpoint() : describeUpdate(endpoint, name, id, signal),
-      enabled: endpoint !== undefined,
+      enabled: endpoint !== undefined && unavailable === undefined,
       staleTime: 0,
       gcTime: 0,
       retry: false,
@@ -44,11 +47,17 @@ export function useUpdateReads(
     })),
   });
 
+  const failures = queries.map((query) => {
+    if (query.isFetching || query.isSuccess) return undefined;
+    return query.isError ? failureOf(query.error, OPERATIONS.describeUpdate) : unavailable;
+  });
+  const refused = failures.find((failure) => failure?.kind === 'not-implemented');
+  if (refused !== undefined && unavailable === undefined) setUnavailable(refused);
+
   return new Map(
     queries.map((query, index): [string, UpdateRead] => {
       const id = distinct[index] ?? '';
-      const failure =
-        query.isError && !query.isFetching ? failureOf(query.error, OPERATIONS.describeUpdate) : undefined;
+      const failure = failures[index];
       return [
         id,
         {
