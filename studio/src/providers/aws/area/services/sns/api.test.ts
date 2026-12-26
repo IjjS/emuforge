@@ -4,6 +4,7 @@ import { engineEndpoint } from '../../../../../lib/aws/client-factory';
 import { RequestError } from '../../../../../lib/aws/request';
 import {
   allowDelivery,
+  confirmSubscription,
   createTopic,
   deleteTopic,
   describeDeliveryStream,
@@ -508,6 +509,27 @@ describe('subscribe', () => {
   });
 });
 
+describe('confirm a subscription', () => {
+  const OTHER = `${TOPIC}-other:1`;
+
+  it.each([
+    ['omitted', {}, {}],
+    ['off', { authenticateOnUnsubscribe: false }, {}],
+    ['on', { authenticateOnUnsubscribe: true }, { AuthenticateOnUnsubscribe: 'true' }],
+  ])(
+    'authentication %s → the topic, the token as entered and the flag only when on; the ARN returned',
+    async (_, given, sent) => {
+      engine.on('ConfirmSubscription', () =>
+        snsOk('ConfirmSubscription', `<SubscriptionArn>${OTHER}</SubscriptionArn>`),
+      );
+      expect(await confirmSubscription(endpoint, { topicArn: TOPIC, token: 'tok en', ...given }, signal())).toBe(OTHER);
+      expect(engine.of('ConfirmSubscription').map((each) => Object.fromEntries(each.params ?? []))).toEqual([
+        { Action: 'ConfirmSubscription', Version: '2010-03-31', TopicArn: TOPIC, Token: 'tok en', ...sent },
+      ]);
+    },
+  );
+});
+
 describe('what a subscription can name', () => {
   const APPLICATION = 'arn:aws:sns:us-east-1:000000000000:app/GCM/mobile';
   const PLATFORM_ENDPOINT = 'arn:aws:sns:us-east-1:000000000000:endpoint/GCM/mobile/1';
@@ -939,6 +961,7 @@ describe('every call', () => {
     ],
     ['DeleteTopic', () => deleteTopic(endpoint, TOPIC, signal())],
     ['Subscribe', () => subscribe(endpoint, { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE }, signal())],
+    ['ConfirmSubscription', () => confirmSubscription(endpoint, { topicArn: TOPIC, token: 't' }, signal())],
     ['Unsubscribe', () => unsubscribe(endpoint, `${TOPIC}:1`, signal())],
     ['ListPlatformApplications', () => listPlatformApplications(endpoint, undefined, signal())],
     ['ListEndpointsByPlatformApplication', () => listPlatformEndpoints(endpoint, 'app', undefined, signal())],

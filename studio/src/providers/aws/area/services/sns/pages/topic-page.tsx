@@ -1,5 +1,5 @@
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
@@ -21,6 +21,10 @@ import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { OPERATIONS, type Topic, type TopicSetting } from '../api';
+import {
+  ConfirmSubscriptionDialog,
+  type ConfirmSubscriptionDialogProps,
+} from '../components/confirm-subscription-dialog';
 import { DeleteTopicDialog } from '../components/delete-topic-dialog';
 import { PublishTab } from '../components/publish-tab';
 import type { FilterPolicyRecovery } from '../components/subscription-settings';
@@ -44,6 +48,7 @@ import {
 import { EMPTY_FORM, type PublishForm, type PublishResult } from '../publish-form';
 import {
   failureOf,
+  useConfirmSubscription,
   useDeleteTopic,
   usePageSignal,
   useSetSubscriptionSetting,
@@ -127,7 +132,10 @@ function NotFound() {
   );
 }
 
-interface TopicTabsProps extends Pick<SubscriptionsTabProps, 'pageSignal' | 'onSaveSetting' | 'settingsSave'> {
+interface TopicTabsProps extends Pick<
+  SubscriptionsTabProps,
+  'pageSignal' | 'onSaveSetting' | 'settingsSave' | 'confirmUnavailable' | 'onConfirmSubscription'
+> {
   topic: Topic;
   settings: ReactNode;
   arn: string;
@@ -147,6 +155,8 @@ function TopicTabs({
   pageSignal,
   onSaveSetting,
   settingsSave,
+  confirmUnavailable,
+  onConfirmSubscription,
   form,
   onFormChange,
   result,
@@ -176,6 +186,9 @@ function TopicTabs({
           pageSignal={pageSignal}
           onSaveSetting={onSaveSetting}
           settingsSave={settingsSave}
+          pendingCount={topic.pending ?? 0}
+          confirmUnavailable={confirmUnavailable}
+          onConfirmSubscription={onConfirmSubscription}
         />
       ),
     },
@@ -253,6 +266,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   const reading = useTopic(endpoint, arn, !attributesUnavailable);
   const { value: read, failure, refresh } = reading;
   const topic = read?.found === true ? read.topic : undefined;
+  const confirmUnavailable = unavailableOperations.has(operationKey(OPERATIONS.confirmSubscription));
   const tagsUnavailable = unavailableOperations.has(operationKey(OPERATIONS.listTagsForResource));
   const tags = useTopicTags(
     endpoint,
@@ -280,6 +294,14 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   const [unavailableArns, setUnavailableArns] = useState<ReadonlySet<string>>(() => new Set());
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const confirmSubscription = useConfirmSubscription(endpoint);
+  /** The topic whose "Confirm subscription" is open. */
+  const [confirmScope, setConfirmScope] = useState<string>();
+  const confirmOpen = confirmScope === scope;
+  const confirmInFlight = useRef(false);
+  const [confirming, setConfirming] = useState(false);
+  const confirmSettled = useRef(false);
+  const refreshButton = useRef<ButtonProps.Ref>(null);
   const [form, setForm] = useState<PublishForm>(EMPTY_FORM);
   const [result, setResult] = useState<PublishResult>();
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'topic');
@@ -316,6 +338,23 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
       }
     }
   }
+
+  // The opener is in the tab, which goes with the topic.
+  if (confirmOpen && !confirming && read?.found === false) {
+    setConfirmScope(undefined);
+  }
+  // Cloudscape gives focus back to what opened the dialog. A confirmation can take that away with the last pending
+  // subscription, and a read of the topic with the whole tab: "Refresh" is there in every state.
+  const confirmWasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (confirmWasOpen.current && !confirmOpen) {
+      if (confirmSettled.current || document.activeElement === null || document.activeElement === document.body) {
+        refreshButton.current?.focus();
+      }
+      confirmSettled.current = false;
+    }
+    confirmWasOpen.current = confirmOpen;
+  }, [confirmOpen]);
 
   /** The topic, its subscriptions and their deliveries read again. */
   const readAgain = useCallback(() => {
@@ -449,6 +488,50 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     }
   };
 
+  const handleConfirmSubscription: ConfirmSubscriptionDialogProps['onConfirm'] = async (confirmation) => {
+    if (confirmInFlight.current) {
+      return undefined;
+    }
+    const signal = pageSignal();
+    confirmInFlight.current = true;
+    setConfirming(true);
+    try {
+      const confirmed = await confirmSubscription({ topicArn: arn, ...confirmation }, signal);
+      if (!signal.aborted && currentScope.current === scope) {
+        confirmSettled.current = true;
+        setConfirmScope(undefined);
+        flash.show([
+          {
+            type: 'success',
+            content:
+              confirmed === undefined ? (
+                'Confirmed a subscription. The emulator returned no ARN for it.'
+              ) : (
+                <>
+                  Confirmed subscription <ValueText kind="address" value={confirmed} />
+                </>
+              ),
+          },
+        ]);
+      }
+      return undefined;
+    } catch (error) {
+      if (signal.aborted) {
+        return undefined;
+      }
+      const refusal = failureOf(error, OPERATIONS.confirmSubscription);
+      if (refusal.kind === 'not-implemented') {
+        rememberUnavailable(OPERATIONS.confirmSubscription);
+      }
+      return refusal;
+    } finally {
+      confirmInFlight.current = false;
+      if (!signal.aborted) {
+        setConfirming(false);
+      }
+    }
+  };
+
   const handleDelete = () => {
     const signal = pageSignal();
     setDeleting(true);
@@ -532,6 +615,10 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
           pageSignal={pageSignal}
           onSaveSetting={handleSaveSetting}
           settingsSave={{ pending: pendingSetting, unavailableArns }}
+          confirmUnavailable={confirmUnavailable}
+          onConfirmSubscription={() => {
+            setConfirmScope(scope);
+          }}
           form={form}
           onFormChange={setForm}
           result={result}
@@ -550,6 +637,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
+                  ref={refreshButton}
                   iconName="refresh"
                   ariaLabel="Refresh"
                   disabled={operationUnavailable}
@@ -573,6 +661,21 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
       >
         {content}
       </ContentLayout>
+      {confirmOpen && (
+        <ConfirmSubscriptionDialog
+          key={scope}
+          engineOrigin={endpoint}
+          pending={confirming}
+          unavailable={confirmUnavailable}
+          topicReading={reading.loading}
+          topicFailure={failureState}
+          onReadTopic={handleRefresh}
+          onConfirm={handleConfirmSubscription}
+          onDismiss={() => {
+            setConfirmScope(undefined);
+          }}
+        />
+      )}
       <DeleteTopicDialog
         visible={deleteOpen}
         name={name}

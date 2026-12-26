@@ -1,3 +1,4 @@
+import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
@@ -20,6 +21,7 @@ import {
 } from '../api';
 import { endpointName, subscribeHref } from '../format';
 import { failureOf, useAllowDelivery, useDelivery, useSubscriptionListing, useUnsubscribe } from '../queries';
+import { CONFIRM_SUBSCRIPTION } from './confirm-subscription-dialog';
 import { DeleteSubscriptionDialog } from './delete-subscription-dialog';
 import { DELIVERY_LABELS, DeliveryStatus, deliveryView, type DeliveryView } from './delivery-status';
 import { deliveryProtocolOf, SubscriptionEndpoint, SubscriptionStatus } from './subscription-endpoint';
@@ -41,6 +43,12 @@ export interface SubscriptionsTabProps {
     pending: { arn: string; setting: SubscriptionSetting } | undefined;
     unavailableArns: ReadonlySet<string>;
   };
+  /** The topic's count of pending subscriptions: some may be on a page the table does not show. */
+  pendingCount: number;
+  /** The emulator answered 501 to `ConfirmSubscription`. */
+  confirmUnavailable: boolean;
+  /** Opens the topic page's "Confirm subscription", which needs no row. */
+  onConfirmSubscription: () => void;
 }
 
 const DESCRIPTION =
@@ -244,6 +252,38 @@ function SelectedDelivery({
   );
 }
 
+/** What waits for a token, and the topic's "Confirm subscription", apart from the table's row actions. */
+function PendingConfirmation({
+  count,
+  unavailable,
+  onConfirm,
+}: {
+  count: number;
+  unavailable: boolean;
+  onConfirm: () => void;
+}) {
+  return (
+    <Alert
+      type="info"
+      header="Waiting for a confirmation token"
+      action={
+        <Button
+          disabled={unavailable}
+          disabledReason={`Not implemented by the emulator: ${OPERATIONS.confirmSubscription}.`}
+          onClick={onConfirm}
+        >
+          {CONFIRM_SUBSCRIPTION}
+        </Button>
+      }
+    >
+      {count === 1
+        ? '1 subscription of this topic is pending confirmation.'
+        : `${String(count)} subscriptions of this topic are pending confirmation. Each has its own token.`}
+      {unavailable && ` The emulator answered 501 Not Implemented for ${OPERATIONS.confirmSubscription}.`}
+    </Alert>
+  );
+}
+
 export function SubscriptionsTab({
   topicArn,
   topicName,
@@ -251,6 +291,9 @@ export function SubscriptionsTab({
   pageSignal,
   onSaveSetting,
   settingsSave,
+  pendingCount,
+  confirmUnavailable,
+  onConfirmSubscription,
 }: SubscriptionsTabProps) {
   const handleFollow = useFollow();
   const flash = usePageFlash();
@@ -273,6 +316,8 @@ export function SubscriptionsTab({
   const { items, currentPage, goToPage } = listing;
   const loaded = items !== undefined && !listing.loading;
   const rows = rowsOf(items ?? []);
+  // The counts and the list are read apart, so either can know of a pending subscription first.
+  const pendingShown = Math.max(pendingCount, rows.filter((row) => row.subscription.pending).length);
   // The selection stays through a read of the page and goes once an answer lacks its subscription.
   const selected = rows.find((row) => row.key === selectedKey);
   if (loaded && selectedKey !== undefined && selected === undefined) {
@@ -481,6 +526,9 @@ export function SubscriptionsTab({
 
   return (
     <SpaceBetween size="l">
+      {pendingShown > 0 && (
+        <PendingConfirmation count={pendingShown} unavailable={confirmUnavailable} onConfirm={onConfirmSubscription} />
+      )}
       <Table<Row>
         items={rows}
         trackBy="key"

@@ -7,6 +7,7 @@ import { RequestError } from '../../../../../lib/aws/request';
 import * as api from './api';
 import {
   useAllowDelivery,
+  useConfirmSubscription,
   useCreateTopic,
   useDeleteTopic,
   useDelivery,
@@ -43,6 +44,7 @@ vi.mock('./api', async (importOriginal) => {
     subscribe: vi.fn(),
     unsubscribe: vi.fn(),
     allowDelivery: vi.fn(),
+    confirmSubscription: vi.fn(),
   };
 });
 
@@ -349,6 +351,56 @@ describe('actions', () => {
       }
     });
   }
+});
+
+describe('confirming a subscription', () => {
+  const confirmation = { topicArn: TOPIC, token: 't' };
+  const pending = { arn: 'PendingConfirmation', protocol: 'email', endpoint: 'dev@example.com', pending: true };
+  const confirmed = { ...pending, arn: `${TOPIC}:1`, pending: false };
+
+  function render() {
+    return renderHook(
+      () => ({
+        list: useSubscriptionListing(ENDPOINT, TOPIC),
+        topic: useTopic(ENDPOINT, TOPIC),
+        confirm: useConfirmSubscription(ENDPOINT),
+      }),
+      { wrapper },
+    );
+  }
+
+  it('confirmed while the first reads are in flight → they are ended and read again, a late answer changes nothing', async () => {
+    const lists = held(api.listSubscriptions);
+    const topics = held(api.getTopic);
+    vi.mocked(api.confirmSubscription).mockResolvedValue(confirmed.arn);
+    const { result } = render();
+    const early = await nth(lists, 0);
+    const earlyTopic = await nth(topics, 0);
+    await act(async () => {
+      expect(await result.current.confirm(confirmation, new AbortController().signal)).toBe(confirmed.arn);
+    });
+    const late = await nth(lists, 1);
+    await nth(topics, 1);
+    expect(early.signal.aborted).toBe(true);
+    expect(earlyTopic.signal.aborted).toBe(true);
+    act(() => late.resolve({ subscriptions: [confirmed] }));
+    await waitFor(() => expect(result.current.list.items).toEqual([confirmed]));
+    await act(async () => early.resolve({ subscriptions: [pending] }));
+    expect(result.current.list.items).toEqual([confirmed]);
+  });
+
+  it('refused → nothing is read again', async () => {
+    const lists = held(api.listSubscriptions);
+    const topics = held(api.getTopic);
+    vi.mocked(api.confirmSubscription).mockRejectedValue(failed());
+    const { result } = render();
+    await nth(lists, 0);
+    await nth(topics, 0);
+    await act(async () => {
+      await expect(result.current.confirm(confirmation, new AbortController().signal)).rejects.toThrow();
+    });
+    expect([lists.length, topics.length]).toEqual([1, 1]);
+  });
 });
 
 describe('the deliveries', () => {
