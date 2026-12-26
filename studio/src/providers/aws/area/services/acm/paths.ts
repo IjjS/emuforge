@@ -19,7 +19,20 @@ export function reimportCertificatePath(arn: string): string {
   return fillPattern(REIMPORT_CERTIFICATE_PATH, { arn });
 }
 
-/** The part of a certificate ARN after its resource type, or the whole value when it has none. */
-export function certificateId(arn: string): string {
+export const ACME_ENDPOINTS_PATH = `${ACM_PATH}/acme-endpoints`;
+export const ACME_ENDPOINTS_TITLE = 'ACME endpoints';
+export const CREATE_ACME_ENDPOINT_PATH = `${ACME_ENDPOINTS_PATH}/create`;
+export const CREATE_ACME_ENDPOINT_TITLE = 'Create ACME endpoint';
+export const ACME_ENDPOINT_PATH = `${ACME_ENDPOINTS_PATH}/{arn}`;
+
+export function acmeEndpointPath(arn: string): string {
+  return fillPattern(ACME_ENDPOINT_PATH, { arn });
+}
+
+/** The part of an ARN after its resource type, or the whole value when it has none. */
+function afterType(arn: string): string {
   return arn.slice(arn.indexOf('/') + 1) || arn;
 }
+
+export const certificateId = afterType;
+export const acmeEndpointId = afterType;

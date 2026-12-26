@@ -9,9 +9,13 @@ import { patternParams } from '../../screen-paths';
 import { registryFaults } from '../../screens';
 import {
   ACM_PATH,
+  ACME_ENDPOINT_PATH,
+  ACME_ENDPOINTS_PATH,
+  acmeEndpointPath,
   CERTIFICATE_PATH,
   certificatePath,
   CERTIFICATES_PATH,
+  CREATE_ACME_ENDPOINT_PATH,
   IMPORT_CERTIFICATE_PATH,
   reimportCertificatePath,
   REQUEST_CERTIFICATE_PATH,
@@ -72,12 +76,17 @@ it('opens the landing page with its introduction and links, reading nothing', as
   expect(screen.getByText(INTRODUCTION)).toBeInTheDocument();
   expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM']);
   expect(within(navigation()).getByRole('link', { name: 'ACM' })).toHaveAttribute('href', ACM_PATH);
-  const entry = within(navigation()).getByRole('link', { name: 'Certificates' });
-  expect(entry).toHaveAttribute('href', CERTIFICATES_PATH);
-  expect(entry).not.toHaveAccessibleDescription('No screen yet');
-  const links = screen.getAllByRole('link', { name: 'Certificates' });
-  expect(links.length).toBeGreaterThan(1);
-  for (const link of links) expect(link).toHaveAttribute('href', CERTIFICATES_PATH);
+  for (const [name, path] of [
+    ['Certificates', CERTIFICATES_PATH],
+    ['ACME endpoints', ACME_ENDPOINTS_PATH],
+  ] as const) {
+    const entry = within(navigation()).getByRole('link', { name });
+    expect(entry).toHaveAttribute('href', path);
+    expect(entry).not.toHaveAccessibleDescription('No screen yet');
+    const links = screen.getAllByRole('link', { name });
+    expect(links.length).toBeGreaterThan(1);
+    for (const link of links) expect(link).toHaveAttribute('href', path);
+  }
   expect(screen.queryByText(/are in your local emulator$/)).not.toBeInTheDocument();
   expect(send).not.toHaveBeenCalled();
 });
@@ -142,4 +151,39 @@ it('opens the reimport page of the exact certificate, with a way back to it', as
   expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', 'one/%2F two', 'Reimport certificate']);
   const back = present(createWrapper().findBreadcrumbGroup(), 'breadcrumbs').findBreadcrumbLink(5);
   expect(back?.getElement()).toHaveAttribute('href', certificatePath(FIRST));
+});
+
+it('leads from the ACME endpoints entry to the create page and to each exact endpoint', async () => {
+  const [first, second] = ['one/%2F two', 'second'].map(
+    (id) => [`arn:aws:acm:us-east-1:000000000000:acme-endpoint/${id}`, id] as const,
+  ) as [readonly [string, string], readonly [string, string]];
+  send.mockImplementation((operation) =>
+    operation === 'ListAcmeEndpoints'
+      ? Promise.resolve({ AcmeEndpoints: [first, second].map(([AcmeEndpointArn]) => ({ AcmeEndpointArn })) })
+      : new Promise(() => undefined),
+  );
+  const { router } = renderApp(ACM_PATH);
+  fireEvent.click(within(navigation()).getByRole('link', { name: 'ACME endpoints' }));
+  expect(await screen.findByText('These ACME endpoints are in your local emulator')).toBeInTheDocument();
+  expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'ACME endpoints']);
+
+  for (const [link, heading, path] of [
+    ['Create ACME endpoint', 'Create ACME endpoint', CREATE_ACME_ENDPOINT_PATH],
+    [first[0], first[1], acmeEndpointPath(first[0])],
+    [second[0], second[1], acmeEndpointPath(second[0])],
+  ] as const) {
+    fireEvent.click(await screen.findByRole('link', { name: link }));
+    expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(path);
+    expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'ACME endpoints', heading]);
+    const active = within(navigation()).getByRole('link', { name: 'ACME endpoints' });
+    expect(active).toHaveAttribute('aria-current', 'page');
+    expect(within(navigation()).getByRole('link', { name: 'Certificates' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByText('These ACME endpoints are in your local emulator')).toBeInTheDocument();
+    if (link !== heading) {
+      expect(patternParams(ACME_ENDPOINT_PATH, path)).toEqual({ arn: link });
+      await waitFor(() => expect(send).toHaveBeenCalledWith('DescribeAcmeEndpoint', { AcmeEndpointArn: link }));
+    }
+    await act(() => router.navigate(ACME_ENDPOINTS_PATH));
+  }
 });
