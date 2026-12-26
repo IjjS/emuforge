@@ -376,4 +376,243 @@ describe('the topics list', () => {
     expect(screen.getByText('InternalError')).toBeInTheDocument();
     expect(rows()).toEqual([['orders', 'Standard', arnOf('orders')]]);
   });
+
+  // Issue 546, R4.
+
+  /** Page 1 holds `a` and `b` and continues; page 2 answers what `second` answers. */
+  function holdTwoPages(second: () => Promise<api.TopicPage>) {
+    vi.mocked(api.listTopics).mockImplementation((_, token) =>
+      token === '100' ? second() : Promise.resolve({ arns: [arnOf('a'), arnOf('b')], nextToken: '100' }),
+    );
+  }
+
+  const row = (name: string) => [name, 'Standard', arnOf(name)];
+  const tokens = () => vi.mocked(api.listTopics).mock.calls.map((call) => call[1]);
+  const selectedNames = () =>
+    (table().findSelectedRows() ?? []).map((each) => text(each.findAll('a')[0]?.getElement() as Element));
+  const note = () => text(table().find('[data-testid="topic-list-note"]')?.getElement() as Element);
+
+  async function goToSecondPage(expected: string[][]) {
+    await expectRows([row('a'), row('b')]);
+    fireEvent.click(table().findPagination()?.findNextPageButton().getElement() as HTMLElement);
+    await expectRows(expected);
+  }
+
+  async function confirmDelete() {
+    fireEvent.click(action('Delete'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'delete' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+  }
+
+  function hold<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((complete, refuse) => {
+      resolve = complete;
+      reject = refuse;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const broke = (operation: string) =>
+    new RequestError({ kind: 'other', operation, code: 'InternalError', message: 'it broke' });
+
+  it('a single page → its count; a page of several, the last one included → "{n} on this page"', async () => {
+    const counter = () => text(table().findHeaderSlot()?.findHeader()?.findCounter()?.getElement() as Element);
+    holdTopics({ '': { arns: [arnOf('a')] } });
+    open();
+    await expectRows([row('a')]);
+    expect(counter()).toBe('(1)');
+    holdTwoPages(() => Promise.resolve({ arns: [arnOf('c')] }));
+    fireEvent.click(action('Refresh'));
+    await expectRows([row('a'), row('b')]);
+    expect(counter()).toBe('2 on this page');
+    await goToSecondPage([row('c')]);
+    expect(counter()).toBe('1 on this page');
+  });
+
+  it('"Refresh" of a selected later page → its token, its rows and selection stay while it is read; the ARN stays selected in another order and goes when absent', async () => {
+    let second: Promise<api.TopicPage> = Promise.resolve({ arns: [arnOf('c'), arnOf('d')] });
+    holdTwoPages(() => second);
+    open();
+    await goToSecondPage([row('c'), row('d')]);
+    select('d');
+    const reordered = hold<api.TopicPage>();
+    second = reordered.promise;
+    fireEvent.click(action('Refresh'));
+    await waitFor(() => {
+      expect(tokens()).toEqual([undefined, '100', '100']);
+    });
+    expect(rows()).toEqual([row('c'), row('d')]);
+    expect(selectedNames()).toEqual(['d']);
+    expect(isDisabled(action('Refresh'))).toBe(true);
+    reordered.resolve({ arns: [arnOf('d'), arnOf('c')] });
+    await expectRows([row('d'), row('c')]);
+    expect(selectedNames()).toEqual(['d']);
+    await waitFor(() => {
+      expect(isDisabled(action('Refresh'))).toBe(false);
+    });
+    second = Promise.resolve({ arns: [arnOf('c')] });
+    fireEvent.click(action('Refresh'));
+    await expectRows([row('c')]);
+    expect(selectedNames()).toEqual([]);
+    expect(isDisabled(action('Delete'))).toBe(true);
+  });
+
+  it('a refused "Refresh" of a later page → the reason in place of the rows, never "No topics"; "Retry" reads that page', async () => {
+    let second: () => Promise<api.TopicPage> = () => Promise.resolve({ arns: [arnOf('c')] });
+    holdTwoPages(() => second());
+    open();
+    await goToSecondPage([row('c')]);
+    select('c');
+    second = () => Promise.reject(broke('ListTopics'));
+    fireEvent.click(action('Refresh'));
+    const slot = () => table().findEmptySlot()?.getElement() as HTMLElement;
+    await waitFor(() => {
+      expect(text(slot())).toContain('InternalError: it broke');
+    });
+    expect(rows()).toEqual([]);
+    expect(screen.queryByText('No topics')).not.toBeInTheDocument();
+    second = () => Promise.resolve({ arns: [arnOf('c')] });
+    fireEvent.click(within(slot()).getByRole('button', { name: 'Retry' }));
+    await expectRows([row('c')]);
+    expect(tokens().at(-1)).toBe('100');
+    expect(selectedNames()).toEqual(['c']);
+  });
+
+  it.each([
+    ['taken', () => Promise.resolve(), 'ARN copied'],
+    ['refused', () => Promise.reject(new Error('denied')), 'ARN could not be copied'],
+  ])('"Copy ARN", the clipboard %s → said once in the table, outside the actions', async (_, answer, said) => {
+    const writeText = vi.fn(answer);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    holdTopics({ '': { arns: [arnOf('orders')] } });
+    open();
+    await expectRows([row('orders')]);
+    select('orders');
+    const actions = () => table().findHeaderSlot()?.findHeader()?.findActions()?.getElement() as HTMLElement;
+    const before = text(actions());
+    fireEvent.click(action('Copy ARN'));
+    await waitFor(() => {
+      expect(note()).toBe(said);
+    });
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(arnOf('orders'));
+    expect(screen.getAllByText(said)).toHaveLength(1);
+    expect(table().find('[data-testid="topic-list-note"]')?.getElement()).toHaveAttribute('role', 'status');
+    expect(text(actions())).toBe(before);
+    expect(isDisabled(action('Copy ARN'))).toBe(false);
+    expect(isDisabled(action('Delete'))).toBe(false);
+  });
+
+  it('"Delete" confirmed → the selected ARN is sent and focus goes to an enabled control of the list', async () => {
+    let arns = [arnOf('orders'), arnOf('keep')];
+    vi.mocked(api.listTopics).mockImplementation(() => Promise.resolve({ arns }));
+    vi.mocked(api.deleteTopic).mockImplementation(() => {
+      arns = [arnOf('keep')];
+      return Promise.resolve();
+    });
+    open();
+    await expectRows([row('orders'), row('keep')]);
+    select('orders');
+    action('Delete').focus();
+    await confirmDelete();
+    await expectRows([row('keep')]);
+    expect(vi.mocked(api.deleteTopic).mock.calls.map((call) => call[1])).toEqual([arnOf('orders')]);
+    const focused = document.activeElement as HTMLElement;
+    expect(table().getElement()).toContainElement(focused);
+    expect(isDisabled(focused)).toBe(false);
+    expect(focused).toHaveTextContent('Create topic');
+  });
+
+  it.each(['the last row deleted', 'a read that finds it empty'])(
+    'a later page emptied by %s → "This page is empty. Showing page 1." once, page 1 read, never "No topics" meanwhile',
+    async (how) => {
+      let second = [arnOf('c')];
+      const first = hold<api.TopicPage>();
+      let firstPages = 0;
+      vi.mocked(api.listTopics).mockImplementation((_, token) => {
+        if (token === '100') {
+          return Promise.resolve({ arns: second });
+        }
+        firstPages += 1;
+        return firstPages === 1 ? Promise.resolve({ arns: [arnOf('a'), arnOf('b')], nextToken: '100' }) : first.promise;
+      });
+      vi.mocked(api.deleteTopic).mockImplementation(() => {
+        second = [];
+        return Promise.resolve();
+      });
+      open();
+      await goToSecondPage([row('c')]);
+      if (how === 'the last row deleted') {
+        select('c');
+        await confirmDelete();
+        await screen.findByText('Deleted topic c');
+      } else {
+        second = [];
+        fireEvent.click(action('Refresh'));
+      }
+      await waitFor(() => {
+        expect(note()).toBe('This page is empty. Showing page 1.');
+      });
+      expect(screen.getByText('Loading topics')).toBeInTheDocument();
+      expect(screen.queryByText('No topics')).not.toBeInTheDocument();
+      const said = table().find('[data-testid="topic-list-note"]')?.getElement().firstElementChild;
+      first.resolve({ arns: [arnOf('a'), arnOf('b')], nextToken: '100' });
+      await expectRows([row('a'), row('b')]);
+      expect(firstPages).toBe(2);
+      expect(screen.getAllByText('This page is empty. Showing page 1.')).toHaveLength(1);
+      // The same element: nothing said it a second time.
+      expect(table().find('[data-testid="topic-list-note"]')?.getElement().firstElementChild).toBe(said);
+    },
+  );
+
+  it.each(['answers', 'fails'])('the first page %s after a deletion → the success stays beside it', async (how) => {
+    let deleted = false;
+    vi.mocked(api.listTopics).mockImplementation((_, token) => {
+      if (token === '100') {
+        return Promise.resolve({ arns: deleted ? [] : [arnOf('c')] });
+      }
+      return deleted && how === 'fails'
+        ? Promise.reject(broke('ListTopics'))
+        : Promise.resolve({ arns: [arnOf('a'), arnOf('b')], nextToken: '100' });
+    });
+    vi.mocked(api.deleteTopic).mockImplementation(() => {
+      deleted = true;
+      return Promise.resolve();
+    });
+    open();
+    await goToSecondPage([row('c')]);
+    select('c');
+    await confirmDelete();
+    if (how === 'fails') {
+      await waitFor(() => {
+        expect(text(table().findEmptySlot()?.getElement() as Element)).toContain('InternalError: it broke');
+      });
+      expect(screen.queryByText('No topics')).not.toBeInTheDocument();
+    } else {
+      await expectRows([row('a'), row('b')]);
+    }
+    expect(
+      PAGE.findFlashbar()
+        ?.findItemsByType('success')
+        .map((item) => text(item.getElement())),
+    ).toEqual([expect.stringContaining('Deleted topic c')]);
+  });
+
+  it('a refused deletion → its reason and no success', async () => {
+    holdTopics({ '': { arns: [arnOf('orders')] } });
+    vi.mocked(api.deleteTopic).mockRejectedValue(broke('DeleteTopic'));
+    open();
+    await expectRows([row('orders')]);
+    select('orders');
+    await confirmDelete();
+    await waitFor(() => {
+      expect(text(PAGE.findFlashbar()?.findItemsByType('error')[0]?.getElement() as Element)).toContain(
+        'InternalError: it broke',
+      );
+    });
+    expect(PAGE.findFlashbar()?.findItemsByType('success')).toEqual([]);
+    expect(selectedNames()).toEqual(['orders']);
+  });
 });

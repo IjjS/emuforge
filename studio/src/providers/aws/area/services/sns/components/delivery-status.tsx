@@ -1,4 +1,7 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
 import Popover from '@cloudscape-design/components/popover';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -73,9 +76,11 @@ export function cannotTellText(reason: string): string {
 export interface DeliveryStatusProps {
   view: DeliveryView;
   connection: AreaConnection;
+  /** Reads the delivery again after a failed read; without it the failure's reason stands alone. */
+  onRetry?: () => void;
 }
 
-export function DeliveryStatus({ view, connection }: DeliveryStatusProps) {
+export function DeliveryStatus({ view, connection, onRetry }: DeliveryStatusProps) {
   const shown = deliveryWords(view, connection);
   if (shown === undefined) {
     return <>{NONE}</>;
@@ -93,6 +98,29 @@ export function DeliveryStatus({ view, connection }: DeliveryStatusProps) {
         <StatusIndicator type={shown.type}>{shown.words}</StatusIndicator>
       </Popover>
     );
+  }
+  if (view.kind === 'failed') {
+    // Why the read failed is reached from the status, as "Cannot tell"'s reason is.
+    const { detail } = readFailureState(view.failure, connection, 'delivery');
+    const canRetry = onRetry !== undefined && view.failure.kind !== 'not-implemented';
+    if (detail !== undefined || canRetry) {
+      return (
+        <Popover
+          triggerType="text"
+          position="top"
+          size="medium"
+          dismissButton={false}
+          content={
+            <SpaceBetween size="xs">
+              {detail !== undefined && <Box color="inherit">{detail}</Box>}
+              {canRetry && <Button onClick={onRetry}>Retry</Button>}
+            </SpaceBetween>
+          }
+        >
+          <StatusIndicator type={shown.type}>{shown.words}</StatusIndicator>
+        </Popover>
+      );
+    }
   }
   return <StatusIndicator type={shown.type}>{shown.words}</StatusIndicator>;
 }

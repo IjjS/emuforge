@@ -127,12 +127,11 @@ function NotFound() {
   );
 }
 
-interface TopicTabsProps extends Pick<SubscriptionsTabProps, 'onSaveSetting' | 'settingsSave'> {
+interface TopicTabsProps extends Pick<SubscriptionsTabProps, 'pageSignal' | 'onSaveSetting' | 'settingsSave'> {
   topic: Topic;
   settings: ReactNode;
   arn: string;
   connection: AreaConnection;
-  onTopicChanged: () => void;
   form: PublishForm;
   onFormChange: (form: PublishForm) => void;
   result: PublishResult | undefined;
@@ -145,7 +144,7 @@ function TopicTabs({
   settings,
   arn,
   connection,
-  onTopicChanged,
+  pageSignal,
   onSaveSetting,
   settingsSave,
   form,
@@ -174,7 +173,7 @@ function TopicTabs({
           topicArn={arn}
           topicName={topicName(arn)}
           connection={connection}
-          onTopicChanged={onTopicChanged}
+          pageSignal={pageSignal}
           onSaveSetting={onSaveSetting}
           settingsSave={settingsSave}
         />
@@ -530,7 +529,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
           }
           arn={arn}
           connection={connection}
-          onTopicChanged={readAgain}
+          pageSignal={pageSignal}
           onSaveSetting={handleSaveSetting}
           settingsSave={{ pending: pendingSetting, unavailableArns }}
           form={form}

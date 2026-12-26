@@ -9,6 +9,7 @@ import {
   getSubscriptionSettings,
   getTopic,
   GONE_REASON,
+  isQueueHeld,
   listSubscriptions,
   listTopicTags,
   listTopics,
@@ -594,6 +595,38 @@ describe('the delivery of a queue', () => {
     expect(await readDelivery(endpoint, target, signal())).toEqual({ kind: 'unknown', reason: DENY_REASON });
     holdQueue({ QueueArn: QUEUE });
     expect(await readDelivery(endpoint, target, signal())).toEqual({ kind: 'none' });
+  });
+});
+
+describe('a saved dead-letter queue', () => {
+  it('the queue of its name reports the very ARN → held, asked by name', async () => {
+    holdQueue({ QueueArn: QUEUE_DLQ });
+    expect(await isQueueHeld(endpoint, QUEUE_DLQ, signal())).toBe(true);
+    expect(engine.of('GetQueueUrl')[0]?.json).toEqual({ QueueName: 'dead' });
+  });
+
+  it.each([
+    ['another account', 'arn:aws:sqs:us-east-1:111111111111:dead'],
+    ['another Region', 'arn:aws:sqs:eu-west-1:000000000000:dead'],
+  ])('a queue of the same name in %s → not held', async (_, arn) => {
+    holdQueue({ QueueArn: QUEUE_DLQ });
+    expect(await isQueueHeld(endpoint, arn, signal())).toBe(false);
+  });
+
+  it('a missing queue → not held; an ARN of another service → not held, no call', async () => {
+    expect(await isQueueHeld(endpoint, FUNCTION, signal())).toBe(false);
+    expect(engine.sent).toEqual([]);
+    engine.on('GetQueueUrl', () => sqsRefused('QueueDoesNotExist', 'AWS.SimpleQueueService.NonExistentQueue'));
+    expect(await isQueueHeld(endpoint, QUEUE_DLQ, signal())).toBe(false);
+  });
+
+  it('GetQueueAttributes answering 501 → a failure that names it', async () => {
+    holdQueue({ QueueArn: QUEUE_DLQ });
+    engine.on('GetQueueAttributes', () => notImplemented);
+    expect(await failureOf(isQueueHeld(endpoint, QUEUE_DLQ, signal()))).toEqual({
+      kind: 'not-implemented',
+      operation: 'GetQueueAttributes',
+    });
   });
 });
 

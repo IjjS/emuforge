@@ -1,17 +1,14 @@
 import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
-import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, readFailureState, ReadFailure } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
-import { functionPath, queuePath } from '../../../components/resource-paths';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import {
@@ -22,29 +19,23 @@ import {
   type SubscriptionSetting,
 } from '../api';
 import { endpointName, subscribeHref } from '../format';
-import {
-  failureOf,
-  useAllowDelivery,
-  useDelivery,
-  usePageSignal,
-  useSubscriptionListing,
-  useUnsubscribe,
-} from '../queries';
+import { failureOf, useAllowDelivery, useDelivery, useSubscriptionListing, useUnsubscribe } from '../queries';
 import { DeleteSubscriptionDialog } from './delete-subscription-dialog';
 import { DELIVERY_LABELS, DeliveryStatus, deliveryView, type DeliveryView } from './delivery-status';
+import { deliveryProtocolOf, SubscriptionEndpoint, SubscriptionStatus } from './subscription-endpoint';
 import { SubscriptionSettings, type FilterPolicyRecovery } from './subscription-settings';
 
 // S3's "Subscriptions" tab (issue 536, design task 1 steps 3 to 5 and task 5 step 1): the topic's subscriptions, a
 // page of `ListSubscriptionsByTopic` at a time on its own tokens, each with whether the policy of its queue or
 // function lets the topic deliver. A confirmed row can open its subscription settings. The topic page owns
-// the settings writes so their results survive the tab unmounting.
+// the settings writes, and the signal of the tab's own, so their results survive the tab unmounting.
 
 export interface SubscriptionsTabProps {
   topicArn: string;
   topicName: string;
   connection: AreaConnection;
-  /** Reads the topic again, after a change of its subscriptions. */
-  onTopicChanged: () => void;
+  /** The topic page's signal, for the writes the tab starts: they and their results outlive the tab. */
+  pageSignal: () => AbortSignal;
   onSaveSetting: (arn: string, setting: SubscriptionSetting, recovery?: FilterPolicyRecovery) => Promise<boolean>;
   settingsSave: {
     pending: { arn: string; setting: SubscriptionSetting } | undefined;
@@ -58,16 +49,31 @@ const ALLOW_REASON = 'Select a subscription whose delivery says No permission.';
 const PENDING_REASON = 'A subscription that is pending confirmation has no ARN to delete it by.';
 const SELECT_FIRST = 'Select a subscription';
 
+const SELECT_FOR_DELIVERY = 'Select a subscription to see its delivery here.';
+
+/** Where the table may not show every column at once, so the selected row's delivery is said above it as well. */
+const NARROW_VIEWPORT = '(width < 1120px)';
+
+function subscribeToNarrowViewport(onChange: () => void) {
+  const media = window.matchMedia?.(NARROW_VIEWPORT);
+  media?.addEventListener('change', onChange);
+  return () => media?.removeEventListener('change', onChange);
+}
+
+function isNarrowViewport() {
+  return window.matchMedia?.(NARROW_VIEWPORT).matches ?? false;
+}
+
 const STATUS_LABELS = ['Confirmed', 'Pending confirmation'] as const;
+
+/** The characters a label's column adds to the label: the icon, its gap and the cell's padding. */
+const LABEL_ROOM = 8;
 
 /**
  * A status column keeps room for its longest label with the indicator's icon and gap before it and the cell's padding
  * on both sides, so no label breaks inside a word (`aws-area.md`, entry 4: a fixed word's column is as wide as its
  * longest word). The icon and its gap take about two characters, the padding about six.
  */
-/** The characters a label's column adds to the label: the icon, its gap and the cell's padding. */
-const LABEL_ROOM = 8;
-
 function labelColumnWidth(labels: readonly string[]): string {
   return `${String(Math.max(...labels.map((label) => label.length)) + LABEL_ROOM)}ch`;
 }
@@ -88,10 +94,6 @@ interface Row {
   deliveryProtocol: DeliveryProtocol | undefined;
   /** The key of its delivery: two rows of one protocol and endpoint share it. */
   deliveryKey: string;
-}
-
-function deliveryProtocolOf(protocol: string): DeliveryProtocol | undefined {
-  return protocol === 'sqs' || protocol === 'lambda' ? protocol : undefined;
 }
 
 function rowsOf(subscriptions: readonly Subscription[]): Row[] {
@@ -128,15 +130,32 @@ function allowItem(outcome: AllowOutcome, endpoint: string, topic: string): Flas
   }
 }
 
+/** A row's delivery as the tab knows it, and how to read it again. */
+interface KnownDelivery {
+  view: DeliveryView;
+  retry: () => void;
+}
+
+/** The delivery says that the policy lets the topic send nothing yet: the one finding "Allow delivery" acts on. */
+function isWithoutPermission(view: DeliveryView | undefined): boolean {
+  return view?.kind === 'read' && view.delivery.kind === 'none';
+}
+
 interface RowDeliveryProps {
   row: Row;
   topicArn: string;
   connection: AreaConnection;
-  onView: (deliveryKey: string, view: DeliveryView) => void;
+  /** The permission of this row's endpoint is being added. */
+  allowing: boolean;
+  onAllow: (row: Row) => void;
+  onView: (deliveryKey: string, known: KnownDelivery) => void;
 }
 
-/** A row's "Delivery": read when the row is shown, and told to the tab, which decides "Allow delivery" by it. */
-function RowDelivery({ row, topicArn, connection, onView }: RowDeliveryProps) {
+/**
+ * A row's "Delivery": read when the row is shown, and told to the tab, which decides "Allow delivery" by it. On
+ * "No permission" the row has that action itself, an icon so the cell's text stays the finding alone.
+ */
+function RowDelivery({ row, topicArn, connection, allowing, onAllow, onView }: RowDeliveryProps) {
   const protocol = row.deliveryProtocol;
   const read = useDelivery(
     connection.engineOrigin,
@@ -147,37 +166,118 @@ function RowDelivery({ row, topicArn, connection, onView }: RowDeliveryProps) {
   );
   const view: DeliveryView = protocol === undefined ? { kind: 'other-protocol' } : deliveryView(read);
   const signature = JSON.stringify(view);
+  const { refresh } = read;
   useEffect(() => {
-    onView(row.deliveryKey, JSON.parse(signature) as DeliveryView);
-  }, [onView, row.deliveryKey, signature]);
-  return <DeliveryStatus view={view} connection={connection} />;
+    onView(row.deliveryKey, { view: JSON.parse(signature) as DeliveryView, retry: refresh });
+  }, [onView, row.deliveryKey, signature, refresh]);
+
+  // "Allow delivery" and "Retry" go once the policy is read again. Focus that was on one stays in the row, on what the
+  // policy now says.
+  const canAllow = isWithoutPermission(view);
+  const cell = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
+  useLayoutEffect(() => {
+    if (pressed.current) {
+      pressed.current = false;
+      if (document.activeElement === null || document.activeElement === document.body) {
+        cell.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [signature]);
+  const handleRetry = () => {
+    pressed.current = true;
+    refresh();
+  };
+
+  const label = `Allow delivery to ${row.subscription.endpoint}`;
+  return (
+    <div ref={cell} tabIndex={-1}>
+      <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
+        <DeliveryStatus view={view} connection={connection} onRetry={handleRetry} />
+        {canAllow && (
+          <Button
+            variant="inline-icon"
+            iconName="unlocked"
+            ariaLabel={label}
+            nativeButtonAttributes={{ title: label }}
+            loading={allowing}
+            onClick={() => {
+              pressed.current = true;
+              onAllow(row);
+            }}
+          />
+        )}
+      </SpaceBetween>
+    </div>
+  );
+}
+
+/** The selected subscription's delivery beside its endpoint, for a table too narrow to show both columns at once. */
+function SelectedDelivery({
+  row,
+  known,
+  connection,
+}: {
+  row: Row | undefined;
+  known: KnownDelivery | undefined;
+  connection: AreaConnection;
+}) {
+  return (
+    <div role="status" data-testid="selected-delivery">
+      {row === undefined ? (
+        <Box color="text-body-secondary">{SELECT_FOR_DELIVERY}</Box>
+      ) : (
+        <SpaceBetween size="xxs">
+          <ValueText kind="name" value={endpointName(row.subscription.endpoint)} />
+          {row.deliveryProtocol === undefined ? (
+            <Box color="text-body-secondary">{`Studio does not check delivery for ${row.subscription.protocol}.`}</Box>
+          ) : (
+            <DeliveryStatus
+              view={known?.view ?? { kind: 'checking' }}
+              connection={connection}
+              {...(known === undefined ? {} : { onRetry: known.retry })}
+            />
+          )}
+        </SpaceBetween>
+      )}
+    </div>
+  );
 }
 
 export function SubscriptionsTab({
   topicArn,
   topicName,
   connection,
+  pageSignal,
   onSaveSetting,
   settingsSave,
 }: SubscriptionsTabProps) {
   const handleFollow = useFollow();
   const flash = usePageFlash();
-  const pageSignal = usePageSignal();
+  const narrow = useSyncExternalStore(subscribeToNarrowViewport, isNarrowViewport);
   const allow = useAllowDelivery(connection.engineOrigin);
   const unsubscribe = useUnsubscribe(connection.engineOrigin);
   const [selectedKey, setSelectedKey] = useState<string>();
   const [settingsFor, setSettingsFor] = useState<Subscription>();
   const settingsButton = useRef<ButtonProps.Ref>(null);
-  const [views, setViews] = useState<Readonly<Record<string, DeliveryView>>>({});
-  const [allowing, setAllowing] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const createRef = useRef<ButtonProps.Ref>(null);
+  const [deliveries, setDeliveries] = useState<Readonly<Record<string, KnownDelivery>>>({});
+  /** The deliveries whose permission is being added, by their key. */
+  const [allowing, setAllowing] = useState<ReadonlySet<string>>(() => new Set());
+  /** The subscription the open dialog deletes: its own, so a list read meanwhile changes nothing of the dialog. */
+  const [deleteTarget, setDeleteTarget] = useState<Subscription>();
   const [deleting, setDeleting] = useState(false);
+  const [deletions, setDeletions] = useState(0);
 
   const listing = useSubscriptionListing(connection.engineOrigin, topicArn);
   const { items, currentPage, goToPage } = listing;
   const loaded = items !== undefined && !listing.loading;
   const rows = rowsOf(items ?? []);
-  const selected = loaded ? rows.find((row) => row.key === selectedKey) : undefined;
+  // The selection stays through a read of the page and goes once an answer lacks its subscription.
+  const selected = rows.find((row) => row.key === selectedKey);
+  if (loaded && selectedKey !== undefined && selected === undefined) {
+    setSelectedKey(undefined);
+  }
   if (
     settingsFor !== undefined &&
     loaded &&
@@ -187,18 +287,30 @@ export function SubscriptionsTab({
     setSettingsFor(undefined);
     setSelectedKey(undefined);
   }
-  const selectedView = selected === undefined ? undefined : views[selected.deliveryKey];
-  const canAllow = selectedView?.kind === 'read' && selectedView.delivery.kind === 'none';
+  const selectedDelivery = selected === undefined ? undefined : deliveries[selected.deliveryKey];
+  const selectedView = selectedDelivery?.view;
+  const canAllow = isWithoutPermission(selectedView);
   const allowReason =
     selected !== undefined && selectedView?.kind === 'read' && selectedView.delivery.kind === 'unknown'
       ? cannotTellReason(endpointName(selected.subscription.endpoint), selectedView.delivery.reason)
       : ALLOW_REASON;
 
-  const handleView = useCallback((deliveryKey: string, view: DeliveryView) => {
-    setViews((current) =>
-      JSON.stringify(current[deliveryKey]) === JSON.stringify(view) ? current : { ...current, [deliveryKey]: view },
+  const handleView = useCallback((deliveryKey: string, known: KnownDelivery) => {
+    setDeliveries((current) =>
+      current[deliveryKey]?.retry === known.retry &&
+      JSON.stringify(current[deliveryKey].view) === JSON.stringify(known.view)
+        ? current
+        : { ...current, [deliveryKey]: known },
     );
   }, []);
+
+  // The closing dialog gives focus back to "Delete", which has nothing selected any more. "Create subscription" is the
+  // table's control that is enabled in every state.
+  useLayoutEffect(() => {
+    if (deletions > 0) {
+      createRef.current?.focus();
+    }
+  }, [deletions]);
 
   const handleRetry = useCallback(() => {
     setSelectedKey(undefined);
@@ -216,28 +328,32 @@ export function SubscriptionsTab({
     }
   }
 
-  const handleAllow = () => {
-    if (selected === undefined || selected.deliveryProtocol === undefined || !canAllow) {
+  /** "Allow delivery" for `row`, from the row itself or, for the selected one, from the table's actions. */
+  const handleAllow = (row: Row) => {
+    const { deliveryProtocol: protocol, deliveryKey } = row;
+    if (protocol === undefined || allowing.has(deliveryKey) || !isWithoutPermission(deliveries[deliveryKey]?.view)) {
       return;
     }
-    const protocol = selected.deliveryProtocol;
-    const endpoint = selected.subscription.endpoint;
+    const endpoint = row.subscription.endpoint;
     const name = endpointName(endpoint);
     const signal = pageSignal();
-    setAllowing(true);
+    const setDone = () => {
+      setAllowing((current) => new Set([...current].filter((key) => key !== deliveryKey)));
+    };
+    setAllowing((current) => new Set([...current, deliveryKey]));
     allow({ topicArn, protocol, endpoint }, signal).then(
       (outcome) => {
         if (signal.aborted) {
           return;
         }
-        setAllowing(false);
+        setDone();
         flash.show([allowItem(outcome, name, topicName)]);
       },
       (error: unknown) => {
         if (signal.aborted) {
           return;
         }
-        setAllowing(false);
+        setDone();
         const operation = protocol === 'sqs' ? OPERATIONS.setQueueAttributes : OPERATIONS.addPermission;
         flash.show([
           actionFailureItem(failureOf(error, operation), `Allow delivery to ${name}`, connection.engineOrigin),
@@ -247,20 +363,21 @@ export function SubscriptionsTab({
   };
 
   const handleDelete = () => {
-    if (selected === undefined || selected.subscription.pending) {
+    if (deleteTarget === undefined || deleteTarget.pending) {
       return;
     }
-    const name = endpointName(selected.subscription.endpoint);
+    const name = endpointName(deleteTarget.endpoint);
     const signal = pageSignal();
     setDeleting(true);
-    unsubscribe(selected.subscription.arn, signal).then(
+    unsubscribe(deleteTarget.arn, signal).then(
       () => {
         if (signal.aborted) {
           return;
         }
         setDeleting(false);
-        setDeleteOpen(false);
+        setDeleteTarget(undefined);
         setSelectedKey(undefined);
+        setDeletions((current) => current + 1);
         flash.show([{ type: 'success', content: `Deleted the subscription of ${name}` }]);
       },
       (error: unknown) => {
@@ -268,7 +385,7 @@ export function SubscriptionsTab({
           return;
         }
         setDeleting(false);
-        setDeleteOpen(false);
+        setDeleteTarget(undefined);
         flash.show([
           actionFailureItem(
             failureOf(error, OPERATIONS.unsubscribe),
@@ -297,42 +414,38 @@ export function SubscriptionsTab({
       header: 'Endpoint',
       isRowHeader: true,
       minWidth: ENDPOINT_MIN_WIDTH,
-      cell: (row) => {
-        const { endpoint } = row.subscription;
-        const value = <ValueText kind="address" value={endpoint} />;
-        if (row.deliveryProtocol === undefined) {
-          return value;
-        }
-        const name = endpointName(endpoint);
-        const href = row.deliveryProtocol === 'sqs' ? queuePath(name) : functionPath(name);
-        return (
-          <Link href={href} onFollow={handleFollow}>
-            {value}
-          </Link>
-        );
-      },
+      cell: (row) => <SubscriptionEndpoint subscription={row.subscription} />,
     },
     {
       id: 'status',
       header: 'Status',
       minWidth: labelColumnWidth(STATUS_LABELS),
-      cell: (row) =>
-        row.subscription.pending ? (
-          <StatusIndicator type="pending">Pending confirmation</StatusIndicator>
-        ) : (
-          <StatusIndicator type="success">Confirmed</StatusIndicator>
-        ),
+      cell: (row) => <SubscriptionStatus subscription={row.subscription} />,
     },
     {
       id: 'delivery',
       header: 'Delivery',
       minWidth: labelColumnWidth(DELIVERY_LABELS),
-      cell: (row) => <RowDelivery row={row} topicArn={topicArn} connection={connection} onView={handleView} />,
+      cell: (row) => (
+        <RowDelivery
+          row={row}
+          topicArn={topicArn}
+          connection={connection}
+          allowing={allowing.has(row.deliveryKey)}
+          onAllow={handleAllow}
+          onView={handleView}
+        />
+      ),
     },
   ];
 
   const createButton = (primary: boolean) => (
-    <Button variant={primary ? 'primary' : 'normal'} href={subscribeHref(topicArn)} onFollow={handleFollow}>
+    <Button
+      ref={primary ? createRef : null}
+      variant={primary ? 'primary' : 'normal'}
+      href={subscribeHref(topicArn)}
+      onFollow={handleFollow}
+    >
       Create subscription
     </Button>
   );
@@ -410,14 +523,23 @@ export function SubscriptionsTab({
                 >
                   Subscription settings
                 </Button>
-                <Button disabled={!canAllow} disabledReason={allowReason} loading={allowing} onClick={handleAllow}>
+                <Button
+                  disabled={!canAllow}
+                  disabledReason={allowReason}
+                  loading={selected !== undefined && allowing.has(selected.deliveryKey)}
+                  onClick={() => {
+                    if (selected !== undefined) {
+                      handleAllow(selected);
+                    }
+                  }}
+                >
                   Allow delivery
                 </Button>
                 <Button
                   disabled={selected === undefined || selected.subscription.pending}
                   disabledReason={deleteReason}
                   onClick={() => {
-                    setDeleteOpen(true);
+                    setDeleteTarget(selected?.subscription);
                   }}
                 >
                   Delete
@@ -428,6 +550,11 @@ export function SubscriptionsTab({
           >
             Subscriptions
           </Header>
+        }
+        filter={
+          narrow && rows.length > 0 ? (
+            <SelectedDelivery row={selected} known={selectedDelivery} connection={connection} />
+          ) : undefined
         }
         pagination={
           <Pagination
@@ -459,18 +586,16 @@ export function SubscriptionsTab({
           }}
         />
       )}
-      {selected !== undefined && (
-        <DeleteSubscriptionDialog
-          visible={deleteOpen}
-          endpointName={endpointName(selected.subscription.endpoint)}
-          topicName={topicName}
-          pending={deleting}
-          onConfirm={handleDelete}
-          onDismiss={() => {
-            setDeleteOpen(false);
-          }}
-        />
-      )}
+      <DeleteSubscriptionDialog
+        visible={deleteTarget !== undefined}
+        endpointName={endpointName(deleteTarget?.endpoint ?? '')}
+        topicName={topicName}
+        pending={deleting}
+        onConfirm={handleDelete}
+        onDismiss={() => {
+          setDeleteTarget(undefined);
+        }}
+      />
     </SpaceBetween>
   );
 }

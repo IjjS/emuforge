@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +25,7 @@ vi.mock('../api', async (importOriginal) => ({
   readDelivery: vi.fn(),
   getSubscriptionSettings: vi.fn(),
   setSubscriptionSetting: vi.fn(),
+  isQueueHeld: vi.fn(),
 }));
 
 const TOPIC = 'arn:aws:sns:us-east-1:000000000000:orders';
@@ -76,6 +77,7 @@ beforeEach(() => {
   });
   vi.mocked(api.readDelivery).mockResolvedValue({ kind: 'allowed' });
   vi.mocked(api.setSubscriptionSetting).mockResolvedValue(undefined);
+  vi.mocked(api.isQueueHeld).mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -1043,6 +1045,256 @@ describe('subscription settings, the options and the dead-letter queue (issue 68
     });
     expect(flash('error')?.getElement()).toHaveTextContent('InvalidParameter');
     expect(deadLetterTrigger()).toHaveTextContent('audit');
+    expect(writeButton('save-dead-letter').isDisabled()).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 546, R1: the saved dead-letter queue and its link, apart from the choice in the editor.
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('the saved dead-letter queue (issue 546, R1)', () => {
+  beforeEach(() => {
+    queueNames = ['orders', 'audit', 'jobs'];
+    listedKinds = [];
+    listGate = undefined;
+    vi.stubGlobal('fetch', engine);
+  });
+
+  const withQueue = (arn: string): api.SubscriptionSettingsAttributes => ({
+    ...SETTINGS,
+    RedrivePolicy: JSON.stringify({ deadLetterTargetArn: arn }),
+  });
+  const saved = () => editor()?.findContent().find('[data-testid="subscription-saved-dead-letter-queue"]');
+  const savedText = () => saved()?.getElement().textContent ?? '';
+  const link = () => saved()?.findLink()?.getElement() ?? null;
+  const href = (name: string) => `/aws/sqs/queues/queue/${encodeURIComponent(name)}`;
+  const lookups = () => vi.mocked(api.isQueueHeld).mock.calls.map((call) => call[1]);
+
+  async function expectLink(name: string) {
+    await waitFor(() => {
+      expect(link()).toHaveTextContent('View dead-letter queue');
+      expect(link()).toHaveAttribute('href', href(name));
+    });
+  }
+
+  async function chooseQueue(name: string | undefined) {
+    if (name === undefined) {
+      deadLetter().openDropdown();
+      deadLetter().selectOptionByValue('');
+    } else {
+      await openDeadLetterList(queueArn(name));
+      deadLetter().selectOptionByValue(queueArn(name));
+    }
+  }
+
+  it('opened → read by the subscription ARN, the queue looked up by its full ARN and linked to its page', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(queueArn('audit')));
+    await openSettings();
+    await expectLink('audit');
+    expect(vi.mocked(api.getSubscriptionSettings).mock.calls.map((call) => call[1])).toEqual([ARN]);
+    expect(lookups()).toEqual([queueArn('audit')]);
+    expect(savedText()).toContain(queueArn('audit'));
+  });
+
+  it('the endpoint queue saved elsewhere, which the choices leave out → linked all the same', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(ENDPOINT));
+    await openSettings();
+    await expectLink('orders');
+    await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent("Not in the emulator's list"));
+  });
+
+  it('a name with a character an address encodes → the link holds it encoded', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(queueArn('a%b')));
+    await openSettings();
+    await expectLink('a%b');
+    expect(link()).toHaveAttribute('href', '/aws/sqs/queues/queue/a%25b');
+  });
+
+  it.each([
+    ['no policy', undefined, 'None'],
+    ['a policy that is no JSON', 'not json', 'not json'],
+    ['a policy without a target', '{"other":1}', '{"other":1}'],
+  ])('%s → no link and no lookup', async (_, policy, shown) => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue({
+      ...SETTINGS,
+      ...(policy === undefined ? {} : { RedrivePolicy: policy }),
+    });
+    await openSettings();
+    await waitFor(() => expect(savedText()).toContain(shown));
+    expect(link()).toBeNull();
+    expect(lookups()).toEqual([]);
+  });
+
+  it.each([
+    ['missing here', queueArn('ghost')],
+    ['of the same name in another account', 'arn:aws:sqs:us-east-1:111111111111:audit'],
+    ['of the same name in another Region', 'arn:aws:sqs:eu-west-1:000000000000:audit'],
+  ])('a queue %s → the saved ARN stays, without a link', async (_, arn) => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(arn));
+    vi.mocked(api.isQueueHeld).mockResolvedValue(false);
+    await openSettings();
+    await waitFor(() => expect(savedText()).toContain('The emulator holds no queue with this ARN.'));
+    expect(savedText()).toContain(arn);
+    expect(link()).toBeNull();
+    expect(lookups()).toEqual([arn]);
+  });
+
+  it('while the queue is looked up → the saved ARN, without a link', async () => {
+    const lookup = hold<boolean>();
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(queueArn('audit')));
+    vi.mocked(api.isQueueHeld).mockReturnValue(lookup.promise);
+    await openSettings();
+    await waitFor(() => expect(savedText()).toContain('Looking up the queue'));
+    expect(savedText()).toContain(queueArn('audit'));
+    expect(link()).toBeNull();
+    lookup.resolve(true);
+    await expectLink('audit');
+  });
+
+  it('a lookup that fails → the saved ARN and the reason, no link; "Retry" looks it up again', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(queueArn('audit')));
+    vi.mocked(api.isQueueHeld).mockRejectedValueOnce(
+      new RequestError({ kind: 'other', operation: 'GetQueueUrl', code: 'InternalError', message: 'it broke' }),
+    );
+    await openSettings();
+    await waitFor(() => expect(savedText()).toContain('InternalError: it broke'));
+    expect(savedText()).toContain(queueArn('audit'));
+    expect(link()).toBeNull();
+    const retry = screen
+      .getAllByRole('button', { name: 'Retry' })
+      .find((button) => saved()?.getElement().contains(button));
+    fireEvent.click(retry as HTMLElement);
+    await expectLink('audit');
+    expect(lookups()).toEqual([queueArn('audit'), queueArn('audit')]);
+  });
+
+  it('another queue chosen and not saved → the link stays on the saved one', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(queueArn('audit')));
+    await openSettings();
+    await expectLink('audit');
+    await chooseQueue('jobs');
+    expect(deadLetterTrigger()).toHaveTextContent('jobs');
+    await expectLink('audit');
+    expect(lookups()).toEqual([queueArn('audit')]);
+  });
+
+  it.each([
+    ['another queue', 'jobs', redrive('jobs')],
+    ['"None"', undefined, ''],
+  ])(
+    '%s saved, the list read first and the earlier lookup answered last → the link follows the settings read back',
+    async (_, name, value) => {
+      const earlier = hold<boolean>();
+      const readback = hold<api.SubscriptionSettingsAttributes>();
+      vi.mocked(api.getSubscriptionSettings)
+        .mockResolvedValueOnce(withQueue(queueArn('audit')))
+        .mockReturnValueOnce(readback.promise);
+      vi.mocked(api.isQueueHeld).mockReturnValueOnce(earlier.promise).mockResolvedValue(true);
+      await openSettings();
+      await waitFor(() => expect(savedText()).toContain('Looking up the queue'));
+      await waitFor(() => expect(deadLetterTrigger()).toHaveTextContent('audit'));
+      await chooseQueue(name);
+      writeButton('save-dead-letter').click();
+      await expectWriteSuccess();
+      expect(api.setSubscriptionSetting).toHaveBeenCalledExactlyOnceWith(
+        ENGINE,
+        ARN,
+        { name: 'RedrivePolicy', value },
+        expect.any(AbortSignal),
+      );
+      // The list has answered; the settings have not.
+      await waitFor(() => expect(api.listSubscriptions).toHaveBeenCalledTimes(2));
+      expect(link()).toBeNull();
+      readback.resolve(name === undefined ? SETTINGS : withQueue(queueArn(name)));
+      if (name === undefined) {
+        await waitFor(() => expect(savedText()).toContain('None'));
+      } else {
+        await expectLink(name);
+      }
+      await act(async () => {
+        earlier.resolve(true);
+        await earlier.promise;
+      });
+      expect(savedText()).not.toContain(queueArn('audit'));
+      if (name === undefined) {
+        expect(link()).toBeNull();
+      } else {
+        expect(link()).toHaveAttribute('href', href(name));
+      }
+    },
+  );
+
+  it('a refused save → the reason, and the choice and the earlier link stay', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(queueArn('audit')));
+    vi.mocked(api.setSubscriptionSetting).mockRejectedValue(
+      new RequestError({
+        kind: 'other',
+        operation: 'SetSubscriptionAttributes',
+        code: 'InvalidParameter',
+        message: 'Invalid parameter: RedrivePolicy',
+      }),
+    );
+    await openSettings();
+    await expectLink('audit');
+    await chooseQueue('jobs');
+    writeButton('save-dead-letter').click();
+    await waitFor(() => expect(flash('error')?.getElement()).toHaveTextContent('Invalid parameter: RedrivePolicy'));
+    expect(deadLetterTrigger()).toHaveTextContent('jobs');
+    await expectLink('audit');
+  });
+
+  it('saved, then the settings cannot be read → the success and the failed read apart, no link to the earlier queue', async () => {
+    vi.mocked(api.getSubscriptionSettings)
+      .mockResolvedValueOnce(withQueue(queueArn('audit')))
+      .mockRejectedValue(notFound('GetSubscriptionAttributes'));
+    await openSettings();
+    await expectLink('audit');
+    await chooseQueue('jobs');
+    writeButton('save-dead-letter').click();
+    await expectWriteSuccess();
+    await waitFor(() => expectReadErrorDetail('NotFound: Subscription does not exist'));
+    expect(flash('success')).toBeDefined();
+    expect(link()).toBeNull();
+    expect(savedText()).toContain('From an earlier read.');
+  });
+
+  it.each([
+    [
+      'unavailable',
+      new RequestError({ kind: 'not-implemented', operation: 'GetQueueUrl' }),
+      ['Not implemented by the emulator', 'GetQueueUrl'],
+      false,
+    ],
+    [
+      'denied',
+      new RequestError({ kind: 'access-denied', operation: 'GetQueueUrl', message: 'no policy allows it' }),
+      ['Access denied', 'no policy allows it'],
+      true,
+    ],
+    [
+      'without an answer of the emulator',
+      new RequestError({ kind: 'emulator-did-not-answer', operation: 'GetQueueUrl', message: 'timed out' }),
+      ['The emulator did not answer', 'timed out'],
+      true,
+    ],
+    [
+      'without an answer of the engine',
+      new RequestError({ kind: 'engine-did-not-answer', operation: 'GetQueueUrl' }),
+      [`The EmuForge engine at ${ENGINE} did not answer`],
+      true,
+    ],
+  ])('the lookup %s → said so beside the saved ARN, and the editor still saves', async (_, error, words, retried) => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(withQueue(queueArn('audit')));
+    vi.mocked(api.isQueueHeld).mockRejectedValue(error);
+    await openSettings();
+    for (const word of words) {
+      await waitFor(() => expect(savedText()).toContain(word));
+    }
+    expect(savedText()).toContain(queueArn('audit'));
+    expect(link()).toBeNull();
+    expect(savedText().includes('Retry')).toBe(retried);
+    await chooseQueue('jobs');
     expect(writeButton('save-dead-letter').isDisabled()).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ import {
   deleteTopic,
   getSubscriptionSettings,
   getTopic,
+  isQueueHeld,
   listSubscriptions,
   listTopicTags,
   listTopics,
@@ -96,8 +97,15 @@ export interface Listing<T> {
   openEnd: boolean;
   /** Shows page `page` (from 1), read again; a page this listing has no token for is ignored. */
   goToPage: (page: number) => void;
-  /** Reads the shown page again with the token it was reached by, keeping the page and the tokens ("Refresh"). */
+  /**
+   * Reads the shown page again with the token it was reached by, keeping the page and the tokens ("Refresh"). Its items
+   * stay shown while it is read; after a failed read there are none to keep.
+   */
   refresh: () => void;
+  /** Goes from an emptied later page to the first page, read afresh with no token of this listing kept. */
+  returnToFirst: () => void;
+  /** How many times the listing went back to its first page because a later one was empty. */
+  returns: number;
 }
 
 /** Where the user is in one listing: the shown page, and the token each page read gave, from page 0. */
@@ -106,11 +114,22 @@ interface Position {
   page: number;
   /** One more on every move, so a page shown again is read again. */
   visit: number;
+  /** The visit reads the shown page again, so the page's items stay shown until its answer. */
+  again: boolean;
   tokens: readonly (string | undefined)[];
+  /** One more each time an empty later page sent the listing back to its first page. */
+  returns: number;
 }
 
 function fresh(listing: string): Position {
-  return { listing, page: 0, visit: 0, tokens: [] };
+  return { listing, page: 0, visit: 0, again: false, tokens: [], returns: 0 };
+}
+
+/** From a later page to the first, its tokens forgotten; the first page has nowhere to return to. */
+function returned(at: Position): Position {
+  return at.page === 0
+    ? at
+    : { ...at, page: 0, visit: at.visit + 1, again: false, tokens: [], returns: at.returns + 1 };
 }
 
 /** `tokens` with page `page`'s answer; the later pages are kept only while its token is the same. */
@@ -135,8 +154,9 @@ function usePagedListing<T>({ key, endpoint, enabled, operation, read }: PagedOp
   const position = stored.listing === listing ? stored : fresh(listing);
   const token = position.page === 0 ? undefined : position.tokens[position.page - 1];
 
+  const pageKey = [...SNS_KEY, ...key, endpoint, mount, position.page, token];
   const query = useQuery({
-    queryKey: [...SNS_KEY, ...key, endpoint, mount, position.page, token, position.visit],
+    queryKey: [...pageKey, position.visit],
     queryFn: async ({ signal }) => {
       if (endpoint === undefined) {
         noEndpoint();
@@ -151,21 +171,30 @@ function usePagedListing<T>({ key, endpoint, enabled, operation, read }: PagedOp
           return current;
         }
         if (page > 0 && answer.items.length === 0) {
-          return { ...at, page: 0, visit: at.visit + 1 };
+          return returned(at);
         }
         return { ...at, tokens: withToken(at.tokens, page, answer.next) };
       });
       return answer;
     },
     enabled: enabled && endpoint !== undefined,
+    // Only the same page's own answer stands in, and only while that page is read again.
+    placeholderData: (previous, previousQuery) =>
+      position.again && JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(pageKey)
+        ? previous
+        : undefined,
     staleTime: 0,
     gcTime: 0,
     retry: false,
     structuralSharing: false,
   });
-  // An empty page after the first is not shown while the listing moves to its first page.
+  // A page whose last read failed shows no items of an earlier read, and an empty page after the first is not shown
+  // while the listing moves to its first page.
+  const { isError } = query;
   const answer =
-    query.data !== undefined && position.page > 0 && query.data.items.length === 0 ? undefined : query.data;
+    isError || (query.data !== undefined && position.page > 0 && query.data.items.length === 0)
+      ? undefined
+      : query.data;
   const tokens = answer === undefined ? position.tokens : withToken(position.tokens, position.page, answer.next);
   const openEnd = tokens.length > 0 && tokens[tokens.length - 1] !== undefined;
 
@@ -175,7 +204,9 @@ function usePagedListing<T>({ key, endpoint, enabled, operation, read }: PagedOp
         const at = current.listing === listing ? current : fresh(listing);
         const index = page - 1;
         const known = index === 0 || at.tokens[index - 1] !== undefined;
-        return Number.isInteger(index) && index >= 0 && known ? { ...at, page: index, visit: at.visit + 1 } : current;
+        return Number.isInteger(index) && index >= 0 && known
+          ? { ...at, page: index, visit: at.visit + 1, again: false }
+          : current;
       });
     },
     [listing, setPosition],
@@ -183,19 +214,24 @@ function usePagedListing<T>({ key, endpoint, enabled, operation, read }: PagedOp
   const refresh = useCallback(() => {
     setPosition((current) => {
       const at = current.listing === listing ? current : fresh(listing);
-      return { ...at, visit: at.visit + 1 };
+      return { ...at, visit: at.visit + 1, again: !isError };
     });
+  }, [listing, setPosition, isError]);
+  const returnToFirst = useCallback(() => {
+    setPosition((current) => (current.listing === listing ? returned(current) : current));
   }, [listing, setPosition]);
 
   return {
     items: answer?.items,
-    failure: query.isError ? failureOf(query.error, operation) : undefined,
+    failure: isError ? failureOf(query.error, operation) : undefined,
     loading: query.isFetching || (enabled && endpoint === undefined && answer === undefined),
     currentPage: position.page + 1,
     pagesCount: Math.max(tokens.length, position.page + 1),
     openEnd,
     goToPage,
     refresh,
+    returnToFirst,
+    returns: position.returns,
   };
 }
 
@@ -329,6 +365,39 @@ export function useSubscriptionSettings(
     value: query.data,
     failure: query.isError ? failureOf(query.error, OPERATIONS.getSubscriptionAttributes) : undefined,
     loading: query.isFetching || endpoint === undefined,
+    refresh,
+  };
+}
+
+/**
+ * Whether the emulator holds the queue `arn`, a subscription's saved dead-letter queue (issue 546, R1). `reading` numbers
+ * the settings' answers, so each answer's queue is looked up afresh and an earlier lookup never stands for it; not read
+ * while there is no ARN or `enabled` is false.
+ */
+export function useSavedQueue(
+  endpoint: string | undefined,
+  arn: string | undefined,
+  reading: number,
+  enabled: boolean,
+): SnsRead<boolean> {
+  const query = useQuery({
+    queryKey: [...SNS_KEY, 'saved-queue', endpoint, arn, reading],
+    queryFn: ({ signal }) =>
+      endpoint === undefined || arn === undefined ? noEndpoint() : isQueueHeld(endpoint, arn, signal),
+    enabled: enabled && endpoint !== undefined && arn !== undefined,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    structuralSharing: false,
+  });
+  const { refetch } = query;
+  const refresh = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+  return {
+    value: query.isError ? undefined : query.data,
+    failure: query.isError ? failureOf(query.error, OPERATIONS.getQueueUrl) : undefined,
+    loading: query.isFetching || (enabled && arn !== undefined && endpoint === undefined),
     refresh,
   };
 }
