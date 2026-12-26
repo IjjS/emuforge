@@ -8,13 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { readSecurityGroupsById } from '../../../components/security-group-choices';
 import AwsArea from '../../../index';
 import { listGroupChoices, type GroupChoice } from '../choices-api';
 import * as api from '../group-api';
 import { MISSING_DETAILS } from '../rule-form';
 import { putResourceTag } from '../resource-tag-api';
-import { getManagedPrefixListChoice, listManagedPrefixListChoices, type PrefixListChoice } from '../rule-choices-api';
+import { listManagedPrefixListChoices, type PrefixListChoice } from '../rule-choices-api';
 
 // S6 rendered inside the area's layout, with the calls of `group-api.ts` answered by the case (`group-api.test.ts`
 // proves the calls against a fake engine). What "Tags" does as on the key pairs page is in
@@ -38,11 +37,6 @@ vi.mock('../choices-api', async (importOriginal) => ({
   listGroupChoices: vi.fn(),
 }));
 
-vi.mock('../../../components/security-group-choices', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../components/security-group-choices')>()),
-  readSecurityGroupsById: vi.fn(),
-}));
-
 vi.mock('../resource-tag-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../resource-tag-api')>()),
   putResourceTag: vi.fn(),
@@ -51,7 +45,6 @@ vi.mock('../resource-tag-api', async (importOriginal) => ({
 vi.mock('../rule-choices-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../rule-choices-api')>()),
   listManagedPrefixListChoices: vi.fn(),
-  getManagedPrefixListChoice: vi.fn(),
 }));
 
 // TanStack Query hands its notifications to React on a 0 ms timer; here it notifies in a microtask, as
@@ -778,10 +771,8 @@ describe('"Edit rule" on a security group', () => {
 
   beforeEach(() => {
     vi.mocked(api.modifySecurityGroupRule).mockReset();
-    vi.mocked(listGroupChoices).mockReset();
-    vi.mocked(listManagedPrefixListChoices).mockReset();
-    vi.mocked(readSecurityGroupsById).mockReset().mockResolvedValue([]);
-    vi.mocked(getManagedPrefixListChoice).mockReset().mockResolvedValue(undefined);
+    vi.mocked(listGroupChoices).mockReset().mockResolvedValue({ choices: [] });
+    vi.mocked(listManagedPrefixListChoices).mockReset().mockResolvedValue({ choices: [] });
   });
 
   it('a rule of a later page → its group, ID, direction, protocol, prefix list and values; "Cancel" writes nothing', async () => {
@@ -1108,10 +1099,6 @@ describe('"Edit rule" on a security group', () => {
         choices: GROUPS,
         words: ['db sg-b · Databases', 'web sg-a', 'made-outside sg-c · By a script'],
         read: vi.mocked(listGroupChoices),
-        named: (item?: { id: string }) =>
-          vi.mocked(readSecurityGroupsById).mockResolvedValue(item === undefined ? [] : [item]),
-        readName: vi.mocked(readSecurityGroupsById),
-        asked: ['sg-b'] as unknown,
         tokens: () => vi.mocked(listGroupChoices).mock.calls.map((call) => call[2]),
       },
       {
@@ -1128,9 +1115,6 @@ describe('"Edit rule" on a security group', () => {
           'pl-c pl-c',
         ],
         read: vi.mocked(listManagedPrefixListChoices),
-        named: (item?: { id: string }) => vi.mocked(getManagedPrefixListChoice).mockResolvedValue(item),
-        readName: vi.mocked(getManagedPrefixListChoice),
-        asked: 'pl-b' as unknown,
         tokens: () => vi.mocked(listManagedPrefixListChoices).mock.calls.map((call) => call[1]),
       },
     ];
@@ -1139,6 +1123,16 @@ describe('"Edit rule" on a security group', () => {
     const ruleOf = ({ kind, start }: Selector): api.SecurityGroupRule => ({ ...PLAIN, peer: { kind, value: start } });
     const answers = (selector: Selector, page: { choices: { id: string }[]; nextToken?: string }) =>
       (selector.read as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(page);
+    type Answered = { choices: { id: string }[]; nextToken?: string };
+    /** The list a page at a time, by the token each is asked with (`''` for none). */
+    const pagesAre = (selector: Selector, pages: Record<string, Answered | RequestError>) =>
+      (selector.read as unknown as ReturnType<typeof vi.fn>).mockImplementation((...args: unknown[]) => {
+        const page = pages[(args[args.length - 2] as string | undefined) ?? ''];
+        return page instanceof RequestError ? Promise.reject(page) : Promise.resolve(page ?? { choices: [] });
+      });
+    const nameOf = ({ choices: [own] }: Selector) => (own as { name: string }).name;
+    const others = ({ choices, start }: Selector) => choices.filter(({ id }) => id !== start);
+    const fieldRetry = () => inDialog().queryByRole('button', { name: 'Retry' });
     const openList = () => act(() => choiceField().openDropdown());
     const closeList = () =>
       act(async () => {
@@ -1161,6 +1155,10 @@ describe('"Edit rule" on a security group', () => {
         const [first, second, third] = selector.choices as [{ id: string }, { id: string }, { id: string }];
         answers(selector, { choices: [first, second], nextToken: 'c-2' });
         await edit(ruleOf(selector));
+        // The lookup that names the rule's own one, before any opening.
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        expect(selector.tokens()).toEqual([undefined]);
+        selector.read.mockClear();
         openList();
         await optionShown(second.id);
         await closeList();
@@ -1194,17 +1192,29 @@ describe('"Edit rule" on a security group', () => {
     );
 
     it.each(selectors)(
-      '$things: the rule’s own one is named beside its ID before the list is opened, and again after a lost connection',
+      '$things: the rule’s own one is named beside its ID before the list is opened, from the page that holds it',
       async (selector) => {
-        const [own] = selector.choices as [{ id: string; name: string }];
-        selector.named(own);
+        const [own] = selector.choices as [{ id: string }];
+        pagesAre(selector, { '': { choices: others(selector), nextToken: 'c-2' }, 'c-2': { choices: [own] } });
         await edit(ruleOf(selector));
-        await waitFor(() => expect(trigger()).toContain(own.name));
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
         expect(trigger()).toContain(own.id);
-        expect(selector.readName.mock.calls.map((call) => call.slice(0, 2))).toEqual([[ENGINE, selector.asked]]);
-        expect(selector.read).not.toHaveBeenCalled();
+        expect(selector.tokens()).toEqual([undefined, 'c-2']);
+        if (selector.kind === 'group') {
+          expect(vi.mocked(listGroupChoices).mock.calls.map((call) => call[1])).toEqual([
+            { vpcId: 'vpc-1' },
+            { vpcId: 'vpc-1' },
+          ]);
+        }
         expect(canSave()).toBe(false);
-        selector.named({ ...own, name: 'renamed' } as { id: string });
+        // The opened list starts afresh, and its first page takes nothing back.
+        openList();
+        await optionShown(selector.next);
+        expect(selector.tokens()).toEqual([undefined, 'c-2', undefined]);
+        expect(trigger()).toContain(nameOf(selector));
+        // Read again, not kept, once a lost connection is back.
+        await closeList();
+        pagesAre(selector, { '': { choices: [{ ...own, name: 'renamed' } as { id: string }] } });
         connection.change(notStartedResult());
         await waitFor(() => expect(trigger()).toBe(own.id));
         connection.change(connectedResult());
@@ -1212,17 +1222,96 @@ describe('"Edit rule" on a security group', () => {
       },
     );
 
-    it.each(selectors)('$things: a name that cannot be read is said to be so, and the ID stays', async (selector) => {
-      selector.readName.mockRejectedValue(other('InternalError', 'broke', selector.operation));
-      answers(selector, { choices: selector.choices });
+    it.each(selectors)(
+      '$things: a whole list without the rule’s own ID → said before it is opened',
+      async (selector) => {
+        pagesAre(selector, { '': { choices: others(selector), nextToken: 'c-2' }, 'c-2': { choices: [] } });
+        await edit(ruleOf(selector));
+        await waitFor(() => expect(trigger()).toContain("Not in the emulator's list"));
+        expect(trigger()).toContain(selector.start);
+      },
+    );
+
+    const recoverable: [string, (operation: string) => RequestError, RegExp][] = [
+      ['another failure', (operation) => other('InternalError', 'broke', operation), /InternalError: broke/],
+      [
+        'a denial',
+        (operation) => new RequestError({ kind: 'access-denied', operation, message: 'no policy allows it' }),
+        /Access denied.*no policy allows it/,
+      ],
+      [
+        'the emulator silent',
+        (operation) => new RequestError({ kind: 'emulator-did-not-answer', operation, message: 'timed out' }),
+        /The emulator did not answer.*timed out/,
+      ],
+    ];
+    it.each(
+      selectors.flatMap((selector) => recoverable.map((each) => [selector.things, each[0], selector, each] as const)),
+    )(
+      '%s, the first lookup, %s → the reason and "Retry" at the field, which recovers with the drafts kept',
+      async (_things, _failure, selector, [, fail, reason]) => {
+        selector.read.mockRejectedValue(fail(selector.operation));
+        await edit(ruleOf(selector));
+        type('First port', '8001');
+        type('Description - optional', 'draft');
+        await waitFor(() => expect(text(dialog().getElement())).toMatch(reason));
+        expect(text(dialog().getElement())).toContain(`The ${selector.things} could not be read`);
+        expect(trigger()).toBe(selector.start);
+        expect(canSave()).toBe(true);
+        const asked = selector.read.mock.calls.length;
+        answers(selector, { choices: selector.choices });
+        fireEvent.click(fieldRetry() as HTMLElement);
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        expect(selector.read).toHaveBeenCalledTimes(asked + 1);
+        expect(choiceField().findTrigger().getElement()).toHaveFocus();
+        expect(fieldRetry()).toBeNull();
+        expect(text(dialog().getElement())).not.toMatch(reason);
+        expect([field('First port').value, field('Description - optional').value]).toEqual(['8001', 'draft']);
+        expect(canSave()).toBe(true);
+      },
+    );
+
+    it.each(selectors)('$things: a failed lookup ends with the opened list or another choice', async (selector) => {
+      selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
+      pagesAre(selector, { '': { choices: others(selector), nextToken: 'c-2' } });
+      selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
       await edit(ruleOf(selector));
-      await waitFor(() => expect(trigger()).toContain('Its name could not be read.'));
-      expect(trigger()).toContain(selector.start);
+      await waitFor(() => expect(fieldRetry()).not.toBeNull());
       openList();
-      await optionShown(selector.start);
-      await waitFor(() => expect(trigger()).not.toContain('Its name could not be read.'));
-      expect(trigger()).toContain((selector.choices[0] as { name: string }).name);
+      await optionShown(selector.next);
+      // The page read does not hold it, so what it is stays unknown.
+      expect(text(dialog().getElement())).toContain('InternalError: broke');
+      await choose(selector.next);
+      await waitFor(() => expect(text(dialog().getElement())).not.toContain('InternalError'));
     });
+
+    it.each(selectors)(
+      '$things: a lookup answered with 501 → the operation named, no "Retry" and no request, until a lost connection is back',
+      async (selector) => {
+        selector.read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: selector.operation }));
+        await edit(ruleOf(selector));
+        await waitFor(() =>
+          expect(text(dialog().getElement())).toContain(`501 Not Implemented for ${selector.operation}`),
+        );
+        expect(fieldRetry()).toBeNull();
+        expect(trigger()).toBe(selector.start);
+        openList();
+        await waitFor(() => expect(listText()).toContain('Not implemented by the emulator'));
+        await settled();
+        expect(retryButton()).toBeNull();
+        expect(trigger()).not.toContain("Not in the emulator's list");
+        await closeList();
+        expect(selector.read).toHaveBeenCalledOnce();
+        type('Description - optional', 'still editable');
+        expect(canSave()).toBe(true);
+        answers(selector, { choices: selector.choices });
+        connection.change(notStartedResult());
+        connection.change(connectedResult());
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        expect(text(dialog().getElement())).not.toContain('501 Not Implemented');
+        expect(field('Description - optional').value).toBe('still editable');
+      },
+    );
 
     const optionOf = (id: string) => choiceField().findDropdown().findOptionByValue(id);
 
@@ -1249,12 +1338,14 @@ describe('"Edit rule" on a security group', () => {
     it.each(selectors)(
       '$things: a page that is not the last does not call the starting ID unlisted',
       async (selector) => {
-        answers(selector, { choices: selector.choices.filter(({ id }) => id !== selector.start), nextToken: 'c-2' });
+        pagesAre(selector, {
+          '': { choices: others(selector), nextToken: 'c-2' },
+          'c-2': { choices: selector.choices.filter(({ id }) => id === selector.start) },
+        });
         await edit(ruleOf(selector));
         openList();
         await optionShown(selector.next);
         expect(trigger()).not.toContain("Not in the emulator's list");
-        answers(selector, { choices: selector.choices.filter(({ id }) => id === selector.start) });
         act(() => choiceField().findDropdownFooter()?.findButton()?.click());
         await optionShown(selector.start);
         expect(trigger()).not.toContain("Not in the emulator's list");
@@ -1264,10 +1355,11 @@ describe('"Edit rule" on a security group', () => {
     it.each(selectors)(
       '$things: a failure says why and "Retry" recovers; an empty answer has its own words',
       async (selector) => {
-        selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
         answers(selector, { choices: [] });
         await edit(ruleOf(selector));
         type('First port', '8001');
+        await waitFor(() => expect(trigger()).toContain("Not in the emulator's list"));
+        selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
         openList();
         await waitFor(() => expect(listText()).toContain('InternalError: broke'));
         expect(listText()).not.toContain(selector.empty);
@@ -1279,8 +1371,11 @@ describe('"Edit rule" on a security group', () => {
     );
 
     it.each(selectors)('$things: a 501 names the operation and nothing asks again', async (selector) => {
-      selector.read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: selector.operation }));
+      answers(selector, { choices: selector.choices });
       await edit(ruleOf(selector));
+      await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+      selector.read.mockClear();
+      selector.read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: selector.operation }));
       openList();
       await waitFor(() => expect(inDialog().getAllByText('Not implemented by the emulator').length).toBeGreaterThan(0));
       expect(text(dialog().getElement())).toContain(`501 Not Implemented for ${selector.operation}`);
@@ -1289,6 +1384,8 @@ describe('"Edit rule" on a security group', () => {
       openList();
       await settled();
       expect(selector.read).toHaveBeenCalledOnce();
+      // What the lookup had found stays.
+      expect(trigger()).toContain(nameOf(selector));
       type('Description - optional', 'still editable');
       expect(canSave()).toBe(true);
     });
@@ -1301,20 +1398,26 @@ describe('"Edit rule" on a security group', () => {
         const calls = hold(selector.read as unknown as () => Promise<{ choices: { id: string }[] }>);
         await edit(ruleOf(selector));
         openList();
-        await waitFor(() => expect(calls).toHaveLength(1));
-        connection.change(notStartedResult());
+        // The lookup and the opened list.
         await waitFor(() => expect(calls).toHaveLength(2));
+        connection.change(notStartedResult());
+        // The list alone: nothing is looked up during the outage.
+        await waitFor(() => expect(calls).toHaveLength(3));
         await answer(() =>
-          calls[1]?.reject(
+          calls[2]?.reject(
             new RequestError({ kind: 'emulator-did-not-answer', operation: selector.operation, message: '' }),
           ),
         );
         await waitFor(() => expect(listText()).toContain('Not started on port 9309'));
         connection.change(connectedResult());
-        await waitFor(() => expect(calls).toHaveLength(3));
-        await answer(() => calls[2]?.resolve({ choices: [{ id: selector.next }] }));
+        await waitFor(() => expect(calls).toHaveLength(5));
+        await answer(() => {
+          for (const call of calls.slice(3)) call.resolve({ choices: [{ id: selector.next }] });
+        });
         await optionShown(selector.next);
-        await answer(() => calls[0]?.resolve({ choices: [{ id: 'late' }] }));
+        await answer(() => {
+          for (const call of calls.slice(0, 2)) call.resolve({ choices: [{ id: 'late' }] });
+        });
         expect(optionOf('late')).toBeNull();
       },
     );

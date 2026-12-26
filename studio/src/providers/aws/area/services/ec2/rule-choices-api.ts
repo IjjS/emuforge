@@ -1,4 +1,4 @@
-import { DescribeManagedPrefixListsCommand, type Filter } from '@aws-sdk/client-ec2';
+import { DescribeManagedPrefixListsCommand } from '@aws-sdk/client-ec2';
 
 import { sendEc2, text, withValues } from '../../lib/ec2-client';
 import { paged, pageOf, type ChoicePage } from '../../lib/ec2-network-choices';
@@ -19,16 +19,16 @@ export interface PrefixListChoice {
   owner?: string;
 }
 
-async function readPrefixLists(
+/** One page of `DescribeManagedPrefixLists`: `MaxResults` 50 and the token. */
+export async function listManagedPrefixListChoices(
   endpoint: string,
-  filters: Filter[],
   token: string | undefined,
   signal: AbortSignal,
 ): Promise<ChoicePage<PrefixListChoice>> {
   const output = await sendEc2(
     endpoint,
     DESCRIBE_MANAGED_PREFIX_LISTS,
-    (client, abortSignal) => client.send(new DescribeManagedPrefixListsCommand(paged(filters, token)), { abortSignal }),
+    (client, abortSignal) => client.send(new DescribeManagedPrefixListsCommand(paged([], token)), { abortSignal }),
     signal,
   );
   const choices = (output.PrefixLists ?? []).flatMap((list) => {
@@ -43,23 +43,4 @@ async function readPrefixLists(
         ];
   });
   return pageOf(choices, output.NextToken);
-}
-
-/** One page of `DescribeManagedPrefixLists`: `MaxResults` 50 and the token. */
-export function listManagedPrefixListChoices(
-  endpoint: string,
-  token: string | undefined,
-  signal: AbortSignal,
-): Promise<ChoicePage<PrefixListChoice>> {
-  return readPrefixLists(endpoint, [], token, signal);
-}
-
-/** The managed prefix list `id` by the filter `prefix-list-id`, or none: the emulator answers an unknown ID empty. */
-export async function getManagedPrefixListChoice(
-  endpoint: string,
-  id: string,
-  signal: AbortSignal,
-): Promise<PrefixListChoice | undefined> {
-  const { choices } = await readPrefixLists(endpoint, [{ Name: 'prefix-list-id', Values: [id] }], undefined, signal);
-  return choices.find((choice) => choice.id === id);
 }

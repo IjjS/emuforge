@@ -20,7 +20,7 @@ import { groupChoices } from '../choices-queries';
 import { GROUP_OPERATIONS, type RuleReplacement, type SecurityGroup, type StoredRulePeer } from '../group-api';
 import { FIRST_PORT_RULE, RULE_DESCRIPTION_RULE } from '../group-form';
 import { directionText, protocolText } from '../group-format';
-import { prefixListChoices, readPeerGroup, readPeerPrefixList } from '../rule-choices';
+import { prefixListChoices } from '../rule-choices';
 import {
   boundsKind,
   EDIT_LAST_PORT_RULE,
@@ -254,7 +254,6 @@ export function RuleEditor({
             {kind === 'group' ? (
               <RulePeerSelect
                 {...choice}
-                readPeer={readPeerGroup}
                 source={groupChoices(connection.engineOrigin, group.vpcId)}
                 things="security groups"
                 placeholder="Choose a security group"
@@ -263,7 +262,6 @@ export function RuleEditor({
             ) : kind === 'prefix-list' ? (
               <RulePeerSelect
                 {...choice}
-                readPeer={readPeerPrefixList}
                 source={prefixListChoices(connection.engineOrigin)}
                 things="prefix lists"
                 placeholder="Choose a prefix list"
