@@ -217,6 +217,9 @@ function typeCidr(index: number, value: string) {
   fireEvent.change(input, { target: { value } });
 }
 const cidrInputs = () => screen.queryAllByPlaceholderText<HTMLInputElement>('203.0.113.0/24');
+/** The error of a CIDR row, counted from 1. */
+const cidrError = (row: number) =>
+  createWrapper().findAttributeEditor()?.findRow(row)?.findField(1)?.findError()?.getElement().textContent;
 const readsOf = (operation: string) => reads.filter((read) => read.operation === operation).map(({ input }) => input);
 const scope = (vpc: string) => ({ Name: 'vpc-id', Values: [vpc] });
 
@@ -471,7 +474,7 @@ describe('endpoint access', () => {
     const page = open(undefined, { submitted: true });
     expect(cidrInputs()).toHaveLength(0);
     await choose('Public access CIDRs', 'list');
-    expect(screen.getByText('Enter public access CIDR.')).toBeInTheDocument();
+    expect(cidrError(1)).toBe('Enter public access CIDR.');
     typeCidr(0, ' 203.0.113.0/24');
     press('Add CIDR');
     typeCidr(1, '::/0');
