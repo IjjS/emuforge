@@ -158,10 +158,10 @@ function ValidationView({ connection, arn }: { connection: AreaConnection; arn: 
     >
       <SpaceBetween size="l">
         {validation !== undefined ? (
-          <>
+          <SpaceBetween size="l">
             <ValidationSummary validation={validation} />
             <DnsRecord record={validation.PrevalidationDetails?.DnsPrevalidation?.ResourceRecord} />
-          </>
+          </SpaceBetween>
         ) : (
           <Container>
             {missing ? (

@@ -5,6 +5,7 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
@@ -40,6 +41,30 @@ function ValidationLink({ arn }: { arn: string | undefined }) {
   );
 }
 
+function indicatorType(status: string): StatusIndicatorProps.Type {
+  switch (status) {
+    case 'VALID':
+      return 'success';
+    case 'INVALID':
+      return 'error';
+    case 'VALIDATING':
+    case 'DELETING':
+      return 'in-progress';
+    default:
+      return 'info';
+  }
+}
+
+function ValidationStatus({ status }: { status: string | undefined }) {
+  return status ? (
+    <StatusIndicator type={indicatorType(status)}>
+      <ValueText kind="fixed" value={status} />
+    </StatusIndicator>
+  ) : (
+    '-'
+  );
+}
+
 const columns: TableProps.ColumnDefinition<ValidationRow>[] = [
   { id: 'id', header: 'ID', isRowHeader: true, minWidth: '24ch', cell: ({ arn }) => <ValidationLink arn={arn} /> },
   {
@@ -48,7 +73,7 @@ const columns: TableProps.ColumnDefinition<ValidationRow>[] = [
     minWidth: '24ch',
     cell: ({ domain }) => <ValueText kind="name" value={domain} none="-" />,
   },
-  { id: 'status', header: 'Status', cell: ({ status }) => <ValueText kind="fixed" value={status} none="-" /> },
+  { id: 'status', header: 'Status', minWidth: '20ch', cell: ({ status }) => <ValidationStatus status={status} /> },
   { id: 'type', header: 'Type', cell: ({ type }) => <ValueText kind="fixed" value={type} none="-" /> },
   {
     id: 'endpoint',
