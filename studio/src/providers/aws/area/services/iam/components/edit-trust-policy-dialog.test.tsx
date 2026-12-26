@@ -451,7 +451,7 @@ describe('"Edit trust policy"', () => {
   it.each([
     ['', 'Enter the policy as one JSON value.'],
     ['{ "Version": ', 'Enter the policy as one JSON value.'],
-    ['not json', 'Enter the policy as one JSON value. Line 1, column 1.'],
+    ['not json', 'Enter the policy as one JSON value. Line 1, column 2.'],
     ['{} {}', 'Enter the policy as one JSON value. Line 1, column 4.'],
   ])('a text that is not one JSON value (%j): "%s" and nothing sent', async (text, message) => {
     const { dialog } = await openDialog(ROLE);

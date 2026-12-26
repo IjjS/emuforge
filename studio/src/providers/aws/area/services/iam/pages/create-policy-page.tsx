@@ -17,7 +17,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import type { TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
-import { documentErrorText, POLICY_SKELETON } from '../document-text';
+import { isOneJsonValue, POLICY_SKELETON } from '../document-text';
 import { POLICIES_PATH, policyPath } from '../format';
 import { failureOf, useCreatePolicy } from '../queries';
 import { PATH_CONSTRAINT, TAGS_MAX, checkIamTags, focusInvalidTag, pathMessage } from '../components/create-role-rules';
@@ -63,7 +63,6 @@ const START: Values = { name: '', description: '', document: POLICY_SKELETON, pa
 interface Messages {
   name?: string;
   description?: string;
-  document?: string;
   path?: string;
 }
 
@@ -77,17 +76,15 @@ function nameMessage(name: string): string | undefined {
   return NAME_ALPHABET.test(name) ? undefined : MESSAGES.nameSigns;
 }
 
-/** Each field's message, in the order of the checks. */
+/** The messages of the fields above the document, whose own error `DocumentEditor` shows, in the order of the checks. */
 function messagesOf(values: Values): Messages {
   const name = nameMessage(values.name);
   const path = pathMessage(values.path);
   const description = values.description.length > DESCRIPTION_MAX ? MESSAGES.description : undefined;
-  const document = documentErrorText(values.document);
   return {
     ...(name !== undefined && { name }),
     ...(path !== undefined && { path }),
     ...(description !== undefined && { description }),
-    ...(document !== undefined && { document }),
   };
 }
 
@@ -158,7 +155,7 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
       descriptionRef.current?.focus();
       return;
     }
-    if (found.document !== undefined) {
+    if (!isOneJsonValue(values.document)) {
       documentRef.current?.focus();
       return;
     }

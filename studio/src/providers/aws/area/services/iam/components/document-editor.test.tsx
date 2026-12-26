@@ -294,13 +294,23 @@ describe('the JSON error of the document editor', () => {
   });
 
   it.each([
-    ['a word that is no JSON value', '{"a": nope}', 1, 7],
+    ['a word that is no JSON value', '{"a": nope}', 1, 8],
+    ['a word that begins none', '{"a": yes}', 1, 7],
+    ['a word cut short', '{"a": tru}', 1, 10],
+    ['a word that goes on', '[nullx]', 1, 6],
+    ['a sign with no number', '[-]', 1, 3],
+    ['a number that begins with zero', '[01]', 1, 3],
+    ['a fraction with no digit', '[1.]', 1, 4],
+    ['a second fraction', '[1.5.2]', 1, 5],
+    ['an exponent with no digit', '[1e+]', 1, 5],
     ['a key without quotes', '{a: 1}', 1, 2],
     ['a missing comma', '{"a": 1\r\n "b": 2}', 2, 2],
     ['a missing colon', '{"a" 1}', 1, 6],
     ['the wrong closing sign', '[\n1}', 2, 2],
     ['a comma before the end of a list', '["}", 1, ]', 1, 10],
-    ['an escape JSON does not have', '["\\"\\u00e9", "\\x"]', 1, 15],
+    ['an escape JSON does not have', '["\\"\\u00e9", "\\x"]', 1, 16],
+    ['an escape with too few digits', '{"a":"\\u12"}', 1, 11],
+    ['an escape with a digit it does not take', '["\\u12g4"]', 1, 7],
     ['a line break in a string', '["a\n"]', 1, 4],
     ['a space JSON does not take', '{\u00a0"a": 1}', 1, 2],
     ['a character of two code units before the fault', '["😀" 1]', 1, 6],
@@ -308,7 +318,23 @@ describe('the JSON error of the document editor', () => {
     expect(documentErrorText(text)).toBe(`${NOT_JSON_TEXT} Line ${String(line)}, column ${String(column)}.`);
   });
 
-  it.each(['{', '[1,', '{"a"', '{"a": "b', '[[]'])('names no position for %j, which only ends too early', (text) => {
+  it.each([
+    '{',
+    '[1,',
+    '{"a"',
+    '{"a": "b',
+    '[[]',
+    't',
+    '{"a": tru',
+    '[fals',
+    '[-',
+    '[1.',
+    '[1e',
+    '[1e+',
+    '["\\',
+    '{"a":"\\u',
+    '{"a":"\\u12',
+  ])('names no position for %j, which only ends too early', (text) => {
     expect(documentErrorText(text)).toBe(NOT_JSON_TEXT);
   });
 });
