@@ -1294,4 +1294,165 @@ describe('publishing from a topic page (issue 546, R3 and R4)', () => {
     expect(ids()).toEqual(['m-1', '10']);
     expect(api.publish).toHaveBeenCalledTimes(1);
   });
+
+  describe('ListSubscriptionsByTopic answered 501', () => {
+    const notImplemented = () => new RequestError({ kind: 'not-implemented', operation: 'ListSubscriptionsByTopic' });
+    const EXPLANATION =
+      'The emulator answered 501 Not Implemented for ListSubscriptionsByTopic, so Studio cannot show the subscription list.';
+    const lists = () => vi.mocked(api.listSubscriptions).mock.calls.length;
+    const resultContent = () =>
+      PAGE.findTabs()
+        ?.findTabContent()
+        ?.findAllContainers()
+        .find((each) => text(each.findHeader()?.getElement()) === 'Result')
+        ?.findContent();
+    const emptySlot = () => PAGE.findTabs()?.findTabContent()?.findTable()?.findEmptySlot();
+    /** The explanation in the open tab, its "Retry" shown and unavailable; pressing it changes nothing. */
+    const expectUnavailable = async (tab: 'Subscriptions' | 'Publish') => {
+      const place = () => (tab === 'Publish' ? resultContent() : emptySlot());
+      const retry = () =>
+        place()
+          ?.findAllButtons()
+          .find((each) => text(each.findTextRegion()?.getElement()) === 'Retry');
+      await waitFor(() => {
+        expect(text(place()?.getElement())).toContain(EXPLANATION);
+      });
+      expect(text(place()?.getElement())).toContain('Not implemented by the emulator');
+      expect(retry()?.isDisabled()).toBe(true);
+      retry()?.focus();
+      expect(text(retry()?.findDisabledReason()?.getElement())).toBe(
+        'Not implemented by the emulator: ListSubscriptionsByTopic.',
+      );
+      retry()?.click();
+      expect(text(place()?.getElement())).toContain(EXPLANATION);
+    };
+    const publishNext = async (id: string) => {
+      vi.mocked(api.publish).mockResolvedValueOnce({ messageId: id });
+      send();
+      await waitFor(() => {
+        expect(container()).toContain(id);
+      });
+    };
+    /** The topic read again by its "Refresh", then by a reconnection. */
+    const readTopicAgain = async () => {
+      const topicReads = vi.mocked(api.getTopic).mock.calls.length;
+      const refresh = PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton();
+      expect(refresh?.getElement()).toHaveAccessibleName('Refresh');
+      refresh?.click();
+      await waitFor(() => {
+        expect(api.getTopic).toHaveBeenCalledTimes(topicReads + 1);
+      });
+      connection.set(notStartedResult());
+      connection.set(connectedResult());
+      await waitFor(() => {
+        expect(api.getTopic).toHaveBeenCalledTimes(topicReads + 2);
+      });
+      await loaded();
+    };
+
+    beforeEach(() => {
+      shown.realSubscriptions = true;
+      vi.mocked(api.readDelivery).mockResolvedValue({ kind: 'allowed' });
+    });
+
+    it('to the read after publishing → not sent for the next message, on "Subscriptions" or when the topic is read again; publishing works', async () => {
+      vi.mocked(api.listSubscriptions).mockRejectedValue(notImplemented());
+      open(`${pathOf(ARN)}?tab=publish`);
+      await loaded();
+      fill('Message', 'hello');
+      await publishNext('m-1');
+      await expectUnavailable('Publish');
+      await publishNext('m-2');
+      await expectUnavailable('Publish');
+      await goTo('Subscriptions');
+      await expectUnavailable('Subscriptions');
+      await readTopicAgain();
+      await expectUnavailable('Subscriptions');
+      await goTo('Publish');
+      await publishNext('m-3');
+      await expectUnavailable('Publish');
+      expect(lists()).toBe(1);
+      expect(api.publish).toHaveBeenCalledTimes(3);
+    });
+
+    it('on "Subscriptions" → not sent when the topic is read again or for a published message; publishing works', async () => {
+      vi.mocked(api.listSubscriptions).mockRejectedValue(notImplemented());
+      open(pathOf(ARN));
+      await loaded();
+      await expectUnavailable('Subscriptions');
+      await readTopicAgain();
+      await expectUnavailable('Subscriptions');
+      await goTo('Publish');
+      fill('Message', 'hello');
+      for (const id of ['m-1', 'm-2']) {
+        await publishNext(id);
+        await expectUnavailable('Publish');
+      }
+      await goTo('Subscriptions');
+      await expectUnavailable('Subscriptions');
+      expect(lists()).toBe(1);
+      expect(api.publish).toHaveBeenCalledTimes(2);
+    });
+
+    it('on "Subscriptions" after a snapshot was read → the snapshot stays; the next message has none', async () => {
+      vi.mocked(api.listSubscriptions)
+        .mockResolvedValueOnce({ subscriptions: [subscription('first')] })
+        .mockRejectedValue(notImplemented());
+      open(`${pathOf(ARN)}?tab=publish`);
+      await loaded();
+      fill('Message', 'hello');
+      await publishNext('m-1');
+      const snapshot = [['sqs', queue('first'), 'Confirmed', 'Allowed']];
+      await waitFor(() => {
+        expect(rows()).toEqual(snapshot);
+      });
+      await goTo('Subscriptions');
+      await expectUnavailable('Subscriptions');
+      await goTo('Publish');
+      expect(rows()).toEqual(snapshot);
+      expect(container()).toContain('m-1');
+      expect(container()).not.toContain('Not implemented by the emulator');
+      await publishNext('m-2');
+      await expectUnavailable('Publish');
+      expect(lists()).toBe(2);
+    });
+
+    it('any other refusal is not remembered → the next message and "Subscriptions" read, and "Retry" there reads again', async () => {
+      const refused = () =>
+        new RequestError({
+          kind: 'other',
+          operation: 'ListSubscriptionsByTopic',
+          code: 'InternalError',
+          message: 'no',
+        });
+      vi.mocked(api.listSubscriptions)
+        .mockRejectedValueOnce(refused())
+        .mockResolvedValueOnce({ subscriptions: [subscription('second')] })
+        .mockRejectedValueOnce(refused())
+        .mockResolvedValue({ subscriptions: [subscription('later')] });
+      open(`${pathOf(ARN)}?tab=publish`);
+      await loaded();
+      fill('Message', 'hello');
+      await publishNext('m-1');
+      await waitFor(() => {
+        expect(container()).toContain('InternalError: no');
+      });
+      await publishNext('m-2');
+      await waitFor(() => {
+        expect(rows()).toEqual([['sqs', queue('second'), 'Confirmed', 'Allowed']]);
+      });
+      await goTo('Subscriptions');
+      await waitFor(() => {
+        expect(text(emptySlot()?.getElement())).toContain('InternalError: no');
+      });
+      const retry = emptySlot()?.findButton();
+      expect(retry?.getElement()).toHaveTextContent('Retry');
+      expect(retry?.isDisabled()).toBe(false);
+      retry?.click();
+      await waitFor(() => {
+        expect(rows().map((row) => row.slice(-3))).toEqual([[queue('later'), 'Confirmed', 'Allowed']]);
+      });
+      expect(lists()).toBe(4);
+    });
+  });
 });

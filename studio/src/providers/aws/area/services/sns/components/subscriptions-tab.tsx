@@ -4,6 +4,7 @@ import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -596,9 +597,26 @@ export function SubscriptionsTab({
 
   let empty = null;
   if (listing.failure !== undefined) {
-    empty = (
-      <ReadFailure state={readFailureState(listing.failure, connection, 'subscription list')} onRetry={handleRetry} />
-    );
+    const state = readFailureState(listing.failure, connection, 'subscription list');
+    empty =
+      listing.failure.kind === 'not-implemented' ? (
+        // `ReadFailure`'s layout, its "Retry" unavailable: asking again cannot succeed.
+        <Box textAlign="center" color="inherit">
+          <SpaceBetween size="xxs">
+            <StatusIndicator type={state.type}>{state.first}</StatusIndicator>
+            <Box variant="p" color="inherit">
+              {state.detail}
+            </Box>
+          </SpaceBetween>
+          <Box margin={{ top: 's' }}>
+            <Button disabled disabledReason={notImplementedReason(listing.failure.operation)}>
+              Retry
+            </Button>
+          </Box>
+        </Box>
+      ) : (
+        <ReadFailure state={state} onRetry={handleRetry} />
+      );
   } else if (items !== undefined && items.length === 0) {
     empty = (
       <Box textAlign="center" color="inherit">

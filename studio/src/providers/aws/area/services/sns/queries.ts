@@ -299,20 +299,34 @@ export function useTopicListing(endpoint: string | undefined): Listing<string> {
     : listing;
 }
 
-/** S3 "Subscriptions": a topic's subscriptions, a page of `ListSubscriptionsByTopic` at a time on its own tokens. */
+/**
+ * S3 "Subscriptions": a topic's subscriptions, a page of `ListSubscriptionsByTopic` at a time on its own tokens; not
+ * asked again once it answered 501, here or to the read made for a published message.
+ */
 export function useSubscriptionListing(endpoint: string | undefined, topicArn: string): Listing<Subscription> {
-  return usePagedListing({
+  const operation = OPERATIONS.listSubscriptionsByTopic;
+  const { unavailable, remember } = useUnavailableOperations(endpoint);
+  const notImplemented = unavailable.includes(operation);
+  const listing = usePagedListing({
     key: ['subscriptions', topicArn],
     endpoint,
-    enabled: true,
-    operation: OPERATIONS.listSubscriptionsByTopic,
+    enabled: !notImplemented,
+    operation,
     read: async (at, token, signal) => {
-      const page = await listSubscriptions(at, topicArn, token, signal);
-      return page.nextToken === undefined
-        ? { items: page.subscriptions }
-        : { items: page.subscriptions, next: page.nextToken };
+      try {
+        const page = await listSubscriptions(at, topicArn, token, signal);
+        return page.nextToken === undefined
+          ? { items: page.subscriptions }
+          : { items: page.subscriptions, next: page.nextToken };
+      } catch (error) {
+        remember(failureOf(error, operation));
+        throw error;
+      }
     },
   });
+  return notImplemented
+    ? { ...listing, items: undefined, failure: { kind: 'not-implemented', operation }, loading: false }
+    : listing;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -436,14 +450,31 @@ function subscriptionSettingsKey(endpoint: string | undefined, arn: string) {
   return [...SNS_KEY, 'subscription-settings', endpoint, arn];
 }
 
+/**
+ * A subscription's settings; not asked again once `GetSubscriptionAttributes` answered 501, whatever is read again
+ * around them. The value of an earlier answer stays beside that failure, as beside any other.
+ */
 export function useSubscriptionSettings(
   endpoint: string | undefined,
   arn: string,
 ): SnsRead<SubscriptionSettingsAttributes> {
+  const operation = OPERATIONS.getSubscriptionAttributes;
+  const { unavailable, remember } = useUnavailableOperations(endpoint);
+  const notImplemented = unavailable.includes(operation);
   const query = useQuery({
     queryKey: subscriptionSettingsKey(endpoint, arn),
-    queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : getSubscriptionSettings(endpoint, arn, signal)),
-    enabled: endpoint !== undefined,
+    queryFn: async ({ signal }) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      try {
+        return await getSubscriptionSettings(endpoint, arn, signal);
+      } catch (error) {
+        remember(failureOf(error, operation));
+        throw error;
+      }
+    },
+    enabled: endpoint !== undefined && !notImplemented,
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -451,12 +482,15 @@ export function useSubscriptionSettings(
   });
   const { refetch } = query;
   const refresh = useCallback(() => {
-    void refetch();
-  }, [refetch]);
+    if (!notImplemented) {
+      void refetch();
+    }
+  }, [notImplemented, refetch]);
+  const failure = query.isError ? failureOf(query.error, operation) : undefined;
   return {
     value: query.data,
-    failure: query.isError ? failureOf(query.error, OPERATIONS.getSubscriptionAttributes) : undefined,
-    loading: query.isFetching || endpoint === undefined,
+    failure: notImplemented ? { kind: 'not-implemented', operation } : failure,
+    loading: !notImplemented && (query.isFetching || endpoint === undefined),
     refresh,
   };
 }
@@ -765,19 +799,35 @@ const READ_ONCE = {
   structuralSharing: false,
 } as const;
 
+/**
+ * What the subscriptions were when message `resultId` was published. A snapshot that was read stays as it is; one that
+ * was not is not asked for once `ListSubscriptionsByTopic` answered 501, here or on "Subscriptions".
+ */
 function usePublishSnapshot(
   endpoint: string | undefined,
   topicArn: string,
   resultId: number,
   enabled: boolean,
 ): PublishSnapshot | undefined {
+  const operation = OPERATIONS.listSubscriptionsByTopic;
+  const { unavailable, remember } = useUnavailableOperations(endpoint);
+  const notImplemented = unavailable.includes(operation);
   const key = [...SNAPSHOT_KEY, endpoint, topicArn, resultId];
   const page = useQuery({
     ...READ_ONCE,
     queryKey: key,
-    queryFn: ({ signal }) =>
-      endpoint === undefined ? noEndpoint() : listSubscriptions(endpoint, topicArn, undefined, signal),
-    enabled,
+    queryFn: async ({ signal }) => {
+      if (endpoint === undefined) {
+        noEndpoint();
+      }
+      try {
+        return await listSubscriptions(endpoint, topicArn, undefined, signal);
+      } catch (error) {
+        remember(failureOf(error, operation));
+        throw error;
+      }
+    },
+    enabled: enabled && !notImplemented,
   });
   const targets = new Map<string, { protocol: DeliveryProtocol; endpoint: string }>();
   for (const subscription of enabled ? (page.data?.subscriptions ?? []) : []) {
@@ -806,8 +856,13 @@ function usePublishSnapshot(
     loading: query.isFetching,
     refresh: () => void query.refetch(),
   });
+  // A read already sent when the operation was found unavailable still has its own answer to show.
+  const pageRead: SnsRead<SubscriptionPage> =
+    notImplemented && page.data === undefined && !page.isFetching
+      ? { value: undefined, failure: { kind: 'not-implemented', operation }, loading: false, refresh: () => undefined }
+      : read(page, operation);
   return {
-    page: read(page, OPERATIONS.listSubscriptionsByTopic),
+    page: pageRead,
     deliveries: Object.fromEntries(
       [...targets].flatMap(([target, { protocol }], index) => {
         const query = deliveries[index];
