@@ -115,6 +115,17 @@ function mount(starting?: Origins, startingGroups?: OriginGroups) {
   return saved;
 }
 
+// Each Cloudscape component looks for a theme class in the whole document every time it renders, which makes a second
+// render of a large form quadratic in jsdom. The class collection gives the same first match and is kept between DOM
+// changes.
+function keepClassLookups() {
+  const query = document.querySelector.bind(document);
+  vi.spyOn(document, 'querySelector').mockImplementation((selector: string) => {
+    const name = /^\.([\w-]+)$/.exec(selector)?.[1];
+    return name === undefined ? query(selector) : (document.getElementsByClassName(name)[0] ?? null);
+  });
+}
+
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
@@ -714,6 +725,7 @@ describe('origins', () => {
     { count: 101, canAdd: false, canSave: false },
   ])('checks the Add and submit boundaries with $count origins', ({ count, canAdd, canSave }) => {
     const before = origins(...Array.from({ length: count }, (_, index) => origin(String(index + 1))));
+    keepClassLookups();
     const saved = mount(before);
     const add = screen.getByRole('button', { name: 'Add origin' });
     if (canAdd) expect(add).toBeEnabled();
