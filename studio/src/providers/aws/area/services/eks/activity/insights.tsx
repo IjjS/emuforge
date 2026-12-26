@@ -1,0 +1,214 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Container from '@cloudscape-design/components/container';
+import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import Table, { type TableProps } from '@cloudscape-design/components/table';
+import { useState } from 'react';
+
+import { nameIdentity } from '../../../components/name-identity';
+import { NameText } from '../../../components/name-text';
+import { ValueText } from '../../../components/value-text';
+import type { ClusterSectionProps } from '../contracts';
+import {
+  useInsight,
+  useInsightListing,
+  useInsightsRefresh,
+  useStartInsightsRefresh,
+  useVisit,
+  type EksRead,
+} from '../queries';
+import { OPERATIONS } from '../requests/client';
+import type { InsightRow, InsightsRefresh, StartedInsightsRefresh } from '../requests/insights';
+import { InsightFields } from './insight-detail';
+import { DateText, EmptyList, ListPagination, NONE, RecordState, StatusText } from './parts';
+import { insightStatusType, refreshStatusType } from './status';
+import { useRefreshes, useUnavailable } from './use-activity';
+import { WriteRefusal } from './write-dialog';
+
+type RefreshRead = ReturnType<typeof useInsightsRefresh>['value'];
+
+const COLUMNS: TableProps.ColumnDefinition<InsightRow>[] = [
+  {
+    id: 'name',
+    header: 'Name',
+    isRowHeader: true,
+    minWidth: 200,
+    cell: ({ name }) => <ValueText kind="text" value={name} none={NONE} />,
+  },
+  {
+    id: 'status',
+    header: 'Status',
+    cell: ({ insightStatus }) => <StatusText status={insightStatus?.status} typeOf={insightStatusType} />,
+  },
+  {
+    id: 'category',
+    header: 'Category',
+    cell: ({ category }) => <ValueText kind="fixed" value={category} none={NONE} />,
+  },
+  {
+    id: 'version',
+    header: 'Kubernetes version',
+    cell: ({ kubernetesVersion }) => <ValueText kind="fixed" value={kubernetesVersion} none={NONE} />,
+  },
+  {
+    id: 'refreshed',
+    header: 'Last refresh',
+    minWidth: 180,
+    cell: ({ lastRefreshTime }) => <DateText date={lastRefreshTime} />,
+  },
+  { id: 'id', header: 'Insight ID', minWidth: 200, cell: ({ id }) => <ValueText kind="name" value={id} /> },
+];
+
+function RefreshStatus({ refresh }: { refresh: InsightsRefresh }) {
+  return (
+    <KeyValuePairs
+      columns={4}
+      minColumnWidth={180}
+      items={[
+        { label: 'Refresh status', value: <StatusText status={refresh.status} typeOf={refreshStatusType} /> },
+        { label: 'Refresh message', value: <ValueText kind="text" value={refresh.message} none={NONE} /> },
+        { label: 'Refresh started', value: <DateText date={refresh.startedAt} /> },
+        { label: 'Refresh ended', value: <DateText date={refresh.endedAt} /> },
+      ]}
+    />
+  );
+}
+
+/** What EKS reports about the cluster, readable whether or not a refresh was ever started. */
+export function Insights({ connection, cluster, refreshes, onResult }: ClusterSectionProps) {
+  const endpoint = connection.engineOrigin;
+  const { name } = cluster;
+  const beginVisit = useVisit(name);
+  const [selected, setSelected] = useState<string>();
+
+  const listing = useInsightListing(endpoint, name);
+  const insight = useInsight(endpoint, name, selected);
+  const status = useInsightsRefresh(endpoint, name);
+  const reload = () => {
+    status.refresh();
+    listing.refresh();
+    insight.refresh();
+  };
+  useRefreshes(refreshes, reload);
+
+  const start = useStartInsightsRefresh(endpoint, name);
+  const unavailable = useUnavailable(OPERATIONS.startInsightsRefresh, start.failure);
+  // The status read before the refresh was accepted is out of date until another read replaces it.
+  const [accepted, setAccepted] = useState<{ refresh: StartedInsightsRefresh; replaces: RefreshRead }>();
+  const shownStatus: EksRead<NonNullable<RefreshRead>> =
+    accepted !== undefined && status.failure === undefined && status.value === accepted.replaces
+      ? { ...status, value: { found: true, value: { startedAt: undefined, endedAt: undefined, ...accepted.refresh } } }
+      : status;
+
+  function handleStart() {
+    const isCurrent = beginVisit();
+    start.submit(undefined, (refresh) => {
+      if (!isCurrent()) return;
+      setAccepted({ refresh, replaces: status.value });
+      onResult([
+        {
+          type: 'success',
+          content: (
+            <>
+              Insight refresh requested for <NameText name={name} />.
+            </>
+          ),
+        },
+      ]);
+    });
+  }
+
+  const rows = listing.items ?? [];
+  return (
+    <Container
+      header={
+        <Header
+          variant="h2"
+          description="Checks of the cluster to read before a version change."
+          actions={
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button iconName="refresh" onClick={reload}>
+                Reload
+              </Button>
+              <Button
+                loading={start.pending}
+                loadingText="Requesting an insight refresh"
+                disabled={unavailable !== undefined}
+                disabledReason={unavailable}
+                onClick={handleStart}
+              >
+                Refresh insights
+              </Button>
+            </SpaceBetween>
+          }
+        >
+          Insights
+        </Header>
+      }
+    >
+      <SpaceBetween size="l">
+        {start.failure !== undefined && (
+          <div role="alert">
+            <WriteRefusal failure={start.failure} title="Could not refresh the insights." />
+          </div>
+        )}
+        <RecordState
+          read={shownStatus}
+          connection={connection}
+          resource="refresh status"
+          clusterName={name}
+          missing="No refresh recorded"
+        >
+          {(refresh) => <RefreshStatus refresh={refresh} />}
+        </RecordState>
+        <Table
+          variant="borderless"
+          ariaLabels={{
+            tableLabel: 'Insights',
+            selectionGroupLabel: 'Choose an insight',
+            itemSelectionLabel: (_selection, row) => `Insight ${row.name ? nameIdentity(row.name) : row.id}`,
+          }}
+          items={rows}
+          trackBy="id"
+          selectionType="single"
+          selectedItems={rows.filter(({ id }) => id === selected)}
+          onSelectionChange={({ detail }) => setSelected(detail.selectedItems[0]?.id)}
+          columnDefinitions={COLUMNS}
+          wrapLines
+          loading={listing.loading}
+          loadingText="Loading insights"
+          empty={
+            <EmptyList
+              listing={listing}
+              connection={connection}
+              things="insights"
+              resource="insight list"
+              none="No insights"
+            />
+          }
+          pagination={<ListPagination listing={listing} of="insights" />}
+        />
+        {selected === undefined ? (
+          rows.length > 0 && <Box color="text-body-secondary">Choose an insight to see its reason and advice.</Box>
+        ) : (
+          <div role="group" aria-label={`Insight ${selected}`}>
+            <SpaceBetween size="m">
+              <Header variant="h3">Selected insight</Header>
+              <RecordState
+                read={insight}
+                connection={connection}
+                resource="insight"
+                clusterName={name}
+                missing={`Insight ${selected} was not found.`}
+              >
+                {(value) => <InsightFields insight={value} />}
+              </RecordState>
+            </SpaceBetween>
+          </div>
+        )}
+      </SpaceBetween>
+    </Container>
+  );
+}
