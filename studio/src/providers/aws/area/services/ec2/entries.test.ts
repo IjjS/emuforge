@@ -15,6 +15,12 @@ const originalLinks = [
   { label: 'Security groups', path: '/aws/ec2/security-groups' },
   { label: 'Key pairs', path: '/aws/ec2/key-pairs' },
 ];
+const addedLinks = [
+  { label: 'Elastic IP addresses', path: '/aws/ec2/addresses' },
+  { label: 'Images (AMIs)', path: '/aws/ec2/images' },
+  { label: 'Launch templates', path: '/aws/ec2/launch-templates' },
+  { label: 'Snapshots', path: '/aws/ec2/snapshots' },
+];
 
 describe("EC2's entries", () => {
   it('follows the area entry rules', () => {
@@ -52,7 +58,7 @@ describe("EC2's entries", () => {
     const builtLinks = ENTRIES.flatMap((group) => group.entries)
       .filter(({ path }) => entryHasScreen(screens, SERVICE, path))
       .map(({ label, path }) => ({ label, path }));
-    expect(builtLinks).toEqual(originalLinks);
+    expect(builtLinks).toEqual([...originalLinks, ...addedLinks]);
   });
 });
 
