@@ -11,6 +11,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { identityOption } from '../../../components/name-identity';
 import { roleChoices, type RoleChoice } from '../../../components/role-choices';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
+import { ValueText } from '../../../components/value-text';
 import type { AddressProtocol, PlatformItem } from '../api';
 import {
   deliveryStreamChoices,
@@ -86,6 +87,8 @@ interface HeldFieldProps<T> {
   placeholder: string;
   lockedBy?: string | undefined;
   value: T | undefined;
+  /** The ARN of the choice made, shown whole below the field: the closed select cuts it where the page is narrow. */
+  chosenArn?: string | undefined;
   onChange: (choice: T) => void;
   errorText: string | undefined;
   selectRef: Ref<SelectProps.Ref>;
@@ -104,6 +107,7 @@ function HeldField<T>({
   placeholder,
   lockedBy,
   value,
+  chosenArn,
   onChange,
   errorText,
   selectRef,
@@ -129,7 +133,12 @@ function HeldField<T>({
   };
 
   return (
-    <FormField label={label} description={description} errorText={errorText}>
+    <FormField
+      label={label}
+      description={description}
+      constraintText={chosenArn === undefined ? undefined : <ValueText kind="address" value={chosenArn} />}
+      errorText={errorText}
+    >
       {unavailable === undefined ? (
         <ChoiceSelect<T>
           source={{ ...source, read }}
@@ -193,6 +202,7 @@ export function ApplicationFields({
         things="platform applications"
         placeholder="Choose a platform application"
         value={application}
+        chosenArn={application?.arn}
         errorText={errors?.application}
         selectRef={applicationRef}
         onChange={(next) => {
@@ -212,6 +222,7 @@ export function ApplicationFields({
         placeholder="Choose a platform endpoint"
         lockedBy={chosen ? undefined : 'a platform application'}
         value={value?.endpoint}
+        chosenArn={value?.endpoint?.arn}
         errorText={errors?.endpoint}
         selectRef={endpointRef}
         onChange={(endpoint) => {
@@ -254,6 +265,7 @@ export function StreamFields({ engineOrigin, connection, value, onChange, errors
         things="roles"
         placeholder="Choose a role"
         value={role}
+        chosenArn={role?.arn}
         errorText={errors?.role}
         selectRef={roleRef}
         onChange={(next) => {

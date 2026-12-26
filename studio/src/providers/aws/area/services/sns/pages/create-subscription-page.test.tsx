@@ -1062,6 +1062,32 @@ describe('Create subscription, a destination with a part missing (issue 546, R2)
   });
 });
 
+describe('Create subscription, the ARN of a choice made (issue 546, critique P3 8)', () => {
+  /** What stands below the select of the field `label`; `undefined` when nothing does. */
+  function belowSelect(label: string) {
+    const field = PAGE.findAllFormFields().find((each) => text(each.findLabel()?.getElement()) === label);
+    return field?.findConstraint()?.getElement().textContent;
+  }
+
+  it('an application, its endpoint and a role → each whole below its closed field once chosen, none before', async () => {
+    holdDestinations();
+    open();
+    await loaded();
+    chooseProtocol('application');
+    expect(belowSelect('Platform application')).toBeUndefined();
+    await chooseIn('Platform application', APPLICATION_ARN);
+    expect(belowSelect('Platform application')).toBe(APPLICATION_ARN);
+    expect(belowSelect('Platform endpoint')).toBeUndefined();
+    await chooseIn('Platform endpoint', PLATFORM_ENDPOINT_ARN);
+    expect(belowSelect('Platform endpoint')).toBe(PLATFORM_ENDPOINT_ARN);
+    chooseProtocol('firehose');
+    expect(belowSelect('Subscription role')).toBeUndefined();
+    await chooseIn('Subscription role', ROLE_ARN);
+    expect(belowSelect('Subscription role')).toBe(ROLE_ARN);
+    expect(selectOf('Subscription role').findDropdown().findOpenDropdown()).toBeNull();
+  });
+});
+
 describe('Create subscription, changes and Cancel (issue 546, R2)', () => {
   it('a stream, its role and a permission choice left for an address → only the address is sent, the dead-letter queue kept', async () => {
     holdDestinations();
