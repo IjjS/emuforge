@@ -181,13 +181,15 @@ async function shownSource(expected: string) {
 }
 
 const openSources = () => act(() => select('Source instance').openDropdown());
+/** The button at the end of the instances, while more of them follow. */
+const loadMore = () => select('Source instance').findDropdownFooter()?.findButton() ?? null;
 const closeSources = () => act(() => select('Source instance').closeDropdown());
 
 async function chooseSource(source: InstanceSource) {
   openSources();
   await shownSource(running.id);
   if (source !== running) {
-    act(() => screen.getByRole('button', { name: 'Load more' }).click());
+    act(() => loadMore()?.click());
     await shownSource(source.id);
   }
   act(() => select('Source instance').selectOptionByValue(source.id));
@@ -215,7 +217,17 @@ function action(name: 'Cancel' | 'Create image') {
 
 const submit = () => act(() => action('Create image').click());
 const cancel = () => act(() => action('Cancel').click());
-const skipReboot = () => screen.getByRole('checkbox', { name: 'Skip reboot' });
+
+function skipReboot() {
+  const found = page
+    .findAllCheckboxes()
+    // The wrapper's label holds the description too.
+    .find((each) => each.findLabel().getElement().textContent.startsWith('Skip reboot'))
+    ?.findNativeInput()
+    .getElement();
+  if (found === undefined) throw new Error('Missing Skip reboot');
+  return found;
+}
 
 async function answerDiscard(answer: 'Keep editing' | 'Discard') {
   await waitFor(() =>
@@ -296,11 +308,11 @@ describe('source choice', () => {
     const option = (source: InstanceSource) =>
       select('Source instance').findDropdown().findOptionByValue(source.id)?.getElement();
     expect(option(running)).toHaveTextContent('web · running · t3.micro');
-    act(() => screen.getByRole('button', { name: 'Load more' }).click());
+    act(() => loadMore()?.click());
     await shownSource(stopped.id);
     expect(listInstanceSources).toHaveBeenLastCalledWith(endpoint, 'page-two', signal);
     expect(option(stopped)).toHaveTextContent('stopped · t3.nano');
-    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    expect(loadMore()).toBeNull();
   });
 
   it('says there are no instances, then offers one made outside, which a late first answer does not replace', async () => {
@@ -308,7 +320,9 @@ describe('source choice', () => {
     vi.mocked(listInstanceSources).mockResolvedValueOnce({ items: [] }).mockReturnValueOnce(early.promise);
     await open();
     openSources();
-    expect(await screen.findByText('No instances found.')).toBeVisible();
+    await waitFor(() =>
+      expect(select('Source instance').findDropdown().getElement()).toHaveTextContent('No instances found.'),
+    );
     closeSources();
     openSources();
     await waitFor(() => expect(listInstanceSources).toHaveBeenCalledTimes(2));
@@ -354,14 +368,79 @@ describe('source choice', () => {
       { kind: 'emulator-did-not-answer', operation: 'DescribeInstances', message: 'timed out' },
       'The emulator did not answer',
     ],
-    ['a 501', { kind: 'not-implemented', operation: 'DescribeInstances' }, '501 Not Implemented for DescribeInstances'],
   ])('shows the reason of %s and reads again on Retry', async (_name, failure, text) => {
     vi.mocked(listInstanceSources).mockRejectedValueOnce(refusal(failure));
     await open();
     openSources();
     await waitFor(() => expect(select('Source instance').findStatusIndicator()?.getElement()).toHaveTextContent(text));
+    expect(unavailableSource()).toBeUndefined();
     act(() => select('Source instance').findErrorRecoveryButton()?.click());
     await shownSource(running.id);
+  });
+
+  const lacksInstances = () => refusal({ kind: 'not-implemented', operation: 'DescribeInstances' });
+  /** The state under the field, there whether its list is open or closed. */
+  const unavailableSource = () =>
+    field('Source instance')
+      .findControl()
+      ?.findAllStatusIndicators()
+      .find((each) => each.getElement().textContent === 'Not implemented by the emulator');
+
+  /** The field says why it reads no more, and opening it again sends nothing and shows what `settled` expects. */
+  async function expectNoMoreSources(settled: () => void) {
+    const reads = vi.mocked(listInstanceSources).mock.calls.length;
+    for (let opening = 0; opening < 2; opening += 1) {
+      closeSources();
+      expect(unavailableSource()).toBeDefined();
+      expect(field('Source instance').findControl()?.getElement()).toHaveTextContent(
+        '501 Not Implemented for DescribeInstances',
+      );
+      openSources();
+      await waitFor(settled);
+      expect(select('Source instance').findErrorRecoveryButton()).toBeNull();
+      expect(loadMore()).toBeNull();
+    }
+    expect(listInstanceSources).toHaveBeenCalledTimes(reads);
+  }
+
+  it('names DescribeInstances answered 501, offers no Retry and reads nothing more on reopening', async () => {
+    vi.mocked(listInstanceSources).mockRejectedValue(lacksInstances());
+    await open();
+    enter('Name', 'copy');
+    openSources();
+    await waitFor(() => expect(unavailableSource()).toBeDefined());
+    await expectNoMoreSources(() =>
+      expect(select('Source instance').findDropdown().getElement()).toHaveTextContent(
+        'Not implemented by the emulator. The emulator answered 501 Not Implemented for DescribeInstances.',
+      ),
+    );
+    expect(listInstanceSources).toHaveBeenCalledExactlyOnceWith(endpoint, undefined, signal);
+    closeSources();
+    submit();
+    expect(field('Source instance').findError()?.getElement()).toHaveTextContent('Choose an instance.');
+    expect(input('Name').getInputValue()).toBe('copy');
+    expect(createImage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the instances read before a further page is answered 501, and creates from one of them', async () => {
+    vi.mocked(listInstanceSources)
+      .mockResolvedValueOnce({ items: [running], next: 'page-two' })
+      .mockRejectedValue(lacksInstances());
+    await open();
+    openSources();
+    await shownSource(running.id);
+    act(() => loadMore()?.click());
+    await waitFor(() => expect(unavailableSource()).toBeDefined());
+    await expectNoMoreSources(() =>
+      expect(select('Source instance').findDropdown().findOptionByValue(running.id)).not.toBeNull(),
+    );
+    act(() => select('Source instance').selectOptionByValue(running.id));
+    expect(devices()).toEqual(['/dev/sdf', '/dev/xvda, root device']);
+    enter('Name', 'copy');
+    submit();
+    await landed();
+    expect(createImage).toHaveBeenCalledExactlyOnceWith(endpoint, { instanceId: running.id, name: 'copy' }, signal);
+    expect(vi.mocked(listInstanceSources).mock.calls.map(([, token]) => token)).toEqual([undefined, 'page-two']);
   });
 });
 
@@ -547,6 +626,58 @@ describe('create image', () => {
     },
   );
 
+  it('forgets the name filter, the page and its token of the list it was opened from', async () => {
+    const older = (name: string): CatalogueImage => ({ ...created, id: `ami-${name}`, name });
+    let held = [older('older-one'), older('older-two')];
+    // Two pages of one image under a filter, as the emulator pages; everything on one page without it.
+    vi.mocked(listImageCatalogue).mockImplementation((_endpoint, { name }, token) => {
+      if (name === undefined) return Promise.resolve({ items: held });
+      const matches = held.filter((image) => image.name?.includes(name.replaceAll('*', '')));
+      return Promise.resolve(
+        token === undefined ? { items: matches.slice(0, 1), next: 'page-two' } : { items: matches.slice(1) },
+      );
+    });
+    vi.mocked(createImage).mockImplementation(() => {
+      held = [created, ...held];
+      return Promise.resolve(id);
+    });
+    const router = await open();
+    await act(() => router.navigate(`${list}?owner=self`));
+    await landed('ami-older-one');
+    const filter = () => page.findTable()?.findFilterSlot()?.findTextFilter()?.findInput();
+    const lastRead = () => vi.mocked(listImageCatalogue).mock.lastCall?.slice(0, 3);
+    act(() => filter()?.setInputValue('older'));
+    await waitFor(() => expect(lastRead()).toEqual([endpoint, { owner: 'self', name: '*older*' }, undefined]));
+    await landed('ami-older-one');
+    act(() => page.findTable()?.findPagination()?.findNextPageButton().click());
+    await landed('ami-older-two');
+    expect(lastRead()).toEqual([endpoint, { owner: 'self', name: '*older*' }, 'page-two']);
+
+    const link = page
+      .findTable()
+      ?.findHeaderSlot()
+      ?.findHeader()
+      ?.findActions()
+      ?.findAllButtons()
+      .find((each) => each.getElement().textContent === 'Create image from an instance');
+    act(() => link?.click());
+    await waitFor(() => input('Name'));
+    await chooseSource(running);
+    enter('Name', 'copy');
+    const before = vi.mocked(listImageCatalogue).mock.calls.length;
+    submit();
+    await landed();
+    const after = vi.mocked(listImageCatalogue).mock.calls.slice(before);
+    expect(after[0]).toEqual([endpoint, { owner: 'self' }, undefined, signal]);
+    for (const read of after) expect(read).toEqual(after[0]);
+    expect(router.state.location).toMatchObject({ pathname: list, search: '?owner=self' });
+    expect(filter()?.getInputValue()).toBe('');
+    expect(page.findSegmentedControl()?.findSelectedSegment()?.getElement()).toHaveTextContent('My images');
+    expect(page.findTable()?.findPagination()?.findCurrentPage().getElement()).toHaveTextContent('1');
+    expect(page.findTable()?.findRows()).toHaveLength(3);
+    expect(successText()).toBe(`Created image ${id}.`);
+  });
+
   it('leads to fresh images, snapshots, snapshot and image choices and console output of the source', async () => {
     let done = false;
     const older = { id: 'snap-older', tags: [] };
@@ -572,7 +703,7 @@ describe('create image', () => {
       const forVolume = await offeredNow('Snapshot - optional', listVolumeSnapshots);
       await go('images/register');
       await waitFor(() => input('Root device name'));
-      act(() => screen.getByRole('radio', { name: 'EBS' }).click());
+      act(() => field('Root device type').findControl()?.findRadioGroup()?.findInputByValue('ebs')?.click());
       const forImage = await offeredNow('Snapshot', listVolumeSnapshots);
       await go('instances/launch');
       const forLaunch = await offeredNow('Image', listImageChoices);
@@ -655,7 +786,8 @@ describe('create image', () => {
       'Keep the volume',
     );
     expect(tagValues('snapshot')).toEqual(['env', 'dev']);
-    expect(action('Create image').getElement().hasAttribute('disabled')).toBe(!sendable);
+    expect(action('Create image').isDisabled()).toBe(!sendable);
+    if (!sendable) submit();
     expect(createImage).toHaveBeenCalledTimes(1);
   });
 });

@@ -14,7 +14,6 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
 import {
   actionFailureItem,
-  ReadFailure,
   readFailureState,
   useAnnouncer,
   type ReadFailureState,
@@ -25,6 +24,8 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, noEndpoint, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { Ec2ReadButton, Ec2ReadFailure } from '../components/ec2-read-action';
+import { unavailableRead, unavailableReason } from '../components/ec2-read-unavailable';
 import { ImageDeregisterDialog } from '../components/image-deregister-dialog';
 import { ImageDetails } from '../components/image-details';
 import { NONE } from '../format';
@@ -112,7 +113,8 @@ function listFailure(failure: RequestFailure, connection: AreaConnection): ReadF
 
 /**
  * `/aws/ec2/images`. A failed read, or a list shown while the connection was not connected, is read again by itself
- * once the connection is connected again.
+ * once the connection is connected again. After a 501 nothing on the page asks for the images again until a lost
+ * connection is back.
  */
 export function ImageListPage({ connection }: ScreenPageProps) {
   useShowsResources(IMAGES_WORD);
@@ -138,10 +140,15 @@ export function ImageListPage({ connection }: ScreenPageProps) {
   const [unavailable, setUnavailable] = useState(false);
   const inFlight = useRef(false);
 
-  const failure = listing.failure && listFailure(listing.failure, connection);
+  const readFailure = listing.failure && {
+    failure: listing.failure,
+    state: listFailure(listing.failure, connection),
+  };
+  // A scope, a name and a page are each another `DescribeImages`.
+  const unreadable = unavailableRead(listing.failure);
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
-  const failureLine = failure?.firstText;
+  const failureLine = readFailure?.state.firstText;
   const [seenFailureLine, setSeenFailureLine] = useState<string>();
   const connected = connection.result?.kind === 'connected';
   const [seenConnected, setSeenConnected] = useState(connected);
@@ -156,7 +163,7 @@ export function ImageListPage({ connection }: ScreenPageProps) {
   }
   if (connected !== seenConnected) {
     setSeenConnected(connected);
-    if (connected && (listing.failure !== undefined || wasDown)) {
+    if (connected && ((listing.failure !== undefined && unreadable === undefined) || wasDown)) {
       setWasDown(false);
       refresh();
     }
@@ -209,8 +216,8 @@ export function ImageListPage({ connection }: ScreenPageProps) {
   };
 
   let empty: ReactNode;
-  if (failure !== undefined) {
-    empty = <ReadFailure state={failure} onRetry={refresh} />;
+  if (readFailure !== undefined) {
+    empty = <Ec2ReadFailure {...readFailure} onRetry={refresh} />;
   } else {
     let text = 'No images found.';
     if (listing.pastEnd) text = 'No more images.';
@@ -263,17 +270,24 @@ export function ImageListPage({ connection }: ScreenPageProps) {
             <SegmentedControl
               label="Owner"
               selectedId={own ? OWN_IMAGES : ALL_IMAGES}
-              options={SCOPES}
+              options={
+                unreadable === undefined
+                  ? SCOPES
+                  : SCOPES.map((scope) => ({ ...scope, disabled: true, disabledReason: unavailableReason(unreadable) }))
+              }
               onChange={({ detail }) => handleScope(detail.selectedId)}
             />
             <TextFilter
               filteringText={nameText}
+              disabled={unreadable !== undefined}
               filteringPlaceholder="Filter by name"
               filteringAriaLabel="Filter by name"
               filteringClearAriaLabel="Clear the name filter"
               onChange={({ detail }) => setNameText(detail.filteringText)}
               onDelayedChange={({ detail }) => {
-                if (detail.filteringText !== name) changeName(detail.filteringText);
+                // Text typed just before a 501 arrives here after it.
+                if (unreadable !== undefined) setNameText(name);
+                else if (detail.filteringText !== name) changeName(detail.filteringText);
               }}
             />
           </SpaceBetween>
@@ -284,7 +298,13 @@ export function ImageListPage({ connection }: ScreenPageProps) {
             description="The name filter is case-sensitive. Use * to match any number of characters."
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" loading={listing.loading} onClick={refresh} />
+                <Ec2ReadButton
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  loading={listing.loading}
+                  failure={listing.failure}
+                  onRead={refresh}
+                />
                 {own && (
                   <Button
                     disabled={blocked !== undefined}
@@ -314,7 +334,7 @@ export function ImageListPage({ connection }: ScreenPageProps) {
             currentPageIndex={listing.currentPage}
             pagesCount={listing.pagesCount}
             openEnd={listing.openEnd}
-            disabled={listing.loading}
+            disabled={listing.loading || unreadable !== undefined}
             ariaLabels={{
               nextPageLabel: 'Next page',
               previousPageLabel: 'Previous page',

@@ -1,3 +1,4 @@
+import Box from '@cloudscape-design/components/box';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
@@ -8,11 +9,11 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
-import { ChoiceSelect } from '../../../components/choice-select';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import type { ScreenPageProps } from '../../../screens';
+import { Ec2ReadSelect } from '../components/ec2-read-choice';
 import { ImageForm } from '../components/image-form';
 import { ImageOptionSelect } from '../components/image-option-select';
 import { IMAGE_OPERATIONS, registerImage } from '../image-api';
@@ -156,65 +157,70 @@ export function RegisterImagePage({ connection }: ScreenPageProps) {
               onChange={({ detail }) => change({ rootDeviceName: detail.value })}
             />
           </FormField>
-          <FormField label="Root device type">
-            <RadioGroup
-              value={settings.rootType}
-              items={ROOT_TYPES.map((item) => ({ ...item, disabled: pending }))}
-              onChange={({ detail }) => change({ rootType: detail.value as RootType })}
-            />
-          </FormField>
-          {settings.rootType === 'ebs' && (
-            <SpaceBetween size="l">
-              <FormField label="Snapshot">
-                <ChoiceSelect
-                  source={imageSnapshotChoices(engineOrigin)}
-                  connection={connection}
-                  things="snapshots"
-                  none="No snapshots found."
-                  ariaLabel="Snapshot"
-                  fixed="No snapshot"
-                  fixedDescription="Leave the snapshot out of the request and enter a size."
-                  triggerVariant="option"
-                  held={pending ? REGISTERING : undefined}
-                  value={settings.snapshot}
-                  onChange={(snapshot) => change({ snapshot })}
-                />
-              </FormField>
-              <FormField
-                label={settings.snapshot === undefined ? 'Size (GiB)' : 'Size (GiB) - optional'}
-                constraintText={
-                  settings.snapshot === undefined
-                    ? 'Enter a whole number.'
-                    : 'Enter a whole number. Leave size empty to use the snapshot size.'
-                }
-                errorText={shown.size}
-              >
-                <Input
-                  ref={sizeRef}
-                  value={settings.size}
-                  inputMode="numeric"
-                  disabled={pending}
-                  onChange={({ detail }) => change({ size: detail.value })}
-                />
-              </FormField>
-              <FormField label="Volume type - optional">
-                <ImageOptionSelect
-                  options={ROOT_VOLUME_TYPE_OPTIONS}
-                  value={settings.volumeType}
-                  disabled={pending}
-                  onChange={(volumeType) => change({ volumeType })}
-                />
-              </FormField>
-              <FormField label="When a launched instance terminates - optional">
-                <ImageOptionSelect
-                  options={DELETION_OPTIONS}
-                  value={settings.deletion}
-                  disabled={pending}
-                  onChange={(deletion) => change({ deletion })}
-                />
-              </FormField>
-            </SpaceBetween>
-          )}
+          <div>
+            <FormField label="Root device type">
+              <RadioGroup
+                value={settings.rootType}
+                items={ROOT_TYPES.map((item) => ({ ...item, disabled: pending }))}
+                onChange={({ detail }) => change({ rootType: detail.value as RootType })}
+              />
+            </FormField>
+            {/* Hidden, not removed: snapshots answered with 501 stay unavailable when EBS is chosen again. */}
+            <div hidden={settings.rootType !== 'ebs'}>
+              <Box padding={{ top: 'l' }}>
+                <SpaceBetween size="l">
+                  <FormField label="Snapshot">
+                    <Ec2ReadSelect
+                      source={imageSnapshotChoices(engineOrigin)}
+                      connection={connection}
+                      things="snapshots"
+                      none="No snapshots found."
+                      ariaLabel="Snapshot"
+                      fixed="No snapshot"
+                      fixedDescription="Leave the snapshot out of the request and enter a size."
+                      triggerVariant="option"
+                      held={pending ? REGISTERING : undefined}
+                      value={settings.snapshot}
+                      onChange={(snapshot) => change({ snapshot })}
+                    />
+                  </FormField>
+                  <FormField
+                    label={settings.snapshot === undefined ? 'Size (GiB)' : 'Size (GiB) - optional'}
+                    constraintText={
+                      settings.snapshot === undefined
+                        ? 'Enter a whole number.'
+                        : 'Enter a whole number. Leave size empty to use the snapshot size.'
+                    }
+                    errorText={shown.size}
+                  >
+                    <Input
+                      ref={sizeRef}
+                      value={settings.size}
+                      inputMode="numeric"
+                      disabled={pending}
+                      onChange={({ detail }) => change({ size: detail.value })}
+                    />
+                  </FormField>
+                  <FormField label="Volume type - optional">
+                    <ImageOptionSelect
+                      options={ROOT_VOLUME_TYPE_OPTIONS}
+                      value={settings.volumeType}
+                      disabled={pending}
+                      onChange={(volumeType) => change({ volumeType })}
+                    />
+                  </FormField>
+                  <FormField label="When a launched instance terminates - optional">
+                    <ImageOptionSelect
+                      options={DELETION_OPTIONS}
+                      value={settings.deletion}
+                      disabled={pending}
+                      onChange={(deletion) => change({ deletion })}
+                    />
+                  </FormField>
+                </SpaceBetween>
+              </Box>
+            </div>
+          </div>
         </SpaceBetween>
       </Container>
       <Container

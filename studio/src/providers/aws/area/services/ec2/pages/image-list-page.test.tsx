@@ -93,7 +93,7 @@ function ConnectedArea() {
   return <Area connection={useContext(Connection)} />;
 }
 
-function open(at = list) {
+function open(at = list, start = connected) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <ConnectedArea /> }], { initialEntries: [at] });
   const client = new QueryClient();
   const tree = (connection: AreaConnection) => (
@@ -103,7 +103,7 @@ function open(at = list) {
       </QueryClientProvider>
     </Connection>
   );
-  const view = render(tree(connected));
+  const view = render(tree(start));
   return { router, connect: (connection: AreaConnection) => view.rerender(tree(connection)) };
 }
 
@@ -461,18 +461,116 @@ describe('image catalogue', () => {
       { kind: 'emulator-did-not-answer', operation: 'DescribeImages', message: 'timed out' },
       ['The emulator did not answer', 'timed out'],
     ],
-    [
-      'a 501',
-      { kind: 'not-implemented', operation: 'DescribeImages' },
-      ['Not implemented by the emulator', '501 Not Implemented for DescribeImages'],
-    ],
   ])('says what stopped the read after %s and shows the images on Retry', async (_name, failure, texts) => {
     vi.mocked(listImageCatalogue).mockRejectedValueOnce(refusal(failure));
     open();
     await waitFor(() => expect(empty()?.findButton()?.getElement()).toHaveTextContent('Retry'));
     for (const text of texts) expect(empty()?.getElement()).toHaveTextContent(text);
+    expect(headerAction('Refresh').isDisabled()).toBe(false);
+    expect(filterText()?.isDisabled()).toBe(false);
     act(() => empty()?.findButton()?.click());
     await expectIds([shared.id, own.id]);
+  });
+
+  const lacksImages = () => refusal({ kind: 'not-implemented', operation: 'DescribeImages' });
+  const refusedList = () => waitFor(() => expect(empty()?.findButton()?.getElement()).toHaveTextContent('Retry'));
+
+  /** Every control that would ask for images again is unavailable and, used, sends nothing. */
+  async function expectNoMoreReads() {
+    const reads = vi.mocked(listImageCatalogue).mock.calls.length;
+    const scope = isOwnScope();
+    const text = filterText()?.getInputValue();
+    const reason = '501 Not Implemented for DescribeImages';
+    expect(empty()?.findStatusIndicator()?.getElement()).toHaveTextContent('Not implemented by the emulator');
+    expect(empty()?.getElement()).toHaveTextContent(reason);
+    const retry = empty()?.findButton();
+    expect(retry?.getElement()).toHaveTextContent('Retry');
+    for (const button of [retry, headerAction('Refresh')]) {
+      expect(button?.isDisabled()).toBe(true);
+      act(() => button?.focus());
+      expect(button?.findDisabledReason()?.getElement()).toHaveTextContent(reason);
+      act(() => button?.click());
+    }
+    for (const id of ['all', 'self'] as const) {
+      const segment = scopes().findSegmentById(id);
+      expect(segment?.getElement()).toHaveAttribute('aria-disabled', 'true');
+      act(() => segment?.focus());
+      expect(segment?.findDisabledReason()?.getElement()).toHaveTextContent(reason);
+      chooseScope(id);
+    }
+    expect(filterText()?.isDisabled()).toBe(true);
+    for (const direction of ['previous', 'next'] as const) {
+      expect(pageButton(direction).getElement()).toHaveAttribute('aria-disabled', 'true');
+      act(() => pageButton(direction).click());
+    }
+    await act(() => Promise.resolve());
+    expect(listImageCatalogue).toHaveBeenCalledTimes(reads);
+    expect(isOwnScope()).toBe(scope);
+    expect(filterText()?.getInputValue()).toBe(text);
+  }
+
+  it.each([
+    ['all images', list, {}],
+    ['my images', mine, { owner: 'self' }],
+  ])('names DescribeImages answered 501 for %s and makes every control that reads unavailable', async (_, at, sent) => {
+    vi.mocked(listImageCatalogue).mockRejectedValue(lacksImages());
+    open(at);
+    await refusedList();
+    await expectNoMoreReads();
+    expect(listImageCatalogue).toHaveBeenCalledExactlyOnceWith(endpoint, sent, undefined, signal);
+    expect(headerAction('Register image').isDisabled()).toBe(false);
+    expect(headerAction('Create image from an instance').isDisabled()).toBe(false);
+  });
+
+  it.each<[string, () => void, unknown[]]>([
+    ['another scope', () => chooseScope('self'), [endpoint, { owner: 'self' }, undefined]],
+    ['a name', () => filterBy('web'), [endpoint, { name: '*web*' }, undefined]],
+    ['a further page', () => act(() => pageButton('next').click()), [endpoint, {}, 'page-two']],
+    ['a refresh', () => act(() => headerAction('Refresh').click()), [endpoint, {}, undefined]],
+  ])('does the same when %s is answered 501', async (_name, change, sent) => {
+    vi.mocked(listImageCatalogue)
+      .mockResolvedValueOnce({ items: [own], next: 'page-two' })
+      .mockRejectedValue(lacksImages());
+    open();
+    await expectIds([own.id]);
+    change();
+    await refusedList();
+    await expectNoMoreReads();
+    expect(listImageCatalogue).toHaveBeenCalledTimes(2);
+    expect(lastRead()).toEqual(sent);
+  });
+
+  it('sends no name that was still being typed when the 501 arrived', async () => {
+    const read = deferred<Awaited<ReturnType<typeof listImageCatalogue>>>();
+    vi.mocked(listImageCatalogue).mockReturnValueOnce(read.promise);
+    open();
+    await waitFor(() => expect(listImageCatalogue).toHaveBeenCalledOnce());
+    filterBy('web');
+    await act(async () => read.reject(lacksImages()));
+    await refusedList();
+    expect(filterText()?.getInputValue()).toBe('web');
+    // The field reports a typed text after a pause; the text goes back once it has.
+    await waitFor(() => expect(filterText()?.getInputValue()).toBe(''));
+    await expectNoMoreReads();
+    expect(listImageCatalogue).toHaveBeenCalledOnce();
+  });
+
+  it('does not read a 501 again when the connection is first known, but does after a lost one', async () => {
+    vi.mocked(listImageCatalogue).mockRejectedValue(lacksImages());
+    const { connect } = open(mine, { engineOrigin: endpoint, result: undefined });
+    await refusedList();
+    connect(connected);
+    await expectNoMoreReads();
+    expect(listImageCatalogue).toHaveBeenCalledOnce();
+    vi.mocked(listImageCatalogue).mockResolvedValue({ items: [own] });
+    connect({ engineOrigin: endpoint, result: { kind: 'engine-unreachable', checkedAt: 1, lastEmulatorPort: 9311 } });
+    expect(listImageCatalogue).toHaveBeenCalledOnce();
+    connect(connected);
+    await expectIds([own.id]);
+    expect(headerAction('Refresh').isDisabled()).toBe(false);
+    expect(filterText()?.isDisabled()).toBe(false);
+    chooseScope('all');
+    await waitFor(() => expect(lastRead()).toEqual([endpoint, {}, undefined]));
   });
 });
 
@@ -613,6 +711,10 @@ describe('deregister image', () => {
     );
     expect(page.findModal()).toBeNull();
     expect(ids()).toEqual([own.id, other.id]);
-    expect(headerAction('Deregister image').getElement()).toHaveAttribute('aria-disabled', 'true');
+    const action = headerAction('Deregister image');
+    expect(action.getElement()).toHaveAttribute('aria-disabled', 'true');
+    act(() => action.click());
+    expect(page.findModal()).toBeNull();
+    expect(deregisterImage).toHaveBeenCalledOnce();
   });
 });
