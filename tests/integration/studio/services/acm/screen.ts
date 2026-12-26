@@ -21,10 +21,19 @@ export async function inspect(page: Page, arn: string) {
   await row.getByRole('link', { name: id(arn) }).click();
   await detail(page, arn);
 }
+// The write can succeed even when Studio fails to show its receipt.
+export function ownDomain(g: Given, name: string) {
+  g.own(async () => {
+    for (const certificate of await g.inventory()) {
+      if (certificate.DomainName === name) {
+        await g.acm.deleteCertificate({ CertificateArn: certificate.CertificateArn! });
+      }
+    }
+  });
+}
 export async function receipt(page: Page, g: Given, name: string) {
   await expect(flash(page)).toBeVisible();
   const matches = (await g.inventory()).filter((r) => r.DomainName === name);
-  for (const r of matches) g.hold(r.CertificateArn!);
   expect(matches).toHaveLength(1);
   const arn = matches[0]!.CertificateArn!;
   const { row } = await item(page, arn);
@@ -36,8 +45,9 @@ export async function receipt(page: Page, g: Given, name: string) {
   return g.detail(arn);
 }
 export async function tag(page: Page, key: string, value: string) {
-  const tags = page
-    .locator(ui.findTable().findRows().toSelector())
-    .filter({ has: page.getByRole('button', { name: 'Remove tag ' + key }) });
-  await expect(tags).toContainText(value);
+  // Tags is the detail page's only Cloudscape table. Validations use ARIA rows.
+  const tags = table(page);
+  const byKey = await rowReading(tags, 1, key);
+  const byValue = await rowReading(tags, 2, value);
+  await expect(byKey.row.and(byValue.row)).toBeVisible();
 }

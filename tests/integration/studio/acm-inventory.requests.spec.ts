@@ -14,25 +14,30 @@ async function certificates(g: Fixture, mode: string, more: boolean) {
     const name = g.name() + '.' + suffix;
     wanted.push(await g.imported(name, tags, false, common || inventory ? name : text));
   }
+  const search = (value: string, token?: string) => {
+    const filter = common
+      ? { Subject: { CommonName: { Value: value, ComparisonOperator: 'CONTAINS' as const } } }
+      : { SubjectAlternativeName: { DnsName: { Value: value, ComparisonOperator: 'EQUALS' as const } } };
+    return {
+      FilterStatement: { Filter: { X509AttributeFilter: filter } },
+      MaxResults: 10,
+      ...(token !== undefined && { NextToken: token }),
+    };
+  };
   const read = async (value: string, t?: string) => {
     const input = inventory ? g.api.inventoryInput(t) : g.api.searchInput({ mode, text: value }, t);
     const answer = await g.call(inventory ? 'listCertificates' : 'searchCertificates', input);
+    if (inventory) g.wire('ListCertificates', { Includes: {}, MaxItems: 10, ...(t !== undefined && { NextToken: t }) });
+    else g.wire('SearchCertificates', search(value, t));
     return {
       items: inventory ? answer.CertificateSummaryList.map(g.api.inventoryRow) : answer.Results.map(g.api.searchRow),
       next: answer.NextToken,
     };
   };
   const direct = async (value: string, NextToken?: string) => {
-    const filter = common
-      ? { Subject: { CommonName: { Value: value, ComparisonOperator: 'CONTAINS' as const } } }
-      : { SubjectAlternativeName: { DnsName: { Value: value, ComparisonOperator: 'EQUALS' as const } } };
     const p = inventory
       ? await g.acm.listCertificates({ Includes: {}, MaxItems: 10, NextToken })
-      : await g.acm.searchCertificates({
-          FilterStatement: { Filter: { X509AttributeFilter: filter } },
-          MaxResults: 10,
-          NextToken,
-        });
+      : await g.acm.searchCertificates(search(value, NextToken));
     const items = (
       ('CertificateSummaryList' in p ? p.CertificateSummaryList : 'Results' in p ? p.Results : []) ?? []
     ).map((r: any) => {

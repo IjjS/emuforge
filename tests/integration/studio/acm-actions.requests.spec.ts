@@ -34,6 +34,16 @@ async function resend(g: Fixture, stale: boolean) {
   g.wire('ResendValidationEmail', input);
   if (stale) return absent(g.detail(CertificateArn));
   const after = (await g.detail(CertificateArn)).DomainValidationOptions![0]!;
+  const reference = await g.request(Domain, { ValidationMethod: 'EMAIL' });
+  expect(reference).not.toBe(CertificateArn);
+  await until(
+    () => g.detail(reference),
+    (d) => !!d.DomainValidationOptions?.[0]?.ValidationEmails?.length,
+  );
+  await g.acm.resendValidationEmail({ ...input, CertificateArn: reference });
+  const expected = (await g.detail(reference)).DomainValidationOptions![0]!;
+  expect(after.ValidationDomain).toBe(expected.ValidationDomain);
+  expect(after.ValidationEmails).toEqual(expected.ValidationEmails);
   expect(after.ValidationDomain).toBe(ValidationDomain);
   expect(after.ValidationEmails).not.toEqual(before.DomainValidationOptions![0]!.ValidationEmails);
   expect(after.ValidationEmails?.some((e) => e.endsWith('@' + ValidationDomain))).toBe(true);

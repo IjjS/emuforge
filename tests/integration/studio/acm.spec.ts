@@ -2,7 +2,21 @@ import { expect, startStack, test } from './support';
 import { modalDialog } from './support/service-screens';
 import { openSelect, formField } from './support/form-choices';
 import { given, pem } from './services/acm/direct';
-import { button, flash, id, input, inspect, item, list, main, receipt, table, tag, ui } from './services/acm/screen';
+import {
+  button,
+  flash,
+  id,
+  input,
+  inspect,
+  item,
+  list,
+  main,
+  ownDomain,
+  receipt,
+  table,
+  tag,
+  ui,
+} from './services/acm/screen';
 
 test('studio.acm-list-certificates', async ({ ctx, page }) => {
   await startStack(ctx);
@@ -16,8 +30,15 @@ test('studio.acm-list-certificates', async ({ ctx, page }) => {
   const d = await g.detail(CertificateArn),
     v = d.DomainValidationOptions![0]!;
   const validations = page.getByRole('table', { name: 'Domain validations' });
-  for (const value of [v.DomainName, v.ValidationMethod, v.ResourceRecord!.Name, v.ResourceRecord!.Value])
-    await expect(validations).toContainText(value!);
+  const row = validations
+    .getByRole('row')
+    .filter({ has: page.getByRole('rowheader', { name: v.DomainName!, exact: true }) });
+  const cells = row.getByRole('cell');
+  await expect(cells.nth(2)).toHaveAccessibleName(v.ValidationMethod!);
+  const record = v.ResourceRecord!;
+  await expect(cells.nth(3)).toHaveText(
+    'Record name' + record.Name + 'Record type' + record.Type + 'Record value' + record.Value,
+  );
   await g.acm.addTagsToCertificate({ CertificateArn, Tags: [{ Key: 'team', Value: g.name() }] });
   const changed = (await g.certTags(CertificateArn))[0]!;
   await button(page, 'Refresh').click();
@@ -34,6 +55,7 @@ test('studio.acm-request-certificate', async ({ ctx, page }) => {
   await button(page, 'Add name').click();
   await input(page, 'Additional name 1').fill(other);
   await (await openSelect(formField(main(page), 'Validation method - optional'))).choose('DNS');
+  ownDomain(g, name);
   await button(page, 'Request certificate').click();
   const d = await receipt(page, g, name);
   expect(d.DomainName).toBe(name);
@@ -56,6 +78,7 @@ test('studio.acm-import-certificate', async ({ ctx, page }) => {
   } catch {
     throw Error('Could not enter private key');
   }
+  ownDomain(g, name);
   await button(page, 'Import certificate').click();
   const d = await receipt(page, g, name);
   expect(d.ImportedAt).toBeTruthy();

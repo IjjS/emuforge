@@ -71,6 +71,7 @@ async function update(g: Fixture, contact?: string, algorithms?: string[]) {
 }
 async function accounts(g: Fixture, more: boolean) {
   const parent = await g.endpoint();
+  const control = await registerAccount(g, await g.endpoint());
   const urls = [];
   for (let i = 0; i < (more ? 11 : 2); i++) urls.push((await registerAccount(g, parent)).url);
   const items = await pages(
@@ -81,6 +82,7 @@ async function accounts(g: Fixture, more: boolean) {
       return { items: r.AcmeAccounts!.map((a) => ({ url: a.AccountUrl, status: a.Status })), next: r.NextToken };
     },
   );
+  expect(items.map((a) => a.url)).not.toContain(control.url);
   expect(items.map((a) => a.url).sort()).toEqual(urls.sort());
 }
 async function account(g: Fixture) {
