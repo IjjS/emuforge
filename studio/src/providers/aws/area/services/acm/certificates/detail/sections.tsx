@@ -1,19 +1,19 @@
-import type { CertificateDetail, Tag } from '@aws-sdk/client-acm';
+import type { CertificateDetail } from '@aws-sdk/client-acm';
 import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs, { type KeyValuePairsProps } from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Table from '@cloudscape-design/components/table';
 import type { ReactNode } from 'react';
 
 import { CopyValue } from '../../../../components/copy-value';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { creationDateText } from '../../../../components/format-date';
-import { NameText } from '../../../../components/name-text';
 import { ValueText, type ValueKind } from '../../../../components/value-text';
-import { AcmReadFailure } from '../../shared/read-failure';
-import { describedValidationRow } from './api';
+import type { TagOperations } from '../../shared/tags/tag-dialogs';
+import { TagsSection, type TagEditing } from '../../shared/tags/tags-section';
+import { ACTION_OPERATIONS, addTagsToCertificate, removeTagsFromCertificate } from '../actions/api';
+import { describedValidationRow, DETAIL_OPERATIONS, listTagsForCertificate } from './api';
 import type { useCertificateTags } from './queries';
 import { RenewalValidations } from './validations';
 
@@ -201,44 +201,28 @@ export function CertificateRenewal({ certificate }: { certificate: CertificateDe
   );
 }
 
+const TAG_OPERATIONS: TagOperations = {
+  read: { operation: DETAIL_OPERATIONS.tags, send: listTagsForCertificate },
+  save: { operation: ACTION_OPERATIONS.addTags, send: addTagsToCertificate },
+  remove: { operation: ACTION_OPERATIONS.removeTags, send: removeTagsFromCertificate },
+};
+
 export function CertificateTags({
   read,
   connection,
+  editing,
 }: {
   read: ReturnType<typeof useCertificateTags>;
   connection: AreaConnection;
+  /** Left out, the tags are only shown. */
+  editing?: Omit<TagEditing, 'operations'>;
 }) {
   return (
-    <Table<Tag>
-      ariaLabels={{ tableLabel: 'Tags' }}
-      header={<Header variant="h2">Tags</Header>}
-      items={read.value ?? []}
-      wrapLines
-      loading={read.value === undefined && read.failure === undefined}
-      loadingText="Loading tags…"
-      empty={
-        read.failure === undefined ? (
-          <Box textAlign="center" color="inherit">
-            No tags for this certificate.
-          </Box>
-        ) : (
-          <AcmReadFailure failure={read.failure} connection={connection} resource="tags" onRetry={read.refresh} />
-        )
-      }
-      columnDefinitions={[
-        {
-          id: 'key',
-          header: 'Key',
-          isRowHeader: true,
-          minWidth: '24ch',
-          cell: ({ Key }) => <NameText name={Key} none="-" />,
-        },
-        {
-          id: 'value',
-          header: 'Value',
-          cell: ({ Value }) => <ValueText kind="text" value={Value} none={Value === undefined ? '-' : undefined} />,
-        },
-      ]}
+    <TagsSection
+      read={read}
+      connection={connection}
+      kind="certificate"
+      editing={editing && { ...editing, operations: TAG_OPERATIONS }}
     />
   );
 }

@@ -14,7 +14,8 @@ import { AcmReadFailure } from '../../shared/read-failure';
 import { DETAIL_OPERATIONS } from './api';
 import { useCertificateBody } from './queries';
 
-function PemText({ label, value }: { label: string; value: string | undefined }) {
+/** A PEM text to read and copy whole. */
+export function PemText({ label, value }: { label: string; value: string | undefined }) {
   if (!value) {
     return (
       <div>

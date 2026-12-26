@@ -268,8 +268,8 @@ it('shows every returned group of a certificate as the emulator gave it', async 
   const renewal = screen.getByRole('table', { name: 'Renewal validations' });
   expect(within(renewal).getByRole('row', { name: /renewed\.example\.test FAILED DNS/ })).toBeInTheDocument();
   const held = within(await section('Tags'));
-  expect(await held.findByRole('row', { name: `team ${MARKUP}` })).toBeInTheDocument();
-  expect(held.getByRole('row', { name: 'none -' })).toBeInTheDocument();
+  expect(await held.findByRole('row', { name: (name) => name.startsWith(`team ${MARKUP}`) })).toBeInTheDocument();
+  expect(held.getByRole('row', { name: /^none -/ })).toBeInTheDocument();
   expect(document.querySelector('img')).toBeNull();
 });
 

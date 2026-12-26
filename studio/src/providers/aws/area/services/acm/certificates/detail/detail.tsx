@@ -16,6 +16,7 @@ import { ValueText } from '../../../../components/value-text';
 import type { ScreenPageProps } from '../../../../screens';
 import { certificateId, CERTIFICATES_PATH, REIMPORT_CERTIFICATE_TITLE, reimportCertificatePath } from '../../paths';
 import { AcmReadFailure } from '../../shared/read-failure';
+import { CertificateActions } from '../actions/certificate-actions';
 import { isImportedCertificate } from '../obtain/import-api';
 import { CertificateContent } from './body';
 import { useCertificate, useCertificateTags, useDomainValidations } from './queries';
@@ -61,6 +62,13 @@ function CertificateView({ connection, arn }: { connection: AreaConnection; arn:
                   {REIMPORT_CERTIFICATE_TITLE}
                 </Button>
               )}
+              <CertificateActions
+                arn={arn}
+                connection={connection}
+                certificate={certificate}
+                missing={missing}
+                onChanged={handleRefresh}
+              />
             </SpaceBetween>
           }
         >
@@ -107,7 +115,19 @@ function CertificateView({ connection, arn }: { connection: AreaConnection; arn:
             <CertificateRenewal certificate={certificate} />
           </>
         )}
-        {!missing && <CertificateTags read={tags} connection={connection} />}
+        {!missing && (
+          <CertificateTags
+            read={tags}
+            connection={connection}
+            editing={{
+              arn,
+              onChanged: () => {
+                read.refresh();
+                tags.refresh();
+              },
+            }}
+          />
+        )}
       </SpaceBetween>
     </ContentLayout>
   );

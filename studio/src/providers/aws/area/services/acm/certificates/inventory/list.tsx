@@ -23,6 +23,7 @@ import {
 } from '../../paths';
 import { AcmReadFailure } from '../../shared/read-failure';
 import { TokenPagination } from '../../shared/token-pagination';
+import { ExpiryEvents } from '../actions/expiry';
 import type { CertificateRow } from './api';
 import { useCertificateListing } from './queries';
 import { CertificateSearchForm, SEARCH_LABELS } from './search-form';
@@ -123,6 +124,7 @@ export function CertificatesPage({ connection }: ScreenPageProps) {
                 onClick={listing.refreshFromStart}
                 disabled={failure?.kind === 'not-implemented'}
               />
+              <ExpiryEvents connection={connection} />
               <Button href={IMPORT_CERTIFICATE_PATH} onFollow={follow}>
                 {IMPORT_CERTIFICATE_TITLE}
               </Button>
