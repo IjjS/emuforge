@@ -25,7 +25,11 @@ import { DeleteGroupDialog, type GroupTarget } from '../components/delete-group-
 import { DeleteRuleDialog } from '../components/delete-rule-dialog';
 import { Ec2ReadButton, Ec2ReadFailure } from '../components/ec2-read-action';
 import { unavailableRead } from '../components/ec2-read-unavailable';
+import { ResourceTagDialog } from '../components/resource-tag-dialog';
+import { ResourceTagTable } from '../components/resource-tag-table';
 import { EDIT_RULE_TITLE, RuleEditor } from '../components/rule-editor';
+import { volumeOutage } from '../components/volume-outage';
+import { VolumeOutage } from '../components/volume-read-failure';
 import {
   addRuleHref,
   ADD_RULE_TITLE,
@@ -37,6 +41,8 @@ import {
 import { revokeOperation, type RuleToDelete, type SecurityGroup, type SecurityGroupRule } from '../group-api';
 import { DEFAULT_GROUP_NAME, directionText, peerText, portRangeText, protocolText } from '../group-format';
 import { useDeleteRule, useRuleListing, useSecurityGroup } from '../group-queries';
+import { EC2_KEYS } from '../queries';
+import { useResourceTagWrites } from '../resource-tag-queries';
 import { isEditable, MISSING_DETAILS, type EditableRule } from '../rule-form';
 import { useRuleEdit } from '../rule-queries';
 
@@ -44,7 +50,8 @@ import { useRuleEdit } from '../rule-queries';
 // "Security group not found", and its rules a page of `DescribeSecurityGroupRules` at a time, inbound and outbound in
 // one table; a failed read of the rules fails the "Rules" section alone. "Delete" of the group leads to S4 with its
 // result; "Delete" of a rule reads the rules again. "Edit rule" replaces one rule in place (issue 868): its editor and
-// its save belong to the visit, so what was typed stays while the group and the rules are read again under it.
+// its save belong to the visit, so what was typed stays while the group and the rules are read again under it. So do
+// the actions of "Tags", which shows what the group's own read returned.
 
 const RULES_DESCRIPTION = 'The inbound and outbound rules of this group.';
 const SELECT_ONE_RULE = 'Select one rule.';
@@ -340,10 +347,13 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   const [editing, setEditing] = useState<EditableRule>();
   const edit = useRuleEdit(connection.engineOrigin, id, pageSignal, () => setEditing(undefined));
   const { clearUnsupported } = edit;
+  const tagWrites = useResourceTagWrites(connection.engineOrigin, EC2_KEYS.securityGroup(id), pageSignal);
   const { value: read, failure, refresh } = reading;
   const refreshRules = rules.refresh;
   const group = read?.found === true ? read.group : undefined;
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'security group');
+  // Nothing can be read until the connection is back, and then the page reads again by itself.
+  const outage = volumeOutage(connection, 'security group');
 
   const readAgain = useCallback(() => {
     refresh();
@@ -373,6 +383,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
     if (connected && (failure !== undefined || rules.failure !== undefined || wasDown)) {
       setWasDown(false);
       clearUnsupported();
+      tagWrites.clearUnsupported();
       readAgain();
     }
   }
@@ -395,7 +406,13 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   const incomplete = latest !== undefined && !isEditable(latest);
 
   let details;
-  if (failure !== undefined && failureState !== undefined) {
+  if (outage !== undefined) {
+    details = (
+      <Container>
+        <VolumeOutage state={outage} />
+      </Container>
+    );
+  } else if (failure !== undefined && failureState !== undefined) {
     details = (
       <Container>
         <Ec2ReadFailure failure={failure} state={failureState} onRetry={readAgain} />
@@ -416,7 +433,10 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   }
   // Under a failed read of the group its "Retry" reads both, so the rules show only once they have rows to show.
   const showsRules =
-    known !== undefined && read?.found !== false && (failure === undefined || rules.items !== undefined);
+    outage === undefined &&
+    known !== undefined &&
+    read?.found !== false &&
+    (failure === undefined || rules.items !== undefined);
 
   const name = group === undefined || group.name === '' ? undefined : group.name;
   const deleteReason = group?.name === DEFAULT_GROUP_NAME ? DEFAULT_REASON : undefined;
@@ -434,17 +454,21 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
             variant="h1"
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Ec2ReadButton
-                  iconName="refresh"
-                  ariaLabel="Refresh"
-                  failure={failure}
-                  onRead={() => {
-                    refresh();
-                    // Its operation is not asked for again after a 501.
-                    if (unavailableRead(rules.failure) === undefined) refreshRules();
-                  }}
-                />
-                {group !== undefined && (
+                {outage === undefined ? (
+                  <Ec2ReadButton
+                    iconName="refresh"
+                    ariaLabel="Refresh"
+                    failure={failure}
+                    onRead={() => {
+                      refresh();
+                      // Its operation is not asked for again after a 501.
+                      if (unavailableRead(rules.failure) === undefined) refreshRules();
+                    }}
+                  />
+                ) : (
+                  <Button iconName="refresh" ariaLabel="Refresh" disabled />
+                )}
+                {outage === undefined && group !== undefined && (
                   <Button
                     disabled={deleteReason !== undefined}
                     disabledReason={deleteReason}
@@ -479,8 +503,23 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
               }}
             />
           )}
+          {outage === undefined && group !== undefined && (
+            <ResourceTagTable tags={group.tags ?? []} target={{ id: group.id, name }} writes={tagWrites} />
+          )}
         </SpaceBetween>
       </ContentLayout>
+      <ResourceTagDialog
+        writes={tagWrites}
+        resource={{
+          word: 'security group',
+          idLabel: 'Group ID',
+          tags: group && (group.tags ?? []),
+          gone: read?.found === false,
+          failure,
+          onRetry: readAgain,
+        }}
+        connection={connection}
+      />
       {editing !== undefined && known !== undefined && (
         <RuleEditor
           key={editing.id}

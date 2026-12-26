@@ -11,7 +11,7 @@ import {
 } from '@aws-sdk/client-ec2';
 
 import { RequestError } from '../../../../../lib/aws/request';
-import { sendEc2, text } from '../../lib/ec2-client';
+import { sendEc2, tagsOf, text, type Tag } from '../../lib/ec2-client';
 
 // The calls of EC2's security group screens, S4 and S6 (issue 553, design task 4), through `sendEc2` with each
 // operation's name, mapped to plain typed results. Every value is the emulator's, as it came.
@@ -42,6 +42,8 @@ export interface SecurityGroup {
   description?: string;
   vpcId?: string;
   arn?: string;
+  /** Absent for a group without a tag. */
+  tags?: Tag[];
 }
 
 /** What a new rule lets in or out: an IPv4 range, an IPv6 range, or another group by its ID. */
@@ -107,6 +109,8 @@ function groupOf(raw: SdkSecurityGroup): SecurityGroup | undefined {
   if (description !== undefined) group.description = description;
   if (vpcId !== undefined) group.vpcId = vpcId;
   if (arn !== undefined) group.arn = arn;
+  const tags = tagsOf(raw.Tags);
+  if (tags.length > 0) group.tags = tags;
   return group;
 }
 

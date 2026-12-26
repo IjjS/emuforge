@@ -11,9 +11,11 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { creationDateText } from '../../../components/format-date';
 import AwsArea from '../../../index';
 import * as api from '../key-pair-api';
+import { deleteResourceTag, putResourceTag } from '../resource-tag-api';
 
 // S8 rendered inside the area's layout, with the calls of `key-pair-api.ts` answered by the case
-// (`key-pair-api.test.ts` proves the calls against a fake engine).
+// (`key-pair-api.test.ts` proves the calls against a fake engine). What "Tags" does as on a security group's page is in
+// `resource-tag-pages.test.tsx`.
 
 vi.mock('../key-pair-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../key-pair-api')>();
@@ -25,6 +27,12 @@ vi.mock('../key-pair-api', async (importOriginal) => {
     deleteKeyPair: vi.fn(),
   };
 });
+
+vi.mock('../resource-tag-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../resource-tag-api')>()),
+  putResourceTag: vi.fn(),
+  deleteResourceTag: vi.fn(),
+}));
 
 // ---------------------------------------------------------------------------------------------------------------
 // The area as Studio's frame renders it.
@@ -41,6 +49,14 @@ class Connection {
   };
 
   readonly get = () => this.value;
+
+  /** Hands the area another answer of the connection check. */
+  change(result: CheckResult) {
+    act(() => {
+      this.value = { ...this.value, result };
+      for (const listener of this.listeners) listener();
+    });
+  }
 }
 
 const EMULATOR = { port: 9309, endpoint: 'https://127.0.0.1:9309' };
@@ -265,12 +281,7 @@ describe('the key pairs list', () => {
     });
   });
 
-  const failures: [string, RequestFailure, RegExp, boolean?][] = [
-    [
-      'not implemented',
-      { kind: 'not-implemented', operation: 'DescribeKeyPairs' },
-      /Not implemented by the emulator.*DescribeKeyPairs/,
-    ],
+  const failures: [string, RequestFailure, RegExp][] = [
     ['access denied', { kind: 'access-denied', operation: 'DescribeKeyPairs', message: 'no' }, /Access denied/],
     [
       'the emulator not answering',
@@ -287,13 +298,9 @@ describe('the key pairs list', () => {
       { kind: 'other', operation: 'DescribeKeyPairs', code: 'InternalError', message: 'broke' },
       /InternalError.*broke/,
     ],
-    ['not connected', { kind: 'other', operation: 'DescribeKeyPairs', code: 'X' }, /Not started on port/, true],
   ];
-  for (const [kind, failure, shown, down] of failures) {
+  for (const [kind, failure, shown] of failures) {
     it(`a failed read, ${kind} → its state with "Retry", which reads again`, async () => {
-      if (down === true) {
-        connection.value = { result: notStartedResult(), engineOrigin: ENGINE };
-      }
       vi.mocked(api.listKeyPairs).mockRejectedValue(new RequestError(failure));
       open();
       const slot = () => table().findEmptySlot()?.getElement() as HTMLElement;
@@ -306,6 +313,21 @@ describe('the key pairs list', () => {
       expect(vi.mocked(api.listKeyPairs)).toHaveBeenCalledTimes(2);
     });
   }
+
+  it('a read while not connected → the reason and "Connection status", no "Retry"; connected again → read by itself', async () => {
+    connection.value = { result: notStartedResult(), engineOrigin: ENGINE };
+    vi.mocked(api.listKeyPairs).mockRejectedValue(
+      new RequestError({ kind: 'other', operation: 'DescribeKeyPairs', code: 'X' }),
+    );
+    open();
+    expect(await screen.findByText('The key pair list could not be read.')).toBeInTheDocument();
+    expect(text(document.body)).toMatch(/Not started on port/);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(isDisabled(screen.getByRole('button', { name: 'Refresh' }))).toBe(true);
+    vi.mocked(api.listKeyPairs).mockResolvedValue([keyPair('back')]);
+    connection.change(connectedResult());
+    await waitFor(() => expect(names()).toEqual(['back']));
+  });
 
   it('no row selected → "Delete" unavailable with "Select one key pair."', async () => {
     vi.mocked(api.listKeyPairs).mockResolvedValue([keyPair('dev')]);
@@ -458,5 +480,174 @@ describe('the key pairs list', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(names()).toEqual(['c']);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('"Tags" of the selected key pair', () => {
+  const TAG = { key: 'env', value: 'dev' };
+  const NO_ID = 'To change tags, the key pair must have a key pair ID.';
+  const ACTIONS = ['Add tag', 'Edit tag env', 'Delete tag env'];
+  const tagged = (name: string, id = `key-${name}`) => keyPair(name, { id, tags: [TAG] });
+  const withoutId = (name: string): api.KeyPair => ({ name, type: 'rsa', tags: [TAG] });
+  const tags = () => screen.queryByRole('table', { name: 'Tags' });
+  const button = (name: string) => screen.getByRole('button', { name });
+  const listIs = (...keyPairs: api.KeyPair[]) => vi.mocked(api.listKeyPairs).mockResolvedValue(keyPairs);
+
+  async function choose(name: string) {
+    open();
+    fireEvent.click(await screen.findByRole('radio', { name }));
+    expect(tags()).toHaveTextContent(/env.*dev$/);
+  }
+
+  /** Reads the list again under whatever is open. */
+  async function reread(...keyPairs: api.KeyPair[]) {
+    const reads = vi.mocked(api.listKeyPairs).mock.calls.length;
+    listIs(...keyPairs);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(vi.mocked(api.listKeyPairs).mock.calls.length).toBe(reads + 1));
+    await waitFor(() => expect(rows()).toHaveLength(Math.min(keyPairs.length, 25)));
+  }
+
+  /** Opens the action `label` and fills it in, up to its button. */
+  async function fill(label: string): Promise<HTMLElement> {
+    fireEvent.click(button(label));
+    const dialog = await screen.findByRole('dialog');
+    const type = (field: string, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(field), { target: { value } });
+    if (label === 'Add tag') type('Key', 'new');
+    if (label.startsWith('Delete')) type("To confirm, type the tag's key.", 'env');
+    else type('Value', 'changed');
+    return within(dialog).getByRole('button', { name: label.startsWith('Delete') ? 'Delete tag' : 'Save tag' });
+  }
+
+  function expectNoWrite() {
+    expect(putResourceTag).not.toHaveBeenCalled();
+    expect(deleteResourceTag).not.toHaveBeenCalled();
+  }
+
+  it('a key pair without an ID → its tags with why they cannot change, and no action opens', async () => {
+    listIs(withoutId('dev'));
+    await choose('dev');
+    expect(text(document.body)).toContain(`Key pair dev. ${NO_ID}`);
+    for (const label of ACTIONS) {
+      expect(isDisabled(button(label))).toBe(true);
+      expect(reasonOf(button(label))).toBe(NO_ID);
+      fireEvent.click(button(label));
+    }
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expectNoWrite();
+  });
+
+  const changes: [string, () => Promise<void>][] = [
+    ['the ID lost', () => reread(withoutId('dev'), tagged('ops'))],
+    ['the key pair replaced under its name', () => reread(tagged('dev', 'key-new'), tagged('ops'))],
+  ];
+  it.each(changes.flatMap(([what, change]) => ACTIONS.map((label) => [what, label, change] as const)))(
+    '%s before "%s" is submitted → nothing sent for either',
+    async (_, label, change) => {
+      listIs(tagged('dev'), tagged('ops'));
+      await choose('dev');
+      const submit = await fill(label);
+      expect(isDisabled(submit)).toBe(false);
+      await change();
+      await waitFor(() => expect(isDisabled(submit)).toBe(true));
+      expect(text(screen.getByRole('dialog'))).toMatch(/its tags cannot be changed here/);
+      fireEvent.click(submit);
+      expectNoWrite();
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expectNoWrite();
+    },
+  );
+
+  it.each(ACTIONS)(
+    'another key pair selected before "%s" is submitted → the action over, nothing sent',
+    async (label) => {
+      listIs(tagged('dev'), tagged('ops'));
+      await choose('dev');
+      const submit = await fill(label);
+      selectRow('ops');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      fireEvent.click(submit);
+      expectNoWrite();
+      fireEvent.click(button(label));
+      expect(text(await screen.findByRole('dialog'))).toContain('key-ops');
+    },
+  );
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      'the filter',
+      () => {
+        typeFilter('ops');
+        return Promise.resolve();
+      },
+    ],
+    ['a reading without it', () => reread(tagged('ops'))],
+  ])(
+    'a save in flight, its key pair unselected by %s, then another selected → nothing of it after',
+    async (_, unselect) => {
+      let save: () => void = () => undefined;
+      vi.mocked(putResourceTag).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            save = () => resolve(undefined);
+          }),
+      );
+      listIs(tagged('dev'), tagged('ops'));
+      await choose('dev');
+      fireEvent.click(await fill('Edit tag env'));
+      await waitFor(() => expect(putResourceTag).toHaveBeenCalledOnce());
+      await unselect();
+      await waitFor(() => expect(names()).toEqual(['ops']));
+      selectRow('ops');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const reads = vi.mocked(api.listKeyPairs).mock.calls.length;
+      await act(async () => {
+        save();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(text(document.body)).not.toContain('Tag env saved');
+      expect(api.listKeyPairs).toHaveBeenCalledTimes(reads);
+      expect(screen.getByRole('radio', { name: 'ops' })).toBeChecked();
+    },
+  );
+
+  async function saveThenList(...keyPairs: api.KeyPair[]) {
+    vi.mocked(putResourceTag).mockResolvedValue(undefined);
+    const submit = await fill('Edit tag env');
+    listIs(...keyPairs);
+    fireEvent.click(submit);
+    await waitFor(() => expect(text(document.body)).toContain('Tag env saved for key-dev.'));
+    await waitFor(() => expect(names()).toContain(keyPairs.at(-1)?.name));
+  }
+
+  it('a save, then the list in another order → the same key pair selected, on the page it is now on', async () => {
+    const others = Array.from({ length: 30 }, (_, at) => tagged(`k${String(at)}`));
+    listIs(tagged('dev'), tagged('ops'));
+    await choose('dev');
+    await saveThenList(...others, { ...tagged('dev'), tags: [{ key: 'env', value: 'changed' }] });
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'dev' })).toBeChecked());
+    expect(rows()).toHaveLength(6);
+    expect(tags()).toHaveTextContent(/env.*changed$/);
+    expect(api.createKeyPair).not.toHaveBeenCalled();
+    expect(api.importKeyPair).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['without it', [tagged('ops')]],
+    ['with another key pair under its name', [tagged('ops'), tagged('dev', 'key-new')]],
+  ])('a save, then the list %s → nothing selected, and the result stays', async (_, after) => {
+    listIs(tagged('dev'));
+    await choose('dev');
+    await saveThenList(...after);
+    await waitFor(() => expect(tags()).toBeNull());
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
+    expect(text(document.body)).toContain('Tag env saved for key-dev.');
+    // The same ID coming back is a new choice to make.
+    await reread(tagged('dev'));
+    expect(tags()).toBeNull();
   });
 });

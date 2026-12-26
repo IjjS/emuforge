@@ -327,6 +327,34 @@ describe('what a rule read keeps apart', () => {
   });
 });
 
+describe("a group's tags", () => {
+  const read = async (members: string) => {
+    engine.on('DescribeSecurityGroups', () =>
+      ok(
+        'DescribeSecurityGroups',
+        `<securityGroupInfo><item><groupId>sg-a</groupId>${members}</item></securityGroupInfo>`,
+      ),
+    );
+    return getSecurityGroup(endpoint, 'sg-a', signal());
+  };
+
+  it('each key and value as it came, in order', async () => {
+    const tag = (key: string, value: string) => `<item><key>${key}</key><value>${value}</value></item>`;
+    expect(await read(`<tagSet>${tag('ENV', '')}${tag('a  b', 'x  y')}</tagSet>`)).toMatchObject({
+      group: {
+        tags: [
+          { key: 'ENV', value: '' },
+          { key: 'a  b', value: 'x  y' },
+        ],
+      },
+    });
+  });
+
+  it.each(['', '<tagSet/>'])('none in "%s"', async (members) => {
+    expect(await read(members)).toEqual({ found: true, group: { id: 'sg-a', name: '' } });
+  });
+});
+
 describe('a rule replaced in place', () => {
   const IPV4 = { kind: 'ipv4', value: '10.1.2.3/16' } as const;
   const cases: [string, RuleReplacement, Record<string, string>][] = [

@@ -9,7 +9,7 @@ import {
   type TagSpecification,
 } from '@aws-sdk/client-ec2';
 
-import { sendEc2, text, withValues } from '../../lib/ec2-client';
+import { sendEc2, tagsOf, text, withValues, type Tag } from '../../lib/ec2-client';
 import type { TagRow } from '../../lib/tag-rows';
 
 // The calls of EC2's key pair screens, S8 and S9 (issue 553, design task 5), through the engine as every API file of
@@ -38,6 +38,8 @@ export interface KeyPair {
   type?: string;
   fingerprint?: string;
   createdAt?: Date;
+  /** Absent for a key pair without a tag. */
+  tags?: Tag[];
 }
 
 function keyPairOf(raw: KeyPairInfo): KeyPair | undefined {
@@ -60,6 +62,10 @@ function keyPairOf(raw: KeyPairInfo): KeyPair | undefined {
   }
   if (raw.CreateTime instanceof Date && !Number.isNaN(raw.CreateTime.getTime())) {
     keyPair.createdAt = raw.CreateTime;
+  }
+  const tags = tagsOf(raw.Tags);
+  if (tags.length > 0) {
+    keyPair.tags = tags;
   }
   return keyPair;
 }
