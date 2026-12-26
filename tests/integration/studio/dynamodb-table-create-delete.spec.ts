@@ -7,7 +7,7 @@
 // made and a protected one included. What the emulator holds afterwards is read directly. A refusal's message is the
 // one the emulator gave the page's own request. Words, direct calls and readers: `services/dynamodb/dynamodb.ts`.
 
-import type { Page } from '@playwright/test';
+import type { Page, Request, Response } from '@playwright/test';
 
 import { expect, startStack, test } from './support';
 import { ACTION, addressOf } from './support/frame';
@@ -23,6 +23,7 @@ import {
   expectFlash,
   expectRows,
   h1,
+  isOperation,
   LIST_H1,
   listScreen,
   NO_MATCHES,
@@ -147,34 +148,82 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
   ]);
   const s = listScreen(page);
 
-  /** The status the list shows for `name` under the search now; `null` when it lists no such table. */
-  const statusOf = async (name: string) => (await rowsOf(s.table)).find((r) => r.Name === name)?.Status ?? null;
+  // Observe the filtered page from its first response. D2's initial unfiltered page and a later
+  // status reread must not stand in for the description that populated the searched list.
+  async function expectDeletion(name: string, act: () => Promise<void>) {
+    const reads: { list?: Response; description?: Request } = {};
+    function onResponse(response: Response) {
+      const request = response.request();
+      if (!isOperation(request.headers(), 'ListTables')) return;
+      const start = request.postDataJSON().ExclusiveStartTableName;
+      if (start !== undefined && start < name) reads.list ??= response;
+    }
+    function onRequest(request: Request) {
+      if (reads.list && isOperation(request.headers(), 'DescribeTable') && request.postDataJSON().TableName === name) {
+        reads.description ??= request;
+      }
+    }
+    page.on('response', onResponse);
+    page.on('request', onRequest);
+    try {
+      await act();
+      const { seen, reached } = await seenUntil(
+        30_000,
+        async () => {
+          if (!reads.list) return 'not read yet';
+          if (name === d2 && (await s.table.getByText(NO_MATCHES, { exact: true }).isVisible())) return null;
+          const rows = await rowsOf(s.table);
+          const row = rows.find((r) => r.Name === name);
+          if (name === d1 ? !rows.some((r) => r.Name === d2) : rows.length !== 1 || !row) return 'not read yet';
+          return row ? row.Status ?? '' : null;
+        },
+        (status) => status === null,
+      );
+      ctx.log(`${name}'s status in the list after the delete: ${JSON.stringify(seen)}`);
+      expect(reached, 'the row is gone without "Refresh"').toBe(true);
+      expect(reads.list?.ok(), 'the filtered list succeeded').toBe(true);
+      const result = await reads.list!.json();
+      if (!result.TableNames.includes(name)) {
+        expect(
+          result.LastEvaluatedTableName === undefined || result.LastEvaluatedTableName >= name,
+          'the list covered the deleted name',
+        ).toBe(true);
+        return;
+      }
+      const response = await reads.description?.response();
+      expect(response, 'the description for the listed name').toBeTruthy();
+      const body = await response!.json();
+      if (!response!.ok()) {
+        const code = body.__type ?? response!.headers()['x-amzn-errortype'] ?? '';
+        expect(code.split('#').at(-1).split(':')[0]).toBe('ResourceNotFoundException');
+        return;
+      }
+      expect(body.Table.TableStatus).toBe('DELETING');
+      expect(seen, 'the listed table showed its deletion status').toContain('Deleting');
+    } finally {
+      page.off('response', onResponse);
+      page.off('request', onRequest);
+    }
+  }
 
   await lines.line(
-    'Select D1 in the list, "Delete", type its name → "Table D1 is being deleted.", the row "Deleting" then gone without "Refresh"; the emulator reports no D1',
+    'Select D1 in the list, "Delete", type its name → "Table D1 is being deleted.", "Deleting" if still listed, then gone without "Refresh"; the emulator reports no D1',
     async () => {
       await open(page, TABLES_PATH, LIST_H1);
       await search(page, p);
       await expectRows(s.table, (r) => r.Name, [d1, d2, protectedName], 'the three tables');
       await s.select(d1).check(ACTION);
       await s.del.click(ACTION);
-      await confirmWith(page, d1, 'Delete');
-      await expectFlash(page, 'success', beingDeleted(d1));
-      // While the list reads again it shows no row: D1's status is read only from a list that shows D2's row.
-      const { seen, reached } = await seenUntil(
-        30_000,
-        async () => ((await statusOf(d2)) === null ? 'not read yet' : await statusOf(d1)),
-        (status) => status === null,
-      );
-      ctx.log(`D1's status in the list after the delete: ${JSON.stringify(seen)}`);
-      expect(reached, 'D1\'s row is gone without "Refresh"').toBe(true);
-      expect(seen, 'D1\'s row read "Deleting" before it was gone').toContain('Deleting');
+      await expectDeletion(d1, async () => {
+        await confirmWith(page, d1, 'Delete');
+        await expectFlash(page, 'success', beingDeleted(d1));
+      });
       expect(await waitGone(ctx, port, d1), 'the emulator holds no D1').toBe(true);
     },
   );
 
   await lines.line(
-    'D2\'s page, "Delete table", type its name → the table list, D2 "Deleting" then gone; the emulator reports no D2',
+    'D2\'s page, "Delete table", type its name → the table list, "Deleting" if D2 is still listed, then gone; the emulator reports no D2',
     async () => {
       await open(page, tablePath(d2), d2);
       const t = tableScreen(page);
@@ -185,20 +234,7 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
       await expect(h1(page, LIST_H1), 'the table list').toBeVisible();
       await expectFlash(page, 'success', beingDeleted(d2));
       // The shared emulator holds other checks' tables: D2's row is read under a search of its own name.
-      await search(page, d2);
-      // Until the list shows the search's answer (D2's row alone, or "No matches") the status is not read.
-      const { seen, reached } = await seenUntil(
-        30_000,
-        async () => {
-          if ((await s.table.getByText(NO_MATCHES, { exact: true }).count()) > 0) return null;
-          const rows = await rowsOf(s.table);
-          return rows.length === 1 && rows[0]!.Name === d2 ? (rows[0]!.Status ?? '') : 'not read yet';
-        },
-        (status) => status === null,
-      );
-      ctx.log(`D2's status in the list after the delete: ${JSON.stringify(seen)}`);
-      expect(reached, 'D2\'s row is gone').toBe(true);
-      expect(seen, 'D2\'s row read "Deleting" before it was gone').toContain('Deleting');
+      await expectDeletion(d2, () => search(page, d2));
       expect(await waitGone(ctx, port, d2), 'the emulator holds no D2').toBe(true);
     },
   );
