@@ -7,7 +7,15 @@ import { preloadArea } from '../../../../../test/area-preload';
 import { connectedTo, FakeEngine, present, renderApp } from '../../../../../test/home-test-kit';
 import { patternParams } from '../../screen-paths';
 import { registryFaults } from '../../screens';
-import { ACM_PATH, CERTIFICATE_PATH, certificatePath, CERTIFICATES_PATH } from './paths';
+import {
+  ACM_PATH,
+  CERTIFICATE_PATH,
+  certificatePath,
+  CERTIFICATES_PATH,
+  IMPORT_CERTIFICATE_PATH,
+  reimportCertificatePath,
+  REQUEST_CERTIFICATE_PATH,
+} from './paths';
 import { SCREENS } from './screens';
 import service from './service.json';
 
@@ -107,4 +115,31 @@ it('follows certificates of the same name by their encoded ARNs to the exact req
     expect(screen.getByText('These certificates are in your local emulator')).toBeInTheDocument();
     await act(() => router.navigate(CERTIFICATES_PATH));
   }
+});
+
+it('leads from the list to the request and import pages, each under the Certificates entry', async () => {
+  send.mockResolvedValue({ CertificateSummaryList: [] });
+  const { router } = renderApp(CERTIFICATES_PATH);
+  for (const [name, path] of [
+    ['Request certificate', REQUEST_CERTIFICATE_PATH],
+    ['Import certificate', IMPORT_CERTIFICATE_PATH],
+  ] as const) {
+    fireEvent.click(await screen.findByRole('link', { name }));
+    expect(await screen.findByRole('heading', { name, level: 1 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(path);
+    expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', name]);
+    expect(within(navigation()).getByRole('link', { name: 'Certificates' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('These certificates are in your local emulator')).toBeInTheDocument();
+    await act(() => router.navigate(CERTIFICATES_PATH));
+  }
+});
+
+it('opens the reimport page of the exact certificate, with a way back to it', async () => {
+  send.mockReturnValue(new Promise(() => undefined));
+  renderApp(reimportCertificatePath(FIRST));
+  expect(await screen.findByRole('heading', { name: 'Reimport certificate', level: 1 })).toBeInTheDocument();
+  await waitFor(() => expect(send).toHaveBeenCalledWith('DescribeCertificate', { CertificateArn: FIRST }));
+  expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', 'one/%2F two', 'Reimport certificate']);
+  const back = present(createWrapper().findBreadcrumbGroup(), 'breadcrumbs').findBreadcrumbLink(5);
+  expect(back?.getElement()).toHaveAttribute('href', certificatePath(FIRST));
 });
