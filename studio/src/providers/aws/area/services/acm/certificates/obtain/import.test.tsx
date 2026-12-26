@@ -100,6 +100,7 @@ function hold() {
 }
 
 const bytes = (text: string) => Uint8Array.from(new TextEncoder().encode(text));
+const hexOf = (text: string) => Array.from(bytes(text), (byte) => byte.toString(16).padStart(2, '0')).join('');
 const sent = () => importRequest.mock.calls.map(([input]) => input as Record<string, unknown>);
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const box = (name: string) => screen.getByRole('textbox', { name });
@@ -110,11 +111,90 @@ function masked(element: HTMLElement | null): boolean {
   const { WebkitTextSecurity: mask } = element.style as CSSStyleDeclaration & { WebkitTextSecurity?: string };
   return mask === 'disc' || masked(element.parentElement);
 }
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-
 const BODY = 'Certificate body';
 const PRIVATE_KEY = 'Private key';
 const CHAIN_FIELD = 'Certificate chain - optional';
+
+const flashes = (type: 'success' | 'info' | 'error') => createWrapper().findFlashbar()?.findItemsByType(type) ?? [];
+
+/** Wait for the one flash of `type` whose header or content holds `text`, and return its element. */
+async function findFlash(
+  type: 'success' | 'info' | 'error',
+  part: 'findHeader' | 'findContent',
+  text: string | RegExp,
+) {
+  await waitFor(() => expect(flashes(type)[0]?.[part]()?.getElement()).toHaveTextContent(text));
+  return present(flashes(type)[0], `${type} flash`).getElement();
+}
+
+const findResult = (text: string) => findFlash('success', 'findContent', text);
+const findFailure = (title: string) => findFlash('error', 'findHeader', title);
+
+const pageHeader = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
+
+async function findTitle(name: string) {
+  await waitFor(() => expect(pageHeader()?.findHeadingText().getElement().textContent).toBe(name));
+  expect(pageHeader()?.find('h1')?.getElement()).toHaveTextContent(name);
+}
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent(header));
+  return present(createWrapper().findModal(), 'dialog');
+}
+
+type Dialog = Awaited<ReturnType<typeof findDialog>>;
+const dialogButton = (dialog: Dialog, name: string | RegExp) =>
+  within(present(dialog.findFooter(), 'dialog footer').getElement()).getByRole('button', { name });
+const dialogClosed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+
+function container(title: string) {
+  const found = createWrapper()
+    .findAllContainers()
+    .find((each) => each.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  return present(found, title).findContent();
+}
+
+/** The certificate's ID in the first row of the list, once its rows are read. */
+async function findListedId() {
+  await waitFor(() => expect(createWrapper().findTable()?.findRows()).toHaveLength(1));
+  return present(createWrapper().findTable()?.findBodyCell(1, 2), 'certificate ID').getElement();
+}
+
+/** The form's own field of that label: the page's last one, after those of the current certificate. */
+function field(label: string) {
+  const found = createWrapper()
+    .findAllFormFields()
+    .filter((each) => each.findLabel()?.getElement().textContent === label)
+    .at(-1);
+  return present(found, label);
+}
+
+const errorOf = (label: string) => field(label).findError()?.getElement();
+
+/** The value beside `label` in the page's key-value pairs. */
+function valueOf(label: string) {
+  return createWrapper()
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === label)
+    ?.findValue()
+    ?.getElement();
+}
+
+/** Wait for the tag of that key in the first row of the certificate's tags. */
+async function findTag(key: string) {
+  const cell = () =>
+    createWrapper()
+      .findAllTables()
+      .find((table) => table.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === 'Tags')
+      ?.findBodyCell(1, 1)
+      ?.getElement();
+  await waitFor(() => expect(cell()?.textContent).toBe(key));
+  expect(cell()).toHaveRole('rowheader');
+}
+
+const pageContent = () => createWrapper().findContentLayout()?.findContent().getElement();
 
 /** The two pages, each up to the request being sent. */
 const pages = [
@@ -147,7 +227,7 @@ const [importing, reimporting] = pages;
 
 async function open({ path, title }: { path: string; title: string }) {
   const app = renderApp(path);
-  await screen.findByRole('heading', { name: title, level: 1 });
+  await findTitle(title);
   await screen.findByRole('textbox', { name: PRIVATE_KEY });
   return app;
 }
@@ -157,20 +237,19 @@ function fill(key = KEY) {
   setText(PRIVATE_KEY, key);
 }
 
-async function dialog() {
-  await screen.findByRole('dialog');
-  return present(createWrapper().findModal(), 'dialog');
-}
+const REPLACE = 'Replace certificate?';
 
 async function confirmReplacement() {
-  const modal = await dialog();
+  const modal = await findDialog(REPLACE);
   present(modal.findContent().findInput(), 'confirmation').setInputValue('replace');
-  fireEvent.click(within(modal.getElement()).getByRole('button', { name: 'Replace' }));
+  fireEvent.click(dialogButton(modal, 'Replace'));
 }
 
 it('imports the exact bytes with the chain and tags, and without either', async () => {
   const { router } = await open(importing);
-  expect(screen.getByText('Provide a PEM certificate and its matching unencrypted private key.')).toBeInTheDocument();
+  expect(pageHeader()?.findDescription()?.getElement()).toHaveTextContent(
+    'Provide a PEM certificate and its matching unencrypted private key.',
+  );
   fill();
   setText(CHAIN_FIELD, CHAIN);
   press('Add tag');
@@ -178,7 +257,7 @@ it('imports the exact bytes with the chain and tags, and without either', async 
   setText('Value - optional', 'local');
   press('Add tag');
   press('Import certificate');
-  await screen.findByText('Certificate imported.');
+  await findResult('Certificate imported.');
 
   await act(() => router.navigate(IMPORT_CERTIFICATE_PATH));
   await screen.findByRole('textbox', { name: PRIVATE_KEY });
@@ -186,7 +265,7 @@ it('imports the exact bytes with the chain and tags, and without either', async 
   fill();
   setText(CHAIN_FIELD, ' \n');
   press('Import certificate');
-  await screen.findByText('Certificate imported.');
+  await findResult('Certificate imported.');
 
   const bundle = { Certificate: bytes(CERTIFICATE), PrivateKey: bytes(KEY) };
   expect(sent()).toStrictEqual([
@@ -199,15 +278,15 @@ describe.each(pages)('the $page form', (target) => {
   it('asks for a certificate and a key before anything is sent', async () => {
     await open(target);
     press(target.title);
-    expect(screen.getByText('Enter the PEM certificate.')).toBeInTheDocument();
-    expect(screen.getByText('Enter the PEM private key.')).toBeInTheDocument();
+    expect(errorOf(BODY)).toHaveTextContent('Enter the PEM certificate.');
+    expect(errorOf(PRIVATE_KEY)).toHaveTextContent('Enter the PEM private key.');
     await waitFor(() => expect(box(BODY)).toHaveFocus());
     setText(BODY, CERTIFICATE);
     setText(PRIVATE_KEY, ' \n');
     press(target.title);
-    expect(screen.queryByText('Enter the PEM certificate.')).not.toBeInTheDocument();
+    expect(errorOf(BODY)).toBeUndefined();
     await waitFor(() => expect(box(PRIVATE_KEY)).toHaveFocus());
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(createWrapper().findModal()).toBeNull();
     expect(importRequest).not.toHaveBeenCalled();
   });
 
@@ -222,9 +301,9 @@ describe.each(pages)('the $page form', (target) => {
     expect(box(PRIVATE_KEY)).toHaveValue('');
     expect(box(PRIVATE_KEY)).toHaveFocus();
     setText(PRIVATE_KEY, KEY);
-    expect(screen.getByText('Lines entered: 4')).toBeInTheDocument();
+    expect(field(PRIVATE_KEY).findConstraint()?.getElement()).toHaveTextContent('Lines entered: 4');
     await target.send();
-    await screen.findByText(target.succeeded);
+    await findResult(target.succeeded);
     expect(sent()[0]?.PrivateKey).toStrictEqual(bytes(KEY));
   });
 
@@ -246,13 +325,13 @@ describe.each(pages)('the $page form', (target) => {
     fill();
     importRequest.mockRejectedValueOnce(failure);
     await target.send();
-    await screen.findByText(target.failed);
-    for (const text of ['ImportCertificate', ...texts]) expect(flash()).toHaveTextContent(text);
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const flash = await findFailure(target.failed);
+    for (const text of ['ImportCertificate', ...texts]) expect(flash).toHaveTextContent(text);
+    await dialogClosed();
     expect(box(BODY)).toHaveValue(CERTIFICATE);
     expect(box(PRIVATE_KEY)).toHaveValue(KEY);
     await target.send();
-    await screen.findByText(target.succeeded);
+    await findResult(target.succeeded);
     expect(sent()[1]).toStrictEqual(sent()[0]);
   });
 
@@ -261,14 +340,12 @@ describe.each(pages)('the $page form', (target) => {
     fill();
     importRequest.mockRejectedValueOnce(refusal(501, 'NotImplemented', 'No'));
     await target.send();
-    expect(
-      await screen.findByText('The emulator answered 501 Not Implemented for ImportCertificate.'),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await findFlash('info', 'findContent', 'The emulator answered 501 Not Implemented for ImportCertificate.');
+    await dialogClosed();
     const submit = screen.getByRole('button', { name: new RegExp(`^${target.title}`) });
     expect(submit).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(submit);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(createWrapper().findModal()).toBeNull();
     expect(importRequest).toHaveBeenCalledTimes(1);
     expect(box(PRIVATE_KEY)).toHaveValue(KEY);
   });
@@ -280,15 +357,32 @@ describe.each(pages)('the $page form', (target) => {
     ['percent-encoded', encodeURIComponent(KEY)],
     ['in Base64', btoa(KEY)],
     ['in part of its Base64', btoa(KEY).slice(41, 90)],
-    ['in hexadecimal', Array.from(bytes(KEY), (byte) => byte.toString(16).padStart(2, '0')).join('')],
+    ['in hexadecimal', hexOf(KEY)],
   ])('withholds a refusal that gives the key back %s', async (_, echo) => {
     await open(target);
     fill();
     importRequest.mockRejectedValueOnce(refusal(400, 'ValidationException', `Cannot parse ${echo}`));
     await target.send();
-    await screen.findByText(target.failed);
-    expect(flash()).toHaveTextContent(`ValidationException: ${ECHO_WITHHELD}`);
+    expect(await findFailure(target.failed)).toHaveTextContent(`ValidationException: ${ECHO_WITHHELD}`);
     expect(document.body.textContent).not.toContain('Cannot parse');
+  });
+
+  it.each([
+    ['its code alone', KEY, hexOf(KEY), '', `Refused: ${ECHO_WITHHELD}`],
+    ['its code beside a safe reason', KEY, btoa(KEY), 'Bad bundle', 'Refused: Bad bundle'],
+    ['its code and its reason', KEY, KEY, `Bad ${KEY}`, `Refused: ${ECHO_WITHHELD}`],
+    ['a code of short multibyte hexadecimal', '키é', 'ed82a4c3a9', '', `Refused: ${ECHO_WITHHELD}`],
+    ['a reason of short multibyte hexadecimal', '키é', 'Invalid', 'Bad ed82a4c3a9', `Invalid: ${ECHO_WITHHELD}`],
+    ['a reason of short multibyte Base64', '키é', 'Invalid', 'Bad 7YKkw6k=', `Invalid: ${ECHO_WITHHELD}`],
+  ])('withholds the key given back in %s', async (_, key, code, message, shown) => {
+    await open(target);
+    fill(key);
+    importRequest.mockRejectedValueOnce(refusal(400, code, message));
+    await target.send();
+    await findFailure(target.failed);
+    expect(flashes('error').map((item) => item.findContent()?.getElement().textContent)).toEqual([
+      `ImportCertificate failed. ${shown}`,
+    ]);
   });
 
   it('leaves at once while nothing differs', async () => {
@@ -305,12 +399,11 @@ describe.each(pages)('the $page form', (target) => {
     const { router } = await open(target);
     setText(PRIVATE_KEY, KEY);
     press('Cancel');
-    expect(await screen.findByText('Discard what you entered?')).toBeInTheDocument();
-    press('Keep editing');
-    await waitFor(() => expect(screen.queryByText('Discard what you entered?')).not.toBeInTheDocument());
+    fireEvent.click(dialogButton(await findDialog('Discard what you entered?'), 'Keep editing'));
+    await dialogClosed();
     expect(box(PRIVATE_KEY)).toHaveValue(KEY);
     press('Cancel');
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    fireEvent.click(dialogButton(await findDialog('Discard what you entered?'), 'Discard'));
     await waitFor(() => expect(router.state.location.pathname).toBe(target.returnTo));
     expect(importRequest).not.toHaveBeenCalled();
   });
@@ -329,9 +422,9 @@ it('imports once while pending, keeping focus and values and showing no result',
   setText(PRIVATE_KEY, 'changed');
   expect(box(PRIVATE_KEY)).toHaveValue(KEY);
   expect(submit).toHaveFocus();
-  expect(screen.queryByText('Certificate imported.')).not.toBeInTheDocument();
+  expect(flashes('success')).toHaveLength(0);
   await act(() => held.resolve({ CertificateArn: ARN }));
-  await screen.findByText('Certificate imported.');
+  await findResult('Certificate imported.');
   expect(importRequest).toHaveBeenCalledTimes(1);
 });
 
@@ -344,15 +437,18 @@ it.each(['at once', 'after the receipt'] as const)(
     const { router } = await open(importing);
     fill();
     press('Import certificate');
-    const result = await screen.findByText('Certificate imported.');
+    const result = await findResult('Certificate imported.');
     expect(router.state.location.pathname).toBe(CERTIFICATES_PATH);
     if (order === 'after the receipt') {
-      expect(screen.queryByRole('rowheader', { name: ID })).not.toBeInTheDocument();
+      expect(createWrapper().findTable()?.findLoadingText()?.getElement()).toHaveTextContent('Loading certificates…');
+      expect(createWrapper().findTable()?.findRows()).toHaveLength(0);
       await act(() => read.resolve(listed));
     }
-    expect(await screen.findByRole('rowheader', { name: ID })).toBeInTheDocument();
+    const listedId = await findListedId();
+    expect(listedId).toHaveRole('rowheader');
+    expect(listedId.textContent).toBe(ID);
     expect(result).toBeInTheDocument();
-    const link = within(flash()).getByRole('link', { name: ID });
+    const link = within(await findResult('Certificate imported.')).getByRole('link', { name: ID });
     expect(link).toHaveAttribute('href', certificatePath(ARN));
     expect(link).toHaveAccessibleName(ID);
     expect(link.textContent).toBe(ID);
@@ -368,14 +464,17 @@ describe('Reimport', () => {
     expect(router.state.location.pathname).toBe(reimportCertificatePath(ARN));
     expect(describeRequest).toHaveBeenCalledTimes(2);
     expect(describeRequest.mock.lastCall?.[0]).toStrictEqual({ CertificateArn: ARN });
-    expect(screen.getByText('old-serial')).toBeInTheDocument();
-    expect(screen.getAllByText('imported.example.test').length).toBeGreaterThan(0);
-    expect(await screen.findByRole('rowheader', { name: 'stage' })).toBeInTheDocument();
+    expect(valueOf('Serial number')).toHaveTextContent('old-serial');
+    expect(valueOf('Domain name')).toHaveTextContent('imported.example.test');
+    await findTag('stage');
     expect(body).not.toHaveBeenCalled();
 
     press('View certificate');
-    await waitFor(() => expect(screen.getByDisplayValue('current body')).toBeInTheDocument());
-    expect(screen.getByDisplayValue('current chain')).toBeInTheDocument();
+    const current = () =>
+      container('Certificate content')
+        .findAllTextareas()
+        .map((textarea) => textarea.getTextareaValue());
+    await waitFor(() => expect(current()).toEqual(['current body', 'current chain']));
     for (const name of ['Private key', CHAIN_FIELD]) expect(box(name)).toHaveValue('');
   });
 
@@ -391,7 +490,7 @@ describe('Reimport', () => {
     if ('Certificate' in answer) describeRequest.mockResolvedValue(answer);
     else describeRequest.mockRejectedValue(answer);
     renderApp(reimportCertificatePath(ARN));
-    expect(await screen.findByText(text)).toBeInTheDocument();
+    await waitFor(() => expect(pageContent()).toHaveTextContent(text));
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reimport certificate' })).not.toBeInTheDocument();
   });
@@ -399,14 +498,14 @@ describe('Reimport', () => {
   it('is not offered on the page of a certificate of another type', async () => {
     describeRequest.mockResolvedValue(described({ Type: 'PRIVATE' }));
     renderApp(certificatePath(ARN));
-    await screen.findByRole('heading', { name: 'Details' });
+    await waitFor(() => expect(container('Details').getElement()).toBeInTheDocument());
     expect(screen.queryByRole('link', { name: 'Reimport certificate' })).not.toBeInTheDocument();
   });
 
   it('reads the certificate again after a failed read', async () => {
     describeRequest.mockRejectedValueOnce(refusal(400, 'ValidationException', 'Read refused'));
     renderApp(reimportCertificatePath(ARN));
-    expect(await screen.findByText(/Read refused/)).toBeInTheDocument();
+    await waitFor(() => expect(pageContent()).toHaveTextContent('Read refused'));
     press('Retry');
     expect(await screen.findByRole('textbox', { name: PRIVATE_KEY })).toBeInTheDocument();
   });
@@ -417,23 +516,23 @@ describe('Reimport', () => {
     const submit = screen.getByRole('button', { name: 'Reimport certificate' });
     submit.focus();
     fireEvent.click(submit);
-    let modal = await dialog();
+    let modal = await findDialog(REPLACE);
     expect(modal.findContent().getElement()).toHaveTextContent(
       `Replace the certificate and private key for ${ARN} in your local emulator? Leaving out the chain replaces the old chain too.`,
     );
-    const replace = () => within(modal.getElement()).getByRole('button', { name: 'Replace' });
+    const replace = () => dialogButton(modal, 'Replace');
     expect(replace()).toBeDisabled();
     present(modal.findContent().findInput(), 'confirmation').setInputValue('Replace');
     expect(replace()).toBeDisabled();
-    fireEvent.click(within(modal.getElement()).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(dialogButton(modal, 'Cancel'));
+    await dialogClosed();
     await waitFor(() => expect(submit).toHaveFocus());
 
     fireEvent.click(submit);
-    modal = await dialog();
+    modal = await findDialog(REPLACE);
     await waitFor(() => expect(modal.getElement()).toContainElement(document.activeElement as HTMLElement));
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await dialogClosed();
     await waitFor(() => expect(submit).toHaveFocus());
     expect(importRequest).not.toHaveBeenCalled();
     expect(box(PRIVATE_KEY)).toHaveValue(KEY);
@@ -444,7 +543,7 @@ describe('Reimport', () => {
     fill();
     setText(CHAIN_FIELD, CHAIN);
     await reimporting.send();
-    await screen.findByText('Certificate reimported.');
+    await findResult('Certificate reimported.');
     expect(sent()).toStrictEqual([
       {
         CertificateArn: ARN,
@@ -461,15 +560,15 @@ describe('Reimport', () => {
     await open(reimporting);
     fill();
     await reimporting.send();
-    const modal = await dialog();
+    const modal = await findDialog(REPLACE);
     const input = present(modal.findContent().findInput(), 'confirmation').findNativeInput().getElement();
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
-    fireEvent.click(within(modal.getElement()).getByRole('button', { name: /^Replac/ }));
+    fireEvent.click(dialogButton(modal, /^Replac/));
     await waitFor(() => expect(importRequest).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.queryByText('Certificate reimported.')).not.toBeInTheDocument();
+    expect(createWrapper().findModal()?.getElement()).toBe(modal.getElement());
+    expect(flashes('success')).toHaveLength(0);
     await act(() => held.resolve({ CertificateArn: ARN }));
-    await screen.findByText('Certificate reimported.');
+    await findResult('Certificate reimported.');
     expect(importRequest).toHaveBeenCalledTimes(1);
   });
 
@@ -478,8 +577,9 @@ describe('Reimport', () => {
     fill();
     importRequest.mockRejectedValueOnce(refusal(400, 'ResourceNotFoundException', `Could not find ${ARN}`));
     await reimporting.send();
-    await screen.findByText('Could not reimport certificate.');
-    expect(flash()).toHaveTextContent(`ResourceNotFoundException: Could not find ${ARN}`);
+    expect(await findFailure('Could not reimport certificate.')).toHaveTextContent(
+      `ResourceNotFoundException: Could not find ${ARN}`,
+    );
     expect(masked(box(PRIVATE_KEY))).toBe(true);
     setText(PRIVATE_KEY, 'edited');
     expect(box(PRIVATE_KEY)).toHaveValue('edited');
@@ -494,20 +594,20 @@ describe('Reimport', () => {
       describeRequest.mockReturnValueOnce(detailRead.promise);
       tags.mockReturnValueOnce(tagsRead.promise);
       await reimporting.send();
-      const result = await screen.findByText('Certificate reimported.');
+      const result = await findResult('Certificate reimported.');
       expect(router.state.location.pathname).toBe(certificatePath(ARN));
       const answers = {
         detail: () => detailRead.resolve(described({ Serial: 'new-serial' })),
         tags: () => tagsRead.resolve({ Tags: [{ Key: 'stage', Value: 'local' }] }),
       };
-      const material = () => screen.findByText('new-serial');
-      const kept = () => screen.findByRole('rowheader', { name: 'stage' });
+      const material = () => waitFor(() => expect(valueOf('Serial number')).toHaveTextContent('new-serial'));
+      const kept = () => findTag('stage');
       await act(() => answers[first]());
       await (first === 'tags' ? kept() : material());
       await act(() => answers[first === 'tags' ? 'detail' : 'tags']());
       await material();
       await kept();
-      expect(screen.queryByText('old-serial')).not.toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent('old-serial');
       expect(result).toBeInTheDocument();
     },
   );

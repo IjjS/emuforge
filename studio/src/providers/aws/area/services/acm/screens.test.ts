@@ -135,6 +135,13 @@ it('follows certificates of the same name by their encoded ARNs to the exact req
   }
 });
 
+/** Wait for the page of that heading, found as the header of its Cloudscape layout. */
+async function findPageTitle(name: string) {
+  const header = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe(name));
+  expect(header()?.find('h1')?.getElement()).toHaveTextContent(name);
+}
+
 it('leads from the list to the request and import pages, each under the Certificates entry', async () => {
   send.mockResolvedValue({ CertificateSummaryList: [] });
   const { router } = renderApp(CERTIFICATES_PATH);
@@ -143,11 +150,13 @@ it('leads from the list to the request and import pages, each under the Certific
     ['Import certificate', IMPORT_CERTIFICATE_PATH],
   ] as const) {
     fireEvent.click(await screen.findByRole('link', { name }));
-    expect(await screen.findByRole('heading', { name, level: 1 })).toBeInTheDocument();
+    await findPageTitle(name);
     expect(router.state.location.pathname).toBe(path);
     expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', name]);
     expect(within(navigation()).getByRole('link', { name: 'Certificates' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByText('These certificates are in your local emulator')).toBeInTheDocument();
+    expect(createWrapper().findAlert()?.findHeader()?.getElement()).toHaveTextContent(
+      'These certificates are in your local emulator',
+    );
     await act(() => router.navigate(CERTIFICATES_PATH));
   }
 });
@@ -155,7 +164,7 @@ it('leads from the list to the request and import pages, each under the Certific
 it('opens the reimport page of the exact certificate, with a way back to it', async () => {
   send.mockReturnValue(new Promise(() => undefined));
   renderApp(reimportCertificatePath(FIRST));
-  expect(await screen.findByRole('heading', { name: 'Reimport certificate', level: 1 })).toBeInTheDocument();
+  await findPageTitle('Reimport certificate');
   await waitFor(() => expect(send).toHaveBeenCalledWith('DescribeCertificate', { CertificateArn: FIRST }));
   expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', 'one/%2F two', 'Reimport certificate']);
   const back = present(createWrapper().findBreadcrumbGroup(), 'breadcrumbs').findBreadcrumbLink(5);
