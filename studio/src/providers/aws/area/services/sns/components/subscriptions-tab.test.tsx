@@ -609,6 +609,241 @@ describe('the "Subscriptions" tab', () => {
   });
 });
 
+describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', () => {
+  const broke = (operation: string) =>
+    new RequestError({ kind: 'other', operation, code: 'InternalError', message: 'it broke' });
+
+  /** The row's own "Allow delivery", or `null`. */
+  function rowAllow(index: number) {
+    return table().findBodyCell(index, 5)?.findButton()?.getElement() ?? null;
+  }
+
+  const summary = () => text(table().find('[data-testid="selected-delivery"]')?.getElement() as Element);
+  const flashes = (type: 'success' | 'error') =>
+    (PAGE.findFlashbar()?.findItemsByType(type) ?? []).map((item) => text(item.getElement()));
+  const headers = () => (table().findColumnHeaders() ?? []).map((cell) => text(cell.getElement())).slice(1);
+
+  it('a narrow view, a subscription selected → its delivery is said with its endpoint; the cells, the actions and the columns stay', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: /width </.test(query) }));
+    holdSubscriptions({ '': { subscriptions: [sqs('jobs'), lambda('printer'), email('dev@example.com')] } });
+    holdDeliveries({ [queueArn('jobs')]: { kind: 'none' }, [functionArn('printer')]: { kind: 'allowed' } });
+    open();
+    const expected = [
+      ['sqs', queueArn('jobs'), 'Confirmed', 'No permission'],
+      ['lambda', functionArn('printer'), 'Confirmed', 'Allowed'],
+      ['email', 'dev@example.com', 'Pending confirmation', '-'],
+    ];
+    await expectRows(expected);
+    expect(summary()).toBe('Select a subscription to see its delivery here.');
+    select(1);
+    expect(summary()).toBe('jobsNo permission');
+    select(2);
+    expect(summary()).toBe('printerAllowed');
+    select(3);
+    expect(summary()).toBe('dev@example.comStudio does not check delivery for email.');
+    expect(rows()).toEqual(expected);
+    expect(headers()).toEqual(['Protocol', 'Endpoint', 'Status', 'Delivery']);
+    for (const name of ['Subscription settings', 'Allow delivery', 'Delete'] as const) {
+      expect(action(name)).toBeInTheDocument();
+    }
+  });
+
+  it.each([
+    ['a queue', sqs('jobs'), 'sqs'],
+    ['a function', lambda('printer'), 'lambda'],
+  ] as const)(
+    'another row selected, "Allow delivery" on the row of %s → only that target is sent and its permission read again',
+    async (_, target, protocol) => {
+      holdSubscriptions({ '': { subscriptions: [sqs('other'), target] } });
+      let granted = false;
+      vi.mocked(api.readDelivery).mockImplementation((_endpoint, asked) =>
+        Promise.resolve({ kind: granted && asked.endpoint === target.endpoint ? 'allowed' : 'none' }),
+      );
+      const write = hold<api.AllowOutcome>();
+      vi.mocked(api.allowDelivery).mockReturnValue(write.promise);
+      open();
+      await expectRows([
+        ['sqs', queueArn('other'), 'Confirmed', 'No permission'],
+        [protocol, target.endpoint, 'Confirmed', 'No permission'],
+      ]);
+      select(1);
+      const allow = rowAllow(2);
+      expect(allow).toHaveAccessibleName(`Allow delivery to ${target.endpoint}`);
+      allow?.focus();
+      fireEvent.click(allow as HTMLElement);
+      await waitFor(() => {
+        expect(isDisabled(rowAllow(2) as HTMLElement)).toBe(true);
+      });
+      fireEvent.click(rowAllow(2) as HTMLElement);
+      expect(vi.mocked(api.allowDelivery).mock.calls.map((call) => call[1])).toEqual([
+        { topicArn: TOPIC_ARN, protocol, endpoint: target.endpoint },
+      ]);
+      // The other row's own permission stays available from the toolbar.
+      expect(isDisabled(action('Allow delivery'))).toBe(false);
+      granted = true;
+      write.resolve({ outcome: 'added' });
+      await expectRows([
+        ['sqs', queueArn('other'), 'Confirmed', 'No permission'],
+        [protocol, target.endpoint, 'Confirmed', 'Allowed'],
+      ]);
+      expect(rowAllow(2)).toBeNull();
+      expect(rowSelection(1)?.getElement()).toBeChecked();
+      expect(table().findBodyCell(2, 5)?.getElement()).toContainElement(document.activeElement as HTMLElement);
+    },
+  );
+
+  it('no "Allow delivery" on a row that cannot be told, is allowed, is missing, is unchecked or is being read', async () => {
+    holdSubscriptions({
+      '': {
+        subscriptions: [
+          sqs('denied'),
+          sqs('allowed'),
+          sqs('gone'),
+          lambda('gone'),
+          email('dev@example.com'),
+          sqs('slow'),
+        ],
+      },
+    });
+    const answers: Record<string, api.Delivery> = {
+      [queueArn('denied')]: { kind: 'unknown', reason: 'it has a Deny statement' },
+      [queueArn('allowed')]: { kind: 'allowed' },
+      [queueArn('gone')]: { kind: 'queue-not-found' },
+      [functionArn('gone')]: { kind: 'function-not-found' },
+    };
+    vi.mocked(api.readDelivery).mockImplementation((_, target) => {
+      const answer = answers[target.endpoint];
+      return answer === undefined ? new Promise(() => undefined) : Promise.resolve(answer);
+    });
+    open();
+    await waitFor(() => {
+      expect(rows().map((each) => each[3])).toEqual([
+        'Cannot tell',
+        'Allowed',
+        'Queue not found',
+        'Function not found',
+        '-',
+        'Checking',
+      ]);
+    });
+    expect([1, 2, 3, 4, 5, 6].map(rowAllow)).toEqual([null, null, null, null, null, null]);
+  });
+
+  it('a refused "Allow delivery" of a row → its reason, no success, and the row still reads "No permission"', async () => {
+    holdSubscriptions({ '': { subscriptions: [sqs('jobs')] } });
+    holdDeliveries({});
+    vi.mocked(api.allowDelivery).mockRejectedValue(broke('SetQueueAttributes'));
+    open();
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'No permission']]);
+    fireEvent.click(rowAllow(1) as HTMLElement);
+    await waitFor(() => {
+      expect(flashes('error')).toEqual([expect.stringContaining('InternalError: it broke')]);
+    });
+    expect(flashes('success')).toEqual([]);
+    expect(rows()[0]?.[3]).toBe('No permission');
+    expect(isDisabled(rowAllow(1) as HTMLElement)).toBe(false);
+  });
+
+  it('"Allow delivery" added, then its permission cannot be read → the success and the failed read apart, the reason and "Retry" at the row', async () => {
+    holdSubscriptions({ '': { subscriptions: [sqs('jobs')] } });
+    let answer = (): Promise<api.Delivery> => Promise.resolve({ kind: 'none' });
+    vi.mocked(api.readDelivery).mockImplementation(() => answer());
+    vi.mocked(api.allowDelivery).mockImplementation(() => {
+      answer = () => Promise.reject(broke('GetQueueAttributes'));
+      return Promise.resolve({ outcome: 'added' });
+    });
+    open();
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'No permission']]);
+    fireEvent.click(rowAllow(1) as HTMLElement);
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'The delivery could not be read']]);
+    expect(flashes('success')).toEqual([expect.stringContaining('jobs may now receive from orders.')]);
+    expect(rowAllow(1)).toBeNull();
+    const popover = table().findBodyCell(1, 5)?.findPopover();
+    popover?.findTrigger().click();
+    await waitFor(() => {
+      expect(text(popover?.findContent()?.getElement() as HTMLElement)).toContain('InternalError: it broke');
+    });
+    answer = () => Promise.resolve({ kind: 'allowed' });
+    popover?.findContent()?.findButton()?.focus();
+    popover?.findContent()?.findButton()?.click();
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'Allowed']]);
+    expect(table().findBodyCell(1, 5)?.getElement()).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  async function deleteFirst() {
+    select(1);
+    action('Delete').focus();
+    fireEvent.click(action('Delete'));
+    await confirmDelete();
+  }
+
+  it.each(['list first', 'counts first', 'list refused'] as const)(
+    'a subscription deleted, %s → its ARN sent, focus on an enabled control, the success kept',
+    async (order) => {
+      const list = hold<api.SubscriptionPage>();
+      const counts = hold<api.TopicRead>();
+      const topicRead = (confirmed: number): api.TopicRead => ({
+        found: true,
+        topic: { arn: TOPIC_ARN, fifo: false, contentBasedDeduplication: false, confirmed, pending: 0 },
+      });
+      vi.mocked(api.getTopic).mockResolvedValueOnce(topicRead(1)).mockReturnValue(counts.promise);
+      const refused = order === 'list refused' ? Promise.reject(broke('ListSubscriptionsByTopic')) : undefined;
+      refused?.catch(() => undefined);
+      vi.mocked(api.listSubscriptions)
+        .mockResolvedValueOnce({ subscriptions: [sqs('jobs')] })
+        .mockReturnValue(refused ?? list.promise);
+      vi.mocked(api.unsubscribe).mockResolvedValue(undefined);
+      holdDeliveries({});
+      open();
+      await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'No permission']]);
+      await deleteFirst();
+      const success = [expect.stringContaining('Deleted the subscription of jobs')];
+      await waitFor(() => {
+        expect(flashes('success')).toEqual(success);
+      });
+      expect(vi.mocked(api.unsubscribe).mock.calls.map((call) => call[1])).toEqual([subscriptionArn('jobs')]);
+      if (order === 'list refused') {
+        await waitFor(() => {
+          expect(text(table().findEmptySlot()?.getElement() as Element)).toContain('InternalError: it broke');
+        });
+        expect(hasText('No subscriptions')).toBe(false);
+      } else {
+        const answerList = async () => {
+          list.resolve({ subscriptions: [] });
+          await expectText('No subscriptions');
+        };
+        const answerCounts = async () => {
+          counts.resolve(topicRead(0));
+          await expectText('0 confirmed, 0 pending');
+        };
+        await (order === 'list first' ? answerList() : answerCounts());
+        expect(flashes('success')).toEqual(success);
+        await (order === 'list first' ? answerCounts() : answerList());
+      }
+      expect(flashes('success')).toEqual(success);
+      const focused = document.activeElement as HTMLElement;
+      expect(table().getElement()).toContainElement(focused);
+      expect(focused).toHaveTextContent('Create subscription');
+      expect(isDisabled(focused)).toBe(false);
+    },
+  );
+
+  it('a refused deletion → the row and its selection stay, the reason is shown, no success', async () => {
+    holdSubscriptions({ '': { subscriptions: [sqs('jobs')] } });
+    holdDeliveries({});
+    vi.mocked(api.unsubscribe).mockRejectedValue(broke('Unsubscribe'));
+    open();
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'No permission']]);
+    await deleteFirst();
+    await waitFor(() => {
+      expect(flashes('error')).toEqual([expect.stringContaining('InternalError: it broke')]);
+    });
+    expect(flashes('success')).toEqual([]);
+    expect(rows()).toEqual([['sqs', queueArn('jobs'), 'Confirmed', 'No permission']]);
+    expect(rowSelection(1)?.getElement()).toBeChecked();
+  });
+});
+
 describe('the selected subscription settings', () => {
   const first = sqs('jobs');
   const second = sqs('archive');
