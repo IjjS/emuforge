@@ -1,5 +1,8 @@
+import Box from '@cloudscape-design/components/box';
 import FormField from '@cloudscape-design/components/form-field';
 import Select from '@cloudscape-design/components/select';
+
+import { FixedChoiceDescription } from '../../../components/choice-select';
 
 const UNSET = 'unset';
 
@@ -26,13 +29,25 @@ export function TemplateSettingField<T extends string | boolean>({
     { value: UNSET, ...setting.unset },
     ...setting.options.map((option) => ({ ...option, value: String(option.value) })),
   ];
-  const selected = options.find((option) => option.value === (value === undefined ? UNSET : String(value)));
+  const chosen = value === undefined ? UNSET : String(value);
+  const selected = options.find((option) => option.value === chosen) ?? { value: UNSET, ...setting.unset };
   return (
     <FormField label={setting.label}>
       <Select
         options={options}
-        selectedOption={selected ?? null}
+        selectedOption={selected}
         triggerVariant="option"
+        // Cloudscape's custom trigger content does not get the ID it uses to name the selected value.
+        ariaLabel={`${selected.label} ${selected.description}`}
+        // The trigger's own description is cut on a narrow page; this one wraps.
+        renderOption={({ item }) =>
+          item.type === 'trigger' ? (
+            <Box variant="span" display="block" padding={{ vertical: 'xxxs', left: 's' }} color="inherit">
+              {selected.label}
+              <FixedChoiceDescription>{selected.description}</FixedChoiceDescription>
+            </Box>
+          ) : null
+        }
         onChange={({ detail }) =>
           onChange(setting.options.find((option) => String(option.value) === detail.selectedOption.value)?.value)
         }
