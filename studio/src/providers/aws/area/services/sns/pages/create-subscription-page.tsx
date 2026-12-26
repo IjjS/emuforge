@@ -7,11 +7,10 @@ import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
-import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Tiles from '@cloudscape-design/components/tiles';
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -23,45 +22,63 @@ import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import type { ScreenPageProps } from '../../../screens';
-import { OPERATIONS, type AllowOutcome, type DeliveryProtocol } from '../api';
-import { EndpointSelect, type EndpointChoice } from '../components/endpoint-select';
+import { OPERATIONS, type AllowOutcome, type DeliveryProtocol, type SubscriptionProtocol } from '../api';
+import { EndpointSelect } from '../components/endpoint-select';
+import type { EndpointFieldRef } from '../components/protocol-fields';
+import { deliveryProtocolOf } from '../components/subscription-endpoint';
+import { carriedTo, checkEndpoint, type EndpointChoice } from '../endpoint-choices';
 import {
   DEAD_LETTER_LABEL,
   deadLetterDescription,
   LAMBDA_ON_FIFO_REASON,
   NO_DEAD_LETTER,
   NO_DEAD_LETTER_ON_CREATE,
+  SQS_ONLY_ON_FIFO,
   topicHref,
   topicName,
   TOPICS_PATH,
 } from '../format';
 import { failureOf, useAllowDelivery, usePageSignal, useSubscribe, useTopic } from '../queries';
 
-// S4, "Create subscription" (issue 536, design tasks 2 and 6): a queue or a function the emulator holds, chosen by its
-// name, subscribed to the topic of the page's address; then, while "Allow this topic to deliver to it" is on, the
-// statement or the permission that lets the topic deliver is added unless the policy already has one or Studio cannot
-// tell. Each step is sent only once the one before succeeded. A refused `Subscribe` stays on the form; once it
-// succeeded the topic's page opens with the result, which says so when the policy was not changed.
+// S4, "Create subscription" (issue 536, design tasks 2 and 6; issue 546, R2): an endpoint of the protocol chosen, picked
+// among what the emulator holds or typed when it holds no such list, subscribed to the topic of the page's address;
+// then, for a queue or a function while "Allow this topic to deliver to it" is on, the statement or the permission that
+// lets the topic deliver is added unless the policy already has one or Studio cannot tell. Each step is sent only once
+// the one before succeeded. A refused `Subscribe` stays on the form; once it succeeded the topic's page opens with the
+// result, which says so when the policy was not changed.
 
 /** The page's title, its `h1` and its last crumb. */
 export const CREATE_SUBSCRIPTION_TITLE = 'Create subscription';
 
 const SUBSCRIBING = 'Subscribing';
 
-/** The protocol tiles; on a FIFO topic the Lambda tile is unavailable and says why. */
-function protocolItems(fifo: boolean) {
-  return [
+/** The protocol tiles; on a FIFO topic only Amazon SQS can be chosen, and the Lambda tile says why. */
+function protocolItems(fifo: boolean): { value: SubscriptionProtocol; label: string; description: string }[] {
+  const items: { value: SubscriptionProtocol; label: string; description: string }[] = [
     { value: 'sqs', label: 'Amazon SQS', description: 'Notifications arrive in a queue as messages.' },
     {
       value: 'lambda',
       label: 'AWS Lambda',
       description: fifo ? LAMBDA_ON_FIFO_REASON : 'A function is invoked with each notification.',
-      disabled: fifo,
+    },
+    { value: 'email', label: 'Email', description: 'Subscribe an email address for plain notifications.' },
+    { value: 'email-json', label: 'Email-JSON', description: 'Subscribe an email address for JSON notifications.' },
+    { value: 'http', label: 'HTTP', description: 'Subscribe an HTTP URL.' },
+    { value: 'https', label: 'HTTPS', description: 'Subscribe an HTTPS URL.' },
+    { value: 'sms', label: 'SMS', description: 'Subscribe a phone number.' },
+    {
+      value: 'application',
+      label: 'Platform application endpoint',
+      description: 'Subscribe an endpoint of a platform application.',
+    },
+    {
+      value: 'firehose',
+      label: 'Amazon Data Firehose',
+      description: 'Subscribe a delivery stream with an IAM role.',
     },
   ];
+  return items.map((item) => ({ ...item, disabled: fifo && item.value !== 'sqs' }));
 }
-
-const CHOOSE: Record<DeliveryProtocol, string> = { sqs: 'Choose a queue.', lambda: 'Choose a function.' };
 
 const ALLOW_DESCRIPTION: Record<DeliveryProtocol, string> = {
   sqs: "Adds a statement to the queue's policy that lets this topic send messages to it. Without one the emulator delivers nothing.",
@@ -70,7 +87,7 @@ const ALLOW_DESCRIPTION: Record<DeliveryProtocol, string> = {
 };
 
 interface SubscribeForm {
-  protocol: DeliveryProtocol;
+  protocol: SubscriptionProtocol;
   endpoint: EndpointChoice | undefined;
   /** The queue for messages the subscription cannot deliver; `undefined` for "None". */
   deadLetter: QueueItem | undefined;
@@ -141,9 +158,12 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<FlashItem>();
+  /** The emulator answered 501 for `Subscribe`: the action stays shown, unavailable, with the failure as its reason. */
+  const [unavailable, setUnavailable] = useState(false);
+  const reasonId = useId();
   const busy = useRef(false);
 
-  const endpointRef = useRef<SelectProps.Ref>(null);
+  const endpointRef = useRef<EndpointFieldRef>(null);
   const failureRef = useRef<AlertProps.Ref>(null);
 
   // A failure takes the focus when it is shown, so a screen reader reads it at once.
@@ -153,7 +173,8 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
     }
   }, [failure]);
 
-  const endpointError = tried && form.endpoint === undefined ? CHOOSE[form.protocol] : undefined;
+  const checked = checkEndpoint(form.protocol, form.endpoint);
+  const endpointErrors = tried && !checked.ok ? checked.errors : undefined;
 
   /** The result on the topic's page: subscribed, and, when the policy was left, why. */
   const resultOf = (endpointName: string, left: ReactNode): FlashItem => {
@@ -172,13 +193,13 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy.current) {
+    if (busy.current || unavailable) {
       return;
     }
     setTried(true);
     setFailure(undefined);
     const { protocol, endpoint, deadLetter, allow } = form;
-    if (endpoint === undefined) {
+    if (!checked.ok) {
       endpointRef.current?.focus();
       return;
     }
@@ -201,15 +222,16 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
       setFailure(item);
     };
 
-    // The endpoint's ARN, as the list gave it: a queue's from `GetQueueAttributes`, a function's from `ListFunctions`.
-    const endpointArn = endpoint.arn;
+    // The endpoint as its list gave it (a queue's ARN from `GetQueueAttributes`, a function's from `ListFunctions`), or
+    // as it was typed.
+    const { name: endpointName, ...subscribed } = checked.subscribed;
 
     try {
       await subscribe(
         {
           topicArn: arn,
           protocol,
-          endpoint: endpointArn,
+          ...subscribed,
           ...(deadLetter === undefined ? {} : { deadLetterTargetArn: deadLetter.arn }),
         },
         signal,
@@ -218,7 +240,9 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
       if (signal.aborted) {
         return;
       }
-      stop(actionFailureItem(failureOf(error, OPERATIONS.subscribe), CREATE_SUBSCRIPTION_TITLE, engineOrigin));
+      const refusal = failureOf(error, OPERATIONS.subscribe);
+      setUnavailable(refusal.kind === 'not-implemented');
+      stop(actionFailureItem(refusal, CREATE_SUBSCRIPTION_TITLE, engineOrigin));
       return;
     }
     if (signal.aborted) {
@@ -227,14 +251,15 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
 
     // Why the policy was left as it was, when it was; `undefined` when it was added, already allowed or not asked.
     let left: ReactNode;
-    if (allow) {
+    const deliveryProtocol = deliveryProtocolOf(protocol);
+    if (allow && deliveryProtocol !== undefined) {
       try {
         const outcome: AllowOutcome = await allowDelivery(
           {
             topicArn: arn,
-            protocol,
-            endpoint: endpointArn,
-            ...(endpoint.protocol === 'sqs' ? { queueUrl: endpoint.url } : {}),
+            protocol: deliveryProtocol,
+            endpoint: subscribed.endpoint,
+            ...(endpoint?.protocol === 'sqs' ? { queueUrl: endpoint.url } : {}),
           },
           signal,
         );
@@ -251,7 +276,7 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
         return;
       }
     }
-    flash.handOver(topicHref(arn), [resultOf(endpoint.name, left)]);
+    flash.handOver(topicHref(arn), [resultOf(endpointName, left)]);
   };
 
   // "Cancel" leaves at once while nothing differs from the opening state; otherwise it asks (`aws-area.md`, entry 5).
@@ -285,6 +310,7 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   const read = topic.value;
   // The topic's type, read with the form's own `GetTopicAttributes`; the choices are held until it is.
   const topicFifo = read?.found === true ? read.topic.fifo : undefined;
+  const deliveryProtocol = deliveryProtocolOf(form.protocol);
   const topicFailure = topic.failure === undefined ? undefined : readFailureState(topic.failure, connection, 'topic');
   let content: ReactNode;
   if (topicFailure !== undefined) {
@@ -312,7 +338,13 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
               <Button ref={cancelRef} variant="link" formAction="none" onClick={handleCancel}>
                 Cancel
               </Button>
-              <Button variant="primary" loading={pending} loadingText={SUBSCRIBING}>
+              <Button
+                variant="primary"
+                loading={pending}
+                loadingText={SUBSCRIBING}
+                disabled={unavailable}
+                {...(unavailable ? { ariaDescribedby: reasonId } : {})}
+              >
                 {CREATE_SUBSCRIPTION_TITLE}
               </Button>
             </SpaceBetween>
@@ -321,15 +353,19 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
           <SpaceBetween size="l">
             <Container header={<Header variant="h2">Endpoint</Header>}>
               <SpaceBetween size="l">
-                <FormField label="Protocol">
+                <FormField label="Protocol" description={topicFifo === true ? SQS_ONLY_ON_FIFO : undefined}>
                   <Tiles
                     value={form.protocol}
                     items={protocolItems(topicFifo === true)}
                     onChange={({ detail }) => {
-                      const protocol = detail.value as DeliveryProtocol;
+                      const protocol = detail.value as SubscriptionProtocol;
                       if (protocol !== form.protocol) {
-                        // A queue chosen is no function, nor the other way: the choice starts again.
-                        setForm((current) => ({ ...current, protocol, endpoint: undefined }));
+                        // A queue chosen is no function, nor the other way: the endpoint starts again.
+                        setForm((current) => ({
+                          ...current,
+                          protocol,
+                          endpoint: carriedTo(protocol, current.endpoint),
+                        }));
                       }
                     }}
                   />
@@ -340,8 +376,8 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
                   protocol={form.protocol}
                   topicFifo={topicFifo}
                   value={form.endpoint}
-                  errorText={endpointError}
-                  selectRef={endpointRef}
+                  errors={endpointErrors}
+                  ref={endpointRef}
                   onChange={(endpoint) => {
                     // The queue chosen as the endpoint cannot also hold its own dead letters: that choice starts again.
                     setForm((current) => ({
@@ -354,15 +390,17 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
                     }));
                   }}
                 />
-                <Checkbox
-                  checked={form.allow}
-                  description={ALLOW_DESCRIPTION[form.protocol]}
-                  onChange={({ detail }) => {
-                    setForm((current) => ({ ...current, allow: detail.checked }));
-                  }}
-                >
-                  Allow this topic to deliver to it
-                </Checkbox>
+                {deliveryProtocol !== undefined && (
+                  <Checkbox
+                    checked={form.allow}
+                    description={ALLOW_DESCRIPTION[deliveryProtocol]}
+                    onChange={({ detail }) => {
+                      setForm((current) => ({ ...current, allow: detail.checked }));
+                    }}
+                  >
+                    Allow this topic to deliver to it
+                  </Checkbox>
+                )}
                 <FormField
                   label={DEAD_LETTER_LABEL}
                   description={topicFifo === undefined ? undefined : deadLetterDescription(topicFifo)}
@@ -391,7 +429,7 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
             </Container>
             {failure !== undefined && (
               <Alert ref={failureRef} type={failure.type} header={failure.header}>
-                {failure.content}
+                <span id={reasonId}>{failure.content}</span>
               </Alert>
             )}
           </SpaceBetween>
@@ -400,9 +438,11 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
     );
   }
 
+  // The topic is named only once it is found: nothing before says that there is one to subscribe to.
+  const found = topicFailure === undefined && read?.found === true;
   return (
     <SpaceBetween size="l">
-      <Header variant="h1" description={`Subscribes a queue or a function to ${name}.`}>
+      <Header variant="h1" description={found ? `Choose an endpoint for ${name}.` : undefined}>
         {CREATE_SUBSCRIPTION_TITLE}
       </Header>
       {content}

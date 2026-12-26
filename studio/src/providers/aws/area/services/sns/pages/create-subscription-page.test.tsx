@@ -1,7 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,9 +24,17 @@ vi.mock('../api', async (importOriginal) => {
   };
 });
 
-vi.mock('../components/subscriptions-tab', () => ({
-  SubscriptionsTab: () => <div data-testid="stand-in-subscriptions" />,
-}));
+/** The result's cases show the topic page's own "Subscriptions" tab; the others its stand-in. */
+const tab = vi.hoisted(() => ({ real: false }));
+
+vi.mock('../components/subscriptions-tab', async (importOriginal) => {
+  const { SubscriptionsTab, ...rest } = await importOriginal<typeof import('../components/subscriptions-tab')>();
+  return {
+    ...rest,
+    SubscriptionsTab: (props: ComponentProps<typeof SubscriptionsTab>) =>
+      tab.real ? <SubscriptionsTab {...props} /> : <div data-testid="stand-in-subscriptions" />,
+  };
+});
 
 vi.mock('../components/publish-tab', () => ({
   PublishTab: () => <div data-testid="stand-in-publish" />,
@@ -50,6 +58,8 @@ interface Sent {
 let sent: Sent[];
 let queueNames: string[];
 let functionNames: { name: string; runtime?: string; description?: string }[];
+/** The answers of the other operations, by operation: SNS and IAM get their form, Firehose its JSON. */
+let answers: Map<string, (request: Record<string, unknown>) => Response | Promise<Response>>;
 
 async function engine(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = input instanceof Request ? input : new Request(String(input), init);
@@ -68,9 +78,18 @@ async function engine(input: RequestInfo | URL, init?: RequestInit): Promise<Res
       })),
     });
   }
-  const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
-  const body = JSON.parse((await request.text()) || '{}') as Record<string, unknown>;
+  const target = request.headers.get('x-amz-target');
+  const payload = await request.text();
+  const body: Record<string, unknown> =
+    target === null
+      ? Object.fromEntries(new URLSearchParams(payload))
+      : (JSON.parse(payload || '{}') as Record<string, unknown>);
+  const operation = target?.split('.').at(-1) ?? String(body['Action']);
   sent.push({ operation, body });
+  const answer = answers.get(operation);
+  if (answer !== undefined) {
+    return answer(body);
+  }
   if (operation === 'ListQueues') {
     const prefix = typeof body['QueueNamePrefix'] === 'string' ? body['QueueNamePrefix'] : '';
     return Response.json({ QueueUrls: queueNames.filter((name) => name.startsWith(prefix)).map(queueUrl) });
@@ -235,6 +254,8 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', matchMedia);
   vi.mocked(api.getTopic).mockResolvedValue(found());
   sent = [];
+  answers = new Map();
+  tab.real = false;
   queueNames = ['inbox', 'audit'];
   functionNames = [{ name: 'worker', runtime: 'nodejs22.x', description: 'Handles orders' }];
   vi.stubGlobal('fetch', engine);
@@ -251,7 +272,7 @@ describe('Create subscription', () => {
     open();
     await loaded();
     expect(screen.getByRole('heading', { level: 1, name: 'Create subscription' })).toBeInTheDocument();
-    expect(screen.getByText('Subscribes a queue or a function to orders.')).toBeInTheDocument();
+    expect(screen.getByText('Choose an endpoint for orders.')).toBeInTheDocument();
     expect(protocolTiles().findItemByValue('sqs')?.findNativeInput().getElement()).toBeChecked();
     expect(text(protocolTiles().findItemByValue('sqs')?.findLabel().getElement())).toContain('Amazon SQS');
     expect(endpointSelect().findTrigger().getElement().textContent).toContain('Choose a queue');
@@ -746,5 +767,548 @@ describe('Create subscription, the checkbox and the field names (issue 681, crit
     for (const name of names) {
       expect(name).not.toMatch(/(Queue|Dead-letter queue) \1/);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 546, R2 and R4: the other protocols, the missing topic and the result
+// ---------------------------------------------------------------------------------------------------------------
+
+const xml = (action: string, result: string) =>
+  new Response(`<${action}Response><${action}Result>${result}</${action}Result></${action}Response>`, {
+    headers: { 'content-type': 'text/xml' },
+  });
+
+const APPLICATION_ARN = 'arn:aws:sns:us-east-1:000000000000:app/GCM/mobile';
+const PLATFORM_ENDPOINT_ARN = 'arn:aws:sns:us-east-1:000000000000:endpoint/GCM/mobile/1';
+const STREAM_ARN = 'arn:aws:firehose:us-east-1:000000000000:deliverystream/held';
+const ROLE_ARN = 'arn:aws:iam::000000000000:role/deliver';
+
+/** A platform application with one endpoint, a delivery stream and a role, held by the emulator. */
+function holdDestinations() {
+  answers.set('ListPlatformApplications', () =>
+    xml(
+      'ListPlatformApplications',
+      `<PlatformApplications><member><PlatformApplicationArn>${APPLICATION_ARN}</PlatformApplicationArn></member></PlatformApplications>`,
+    ),
+  );
+  answers.set('ListEndpointsByPlatformApplication', () =>
+    xml(
+      'ListEndpointsByPlatformApplication',
+      `<Endpoints><member><EndpointArn>${PLATFORM_ENDPOINT_ARN}</EndpointArn></member></Endpoints>`,
+    ),
+  );
+  answers.set('ListDeliveryStreams', () =>
+    Response.json({ DeliveryStreamNames: ['held'], HasMoreDeliveryStreams: false }),
+  );
+  answers.set('DescribeDeliveryStream', () =>
+    Response.json({ DeliveryStreamDescription: { DeliveryStreamName: 'held', DeliveryStreamARN: STREAM_ARN } }),
+  );
+  answers.set('ListRoles', () =>
+    xml(
+      'ListRoles',
+      `<Roles><member><RoleName>deliver</RoleName><Arn>${ROLE_ARN}</Arn></member></Roles><IsTruncated>false</IsTruncated>`,
+    ),
+  );
+}
+
+type Protocol = api.SubscriptionProtocol;
+
+/** An answer the case gives when it chooses. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise<T>((onValue, onError) => {
+    resolve = onValue;
+    reject = onError;
+  });
+  return { promise, resolve, reject };
+}
+
+function chooseProtocol(protocol: Protocol) {
+  protocolTiles().findItemByValue(protocol)?.findNativeInput().click();
+}
+
+/** The select of the field `label`. */
+function selectOf(label: string) {
+  const field = PAGE.findAllFormFields().find((each) => text(each.findLabel()?.getElement()) === label);
+  const select = field?.findControl()?.findSelect();
+  if (select === undefined || select === null) {
+    throw new Error(`no select "${label}"`);
+  }
+  return select;
+}
+
+async function chooseIn(label: string, value: string) {
+  selectOf(label).openDropdown();
+  await waitFor(() => {
+    expect(selectOf(label).findDropdown().findOptionByValue(value)).not.toBeNull();
+  });
+  selectOf(label).selectOptionByValue(value);
+}
+
+const addressInput = () => screen.getByRole('textbox', { name: 'Endpoint' });
+
+function typeAddress(value: string) {
+  fireEvent.change(addressInput(), { target: { value } });
+}
+
+const typed = (address: string) => () => {
+  typeAddress(address);
+  return Promise.resolve();
+};
+
+interface Added {
+  protocol: Exclude<Protocol, 'sqs' | 'lambda'>;
+  /** Fills the protocol's fields. */
+  fill: () => Promise<void>;
+  /** What `Subscribe` is sent besides the topic and the protocol. */
+  sends: { endpoint: string; subscriptionRoleArn?: string };
+  /** The messages of a submit with nothing filled. */
+  missing: string[];
+}
+
+const ADDED: Added[] = [
+  {
+    protocol: 'email',
+    fill: typed('dev@example.invalid'),
+    sends: { endpoint: 'dev@example.invalid' },
+    missing: ['Enter an email address.'],
+  },
+  {
+    protocol: 'email-json',
+    fill: typed('dev@example.invalid'),
+    sends: { endpoint: 'dev@example.invalid' },
+    missing: ['Enter an email address.'],
+  },
+  {
+    protocol: 'http',
+    fill: typed('http://127.0.0.1:1/hook'),
+    sends: { endpoint: 'http://127.0.0.1:1/hook' },
+    missing: ['Enter an HTTP URL.'],
+  },
+  {
+    protocol: 'https',
+    fill: typed('https://127.0.0.1:1/hook'),
+    sends: { endpoint: 'https://127.0.0.1:1/hook' },
+    missing: ['Enter an HTTPS URL.'],
+  },
+  {
+    protocol: 'sms',
+    fill: typed('+15555550100'),
+    sends: { endpoint: '+15555550100' },
+    missing: ['Enter a phone number.'],
+  },
+  {
+    protocol: 'application',
+    fill: async () => {
+      await chooseIn('Platform application', APPLICATION_ARN);
+      await chooseIn('Platform endpoint', PLATFORM_ENDPOINT_ARN);
+    },
+    sends: { endpoint: PLATFORM_ENDPOINT_ARN },
+    missing: ['Choose a platform application.'],
+  },
+  {
+    protocol: 'firehose',
+    fill: async () => {
+      await chooseIn('Delivery stream', STREAM_ARN);
+      await chooseIn('Subscription role', ROLE_ARN);
+    },
+    sends: { endpoint: STREAM_ARN, subscriptionRoleArn: ROLE_ARN },
+    missing: ['Choose a delivery stream.', 'Choose a subscription role.'],
+  },
+];
+
+describe('Create subscription, the topic of the address (issue 546, R4)', () => {
+  /** Neither a sentence naming the topic nor a form that could subscribe to it. */
+  function expectNoForm() {
+    expect(screen.getByRole('heading', { level: 1, name: 'Create subscription' })).toBeInTheDocument();
+    expect(screen.queryByText(/Choose an endpoint for/)).toBeNull();
+    expect(PAGE.findForm()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create subscription' })).toBeNull();
+  }
+
+  it('while it is read, after a failed read and when it is not found the page neither names it nor offers a form', async () => {
+    let answer: (read: api.TopicRead) => void = () => undefined;
+    vi.mocked(api.getTopic)
+      .mockRejectedValueOnce(refused('GetTopicAttributes', 'InvalidParameter', 'Invalid parameter: TopicArn'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+    open();
+    await screen.findByText('The topic could not be read');
+    expect(vi.mocked(api.getTopic).mock.calls[0]?.[1]).toBe(ARN);
+    expectNoForm();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByText('Loading topic');
+    expectNoForm();
+    answer({ found: false });
+    await screen.findByText('Topic not found');
+    expectNoForm();
+  });
+
+  it('found → "Choose an endpoint for orders.", with the queue and its permission as the first choice', async () => {
+    open();
+    await loaded();
+    expect(screen.getByText('Choose an endpoint for orders.')).toBeVisible();
+    expect(protocolTiles().findItemByValue('sqs')?.findNativeInput().getElement()).toBeChecked();
+    expect(text(selectOf('Queue').findTrigger().getElement())).toContain('Choose a queue');
+    expect(allowCheckbox().findNativeInput().getElement()).toBeChecked();
+  });
+});
+
+describe('Create subscription, the protocols (issue 546, R2)', () => {
+  const OPTIONS: [Protocol, string, string][] = [
+    ['sqs', 'Amazon SQS', 'Notifications arrive in a queue as messages.'],
+    ['lambda', 'AWS Lambda', 'A function is invoked with each notification.'],
+    ['email', 'Email', 'Subscribe an email address for plain notifications.'],
+    ['email-json', 'Email-JSON', 'Subscribe an email address for JSON notifications.'],
+    ['http', 'HTTP', 'Subscribe an HTTP URL.'],
+    ['https', 'HTTPS', 'Subscribe an HTTPS URL.'],
+    ['sms', 'SMS', 'Subscribe a phone number.'],
+    ['application', 'Platform application endpoint', 'Subscribe an endpoint of a platform application.'],
+    ['firehose', 'Amazon Data Firehose', 'Subscribe a delivery stream with an IAM role.'],
+  ];
+  const GUIDANCE = 'FIFO topics support Amazon SQS subscriptions only.';
+
+  it('a standard topic → the nine protocols, each described and each to be chosen', async () => {
+    open();
+    await loaded();
+    expect(
+      protocolTiles()
+        .findItems()
+        // A tile's label element holds its description too.
+        .map((item) => [
+          (item.findNativeInput().getElement() as HTMLInputElement).value,
+          text(item.findLabel().getElement()).replace(text(item.findDescription()?.getElement()), ''),
+          text(item.findDescription()?.getElement()),
+        ]),
+    ).toEqual(OPTIONS);
+    for (const [protocol] of OPTIONS) {
+      expect(protocolTiles().findItemByValue(protocol)?.findNativeInput().getElement()).not.toBeDisabled();
+    }
+    expect(screen.queryByText(GUIDANCE)).toBeNull();
+  });
+
+  it('a FIFO topic → Amazon SQS alone can be chosen, and the field says so', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(fifoTopic());
+    open(`/aws/sns/topics/topic/${encodeURIComponent(`${ARN}.fifo`)}/subscribe`);
+    await loaded();
+    expect(screen.getByText(GUIDANCE)).toBeVisible();
+    for (const [protocol] of OPTIONS) {
+      const input = protocolTiles().findItemByValue(protocol)?.findNativeInput().getElement() as HTMLInputElement;
+      expect([protocol, input.disabled]).toEqual([protocol, protocol !== 'sqs']);
+    }
+  });
+});
+
+describe.each(ADDED)('Create subscription with $protocol (issue 546, R2)', ({ protocol, fill, sends, missing }) => {
+  it.each([
+    ['no dead-letter queue', false],
+    ['a dead-letter queue', true],
+  ])("%s → Subscribe with this protocol's values alone, and no permission offered or written", async (_, dead) => {
+    holdDestinations();
+    const router = open();
+    await loaded();
+    chooseProtocol(protocol);
+    expect(PAGE.findCheckbox()).toBeNull();
+    await fill();
+    if (dead) {
+      await chooseIn('Dead-letter queue', queueArn('audit'));
+    }
+    submit();
+    await onTopicPage(router);
+    expect(vi.mocked(api.subscribe).mock.calls.map((call) => call[1])).toEqual([
+      { topicArn: ARN, protocol, ...sends, ...(dead ? { deadLetterTargetArn: queueArn('audit') } : {}) },
+    ]);
+    expect(api.allowDelivery).not.toHaveBeenCalled();
+    expect(operations().filter((operation) => /^(Set|Add|Put|Create|Update)/.test(operation))).toEqual([]);
+    await waitFor(() => {
+      expect(flashType()).toBe('success');
+    });
+  });
+
+  it('nothing filled → each missing field says so and nothing is sent', async () => {
+    open();
+    await loaded();
+    chooseProtocol(protocol);
+    submit();
+    for (const message of missing) {
+      expect(await screen.findByText(message)).toBeVisible();
+    }
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
+});
+
+describe('Create subscription, a destination with a part missing (issue 546, R2)', () => {
+  it('an application without its endpoint, and a stream without its role → that field alone says so, nothing sent', async () => {
+    holdDestinations();
+    open();
+    await loaded();
+    chooseProtocol('application');
+    await chooseIn('Platform application', APPLICATION_ARN);
+    submit();
+    expect(await screen.findByText('Choose a platform endpoint.')).toBeVisible();
+    expect(screen.queryByText('Choose a platform application.')).toBeNull();
+    chooseProtocol('firehose');
+    await chooseIn('Delivery stream', STREAM_ARN);
+    submit();
+    expect(await screen.findByText('Choose a subscription role.')).toBeVisible();
+    expect(screen.queryByText('Choose a delivery stream.')).toBeNull();
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
+});
+
+describe('Create subscription, changes and Cancel (issue 546, R2)', () => {
+  it('a stream, its role and a permission choice left for an address → only the address is sent, the dead-letter queue kept', async () => {
+    holdDestinations();
+    const router = open();
+    await loaded();
+    await choose(queueArn('inbox'));
+    chooseProtocol('firehose');
+    await chooseIn('Delivery stream', STREAM_ARN);
+    await chooseIn('Subscription role', ROLE_ARN);
+    await chooseIn('Dead-letter queue', queueArn('audit'));
+    chooseProtocol('https');
+    expect(addressInput()).toHaveValue('');
+    typeAddress('https://127.0.0.1:1/hook');
+    submit();
+    await onTopicPage(router);
+    expect(vi.mocked(api.subscribe).mock.calls[0]?.[1]).toEqual({
+      topicArn: ARN,
+      protocol: 'https',
+      endpoint: 'https://127.0.0.1:1/hook',
+      deadLetterTargetArn: queueArn('audit'),
+    });
+    expect(api.allowDelivery).not.toHaveBeenCalled();
+  });
+
+  it('an email address is kept between the two email protocols and dropped by any other', async () => {
+    open();
+    await loaded();
+    chooseProtocol('email');
+    typeAddress('dev@example.invalid');
+    chooseProtocol('email-json');
+    expect(addressInput()).toHaveValue('dev@example.invalid');
+    chooseProtocol('sms');
+    expect(addressInput()).toHaveValue('');
+    chooseProtocol('email');
+    expect(addressInput()).toHaveValue('');
+  });
+
+  it('a protocol chosen and chosen back → "Cancel" leaves at once', async () => {
+    const router = open();
+    await loaded();
+    chooseProtocol('email');
+    typeAddress('dev@example.invalid');
+    chooseProtocol('sqs');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await onTopicPage(router);
+    expect(screen.queryByRole('dialog', { name: 'Discard what you entered?' })).toBeNull();
+  });
+
+  it('an address typed → "Cancel" asks; "Keep editing" keeps it, "Discard" leaves and nothing is written', async () => {
+    const router = open();
+    await loaded();
+    chooseProtocol('sms');
+    typeAddress('+15555550100');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Discard what you entered?' })).toBeNull();
+    });
+    expect(addressInput()).toHaveValue('+15555550100');
+    expect(protocolTiles().findItemByValue('sms')?.findNativeInput().getElement()).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const again = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+    fireEvent.click(within(again).getByRole('button', { name: 'Discard' }));
+    await onTopicPage(router);
+    expect(api.subscribe).not.toHaveBeenCalled();
+    expect(api.allowDelivery).not.toHaveBeenCalled();
+  });
+});
+
+describe('Create subscription, what comes after Subscribe (issue 546, R2)', () => {
+  const EMAIL = 'dev@example.invalid';
+  const PHONE = '+15555550100';
+
+  /** `Subscribe` answered an ARN for `address`; the topic page's reads of the counts and of the list wait for the case. */
+  async function subscribed(protocol: 'email' | 'sms', address: string) {
+    tab.real = true;
+    const router = open();
+    await loaded();
+    chooseProtocol(protocol);
+    typeAddress(address);
+    const counts = deferred<api.TopicRead>();
+    const list = deferred<() => Response>();
+    vi.mocked(api.getTopic).mockClear();
+    vi.mocked(api.getTopic).mockReturnValue(counts.promise);
+    answers.set('ListSubscriptionsByTopic', () => list.promise.then((response) => response()));
+    submit();
+    await onTopicPage(router);
+    const stillSubscribed = async () => {
+      await waitFor(() => {
+        expect(flashText()).toContain(`Subscribed ${address} to orders.`);
+      });
+      expect(flashType()).toBe('success');
+    };
+    await stillSubscribed();
+    return {
+      stillSubscribed,
+      failCounts: () => counts.reject(refused('GetTopicAttributes', 'InternalError', 'counts went wrong')),
+      counts: (confirmed: number, pending: number) =>
+        counts.resolve({
+          found: true,
+          topic: { arn: ARN, fifo: false, contentBasedDeduplication: false, confirmed, pending },
+        }),
+      list: list.resolve,
+    };
+  }
+
+  /** Both reads were asked for this topic. */
+  function expectReadForTopic() {
+    expect(vi.mocked(api.getTopic).mock.calls.every((call) => call[1] === ARN)).toBe(true);
+    const lists = sent.filter(({ operation }) => operation === 'ListSubscriptionsByTopic');
+    expect(lists.length).toBeGreaterThan(0);
+    expect(lists.every(({ body }) => body['TopicArn'] === ARN)).toBe(true);
+  }
+
+  const row = (protocol: string, address: string, arn: string) => () =>
+    xml(
+      'ListSubscriptionsByTopic',
+      `<Subscriptions><member><SubscriptionArn>${arn}</SubscriptionArn><Protocol>${protocol}</Protocol><Endpoint>${address}</Endpoint></member></Subscriptions>`,
+    );
+
+  /** "Subscriptions" of the topic's details. */
+  const shownCounts = () =>
+    text(
+      PAGE.findKeyValuePairs()
+        ?.findItems()
+        .find((item) => text(item.findLabel()?.getElement()) === 'Subscriptions')
+        ?.findValue()
+        ?.getElement(),
+    );
+
+  const cells = () => {
+    const table = PAGE.findTable();
+    return (table?.findRows() ?? []).map((each) =>
+      each
+        .findAll('td, th')
+        .map((cell) => text(cell.getElement()))
+        .filter((cell) => cell !== ''),
+    );
+  };
+
+  it('the counts, then the list → "Pending confirmation" as the list says, whatever ARN Subscribe gave', async () => {
+    const reads = await subscribed('email', EMAIL);
+    reads.counts(0, 1);
+    await waitFor(() => {
+      expect(shownCounts()).toBe('0 confirmed, 1 pending');
+    });
+    await reads.stillSubscribed();
+    expect(cells()).toEqual([]);
+    reads.list(row('email', EMAIL, 'PendingConfirmation'));
+    await waitFor(() => {
+      expect(cells()[0]?.slice(-4)).toEqual(['email', EMAIL, 'Pending confirmation', '-']);
+    });
+    await reads.stillSubscribed();
+    expectReadForTopic();
+  });
+
+  it('the list ready before the counts → "Confirmed" from the list once both are shown, its delivery not checked', async () => {
+    const reads = await subscribed('sms', PHONE);
+    reads.list(row('sms', PHONE, `${ARN}:sub-1`));
+    await reads.stillSubscribed();
+    reads.counts(1, 0);
+    await waitFor(() => {
+      expect(cells()[0]?.slice(-4)).toEqual(['sms', PHONE, 'Confirmed', '-']);
+    });
+    expect(shownCounts()).toBe('1 confirmed, 0 pending');
+    await reads.stillSubscribed();
+    expectReadForTopic();
+    expect(operations().filter((operation) => /^Get/.test(operation))).toEqual([]);
+  });
+
+  it('the counts fail to be read again → the result stays', async () => {
+    const reads = await subscribed('sms', PHONE);
+    reads.failCounts();
+    expect(await screen.findByText(/counts went wrong/)).toBeInTheDocument();
+    await reads.stillSubscribed();
+  });
+
+  it('the list fails to be read again → the result stays', async () => {
+    const reads = await subscribed('sms', PHONE);
+    reads.counts(1, 0);
+    reads.list(
+      () =>
+        new Response(
+          '<ErrorResponse><Error><Code>InternalError</Code><Message>list went wrong</Message></Error></ErrorResponse>',
+          { status: 400, headers: { 'content-type': 'text/xml' } },
+        ),
+    );
+    expect(await screen.findByText(/list went wrong/)).toBeInTheDocument();
+    await reads.stillSubscribed();
+  });
+
+  it('a refused address → the code and message as text, the address kept to correct and sent again', async () => {
+    const message = 'Invalid parameter: Email address <b>noat</b>';
+    vi.mocked(api.subscribe).mockRejectedValueOnce(refused('Subscribe', 'InvalidParameter', message));
+    const router = open();
+    await loaded();
+    chooseProtocol('email');
+    typeAddress('noat');
+    submit();
+    await waitFor(() => {
+      expect(text(formAlert()?.getElement())).toContain(`InvalidParameter: ${message}`);
+    });
+    expect(formAlert()?.getElement().querySelector('b')).toBeNull();
+    expect(router.state.location.pathname).toBe(SUBSCRIBE_PATH);
+    expect(addressInput()).toHaveValue('noat');
+    typeAddress(EMAIL);
+    submit();
+    await onTopicPage(router);
+    expect(vi.mocked(api.subscribe).mock.calls.map((call) => call[1].endpoint)).toEqual(['noat', EMAIL]);
+  });
+
+  it('while an address is being subscribed a second submit sends nothing', async () => {
+    let answer: (arn: string) => void = () => undefined;
+    vi.mocked(api.subscribe).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const router = open();
+    await loaded();
+    chooseProtocol('http');
+    typeAddress('http://127.0.0.1:1/hook');
+    submit();
+    await screen.findByText('Subscribing');
+    fireEvent.submit(addressInput().closest('form') as HTMLFormElement);
+    expect(api.subscribe).toHaveBeenCalledTimes(1);
+    answer(`${ARN}:sub-1`);
+    await onTopicPage(router);
+  });
+
+  it('Subscribe answered 501 → the action stays, unavailable, described by the operation and the reason', async () => {
+    vi.mocked(api.subscribe).mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'Subscribe' }));
+    open();
+    await loaded();
+    chooseProtocol('email');
+    typeAddress(EMAIL);
+    submit();
+    await waitFor(() => {
+      expect(text(formAlert()?.getElement())).toContain('Not implemented by the emulator');
+    });
+    const button = screen.getByRole('button', { name: 'Create subscription' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription('The emulator answered 501 Not Implemented for Subscribe.');
+    fireEvent.submit(addressInput().closest('form') as HTMLFormElement);
+    expect(api.subscribe).toHaveBeenCalledTimes(1);
+    expect(addressInput()).toHaveValue(EMAIL);
   });
 });
