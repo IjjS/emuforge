@@ -1271,9 +1271,15 @@ describe('"Edit rule" on a security group', () => {
       },
     );
 
-    it.each(selectors)('$things: a failed lookup ends with the opened list or another choice', async (selector) => {
-      selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
-      pagesAre(selector, { '': { choices: others(selector), nextToken: 'c-2' } });
+    it.each(
+      selectors.flatMap((selector) =>
+        (['the page that holds it', 'another choice'] as const).map((by) => ({ selector, by })),
+      ),
+    )('$selector.things: a failed lookup stays said until $by', async ({ selector, by }) => {
+      pagesAre(selector, {
+        '': { choices: others(selector), nextToken: 'c-2' },
+        'c-2': { choices: selector.choices.filter(({ id }) => id === selector.start) },
+      });
       selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
       await edit(ruleOf(selector));
       await waitFor(() => expect(fieldRetry()).not.toBeNull());
@@ -1281,8 +1287,14 @@ describe('"Edit rule" on a security group', () => {
       await optionShown(selector.next);
       // The page read does not hold it, so what it is stays unknown.
       expect(text(dialog().getElement())).toContain('InternalError: broke');
-      await choose(selector.next);
+      if (by === 'another choice') {
+        await choose(selector.next);
+      } else {
+        act(() => choiceField().findDropdownFooter()?.findButton()?.click());
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+      }
       await waitFor(() => expect(text(dialog().getElement())).not.toContain('InternalError'));
+      expect(fieldRetry()).toBeNull();
     });
 
     it.each(selectors)(
