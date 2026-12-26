@@ -15,6 +15,11 @@ export function emailDestinations({ DomainName, ValidationDomain }: DomainValida
   return [...new Set([...validationDestinations(DomainName ?? ''), ...(ValidationDomain ? [ValidationDomain] : [])])];
 }
 
+/** What the export option of a private certificate leaves unsaid, `undefined` for any other type. */
+export function exportOptionNote({ Type }: Pick<CertificateDetail, 'Type'>): string | undefined {
+  return Type === 'PRIVATE' ? 'A private certificate can be exported regardless of this setting.' : undefined;
+}
+
 /**
  * Why an action cannot apply to the certificate as it was last read, or `undefined` when it can or when that is not
  * known: the emulator then decides, and its refusal is shown. A private certificate can be exported although its

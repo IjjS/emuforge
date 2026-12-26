@@ -11,6 +11,7 @@ import { useDialogWrite } from '../../shared/tags/use-dialog-write';
 import { WriteDialog } from '../../shared/tags/write-dialog';
 import type { ActionDialogProps } from './action-dialog-props';
 import { ACTION_OPERATIONS, updateCertificateOptions, type OptionChanges } from './api';
+import { exportOptionNote } from './eligibility';
 import { useOpenCertificate } from './use-open-certificate';
 
 interface OptionFieldProps<T extends string> {
@@ -133,7 +134,11 @@ export function OptionsDialog({ arn, connection, unsupported, onUnsupported, onD
           <FormField label="Methods the domains use now">
             <DomainMethods validations={certificate.DomainValidationOptions} />
           </FormField>
-          <FormField label="Export" description="Set when the certificate was requested. It cannot be changed.">
+          <FormField
+            label="Export"
+            description="Set when the certificate was requested. It cannot be changed."
+            constraintText={exportOptionNote(certificate)}
+          >
             {options?.Export ?? 'Not set'}
           </FormField>
         </SpaceBetween>
