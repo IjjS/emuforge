@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1644,25 +1644,159 @@ describe('the settings read again in the open panel (issue 546)', () => {
     },
   );
 
-  it('"Retry" of the saved queue\'s lookup → focus on "Refresh", not lost with the button', async () => {
-    const user = userEvent.setup();
-    const lookup = hold<boolean>();
-    vi.mocked(api.getSubscriptionSettings).mockResolvedValue({ ...SETTINGS, RedrivePolicy: redrive('audit') });
-    vi.mocked(api.isQueueHeld)
-      .mockRejectedValueOnce(
-        new RequestError({ kind: 'other', operation: 'GetQueueUrl', code: 'InternalError', message: 'it broke' }),
-      )
-      .mockReturnValueOnce(lookup.promise);
-    await openSettings();
-    await waitFor(() => expect(savedQueue()).toHaveTextContent('InternalError: it broke'));
-    screen.getByRole('button', { name: 'Retry' }).focus();
-    await user.keyboard('{Enter}');
-    await waitFor(() => expect(savedQueue()).toHaveTextContent('Looking up the queue'));
-    expect(refreshSettings().getElement()).toHaveFocus();
-    lookup.resolve(true);
-    await waitFor(() => expect(savedLink()).toBeDefined());
-    expect(refreshSettings().getElement()).toHaveFocus();
-    expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(1);
+  describe('"Retry" of the saved queue\'s lookup', () => {
+    /** The bottom of the bars that stay over the top of the page at 390 pixels, breadcrumbs included. */
+    const BARS = 106;
+    const refusedLookup = () =>
+      new RequestError({ kind: 'other', operation: 'GetQueueUrl', code: 'InternalError', message: 'it broke' });
+    const queueRetry = () => within(savedQueue() ?? document.body).queryByRole('button', { name: 'Retry' });
+
+    /** The panel with a lookup that failed, and the next one held. */
+    async function failedLookup() {
+      const lookup = hold<boolean | 'refused'>();
+      vi.mocked(api.getSubscriptionSettings).mockResolvedValue({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+      vi.mocked(api.isQueueHeld)
+        .mockRejectedValueOnce(refusedLookup())
+        .mockReturnValueOnce(
+          lookup.promise.then((answer) => {
+            if (answer === 'refused') {
+              throw refusedLookup();
+            }
+            return answer;
+          }),
+        );
+      await openSettings();
+      await waitFor(() => expect(queueRetry()).toBeVisible());
+      return lookup;
+    }
+
+    /** Lays the queue's block out `top` pixels below the top of the view, until it is scrolled into the middle. */
+    function layOutBlock(top: number) {
+      const block = savedQueue() as HTMLElement;
+      let at = top;
+      const reveal = vi.fn(() => {
+        at = 340;
+      });
+      const revealRefresh = vi.fn();
+      vi.spyOn(block, 'getBoundingClientRect').mockImplementation(() => new DOMRect(40, at, 310, 160));
+      Object.defineProperty(block, 'scrollIntoView', { value: reveal });
+      Object.defineProperty(refreshSettings().getElement(), 'scrollIntoView', { value: revealRefresh });
+      Object.defineProperty(document, 'elementFromPoint', {
+        configurable: true,
+        value: (_: number, y: number) => (y < 0 || y > 844 ? null : y < BARS ? document.body : block),
+      });
+      return {
+        block,
+        reveal,
+        revealRefresh,
+        moveTo: (next: number) => {
+          at = next;
+        },
+      };
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    });
+
+    describe.each([
+      ['in clear view', 300, 0],
+      ['under the bars', 60, 1],
+      ['with its last line below the view', 700, 1],
+    ])('the block %s', (_, top, scrolls) => {
+      it.each([
+        ['{Enter}', 'held', true],
+        [' ', 'held', true],
+        ['{Enter}', 'not held', false],
+        ['{Enter}', 'refused again', 'refused'],
+        [' ', 'refused again', 'refused'],
+      ] as const)(
+        'pressed with "%s", then %s → focus and the answer stay at the block',
+        async (key, _outcome, answer) => {
+          const user = userEvent.setup();
+          const lookup = await failedLookup();
+          const { block, reveal, revealRefresh } = layOutBlock(top);
+          const retry = queueRetry();
+          retry?.focus();
+          await user.keyboard(key);
+          await waitFor(() => expect(savedQueue()).toHaveTextContent('Looking up the queue'));
+          // The same button, loading: not natively disabled, which drops the focus in a browser.
+          expect(queueRetry()).toBe(retry);
+          expect(retry).toHaveFocus();
+          expect(retry).not.toBeDisabled();
+          expect(retry).toHaveAttribute('aria-disabled', 'true');
+          await user.keyboard(key);
+          expect(api.isQueueHeld).toHaveBeenCalledTimes(2);
+
+          lookup.resolve(answer);
+          await waitFor(() => expect(savedQueue()).not.toHaveTextContent('Looking up the queue'));
+          if (answer === 'refused') {
+            expect(savedQueue()).toHaveTextContent('InternalError: it broke');
+            expect(queueRetry()).toBe(retry);
+            expect(retry).toHaveFocus();
+            expect(retry).not.toHaveAttribute('aria-disabled', 'true');
+          } else {
+            expect(queueRetry()).toBeNull();
+            expect(savedLink() !== undefined).toBe(answer);
+            expect(block).toHaveFocus();
+            expect(block).toHaveAccessibleName('Saved dead-letter queue');
+          }
+          expect(savedQueue()).toBe(block);
+          expect(reveal).toHaveBeenCalledTimes(scrolls);
+          expect(revealRefresh).not.toHaveBeenCalled();
+          expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(1);
+        },
+      );
+    });
+
+    it.each([
+      ['held', true],
+      ['refused again', 'refused'],
+    ] as const)('the block out of clear view when the answer comes (%s) → brought back once', async (_, answer) => {
+      const lookup = await failedLookup();
+      const { reveal, moveTo } = layOutBlock(300);
+      queueRetry()?.click();
+      await waitFor(() => expect(savedQueue()).toHaveTextContent('Looking up the queue'));
+      expect(reveal).not.toHaveBeenCalled();
+      moveTo(60);
+      lookup.resolve(answer);
+      await waitFor(() => expect(savedQueue()).not.toHaveTextContent('Looking up the queue'));
+      expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'center', inline: 'nearest' });
+    });
+
+    it.each([
+      ['held', true],
+      ['refused again', 'refused'],
+    ] as const)(
+      'focus moved away while the queue is looked up (%s) → left there, the page not scrolled',
+      async (_, answer) => {
+        const lookup = await failedLookup();
+        const { reveal, moveTo } = layOutBlock(300);
+        queueRetry()?.click();
+        await waitFor(() => expect(savedQueue()).toHaveTextContent('Looking up the queue'));
+        policyTextarea()?.focus();
+        moveTo(60);
+        lookup.resolve(answer);
+        await waitFor(() => expect(savedQueue()).not.toHaveTextContent('Looking up the queue'));
+        expect(policyTextarea()).toHaveFocus();
+        expect(reveal).not.toHaveBeenCalled();
+      },
+    );
+
+    it('the settings read while the queue is looked up → focus on the panel\'s "Refresh", as for any read', async () => {
+      await failedLookup();
+      const again = hold<api.SubscriptionSettingsAttributes>();
+      queueRetry()?.click();
+      await waitFor(() => expect(savedQueue()).toHaveTextContent('Looking up the queue'));
+      vi.mocked(api.getSubscriptionSettings).mockReturnValueOnce(again.promise);
+      refreshSettings().click();
+      await waitFor(() => expectReadStatus('Loading subscription settings'));
+      expect(queueRetry()).toBeNull();
+      expect(refreshSettings().getElement()).toHaveFocus();
+      again.resolve({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+      await waitFor(() => expect(savedLink()).toBeDefined());
+      expect(refreshSettings().getElement()).toHaveFocus();
+    });
   });
 
   describe('the page scrolled down when focus moves to "Refresh"', () => {
@@ -1700,24 +1834,6 @@ describe('the settings read again in the open panel (issue 546)', () => {
         retryRead();
       };
     };
-    const failedLookup = async () => {
-      vi.mocked(api.getSubscriptionSettings).mockResolvedValue({ ...SETTINGS, RedrivePolicy: redrive('audit') });
-      vi.mocked(api.isQueueHeld).mockRejectedValueOnce(
-        new RequestError({ kind: 'other', operation: 'GetQueueUrl', code: 'InternalError', message: 'it broke' }),
-      );
-      await openSettings();
-      const retry = () =>
-        editor()
-          ?.findContent()
-          .find('[data-testid="subscription-saved-dead-letter-queue"]')
-          ?.findAllButtons()
-          .find((button) => button.getElement().textContent === 'Retry');
-      await waitFor(() => expect(retry()?.getElement()).toBeVisible());
-      return () => {
-        retry()?.getElement().focus();
-        retry()?.click();
-      };
-    };
     const removedHolder = async () => {
       heldReads(SETTINGS);
       await openSettings();
@@ -1733,7 +1849,6 @@ describe('the settings read again in the open panel (issue 546)', () => {
       ['"Retry" of the settings', 'under the bars', 40, failedRead],
       ['"Retry" of the settings', 'with its focus ring under the bars', BARS + 2, failedRead],
       ['"Retry" of the settings', 'above the view', -300, failedRead],
-      ['"Retry" of the saved queue', 'under the bars', 60, failedLookup],
       ['a read that locks the focused button', 'under the bars', 40, removedHolder],
     ])('%s, "Refresh" %s → focused and scrolled into the middle of the view', async (_, __, top, arrange) => {
       const move = await arrange();
@@ -1745,7 +1860,6 @@ describe('the settings read again in the open panel (issue 546)', () => {
 
     it.each([
       ['"Retry" of the settings', failedRead],
-      ['"Retry" of the saved queue', failedLookup],
       ['a read that locks the focused button', removedHolder],
     ])('%s, "Refresh" in clear view → focused, the page not scrolled', async (_, arrange) => {
       const move = await arrange();
