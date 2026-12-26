@@ -19,6 +19,18 @@ const MOST_PAGES = 1000;
 /** A parameter policy of the check's own. */
 const EXPIRATION = [{ Type: 'Expiration', Version: '1.0', Attributes: { Timestamp: '2035-01-01T00:00:00.000Z' } }];
 
+function expectExpiration(policies: readonly { PolicyText?: string | undefined }[]) {
+  const reported = policies.map(({ PolicyText }) => {
+    const policy = JSON.parse(PolicyText ?? 'null') as (typeof EXPIRATION)[number];
+    const timestamp = policy?.Attributes?.Timestamp;
+    // Require a zone and reject nonzero precision that Date would silently truncate.
+    expect(timestamp).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3}0*)?(?:Z|[+-]\d\d:\d\d)$/);
+    policy.Attributes.Timestamp = new Date(timestamp).toISOString();
+    return policy;
+  });
+  expect(reported, 'the emulator reports the complete expiration policy list').toEqual(EXPIRATION);
+}
+
 test('studio.ssm-request-describe-parameters-pages', async ({ ctx, studio }) => {
   const given = seeded(ctx, 'rq-pages');
   const api = await ssmApi(studio);
@@ -140,10 +152,7 @@ test('studio.ssm-request-put-parameter-as-the-create-form-sends', async ({ ctx, 
   await put(draft.createInput(advanced, undefined, draft.policyObjects(JSON.stringify(EXPIRATION)), []));
   expect(draft.initialDraft(advanced.name, (await find(advanced.name)) ?? undefined).tier, 'the tier given').toBe('Advanced');
   const policies = (await given.described(advanced.name))?.Policies ?? [];
-  expect(
-    policies.map((policy) => JSON.parse(policy.PolicyText ?? 'null') as unknown),
-    'the emulator reports the policy',
-  ).toEqual(EXPIRATION);
+  expectExpiration(policies);
 
   // The Intelligent-Tiering tier: the draft starts on the tier the emulator reports.
   const tiering = { ...start('tiering'), value: 'one', tier: 'Intelligent-Tiering' };
@@ -221,10 +230,7 @@ test('studio.ssm-request-put-parameter-as-the-edit-form-sends', async ({ ctx, st
   );
   const raised = await given.described(standard);
   expect(raised?.Tier, 'the tier').toBe('Advanced');
-  expect(
-    (raised?.Policies ?? []).map((policy) => JSON.parse(policy.PolicyText ?? 'null') as unknown),
-    'the policy',
-  ).toEqual(EXPIRATION);
+  expectExpiration(raised?.Policies ?? []);
   const cleared = draft.editInput(standard, 'one', { policies: '' }, undefined, undefined);
   expect(cleared.Policies, 'the form sends an empty list of policies').toBe('[]');
   await put(cleared);

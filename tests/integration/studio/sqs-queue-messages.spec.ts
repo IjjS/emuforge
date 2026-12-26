@@ -52,7 +52,6 @@ import {
   SqsSeeded,
   TAB_SEND,
   TABLE,
-  valueOf,
   WARNING_FIRST,
   WARNING_STAYS,
   warningMoves,
@@ -271,12 +270,16 @@ test('studio.sqs-read-fifo-queue-shows-groups', async ({ ctx, page }) => {
   const p = checkPrefix(ctx, 'fifo-read');
   const seeded = new SqsSeeded(ctx, port, p);
   const queue = await seeded.queue(`${p}-q.fifo`, { FifoQueue: 'true', ContentBasedDeduplication: 'true' });
+  const deduplicationId = (body: string) => `dedup-${body}`;
   for (const [body, group] of [
     ['a1', 'ga'],
     ['a2', 'ga'],
     ['b1', 'gb'],
-  ]) {
-    await sendDirect(ctx, port, queue.url, body!, { MessageGroupId: group });
+  ] as const) {
+    await sendDirect(ctx, port, queue.url, body, {
+      MessageGroupId: group,
+      MessageDeduplicationId: deduplicationId(body),
+    });
   }
   const s = queueScreen(page);
 
@@ -295,16 +298,12 @@ test('studio.sqs-read-fifo-queue-shows-groups', async ({ ctx, page }) => {
         ],
         'the read',
       );
-      const first = (await rowsOf(s.table))[0]!['Message ID']!;
-      await s.messageLink(first).click(ACTION);
+      const first = (await rowsOf(s.table))[0]!;
+      await s.messageLink(first['Message ID']!).click(ACTION);
       const main = page.getByRole('main');
       await expect.poll(async () => (await main.innerText()).includes('Group ID')).toBe(true);
       await expectValue(page, 'Group ID', 'ga');
-      await expect
-        .poll(async () => (await valueOf(main, 'Deduplication ID'))?.length ?? 0, {
-          message: 'a deduplication id is shown',
-        })
-        .toBeGreaterThan(0);
+      await expectValue(page, 'Deduplication ID', deduplicationId(first.Body!));
       expect((await countsDirect(ctx, port, queue.url)).available, 'available, directly').toBe(3);
     },
   );
