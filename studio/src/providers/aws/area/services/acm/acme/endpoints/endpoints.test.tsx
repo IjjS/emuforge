@@ -124,12 +124,85 @@ function hold() {
 }
 
 const inputs = (request: typeof list) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-const row = (name: string) => screen.findByRole('rowheader', { name });
-const radio = (name: string) => screen.findByRole('radio', { name });
-const algorithm = (name: string) => screen.findByRole('checkbox', { name: new RegExp(`^${name}`) });
+const flashes = () => createWrapper().findFlashbar()?.findItems() ?? [];
+const flashItem = () => present(flashes()[0], 'flash');
+const flash = () => flashItem().getElement();
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
-const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+const modal = () => present(createWrapper().findModal(), 'dialog');
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent(header));
+}
+
+/** The Cloudscape table under the heading `title`. */
+function tableOf(title: string) {
+  const found = createWrapper()
+    .findAllTables()
+    .find((each) => each.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  return present(found, `${title} table`);
+}
+
+const LIST = 'ACME endpoints';
+const cell = (title: string, row: number, column: number) =>
+  present(tableOf(title).findBodyCell(row, column), `cell ${String(row)}, ${String(column)} of ${title}`);
+
+/** The texts of the first `columns` cells of each row shown. */
+const rowsOf = (title: string, columns: number) =>
+  tableOf(title)
+    .findRows()
+    .map((_, row) =>
+      Array.from({ length: columns }, (_each, column) => cell(title, row + 1, column + 1).getElement().textContent),
+    );
+const listedArns = () => rowsOf(LIST, 1).flat();
+const tagRows = (title: 'Tags' | 'Tags for certificates') => rowsOf(title, 2);
+
+/** Wait for the row that `name` heads in the table. */
+async function row(name: string, title = LIST) {
+  await waitFor(() => expect(rowsOf(title, 1).flat()).toContain(name));
+  const index = rowsOf(title, 1).flat().indexOf(name) + 1;
+  expect(cell(title, index, 1).getElement()).toHaveRole('rowheader');
+  return index;
+}
+
+const emptySlot = (title: string) => present(tableOf(title).findEmptySlot(), `empty slot of ${title}`).getElement();
+const waitForEmpty = (title: string, text: string) => waitFor(() => expect(emptySlot(title).textContent).toBe(text));
+
+function turnPage(to: 'Next' | 'Previous') {
+  const pagination = present(tableOf(LIST).findPagination(), 'pagination');
+  const button = to === 'Next' ? pagination.findNextPageButton() : pagination.findPreviousPageButton();
+  expect(button.getElement()).toHaveAccessibleName(`${to} page`);
+  button.click();
+}
+
+const pageContent = () => present(createWrapper().findContentLayout(), 'page').findContent();
+/** The part of the detail page that holds the endpoint's own read: its first container. */
+const endpointArea = () => present(pageContent().findContainer(), 'endpoint area');
+const MISSING = 'The local emulator could not find this ACME endpoint.';
+const waitForMissing = () => waitFor(() => expect(endpointArea().getElement()).toHaveTextContent(MISSING));
+
+/** Wait for the container under the second-level heading "Details". */
+async function findDetails() {
+  const header = () => endpointArea().findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe('Details'));
+}
+
+/** Wait for the alert of a failed read inside `area`, found by its Cloudscape status. */
+async function findReadFailure(area: () => HTMLElement, first: string) {
+  await waitFor(() => expect(createWrapper(area()).findStatusIndicator()?.getElement()).toHaveTextContent(first));
+  return within(area()).getByRole('alert');
+}
+
+/** Wait for the heading of a refused write, on the page's flash or in the dialog, and return its content. */
+async function findRefusal(
+  refused: () => ReturnType<typeof flashItem> | ReturnType<typeof dialogAlert>,
+  title: string,
+) {
+  await waitFor(() => expect(refused().findHeader()?.getElement().textContent).toBe(title));
+  return present(refused().findContent(), 'refusal').getElement();
+}
+const dialogAlert = () => present(modal().findContent().findAlert(), 'refusal');
 
 function field(label: string) {
   return present(
@@ -142,9 +215,23 @@ function field(label: string) {
 
 const outcome = (label: string) => field(label).findConstraint()?.getElement().textContent;
 
+/** The value of the choice that sends no contact: "Omit" on a new endpoint, the held contact on an edited one. */
+const UNSENT = '';
+/** The contact choice of that value. */
+const contact = (value: string) =>
+  present(createWrapper().findRadioGroup()?.findInputByValue(value), `contact “${value}”`).getElement();
+
+/** The checkbox of that key algorithm. It has no value, so its label tells it, which the description follows. */
+function algorithm(name: string) {
+  const found = createWrapper()
+    .findAllCheckboxes()
+    .find((each) => each.findLabel().getElement().textContent?.startsWith(name));
+  return present(found, `${name} checkbox`).findNativeInput().getElement();
+}
+
 /** The details as label and value. */
 function details() {
-  const pairs = present(createWrapper().findKeyValuePairs(), 'details').findItems();
+  const pairs = present(endpointArea().findContent().findKeyValuePairs(), 'details').findItems();
   return Object.fromEntries(
     pairs.map((pair) => [pair.findLabel()?.getElement().textContent, pair.findValue()?.getElement().textContent]),
   ) as Record<string, string>;
@@ -152,19 +239,20 @@ function details() {
 
 async function openList() {
   const app = renderApp(ACME_ENDPOINTS_PATH);
-  await screen.findByRole('heading', { name: 'ACME endpoints', level: 1 });
+  await waitFor(() => expect(tableOf(LIST).findHeaderSlot()?.findHeader()?.find('h1')).not.toBeNull());
   return app;
 }
 
 async function openCreate() {
   const app = renderApp(CREATE_ACME_ENDPOINT_PATH);
-  await screen.findByRole('heading', { name: 'Create ACME endpoint', level: 1 });
+  const title = () => createWrapper().findContentLayout()?.findHeader()?.findHeader()?.find('h1')?.getElement();
+  await waitFor(() => expect(title()).toHaveTextContent('Create ACME endpoint'));
   return app;
 }
 
 async function openDetail() {
   const app = renderApp(acmeEndpointPath(ARN));
-  await screen.findByRole('heading', { name: 'Details' });
+  await findDetails();
   return app;
 }
 
@@ -172,27 +260,40 @@ async function openDialog(name: 'Edit ACME endpoint' | 'Delete ACME endpoint') {
   const opener = screen.getByRole('button', { name });
   opener.focus();
   fireEvent.click(opener);
-  const dialog = await screen.findByRole('dialog');
-  if (name === 'Edit ACME endpoint') await algorithm('RSA_2048');
-  return dialog;
+  await findDialog(name);
+  if (name === 'Edit ACME endpoint') await waitFor(() => algorithm('RSA_2048'));
 }
 
-const dialogButton = (name: string | RegExp) => within(screen.getByRole('dialog')).getByRole('button', { name });
+const dialogButton = (name: string | RegExp) => within(modal().getElement()).getByRole('button', { name });
+const confirmation = () =>
+  present(modal().findContent().findFormField()?.findControl()?.findInput(), 'confirmation').findNativeInput();
 
 function confirmDeletion(word = 'delete') {
-  fireEvent.change(within(screen.getByRole('dialog')).getByRole('textbox'), { target: { value: word } });
+  fireEvent.change(confirmation().getElement(), { target: { value: word } });
 }
 
-function addTag(group: 'Endpoint tags' | 'Tags for certificates', key: string, value: string) {
-  const inside = within(screen.getByRole('group', { name: group }));
-  fireEvent.click(inside.getByRole('button', { name: /^Add/ }));
-  for (const [name, text] of [
-    ['Key', key],
-    ['Value - optional', value],
-  ] as const) {
-    const box = present(inside.getAllByRole('textbox', { name }).at(-1), name);
-    fireEvent.change(box, { target: { value: text } });
-  }
+type TagGroup = 'Endpoint tags' | 'Tags for certificates';
+
+const tagEditor = (group: TagGroup) =>
+  present(createWrapper(screen.getByRole('group', { name: group })).findAttributeEditor(), `${group} editor`);
+
+/** The input of the row's key or value, by the column it is in. */
+function tagInput(group: TagGroup, rowNumber: number, name: 'Key' | 'Value - optional') {
+  const tagField = tagEditor(group)
+    .findRow(rowNumber)
+    ?.findField(name === 'Key' ? 1 : 2);
+  const input = present(tagField?.findControl()?.findInput(), name).findNativeInput().getElement();
+  expect(input).toHaveAccessibleName(name);
+  return input;
+}
+
+function addTag(group: TagGroup, key: string, value: string) {
+  const add = tagEditor(group).findAddButton().getElement();
+  expect(add).toHaveAccessibleName(/^Add/);
+  fireEvent.click(add);
+  const last = tagEditor(group).findRows().length;
+  fireEvent.change(tagInput(group, last, 'Key'), { target: { value: key } });
+  fireEvent.change(tagInput(group, last, 'Value - optional'), { target: { value } });
 }
 
 const submitButton = () => screen.getByRole('button', { name: /^Create ACME endpoint/ });
@@ -202,7 +303,7 @@ async function payload() {
   const count = create.mock.calls.length;
   create.mockRejectedValueOnce(refusal(400, 'ValidationException', `Kept ${String(count)}`));
   fireEvent.click(submitButton());
-  await screen.findByText(new RegExp(`Kept ${String(count)}`));
+  await waitFor(() => expect(flashItem().findContent()?.getElement()).toHaveTextContent(`Kept ${String(count)}`));
   return inputs(create).at(-1) as Record<string, unknown>;
 }
 
@@ -210,16 +311,17 @@ describe('the list', () => {
   it('shows what was returned, with an encoded link and the URL as text alone', async () => {
     list.mockResolvedValue({ AcmeEndpoints: [...listed(ARN).AcmeEndpoints, { AcmeEndpointArn: OTHER }] });
     await openList();
-    const first = present((await row(ARN)).closest('tr'), 'first row');
-    expect(within(first).getAllByRole('link')).toHaveLength(1);
-    expect(within(first).getByRole('link', { name: ARN })).toHaveAttribute('href', acmeEndpointPath(ARN));
-    for (const text of ['ACTIVE', URL, creationDateText(CREATED)]) expect(first).toHaveTextContent(text);
-    const second = present((await row(OTHER)).closest('tr'), 'second row');
-    expect(
-      within(second)
-        .getAllByRole('cell')
-        .map(({ textContent }) => textContent),
-    ).toEqual(['-', '-', '-']);
+    expect(await row(ARN)).toBe(1);
+    const shown = present(tableOf(LIST).findRows()[0], 'first row').getElement();
+    expect(within(shown).getAllByRole('link')).toHaveLength(1);
+    const link = present(cell(LIST, 1, 1).findLink(), 'link').getElement();
+    expect(link).toHaveAccessibleName(ARN);
+    expect(link).toHaveAttribute('href', acmeEndpointPath(ARN));
+    expect(await row(OTHER)).toBe(2);
+    expect(rowsOf(LIST, 4)).toEqual([
+      [ARN, 'ACTIVE', URL, creationDateText(CREATED)],
+      [OTHER, '-', '-', '-'],
+    ]);
     expect(inputs(list)).toStrictEqual([{ MaxResults: 10 }]);
   });
 
@@ -232,8 +334,7 @@ describe('the list', () => {
   ] as const)('draws the returned status %s as %s', async (status, type) => {
     list.mockResolvedValue({ AcmeEndpoints: [{ AcmeEndpointArn: ARN, Status: status }] });
     await openList();
-    const shown = present((await row(ARN)).closest('tr'), 'row');
-    const indicator = present(createWrapper(shown).findStatusIndicator(), 'status').getElement();
+    const indicator = present(cell(LIST, await row(ARN), 2).findStatusIndicator(), 'status').getElement();
     expect(indicator).toHaveTextContent(status);
     expect(indicator.className).toContain(`status-${type}_`);
   });
@@ -245,12 +346,12 @@ describe('the list', () => {
     });
     await openList();
     await row(ARN);
-    press('Next page');
+    turnPage('Next');
     await row(OTHER);
-    expect(screen.queryByRole('rowheader', { name: ARN })).not.toBeInTheDocument();
-    press('Previous page');
+    expect(listedArns()).toEqual([OTHER]);
+    turnPage('Previous');
     await row(ARN);
-    press('Next page');
+    turnPage('Next');
     await row(OTHER);
     press('Refresh');
     await row(ARN);
@@ -261,10 +362,10 @@ describe('the list', () => {
   it('says when it is empty and shows an endpoint made outside Studio after Refresh', async () => {
     list.mockResolvedValueOnce({ AcmeEndpoints: [] });
     await openList();
-    expect(await screen.findByText('No ACME endpoints in your local emulator.')).toBeInTheDocument();
+    await waitForEmpty(LIST, 'No ACME endpoints in your local emulator.');
     press('Refresh');
     await row(ARN);
-    expect(screen.queryByText('No ACME endpoints in your local emulator.')).not.toBeInTheDocument();
+    expect(tableOf(LIST).findEmptySlot()).toBeNull();
   });
 });
 
@@ -282,10 +383,12 @@ describe('the detail page', () => {
       Created: creationDateText(CREATED),
       Updated: creationDateText(UPDATED),
     });
-    const certificateTags = within(screen.getByRole('table', { name: 'Tags for certificates' }));
-    expect(certificateTags.getByRole('row', { name: 'from acme' })).toBeInTheDocument();
-    expect(certificateTags.queryByRole('button')).not.toBeInTheDocument();
-    expect(await within(screen.getByRole('table', { name: 'Tags' })).findByText('endpoint')).toBeInTheDocument();
+    await waitFor(() => expect(tagRows('Tags')).toEqual([['team', 'endpoint']]));
+    expect(tagRows('Tags for certificates')).toEqual([['from', 'acme']]);
+    for (const title of ['Tags', 'Tags for certificates']) {
+      expect(tableOf(title).find('table')?.getElement()).toHaveAccessibleName(title);
+    }
+    expect(within(tableOf('Tags for certificates').getElement()).queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: new RegExp('127.0.0.1:21005') })).not.toBeInTheDocument();
     for (const [name, value] of [
       ['Copy ARN', ARN],
@@ -314,7 +417,7 @@ describe('the detail page', () => {
       'Allowed key algorithms': algorithms,
       'Failure reason': 'Broken',
     });
-    expect(screen.getByText('No tags for certificates.')).toBeInTheDocument();
+    expect(emptySlot('Tags for certificates').textContent).toBe('No tags for certificates.');
   });
 
   it('reads the endpoint and its tags again on Refresh', async () => {
@@ -322,8 +425,8 @@ describe('the detail page', () => {
     describeRequest.mockResolvedValue(described({ Status: 'DELETING' }));
     tags.mockResolvedValue({ Tags: [{ Key: 'outside', Value: 'new' }] });
     press('Refresh');
-    expect(await screen.findByText('DELETING')).toBeInTheDocument();
-    expect(await row('outside')).toBeInTheDocument();
+    await waitFor(() => expect(details().Status).toBe('DELETING'));
+    await row('outside', 'Tags');
   });
 
   it('shows nothing of an endpoint left before its reads answered', async () => {
@@ -335,25 +438,27 @@ describe('the detail page', () => {
     describeRequest.mockResolvedValue(described({ AcmeEndpointArn: OTHER }));
     tags.mockResolvedValue({ Tags: [] });
     await act(() => router.navigate(acmeEndpointPath(OTHER)));
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     await act(() => endpointRead.resolve(described({ Status: 'LATE' })));
     await act(() => tagRead.resolve({ Tags: [{ Key: 'late' }] }));
     expect(details().ARN).toBe(OTHER);
-    expect(await screen.findByText('No tags for this ACME endpoint.')).toBeInTheDocument();
+    await waitForEmpty('Tags', 'No tags for this ACME endpoint.');
     expect(document.body).not.toHaveTextContent(/late/i);
   });
 
   it('offers the way back from a missing endpoint, and no action on it', async () => {
     describeRequest.mockRejectedValue(refusal(400, 'ResourceNotFoundException', 'Gone'));
     renderApp(acmeEndpointPath(ARN));
-    expect(await screen.findByText('The local emulator could not find this ACME endpoint.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Go to ACME endpoints' })).toHaveAttribute('href', ACME_ENDPOINTS_PATH);
+    await waitForMissing();
+    const back = present(endpointArea().findContent().findLink(), 'way back').getElement();
+    expect(back).toHaveAccessibleName('Go to ACME endpoints');
+    expect(back).toHaveAttribute('href', ACME_ENDPOINTS_PATH);
     expect(screen.queryByRole('button', { name: /ACME endpoint$/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(createWrapper().findAllTables()).toHaveLength(0);
   });
 });
 
-const readFailures: readonly [string, unknown, readonly string[]][] = [
+const readFailures: readonly [string, unknown, readonly [string, ...string[]]][] = [
   ['a denial', refusal(403, 'AccessDeniedException', 'Denied locally'), ['Access denied', 'Denied locally']],
   ['a refusal', refusal(400, 'ValidationException', 'Refused'), ['Could not load', 'ValidationException: Refused']],
   [
@@ -369,15 +474,21 @@ const readFailures: readonly [string, unknown, readonly string[]][] = [
 ];
 
 describe.each([
-  ['list', ACME_ENDPOINTS_PATH, 'ListAcmeEndpoints', () => row(ARN)],
-  ['detail', acmeEndpointPath(ARN), 'DescribeAcmeEndpoint', () => screen.findByRole('heading', { name: 'Details' })],
-] as const)('a failed read of the %s', (_, path, operation, loaded) => {
+  ['list', ACME_ENDPOINTS_PATH, 'ListAcmeEndpoints', () => emptySlot(LIST), () => row(ARN)],
+  [
+    'detail',
+    acmeEndpointPath(ARN),
+    'DescribeAcmeEndpoint',
+    () => endpointArea().findContent().getElement(),
+    findDetails,
+  ],
+] as const)('a failed read of the %s', (_, path, operation, area, loaded) => {
   it.each(readFailures)('shows %s and recovers on Retry', async (_name, failure, texts) => {
     requests[operation].mockRejectedValueOnce(failure);
     renderApp(path);
-    const alert = await screen.findByRole('alert');
+    const alert = await findReadFailure(area, texts[0]);
     for (const text of texts) expect(alert).toHaveTextContent(text);
-    expect(screen.queryByText(/^No ACME endpoints/)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('No ACME endpoints');
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     await loaded();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -386,8 +497,12 @@ describe.each([
   it('names an operation the emulator does not implement', async () => {
     requests[operation].mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     renderApp(path);
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(document.body).toHaveTextContent(`501 Not Implemented for ${operation}`);
+    await waitFor(() =>
+      expect(createWrapper(area()).findStatusIndicator()?.getElement().textContent).toBe(
+        'Not implemented by the emulator',
+      ),
+    );
+    expect(area()).toHaveTextContent(`501 Not Implemented for ${operation}`);
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 });
@@ -404,14 +519,16 @@ describe('creating', () => {
 
   it('explains each contact choice and sends it, or leaves it out again', async () => {
     await openCreate();
-    const contact = field('Contact - optional').getElement();
-    expect(contact).toHaveTextContent('Leave the contact requirement out of the request.');
+    const choices = field('Contact - optional').getElement();
+    expect(contact(UNSENT)).toHaveAccessibleName('Omit');
+    expect(choices).toHaveTextContent('Leave the contact requirement out of the request.');
     for (const value of ['REQUIRED', 'NOT_REQUIRED']) {
-      expect(contact).toHaveTextContent(`Send ${value} as the contact requirement.`);
-      fireEvent.click(await radio(value));
+      expect(contact(value)).toHaveAccessibleName(value);
+      expect(choices).toHaveTextContent(`Send ${value} as the contact requirement.`);
+      fireEvent.click(contact(value));
       expect(await payload()).toStrictEqual({ ...FIXED, Contact: value });
     }
-    fireEvent.click(await radio('Omit'));
+    fireEvent.click(contact(UNSENT));
     expect(await payload()).toStrictEqual(FIXED);
   });
 
@@ -422,16 +539,16 @@ describe('creating', () => {
     expect(outcome(label)).toBe(none);
     for (const value of ['RSA_2048', 'EC_prime256v1', 'EC_secp384r1']) {
       expect(field(label).getElement()).toHaveTextContent(`Add ${value} to the allowed key algorithms sent.`);
-      fireEvent.click(await algorithm(value));
+      fireEvent.click(algorithm(value));
       expect(outcome(label)).toBe(`Send ${value} as the allowed key algorithms.`);
       expect(await payload()).toStrictEqual({ ...FIXED, CertificateAuthority: authority(value) });
-      fireEvent.click(await algorithm(value));
+      fireEvent.click(algorithm(value));
     }
-    fireEvent.click(await algorithm('EC_secp384r1'));
-    fireEvent.click(await algorithm('RSA_2048'));
+    fireEvent.click(algorithm('EC_secp384r1'));
+    fireEvent.click(algorithm('RSA_2048'));
     expect((await payload()).CertificateAuthority).toStrictEqual(authority('RSA_2048', 'EC_secp384r1'));
-    fireEvent.click(await algorithm('EC_secp384r1'));
-    fireEvent.click(await algorithm('RSA_2048'));
+    fireEvent.click(algorithm('EC_secp384r1'));
+    fireEvent.click(algorithm('RSA_2048'));
     expect(outcome(label)).toBe(none);
     expect(await payload()).toStrictEqual(FIXED);
   });
@@ -459,16 +576,15 @@ describe('creating', () => {
     await openCreate();
     addTag(group, '', 'value');
     fireEvent.click(submitButton());
-    const inside = within(screen.getByRole('group', { name: group }));
-    expect(inside.getByText('Enter a key.')).toBeInTheDocument();
-    await waitFor(() => expect(inside.getByRole('textbox', { name: 'Key' })).toHaveFocus());
+    expect(tagEditor(group).findRow(1)?.findField(1)?.findError()?.getElement()).toHaveTextContent('Enter a key.');
+    await waitFor(() => expect(tagInput(group, 1, 'Key')).toHaveFocus());
     expect(create).not.toHaveBeenCalled();
   });
 
   it('keeps the token of an unchanged retry and takes a fresh one for another endpoint', async () => {
     await openCreate();
     const [first, again] = [await payload(), await payload()];
-    fireEvent.click(await radio('REQUIRED'));
+    fireEvent.click(contact('REQUIRED'));
     const changed = await payload();
     expect(again).toStrictEqual(first);
     expect(changed.IdempotencyToken).not.toBe(first.IdempotencyToken);
@@ -480,8 +596,8 @@ describe('creating', () => {
     if (order === 'at once') read.resolve(listed(ARN));
     create.mockResolvedValue({ AcmeEndpointArn: ARN });
     const { router } = await openCreate();
-    fireEvent.click(await radio('NOT_REQUIRED'));
-    fireEvent.click(await algorithm('RSA_2048'));
+    fireEvent.click(contact('NOT_REQUIRED'));
+    fireEvent.click(algorithm('RSA_2048'));
     addTag('Endpoint tags', 'team', 'endpoint');
     addTag('Tags for certificates', 'from', 'acme');
     fireEvent.click(submitButton());
@@ -490,8 +606,10 @@ describe('creating', () => {
     await act(() => read.resolve(listed(ARN)));
     await row(ARN);
     expect(flash()).toHaveTextContent(`ACME endpoint ${ARN} created.`);
-    expect(within(flash()).getByRole('link', { name: ARN })).toHaveAttribute('href', acmeEndpointPath(ARN));
-    expect(within(flash()).getByRole('link', { name: ARN })).toHaveTextContent(ARN, { normalizeWhitespace: false });
+    const link = present(flashItem().findContent()?.findLink(), 'link of the receipt').getElement();
+    expect(link).toHaveAccessibleName(ARN);
+    expect(link).toHaveAttribute('href', acmeEndpointPath(ARN));
+    expect(link).toHaveTextContent(ARN, { normalizeWhitespace: false });
     expect(inputs(create)).toStrictEqual([
       {
         ...FIXED,
@@ -507,7 +625,7 @@ describe('creating', () => {
     create.mockResolvedValue({});
     await openCreate();
     fireEvent.click(submitButton());
-    expect(await screen.findByText('Could not create ACME endpoint.')).toBeInTheDocument();
+    await findRefusal(flashItem, 'Could not create ACME endpoint.');
     expect(document.body).not.toHaveTextContent(/created\./);
   });
 
@@ -521,11 +639,11 @@ describe('creating', () => {
     fireEvent.click(button);
     fireEvent.submit(present(button.closest('form'), 'form'));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    fireEvent.click(await radio('REQUIRED'));
-    expect(await radio('Omit')).toBeChecked();
+    fireEvent.click(contact('REQUIRED'));
+    expect(contact(UNSENT)).toBeChecked();
     expect(button).toHaveFocus();
     expect(router.state.location.pathname).toBe(CREATE_ACME_ENDPOINT_PATH);
-    expect(createWrapper().findFlashbar()?.findItems() ?? []).toHaveLength(0);
+    expect(flashes()).toHaveLength(0);
     await act(() => answer.resolve({ AcmeEndpointArn: ARN }));
     await row(ARN);
     expect(create).toHaveBeenCalledTimes(1);
@@ -533,12 +651,14 @@ describe('creating', () => {
 
   it('leaves at once when nothing differs', async () => {
     const { router } = await openCreate();
-    fireEvent.click(await algorithm('RSA_2048'));
-    fireEvent.click(await algorithm('RSA_2048'));
-    fireEvent.click(await radio('REQUIRED'));
-    fireEvent.click(await radio('Omit'));
+    fireEvent.click(algorithm('RSA_2048'));
+    fireEvent.click(algorithm('RSA_2048'));
+    fireEvent.click(contact('REQUIRED'));
+    fireEvent.click(contact(UNSENT));
     addTag('Endpoint tags', 'gone', '');
-    press('Remove tag 1');
+    const removeTag = present(tagEditor('Endpoint tags').findRow(1)?.findRemoveButton(), 'Remove').getElement();
+    expect(removeTag).toHaveAccessibleName('Remove tag 1');
+    fireEvent.click(removeTag);
     press('Cancel');
     await waitFor(() => expect(router.state.location.pathname).toBe(ACME_ENDPOINTS_PATH));
     expect(create).not.toHaveBeenCalled();
@@ -546,14 +666,15 @@ describe('creating', () => {
 
   it('asks before discarding, keeps what was entered or leaves without writing', async () => {
     const { router } = await openCreate();
-    fireEvent.click(await radio('REQUIRED'));
+    fireEvent.click(contact('REQUIRED'));
     press('Cancel');
-    await screen.findByText('Discard what you entered?');
-    press('Keep editing');
-    await waitFor(() => expect(screen.queryByText('Discard what you entered?')).not.toBeInTheDocument());
-    expect(await radio('REQUIRED')).toBeChecked();
+    await findDialog('Discard what you entered?');
+    fireEvent.click(dialogButton('Keep editing'));
+    await closed();
+    expect(contact('REQUIRED')).toBeChecked();
     press('Cancel');
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await findDialog('Discard what you entered?');
+    fireEvent.click(dialogButton('Discard'));
     await waitFor(() => expect(router.state.location.pathname).toBe(ACME_ENDPOINTS_PATH));
     expect(create).not.toHaveBeenCalled();
   });
@@ -569,19 +690,20 @@ describe('editing', () => {
       described({ Contact: 'NOT_REQUIRED', CertificateAuthority: authority('EC_secp384r1') }),
     );
     await openDialog('Edit ACME endpoint');
-    expect(await radio('NOT_REQUIRED')).toBeChecked();
+    expect(contact(UNSENT)).toBeChecked();
+    expect(contact(UNSENT)).toHaveAccessibleName('NOT_REQUIRED');
     expect(field('Contact').getElement()).toHaveTextContent(
       'NOT_REQUIREDUnchanged. Leave the contact requirement out of the request.',
     );
     expect(field('Contact').getElement()).toHaveTextContent('Send REQUIRED as the contact requirement.');
-    expect(await algorithm('EC_secp384r1')).toBeChecked();
-    expect(await algorithm('RSA_2048')).not.toBeChecked();
+    expect(algorithm('EC_secp384r1')).toBeChecked();
+    expect(algorithm('RSA_2048')).not.toBeChecked();
     for (const value of ['RSA_2048', 'EC_prime256v1', 'EC_secp384r1']) {
       expect(field(ALGORITHMS).getElement()).toHaveTextContent(`Add ${value} to the allowed key algorithms sent.`);
     }
     expect(outcome(ALGORITHMS)).toBe('Unchanged. Leave the allowed key algorithms out of the request.');
     expect(save()).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('dialog')).not.toHaveTextContent('Tags for certificates');
+    expect(modal().getElement()).not.toHaveTextContent('Tags for certificates');
   });
 
   it.each<[string, readonly string[], readonly string[], object, string]>([
@@ -611,24 +733,24 @@ describe('editing', () => {
     update.mockResolvedValue({});
     await openDetail();
     await openDialog('Edit ACME endpoint');
-    for (const name of contacts) fireEvent.click(await radio(name));
-    for (const name of toggled) fireEvent.click(await algorithm(name));
+    for (const value of contacts) fireEvent.click(contact(value));
+    for (const name of toggled) fireEvent.click(algorithm(name));
     expect(outcome(ALGORITHMS)).toContain(sentence);
     fireEvent.click(save());
     await waitFor(() => expect(flash()).toHaveTextContent(`ACME endpoint ${ARN} updated.`));
     await closed();
     expect(inputs(update)).toStrictEqual([{ AcmeEndpointArn: ARN, ...changed }]);
-    expect(await screen.findByRole('row', { name: 'from acme' })).toBeInTheDocument();
+    await waitFor(() => expect(tagRows('Tags for certificates')).toEqual([['from', 'acme']]));
   });
 
   it('has nothing to save once the starting values are back', async () => {
     await openDetail();
     await openDialog('Edit ACME endpoint');
-    fireEvent.click(await radio('NOT_REQUIRED'));
-    fireEvent.click(await algorithm('RSA_2048'));
+    fireEvent.click(contact('NOT_REQUIRED'));
+    fireEvent.click(algorithm('RSA_2048'));
     expect(save()).not.toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(await radio('REQUIRED'));
-    fireEvent.click(await algorithm('RSA_2048'));
+    fireEvent.click(contact(UNSENT));
+    fireEvent.click(algorithm('RSA_2048'));
     expect(save()).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(save());
     expect(update).not.toHaveBeenCalled();
@@ -638,8 +760,9 @@ describe('editing', () => {
     describeRequest.mockResolvedValue(described({ Contact: undefined }));
     await openDetail();
     await openDialog('Edit ACME endpoint');
-    expect(await radio('Not set')).toBeChecked();
-    fireEvent.click(await radio('REQUIRED'));
+    expect(contact(UNSENT)).toBeChecked();
+    expect(contact(UNSENT)).toHaveAccessibleName('Not set');
+    fireEvent.click(contact('REQUIRED'));
     expect(save()).not.toHaveAttribute('aria-disabled', 'true');
   });
 
@@ -647,21 +770,20 @@ describe('editing', () => {
     await openDetail();
     describeRequest.mockRejectedValueOnce(failure);
     press('Edit ACME endpoint');
-    const alert = await within(await screen.findByRole('dialog')).findByRole('alert');
+    await findDialog('Edit ACME endpoint');
+    const alert = await findReadFailure(() => modal().findContent().getElement(), texts[0]);
     for (const text of texts) expect(alert).toHaveTextContent(text);
     expect(save()).toBeDisabled();
     fireEvent.click(dialogButton('Retry'));
-    expect(await algorithm('RSA_2048')).toBeChecked();
+    await waitFor(() => expect(algorithm('RSA_2048')).toBeChecked());
   });
 
   it('says that the endpoint is gone', async () => {
     await openDetail();
     describeRequest.mockRejectedValueOnce(refusal(400, 'ResourceNotFoundException', 'Gone'));
     press('Edit ACME endpoint');
-    const dialog = await screen.findByRole('dialog');
-    expect(
-      await within(dialog).findByText('The local emulator could not find this ACME endpoint.'),
-    ).toBeInTheDocument();
+    await findDialog('Edit ACME endpoint');
+    await waitFor(() => expect(modal().findContent().getElement().textContent).toBe(MISSING));
     expect(save()).toBeDisabled();
   });
 
@@ -669,7 +791,7 @@ describe('editing', () => {
     update.mockResolvedValue({});
     await openDetail();
     await openDialog('Edit ACME endpoint');
-    fireEvent.click(await radio('NOT_REQUIRED'));
+    fireEvent.click(contact('NOT_REQUIRED'));
     const [endpointRead, tagRead] = [hold(), hold()];
     describeRequest.mockReturnValueOnce(endpointRead.promise);
     tags.mockReturnValueOnce(tagRead.promise);
@@ -685,8 +807,8 @@ describe('editing', () => {
       await act(() => answer());
       expect(flash()).toHaveTextContent(`ACME endpoint ${ARN} updated.`);
     }
-    await row('reread');
-    await screen.findByRole('heading', { name: 'Details' });
+    await row('reread', 'Tags');
+    await findDetails();
     expect(details()).toMatchObject({ Contact: 'NOT_REQUIRED', 'Allowed key algorithms': 'EC_secp384r1' });
     expect(screen.getByRole('button', { name: 'Edit ACME endpoint' })).toHaveFocus();
   });
@@ -695,7 +817,8 @@ describe('editing', () => {
 describe('deleting', () => {
   it('names the exact endpoint and all that goes with it, and waits for the word', async () => {
     await openDetail();
-    const dialog = await openDialog('Delete ACME endpoint');
+    await openDialog('Delete ACME endpoint');
+    const dialog = modal().findContent().getElement();
     expect(dialog).toHaveTextContent(`Delete ACME endpoint ${ARN} from your local emulator?`);
     expect(dialog).toHaveTextContent(
       "This also removes the endpoint's domain validations and external account bindings. You will lose access to its ACME accounts through this endpoint.",
@@ -724,14 +847,14 @@ describe('deleting', () => {
       const gone = () => reread.reject(refusal(400, 'ResourceNotFoundException', 'Gone'));
       if (first === 'the missing endpoint') {
         await act(gone);
-        await screen.findByText('The local emulator could not find this ACME endpoint.');
+        await waitForMissing();
       }
       await act(() => removal.resolve({}));
       await waitFor(() => expect(router.state.location.pathname).toBe(ACME_ENDPOINTS_PATH));
       await act(() => listing.resolve(listed(OTHER)));
       await act(gone);
       await row(OTHER);
-      expect(screen.queryByRole('rowheader', { name: ARN })).not.toBeInTheDocument();
+      expect(listedArns()).toEqual([OTHER]);
       expect(flash()).toHaveTextContent(`ACME endpoint ${ARN} deleted.`);
       expect(inputs(remove)).toStrictEqual([{ AcmeEndpointArn: ARN }]);
     },
@@ -744,37 +867,40 @@ const writes = [
     name: 'create',
     operation: 'CreateAcmeEndpoint',
     failed: 'Could not create ACME endpoint.',
+    refused: flashItem,
     receipt: `ACME endpoint ${ARN} created.`,
     answer: { AcmeEndpointArn: ARN },
     fill: async () => {
       await openCreate();
-      fireEvent.click(await radio('REQUIRED'));
+      fireEvent.click(contact('REQUIRED'));
       addTag('Endpoint tags', 'kept', 'yes');
     },
     submit: submitButton,
     kept: async () => {
-      expect(await radio('REQUIRED')).toBeChecked();
-      expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('kept');
+      expect(contact('REQUIRED')).toBeChecked();
+      expect(tagInput('Endpoint tags', 1, 'Key')).toHaveValue('kept');
     },
   },
   {
     name: 'edit',
     operation: 'UpdateAcmeEndpoint',
     failed: 'Could not update ACME endpoint.',
+    refused: dialogAlert,
     receipt: `ACME endpoint ${ARN} updated.`,
     answer: {},
     fill: async () => {
       await openDetail();
       await openDialog('Edit ACME endpoint');
-      fireEvent.click(await radio('NOT_REQUIRED'));
+      fireEvent.click(contact('NOT_REQUIRED'));
     },
     submit: () => dialogButton(/^Save changes/),
-    kept: async () => expect(await radio('NOT_REQUIRED')).toBeChecked(),
+    kept: async () => expect(contact('NOT_REQUIRED')).toBeChecked(),
   },
   {
     name: 'delete',
     operation: 'DeleteAcmeEndpoint',
     failed: 'Could not delete ACME endpoint.',
+    refused: dialogAlert,
     receipt: `ACME endpoint ${ARN} deleted.`,
     answer: {},
     fill: async () => {
@@ -783,11 +909,11 @@ const writes = [
       confirmDeletion();
     },
     submit: () => dialogButton(/^Delete/),
-    kept: () => Promise.resolve(expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('delete')),
+    kept: () => Promise.resolve(expect(confirmation().getElement()).toHaveValue('delete')),
   },
 ] as const;
 
-describe.each(writes)('a refused $name', ({ operation, failed, receipt, answer, fill, submit, kept }) => {
+describe.each(writes)('a refused $name', ({ operation, failed, refused, receipt, answer, fill, submit, kept }) => {
   it.each([
     ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), ['Access denied', 'Not allowed']],
     ['a refusal', refusal(400, 'ValidationException', 'Not now'), ['ValidationException', 'Not now']],
@@ -797,8 +923,8 @@ describe.each(writes)('a refused $name', ({ operation, failed, receipt, answer, 
     requests[operation].mockRejectedValueOnce(failure).mockResolvedValue(answer);
     await fill();
     fireEvent.click(submit());
-    await screen.findByText(failed);
-    for (const text of [operation, ...texts]) expect(document.body).toHaveTextContent(text);
+    const refusalText = await findRefusal(refused, failed);
+    for (const text of [operation, ...texts]) expect(refusalText).toHaveTextContent(text);
     await kept();
     fireEvent.click(submit());
     await waitFor(() => expect(flash()).toHaveTextContent(receipt));
@@ -810,7 +936,9 @@ describe.each(writes)('a refused $name', ({ operation, failed, receipt, answer, 
     requests[operation].mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     await fill();
     fireEvent.click(submit());
-    await screen.findByText(`The emulator answered 501 Not Implemented for ${operation}.`);
+    expect((await findRefusal(refused, 'Not implemented by the emulator')).textContent).toBe(
+      `The emulator answered 501 Not Implemented for ${operation}.`,
+    );
     const reason = `${operation} is not implemented by the emulator.`;
     expect(submit()).toHaveAttribute('aria-disabled', 'true');
     expect(submit()).toHaveAccessibleDescription(reason);
@@ -825,7 +953,7 @@ describe.each(writes)('a refused $name', ({ operation, failed, receipt, answer, 
     });
     expect(opener).toHaveAccessibleDescription(reason);
     fireEvent.click(opener);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(createWrapper().findModal()).toBeNull();
   });
 });
 
@@ -838,12 +966,12 @@ describe.each(writes.slice(1))('the $name dialog', ({ name, operation, receipt, 
     button.focus();
     fireEvent.click(button);
     fireEvent.click(button);
-    fireEvent.submit(present(screen.getByRole('dialog').querySelector('form'), 'form'));
+    fireEvent.submit(present(modal().find('form'), 'form').getElement());
     await waitFor(() => expect(requests[operation]).toHaveBeenCalledTimes(1));
     expect(button).toHaveFocus();
     await kept();
     expect(details().Contact).toBe('REQUIRED');
-    expect(createWrapper().findFlashbar()?.findItems() ?? []).toHaveLength(0);
+    expect(flashes()).toHaveLength(0);
     await act(() => held.resolve(answer));
     await waitFor(() => expect(flash()).toHaveTextContent(receipt));
     expect(requests[operation]).toHaveBeenCalledTimes(1);
