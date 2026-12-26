@@ -298,6 +298,21 @@ describe('the list', () => {
     expect(screen.queryByText('VALIDATING')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['VALID', 'success'],
+    ['INVALID', 'error'],
+    ['VALIDATING', 'in-progress'],
+    ['DELETING', 'in-progress'],
+    ['NEW_STATUS', 'info'],
+  ] as const)('draws the returned status %s as %s', async (status, type) => {
+    list.mockResolvedValue({ AcmeDomainValidations: [{ ...listed(ARN).AcmeDomainValidations[0], Status: status }] });
+    open(LIST_A);
+    const cell = present(within(present((await rowOf(ARN)).closest('tr'), 'row')).getAllByRole('cell')[1], 'status');
+    expect(cell).toHaveTextContent(new RegExp(`^${status}$`));
+    const indicator = present(createWrapper(cell).findStatusIndicator(), 'indicator').getElement();
+    expect(indicator.className).toMatch(new RegExp(`\\bawsui_status-${type}_`));
+  });
+
   it('never replaces the rows of one endpoint with the late ones of another', async () => {
     const late = hold();
     list.mockImplementation((input) => (parentOf(input) === A ? late.promise : Promise.resolve(listed(OF_B))));
