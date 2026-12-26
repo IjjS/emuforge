@@ -1,4 +1,5 @@
 import type { ClusterStatus } from '@aws-sdk/client-eks';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import type { StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 
 import { CopyValue } from '../../../components/copy-value';
@@ -36,19 +37,24 @@ interface ListTextProps {
   copyLabel?: string;
 }
 
-/** One value a line. */
+/** One value a line. Values with a copy control stand apart, so each control reads with its own value. */
 export function ListText({ items, kind, copyLabel }: ListTextProps) {
   if (items === undefined) return <>{NONE}</>;
   if (items.length === 0) return <>None</>;
+  if (copyLabel !== undefined) {
+    return (
+      <SpaceBetween size="xxs">
+        {items.map((item, index) => (
+          <CopyValue key={index} label={`${copyLabel} ${item}`} kind={kind} value={item} />
+        ))}
+      </SpaceBetween>
+    );
+  }
   return (
     <>
       {items.map((item, index) => (
         <div key={index}>
-          {copyLabel === undefined ? (
-            <ValueText kind={kind} value={item} />
-          ) : (
-            <CopyValue label={`${copyLabel} ${item}`} kind={kind} value={item} />
-          )}
+          <ValueText kind={kind} value={item} />
         </div>
       ))}
     </>
