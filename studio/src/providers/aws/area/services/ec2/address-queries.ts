@@ -49,6 +49,14 @@ export function useAddressesReading(): boolean {
   return useIsFetching({ queryKey: ADDRESSES_KEY }) > 0;
 }
 
+/** Reads the addresses shown again in place: they stay on screen, and `useAddressesReading` tells until the answer. */
+export function useReadAddressesAgain(): () => void {
+  const client = useQueryClient();
+  return useCallback(() => {
+    void client.invalidateQueries({ queryKey: ADDRESSES_KEY });
+  }, [client]);
+}
+
 export interface AddressChanges {
   associate: (target: AssociationTarget, signal: AbortSignal) => Promise<void>;
   /** `instanceId` is the instance the association reaches, when there is one. */

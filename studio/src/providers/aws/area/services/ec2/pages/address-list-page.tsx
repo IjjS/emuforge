@@ -33,7 +33,7 @@ import {
   ALLOCATE_ADDRESS_TITLE,
   RELEASE_BLOCKED,
 } from '../address-format';
-import { useAddressChanges, useAddressesReading, useAddressListing } from '../address-queries';
+import { useAddressChanges, useAddressesReading, useAddressListing, useReadAddressesAgain } from '../address-queries';
 import { AddressAssociateDialog } from '../components/address-associate-dialog';
 import { AddressDetails } from '../components/address-details';
 import { AddressDisassociateDialog } from '../components/address-disassociate-dialog';
@@ -92,6 +92,7 @@ export function AddressListPage({ connection }: ScreenPageProps) {
   const { engineOrigin } = connection;
   const listing = useAddressListing(engineOrigin);
   const reading = useAddressesReading();
+  const readAgain = useReadAddressesAgain();
   const changes = useAddressChanges(engineOrigin);
   const { items, refresh } = listing;
 
@@ -227,6 +228,8 @@ export function AddressListPage({ connection }: ScreenPageProps) {
           if (selected !== undefined) {
             setDialogFailure(undefined);
             setDialog({ action, address: selected });
+            // What an association displaces is said from the addresses as they are now, not as the page last read them.
+            if (action === 'associate') readAgain();
           }
         }}
       >
@@ -353,6 +356,9 @@ export function AddressListPage({ connection }: ScreenPageProps) {
           endpoint={engineOrigin}
           address={dialog.address}
           addresses={connected && !reading ? items : undefined}
+          reading={reading}
+          readFailure={failure}
+          onReadAgain={readAgain}
           onConfirm={(instanceId, displaced) => {
             handleAssociate(dialog.address, instanceId, displaced);
           }}

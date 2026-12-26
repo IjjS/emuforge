@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -303,7 +303,8 @@ describe('the Elastic IP address list', () => {
       await early.promise;
     });
     expect(rows()).toEqual([freeRow(freed)]);
-    expect(listAddresses).toHaveBeenCalledTimes(3);
+    // The page's read, the one of the opened association dialog, and one after each change.
+    expect(listAddresses).toHaveBeenCalledTimes(4);
   });
 
   it.each<[RequestFailure, string]>([
@@ -366,10 +367,9 @@ describe('associate an address', () => {
     expect(listInstanceSources).not.toHaveBeenCalled();
     await openInstances('i-running');
     const option = instances().findDropdown().findOptionByValue('i-running');
+    const values = 'web · running · t3.micro · Public IP 3.0.0.2 · Private IP 172.31.0.4';
     expect(option?.getElement()).toHaveTextContent('i-running');
-    expect(option?.findDescription()?.getElement()).toHaveTextContent(
-      'web · running · t3.micro · Public IP 3.0.0.2 · Private IP 172.31.0.4',
-    );
+    expect(option?.getElement()).toHaveTextContent(values);
     const more = instances().findDropdownFooter()?.findButton();
     expect(more?.getElement()).toHaveTextContent('Load more');
     act(() => more?.click());
@@ -493,12 +493,12 @@ describe('associate an address', () => {
   it('names no displaced allocation while the addresses are read again', async () => {
     open();
     await expectRows([freeRow(FREE), boundRow(BOUND)]);
-    const reread = deferred<ElasticAddress[]>();
-    vi.mocked(listAddresses).mockReturnValue(reread.promise);
     vi.mocked(associateAddress).mockRejectedValue(refusal('AssociateAddress', 'Not now'));
     await openDialog(1, 'Associate address');
     await chooseInstance('i-running');
     expect(warning()).toHaveTextContent(DISPLACES);
+    const reread = deferred<ElasticAddress[]>();
+    vi.mocked(listAddresses).mockReturnValue(reread.promise);
     confirm();
     await waitFor(() => expect(modal().findContent().getElement()).toHaveTextContent('Refused: Not now'));
     expect(warning()).toHaveTextContent(/This replaces the instance’s current public IP address\.$/);
@@ -507,6 +507,81 @@ describe('associate an address', () => {
       await reread.promise;
     });
     await waitFor(() => expect(warning()).toHaveTextContent(DISPLACES));
+  });
+
+  it('reads the addresses again on opening and holds the confirmation until the answer', async () => {
+    vi.mocked(listAddresses).mockResolvedValueOnce([FREE]);
+    open();
+    await expectRows([freeRow(FREE)]);
+    const reread = deferred<ElasticAddress[]>();
+    vi.mocked(listAddresses).mockReturnValue(reread.promise);
+    await openDialog(1, 'Associate address');
+    expect(listAddresses).toHaveBeenCalledTimes(2);
+    await chooseInstance('i-running');
+    const content = () => modal().findContent().getElement();
+    expect(warning()).toHaveTextContent(/This replaces the instance’s current public IP address\.$/);
+    expect(content()).toHaveTextContent('Reading the Elastic IP addresses again…');
+    expect(modalButton('confirm').isDisabled()).toBe(true);
+    confirm();
+    expect(associateAddress).not.toHaveBeenCalled();
+    await act(async () => {
+      // Associated outside Studio after the page was read.
+      reread.resolve([FREE, BOUND]);
+      await reread.promise;
+    });
+    await waitFor(() => expect(warning()).toHaveTextContent(DISPLACES));
+    expect(content()).not.toHaveTextContent('Reading the Elastic IP addresses again…');
+    expect(modalButton('confirm').isDisabled()).toBe(false);
+    confirm();
+    await expectSuccess('Associated 3.0.0.1 with i-running. 3.0.0.2 (eipalloc-bound) is associated with i-running.');
+  });
+
+  it('holds the confirmation when that read fails, until Retry reads the addresses', async () => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    vi.mocked(listAddresses).mockRejectedValueOnce(refusal('DescribeAddresses', '<i>No</i>'));
+    await openDialog(1, 'Associate address');
+    const failed = () => modal().findContent().findAlert();
+    await waitFor(() => expect(failed()?.getElement()).toHaveTextContent('Could not load Elastic IP addresses.'));
+    expect(failed()?.getElement()).toHaveTextContent('Refused: <i>No</i>');
+    expect(failed()?.getElement().closest('[aria-live="polite"]')).not.toBeNull();
+    await chooseInstance('i-stopped');
+    expect(modalButton('confirm').isDisabled()).toBe(true);
+    const retry = failed()?.findActionSlot()?.findButton();
+    expect(retry?.getElement()).toHaveTextContent('Retry');
+    retry?.focus();
+    act(() => retry?.click());
+    await waitFor(() => expect(modalButton('confirm').isDisabled()).toBe(false));
+    expect(failed()).toBeNull();
+    expect(listAddresses).toHaveBeenCalledTimes(3);
+    expect(instances().findTrigger().getElement()).toHaveTextContent('i-stopped');
+    await waitFor(() => expect(instances().findTrigger().getElement()).toHaveFocus());
+  });
+
+  it('announces the replacement in a region that was there before the choice', async () => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(1, 'Associate address');
+    const regions = [...modal().findContent().getElement().querySelectorAll('[aria-live="polite"]')];
+    expect(warning()).toBeUndefined();
+    await chooseInstance('i-running');
+    const region = warning()?.closest('[aria-live="polite"]');
+    expect(regions).toContain(region);
+    expect(region).toHaveAttribute('aria-atomic', 'true');
+    expect(region).toHaveTextContent(DISPLACES);
+  });
+
+  it('shows every value of the chosen instance in the closed field without cutting it', async () => {
+    const name = 'a-long-instance-name-'.repeat(10);
+    vi.mocked(listInstanceSources).mockResolvedValue({ items: [{ ...RUNNING, name }] });
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(1, 'Associate address');
+    await chooseInstance('i-running');
+    const values = `${name} · running · t3.micro · Public IP 3.0.0.2 · Private IP 172.31.0.4`;
+    const trigger = instances().findTrigger().getElement();
+    expect(trigger).toHaveTextContent('i-running');
+    expect(within(trigger).getByText(values)).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
   });
 
   it('keeps the choice and shows why a terminated target was refused', async () => {

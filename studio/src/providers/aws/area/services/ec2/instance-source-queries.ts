@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+
 import type { ChoiceSource } from '../../components/use-paged-choices';
 import { OPERATIONS } from './api';
 import { listInstanceSources, type InstanceSource } from './instance-source-api';
+import { InstanceSourceOption } from './instance-source-option';
 import { EC2_KEYS } from './queries';
 
 /** The start of every key of the instance choices, which a change of an instance's address or disks reads again. */
@@ -14,10 +17,8 @@ export function instanceSourceChoices(endpoint: string | undefined): ChoiceSourc
     operation: OPERATIONS.describeInstances,
     readAgainOnOpen: true,
     read: (at, _text, token, signal) => listInstanceSources(at, token, signal),
-    optionOf: ({ id, name, state, type, publicIp, privateIp }) => ({
-      value: id,
-      label: id,
-      description: [
+    optionOf: ({ id, name, state, type, publicIp, privateIp }) => {
+      const details = [
         name,
         state,
         type,
@@ -25,7 +26,10 @@ export function instanceSourceChoices(endpoint: string | undefined): ChoiceSourc
         privateIp === undefined ? undefined : `Private IP ${privateIp}`,
       ]
         .filter(Boolean)
-        .join(' · '),
-    }),
+        .join(' · ');
+      // Cloudscape cuts an option's own description, and each of its tags, to one line in the closed field.
+      const option = { value: id, label: id, labelContent: createElement(InstanceSourceOption, { id, details }) };
+      return option;
+    },
   };
 }
