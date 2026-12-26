@@ -428,6 +428,35 @@ describe('launching from a template', () => {
     expect(direct.launchInstance).not.toHaveBeenCalled();
   });
 
+  it.each([['protection', 'instance'] as const, ['instance', 'protection'] as const])(
+    'keeps the returned instance and the result while its reads answer, %s before %s',
+    async (...order) => {
+      const answers = { instance: deferred<instances.InstanceRead>(), protection: deferred<boolean>() };
+      vi.mocked(instances.getInstance).mockReturnValue(answers.instance.promise);
+      vi.mocked(instances.getTerminationProtection).mockReturnValue(answers.protection.promise);
+      const settle = {
+        instance: () => answers.instance.resolve(FOUND),
+        protection: () => answers.protection.resolve(true),
+      };
+      const router = await open();
+      const expectLaunched = () => {
+        expect(router.state.location.pathname).toBe('/aws/ec2/instances/instance/i-0new');
+        expect(screen.getByText(LAUNCHED)).toBeVisible();
+      };
+      await chooseWeb();
+      fireEvent.click(launchButton());
+      expect(await screen.findByText(LAUNCHED)).toBeVisible();
+      await waitFor(() => expect(instances.getInstance).toHaveBeenCalledTimes(1));
+      expect(instances.getTerminationProtection).toHaveBeenCalledTimes(1);
+      for (const read of order) {
+        await act(async () => settle[read]());
+        expectLaunched();
+      }
+      await waitFor(() => expect(screen.getByText('Changed with ModifyInstanceAttribute.')).toBeVisible());
+      expectLaunched();
+    },
+  );
+
   it.each(FAILURES)('keeps the mode and the choice after %s, with no direct launch', async (_name, failure, words) => {
     vi.mocked(api.launchFromTemplate).mockRejectedValueOnce(new RequestError(failure));
     const router = await open();
