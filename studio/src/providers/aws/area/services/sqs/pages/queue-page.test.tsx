@@ -1111,6 +1111,17 @@ describe('a message’s detail', () => {
     expect(body()).toBe('line one\n  line <b>two</b>');
     expect(document.querySelector('.aws-sqs-message-body b')).toBeNull();
   });
+
+  it('a FIFO message without a deduplication ID: body, group and sequence number, no "Deduplication ID"', async () => {
+    engine.messages = [wire('f1', 'first of ga', { MessageGroupId: 'ga', SequenceNumber: '42' })];
+    await openQueue(FIFO_CBD);
+    await readMessages();
+    await openDetail('f1');
+
+    expect(body()).toBe('first of ga');
+    expect(details()).toMatchObject({ 'Group ID': 'ga', 'Sequence number': '42' });
+    expect(details()).not.toHaveProperty('Deduplication ID');
+  });
 });
 
 describe('the send form', () => {
