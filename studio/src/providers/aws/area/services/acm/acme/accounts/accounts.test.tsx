@@ -398,6 +398,20 @@ describe('revoking an account', () => {
     fireEvent.click(dialogButton('Close'));
     await closed();
     expect(flash()).toHaveTextContent(REVOKED_RECEIPT);
+    await waitFor(() => expect(viewButton(URL_1)).toHaveFocus());
+  });
+
+  it('gives focus back to its row when the list answers after the dialog is closed', async () => {
+    revoke.mockResolvedValue({});
+    await readyToRevoke();
+    const rows = hold();
+    list.mockReturnValueOnce(rows.promise);
+    fireEvent.click(dialogButton('Revoke'));
+    await screen.findByRole('dialog', { name: 'ACME account' });
+    fireEvent.click(dialogButton('Close'));
+    await closed();
+    await act(() => rows.resolve(listed(URL_2, URL_1)));
+    await waitFor(() => expect(viewButton(URL_1)).toHaveFocus());
   });
 
   it.each([

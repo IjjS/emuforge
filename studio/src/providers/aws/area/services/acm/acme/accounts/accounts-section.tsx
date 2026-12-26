@@ -1,8 +1,8 @@
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import Table from '@cloudscape-design/components/table';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { ValueText } from '../../../../components/value-text';
@@ -21,11 +21,36 @@ interface AccountsSectionProps {
   missing: boolean;
 }
 
+/**
+ * Gives focus back to the row a closed dialog was opened from. A revocation reads the list again, which puts a new
+ * button in the place of the one Cloudscape would return to. Focus that is already somewhere is left there.
+ */
+function useRowFocus(openUrl: string | undefined, items: readonly AccountRow[] | undefined) {
+  const buttons = useRef(new Map<string, ButtonProps.Ref>());
+  const left = useRef<string>(undefined);
+  useEffect(() => {
+    if (openUrl !== undefined) {
+      left.current = openUrl;
+      return;
+    }
+    const button = left.current === undefined ? undefined : buttons.current.get(left.current);
+    // Without its row, the list is still being read: the next items run this again.
+    if (button === undefined) return;
+    left.current = undefined;
+    if (document.activeElement === document.body) button.focus();
+  }, [openUrl, items]);
+  return (url: string) => (button: ButtonProps.Ref | null) => {
+    if (button === null) buttons.current.delete(url);
+    else buttons.current.set(url, button);
+  };
+}
+
 /** The ACME accounts of one endpoint, read apart from the endpoint itself. */
 export function AccountsSection({ endpointArn, listing, connection, missing }: AccountsSectionProps) {
   const [openUrl, setOpenUrl] = useState<string>();
   const [unsupported, setUnsupported] = useState(false);
   const { failure } = listing;
+  const buttonOf = useRowFocus(openUrl, listing.items);
   return (
     <>
       {!missing && (
@@ -74,7 +99,12 @@ export function AccountsSection({ endpointArn, listing, connection, missing }: A
               minWidth: '16ch',
               cell: ({ url }) =>
                 url && (
-                  <Button variant="inline-link" ariaLabel={`View account ${url}`} onClick={() => setOpenUrl(url)}>
+                  <Button
+                    ref={buttonOf(url)}
+                    variant="inline-link"
+                    ariaLabel={`View account ${url}`}
+                    onClick={() => setOpenUrl(url)}
+                  >
                     View account
                   </Button>
                 ),
