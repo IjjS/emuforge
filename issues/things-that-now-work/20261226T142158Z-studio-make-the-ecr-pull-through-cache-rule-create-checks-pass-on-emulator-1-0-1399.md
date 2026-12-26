@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|ecr.pull-through-rule-type|check-failure
-Issue-Check-Ids: studio.ecr-request-rule-create-type, studio.ecr-request-rule-create-type-role, studio.ecr-request-rule-create-type-secret, studio.ecr-request-rule-create-type-secret-role, studio.ecr-request-rule-create-type-prefix, studio.ecr-request-rule-create-type-prefix-role, studio.ecr-request-rule-create-type-prefix-secret, studio.ecr-request-rule-create-type-prefix-secret-role
+Issue-Check-Ids: studio.ecr-request-rule-create-type studio.ecr-request-rule-create-type-role studio.ecr-request-rule-create-type-secret studio.ecr-request-rule-create-type-secret-role studio.ecr-request-rule-create-type-prefix studio.ecr-request-rule-create-type-prefix-role studio.ecr-request-rule-create-type-prefix-secret studio.ecr-request-rule-create-type-prefix-secret-role
 Issue-Commit: a485d117abb9a174ef7c206f46c5e287d2307bd4
 
 # Make the ECR pull through cache rule create checks pass on emulator 1.0.1399

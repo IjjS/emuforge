@@ -173,6 +173,12 @@ function applyEditorStylesheet(): CSSStyleRule[] {
   return [...(sheet.sheet?.cssRules ?? [])] as CSSStyleRule[];
 }
 
+/** The form field labelled "Policy document" in `container`. */
+const documentFormField = (container: HTMLElement) =>
+  createWrapper(container)
+    .findAllFormFields()
+    .find((formField) => formField.findLabel()?.getElement().textContent === 'Policy document');
+
 const familyOf = (element: Element) => getComputedStyle(element).fontFamily.replaceAll('"', "'");
 
 describe('the typography of the document editor', () => {
@@ -190,12 +196,14 @@ describe('the typography of the document editor', () => {
       </>,
     );
     const field = screen.getByRole('textbox', { name: 'Policy document' });
+    const description = documentFormField(container)?.findDescription()?.getElement();
+    expect(description?.textContent).toBe('Saving creates a new version and makes it the default.');
     const others = [
       screen.getByRole('textbox', { name: 'Notes' }),
       ...createWrapper(container)
         .findAllFormFields()
         .map((formField) => formField.findLabel()?.getElement()),
-      screen.getByText('Saving creates a new version and makes it the default.'),
+      description,
       screen.getByRole('button', { name: 'Format JSON' }),
       screen.getByRole('button', { name: 'Copy document' }),
     ].filter((element) => element !== undefined);
@@ -213,13 +221,15 @@ describe('the typography of the document editor', () => {
 
   it('keeps the family and the draft in a field that is invalid and then disabled', () => {
     applyEditorStylesheet();
-    const { rerender } = render(<Editor onChange={vi.fn()} checkOnChange={false} />);
+    const { container, rerender } = render(<Editor onChange={vi.fn()} checkOnChange={false} />);
     const field = screen.getByRole('textbox', { name: 'Policy document' });
+    const formField = documentFormField(container);
+    expect(formField).toBeDefined();
 
     const malformed = '{\n\t"iiii":  ';
     fireEvent.change(field, { target: { value: malformed } });
     fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
-    expect(screen.getByText('Enter the policy as one JSON value.')).toBeInTheDocument();
+    expect(formField?.findError()?.getElement().textContent).toBe('Enter the policy as one JSON value.');
     expect(screen.getByRole('textbox', { name: 'Policy document' })).toBe(field);
     expect(field).toBeInvalid();
     expect(field).toHaveValue(malformed);
@@ -227,7 +237,7 @@ describe('the typography of the document editor', () => {
 
     const corrected = `${malformed}1}`;
     fireEvent.change(field, { target: { value: corrected } });
-    expect(screen.queryByText('Enter the policy as one JSON value.', { exact: false })).toBeNull();
+    expect(formField?.findError()).toBeNull();
     rerender(<Editor onChange={vi.fn()} checkOnChange={false} disabled />);
     expect(screen.getByRole('textbox', { name: 'Policy document' })).toBe(field);
     expect(field).toBeDisabled();
