@@ -13,6 +13,7 @@ import type { FlashResult } from '../../../components/page-flash';
 import { useCluster } from '../queries';
 import { ClusterEncryptionSection } from './cluster-encryption-section';
 import { ClusterTagsSection } from './cluster-tags-section';
+import { showsAssociationResult } from './models';
 
 // The two sections on a page of the test's own, which reads the record and holds the results as the detail page does.
 
@@ -92,6 +93,7 @@ function Page() {
         <output aria-label="Update">{updateId}</output>
         <output aria-label="Status">{record?.status}</output>
         <button onClick={() => setRefreshes((current) => current + 1)}>Refresh</button>
+        <button onClick={read.refresh}>Read cluster</button>
         {record && (
           <>
             <ClusterTagsSection {...shared} cluster={record} />
@@ -357,6 +359,126 @@ describe('secrets encryption', () => {
     expect(screen.getByRole('group', { name: 'Secrets encryption' })).toHaveTextContent(keyArn('k-9'));
     expect(screen.getByRole('button', { name: 'Copy KMS key ARN' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Associate/ })).not.toBeInTheDocument();
+  });
+
+  const AWAITED = 'Update u-1 requested. Refresh to read the key.';
+  const NO_KEY = 'No KMS key is associated with secrets.';
+  const encryption = () => screen.getByRole('group', { name: 'Secrets encryption' });
+  const opener = () =>
+    present(
+      createWrapper()
+        .findAllButtons()
+        .find((each) => each.getElement().textContent.startsWith('Associate encryption key')),
+      'association button',
+    );
+  const readCluster = () => fireEvent.click(screen.getByRole('button', { name: 'Read cluster' }));
+  const findStatus = (status: string) =>
+    waitFor(() => expect(screen.getByLabelText('Status')).toHaveTextContent(status));
+
+  function expectAwaited() {
+    expect(encryption()).toHaveTextContent(AWAITED);
+    expect(encryption()).not.toHaveTextContent(NO_KEY);
+    expect(opener().isDisabled()).toBe(true);
+    expect(opener().getElement()).toHaveAccessibleDescription(AWAITED);
+    opener().click();
+    expect(createWrapper().findModal()).toBeNull();
+  }
+
+  it('names the accepted update and offers no second association until a later read shows the key', async () => {
+    associate.mockResolvedValue({ update: { id: 'u-1' } });
+    await openPage();
+    await openAssociation();
+    const reread = hold();
+    describeCluster.mockReturnValueOnce(reread.promise);
+    press('Associate key');
+    await closed();
+    // The page still holds the settled record from before the association.
+    expect(screen.getByLabelText('Status')).toHaveTextContent('ACTIVE');
+    expectAwaited();
+    await waitFor(() => expect(opener().getElement()).toHaveFocus());
+
+    await act(async () => reread.resolve(cluster({ status: 'UPDATING' })));
+    await findStatus('UPDATING');
+    expectAwaited();
+    expect(opener().getElement()).toHaveFocus();
+
+    describeCluster.mockResolvedValue(cluster(encrypted('k-1')));
+    readCluster();
+    await waitFor(() => expect(encryption()).toHaveTextContent(keyArn('k-1')));
+    expect(encryption()).not.toHaveTextContent(AWAITED);
+    expect(encryption()).toHaveFocus();
+    expect(associate).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the association again once a later read is settled without a key, whatever update follows', async () => {
+    associate.mockResolvedValue({ update: { id: 'u-1' } });
+    await openPage();
+    await openAssociation();
+    describeCluster.mockResolvedValue(cluster({ status: 'UPDATING' }));
+    press('Associate key');
+    await findStatus('UPDATING');
+    expectAwaited();
+    for (const status of ['ACTIVE', 'UPDATING']) {
+      describeCluster.mockResolvedValue(cluster({ status }));
+      readCluster();
+      await findStatus(status);
+      expect(encryption()).toHaveTextContent(NO_KEY);
+      expect(opener().isDisabled()).toBe(false);
+    }
+  });
+
+  it('reads the cluster again on a refusal, and shows the key it has by then behind the kept draft', async () => {
+    associate.mockRejectedValue(refusal(400, 'InvalidParameterException', 'Encryption is already enabled'));
+    await openPage();
+    await openAssociation();
+    describeCluster.mockResolvedValue(cluster(encrypted('k-9')));
+    press('Associate key');
+    await waitFor(() => expect(encryption()).toHaveTextContent(keyArn('k-9')));
+    expect(describeCluster).toHaveBeenCalledTimes(2);
+    const content = dialog().findContent();
+    expect(content.findAlert()?.getElement()).toHaveTextContent('Encryption is already enabled');
+    expect(content.getElement()).toHaveTextContent(keyArn('k-1'));
+    expect(inDialog(/^Associate key/)).toHaveAccessibleDescription('A KMS key is already associated with secrets.');
+    press(/^Associate key/);
+    expect(associate).toHaveBeenCalledTimes(1);
+    press('Cancel');
+    await closed();
+    await waitFor(() => expect(encryption()).toHaveFocus());
+  });
+
+  it('keeps focus in the section when the key is read only after the refused dialog is dismissed', async () => {
+    associate.mockRejectedValue(refusal(400, 'InvalidParameterException', 'Encryption is already enabled'));
+    await openPage();
+    await openAssociation();
+    const reread = hold();
+    describeCluster.mockReturnValueOnce(reread.promise);
+    press('Associate key');
+    await waitFor(() => expect(describeCluster).toHaveBeenCalledTimes(2));
+    press('Cancel');
+    await closed();
+    await waitFor(() => expect(opener().getElement()).toHaveFocus());
+    await act(async () => reread.resolve(cluster(encrypted('k-9'))));
+    await waitFor(() => expect(encryption()).toHaveTextContent(keyArn('k-9')));
+    expect(encryption()).toHaveFocus();
+  });
+
+  it('does not read the cluster again for an association the emulator does not implement', async () => {
+    associate.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
+    await openPage();
+    await openAssociation();
+    press('Associate key');
+    await waitFor(() => expect(dialog().findContent().findAlert()).not.toBeNull());
+    expect(describeCluster).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['UPDATING', {}, false],
+    ['ACTIVE', {}, true],
+    ['FAILED', {}, true],
+    ['DELETING', {}, false],
+    ['UPDATING', encrypted('k-1'), true],
+  ] as const)('takes %s with %o as the end of an association: %s', (status, settings, ended) => {
+    expect(showsAssociationResult({ name: NAME, status, ...settings })).toBe(ended);
   });
 
   it('is not shown for a registration', async () => {
