@@ -1,10 +1,17 @@
+import path from 'node:path';
+
+import FormField from '@cloudscape-design/components/form-field';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import Textarea from '@cloudscape-design/components/textarea';
+import { fontFamilyMonospace } from '@cloudscape-design/design-tokens';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
+import { compile } from 'sass';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { documentErrorText, documentTextForDisplay, NOT_JSON_TEXT } from '../document-text';
 import { DocumentEditor } from './document-editor';
+import styles from './document-editor.module.scss';
 
 // Test criteria, "Unit s1 — providers/aws/area/services/iam/components/document-editor.test.tsx" (issue 535).
 
@@ -146,5 +153,87 @@ describe('the document editor', () => {
     expect(changes).toHaveBeenCalledTimes(2);
     expect(field).toHaveValue(formatted);
     expect(submitted).not.toHaveBeenCalled();
+  });
+});
+
+// Test criteria, "Unit s2 — providers/aws/area/services/iam/components/document-editor.test.tsx" (issue 852).
+
+/**
+ * Puts the editor's compiled stylesheet in the document. Vitest loads no stylesheet, only the module's class names, so
+ * the one class the file declares takes the name the module gives it. Returns the rules as the document reads them.
+ */
+function applyEditorStylesheet(): CSSStyleRule[] {
+  const { css } = compile(path.join(import.meta.dirname, 'document-editor.module.scss'), {
+    loadPaths: [path.join(import.meta.dirname, '../../../../../../../node_modules')],
+  });
+  const sheet = document.createElement('style');
+  sheet.dataset['editorStylesheet'] = '';
+  sheet.textContent = css.replaceAll('.document:', `.${styles.document ?? ''}:`);
+  document.head.append(sheet);
+  return [...(sheet.sheet?.cssRules ?? [])] as CSSStyleRule[];
+}
+
+const familyOf = (element: Element) => getComputedStyle(element).fontFamily.replaceAll('"', "'");
+
+describe('the typography of the document editor', () => {
+  afterEach(() => {
+    document.querySelectorAll('style[data-editor-stylesheet]').forEach((sheet) => sheet.remove());
+  });
+
+  it('gives the published monospace family to the document alone', () => {
+    const { container } = render(
+      <>
+        <Editor onChange={vi.fn()} />
+        <FormField label="Notes">
+          <Textarea value="iiii WWWW" onChange={vi.fn()} />
+        </FormField>
+      </>,
+    );
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+    const others = [
+      screen.getByRole('textbox', { name: 'Notes' }),
+      ...createWrapper(container)
+        .findAllFormFields()
+        .map((formField) => formField.findLabel()?.getElement()),
+      screen.getByText('Saving creates a new version and makes it the default.'),
+      screen.getByRole('button', { name: 'Format JSON' }),
+      screen.getByRole('button', { name: 'Copy document' }),
+    ].filter((element) => element !== undefined);
+    expect(others).toHaveLength(6);
+    const original = others.map(familyOf);
+    expect(familyOf(field)).not.toBe(fontFamilyMonospace);
+
+    const rules = applyEditorStylesheet();
+
+    expect(familyOf(field)).toBe(fontFamilyMonospace);
+    expect(others.map(familyOf)).toEqual(original);
+    expect(original).not.toContain(fontFamilyMonospace);
+    expect(rules.flatMap((rule) => [...rule.style])).toEqual(['font-family']);
+  });
+
+  it('keeps the family and the draft in a field that is invalid and then disabled', () => {
+    applyEditorStylesheet();
+    const { rerender } = render(<Editor onChange={vi.fn()} checkOnChange={false} />);
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+
+    const malformed = '{\n\t"iiii":  ';
+    fireEvent.change(field, { target: { value: malformed } });
+    fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+    expect(screen.getByText('Enter the policy as one JSON value.')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Policy document' })).toBe(field);
+    expect(field).toBeInvalid();
+    expect(field).toHaveValue(malformed);
+    expect(familyOf(field)).toBe(fontFamilyMonospace);
+
+    const corrected = `${malformed}1}`;
+    fireEvent.change(field, { target: { value: corrected } });
+    expect(screen.queryByText('Enter the policy as one JSON value.')).toBeNull();
+    rerender(<Editor onChange={vi.fn()} checkOnChange={false} disabled />);
+    expect(screen.getByRole('textbox', { name: 'Policy document' })).toBe(field);
+    expect(field).toBeDisabled();
+    expect(field).toHaveValue(corrected);
+    expect(familyOf(field)).toBe(fontFamilyMonospace);
+    expect(screen.getByRole('button', { name: 'Format JSON' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Copy document' })).toBeDisabled();
   });
 });

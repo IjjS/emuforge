@@ -6,6 +6,7 @@ import { useState, type Ref } from 'react';
 
 import { documentErrorText, indentJson } from '../document-text';
 import { CopyDocument } from './copy-document';
+import styles from './document-editor.module.scss';
 
 interface DocumentEditorProps {
   label: string;
@@ -69,6 +70,7 @@ export function DocumentEditor({
         resize="vertical"
         spellcheck={false}
         invalid={fieldError !== undefined}
+        styleClassNames={{ textarea: styles.document ?? '' }}
       />
     </FormField>
   );
