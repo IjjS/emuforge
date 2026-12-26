@@ -664,7 +664,7 @@ describe('Lambda execution role', () => {
       fields: { Description: 'Edited', 'Memory (MB)': '256', 'Timeout (seconds)': '15' },
       expected: { Description: 'Edited', MemorySize: 256, Timeout: 15 },
     },
-    { label: 'nothing', fields: {}, expected: {} },
+    { label: 'the function name for an untouched form', fields: {}, expected: {} },
     {
       label: 'storage',
       fields: { 'Ephemeral storage': '1024' },
