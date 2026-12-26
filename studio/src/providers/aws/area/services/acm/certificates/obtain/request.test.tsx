@@ -99,9 +99,55 @@ function setText(element: HTMLElement, value: string) {
   fireEvent.change(element, { target: { value } });
 }
 
+const flashes = (type: 'success' | 'info' | 'error') => createWrapper().findFlashbar()?.findItemsByType(type) ?? [];
+
+/** Wait for the one flash of `type` whose header or content holds `text`, and return its element. */
+async function findFlash(
+  type: 'success' | 'info' | 'error',
+  part: 'findHeader' | 'findContent',
+  text: string | RegExp,
+) {
+  await waitFor(() => expect(flashes(type)[0]?.[part]()?.getElement()).toHaveTextContent(text));
+  return present(flashes(type)[0], `${type} flash`).getElement();
+}
+
+const findResult = (text: string) => findFlash('success', 'findContent', text);
+const findFailure = (title: string) => findFlash('error', 'findHeader', title);
+
+const pageHeader = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
+
+async function findTitle(name: string) {
+  await waitFor(() => expect(pageHeader()?.findHeadingText().getElement().textContent).toBe(name));
+  expect(pageHeader()?.find('h1')?.getElement()).toHaveTextContent(name);
+}
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent(header));
+  return present(createWrapper().findModal(), 'dialog');
+}
+
+type Dialog = Awaited<ReturnType<typeof findDialog>>;
+const dialogButton = (dialog: Dialog, name: string | RegExp) =>
+  within(present(dialog.findFooter(), 'dialog footer').getElement()).getByRole('button', { name });
+const dialogClosed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+
+function container(title: string) {
+  const found = createWrapper()
+    .findAllContainers()
+    .find((each) => each.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  return present(found, title).findContent();
+}
+
+/** The certificate's ID in the first row of the list, once its rows are read. */
+async function findListedId() {
+  await waitFor(() => expect(createWrapper().findTable()?.findRows()).toHaveLength(1));
+  return present(createWrapper().findTable()?.findBodyCell(1, 2), 'certificate ID').getElement();
+}
+
 async function open(domain?: string) {
   const app = renderApp(REQUEST_CERTIFICATE_PATH);
-  await screen.findByRole('heading', { name: 'Request certificate', level: 1 });
+  await findTitle('Request certificate');
   if (domain !== undefined) setText(primary(), domain);
   return app;
 }
@@ -165,7 +211,8 @@ function addTag(key: string, value: string) {
   setText(present(values.at(-1), 'tag value'), value);
 }
 
-const chooseIssuer = (name: 'Public' | 'Private') => fireEvent.click(screen.getByRole('radio', { name }));
+const issuers = () => present(createWrapper().findRadioGroup(), 'certificate type');
+const chooseIssuer = (value: 'public' | 'private') => present(issuers().findInputByValue(value), value).click();
 
 async function chooseAuthority(arn = CA) {
   const select = selectOf('Certificate authority');
@@ -179,14 +226,14 @@ async function payload() {
   const count = request.mock.calls.length;
   request.mockRejectedValueOnce(refusal(400, 'ValidationException', `Kept ${String(count)}`));
   submit();
-  await screen.findByText(new RegExp(`Kept ${String(count)}`));
+  await findFlash('error', 'findContent', new RegExp(`Kept ${String(count)}$`));
   return present(sent().at(-1), 'request');
 }
 
 it('sends the primary name and a generated token alone', async () => {
   await open('www.example.test');
   submit();
-  await screen.findByText('Certificate requested.');
+  await findResult('Certificate requested.');
   expect(sent()).toStrictEqual([{ DomainName: 'www.example.test', IdempotencyToken: TOKEN }]);
 });
 
@@ -350,7 +397,8 @@ it('blocks and explains a removed name, a row without its choices and a tag with
   press('Remove validation domain 1');
   addTag('', 'value');
   submit();
-  expect(screen.getByText('Enter a key.')).toBeInTheDocument();
+  const tags = container('Tags - optional').findAttributeEditor();
+  expect(tags?.findRow(1)?.findField(1)?.findError()?.getElement()).toHaveTextContent('Enter a key.');
   expect(request).not.toHaveBeenCalled();
 });
 
@@ -372,11 +420,17 @@ describe('a private certificate authority', () => {
     await open('example.test');
     choose(selectOf('Certificate transparency logging - optional'), 'DISABLED');
     choose(selectOf('Export - optional'), 'DISABLED');
-    expect(screen.getByText('Leave the certificate authority out of the request.')).toBeInTheDocument();
-    expect(screen.getByText('Send the ARN of a private certificate authority as the issuer.')).toBeInTheDocument();
+    expect(
+      issuers()
+        .findButtons()
+        .map((button) => button.findDescription()?.getElement().textContent),
+    ).toEqual([
+      'Leave the certificate authority out of the request.',
+      'Send the ARN of a private certificate authority as the issuer.',
+    ]);
     expect(authorities).not.toHaveBeenCalled();
 
-    chooseIssuer('Private');
+    chooseIssuer('private');
     submit();
     expect(field('Certificate authority').findError()?.getElement()).toHaveTextContent(
       'Choose a private certificate authority.',
@@ -412,7 +466,7 @@ describe('a private certificate authority', () => {
     }
 
     choose(selectOf('Key algorithm - optional'), '');
-    chooseIssuer('Public');
+    chooseIssuer('public');
     expect(await payload()).toStrictEqual({
       DomainName: 'example.test',
       IdempotencyToken: TOKEN,
@@ -422,7 +476,7 @@ describe('a private certificate authority', () => {
 
   it('is described as it is now each time the list opens', async () => {
     await open('example.test');
-    chooseIssuer('Private');
+    chooseIssuer('private');
     await chooseAuthority();
     const changed = { ...authority(OTHER_CA, 'Made outside'), Status: 'DISABLED' };
     authorities.mockResolvedValueOnce({ CertificateAuthorities: [changed] });
@@ -436,40 +490,47 @@ describe('a private certificate authority', () => {
   it('explains an empty list and keeps the names', async () => {
     authorities.mockResolvedValue({ CertificateAuthorities: [] });
     await open('kept.example.test');
-    chooseIssuer('Private');
-    selectOf('Certificate authority').openDropdown();
-    expect(
-      await screen.findByText(
+    chooseIssuer('private');
+    const select = selectOf('Certificate authority');
+    select.openDropdown();
+    await waitFor(() =>
+      expect(select.findStatusIndicator()?.getElement()).toHaveTextContent(
         'No private certificate authorities to choose from. Choose Public to request without one.',
       ),
-    ).toBeInTheDocument();
+    );
     expect(primary()).toHaveValue('kept.example.test');
   });
 
-  it.each<[string, unknown, readonly RegExp[]]>([
-    ['a refusal', refusal(400, 'InvalidArgs', 'Listing refused'), [/InvalidArgs: Listing refused/]],
-    ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), [/Access denied.*Not allowed/]],
-    ['a silent engine', new TypeError('network'), [/did not answer/, /^Reconnect to the engine, then retry/]],
+  it.each<[string, unknown, RegExp, string | undefined]>([
+    ['a refusal', refusal(400, 'InvalidArgs', 'Listing refused'), /InvalidArgs: Listing refused/, undefined],
+    ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), /Access denied.*Not allowed/, undefined],
+    ['a silent engine', new TypeError('network'), /did not answer/, 'Reconnect to the engine, then retry in the list.'],
     [
       'a silent emulator',
       refusal(503, 'EmulatorUnavailable', 'Stopped'),
-      [/The emulator did not answer/, /^Start the local emulator, then retry/],
+      /The emulator did not answer/,
+      'Start the local emulator, then retry in the list.',
     ],
     [
       'an unsupported listing',
       refusal(501, 'NotImplemented', 'No'),
-      [/501 Not Implemented for ListCertificateAuthorities/, /Choose Public to request without an authority/],
+      /501 Not Implemented for ListCertificateAuthorities/,
+      'Choose Public to request without an authority.',
     ],
-  ])('says why the list failed with %s, and retries without losing the names', async (_, failure, texts) => {
+  ])('says why the list failed with %s, and retries without losing the names', async (_, failure, reason, recovery) => {
     authorities.mockRejectedValueOnce(failure);
     await open('kept.example.test');
-    chooseIssuer('Private');
+    chooseIssuer('private');
     const select = selectOf('Certificate authority');
+    const guidance = () => field('Certificate authority').findConstraint()?.getElement().textContent;
     select.openDropdown();
-    for (const text of texts) expect(await screen.findByText(text)).toBeInTheDocument();
+    await waitFor(() => expect(select.findStatusIndicator()?.getElement()).toHaveTextContent(reason));
+    if (recovery === undefined) expect(guidance()).toBeUndefined();
+    else expect(guidance()).toContain(recovery);
     present(select.findErrorRecoveryButton(), 'Retry').click();
     await waitFor(() => expect(select.findDropdown().findOptionByValue(CA)).not.toBeNull());
-    for (const text of texts) expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(field('Certificate authority').getElement()).not.toHaveTextContent(reason);
+    expect(guidance()).toBeUndefined();
     expect(primary()).toHaveValue('kept.example.test');
   });
 });
@@ -478,7 +539,7 @@ describe.each(['public', 'private'] as const)('a failed %s request', (issuer) =>
   async function fill() {
     await open('kept.example.test');
     if (issuer === 'private') {
-      chooseIssuer('Private');
+      chooseIssuer('private');
       await chooseAuthority();
     }
   }
@@ -496,14 +557,12 @@ describe.each(['public', 'private'] as const)('a failed %s request', (issuer) =>
     await fill();
     request.mockRejectedValueOnce(failure);
     submit();
-    const heading = await screen.findByText('Could not request certificate.');
-    const flash = present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-    expect(flash).toContainElement(heading);
+    const flash = await findFailure('Could not request certificate.');
     for (const text of ['RequestCertificate', ...texts]) expect(flash).toHaveTextContent(text);
     expect(primary()).toHaveValue('kept.example.test');
 
     submit();
-    await screen.findByText('Certificate requested.');
+    await findResult('Certificate requested.');
     const [first, second] = sent();
     expect(first).toMatchObject({ DomainName: 'kept.example.test' });
     expect(first?.CertificateAuthorityArn).toBe(issuer === 'private' ? CA : undefined);
@@ -514,8 +573,8 @@ describe.each(['public', 'private'] as const)('a failed %s request', (issuer) =>
     await fill();
     request.mockRejectedValueOnce(refusal(501, 'NotImplemented', 'No'));
     submit();
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(screen.getByText('The emulator answered 501 Not Implemented for RequestCertificate.')).toBeInTheDocument();
+    const flash = await findFlash('info', 'findHeader', 'Not implemented by the emulator');
+    expect(flash).toHaveTextContent('The emulator answered 501 Not Implemented for RequestCertificate.');
     expect(submitButton()).toHaveAttribute('aria-disabled', 'true');
     submit();
     expect(request).toHaveBeenCalledTimes(1);
@@ -548,9 +607,9 @@ it('submits once while pending, keeping focus and values and showing no result',
   expect(input).toHaveValue('example.test');
   expect(input).toHaveFocus();
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-  expect(screen.queryByText('Certificate requested.')).not.toBeInTheDocument();
+  expect(flashes('success')).toHaveLength(0);
   await act(() => held.resolve({ CertificateArn: ARN }));
-  await screen.findByText('Certificate requested.');
+  await findResult('Certificate requested.');
   expect(request).toHaveBeenCalledTimes(1);
 });
 
@@ -558,8 +617,8 @@ it('reports an answer without an ARN as unreadable', async () => {
   request.mockResolvedValueOnce({});
   await open('example.test');
   submit();
-  expect(await screen.findByText('Could not request certificate.')).toBeInTheDocument();
-  expect(screen.queryByText('Certificate requested.')).not.toBeInTheDocument();
+  await findFailure('Could not request certificate.');
+  expect(flashes('success')).toHaveLength(0);
 });
 
 it.each(['at once', 'after the receipt'] as const)(
@@ -571,17 +630,19 @@ it.each(['at once', 'after the receipt'] as const)(
     if (order === 'at once') read.resolve(listed);
     const { router } = await open('example.test');
     submit();
-    const result = await screen.findByText('Certificate requested.');
-    const receipt = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-    expect(receipt()).toHaveTextContent(`ARN: ${ARN}`);
+    const result = await findResult('Certificate requested.');
+    expect(result).toHaveTextContent(`ARN: ${ARN}`);
     expect(router.state.location.pathname).toBe(CERTIFICATES_PATH);
     if (order === 'after the receipt') {
-      expect(screen.queryByRole('rowheader', { name: ID })).not.toBeInTheDocument();
+      expect(createWrapper().findTable()?.findLoadingText()?.getElement()).toHaveTextContent('Loading certificates…');
+      expect(createWrapper().findTable()?.findRows()).toHaveLength(0);
       await act(() => read.resolve(listed));
     }
-    expect(await screen.findByRole('rowheader', { name: ID })).toBeInTheDocument();
+    const listedId = await findListedId();
+    expect(listedId).toHaveRole('rowheader');
+    expect(listedId.textContent).toBe(ID);
     expect(result).toBeInTheDocument();
-    const flash = receipt();
+    const flash = await findResult('Certificate requested.');
     expect(flash).toHaveTextContent(`ARN: ${ARN}`);
     const link = within(flash).getByRole('link', { name: ID });
     expect(link).toHaveAttribute('href', certificatePath(ARN));
@@ -607,12 +668,11 @@ describe('Cancel', () => {
   it('asks before discarding, keeps what was entered or leaves without writing', async () => {
     const { router } = await open('typed.example.test');
     press('Cancel');
-    expect(await screen.findByText('Discard what you entered?')).toBeInTheDocument();
-    press('Keep editing');
-    await waitFor(() => expect(screen.queryByText('Discard what you entered?')).not.toBeInTheDocument());
+    fireEvent.click(dialogButton(await findDialog('Discard what you entered?'), 'Keep editing'));
+    await dialogClosed();
     expect(primary()).toHaveValue('typed.example.test');
     press('Cancel');
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    fireEvent.click(dialogButton(await findDialog('Discard what you entered?'), 'Discard'));
     await waitFor(() => expect(router.state.location.pathname).toBe(CERTIFICATES_PATH));
     expect(request).not.toHaveBeenCalled();
   });
