@@ -6,7 +6,7 @@ import {
 } from '@aws-sdk/client-eks';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,14 @@ import { NOT_IN_LIST } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { EditorSubject } from '../contracts';
 import type { ClusterRecord } from '../requests/clusters';
-import { SettingsSection, settingsModel } from './index';
+import {
+  OptionalSettings,
+  optionalSettingsChanged,
+  SettingsSection,
+  settingsModel,
+  VersionFields,
+  type SettingsDraft,
+} from './index';
 
 type Input = DescribeClusterVersionsCommand['input'];
 
@@ -94,7 +101,7 @@ const edit = (cluster: Partial<ClusterRecord>): EditorSubject => ({
 });
 
 /** The section as the page holds it. `sent` is the request part of the last accepted submission. */
-function mount(subject: EditorSubject = { mode: 'create' }) {
+function mount(subject: EditorSubject = { mode: 'create' }, Section: typeof SettingsSection = SettingsSection) {
   const submitted = vi.fn();
   function Page() {
     const [start] = useState(() => settingsModel.initial(subject));
@@ -104,7 +111,7 @@ function mount(subject: EditorSubject = { mode: 'create' }) {
     const errors = settingsModel.errors(subject, draft);
     return (
       <>
-        <SettingsSection
+        <Section
           connection={CONNECTION}
           subject={subject}
           draft={draft}
@@ -163,10 +170,16 @@ const press = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 const changed = () => screen.getByLabelText('Changed').textContent;
 const inputs = () => versions.mock.calls.map(([input]) => input);
 
+const labels = () =>
+  createWrapper()
+    .findAllFormFields()
+    .map((each) => each.findLabel()?.getElement().textContent);
+
+/** The field of `label`, marked optional or not. */
 function findField(label: string) {
   return createWrapper()
     .findAllFormFields()
-    .find((field) => field.findLabel()?.getElement().textContent === label);
+    .find((each) => each.findLabel()?.getElement().textContent?.replace(' - optional', '') === label);
 }
 
 function field(label: string) {
@@ -229,6 +242,67 @@ const CREATOR = 'Creator administrator access';
 const ZONAL = 'Zonal shift';
 const PROTECTION = 'Deletion protection';
 
+describe('optional settings', () => {
+  const VERSION_LABELS = [VERSION, SUPPORT, TIER];
+  const OTHER_LABELS = [MODE, CREATOR, 'Logging', ZONAL, PROTECTION];
+  const marked = (names: readonly string[]) => names.map((name) => `${name} - optional`);
+
+  it('marks each setting of a new cluster, but no field inside a choice', async () => {
+    mount();
+    await detailsRead();
+    await choose(MODE, 'API');
+    expect(labels()).toEqual(marked([...VERSION_LABELS, ...OTHER_LABELS]));
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Choose log types' }));
+    press('Add node network');
+    expect(labels().filter((label) => !label?.endsWith(' - optional'))).toEqual([
+      'Enabled log types',
+      'CIDR blocks of node network 1',
+    ]);
+  });
+
+  it('marks nothing on an edit', async () => {
+    mount(edit({}));
+    await detailsRead();
+    expect(labels()).toEqual([SUPPORT, TIER, MODE, 'Logging', ZONAL, PROTECTION]);
+  });
+
+  it('come apart from the version and what depends on it', async () => {
+    mount({ mode: 'create' }, VersionFields);
+    await detailsRead();
+    expect(labels()).toEqual(marked(VERSION_LABELS));
+    cleanup();
+
+    versions.mockClear();
+    const page = mount({ mode: 'create' }, OptionalSettings);
+    expect(labels()).toEqual(marked([MODE, 'Logging', ZONAL, PROTECTION]));
+    expect(screen.getByRole('button', { name: 'Add pod network' })).toBeInTheDocument();
+    await choose(ZONAL, 'true');
+    expect(page.sent()).toEqual({ zonalShiftConfig: { enabled: true } });
+    expect(versions).not.toHaveBeenCalled();
+  });
+
+  it('tell their own changes from those of the version', () => {
+    const start = settingsModel.initial({ mode: 'create' });
+    const holds = (changes: Partial<SettingsDraft>) => optionalSettingsChanged(start, { ...start, ...changes });
+    expect(holds({})).toBe(false);
+    expect(
+      holds({ version: { clusterVersion: '1.37' }, supportType: { value: 'STANDARD' }, tier: { value: 'tier-xl' } }),
+    ).toBe(false);
+    for (const changes of [
+      { authenticationMode: 'API' },
+      { creatorAdmin: false },
+      { logTypes: [] },
+      { zonalShift: false },
+      { deletionProtection: false },
+      { nodeNetworks: [{ key: 1, cidrs: [{ key: 2, value: '' }] }] },
+      { podNetworks: [{ key: 1, cidrs: [{ key: 2, value: '' }] }] },
+    ] satisfies Partial<SettingsDraft>[]) {
+      expect(holds(changes)).toBe(true);
+    }
+  });
+});
+
 describe('version in effect', () => {
   it('reads the default version, then the selected one, and sends only a selected version', async () => {
     const page = mount();
@@ -256,6 +330,11 @@ describe('version in effect', () => {
     expect(inputs()).toEqual([{ clusterVersions: ['1.33'] }]);
     expect(findField(VERSION)).toBeUndefined();
     expect(screen.getByText('1.33')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'To move to another version, use Change version in the Updates and insights tab of the cluster page.',
+      ),
+    ).toBeInTheDocument();
     expect(page.sent()).toEqual({});
   });
 
