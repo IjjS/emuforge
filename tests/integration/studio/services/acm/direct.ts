@@ -164,6 +164,11 @@ export function given(ctx: Ctx, port = ctx.emulatorPort) {
     own(() => dns.deleteHostedZone({ Id }));
     return Id;
   }
+  // Enabling export at request time alone does not prepare a certificate for revocation.
+  async function exportForLifecycle(CertificateArn: string) {
+    const exported = await acm.exportCertificate({ CertificateArn, Passphrase: Buffer.from(secret(token())) });
+    secret(exported.PrivateKey!);
+  }
   async function issued(Export = 'ENABLED') {
     // A held .internal zone stays pending even with its record. Use the local issuance fixture.
     const base = name() + '.emuforge.test',
@@ -333,6 +338,7 @@ export function given(ctx: Ctx, port = ctx.emulatorPort) {
     inventory,
     zone,
     issued,
+    exportForLifecycle,
     authority,
     privateCert,
     role,

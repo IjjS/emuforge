@@ -77,6 +77,7 @@ test('studio.acm-request-stale', async ({ ctx, studio }) => {
   const g = await setup(ctx, studio);
   const CertificateArn = await g.issued(),
     before = await g.detail(CertificateArn);
+  await g.exportForLifecycle(CertificateArn);
   await g.acm.revokeCertificate({ CertificateArn, RevocationReason: 'SUPERSEDED' });
   const input = { CertificateArn, Options: { CertificateTransparencyLoggingPreference: 'DISABLED' as const } };
   await g.denial(
@@ -113,8 +114,7 @@ test('studio.acm-request-renew', async ({ ctx }) => {
   const g = await setup(ctx);
   const CertificateArn = await g.privateCert(),
     before = await g.detail(CertificateArn);
-  const exported = await g.acm.exportCertificate({ CertificateArn, Passphrase: Buffer.from(secret(token())) });
-  secret(exported.PrivateKey!);
+  await g.exportForLifecycle(CertificateArn);
   await g.call('renewCertificate', CertificateArn);
   g.wire('RenewCertificate', { CertificateArn });
   const after = await until(
@@ -140,6 +140,7 @@ test('studio.acm-request-before-export', async ({ ctx }) => {
 test('studio.acm-request-revoke', async ({ ctx }) => {
   const g = await setup(ctx);
   for (const CertificateArn of [await g.privateCert(), await g.issued()]) {
+    await g.exportForLifecycle(CertificateArn);
     const RevocationReason = 'SUPERSEDED';
     expect(await g.call('revokeCertificate', CertificateArn, RevocationReason)).toBe(CertificateArn);
     g.wire('RevokeCertificate', { CertificateArn, RevocationReason });

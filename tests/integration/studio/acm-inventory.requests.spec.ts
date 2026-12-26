@@ -154,6 +154,7 @@ test('studio.acm-request-detail', async ({ ctx }) => {
     privateArn = await g.privateCert(),
     revoked = await g.issued(),
     imported = await g.imported();
+  await g.exportForLifecycle(revoked);
   await g.acm.revokeCertificate({ CertificateArn: revoked, RevocationReason: 'SUPERSEDED' });
   const http = await g.request(g.domain(), { ValidationMethod: 'HTTP', SubjectAlternativeNames: [g.domain()] }),
     dns = await g.request(g.domain(), { ValidationMethod: 'DNS' });
