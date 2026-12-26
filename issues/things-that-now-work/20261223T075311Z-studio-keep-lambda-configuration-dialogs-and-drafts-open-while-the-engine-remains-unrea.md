@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|lambda.function-configuration|draft-lost-engine-unreachable
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/services/lambda/pages/function-tags-role.test.tsx studio-unit:src/providers/aws/area/services/lambda/pages/function-page.test.tsx studio-unit:src/providers/aws/area/services/lambda/pages/function-reservation.test.tsx studio-unit:src/providers/aws/area/services/lambda/pages/function-async-invocation.test.tsx
 Issue-Commit: 934119d500d0c506291631d1de174962af9bbbac
 
 # Keep Lambda configuration dialogs and drafts open while the engine remains unreachable
