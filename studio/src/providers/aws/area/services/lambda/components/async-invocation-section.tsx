@@ -11,6 +11,7 @@ import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import type { AsyncInvocationSettings } from '../api';
 import { EDIT_ASYNC_INVOCATION, MAXIMUM_EVENT_AGE, MAXIMUM_RETRY_ATTEMPTS } from '../async-invocation-form';
+import { useReportEditor } from '../configuration-drafts';
 import { useReadAgain, type useAsyncInvocation } from '../queries';
 import { AsyncInvocationDialog } from './async-invocation-dialog';
 import { AsyncInvocationFailure } from './async-invocation-failure';
@@ -20,14 +21,22 @@ interface AsyncInvocationSectionProps {
   connection: AreaConnection;
   ready: boolean;
   reading: ReturnType<typeof useAsyncInvocation>;
+  onEditorChange?: ((open: boolean) => void) | undefined;
 }
 
-export function AsyncInvocationSection({ name, connection, ready, reading }: AsyncInvocationSectionProps) {
+export function AsyncInvocationSection({
+  name,
+  connection,
+  ready,
+  reading,
+  onEditorChange,
+}: AsyncInvocationSectionProps) {
   const { settings, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
   const available =
     ready && connection.result?.kind === 'connected' && !loading && failure === undefined && settings !== undefined;
   const [initial, setInitial] = useState<AsyncInvocationSettings | null>();
+  useReportEditor(initial !== undefined, onEditorChange);
   const [unavailable, setUnavailable] = useState<Partial<Record<'put' | 'update', true>>>({});
   const editUnavailable = unavailable[settings === null ? 'put' : 'update'] === true;
   const flash = usePageFlash();

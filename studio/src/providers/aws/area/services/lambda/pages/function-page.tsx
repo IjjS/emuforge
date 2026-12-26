@@ -36,6 +36,7 @@ import { PermissionsTab } from '../components/permissions-tab';
 import { quoting } from '../components/quoting';
 import { INVOKE_TARGET_RESET, InvocationResult, TestTab, type TestTabProps } from '../components/test-tab';
 import { VersionsTab, type VersionsTabProps } from '../components/versions-tab';
+import { useConfigurationDrafts } from '../configuration-drafts';
 import { useEventSources } from '../event-source-queries';
 import { FUNCTIONS_PATH, functionTabHref, releaseSuccessText, TAB_PARAMETER, tabOf } from '../format';
 import { invocationAnnouncement, invokeOutcome } from '../invoke-result';
@@ -81,6 +82,8 @@ interface FunctionTabsProps {
   concurrency: ConfigurationTabProps['concurrency'];
   asyncInvocation: ConfigurationTabProps['asyncInvocation'];
   sessionScope: string;
+  draftScope: string;
+  onEditorChange: ConfigurationTabProps['onEditorChange'];
   testScope: string;
   test: Omit<TestTabProps, 'functionName' | 'connection' | 'versions' | 'aliases'>;
   releases: Pick<VersionsTabProps, 'versions' | 'aliases' | 'mutation' | 'onAliasConfirmationChange'>;
@@ -109,6 +112,8 @@ function FunctionTabs({
   concurrency,
   asyncInvocation,
   sessionScope,
+  draftScope,
+  onEditorChange,
   testScope,
   test,
   releases,
@@ -177,7 +182,7 @@ function FunctionTabs({
       href: functionTabHref(name, 'configuration'),
       content: (
         <ConfigurationTab
-          key={JSON.stringify([sessionScope, fn.arn])}
+          key={JSON.stringify([draftScope, fn.arn])}
           fn={fn}
           name={name}
           connection={connection}
@@ -188,6 +193,8 @@ function FunctionTabs({
           tags={tags}
           concurrency={concurrency}
           asyncInvocation={asyncInvocation}
+          session={sessionScope}
+          onEditorChange={onEditorChange}
         />
       ),
     },
@@ -309,18 +316,32 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
   const [announcement, announce] = useAnnouncer();
   const result = connection.result;
   const connected = result?.kind === 'connected';
+  const emulatorIdentity = connected ? JSON.stringify([result.emulator.endpoint, result.target]) : undefined;
   const reading = useFunctionReading({
     endpoint: connection.engineOrigin,
     name,
     connected,
     disconnected: connection.result !== undefined && connection.result.kind !== 'connected',
-    emulatorIdentity: connected ? JSON.stringify([result.emulator.endpoint, result.target]) : undefined,
+    emulatorIdentity,
     revalidateOnReconnect: true,
   });
   const { read, failure, refresh } = reading;
   const fn = read?.found === true ? read.function : undefined;
   const functionScope = JSON.stringify([connection.engineOrigin, name]);
   const sessionScope = JSON.stringify([functionScope, reading.session]);
+  const {
+    scope: draftScope,
+    editorOpen,
+    setEditorOpen,
+    heldFunction,
+  } = useConfigurationDrafts({
+    functionScope,
+    result,
+    emulatorIdentity,
+    active: active === 'configuration',
+    read,
+    failure,
+  });
   const [network, setNetwork] = useState(() => ({
     online: navigator.onLine,
     revision: 0,
@@ -688,6 +709,14 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
       refreshButton.current?.focus();
     }
   });
+  const editorWasOpen = useRef(false);
+  useLayoutEffect(() => {
+    // The button that opened the editor goes with the tab when no current function is there to show.
+    if (editorWasOpen.current && !editorOpen && fn === undefined && document.activeElement === document.body) {
+      refreshButton.current?.focus();
+    }
+    editorWasOpen.current = editorOpen;
+  }, [editorOpen, fn]);
   const handleFocusedDismissal = useCallback(() => {
     dismissedWithFocus.current = true;
   }, []);
@@ -709,7 +738,9 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     [flash],
   );
   const status = fn === undefined ? undefined : functionStatus(fn);
-  const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'function');
+  // An open editor stays through an unanswered engine. The failure is shown once it is dismissed.
+  const failureState =
+    failure === undefined || heldFunction !== undefined ? undefined : readFailureState(failure, connection, 'function');
 
   // Kept from the previous render, as React's own pattern for it, so each change is announced once, in the render
   // that first shows it. What one render has to say is said as one announcement, since a newer one replaces it.
@@ -808,7 +839,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     }
   };
 
-  const displayedFunction = fn ?? reconnectingFunction;
+  const displayedFunction = fn ?? reconnectingFunction ?? heldFunction;
   let content;
   if (failureState !== undefined) {
     content = (
@@ -849,10 +880,12 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
             rememberPickerRefusal,
             submit: submitLayers,
           }}
-          tags={reconnectingFunction === undefined ? tags : { ...tags, loading: true }}
+          tags={fn === undefined ? { ...tags, loading: true } : tags}
           concurrency={concurrency}
           asyncInvocation={asyncInvocation}
           sessionScope={sessionScope}
+          draftScope={draftScope}
+          onEditorChange={setEditorOpen}
           testScope={verificationScope}
           test={{
             invoke,

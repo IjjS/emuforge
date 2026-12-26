@@ -4,9 +4,10 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { createContext, useContext } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
+import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
 
@@ -26,7 +27,13 @@ const tagPath = (name: string) => TAGS_PATH + arn(name);
 const detailPath = (name: string) => `/2015-03-31/functions/${name}`;
 
 type Answer = Response | Promise<Response>;
-type Change = { Description?: string; Role?: string; MemorySize?: number; Timeout?: number };
+type Change = {
+  Description?: string;
+  Role?: string;
+  MemorySize?: number;
+  Timeout?: number;
+  EphemeralStorage?: { Size: number };
+};
 
 function refused(status: number, code: string, message = REFUSAL) {
   return Response.json({ message }, { status, headers: { 'x-amzn-errortype': code } });
@@ -34,10 +41,12 @@ function refused(status: number, code: string, message = REFUSAL) {
 
 function hold() {
   let answer!: (response: Response) => void;
-  const promise = new Promise<Response>((resolve) => {
+  let fail!: (error: Error) => void;
+  const promise = new Promise<Response>((resolve, reject) => {
     answer = resolve;
+    fail = reject;
   });
-  return { answer, promise };
+  return { answer, fail, promise };
 }
 
 function role(name: string, arn: string, description: string, service = 'lambda.amazonaws.com') {
@@ -61,6 +70,8 @@ function rolesPage(roles: string[], marker?: string) {
 }
 
 class FakeEngine {
+  /** New requests reach no engine. One already held is answered or failed by its case. */
+  down = false;
   tags = new Map<string, Record<string, string>>([
     ['orders', { ' release / one ': '', 'release / one': 'production' }],
     ['invoices', { billing: 'monthly' }],
@@ -76,6 +87,7 @@ class FakeEngine {
     Description: 'Initial description',
     MemorySize: 128,
     Timeout: 3,
+    EphemeralStorage: { Size: 512 },
     Role: ORIGINAL_ROLE,
   };
   roles = [role('original', ORIGINAL_ROLE, 'Runs orders'), role('next', NEXT_ROLE, 'Processes events')];
@@ -100,6 +112,7 @@ class FakeEngine {
     const path = decodeURIComponent(url.pathname);
     const { method } = request;
     this.requests.push({ method, path });
+    if (this.down) throw new TypeError('Failed to fetch');
     if (path === '/__emuforge/session') return Response.json({ token: 'lambda-tag-test' });
     if (path.startsWith(TAGS_PATH)) {
       const resource = path.slice(TAGS_PATH.length);
@@ -181,25 +194,29 @@ function open() {
   const client = new QueryClient({ defaultOptions: { queries: { refetchOnReconnect: false } } });
   const router = createMemoryRouter([{ path: '*', element: <ConnectedArea /> }], { initialEntries: [path('orders')] });
   const engineOrigin = engineEndpoint(++port);
-  const connected = (target?: string) => (
+  const area = (result: CheckResult) => (
     <QueryClientProvider client={client}>
-      <TestConnection.Provider
-        value={{
-          engineOrigin,
-          result: {
-            kind: 'connected',
-            checkedAt: Date.now(),
-            emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
-            target,
-          },
-        }}
-      >
+      <TestConnection.Provider value={{ engineOrigin, result }}>
         <RouterProvider router={router} />
       </TestConnection.Provider>
     </QueryClientProvider>
   );
+  const connected = (target?: string) =>
+    area({
+      kind: 'connected',
+      checkedAt: Date.now(),
+      emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
+      target,
+    });
   const { rerender } = render(connected());
-  return { router, reportHealth: (target?: string) => rerender(connected(target)) };
+  return {
+    router,
+    reportHealth: (target?: string) => rerender(connected(target)),
+    reportUnreachable: () => {
+      rerender(area({ kind: 'engine-unreachable', checkedAt: Date.now(), lastEmulatorPort: 9700 }));
+      expect(document.body).toHaveTextContent(`The EmuForge engine at ${engineOrigin} is not answering`);
+    },
+  };
 }
 
 function required<T>(value: T | null | undefined, description: string): T {
@@ -622,15 +639,44 @@ describe('Lambda execution role', () => {
     await waitFor(() => expect(success('General configuration of orders saved.')).toBeVisible());
   });
 
-  it('omits the role when it is unchanged', async () => {
+  it.each<{ label: string; fields: Record<string, string>; expected: Change }>([
+    { label: 'Description', fields: { Description: ' Edited  text ' }, expected: { Description: ' Edited  text ' } },
+    { label: 'a cleared Description', fields: { Description: '' }, expected: { Description: '' } },
+    { label: 'Memory', fields: { 'Memory (MB)': '256' }, expected: { MemorySize: 256 } },
+    { label: 'Timeout', fields: { 'Timeout (seconds)': '15' }, expected: { Timeout: 15 } },
+    {
+      label: 'Description and Memory',
+      fields: { Description: 'Edited', 'Memory (MB)': '256' },
+      expected: { Description: 'Edited', MemorySize: 256 },
+    },
+    {
+      label: 'Description and Timeout',
+      fields: { Description: 'Edited', 'Timeout (seconds)': '15' },
+      expected: { Description: 'Edited', Timeout: 15 },
+    },
+    {
+      label: 'Memory and Timeout',
+      fields: { 'Memory (MB)': '256', 'Timeout (seconds)': '15' },
+      expected: { MemorySize: 256, Timeout: 15 },
+    },
+    {
+      label: 'all three general fields',
+      fields: { Description: 'Edited', 'Memory (MB)': '256', 'Timeout (seconds)': '15' },
+      expected: { Description: 'Edited', MemorySize: 256, Timeout: 15 },
+    },
+    { label: 'nothing', fields: {}, expected: {} },
+    {
+      label: 'storage',
+      fields: { 'Ephemeral storage': '1024' },
+      expected: { EphemeralStorage: { Size: 1024 } },
+    },
+  ])('sends only $label and omits the unchanged role', async ({ fields, expected }) => {
     open();
     const dialog = await openGeneral();
-    field(dialog, 'Description', 'Edited');
+    for (const [name, value] of Object.entries(fields)) field(dialog, name, value);
     submit(dialog);
     await waitFor(() => expect(success('General configuration of orders saved.')).toBeVisible());
-    expect(engine.configurations.map(({ body }) => body)).toEqual([
-      { Description: 'Edited', MemorySize: 128, Timeout: 3 },
-    ]);
+    expect(engine.configurations).toEqual([{ path: `${detailPath('orders')}/configuration`, body: expected }]);
   });
 
   it('restricts General configuration editing until the function is ready', async () => {
@@ -737,6 +783,304 @@ describe('Configuration drafts during reconnect', () => {
       }
     },
   );
+});
+
+const generalSaved = 'General configuration of orders saved.';
+const buttonOf = (dialog: HTMLElement, name: string) =>
+  new ButtonWrapper(within(dialog).getByRole<HTMLButtonElement>('button', { name }));
+
+/** The rereads after a write, answered in the order a case names. */
+async function answerRereads(first: 'tags' | 'detail', send: () => void) {
+  const tags = hold();
+  const detail = hold();
+  const counts = { tags: readTags(), detail: readDetail() };
+  const holdRereads = () => {
+    engine.readTags = () => tags.promise;
+    engine.readFunction = () => detail.promise;
+  };
+  engine.writeTags = () => {
+    counts.tags = readTags();
+    holdRereads();
+    return new Response(null, { status: 204 });
+  };
+  engine.writeConfiguration = () => {
+    holdRereads();
+    return Response.json({});
+  };
+  send();
+  await waitFor(() => {
+    expect(readTags()).toBe(counts.tags + 1);
+    expect(readDetail()).toBe(counts.detail + 1);
+  });
+  const answers = [() => tags.answer(engine.tagAnswer('orders')), () => detail.answer(engine.detailAnswer('orders'))];
+  for (const answer of first === 'tags' ? answers : answers.reverse()) await act(async () => answer());
+}
+
+describe('General edits across a browser reconnect', () => {
+  const wasOnline = onlineManager.isOnline();
+  let browserOnline: MockInstance<() => boolean>;
+  beforeEach(() => {
+    browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  });
+  afterEach(() => {
+    browserOnline.mockRestore();
+    act(() => onlineManager.setOnline(wasOnline));
+  });
+
+  /** Goes offline with the dialog open, applies `outside`, reconnects, and holds Save until the fresh detail. */
+  async function reconnect(area: ReturnType<typeof open>, dialog: HTMLElement, outside: Change) {
+    const expectBlocked = () => {
+      expect(buttonOf(dialog, 'Save').isDisabled()).toBe(true);
+      submit(dialog);
+      expect(engine.configurations).toEqual([]);
+    };
+    browserOnline.mockReturnValue(false);
+    fireEvent(window, new Event('offline'));
+    await screen.findByText('Browser is offline');
+    expectBlocked();
+    Object.assign(engine.configuration, outside);
+
+    browserOnline.mockReturnValue(true);
+    fireEvent(window, new Event('online'));
+    await screen.findByText('Rechecking the emulator connection');
+    expectBlocked();
+
+    const detail = hold();
+    engine.readFunction = () => detail.promise;
+    area.reportHealth();
+    await screen.findByText('Verifying the function');
+    await waitFor(() => expect(readDetail()).toBe(2));
+    expectBlocked();
+    engine.readFunction = engine.detailAnswer;
+    await act(async () => detail.answer(engine.detailAnswer('orders')));
+    await waitFor(() => expect(buttonOf(dialog, 'Save').isDisabled()).toBe(false));
+  }
+
+  const values = (dialog: HTMLElement) =>
+    ['Description', 'Memory (MB)', 'Timeout (seconds)'].map(
+      (name) => within(dialog).getByRole<HTMLInputElement>('textbox', { name }).value,
+    );
+
+  it.each([
+    { label: 'an unchanged role', first: 'tags', role: ORIGINAL_ROLE, retype: false },
+    { label: 'a replaced role', first: 'detail', role: NEXT_ROLE, retype: false },
+    { label: 'memory edited and restored', first: 'tags', role: ORIGINAL_ROLE, retype: true },
+  ] as const)('keeps outside values with $label, $first first', async ({ first, role, retype }) => {
+    const area = open();
+    const dialog = await openGeneral();
+    field(dialog, 'Description', 'draft');
+    await reconnect(area, dialog, { MemorySize: 256, Timeout: 15, Role: role });
+    expect(values(dialog)).toEqual(['draft', '128', '3']);
+    if (retype) {
+      field(dialog, 'Memory (MB)', '512');
+      field(dialog, 'Memory (MB)', '128');
+    }
+    await answerRereads(first, () => submit(dialog));
+    await waitFor(() => expect(success(generalSaved)).toBeVisible());
+    expect(engine.configurations).toEqual([
+      { path: `${detailPath('orders')}/configuration`, body: { Description: 'draft' } },
+    ]);
+    const shown = pairs('General configuration');
+    for (const pair of [
+      ['Description', 'draft'],
+      ['Memory', '256 MB'],
+      ['Timeout', '15 seconds'],
+      ['Execution role', role],
+    ])
+      expect(shown).toContainEqual(pair);
+    expect(dialog).not.toBeInTheDocument();
+  });
+
+  it('sends a description that now matches the stored one', async () => {
+    engine.configuration.Description = 'old';
+    const area = open();
+    const dialog = await openGeneral();
+    field(dialog, 'Description', 'new');
+    await reconnect(area, dialog, { Description: 'new' });
+    submit(dialog);
+    await waitFor(() => expect(success(generalSaved)).toBeVisible());
+    expect(engine.configurations.map(({ body }) => body)).toEqual([{ Description: 'new' }]);
+  });
+
+  it('sends a description changed outside as well, and keeps the draft when it is refused', async () => {
+    engine.configuration.Description = 'old';
+    const area = open();
+    const dialog = await openGeneral();
+    field(dialog, 'Description', 'draft');
+    await reconnect(area, dialog, { Description: 'outside' });
+    engine.writeConfiguration = () => refused(400, 'InvalidParameterValueException');
+    submit(dialog);
+    const failure = await within(dialog).findByRole('alert');
+    expect(failure).toHaveTextContent('UpdateFunctionConfiguration failed');
+    expect(within(failure).getByRole('group')).toHaveFocus();
+    expect(engine.configurations.map(({ body }) => body)).toEqual([{ Description: 'draft' }]);
+    expect(values(dialog)).toEqual(['draft', '128', '3']);
+    expect(pairs('General configuration')).toContainEqual(['Description', 'outside']);
+    expect(screen.queryByRole('list', { name: 'Notifications' })).toBeNull();
+  });
+});
+
+describe('Tag dialogs through an engine outage', () => {
+  type Area = ReturnType<typeof open>;
+  const writes = () => engine.additions.length + engine.removals.length;
+
+  function expectBlocked(dialog: HTMLElement, action: string) {
+    const [sent, read] = [writes(), readTags()];
+    expect(buttonOf(dialog, action).isDisabled()).toBe(true);
+    submit(dialog, action);
+    expect(writes()).toBe(sent);
+    expect(readTags()).toBe(read);
+  }
+
+  /** Submits, fails the request and the health check in the given order, and repeats the failed check. */
+  async function loseEngine(
+    area: Area,
+    dialog: HTMLElement,
+    failing: { order: string; operation: 'ListTags' | 'TagResource' | 'UntagResource'; expectDraft: () => void },
+  ) {
+    const { order, operation, expectDraft } = failing;
+    const action = operation === 'UntagResource' ? REMOVE : 'Save';
+    const request = hold();
+    const answer = vi.fn(() => request.promise);
+    if (operation === 'ListTags') engine.readTags = answer;
+    else engine.writeTags = answer;
+    submit(dialog, action);
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+    const loseHealth = () => {
+      engine.down = true;
+      area.reportUnreachable();
+      expectDraft();
+    };
+    if (order === 'health first') loseHealth();
+    await act(async () => request.fail(new TypeError('Failed to fetch')));
+    const refusal = await within(dialog).findByRole('group', { name: new RegExp(`did not answer.*${operation}`) });
+    expect(refusal).toHaveFocus();
+    if (order === 'action first') loseHealth();
+
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    area.reportUnreachable();
+    const expectKept = () => {
+      expect(dialog).toBeVisible();
+      expect(refusal).toBeVisible();
+      expect(cancel).toHaveFocus();
+      expectDraft();
+    };
+    expectKept();
+    expectBlocked(dialog, action);
+    engine.readTags = engine.tagAnswer;
+    engine.writeTags = () => new Response(null, { status: 204 });
+    return { action, expectKept };
+  }
+
+  /** The engine answers again. The dialog is kept and blocked until the function's fresh detail. */
+  async function recover(area: Area, dialog: HTMLElement, action: string, expectKept: () => void) {
+    const detail = hold();
+    const reads = readDetail();
+    const sent = writes();
+    engine.readFunction = () => detail.promise;
+    engine.down = false;
+    area.reportHealth();
+    await waitFor(() => expect(readDetail()).toBe(reads + 1));
+    expectKept();
+    expectBlocked(dialog, action);
+    engine.readFunction = engine.detailAnswer;
+    await act(async () => detail.answer(engine.detailAnswer('orders')));
+    await waitFor(() => expect(buttonOf(dialog, action).isDisabled()).toBe(false));
+    expectKept();
+    expect(writes()).toBe(sent);
+  }
+
+  async function openNewTag() {
+    const dialog = await openTag('add');
+    field(dialog, 'Key', 'owner');
+    field(dialog, 'Value', 'draft value');
+    const expectDraft = () => {
+      expect(within(dialog).getByRole('textbox', { name: 'Key' })).toHaveValue('owner');
+      expect(within(dialog).getByRole('textbox', { name: 'Value' })).toHaveValue('draft value');
+    };
+    return { dialog, expectDraft };
+  }
+
+  describe.each(['action first', 'health first'])('%s', (order) => {
+    it.each([
+      { operation: 'ListTags', first: 'tags' },
+      { operation: 'TagResource', first: 'detail' },
+    ] as const)('adds the kept tag after a failed $operation, $first first', async ({ operation, first }) => {
+      const area = open();
+      const { dialog, expectDraft } = await openNewTag();
+      const { action, expectKept } = await loseEngine(area, dialog, { order, operation, expectDraft });
+      // The SDK can attempt a failed request more than once.
+      const failed = engine.additions.length;
+      if (operation === 'ListTags') expect(failed).toBe(0);
+      await recover(area, dialog, action, expectKept);
+      const checks = readTags();
+      await answerRereads(first, () => submit(dialog));
+      await waitFor(() => expect(pairs()).toContainEqual(['owner', 'draft value']));
+      // One check for a duplicate before the write and one reread after it.
+      expect(readTags()).toBe(checks + 2);
+      expect(engine.additions).toHaveLength(failed + 1);
+      expect(engine.additions.at(-1)).toEqual({ resource: arn('orders'), body: { Tags: { owner: 'draft value' } } });
+      expect(success('Tag owner added.')).toBeVisible();
+      expect(dialog).not.toBeInTheDocument();
+    });
+
+    it('blocks a key added outside during the outage', async () => {
+      const area = open();
+      const { dialog, expectDraft } = await openNewTag();
+      const { action, expectKept } = await loseEngine(area, dialog, { order, operation: 'TagResource', expectDraft });
+      const failed = engine.additions.length;
+      engine.tags.set('orders', { owner: 'outside' });
+      await recover(area, dialog, action, expectKept);
+      submit(dialog);
+      expect(await within(dialog).findByText('This key is already in use.')).toBeVisible();
+      expectDraft();
+      expect(engine.additions).toHaveLength(failed);
+      expect(engine.tags.get('orders')).toEqual({ owner: 'outside' });
+    });
+
+    it('removes only the confirmed key after recovery', async () => {
+      engine.tags.set('orders', { 'release / one': 'production', kept: 'yes' });
+      const area = open();
+      const dialog = await openTag('remove');
+      const expectDraft = () => expect(dialog).toHaveTextContent('Remove tag release / one from orders?');
+      const { action, expectKept } = await loseEngine(area, dialog, { order, operation: 'UntagResource', expectDraft });
+      const failed = engine.removals.length;
+      await recover(area, dialog, action, expectKept);
+      await answerRereads('tags', () => submit(dialog, REMOVE));
+      await waitFor(() => expect(pairs()).toEqual([['kept', 'yes']]));
+      expect(engine.removals).toHaveLength(failed + 1);
+      expect(engine.removals.at(-1)).toEqual({ resource: arn('orders'), keys: ['release / one'] });
+      expect(success('Tag release / one removed.')).toBeVisible();
+    });
+  });
+
+  it('closes with Cancel while the engine is unreachable and stays closed after recovery', async () => {
+    const area = open();
+    const { dialog, expectDraft } = await openNewTag();
+    await loseEngine(area, dialog, { order: 'action first', operation: 'ListTags', expectDraft });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(dialog).not.toBeInTheDocument();
+    area.reportUnreachable();
+    engine.down = false;
+    const reads = readDetail();
+    area.reportHealth();
+    await waitFor(() => expect(readDetail()).toBe(reads + 1));
+    await waitFor(() => expect(addButton()).toBeEnabled());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(engine.additions).toEqual([]);
+  });
+
+  it('names the emulator when the engine answers that it is unavailable', async () => {
+    open();
+    const { dialog, expectDraft } = await openNewTag();
+    engine.writeTags = () => refused(503, 'EmulatorUnavailable');
+    submit(dialog);
+    const refusal = await within(dialog).findByRole('group', { name: /The emulator did not answer.*TagResource/ });
+    expect(refusal).toHaveFocus();
+    expect(refusal).not.toHaveTextContent('EmuForge engine');
+    expectDraft();
+  });
 });
 
 describe.each(['add', 'remove', 'role'] as const)('rereads after %s', (action) => {

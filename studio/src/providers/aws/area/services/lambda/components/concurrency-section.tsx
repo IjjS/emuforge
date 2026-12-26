@@ -10,6 +10,7 @@ import { useState } from 'react';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
+import { useReportEditor } from '../configuration-drafts';
 import { useReadAgain, type useFunctionConcurrency } from '../queries';
 import {
   ConcurrencyDialog,
@@ -26,14 +27,16 @@ interface FunctionConcurrencyProps {
   connection: AreaConnection;
   ready: boolean;
   reading: ReturnType<typeof useFunctionConcurrency>;
+  onEditorChange?: ((open: boolean) => void) | undefined;
 }
 
-export function FunctionConcurrency({ name, connection, ready, reading }: FunctionConcurrencyProps) {
+export function FunctionConcurrency({ name, connection, ready, reading, onEditorChange }: FunctionConcurrencyProps) {
   const { reservation, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
   const available =
     ready && connection.result?.kind === 'connected' && !loading && failure === undefined && reservation !== undefined;
   const [action, setAction] = useState<ConcurrencyAction>();
+  useReportEditor(action !== undefined, onEditorChange);
   const [unavailable, setUnavailable] = useState<Partial<Record<ConcurrencyAction['kind'], true>>>({});
   const flash = usePageFlash();
   const reread = useReadAgain(endpoint, name, true);
