@@ -490,6 +490,18 @@ describe('certificate options', () => {
   });
 
   it.each([
+    ['PRIVATE', 'A private certificate can be exported regardless of this setting.'],
+    ['AMAZON_ISSUED', undefined],
+  ])('explains the export option of a private certificate only: %s', async (Type, note) => {
+    describeRequest.mockResolvedValue(described({ Type, Options: { Export: 'DISABLED' } }));
+    await openPage();
+    await choose('options');
+    const shown = await field('Export');
+    expect(shown.findControl()?.getElement().textContent).toBe('DISABLED');
+    expect(shown.findConstraint()?.getElement().textContent).toBe(note);
+  });
+
+  it.each([
     ['logging only', { [LOGGING]: 'DISABLED' }, { CertificateTransparencyLoggingPreference: 'DISABLED' }],
     ['the method only', { [METHOD]: 'HTTP' }, { ValidationMethod: 'HTTP' }],
     [

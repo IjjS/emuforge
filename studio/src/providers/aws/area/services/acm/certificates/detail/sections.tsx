@@ -14,6 +14,7 @@ import { CertificateStatus } from '../../shared/certificate-status';
 import type { TagOperations } from '../../shared/tags/tag-dialogs';
 import { TagsSection, type TagEditing } from '../../shared/tags/tags-section';
 import { ACTION_OPERATIONS, addTagsToCertificate, removeTagsFromCertificate } from '../actions/api';
+import { exportOptionNote } from '../actions/eligibility';
 import { describedValidationRow, DETAIL_OPERATIONS, listTagsForCertificate } from './api';
 import type { useCertificateTags } from './queries';
 import { RenewalValidations } from './validations';
@@ -139,7 +140,14 @@ export function CertificateSubject({ certificate }: { certificate: CertificateDe
   );
 }
 
-export function CertificateOptions({ options }: { options: CertificateDetail['Options'] }) {
+export function CertificateOptions({
+  options,
+  type,
+}: {
+  options: CertificateDetail['Options'];
+  type: CertificateDetail['Type'];
+}) {
+  const exportNote = exportOptionNote({ Type: type });
   return (
     <Container
       header={
@@ -154,7 +162,15 @@ export function CertificateOptions({ options }: { options: CertificateDetail['Op
       <Pairs
         items={[
           pair('Certificate transparency logging', options?.CertificateTransparencyLoggingPreference),
-          pair('Export', options?.Export),
+          {
+            label: 'Export',
+            value: (
+              <SpaceBetween size="xxxs">
+                <ValueText kind="fixed" value={options?.Export} none="-" />
+                {exportNote !== undefined && <Box variant="small">{exportNote}</Box>}
+              </SpaceBetween>
+            ),
+          },
           { label: 'Stored validation method', value: options?.ValidationMethod ?? 'Not set' },
         ]}
       />
