@@ -514,6 +514,7 @@ export function QueueListPage({ connection }: { connection: AreaConnection }) {
           visible={deleteOpen}
           name={selected.name}
           sources={selected.read?.sources}
+          counts={selected.read?.settings}
           pending={deleting}
           onConfirm={handleDelete}
           onDismiss={() => {
