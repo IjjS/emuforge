@@ -2,6 +2,7 @@ import { EKSClient, ResourceNotFoundException, type Insight, type Update } from 
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -488,6 +489,75 @@ describe('lists and selections', () => {
       await screen.findByText('Read again.');
       expect(button('Reload')).toHaveFocus();
       expect(scrolled).toHaveLength(2);
+    });
+
+    describe.each([
+      { list: 'updates', of: 'Update' },
+      { list: 'insights', of: 'Insight' },
+    ] as const)('in the list of $list', ({ list, of }) => {
+      const radio = (row: string) => screen.getByRole('radio', { name: `${of} id-${row}` });
+      const detail = (row: string) => screen.findByRole('group', { name: `${of} id-${row}` });
+
+      beforeEach(async () => {
+        requests.ListUpdates.mockResolvedValue({ updateIds: ['id-1', 'id-2', 'id-3'] });
+        requests.ListInsights.mockResolvedValue({
+          insights: ['1', '2', '3'].map((row) => ({ id: `id-${row}`, name: `id-${row}` })),
+        });
+        requests.DescribeInsight.mockImplementation(async ({ id }) => ({
+          insight: { id: String(id), description: `About ${String(id)}.` },
+        }));
+        await renderPage();
+        await screen.findByRole('radio', { name: `${of} id-1` });
+      });
+
+      it('follows consecutive arrow keys with focus and view left in the list', async () => {
+        const user = userEvent.setup();
+        act(() => radio('1').focus());
+        for (const [key, row] of [
+          ['{ArrowDown}', '2'],
+          ['{ArrowDown}', '3'],
+          ['{ArrowUp}', '2'],
+        ] as const) {
+          await user.keyboard(key);
+          expect(radio(row)).toBeChecked();
+          expect(radio(row)).toHaveFocus();
+          const shown = await detail(row);
+          await waitFor(() => expect(valueOf(`${of} ID`, shown)).toHaveTextContent(`id-${row}`));
+          expect(radio(row)).toHaveFocus();
+        }
+        expect(scrolled).toEqual([]);
+      });
+
+      it.each(['Space', 'a click'])('opens the row the arrow keys chose with %s', async (how) => {
+        const user = userEvent.setup();
+        act(() => radio('1').focus());
+        await user.keyboard('{ArrowDown}');
+        expect(valueOf(`${of} ID`, await detail('2'))).toBeDefined();
+        expect(radio('2')).toHaveFocus();
+        if (how === 'Space') await user.keyboard(' ');
+        else await user.click(radio('2'));
+        expect(await detail('2')).toHaveFocus();
+        expect(scrolled).toEqual([`${of} id-2`]);
+      });
+
+      it('opens a row not chosen yet with Space', async () => {
+        const user = userEvent.setup();
+        act(() => radio('1').focus());
+        await user.keyboard(' ');
+        expect(radio('1')).toBeChecked();
+        expect(await detail('1')).toHaveFocus();
+        expect(new Set(scrolled)).toEqual(new Set([`${of} id-1`]));
+      });
+
+      it('keeps the view when a page size is chosen', async () => {
+        const user = userEvent.setup();
+        act(() => radio('1').focus());
+        await user.keyboard('{ArrowDown}');
+        await detail('2');
+        await choosePageSize(list, 10);
+        expect(await detail('2')).not.toHaveFocus();
+        expect(scrolled).toEqual([]);
+      });
     });
 
     it('leaves the view alone when focus moved on before the insight was read', async () => {

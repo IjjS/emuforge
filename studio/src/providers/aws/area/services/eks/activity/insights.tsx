@@ -24,7 +24,7 @@ import type { InsightRow, InsightsRefresh, StartedInsightsRefresh } from '../req
 import { InsightFields } from './insight-detail';
 import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState, StatusText } from './parts';
 import { insightStatusType, refreshStatusType } from './status';
-import { REVEAL_MARGIN, useRefreshes, useReveal, useUnavailable } from './use-activity';
+import { REVEAL_MARGIN, useRefreshes, useReveal, useRowActivation, useUnavailable } from './use-activity';
 import { WriteRefusal } from './write-dialog';
 
 type RefreshRead = ReturnType<typeof useInsightsRefresh>['value'];
@@ -89,6 +89,9 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
   const listing = useInsightListing(endpoint, name, pageSize);
   const insight = useInsight(endpoint, name, selected);
   const { target: insightRef, reveal } = useReveal(!insight.loading);
+  const activation = useRowActivation(reveal);
+  // The height of the detail left for another one, kept while that is read: a shorter page would move the list.
+  const [leftHeight, setLeftHeight] = useState<number>();
   const status = useInsightsRefresh(endpoint, name);
   const reload = () => {
     status.refresh();
@@ -130,7 +133,7 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
       header={
         <Header
           variant="h2"
-          description="Checks EKS reports for the cluster."
+          description="What EKS reports after checking this cluster."
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button iconName="refresh" onClick={reload}>
@@ -167,48 +170,56 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
         >
           {(refresh) => <RefreshStatus refresh={refresh} />}
         </RecordState>
-        <Table
-          variant="borderless"
-          ariaLabels={{
-            tableLabel: 'Insights',
-            selectionGroupLabel: 'Choose an insight',
-            itemSelectionLabel: (_selection, row) => `Insight ${row.name ? nameIdentity(row.name) : row.id}`,
-          }}
-          items={rows}
-          trackBy="id"
-          selectionType="single"
-          selectedItems={rows.filter(({ id }) => id === selected)}
-          onSelectionChange={({ detail }) => {
-            setSelected(detail.selectedItems[0]?.id);
-            reveal();
-          }}
-          columnDefinitions={COLUMNS}
-          wrapLines
-          loading={listing.loading}
-          loadingText="Loading insights"
-          empty={
-            <EmptyList
-              listing={listing}
-              connection={connection}
-              things="insights"
-              resource="insight list"
-              none="No insights"
-            />
-          }
-          pagination={<ListPagination listing={listing} of="insights" />}
-          preferences={
-            <ListPreferences
-              title="Insight list preferences"
-              things="insights"
-              pageSize={pageSize}
-              onChange={setPageSize}
-            />
-          }
-        />
+        <div {...activation}>
+          <Table
+            variant="borderless"
+            ariaLabels={{
+              tableLabel: 'Insights',
+              selectionGroupLabel: 'Choose an insight',
+              itemSelectionLabel: (_selection, row) => `Insight ${row.name ? nameIdentity(row.name) : row.id}`,
+            }}
+            items={rows}
+            trackBy="id"
+            selectionType="single"
+            selectedItems={rows.filter(({ id }) => id === selected)}
+            onSelectionChange={({ detail }) => {
+              setLeftHeight(insightRef.current?.offsetHeight);
+              setSelected(detail.selectedItems[0]?.id);
+            }}
+            columnDefinitions={COLUMNS}
+            wrapLines
+            loading={listing.loading}
+            loadingText="Loading insights"
+            empty={
+              <EmptyList
+                listing={listing}
+                connection={connection}
+                things="insights"
+                resource="insight list"
+                none="No insights"
+              />
+            }
+            pagination={<ListPagination listing={listing} of="insights" />}
+            preferences={
+              <ListPreferences
+                title="Insight list preferences"
+                things="insights"
+                pageSize={pageSize}
+                onChange={setPageSize}
+              />
+            }
+          />
+        </div>
         {selected === undefined ? (
           rows.length > 0 && <Box color="text-body-secondary">Choose an insight to see its reason and advice.</Box>
         ) : (
-          <div ref={insightRef} tabIndex={-1} style={REVEAL_MARGIN} role="group" aria-label={`Insight ${selected}`}>
+          <div
+            ref={insightRef}
+            tabIndex={-1}
+            style={{ ...REVEAL_MARGIN, minHeight: insight.loading ? leftHeight : undefined }}
+            role="group"
+            aria-label={`Insight ${selected}`}
+          >
             <SpaceBetween size="m">
               <Header variant="h3">Selected insight</Header>
               <RecordState

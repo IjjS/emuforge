@@ -18,7 +18,7 @@ import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState
 import { CancellationFields, UpdateFields } from './update-detail';
 import { useUpdateReads, type UpdateRead } from './update-reads';
 import { UpdateRowStatus } from './update-row';
-import { REVEAL_MARGIN, useRefreshes, useReveal, useUnavailable } from './use-activity';
+import { REVEAL_MARGIN, useRefreshes, useReveal, useRowActivation, useUnavailable } from './use-activity';
 import { WriteDialog } from './write-dialog';
 
 /** An accepted cancellation, and the read shown when it came. That read is out of date until another replaces it. */
@@ -81,6 +81,7 @@ export function Updates({
   const shown = selected === undefined ? undefined : shownRead(selected);
   const update = selected === undefined ? undefined : shownUpdate(selected);
   const { target: detail, reveal } = useReveal(shown !== undefined && !shown.loading);
+  const activation = useRowActivation(reveal);
   // The button that opened the dialog goes with the rollback, so focus moves to what the cancellation changed.
   useEffect(() => {
     if (answer !== undefined) detail.current?.focus();
@@ -152,79 +153,78 @@ export function Updates({
       }
     >
       <SpaceBetween size="l">
-        <Table
-          variant="borderless"
-          ariaLabels={{
-            tableLabel: 'Updates',
-            selectionGroupLabel: 'Choose an update',
-            itemSelectionLabel: (_selection, id) => `Update ${id}`,
-          }}
-          items={rows}
-          trackBy={(id) => id}
-          selectionType="single"
-          selectedItems={rows.filter((id) => id === selected)}
-          onSelectionChange={({ detail: { selectedItems } }) => {
-            setSelected(selectedItems[0]);
-            reveal();
-          }}
-          // The widths keep the ID and the status in view at 390.
-          columnDefinitions={[
-            {
-              id: 'id',
-              header: 'Update ID',
-              isRowHeader: true,
-              minWidth: 130,
-              cell: (id) => <ValueText kind="name" value={id} />,
-            },
-            {
-              id: 'status',
-              header: 'Status',
-              minWidth: 130,
-              cell: (id) => {
-                const listed = shownRead(id);
-                return listed && <UpdateRowStatus id={id} read={listed} connection={connection} />;
+        <div {...activation}>
+          <Table
+            variant="borderless"
+            ariaLabels={{
+              tableLabel: 'Updates',
+              selectionGroupLabel: 'Choose an update',
+              itemSelectionLabel: (_selection, id) => `Update ${id}`,
+            }}
+            items={rows}
+            trackBy={(id) => id}
+            selectionType="single"
+            selectedItems={rows.filter((id) => id === selected)}
+            onSelectionChange={({ detail: { selectedItems } }) => setSelected(selectedItems[0])}
+            // The widths keep the ID and the status in view at 390.
+            columnDefinitions={[
+              {
+                id: 'id',
+                header: 'Update ID',
+                isRowHeader: true,
+                minWidth: 130,
+                cell: (id) => <ValueText kind="name" value={id} />,
               },
-            },
-            {
-              id: 'type',
-              header: 'Type',
-              cell: (id) => {
-                const listed = shownUpdate(id);
-                return listed && <ValueText kind="fixed" value={listed.type} none={NONE} />;
+              {
+                id: 'status',
+                header: 'Status',
+                minWidth: 130,
+                cell: (id) => {
+                  const listed = shownRead(id);
+                  return listed && <UpdateRowStatus id={id} read={listed} connection={connection} />;
+                },
               },
-            },
-            {
-              id: 'created',
-              header: 'Created',
-              minWidth: 180,
-              cell: (id) => {
-                const listed = shownUpdate(id);
-                return listed && <DateText date={listed.createdAt} />;
+              {
+                id: 'type',
+                header: 'Type',
+                cell: (id) => {
+                  const listed = shownUpdate(id);
+                  return listed && <ValueText kind="fixed" value={listed.type} none={NONE} />;
+                },
               },
-            },
-          ]}
-          wrapLines
-          loading={listing.loading}
-          loadingText="Loading updates"
-          empty={
-            <EmptyList
-              listing={listing}
-              connection={connection}
-              things="updates"
-              resource="update list"
-              none="No cluster updates"
-            />
-          }
-          pagination={<ListPagination listing={listing} of="updates" />}
-          preferences={
-            <ListPreferences
-              title="Update list preferences"
-              things="updates"
-              pageSize={pageSize}
-              onChange={setPageSize}
-            />
-          }
-        />
+              {
+                id: 'created',
+                header: 'Created',
+                minWidth: 180,
+                cell: (id) => {
+                  const listed = shownUpdate(id);
+                  return listed && <DateText date={listed.createdAt} />;
+                },
+              },
+            ]}
+            wrapLines
+            loading={listing.loading}
+            loadingText="Loading updates"
+            empty={
+              <EmptyList
+                listing={listing}
+                connection={connection}
+                things="updates"
+                resource="update list"
+                none="No cluster updates"
+              />
+            }
+            pagination={<ListPagination listing={listing} of="updates" />}
+            preferences={
+              <ListPreferences
+                title="Update list preferences"
+                things="updates"
+                pageSize={pageSize}
+                onChange={setPageSize}
+              />
+            }
+          />
+        </div>
         {selected === undefined ? (
           rows.length > 0 && <Box color="text-body-secondary">Choose an update to see what it changed.</Box>
         ) : (

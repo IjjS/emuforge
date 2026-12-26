@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 
@@ -37,6 +37,37 @@ export function useReveal(ready: boolean) {
     if (element.contains(document.activeElement)) element.scrollIntoView?.({ block: 'start' });
   }, [asked, ready]);
   return { target, reveal: () => setAsked((count) => count + 1) };
+}
+
+const isRadio = (target: EventTarget): target is HTMLInputElement =>
+  target instanceof HTMLInputElement && target.type === 'radio';
+
+/**
+ * The handlers of the element around a list whose rows are radios: a click or Space on a row runs `reveal`, also when
+ * the row is chosen already. An arrow key chooses the next row with a click of the browser's own, which does not run
+ * it, so focus stays in the list and the next arrow goes on from there.
+ */
+export function useRowActivation(reveal: () => void) {
+  const arrow = useRef(false);
+  return {
+    onKeyDownCapture: ({ key }: KeyboardEvent) => {
+      arrow.current = key.startsWith('Arrow');
+    },
+    onKeyUp: (event: KeyboardEvent<HTMLElement>) => {
+      arrow.current = false;
+      // Not every browser clicks a radio that is checked. Where one does, the default is stopped for a single reveal.
+      if (event.key !== ' ' || !isRadio(event.target) || !event.target.checked) return;
+      if (!event.currentTarget.contains(event.target)) return;
+      event.preventDefault();
+      reveal();
+    },
+    onClick: ({ target, currentTarget }: MouseEvent<HTMLElement>) => {
+      const byArrow = arrow.current;
+      arrow.current = false;
+      // The list's preferences are a React child too, with radios of their own, but outside the element.
+      if (!byArrow && isRadio(target) && currentTarget.contains(target)) reveal();
+    },
+  };
 }
 
 /** Why an action cannot be used, from its first 501 on, also after the failure itself is cleared. */

@@ -27,7 +27,8 @@ function Parameters({ params }: { params: readonly UpdateParam[] }) {
           isRowHeader: true,
           cell: ({ type }) => <ValueText kind="fixed" value={type} none={NONE} />,
         },
-        { id: 'value', header: 'Value', cell: ({ value }) => <ValueText kind="text" value={value} none={NONE} /> },
+        // A value can be JSON without a space. As a name it breaks where the line ends, so the table fits at 390.
+        { id: 'value', header: 'Value', cell: ({ value }) => <ValueText kind="name" value={value} none={NONE} /> },
       ]}
     />
   );
