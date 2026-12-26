@@ -84,17 +84,20 @@ export function AccountsSection({ endpointArn, listing, connection, missing }: A
             ) : undefined
           }
           columnDefinitions={[
+            // Before the URL, so that the pinned Actions column does not cover it on a narrow screen.
+            {
+              id: 'status',
+              header: 'Status',
+              minWidth: '18ch',
+              cell: ({ status }) => <AccountStatus status={status} />,
+            },
             {
               id: 'url',
               header: 'Account URL',
               isRowHeader: true,
-              minWidth: '32ch',
+              // Narrow enough to be read whole beside the pinned column once scrolled to.
+              minWidth: '24ch',
               cell: ({ url }) => <ValueText kind="address" value={url} none="-" />,
-            },
-            {
-              id: 'status',
-              header: 'Status',
-              cell: ({ status }) => <AccountStatus status={status} />,
             },
             {
               id: 'actions',
