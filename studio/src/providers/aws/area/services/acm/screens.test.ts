@@ -199,23 +199,29 @@ it('leads from the ACME endpoints entry to the create page and to each exact end
       : new Promise(() => undefined),
   );
   const { router } = renderApp(ACM_PATH);
-  fireEvent.click(within(navigation()).getByRole('link', { name: 'ACME endpoints' }));
-  expect(await screen.findByText('These ACME endpoints are in your local emulator')).toBeInTheDocument();
+  const entry = navigationLink(ACME_ENDPOINTS_PATH);
+  expect(entry).toHaveAccessibleName('ACME endpoints');
+  fireEvent.click(entry);
+  await waitFor(() => expect(noticeHeading()).toHaveTextContent(/^These ACME endpoints are in your local emulator$/));
   expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'ACME endpoints']);
 
-  for (const [link, heading, path] of [
-    ['Create ACME endpoint', 'Create ACME endpoint', CREATE_ACME_ENDPOINT_PATH],
-    [first[0], first[1], acmeEndpointPath(first[0])],
-    [second[0], second[1], acmeEndpointPath(second[0])],
+  const table = () => createWrapper().findTable();
+  const createLink = () => table()?.findHeaderSlot()?.findHeader()?.findActions()?.findButton('a');
+  const rowLink = (row: number) => () => table()?.findBodyCell(row, 1)?.findLink();
+  for (const [find, link, heading, path] of [
+    [createLink, 'Create ACME endpoint', 'Create ACME endpoint', CREATE_ACME_ENDPOINT_PATH],
+    [rowLink(1), first[0], first[1], acmeEndpointPath(first[0])],
+    [rowLink(2), second[0], second[1], acmeEndpointPath(second[0])],
   ] as const) {
-    fireEvent.click(await screen.findByRole('link', { name: link }));
-    expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
+    const shown = await waitFor(() => present(find(), `link ${link}`).getElement());
+    expect(shown).toHaveAccessibleName(link);
+    fireEvent.click(shown);
+    await findPageTitle(heading);
     expect(router.state.location.pathname).toBe(path);
     expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'ACME endpoints', heading]);
-    const active = within(navigation()).getByRole('link', { name: 'ACME endpoints' });
-    expect(active).toHaveAttribute('aria-current', 'page');
-    expect(within(navigation()).getByRole('link', { name: 'Certificates' })).not.toHaveAttribute('aria-current');
-    expect(screen.getByText('These ACME endpoints are in your local emulator')).toBeInTheDocument();
+    expectActiveEntry('ACME endpoints');
+    expect(navigationLink(CERTIFICATES_PATH)).not.toHaveAttribute('aria-current');
+    expect(noticeHeading()).toHaveTextContent(/^These ACME endpoints are in your local emulator$/);
     if (link !== heading) {
       expect(patternParams(ACME_ENDPOINT_PATH, path)).toEqual({ arn: link });
       await waitFor(() => expect(send).toHaveBeenCalledWith('DescribeAcmeEndpoint', { AcmeEndpointArn: link }));

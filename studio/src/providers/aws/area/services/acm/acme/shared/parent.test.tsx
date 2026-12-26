@@ -1,7 +1,7 @@
 import { ACMClient } from '@aws-sdk/client-acm';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -85,9 +85,11 @@ function ScopedPage() {
       <ParentField parent={parent} connection={connection} />
       <input aria-label="Entered" value={entered} onChange={(event) => setEntered(event.target.value)} />
       <button onClick={parent.refresh}>Refresh</button>
-      <ParentScope parent={parent} connection={connection}>
-        {({ arn }) => <Children arn={arn} />}
-      </ParentScope>
+      <div role="region" aria-label="Scope">
+        <ParentScope parent={parent} connection={connection}>
+          {({ arn }) => <Children arn={arn} />}
+        </ParentScope>
+      </div>
     </>
   );
 }
@@ -105,9 +107,23 @@ function open(address = PATH) {
 const field = () => present(createWrapper().findFormField(), 'endpoint field');
 const select = () => present(field().findControl()?.findSelect(), 'endpoint choice');
 const options = () => select().findDropdown().findOptions();
+const dropdown = () => present(select().findDropdown().findOpenDropdown(), 'open list').getElement();
+/** What the page shows in the place of the children. */
+const scope = () => screen.getByRole('region', { name: 'Scope' });
+const scopeStatus = () => createWrapper(scope()).findStatusIndicator()?.getElement().textContent;
+const waitForLoading = () => waitFor(() => expect(scopeStatus()).toBe('Loading ACME endpoint…'));
+const waitForMissing = () =>
+  waitFor(() => expect(scope().textContent).toBe('The local emulator could not find this ACME endpoint.'));
 const childrenOf = (arn: string) => screen.findByText(`Children of ${arn}`);
 const noChildren = () => expect(screen.queryByText(/^Children of/)).not.toBeInTheDocument();
 const firstPageReads = () => list.mock.calls.filter(([input]) => !('NextToken' in (input as object))).length;
+
+function loadMore() {
+  const footer = present(select().findDropdownFooter(), 'end of the list').getElement();
+  const button = present(createWrapper(footer).findButton(), 'Load more').getElement();
+  expect(button).toHaveAccessibleName('Load more');
+  fireEvent.click(button);
+}
 
 async function openPicker(count = 1) {
   select().openDropdown();
@@ -116,7 +132,7 @@ async function openPicker(count = 1) {
 
 it('shows no child and asks for the endpoint, reading nothing until the list opens', () => {
   open();
-  expect(screen.getByText('Choose an endpoint first.')).toBeInTheDocument();
+  expect(scope().textContent).toBe('Choose an endpoint first.');
   expect(select().findTrigger().getElement()).toHaveTextContent('Choose an ACME endpoint');
   noChildren();
   expect(list).not.toHaveBeenCalled();
@@ -130,7 +146,7 @@ it('offers every page by ARN, status and URL and shows the children of the chose
   expect(options()[0]?.findDescription()?.getElement().textContent).toBe(
     'ACTIVE · https://127.0.0.1:21005/ACTIVE/directory',
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+  loadMore();
   await waitFor(() => expect(options()).toHaveLength(2));
   expect(options()[1]?.findDescription()?.getElement()).toHaveTextContent('CREATING');
   expect(list.mock.calls.map(([input]) => input)).toStrictEqual([
@@ -153,7 +169,7 @@ it.each([
   const answer = hold();
   list.mockReturnValueOnce(answer.promise);
   open(withParentEndpoint(PATH, arn));
-  expect(await screen.findByText('Loading ACME endpoint…')).toBeInTheDocument();
+  await waitForLoading();
   expect(select().findTrigger().getElement()).toHaveTextContent(arn);
   expect(childRead).not.toHaveBeenCalled();
   await act(() => answer.resolve(pages({})));
@@ -167,7 +183,7 @@ it.each([
 it('keeps a missing endpoint chosen and explained, and lets another be chosen', async () => {
   const gone = `${FIRST}-gone`;
   open(withParentEndpoint(PATH, gone));
-  expect(await screen.findByText('The local emulator could not find this ACME endpoint.')).toBeInTheDocument();
+  await waitForMissing();
   expect(select().findTrigger().getElement()).toHaveTextContent(gone);
   expect(field().findError()?.getElement()).toHaveTextContent("Not in the emulator's list. Choose another");
   noChildren();
@@ -182,12 +198,12 @@ it('shows nothing of the previous endpoint while another is looked for, by the p
   const router = open(withParentEndpoint(PATH, FIRST));
   await childrenOf(FIRST);
   await openPicker();
-  fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+  loadMore();
   await waitFor(() => expect(options()).toHaveLength(2));
   const late = hold();
   list.mockReturnValueOnce(late.promise);
   select().selectOptionByValue(SECOND);
-  await screen.findByText('Loading ACME endpoint…');
+  await waitForLoading();
   noChildren();
 
   await act(() => router.navigate(-1));
@@ -205,7 +221,7 @@ it('hides the children of an endpoint that Refresh no longer finds', async () =>
   await childrenOf(FIRST);
   list.mockResolvedValue({ AcmeEndpoints: [] });
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-  await screen.findByText('The local emulator could not find this ACME endpoint.');
+  await waitForMissing();
   noChildren();
 });
 
@@ -224,35 +240,39 @@ it('explains an empty list and keeps what was entered', async () => {
   open();
   fireEvent.change(screen.getByLabelText('Entered'), { target: { value: 'kept' } });
   select().openDropdown();
-  expect(
-    await screen.findByText('No ACME endpoints to choose from. Create an ACME endpoint first.'),
-  ).toBeInTheDocument();
+  await waitFor(() =>
+    expect(dropdown()).toHaveTextContent('No ACME endpoints to choose from. Create an ACME endpoint first.'),
+  );
   expect(screen.getByLabelText('Entered')).toHaveValue('kept');
 });
 
-it.each<[string, unknown, readonly RegExp[]]>([
-  ['a refusal', refusal(400, 'InvalidArgs', 'Listing refused'), [/InvalidArgs: Listing refused/]],
-  ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), [/Access denied.*Not allowed/]],
-  ['a silent engine', new TypeError('network'), [/did not answer/, /^Reconnect to the engine, then retry/]],
+it.each<[string, unknown, RegExp, string | undefined]>([
+  ['a refusal', refusal(400, 'InvalidArgs', 'Listing refused'), /InvalidArgs: Listing refused/, undefined],
+  ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), /Access denied.*Not allowed/, undefined],
+  ['a silent engine', new TypeError('network'), /did not answer/, 'Reconnect to the engine, then retry in the list.'],
   [
     'a silent emulator',
     refusal(503, 'EmulatorUnavailable', 'Stopped'),
-    [/The emulator did not answer/, /^Start the local emulator, then retry/],
+    /The emulator did not answer/,
+    'Start the local emulator, then retry in the list.',
   ],
   [
     'an unsupported listing',
     refusal(501, 'NotImplemented', 'No'),
-    [/501 Not Implemented for ListAcmeEndpoints/, /^ListAcmeEndpoints is not implemented by the emulator\.$/],
+    /501 Not Implemented for ListAcmeEndpoints/,
+    'ListAcmeEndpoints is not implemented by the emulator.',
   ],
-])('says why the list failed with %s and brings the choices back on Retry', async (_, failure, texts) => {
+])('says why the list failed with %s and brings the choices back on Retry', async (_, failure, reason, guidance) => {
   list.mockRejectedValueOnce(failure);
   open();
   fireEvent.change(screen.getByLabelText('Entered'), { target: { value: 'kept' } });
   select().openDropdown();
-  for (const text of texts) expect(await screen.findByText(text)).toBeInTheDocument();
+  await waitFor(() => expect(select().findStatusIndicator()?.getElement()).toHaveTextContent(reason));
+  await waitFor(() => expect(field().findConstraint()?.getElement().textContent).toBe(guidance));
   present(select().findErrorRecoveryButton(), 'Retry').click();
   await waitFor(() => expect(options()).toHaveLength(1));
-  for (const text of texts) expect(screen.queryByText(text)).not.toBeInTheDocument();
+  expect(dropdown()).not.toHaveTextContent(reason);
+  expect(field().findConstraint()).toBeNull();
   expect(screen.getByLabelText('Entered')).toHaveValue('kept');
 });
 
@@ -264,17 +284,19 @@ it.each<[string, unknown, string]>([
 ])('keeps the preselected endpoint through %s and finds it on Retry', async (_, failure, text) => {
   list.mockRejectedValueOnce(failure);
   open(withParentEndpoint(PATH, FIRST));
-  expect(await screen.findByRole('alert')).toHaveTextContent(text);
+  const alert = await waitFor(() => within(scope()).getByRole('alert'));
+  expect(createWrapper(alert).findStatusIndicator()).not.toBeNull();
+  expect(alert).toHaveTextContent(text);
   expect(select().findTrigger().getElement()).toHaveTextContent(FIRST);
   noChildren();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
   await childrenOf(FIRST);
 });
 
 it('names the listing a preselected endpoint needs when the emulator does not implement it', async () => {
   list.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
   open(withParentEndpoint(PATH, FIRST));
-  expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-  expect(document.body).toHaveTextContent('501 Not Implemented for ListAcmeEndpoints');
+  await waitFor(() => expect(scopeStatus()).toBe('Not implemented by the emulator'));
+  expect(scope()).toHaveTextContent('501 Not Implemented for ListAcmeEndpoints');
   noChildren();
 });
