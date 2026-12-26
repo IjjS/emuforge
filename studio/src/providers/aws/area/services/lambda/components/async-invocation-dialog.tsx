@@ -32,6 +32,8 @@ interface AsyncInvocationDialogProps {
   name: string;
   endpoint: string;
   available: boolean;
+  /** Why the action is unavailable while not `available`. */
+  unavailableReason: string | undefined;
   onClose: () => void;
   onSaved: () => void;
   onUnavailable: () => void;
@@ -42,6 +44,7 @@ export function AsyncInvocationDialog({
   name,
   endpoint,
   available,
+  unavailableReason,
   onClose,
   onSaved,
   onUnavailable,
@@ -128,7 +131,9 @@ export function AsyncInvocationDialog({
               loading={pending}
               loadingText="Saving"
               disabled={!pending && (!available || unsupported || unchanged)}
-              disabledReason={unsupported ? 'Not implemented by the emulator' : undefined}
+              disabledReason={
+                unsupported ? 'Not implemented by the emulator' : available ? undefined : unavailableReason
+              }
               onClick={() => void handleSave()}
             >
               Save

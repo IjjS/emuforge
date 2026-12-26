@@ -680,6 +680,28 @@ describe('Test reservation refusals', () => {
   });
 });
 
+const WAIT_FOR_DETAILS = 'Wait for current function details.';
+const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
+
+/** An action held back with its reason: focusable, so the reason can be read, and unavailable. */
+function expectHeldBack(action: HTMLElement, reason: string) {
+  expect(action).toHaveAttribute('aria-disabled', 'true');
+  expect(action).toHaveAccessibleDescription(reason);
+}
+
+async function expectAvailable(action: HTMLElement) {
+  await waitFor(() => expect(action).not.toHaveAttribute('aria-disabled'));
+  expect(action).toBeEnabled();
+}
+
+/** Leaves the dialog by the named exit. */
+async function dismiss(dialog: HTMLElement, exit: string) {
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+  if (exit === 'Escape') fireEvent.keyDown(cancel, { key: 'Escape', keyCode: 27 });
+  else await userEvent.click(within(dialog).getByRole('button', { name: exit }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+}
+
 /** Submits, fails the request and the health check in the given order, and repeats the failed check. */
 async function loseEngine(
   order: string,
@@ -709,17 +731,17 @@ async function loseEngine(
   engine.write = write;
   // The SDK can attempt a failed request more than once.
   const sent = engine.writes.length;
-  const expectKept = () => {
+  const expectKept = (reason: string) => {
     expect(dialog).toBeVisible();
     expect(refusal).toBeVisible();
     expect(cancel).toHaveFocus();
     expectDraft();
     const submit = within(dialog).getByRole('button', { name: action });
-    expect(submit).toBeDisabled();
+    expectHeldBack(submit, reason);
     fireEvent.click(submit);
     expect(engine.writes).toHaveLength(sent);
   };
-  expectKept();
+  expectKept(engineSilent());
   return { sent, expectKept };
 }
 
@@ -728,14 +750,14 @@ describe('Reserved concurrency through an engine outage', () => {
   const sectionReads = () => engine.count('GET', concurrencyPath('GET'));
 
   /** Holds the function's fresh detail, then lets the engine answer again. */
-  async function reconnect(expectKept: () => void) {
+  async function reconnect(expectKept: (reason: string) => void) {
     const detail = hold();
     const reads = detailReads();
     engine.detail = () => detail.promise;
     engine.down = false;
     reportConnected();
     await waitFor(() => expect(detailReads()).toBe(reads + 1));
-    expectKept();
+    expectKept(WAIT_FOR_DETAILS);
     return detail;
   }
 
@@ -771,12 +793,12 @@ describe('Reserved concurrency through an engine outage', () => {
       engine.detail = () => settled.promise;
       await act(async () => updating.resolve(engine.updatingAnswer('orders')));
       await checkValue('Not reserved');
-      expectKept();
+      expectKept('Wait until the function is ready.');
       await waitFor(() => expect(detailReads()).toBe(reads + 1));
-      expectKept();
+      expectKept('Wait until the function is ready.');
       await act(async () => settled.resolve(engine.detailAnswer('orders')));
       const save = scope.getByRole('button', { name: 'Save' });
-      await waitFor(() => expect(save).toBeEnabled());
+      await expectAvailable(save);
       expectDraft();
       expect(engine.writes).toHaveLength(sent);
 
@@ -801,10 +823,10 @@ describe('Reserved concurrency through an engine outage', () => {
       const detail = await reconnect(expectKept);
       await act(async () => detail.resolve(engine.detailAnswer('orders')));
       await waitFor(() => expect(sectionReads()).toBe(reads + 1));
-      expectKept();
+      expectKept('Loading reserved concurrency…');
       await act(async () => current.resolve(reservationAnswer(7)));
       const save = scope.getByRole('button', { name: 'Save' });
-      await waitFor(() => expect(save).toBeEnabled());
+      await expectAvailable(save);
       expectDraft();
 
       await submitAndReread('detail', save);
@@ -824,7 +846,7 @@ describe('Reserved concurrency through an engine outage', () => {
       const detail = await reconnect(expectKept);
       await act(async () => detail.resolve(engine.detailAnswer('orders')));
       const remove = scope.getByRole('button', { name: REMOVE });
-      await waitFor(() => expect(remove).toBeEnabled());
+      await expectAvailable(remove);
       expectDraft();
 
       await submitAndReread('section', remove);
@@ -833,6 +855,77 @@ describe('Reserved concurrency through an engine outage', () => {
       expect(engine.writes.at(-1)).toMatchObject({ method: 'DELETE', path: concurrencyPath('DELETE') });
       expect(screen.getByText('Reservation removed.')).toBeVisible();
     });
+  });
+
+  it.each([
+    { title: SET, held: null, exit: 'Escape' },
+    { title: EDIT, held: 7, exit: 'Cancel' },
+    { title: REMOVE, held: 7, exit: 'Close' },
+  ])('moves focus to Refresh when $title closes with $exit in an outage', async ({ title, held, exit }) => {
+    if (held !== null) engine.reservations.set('orders', held);
+    open();
+    const { dialog } = await openDialog(title);
+    engine.down = true;
+    reportUnreachable();
+    await dismiss(dialog, exit);
+    expect(button('Refresh')).toHaveFocus();
+    expect(engine.writes).toHaveLength(0);
+  });
+
+  it('moves focus to Refresh when the dialog closes before the current reservation is read', async () => {
+    open();
+    const { dialog, scope } = await openDialog(SET);
+    engine.down = true;
+    reportUnreachable();
+    const current = hold();
+    engine.read = () => current.promise;
+    engine.down = false;
+    reportConnected();
+    const save = scope.getByRole('button', { name: 'Save' });
+    await waitFor(() => expectHeldBack(save, 'Loading reserved concurrency…'));
+    await dismiss(dialog, 'Cancel');
+    expect(button('Refresh')).toHaveFocus();
+    await act(async () => current.resolve(reservationAnswer(null)));
+    await checkValue('Not reserved');
+    expect(engine.writes).toHaveLength(0);
+  });
+
+  it('names a failed reservation read as the reason after recovery', async () => {
+    open();
+    const { dialog, scope } = await openDialog(SET);
+    enter(dialog, '7');
+    engine.down = true;
+    reportUnreachable();
+    engine.read = () => refusal(500, 'ServiceException', 'Not read.');
+    engine.down = false;
+    reportConnected();
+    const save = scope.getByRole('button', { name: 'Save' });
+    await waitFor(() => expectHeldBack(save, 'Could not load reserved concurrency.'));
+    fireEvent.click(save);
+    expect(engine.writes).toHaveLength(0);
+  });
+
+  it('gives an unchanged reservation no reason while connected', async () => {
+    engine.reservations.set('orders', 7);
+    open();
+    const { scope } = await openDialog(EDIT);
+    const save = scope.getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+    expect(save).not.toHaveAccessibleDescription();
+  });
+
+  it.each(['Escape', 'Save'])('leaves focus on the opener after a connected %s', async (exit) => {
+    open();
+    const { opener, dialog, scope } = await openDialog(SET);
+    if (exit === 'Save') {
+      enter(dialog, '7');
+      await userEvent.click(scope.getByRole('button', { name: 'Save' }));
+      await checkValue('7');
+      expect(dialog).not.toBeInTheDocument();
+    } else {
+      await dismiss(dialog, exit);
+    }
+    expect(opener).toHaveFocus();
   });
 
   it('closes with Close while the engine is unreachable and stays closed after recovery', async () => {

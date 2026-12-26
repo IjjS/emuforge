@@ -29,6 +29,8 @@ interface ConcurrencyDialogProps {
   name: string;
   endpoint: string;
   available: boolean;
+  /** Why the action is unavailable while not `available`. */
+  unavailableReason: string | undefined;
   onClose: () => void;
   onSaved: (message: string) => void;
   onUnavailable: (kind: ConcurrencyAction['kind']) => void;
@@ -39,6 +41,7 @@ export function ConcurrencyDialog({
   name,
   endpoint,
   available,
+  unavailableReason,
   onClose,
   onSaved,
   onUnavailable,
@@ -120,7 +123,7 @@ export function ConcurrencyDialog({
               loading={pending}
               loadingText={removing ? 'Removing reservation' : 'Saving'}
               disabled={!pending && (!available || unsupported || unchanged)}
-              disabledReason={unsupported ? CONCURRENCY_UNAVAILABLE : undefined}
+              disabledReason={unsupported ? CONCURRENCY_UNAVAILABLE : available ? undefined : unavailableReason}
               onClick={() => void handleSubmit()}
             >
               {removing ? REMOVE_RESERVATION : 'Save'}

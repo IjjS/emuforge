@@ -33,15 +33,21 @@ function numberText(value: number | undefined): string {
   return value === undefined ? '' : String(value);
 }
 
+export interface EditGeneralDialogProps extends EditDialogProps {
+  /** Why "Save" is unavailable while not `ready`. */
+  unavailableReason?: string | undefined;
+}
+
 /** The dialog "Edit general configuration". */
 export function EditGeneralDialog({
   fn,
   name,
   engineOrigin,
   ready,
+  unavailableReason = NOT_READY,
   onClose,
   connection = { engineOrigin, result: undefined },
-}: EditDialogProps) {
+}: EditGeneralDialogProps) {
   const [starting] = useState(() => ({
     description: fn.description ?? '',
     memory: fn.memorySize,
@@ -175,7 +181,7 @@ export function EditGeneralDialog({
             <Button
               variant="primary"
               disabled={!ready}
-              disabledReason={NOT_READY}
+              disabledReason={unavailableReason}
               loading={pending}
               loadingText="Saving"
               onClick={handleSave}

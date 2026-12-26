@@ -30,11 +30,23 @@ interface TagDialogProps {
   endpoint: string;
   tags: readonly TagRow[];
   available: boolean;
+  /** Why the action is unavailable while not `available`. */
+  unavailableReason: string | undefined;
   onClose: () => void;
   onSaved: (message: string) => void;
 }
 
-export function TagDialog({ action, name, arn, endpoint, tags, available, onClose, onSaved }: TagDialogProps) {
+export function TagDialog({
+  action,
+  name,
+  arn,
+  endpoint,
+  tags,
+  available,
+  unavailableReason,
+  onClose,
+  onSaved,
+}: TagDialogProps) {
   const adding = action.kind === 'add';
   const title = adding ? 'Add tag' : 'Remove tag';
   const [tag, setTag] = useState<TagRow>({ key: '', value: '' });
@@ -139,6 +151,7 @@ export function TagDialog({ action, name, arn, endpoint, tags, available, onClos
               loading={pending}
               loadingText={adding ? 'Saving' : 'Removing tag'}
               disabled={!available && !pending}
+              disabledReason={available ? undefined : unavailableReason}
               onClick={() => void handleSubmit()}
             >
               {adding ? 'Save' : 'Remove tag'}

@@ -697,6 +697,28 @@ describe('Lambda asynchronous invocation settings', () => {
   });
 });
 
+const WAIT_FOR_DETAILS = 'Wait for current function details.';
+const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
+
+/** An action held back with its reason: focusable, so the reason can be read, and unavailable. */
+function expectHeldBack(action: HTMLElement, reason: string) {
+  expect(action).toHaveAttribute('aria-disabled', 'true');
+  expect(action).toHaveAccessibleDescription(reason);
+}
+
+async function expectAvailable(action: HTMLElement) {
+  await waitFor(() => expect(action).not.toHaveAttribute('aria-disabled'));
+  expect(action).toBeEnabled();
+}
+
+/** Leaves the dialog by the named exit. */
+async function dismiss(dialog: HTMLElement, exit: string) {
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+  if (exit === 'Escape') fireEvent.keyDown(cancel, { key: 'Escape', keyCode: 27 });
+  else await userEvent.click(within(dialog).getByRole('button', { name: exit }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+}
+
 /** Submits, fails the request and the health check in the given order, and repeats the failed check. */
 async function loseEngine(
   order: string,
@@ -726,30 +748,30 @@ async function loseEngine(
   engine.write = write;
   // The SDK can attempt a failed request more than once.
   const sent = engine.writes.length;
-  const expectKept = () => {
+  const expectKept = (reason: string) => {
     expect(dialog).toBeVisible();
     expect(refusal).toBeVisible();
     expect(cancel).toHaveFocus();
     expectDraft();
     const submit = within(dialog).getByRole('button', { name: action });
-    expect(submit).toBeDisabled();
+    expectHeldBack(submit, reason);
     fireEvent.click(submit);
     expect(engine.writes).toHaveLength(sent);
   };
-  expectKept();
+  expectKept(engineSilent());
   return { sent, expectKept };
 }
 
 describe('Asynchronous invocation settings through an engine outage', () => {
   /** Holds the function's fresh detail, then lets the engine answer again. */
-  async function reconnect(expectKept: () => void) {
+  async function reconnect(expectKept: (reason: string) => void) {
     const detail = hold();
     const reads = engine.readCount(detailPath());
     engine.detail = () => detail.promise;
     engine.down = false;
     reportConnected();
     await waitFor(() => expect(engine.readCount(detailPath())).toBe(reads + 1));
-    expectKept();
+    expectKept(WAIT_FOR_DETAILS);
     return detail;
   }
 
@@ -790,9 +812,9 @@ describe('Asynchronous invocation settings through an engine outage', () => {
       const detail = await reconnect(expectKept);
       await act(async () => detail.resolve(engine.detailAnswer('orders')));
       await waitFor(() => expect(engine.readCount(settingsPath())).toBe(reads + 1));
-      expectKept();
+      expectKept(LOADING);
       await act(async () => current.resolve(engine.readAnswer('orders')));
-      await waitFor(() => expect(form.save).toBeEnabled());
+      await expectAvailable(form.save);
       expectDraft();
 
       await submitAndReread('section', form.save);
@@ -820,9 +842,9 @@ describe('Asynchronous invocation settings through an engine outage', () => {
       engine.detail = engine.updatingAnswer;
       await act(async () => updating.resolve(engine.updatingAnswer('orders')));
       expect(await screen.findByText(EMPTY)).toBeVisible();
-      expectKept();
+      expectKept('Wait until the function is ready.');
       engine.detail = engine.detailAnswer;
-      await waitFor(() => expect(form.save).toBeEnabled());
+      await expectAvailable(form.save);
       expectDraft();
       expect(engine.writes).toHaveLength(sent);
 
@@ -833,5 +855,43 @@ describe('Asynchronous invocation settings through an engine outage', () => {
       expect(engine.writes.at(-1)?.body).toEqual({ MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 301 });
       expect(screen.getByText(SAVED)).toBeVisible();
     });
+  });
+
+  it.each([
+    { action: SET, exit: 'Escape' },
+    { action: EDIT, exit: 'Close' },
+  ])('moves focus to Refresh when $action closes with $exit in an outage', async ({ action, exit }) => {
+    if (action === EDIT) engine.settings.set('orders', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 302 });
+    open();
+    const form = await edit(action);
+    engine.down = true;
+    reportUnreachable();
+    await dismiss(form.dialog, exit);
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+    expect(engine.writes).toHaveLength(0);
+  });
+
+  it('leaves focus on the opener after a connected save', async () => {
+    open();
+    const form = await edit(SET);
+    enterAge(form.age, '301');
+    await userEvent.click(form.save);
+    await checkValues('Not set', '301');
+    expect(form.dialog).not.toBeInTheDocument();
+    expect(form.opener).toHaveFocus();
+  });
+
+  it('names a failed settings read as the reason after recovery', async () => {
+    open();
+    const form = await edit(SET);
+    enterAge(form.age, '301');
+    engine.down = true;
+    reportUnreachable();
+    engine.read = () => refusal(500, 'ServiceException', 'Not read.');
+    engine.down = false;
+    reportConnected();
+    await waitFor(() => expectHeldBack(form.save, LOAD_FAILED));
+    fireEvent.click(form.save);
+    expect(engine.writes).toHaveLength(0);
   });
 });

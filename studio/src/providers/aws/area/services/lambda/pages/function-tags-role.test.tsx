@@ -789,6 +789,15 @@ const generalSaved = 'General configuration of orders saved.';
 const buttonOf = (dialog: HTMLElement, name: string) =>
   new ButtonWrapper(within(dialog).getByRole<HTMLButtonElement>('button', { name }));
 
+const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
+
+/** An action held back with its reason: focusable, so the reason can be read, and unavailable. */
+function expectHeldBack(dialog: HTMLElement, name: string, reason: string) {
+  const action = within(dialog).getByRole('button', { name });
+  expect(action).toHaveAttribute('aria-disabled', 'true');
+  expect(action).toHaveAccessibleDescription(reason);
+}
+
 /** The rereads after a write, answered in the order a case names. */
 async function answerRereads(first: 'tags' | 'detail', send: () => void) {
   const tags = hold();
@@ -829,28 +838,28 @@ describe('General edits across a browser reconnect', () => {
 
   /** Goes offline with the dialog open, applies `outside`, reconnects, and holds Save until the fresh detail. */
   async function reconnect(area: ReturnType<typeof open>, dialog: HTMLElement, outside: Change) {
-    const expectBlocked = () => {
-      expect(buttonOf(dialog, 'Save').isDisabled()).toBe(true);
+    const expectBlocked = (reason: string) => {
+      expectHeldBack(dialog, 'Save', reason);
       submit(dialog);
       expect(engine.configurations).toEqual([]);
     };
     browserOnline.mockReturnValue(false);
     fireEvent(window, new Event('offline'));
     await screen.findByText('Browser is offline');
-    expectBlocked();
+    expectBlocked('Reconnect to verify this function.');
     Object.assign(engine.configuration, outside);
 
     browserOnline.mockReturnValue(true);
     fireEvent(window, new Event('online'));
     await screen.findByText('Rechecking the emulator connection');
-    expectBlocked();
+    expectBlocked('Wait for a new connection check.');
 
     const detail = hold();
     engine.readFunction = () => detail.promise;
     area.reportHealth();
     await screen.findByText('Verifying the function');
     await waitFor(() => expect(readDetail()).toBe(2));
-    expectBlocked();
+    expectBlocked('Wait for current function details.');
     engine.readFunction = engine.detailAnswer;
     await act(async () => detail.answer(engine.detailAnswer('orders')));
     await waitFor(() => expect(buttonOf(dialog, 'Save').isDisabled()).toBe(false));
@@ -924,9 +933,9 @@ describe('Tag dialogs through an engine outage', () => {
   type Area = ReturnType<typeof open>;
   const writes = () => engine.additions.length + engine.removals.length;
 
-  function expectBlocked(dialog: HTMLElement, action: string) {
+  function expectBlocked(dialog: HTMLElement, action: string, reason: string) {
     const [sent, read] = [writes(), readTags()];
-    expect(buttonOf(dialog, action).isDisabled()).toBe(true);
+    expectHeldBack(dialog, action, reason);
     submit(dialog, action);
     expect(writes()).toBe(sent);
     expect(readTags()).toBe(read);
@@ -967,7 +976,7 @@ describe('Tag dialogs through an engine outage', () => {
       expectDraft();
     };
     expectKept();
-    expectBlocked(dialog, action);
+    expectBlocked(dialog, action, engineSilent());
     engine.readTags = engine.tagAnswer;
     engine.writeTags = () => new Response(null, { status: 204 });
     return { action, expectKept };
@@ -983,7 +992,7 @@ describe('Tag dialogs through an engine outage', () => {
     area.reportHealth();
     await waitFor(() => expect(readDetail()).toBe(reads + 1));
     expectKept();
-    expectBlocked(dialog, action);
+    expectBlocked(dialog, action, 'Wait for current function details.');
     engine.readFunction = engine.detailAnswer;
     await act(async () => detail.answer(engine.detailAnswer('orders')));
     await waitFor(() => expect(buttonOf(dialog, action).isDisabled()).toBe(false));
@@ -1068,6 +1077,51 @@ describe('Tag dialogs through an engine outage', () => {
     await waitFor(() => expect(readDetail()).toBe(reads + 1));
     await waitFor(() => expect(addButton()).toBeEnabled());
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(engine.additions).toEqual([]);
+  });
+
+  it.each([
+    { action: 'add', exit: 'Escape' },
+    { action: 'remove', exit: 'Close' },
+  ] as const)('moves focus to Refresh when $action closes with $exit in an outage', async ({ action, exit }) => {
+    engine.tags.set('orders', { 'release / one': 'production' });
+    const area = open();
+    const dialog = await openTag(action);
+    engine.down = true;
+    area.reportUnreachable();
+    if (exit === 'Escape') {
+      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
+    } else {
+      await userEvent.click(within(dialog).getByRole('button', { name: exit }));
+    }
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+    expect(writes()).toBe(0);
+  });
+
+  it('leaves focus on the opener after a connected save', async () => {
+    open();
+    const dialog = await openTag('add');
+    field(dialog, 'Key', 'owner');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(success('Tag owner added.')).toBeVisible());
+    expect(dialog).not.toBeInTheDocument();
+    expect(addButton()).toHaveFocus();
+  });
+
+  it('names pending and failed tag reads as the reason after recovery', async () => {
+    const area = open();
+    const { dialog } = await openNewTag();
+    engine.down = true;
+    area.reportUnreachable();
+    const current = hold();
+    engine.readTags = () => current.promise;
+    engine.down = false;
+    area.reportHealth();
+    await waitFor(() => expectHeldBack(dialog, 'Save', 'Loading tags'));
+    await act(async () => current.answer(refused(400, 'InvalidParameterValueException')));
+    await waitFor(() => expectHeldBack(dialog, 'Save', 'The tags could not be read'));
+    submit(dialog);
     expect(engine.additions).toEqual([]);
   });
 

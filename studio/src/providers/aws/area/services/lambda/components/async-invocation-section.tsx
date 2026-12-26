@@ -20,14 +20,19 @@ interface AsyncInvocationSectionProps {
   name: string;
   connection: AreaConnection;
   ready: boolean;
+  /** Why the function cannot be changed while not `ready`. */
+  unavailableReason?: string | undefined;
   reading: ReturnType<typeof useAsyncInvocation>;
   onEditorChange?: ((open: boolean) => void) | undefined;
 }
+
+const LOADING = 'Loading asynchronous invocation settings…';
 
 export function AsyncInvocationSection({
   name,
   connection,
   ready,
+  unavailableReason,
   reading,
   onEditorChange,
 }: AsyncInvocationSectionProps) {
@@ -39,6 +44,13 @@ export function AsyncInvocationSection({
   useReportEditor(initial !== undefined, onEditorChange);
   const [unavailable, setUnavailable] = useState<Partial<Record<'put' | 'update', true>>>({});
   const editUnavailable = unavailable[settings === null ? 'put' : 'update'] === true;
+  const sectionReason = loading
+    ? LOADING
+    : failure === undefined
+      ? undefined
+      : failure.kind === 'not-implemented'
+        ? 'Not implemented by the emulator'
+        : 'Could not load asynchronous invocation settings.';
   const flash = usePageFlash();
   const reread = useReadAgain(endpoint, name, true);
 
@@ -65,7 +77,7 @@ export function AsyncInvocationSection({
       }
     >
       {loading ? (
-        <StatusIndicator type="loading">Loading asynchronous invocation settings…</StatusIndicator>
+        <StatusIndicator type="loading">{LOADING}</StatusIndicator>
       ) : failure !== undefined ? (
         <AsyncInvocationFailure failure={failure} endpoint={endpoint} onRetry={() => void refresh()} />
       ) : settings === null ? (
@@ -91,6 +103,7 @@ export function AsyncInvocationSection({
           name={name}
           endpoint={endpoint}
           available={available}
+          unavailableReason={unavailableReason ?? sectionReason}
           onClose={() => setInitial(undefined)}
           onUnavailable={() =>
             setUnavailable((current) => ({ ...current, [initial === null ? 'put' : 'update']: true }))
