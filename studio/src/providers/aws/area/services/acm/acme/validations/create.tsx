@@ -3,6 +3,7 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { useShowsResources } from '../../../../components/page-resources';
@@ -60,7 +61,7 @@ export function CreateAcmeValidationPage({ connection }: ScreenPageProps) {
             if (!pending) setDraft((current) => ({ ...current, ...changes }));
           };
           return (
-            <>
+            <SpaceBetween size="l">
               <Container header={<Header variant="h2">Domain</Header>}>
                 <FormField
                   label="Domain name"
@@ -90,7 +91,7 @@ export function CreateAcmeValidationPage({ connection }: ScreenPageProps) {
                 readOnly={pending}
                 onChange={(rows) => handleChange({ tags: rows })}
               />
-            </>
+            </SpaceBetween>
           );
         }}
       </ScopedCreateForm>

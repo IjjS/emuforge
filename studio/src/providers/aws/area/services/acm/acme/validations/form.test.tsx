@@ -296,6 +296,10 @@ describe('creating', () => {
     for (const answer of answers) await act(() => answer());
     expect(await screen.findByRole('rowheader', { name: 'first' })).toBeInTheDocument();
     expect(within(flash()).getByRole('link', { name: ARN })).toHaveAttribute('href', acmeValidationPath(ARN));
+    expect(within(flash()).getByRole('link', { name: 'View domain validation' })).toHaveAttribute(
+      'href',
+      acmeValidationPath(ARN),
+    );
     expect(inputs(list)).toStrictEqual([{ AcmeEndpointArn: A, MaxResults: 10 }]);
     expect(inputs(create)).toStrictEqual([
       created(
