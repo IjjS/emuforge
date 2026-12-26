@@ -14,6 +14,7 @@ import {
 } from '@aws-sdk/client-acm';
 
 import {
+  refusalMessage,
   RequestError,
   sendRequest,
   UNREADABLE_ANSWER,
@@ -118,21 +119,32 @@ export function passphraseBytes(passphrase: string): Uint8Array {
   return Uint8Array.from(new TextEncoder().encode(passphrase));
 }
 
-/** Whether `text` gives the passphrase back. The Base64 of so short a secret is looked for as it is written. */
+/**
+ * Whether `text` gives the passphrase back. `echoesSecret` leaves white space out, so a passphrase of white space
+ * alone is found by the comparisons here.
+ */
 function echoesPassphrase(text: string, passphrase: string): boolean {
   if (passphrase === '') return false;
-  const encoded = btoa(String.fromCharCode(...passphraseBytes(passphrase))).replace(/=+$/, '');
-  return text.includes(passphrase) || text.includes(encoded) || echoesSecret(text, passphrase);
+  const bytes = passphraseBytes(passphrase);
+  const base64 = btoa(String.fromCharCode(...bytes)).replace(/=+$/, '');
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return (
+    text.includes(passphrase) ||
+    text.includes(base64) ||
+    text.toLowerCase().includes(hex) ||
+    echoesSecret(text, passphrase)
+  );
 }
 
-/** The failure, with its text replaced when any of it gives the passphrase back. */
+/** The failure, with its code and its message each replaced when it gives the passphrase back. */
 function withoutPassphrase(failure: RequestFailure, passphrase: string): RequestFailure {
-  if (!('message' in failure)) return failure;
-  const code = failure.kind === 'other' ? failure.code : '';
-  if (![failure.message ?? '', code].some((text) => echoesPassphrase(text, passphrase))) return failure;
-  return failure.kind === 'other'
-    ? { ...failure, code: echoesPassphrase(code, passphrase) ? 'Refused' : code, message: PASSPHRASE_WITHHELD }
-    : { ...failure, message: PASSPHRASE_WITHHELD };
+  if (failure.kind === 'other' && echoesPassphrase(failure.code, passphrase)) {
+    const message = refusalMessage(failure);
+    const kept = message !== undefined && !echoesPassphrase(message, passphrase);
+    return { ...failure, code: 'Refused', message: kept ? message : PASSPHRASE_WITHHELD };
+  }
+  if (!('message' in failure) || !echoesPassphrase(failure.message ?? '', passphrase)) return failure;
+  return { ...failure, message: PASSPHRASE_WITHHELD };
 }
 
 /** Export the certificate with its encrypted private key. No failure it throws holds the passphrase. */

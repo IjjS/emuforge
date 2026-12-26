@@ -79,11 +79,39 @@ function hold() {
 }
 
 const inputs = (request: ReturnType<typeof vi.fn<Request>>) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+const results = () => createWrapper().findFlashbar()?.findItemsByType('success') ?? [];
+const result = () => present(results()[0]?.findContent(), 'result').getElement();
+const findUpdated = () =>
+  waitFor(() => expect(results()[0]?.findContent()?.getElement()).toHaveTextContent('Tags updated.'));
+const dialog = () => present(createWrapper().findModal(), 'dialog');
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent(header));
+}
+
+/** Wait for the dialog's alert of that heading, and return its content. */
+async function findRefusal(title: string) {
+  const alert = () => createWrapper().findModal()?.findContent().findAlert();
+  await waitFor(() => expect(alert()?.findHeader()?.getElement()).toHaveTextContent(title));
+  return present(alert(), 'refusal').findContent().getElement();
+}
+
+const findUnsupported = async (operation: string) =>
+  expect(await findRefusal('Not implemented by the emulator')).toHaveTextContent(
+    `The emulator answered 501 Not Implemented for ${operation}.`,
+  );
+
+/** Wait for the state the dialog shows in place of its fields when its read fails. */
+const findReadState = (text: string) =>
+  waitFor(() =>
+    expect(createWrapper().findModal()?.findContent().findStatusIndicator()?.getElement()).toHaveTextContent(text),
+  );
 
 async function button(name: string | RegExp) {
-  return within(await screen.findByRole('dialog')).findByRole('button', { name });
+  await waitFor(() => expect(createWrapper().findModal()).not.toBeNull());
+  return within(dialog().getElement()).findByRole('button', { name });
 }
 
 async function press(name: string | RegExp) {
@@ -96,7 +124,7 @@ async function escape() {
   fireEvent.keyDown(inside, { key: 'Escape', code: 'Escape', keyCode: 27 });
 }
 
-const failures: readonly [string, unknown, readonly string[], readonly string[]][] = [
+const failures: readonly [string, unknown, readonly [string, string], readonly string[]][] = [
   [
     'a denial',
     refusal(403, 'AccessDeniedException', 'Denied locally'),
@@ -126,17 +154,34 @@ const failures: readonly [string, unknown, readonly string[], readonly string[]]
 const box = (name: string) => screen.findByRole('textbox', { name });
 const setText = async (name: string, value: string) => fireEvent.change(await box(name), { target: { value } });
 const editButton = () => screen.getByRole('button', { name: /^Edit tags/ });
-const row = (key: string) => screen.findByRole('rowheader', { name: key });
+
+/** The content of the page's container of that heading, or `undefined` while it is not shown. */
+function container(title: string) {
+  return createWrapper()
+    .findAllContainers()
+    .find((each) => each.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title)
+    ?.findContent();
+}
+
+const status = () =>
+  container('Details')
+    ?.findKeyValuePairs()
+    ?.findItems()
+    .find((item) => item.findLabel()?.getElement().textContent === 'Status')
+    ?.findValue()
+    ?.getElement();
+
+function tagsTable() {
+  const table = createWrapper()
+    .findAllTables()
+    .find((each) => each.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === 'Tags');
+  return present(table, 'tags table');
+}
 
 /** The tags the section shows, once they are read. */
 async function shown() {
-  await waitFor(() => expect(screen.queryByText('Loading tags…')).not.toBeInTheDocument());
-  const table = present(
-    createWrapper()
-      .findAllTables()
-      .find((each) => each.findHeaderSlot()?.getElement().textContent?.startsWith('Tags')),
-    'tags table',
-  );
+  await waitFor(() => expect(tagsTable().findLoadingText()).toBeNull());
+  const table = tagsTable();
   return Object.fromEntries(
     table
       .findRows()
@@ -146,18 +191,18 @@ async function shown() {
 
 async function openPage() {
   renderApp(certificatePath(ARN));
-  await screen.findByRole('heading', { name: 'Details' });
+  await waitFor(() => expect(container('Details')).toBeDefined());
   await shown();
 }
 
 async function openEditor() {
   fireEvent.click(editButton());
-  await screen.findByRole('dialog');
+  await findDialog('Edit tags');
 }
 
 async function openRemoval(key: string) {
   fireEvent.click(await screen.findByRole('button', { name: `Remove tag ${key}` }));
-  await screen.findByRole('dialog');
+  await findDialog('Remove tag');
 }
 
 it('sends only the changed keys of the latest tags, with blank rows dropped and values optional', async () => {
@@ -180,7 +225,7 @@ it('sends only the changed keys of the latest tags, with blank rows dropped and 
   await setText('Key 6', 'valued');
   await setText('Value 6', 'yes');
   await press('Save tags');
-  await screen.findByText('Tags updated.');
+  await findUpdated();
   expect(inputs(add)).toStrictEqual([
     {
       CertificateArn: ARN,
@@ -200,7 +245,7 @@ it('overwrites a value with an empty one, and has nothing to save when it is typ
   expect(add).not.toHaveBeenCalled();
   await setText('Value of team', '');
   await press('Save tags');
-  await screen.findByText('Tags updated.');
+  await findUpdated();
   expect(inputs(add)).toStrictEqual([{ CertificateArn: ARN, Tags: [{ Key: 'team', Value: '' }] }]);
 });
 
@@ -216,7 +261,8 @@ it.each([
   await setText('Key 3', key);
   await setText('Value 3', value);
   await press('Save tags');
-  expect(await screen.findByText(message)).toBeInTheDocument();
+  const editor = present(dialog().findContent().findAttributeEditor(), 'tag editor');
+  expect(editor.findRow(3)?.findField(1)?.findError()?.getElement()).toHaveTextContent(message);
   expect(await box('Key 3')).toHaveFocus();
   expect(add).not.toHaveBeenCalled();
 });
@@ -229,15 +275,15 @@ it('removes by key alone in a call of its own, keeping what was saved when that 
   await setText('Value of team', 'two');
   tags.mockResolvedValue(held({ stage: 'local', team: 'two' }));
   await press('Save tags');
-  await screen.findByText('Tags updated.');
+  await findUpdated();
   expect(await shown()).toEqual({ stage: 'local', team: 'two' });
 
   await openRemoval('stage');
-  expect(screen.getByRole('dialog')).toHaveTextContent(`Remove tag stage from ${ARN} in your local emulator?`);
+  expect(dialog().findContent().getElement()).toHaveTextContent(`Remove tag stage from ${ARN} in your local emulator?`);
   expect(remove).not.toHaveBeenCalled();
   await press('Remove tag');
-  await screen.findByText('Could not remove the tag.');
-  expect(flash()).toHaveTextContent('Tags updated.');
+  await findRefusal('Could not remove the tag.');
+  expect(result()).toHaveTextContent('Tags updated.');
   expect(await shown()).toEqual({ stage: 'local', team: 'two' });
 
   tags.mockResolvedValue(held({ team: 'two' }));
@@ -256,11 +302,12 @@ describe('loading the tags to edit', () => {
     await openPage();
     tags.mockRejectedValueOnce(error);
     await openEditor();
-    const alert = await screen.findByRole('alert');
+    await findReadState(texts[0]);
+    const alert = within(dialog().getElement()).getByRole('alert');
     for (const text of texts) expect(alert).toHaveTextContent(text);
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(await button('Save tags')).toBeDisabled();
-    fireEvent.submit(present(screen.getByRole('dialog').querySelector('form'), 'form'));
+    fireEvent.submit(present(dialog().find('form'), 'form').getElement());
     expect(add).not.toHaveBeenCalled();
     await press('Retry');
     expect(await box('Value of team')).toHaveValue('one');
@@ -270,9 +317,8 @@ describe('loading the tags to edit', () => {
     await openPage();
     tags.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     await openEditor();
-    await waitFor(() =>
-      expect(screen.getByRole('dialog')).toHaveTextContent('501 Not Implemented for ListTagsForCertificate'),
-    );
+    await findReadState('Not implemented by the emulator');
+    expect(dialog().findContent().getElement()).toHaveTextContent('501 Not Implemented for ListTagsForCertificate');
     expect(await button('Save tags')).toBeDisabled();
   });
 });
@@ -299,7 +345,7 @@ const writes = [
     failed: 'Could not remove the tag.',
     opener: () => screen.getByRole('button', { name: /^Remove tag team/ }),
     fill: () => openRemoval('team'),
-    kept: () => Promise.resolve(expect(screen.getByRole('dialog')).toHaveTextContent('Remove tag team from')),
+    kept: () => Promise.resolve(expect(dialog().findContent().getElement()).toHaveTextContent('Remove tag team from')),
   },
 ] as const;
 
@@ -317,9 +363,9 @@ describe.each(writes)('$name', ({ operation, request, submit, failed, opener, fi
     expect(send).toHaveFocus();
     await kept();
     expect(await shown()).toEqual({ stage: 'local', team: 'one' });
-    expect(screen.queryByText('Tags updated.')).not.toBeInTheDocument();
+    expect(results()).toHaveLength(0);
     await act(() => answer.resolve({}));
-    await screen.findByText('Tags updated.');
+    await findUpdated();
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -328,11 +374,11 @@ describe.each(writes)('$name', ({ operation, request, submit, failed, opener, fi
     await openPage();
     await fill();
     await press(submit);
-    await screen.findByText(failed);
-    for (const text of [operation, ...texts]) expect(screen.getByRole('dialog')).toHaveTextContent(text);
+    const refused = await findRefusal(failed);
+    for (const text of [operation, ...texts]) expect(refused).toHaveTextContent(text);
     await kept();
     await press(submit);
-    await screen.findByText('Tags updated.');
+    await findUpdated();
     expect(inputs(request)[1]).toStrictEqual(inputs(request)[0]);
   });
 
@@ -341,13 +387,13 @@ describe.each(writes)('$name', ({ operation, request, submit, failed, opener, fi
     await openPage();
     await fill();
     await press(submit);
-    await screen.findByText(`The emulator answered 501 Not Implemented for ${operation}.`);
+    await findUnsupported(operation);
     await press('Cancel');
     await closed();
     expect(opener()).toHaveAttribute('aria-disabled', 'true');
     expect(opener()).toHaveAccessibleDescription(`${operation} is not implemented by the emulator.`);
     fireEvent.click(opener());
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(createWrapper().findModal()).toBeNull();
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -388,15 +434,14 @@ describe.each(['tags', 'certificate'] as const)('with the %s answering first', (
     tags.mockReturnValueOnce(tagRead.promise);
     describeRequest.mockReturnValueOnce(detailRead.promise);
     await press(change === 'a removed tag' ? 'Remove tag' : 'Save tags');
-    await screen.findByText('Tags updated.');
+    await findUpdated();
     await closed();
     const answers = [() => tagRead.resolve(held(after)), () => detailRead.resolve(described('REREAD'))];
     if (first === 'certificate') answers.reverse();
     for (const answer of answers) await act(() => answer());
-    await row('stage');
     expect(await shown()).toEqual(after);
-    expect(await screen.findByText('REREAD')).toBeInTheDocument();
-    expect(flash()).toHaveTextContent('Tags updated.');
+    await waitFor(() => expect(status()?.textContent).toBe('REREAD'));
+    expect(result()).toHaveTextContent('Tags updated.');
     expect(editButton()).toHaveFocus();
   });
 });
