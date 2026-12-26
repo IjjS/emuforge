@@ -8,10 +8,11 @@ import { CopyValue } from '../../../components/copy-value';
 import { ValueText } from '../../../components/value-text';
 import { IDENTITY_COLUMNS } from '../detail/columns';
 import type { InsightRecord } from '../requests/insights';
-import { DateText, NONE, StatusText } from './parts';
+import { DateText, EmptyRecordList, NONE, StatusText } from './parts';
 import { insightStatusType } from './status';
 
 function AffectedResources({ resources }: { resources: readonly InsightResourceDetail[] }) {
+  if (resources.length === 0) return <EmptyRecordList title="Affected resources" none="No affected resources" />;
   return (
     <Table
       variant="embedded"
@@ -19,7 +20,6 @@ function AffectedResources({ resources }: { resources: readonly InsightResourceD
       header={<Box variant="h4">Affected resources</Box>}
       items={resources}
       wrapLines
-      empty="No affected resources"
       columnDefinitions={[
         {
           id: 'arn',

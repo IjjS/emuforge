@@ -166,7 +166,8 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
           connection={connection}
           resource="refresh status"
           clusterName={name}
-          missing="No refresh recorded"
+          // The insights below can still say when each was last refreshed, so this says whose record is missing.
+          missing={<KeyValuePairs items={[{ label: 'Insight refresh record', value: 'No refresh recorded' }]} />}
         >
           {(refresh) => <RefreshStatus refresh={refresh} />}
         </RecordState>
