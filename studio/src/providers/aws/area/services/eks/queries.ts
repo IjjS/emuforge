@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../lib/aws/request';
 import { failureOf, noEndpoint, useTokenListing, type TokenPage } from '../../components/use-token-listing';
-import { OPERATIONS } from './requests/client';
+import { LIST_PAGE_SIZE, OPERATIONS } from './requests/client';
 import {
   associateEncryptionConfig,
   createCluster,
@@ -98,20 +98,29 @@ function useEksRead<T>(
   };
 }
 
+/** A listing in pages of `pageSize`. Another size starts from the first page, since a token belongs to its size. */
 function useEksListing<T>(
   key: QueryKey,
   endpoint: string | undefined,
   operation: string,
+  pageSize: number,
   read: (endpoint: string, token: string | undefined, signal: AbortSignal) => Promise<TokenPage<T>>,
-  enabled = true,
 ) {
   const [start, setStart] = useState(0);
-  const listing = useTokenListing({ key: [...key, start], endpoint, enabled, operation, read });
+  const [size, setSize] = useState(pageSize);
+  // A new start as well as a new key, so going back to an earlier size cannot bring its page and tokens back.
+  if (size !== pageSize) {
+    setSize(pageSize);
+    setStart(start + 1);
+  }
+  const listing = useTokenListing({ key: [...key, pageSize, start], endpoint, operation, read });
   return { ...listing, refreshFromStart: () => setStart((current) => current + 1) };
 }
 
-export function useClusterListing(endpoint: string | undefined) {
-  return useEksListing(EKS_KEYS.clusters, endpoint, OPERATIONS.listClusters, listClusters);
+export function useClusterListing(endpoint: string | undefined, pageSize = LIST_PAGE_SIZE) {
+  return useEksListing(EKS_KEYS.clusters, endpoint, OPERATIONS.listClusters, pageSize, (at, token, signal) =>
+    listClusters(at, token, signal, pageSize),
+  );
 }
 
 export function useCluster(endpoint: string | undefined, name: string) {
@@ -144,9 +153,12 @@ export function useClusterVersion(
   );
 }
 
-export function useUpdateListing(endpoint: string | undefined, name: string) {
-  return useEksListing(EKS_KEYS.updates(name), endpoint, OPERATIONS.listUpdates, (at, token, signal) =>
-    listUpdates(at, name, token, signal),
+/** The size of a page of updates or insights for a caller that passes none. */
+const ACTIVITY_PAGE_SIZE = 2;
+
+export function useUpdateListing(endpoint: string | undefined, name: string, pageSize = ACTIVITY_PAGE_SIZE) {
+  return useEksListing(EKS_KEYS.updates(name), endpoint, OPERATIONS.listUpdates, pageSize, (at, token, signal) =>
+    listUpdates(at, name, token, signal, pageSize),
   );
 }
 
@@ -159,9 +171,9 @@ export function useUpdate(endpoint: string | undefined, name: string, id: string
   );
 }
 
-export function useInsightListing(endpoint: string | undefined, name: string) {
-  return useEksListing(EKS_KEYS.insights(name), endpoint, OPERATIONS.listInsights, (at, token, signal) =>
-    listInsights(at, name, token, signal),
+export function useInsightListing(endpoint: string | undefined, name: string, pageSize = ACTIVITY_PAGE_SIZE) {
+  return useEksListing(EKS_KEYS.insights(name), endpoint, OPERATIONS.listInsights, pageSize, (at, token, signal) =>
+    listInsights(at, name, token, signal, pageSize),
   );
 }
 

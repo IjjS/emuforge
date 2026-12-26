@@ -10,24 +10,23 @@ import {
 } from '@aws-sdk/client-eks';
 
 import type { TokenPage } from '../../../components/use-token-listing';
-import { OPERATIONS, readRecord, sendEks, unreadable, type RecordRead } from './client';
+import { LIST_PAGE_SIZE, OPERATIONS, readRecord, sendEks, unreadable, type RecordRead } from './client';
 
 export type InsightRow = InsightSummary & { id: string };
 export type InsightRecord = Insight & { id: string };
 export type InsightsRefresh = Pick<DescribeInsightsRefreshResponse, 'message' | 'status' | 'startedAt' | 'endedAt'>;
 export type StartedInsightsRefresh = Pick<StartInsightsRefreshResponse, 'message' | 'status'>;
 
-const INSIGHTS_PAGE_SIZE = 2;
-
 export async function listInsights(
   endpoint: string,
   clusterName: string,
   token: string | undefined,
   signal: AbortSignal,
+  maxResults = LIST_PAGE_SIZE,
 ): Promise<TokenPage<InsightRow>> {
   const command = new ListInsightsCommand({
     clusterName,
-    maxResults: INSIGHTS_PAGE_SIZE,
+    maxResults,
     ...(token === undefined ? {} : { nextToken: token }),
   });
   const { insights, nextToken } = await sendEks(

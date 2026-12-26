@@ -17,7 +17,7 @@ import {
 } from '@aws-sdk/client-eks';
 
 import type { TokenPage } from '../../../components/use-token-listing';
-import { OPERATIONS, readRecord, sendEks, unreadable, type RecordRead } from './client';
+import { LIST_PAGE_SIZE, OPERATIONS, readRecord, sendEks, unreadable, type RecordRead } from './client';
 import { submittedUpdate, type UpdateRecord } from './updates';
 
 /** A cluster as the screens hold it: as returned, without certificate data or an activation code. */
@@ -42,8 +42,6 @@ export type CreateClusterInput = Omit<CreateClusterRequest, 'clientRequestToken'
 export type RegisterClusterInput = Omit<RegisterClusterRequest, 'clientRequestToken'>;
 export type UpdateClusterConfigInput = Omit<UpdateClusterConfigRequest, 'clientRequestToken'>;
 
-const CLUSTERS_PAGE_SIZE = 4;
-
 function clusterRecord(operation: string, cluster: Cluster | undefined, expected: string): ClusterRecord {
   if (cluster?.name !== expected) {
     throw unreadable(operation, 'The response did not identify the requested cluster.');
@@ -65,10 +63,11 @@ export async function listClusters(
   endpoint: string,
   token: string | undefined,
   signal: AbortSignal,
+  maxResults = LIST_PAGE_SIZE,
 ): Promise<TokenPage<string>> {
   const command = new ListClustersCommand({
     include: ['all'],
-    maxResults: CLUSTERS_PAGE_SIZE,
+    maxResults,
     ...(token === undefined ? {} : { nextToken: token }),
   });
   const { clusters, nextToken } = await sendEks(

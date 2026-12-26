@@ -217,28 +217,47 @@ describe('a record that is missing', () => {
 });
 
 describe('the pages of a list', () => {
-  it('asks for registrations and four names on every page of clusters', async () => {
+  it('asks for registrations and the chosen number of names on every page of clusters', async () => {
     answer
       .mockReturnValueOnce({ json: { clusters: ['a', 'b'], nextToken: 'n+/=' } })
       .mockReturnValueOnce({ json: { clusters: ['c'] } });
-    expect(await api.listClusters(endpoint, undefined, signal())).toEqual({ items: ['a', 'b'], next: 'n+/=' });
-    expect(await api.listClusters(endpoint, 'n+/=', signal())).toEqual({ items: ['c'] });
+    expect(await api.listClusters(endpoint, undefined, signal(), 4)).toEqual({ items: ['a', 'b'], next: 'n+/=' });
+    expect(await api.listClusters(endpoint, 'n+/=', signal(), 4)).toEqual({ items: ['c'] });
     expect(sent.map(({ query }) => query)).toEqual([
       { include: ['all'], maxResults: ['4'] },
       { include: ['all'], maxResults: ['4'], nextToken: ['n+/='] },
     ]);
   });
 
-  it('keeps the cluster and two items on every page of updates and insights', async () => {
+  it('asks for 25 items on every page of each list when no size is chosen', async () => {
+    answer.mockReturnValue({ json: {} });
+    for (const token of [undefined, 'next']) {
+      await api.listClusters(endpoint, token, signal());
+      await api.listUpdates(endpoint, 'orders', token, signal());
+      await api.listInsights(endpoint, 'orders', token, signal());
+    }
+    const queries = sent.map(({ query }) => query);
+    expect([queries[0], queries[3]]).toEqual([
+      { include: ['all'], maxResults: ['25'] },
+      { include: ['all'], maxResults: ['25'], nextToken: ['next'] },
+    ]);
+    expect([queries[1], queries[4]]).toEqual([{ maxResults: ['25'] }, { maxResults: ['25'], nextToken: ['next'] }]);
+    expect([sent[2], sent[5]].map((request) => request && bodyOf(request))).toEqual([
+      { maxResults: 25 },
+      { maxResults: 25, nextToken: 'next' },
+    ]);
+  });
+
+  it('keeps the cluster and the chosen two items on every page of updates and insights', async () => {
     answer.mockImplementation(({ path }) => ({
       json: path.endsWith('/updates') ? { updateIds: ['u-1'] } : { insights: [{ id: 'i-1', name: 'Skew' }, {}] },
     }));
-    expect(await api.listUpdates(endpoint, 'orders', undefined, signal())).toEqual({ items: ['u-1'] });
-    await api.listUpdates(endpoint, 'orders', 'next', signal());
-    expect(await api.listInsights(endpoint, 'orders', undefined, signal())).toEqual({
+    expect(await api.listUpdates(endpoint, 'orders', undefined, signal(), 2)).toEqual({ items: ['u-1'] });
+    await api.listUpdates(endpoint, 'orders', 'next', signal(), 2);
+    expect(await api.listInsights(endpoint, 'orders', undefined, signal(), 2)).toEqual({
       items: [{ id: 'i-1', name: 'Skew' }],
     });
-    await api.listInsights(endpoint, 'orders', 'next', signal());
+    await api.listInsights(endpoint, 'orders', 'next', signal(), 2);
 
     expect(sent.map(({ path }) => path)).toEqual([
       '/clusters/orders/updates',
