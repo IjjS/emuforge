@@ -1031,8 +1031,23 @@ describe('a read of messages', () => {
 describe('a message’s detail', () => {
   const JSON_BODY = '{"order":1,"items":["a"]}';
 
+  /** A row's message ID cell: the second, after the selection's. */
+  function idCell(row: number) {
+    const cell = table().findBodyCell(row, 2);
+    expect(cell).not.toBeNull();
+    return cell as NonNullable<typeof cell>;
+  }
+
   async function openDetail(id: string) {
-    fireEvent.click(within(table().getElement()).getByText(id));
+    const row = table()
+      .findRows()
+      .findIndex((_, index) => idCell(index + 1).getElement().textContent === id);
+    expect(row).toBeGreaterThanOrEqual(0);
+    const link = idCell(row + 1).findLink();
+    expect(link).not.toBeNull();
+    act(() => {
+      link?.click();
+    });
     return screen.findByRole('heading', { name: `Message ${id}` });
   }
 
@@ -1110,6 +1125,17 @@ describe('a message’s detail', () => {
     expect(PAGE.findToggle()).toBeNull();
     expect(body()).toBe('line one\n  line <b>two</b>');
     expect(document.querySelector('.aws-sqs-message-body b')).toBeNull();
+  });
+
+  it('a FIFO message without a deduplication ID: body, group and sequence number, no "Deduplication ID"', async () => {
+    engine.messages = [wire('f1', 'first of ga', { MessageGroupId: 'ga', SequenceNumber: '42' })];
+    await openQueue(FIFO_CBD);
+    await readMessages();
+    await openDetail('f1');
+
+    expect(body()).toBe('first of ga');
+    expect(details()).toMatchObject({ 'Group ID': 'ga', 'Sequence number': '42' });
+    expect(details()).not.toHaveProperty('Deduplication ID');
   });
 });
 
@@ -1720,5 +1746,47 @@ describe('"Delete queue" (issue 490)', () => {
     expect(text(modal().getElement())).toContain(
       'It is the dead-letter queue of orders. Their redrive policies keep naming it.',
     );
+  });
+
+  async function openDelete(): Promise<string> {
+    fireEvent.click(button('Delete queue'));
+    await waitFor(() => {
+      expect(PAGE.findModal()).not.toBeNull();
+    });
+    return text(modal().getElement());
+  }
+
+  it('the dialog gives the total of the last refresh, with no request on opening', async () => {
+    await openQueue({ name: 'orders', attributes: standard('orders', [1, 1, 2], SIZE) });
+    engine.queues = [{ name: 'orders', attributes: standard('orders', [1, 0, 0], SIZE) }];
+    const sentBefore = engine.sent.length;
+
+    expect(await openDelete()).toContain('At the last refresh, this queue held approximately 4 messages.');
+    expect(engine.sent).toHaveLength(sentBefore);
+    fireEvent.click(within(modal().getElement()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(PAGE.findModal()).toBeNull();
+    });
+
+    fireEvent.click(button('Refresh'));
+    await waitFor(() => {
+      expect(details()).toMatchObject({ Available: '1', 'In flight': '0', Delayed: '0' });
+    });
+    const reopened = await openDelete();
+    expect(reopened).toContain('At the last refresh, this queue held approximately 1 message.');
+    expect(reopened).not.toContain('4 messages');
+  });
+
+  it('a delayed count that is no number → the warning without a total', async () => {
+    await openQueue({
+      name: 'orders',
+      attributes: standard('orders', [2, 1, 0], { ...SIZE, ApproximateNumberOfMessagesDelayed: 'many' }),
+    });
+
+    const shown = await openDelete();
+    expect(shown).toContain(
+      'The queue and every message in it are deleted from the local emulator. This cannot be undone.',
+    );
+    expect(shown).not.toContain('At the last refresh');
   });
 });

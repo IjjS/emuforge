@@ -1,5 +1,12 @@
 import { expect, test } from './support/request-check';
-import { deleteFunctionDirect, iamDirect, lambdaDirect, lambdaTagsDirect, type Direct } from './services/lambda/lambda';
+import {
+  deleteFunctionDirect,
+  iamDirect,
+  lambdaDirect,
+  lambdaTagsDirect,
+  settledFunction,
+  type Direct,
+} from './services/lambda/lambda';
 import { functionTagsDirect, tagFunctionDirect } from './services/lambda/lambda-given';
 import { echoNode, logs, NODE_HANDLER, refusalCode, refused, type Failure } from './services/lambda/lambda-requests';
 import { settings, success } from './services/lambda/lambda-settings';
@@ -50,6 +57,74 @@ test('studio.lambda-request-untag-function', async ({ ctx, studio }) => {
     expect(await functionTagsDirect(ctx, port, arn), state).toEqual(other);
   }
 });
+
+type GeneralEdit = Parameters<Api['updateFunctionConfiguration']>[2];
+const generalEdits: [string, GeneralEdit[]][] = [
+  ['description', [{ description: 'draft' }, { description: '' }]],
+  ['memory', [{ memorySize: 512 }]],
+  ['timeout', [{ timeout: 20 }]],
+  ['description-memory', [{ description: 'draft', memorySize: 512 }]],
+  ['description-timeout', [{ description: 'draft', timeout: 20 }]],
+  ['memory-timeout', [{ memorySize: 512, timeout: 20 }]],
+  ['unchanged', [{}]],
+  ['storage', [{ ephemeralStorage: 2048 }]],
+];
+
+for (const [index, [scenario, edits]] of generalEdits.entries()) {
+  test(`studio.lambda-request-general-${scenario}`, async ({ ctx, studio }) => {
+    const { endpoint, signal } = studio;
+    const api = await studio.load<Api>(modulePath);
+    const port = ctx.emulatorPort;
+    const { seed, name, base } = settings(ctx, port, `st-gen-${index}`);
+    const role = await seed.functionRole();
+    const opening = await seed.function(name, { role, description: 'original', memorySize: 128, timeout: 3 });
+    expect(opening).toMatchObject({ Role: role, Description: 'original', MemorySize: 128, Timeout: 3 });
+    expect(opening.EphemeralStorage).toMatchObject({ Size: expect.any(Number) });
+
+    const external = { MemorySize: 256, Timeout: 15 };
+    success(await lambdaDirect(ctx, port, 'PUT', [...base, 'configuration'], {}, external));
+    const stored = await settledFunction(ctx, port, name, 'changed');
+    expect(stored).toMatchObject({
+      ...external,
+      Description: opening.Description,
+      Role: opening.Role,
+      EphemeralStorage: opening.EphemeralStorage,
+    });
+
+    for (const edit of edits) {
+      const start = studio.requests.length;
+      await api.updateFunctionConfiguration(endpoint, name, edit, signal);
+      if (scenario === 'unchanged') {
+        const path = `/${base.join('/')}/configuration`;
+        const update = studio.requests
+          .slice(start)
+          .find((request) => request.method === 'PUT' && new URL(request.path, request.to).pathname.endsWith(path));
+        expect(update?.status, 'the empty update reached Lambda and succeeded').toBeGreaterThanOrEqual(200);
+        expect(update?.status).toBeLessThan(300);
+      }
+      const after = await settledFunction(ctx, port, name, 'changed');
+      expect(after).toMatchObject({
+        Description: edit.description ?? stored.Description,
+        MemorySize: edit.memorySize ?? stored.MemorySize,
+        Timeout: edit.timeout ?? stored.Timeout,
+        Role: stored.Role,
+        EphemeralStorage:
+          edit.ephemeralStorage === undefined ? stored.EphemeralStorage : { Size: edit.ephemeralStorage },
+      });
+      const read = await api.readFunction(endpoint, name, signal);
+      expect(read).toMatchObject({
+        found: true,
+        function: {
+          memorySize: after.MemorySize,
+          timeout: after.Timeout,
+          role: after.Role,
+          ephemeralStorage: (after.EphemeralStorage as { Size: number }).Size,
+        },
+      });
+      if (read.found) expect(read.function.description).toBe(after.Description || undefined);
+    }
+  });
+}
 
 for (const mode of ['only', 'general-fields']) {
   test(`studio.lambda-request-role-${mode}`, async ({ ctx, studio }) => {

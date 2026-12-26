@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|sqs-create-queue-dead-letter-choices|stale-list
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/services/sqs/pages/create-queue-page.test.tsx
 Issue-Commit: ae76c8b29b482fd7879c99bfbd6b0fa3d522287b
 
 # Ask SQS's dead-letter choices again when the create form's list opens

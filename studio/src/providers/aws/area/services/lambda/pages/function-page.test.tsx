@@ -1,10 +1,10 @@
 import Flashbar from '@cloudscape-design/components/flashbar';
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import createWrapper, { ButtonWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, useSyncExternalStore } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
@@ -16,6 +16,7 @@ import type { CodeTabProps } from '../components/code-tab';
 import type { ConfigurationTabProps } from '../components/configuration-tab';
 import type { TestTabProps } from '../components/test-tab';
 import type { FunctionTab } from '../format';
+import { functionKey } from '../queries';
 import { FunctionPage } from './function-page';
 
 // A function's page rendered inside the area's layout, as Studio's frame renders the area, against a fake engine
@@ -116,6 +117,9 @@ interface FakeFunction {
   environment?: Record<string, string>;
   memorySize?: number;
   timeout?: number;
+  role?: string;
+  subnetIds?: string[];
+  securityGroupIds?: string[];
 }
 
 interface Answer {
@@ -124,7 +128,7 @@ interface Answer {
   headers?: Record<string, string>;
 }
 
-type EngineAnswer = Answer | 'network-error' | Promise<Answer>;
+type EngineAnswer = Answer | 'network-error' | Promise<Answer | 'network-error'>;
 
 interface SentRequest {
   method: string;
@@ -158,10 +162,40 @@ function errorAnswer(status: number, code: string, message: string): Answer {
   };
 }
 
+const roleArn = (name: string) => `arn:aws:iam::000000000000:role/${name}`;
+
+/** The roles, subnets and security groups the General editor chooses from. */
+function choiceAnswer(operation: string | null): string | undefined {
+  switch (operation) {
+    case 'ListRoles': {
+      const policy = JSON.stringify({
+        Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { Service: 'lambda.amazonaws.com' } }],
+      });
+      const roles = ['original', 'next'].map(
+        (name) =>
+          `<member><RoleName>${name}</RoleName><Arn>${roleArn(name)}</Arn><AssumeRolePolicyDocument>${policy}</AssumeRolePolicyDocument></member>`,
+      );
+      return `<ListRolesResponse><ListRolesResult><Roles>${roles.join('')}</Roles><IsTruncated>false</IsTruncated></ListRolesResult></ListRolesResponse>`;
+    }
+    case 'DescribeSubnets': {
+      const subnets = ['subnet-a', 'subnet-b'].map(
+        (id) => `<item><subnetId>${id}</subnetId><vpcId>vpc-a</vpcId></item>`,
+      );
+      return `<DescribeSubnetsResponse><subnetSet>${subnets.join('')}</subnetSet></DescribeSubnetsResponse>`;
+    }
+    case 'DescribeSecurityGroups':
+      return '<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-a</groupId><vpcId>vpc-a</vpcId></item></securityGroupInfo></DescribeSecurityGroupsResponse>';
+    default:
+      return undefined;
+  }
+}
+
 const SIGNED_CODE_URL = 'https://127.0.0.1:9305/code/orders.zip?X-Amz-Signature=signed-code-location';
 const ACCOUNT_ARN = 'arn:aws:lambda:us-east-1:000000000000:function';
 
 class FakeEngine {
+  /** New requests reach no engine. One already held is answered or failed by its case. */
+  down = false;
   /** The functions the emulator holds. */
   functions: FakeFunction[] = [];
   /** Every AWS request, as sent. */
@@ -179,6 +213,7 @@ class FakeEngine {
   /** The answer to `GetFunction`; by default the emulator's. */
   answerFunction: (request: SentRequest) => EngineAnswer = (request) => this.emulator(request);
   answerTags: () => Answer | Promise<Answer> = () => json(200, {});
+  answerConfiguration: () => EngineAnswer = () => json(200, {});
   answerInvoke: (request: SentRequest) => EngineAnswer = (request) => this.emulator(request);
   answerDelete: (request: SentRequest) => Answer | Promise<Answer> = (request) => this.emulator(request);
   answerRelease: (request: SentRequest) => Answer | Promise<Answer> = ({ method, url }) => {
@@ -218,6 +253,10 @@ class FakeEngine {
           Description: fn.description ?? '',
           MemorySize: fn.memorySize,
           Timeout: fn.timeout,
+          ...(fn.role === undefined ? {} : { Role: fn.role }),
+          ...(fn.subnetIds === undefined
+            ? {}
+            : { VpcConfig: { VpcId: 'vpc-a', SubnetIds: fn.subnetIds, SecurityGroupIds: fn.securityGroupIds ?? [] } }),
           PackageType: 'Zip',
           ...(fn.runtime === undefined ? {} : { Runtime: fn.runtime }),
           ...(fn.handler === undefined ? {} : { Handler: fn.handler }),
@@ -282,6 +321,10 @@ class FakeEngine {
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(String(input), init);
     const url = new URL(request.url);
+    if (this.down) {
+      if (request.method === 'GET' && FUNCTION_PATH.test(url.pathname)) this.aws.push({ method: 'GET', url });
+      throw new TypeError('Failed to fetch');
+    }
     if (url.pathname === '/__emuforge/session') {
       this.sessionRequests += 1;
       const answer = await this.answerSession();
@@ -308,7 +351,13 @@ class FakeEngine {
     }
     if (url.pathname === CONFIGURATION_PATH && request.method === 'PUT') {
       this.configurationUpdates.push(await request.json());
-      return Response.json({});
+      const answer = await this.answerConfiguration();
+      if (answer === 'network-error') throw new TypeError('Failed to fetch');
+      return new Response(answer.body, { status: answer.status, headers: answer.headers ?? {} });
+    }
+    if (url.pathname === '/' && request.method === 'POST') {
+      const choices = choiceAnswer(new URLSearchParams(await request.text()).get('Action'));
+      if (choices !== undefined) return new Response(choices, { headers: { 'content-type': 'text/xml' } });
     }
     if (url.pathname === EVENT_SOURCE_PATH || url.pathname.startsWith(`${EVENT_SOURCE_PATH}/`)) {
       // An old read can answer even after the browser has canceled it.
@@ -1303,13 +1352,17 @@ describe('Monitor', () => {
   });
 });
 
-function deferredAnswer() {
-  let resolve!: (answer: Answer) => void;
-  const promise = new Promise<Answer>((done) => {
+function deferred<T>() {
+  let resolve!: (answer: T) => void;
+  const promise = new Promise<T>((done) => {
     resolve = done;
   });
   return { promise, resolve };
 }
+
+const deferredAnswer = () => deferred<Answer>();
+/** Held as `deferredAnswer`, and may fail as a dropped connection does. */
+const deferredEngineAnswer = () => deferred<Answer | 'network-error'>();
 
 describe('Function URL lifecycle', () => {
   const create = 'Create function URL';
@@ -3843,7 +3896,7 @@ describe('the function’s tags alongside changes', () => {
       fireEvent.change(within(dialog).getByRole('textbox', { name: 'Memory (MB)' }), { target: { value: '256' } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
       await waitFor(() => {
-        expect(engine.configurationUpdates).toEqual([{ Description: ORDERS.description, MemorySize: 256, Timeout: 3 }]);
+        expect(engine.configurationUpdates).toEqual([{ MemorySize: 256 }]);
         expect(engine.gets).toHaveLength(2);
         expect(tagReads()).toHaveLength(2);
       });
@@ -3918,6 +3971,488 @@ describe('the function’s tags alongside changes', () => {
       expect(within(tags.getElement()).getByText(/ListTags/)).toBeVisible();
     });
     expect(configurationPairs('General configuration')).toContainEqual(['Memory', '128 MB']);
+  });
+});
+
+const LIVE_REGIONS = '[aria-live], [role="alert"], [role="status"]';
+
+/** Every announcement of a refusal from now on: focus moved to it, or its words added to a live region. */
+function recordRefusals(words: RegExp): () => string[] {
+  const said: string[] = [];
+  const handleFocus = ({ target }: FocusEvent) => {
+    if (target instanceof Element && target.matches('[role="group"]') && words.test(target.textContent)) {
+      said.push('focus');
+    }
+  };
+  const record = (mutations: MutationRecord[]) => {
+    for (const { target, addedNodes } of mutations) {
+      for (const node of addedNodes) {
+        const element = node instanceof Element ? node : null;
+        const live =
+          (target instanceof Element && target.closest(LIVE_REGIONS) !== null) ||
+          element?.matches(LIVE_REGIONS) === true ||
+          (element?.querySelector(LIVE_REGIONS) ?? null) !== null;
+        if (live && words.test(node.textContent ?? '')) said.push('live region');
+      }
+    }
+  };
+  const observer = new MutationObserver(record);
+  observer.observe(document.body, { subtree: true, childList: true });
+  document.addEventListener('focusin', handleFocus);
+  onTestFinished(() => {
+    observer.disconnect();
+    document.removeEventListener('focusin', handleFocus);
+  });
+  return () => {
+    record(observer.takeRecords());
+    return [...said].sort();
+  };
+}
+
+describe('General configuration through an engine outage', () => {
+  const GENERAL = 'Edit general configuration';
+  const CONFIGURED: FakeFunction = {
+    ...withoutUrl(ORDERS),
+    memorySize: 128,
+    timeout: 3,
+    role: roleArn('original'),
+    subnetIds: ['subnet-a'],
+    securityGroupIds: ['sg-a'],
+  };
+  const detailUrl = () => new URL('/2015-03-31/functions/orders', engineOrigin);
+  const currentDetail = () => engine.emulator({ method: 'GET', url: detailUrl() });
+  const descriptionField = (dialog: HTMLElement) => within(dialog).getByRole('textbox', { name: 'Description' });
+  const typeDescription = (dialog: HTMLElement, value: string) =>
+    fireEvent.change(descriptionField(dialog), { target: { value } });
+  const saveButton = (dialog: HTMLElement) =>
+    new ButtonWrapper(within(dialog).getByRole<HTMLButtonElement>('button', { name: /^Sav/ }));
+
+  async function openEditor() {
+    const opener = await screen.findByRole('button', { name: GENERAL });
+    await waitFor(() => expect(opener).not.toHaveAttribute('aria-disabled', 'true'));
+    fireEvent.click(opener);
+    return screen.findByRole('dialog', { name: GENERAL });
+  }
+
+  async function openGeneral() {
+    handed.renderConfiguration = true;
+    engine.functions = [CONFIGURED];
+    const opened = open(`${pagePath('orders')}?tab=configuration`);
+    return { ...opened, dialog: await openEditor() };
+  }
+
+  function formControl(dialog: HTMLElement, label: string) {
+    const control = createWrapper(dialog)
+      .findAllFormFields()
+      .find((entry) => norm(entry.findLabel()?.getElement().textContent) === label)
+      ?.findControl();
+    if (control == null) throw new Error(`Expected the ${label} field`);
+    return control;
+  }
+
+  function loseHealth() {
+    engine.down = true;
+    connection.set({ kind: 'engine-unreachable', checkedAt: Date.now(), lastEmulatorPort: EMULATOR_PORT });
+    expect(document.body).toHaveTextContent(`The EmuForge engine at ${engineOrigin} is not answering`);
+  }
+
+  const engineSilent = () => `The EmuForge engine at ${engineOrigin} is not answering`;
+  const WAIT_FOR_CHECK = 'Wait for a new connection check.';
+  const WAIT_FOR_DETAILS = 'Wait for current function details.';
+  const UPDATING = 'Wait until the function is ready.';
+
+  function expectBlocked(dialog: HTMLElement, reason: string) {
+    const sent = engine.configurationUpdates.length;
+    expect(dialog).toBeVisible();
+    const save = saveButton(dialog).getElement();
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    expect(save).toHaveAccessibleDescription(reason);
+    fireEvent.click(save);
+    expect(engine.configurationUpdates).toHaveLength(sent);
+  }
+
+  /** Saves, fails the request and the health check in the given order, and repeats the failed check. */
+  async function refuseSave(dialog: HTMLElement, expectDraft: () => void, order = 'action first') {
+    const announced = recordRefusals(/did not answer/);
+    const write = deferredEngineAnswer();
+    engine.answerConfiguration = () => write.promise;
+    fireEvent.click(saveButton(dialog).getElement());
+    await waitFor(() => expect(engine.configurationUpdates).toHaveLength(1));
+    if (order === 'health first') {
+      loseHealth();
+      expectDraft();
+    }
+    await act(async () => write.resolve('network-error'));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(`The EmuForge engine at ${engineOrigin} did not answer`);
+    expect(within(alert).getByRole('group')).toHaveFocus();
+    if (order === 'action first') loseHealth();
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    loseHealth();
+    engine.answerConfiguration = () => json(200, {});
+    // The SDK can attempt a failed request more than once.
+    const sent = engine.configurationUpdates.length;
+    const expectKept = (reason: string) => {
+      expect(alert).toBeVisible();
+      expect(cancel).toHaveFocus();
+      expect(announced()).toEqual(['focus', 'live region']);
+      expectDraft();
+      expectBlocked(dialog, reason);
+      expect(engine.configurationUpdates).toHaveLength(sent);
+    };
+    expectKept(engineSilent());
+    return { sent, expectKept };
+  }
+
+  /** The engine answers again with the function's fresh detail held. */
+  async function reconnect(result = connectedResult()) {
+    const detail = deferredEngineAnswer();
+    engine.answerFunction = () => detail.promise;
+    engine.down = false;
+    const reads = engine.gets.length;
+    connection.set(result);
+    await waitFor(() => expect(engine.gets).toHaveLength(reads + 1));
+    return detail;
+  }
+
+  /** Drops the held read's connection and waits until the page's own reading has failed. */
+  async function dropRead(client: QueryClient, detail: ReturnType<typeof deferredEngineAnswer>) {
+    await act(async () => detail.resolve('network-error'));
+    await waitFor(() =>
+      expect(
+        client
+          .getQueryCache()
+          .findAll({ queryKey: functionKey(engineOrigin, 'orders'), type: 'active' })
+          .map(({ state }) => state.status),
+      ).toEqual(['error']),
+    );
+  }
+
+  async function verify(detail: ReturnType<typeof deferredEngineAnswer>, dialog: HTMLElement) {
+    engine.answerFunction = (request) => engine.emulator(request);
+    await act(async () => detail.resolve(currentDetail()));
+    await waitFor(() => expect(saveButton(dialog).isDisabled()).toBe(false));
+  }
+
+  /** Takes the browser offline and back with the engine answering. Save stays blocked until a new verification. */
+  async function interruptBrowser(dialog: HTMLElement, expectKept: (reason: string) => void) {
+    const browserOnline = mockBrowser(false);
+    fireEvent(window, new Event('offline'));
+    expectKept(OFFLINE_DETAIL);
+    browserOnline.mockReturnValue(true);
+    fireEvent(window, new Event('online'));
+    expectKept(WAIT_FOR_CHECK);
+    connection.set(connectedResult());
+    await waitFor(() => expect(saveButton(dialog).isDisabled()).toBe(false));
+  }
+
+  function mockBrowser(online: boolean) {
+    const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+    onTestFinished(() => {
+      browserOnline.mockRestore();
+      act(() => onlineManager.setOnline(true));
+    });
+    return browserOnline;
+  }
+
+  it.each(['action first', 'health first'])(
+    'keeps a refused description and role until the function is ready, %s',
+    async (order) => {
+      const { dialog } = await openGeneral();
+      typeDescription(dialog, 'draft');
+      const role = formControl(dialog, 'Execution role').findSelect();
+      act(() => role?.openDropdown());
+      await waitFor(() => expect(role?.findDropdown().findOptionByValue(roleArn('next'))).toBeTruthy());
+      act(() => role?.selectOptionByValue(roleArn('next')));
+      const expectDraft = () => {
+        expect(descriptionField(dialog)).toHaveValue('draft');
+        expect(role?.findTrigger().getElement()).toHaveTextContent('next');
+      };
+      const { sent, expectKept } = await refuseSave(dialog, expectDraft, order);
+
+      const updating = await reconnect();
+      expectKept(WAIT_FOR_DETAILS);
+      const settled = deferredEngineAnswer();
+      engine.functions = [{ ...CONFIGURED, moments: [{ state: 'Active', lastUpdateStatus: 'InProgress' }] }];
+      engine.answerFunction = () => settled.promise;
+      const reads = engine.gets.length;
+      await act(async () => updating.resolve(currentDetail()));
+      await waitFor(() => expect(description()).toContain('Being updated'));
+      expectKept(UPDATING);
+      await waitFor(() => expect(engine.gets).toHaveLength(reads + 1));
+      expectKept(UPDATING);
+      engine.functions = [CONFIGURED];
+      await verify(settled, dialog);
+      await interruptBrowser(dialog, expectKept);
+      expectDraft();
+      expect(engine.configurationUpdates).toHaveLength(sent);
+
+      fireEvent.click(saveButton(dialog).getElement());
+      await waitFor(() => expect(flashTexts()).toContain('General configuration of orders saved.'));
+      expect(engine.configurationUpdates).toHaveLength(sent + 1);
+      expect(engine.configurationUpdates.at(-1)).toEqual({ Description: 'draft', Role: roleArn('next') });
+      expect(dialog).not.toBeInTheDocument();
+    },
+  );
+
+  it('keeps network choices that were not submitted and then sends only the network', async () => {
+    const { dialog } = await openGeneral();
+    const subnets = formControl(dialog, 'Subnets').findMultiselect();
+    act(() => subnets?.openDropdown());
+    await waitFor(() => expect(subnets?.findDropdown().findOptionByValue('subnet-b')).toBeTruthy());
+    act(() => subnets?.selectOptionByValue('subnet-b'));
+    act(() => subnets?.closeDropdown());
+    const expectDraft = () => {
+      expect(subnets?.findTokens().map((token) => norm(token.findLabel().getElement().textContent))).toEqual([
+        'subnet-a',
+        'subnet-b',
+      ]);
+      expect(descriptionField(dialog)).toHaveValue(CONFIGURED.description);
+      expect(within(dialog).getByRole('textbox', { name: 'Memory (MB)' })).toHaveValue('128');
+      expect(within(dialog).queryByText(/did not answer/, { selector: '[role="alert"] *' })).toBeNull();
+    };
+    loseHealth();
+    expectDraft();
+    expectBlocked(dialog, engineSilent());
+    const detail = await reconnect();
+    expectDraft();
+    expectBlocked(dialog, WAIT_FOR_DETAILS);
+    engine.functions = [{ ...CONFIGURED, memorySize: 256 }];
+    await verify(detail, dialog);
+    await interruptBrowser(dialog, (reason) => {
+      expectDraft();
+      expectBlocked(dialog, reason);
+    });
+    expectDraft();
+    expect(engine.configurationUpdates).toEqual([]);
+
+    fireEvent.click(saveButton(dialog).getElement());
+    await waitFor(() => expect(flashTexts()).toContain('General configuration of orders saved.'));
+    expect(engine.configurationUpdates).toEqual([
+      { VpcConfig: { SubnetIds: ['subnet-a', 'subnet-b'], SecurityGroupIds: ['sg-a'] } },
+    ]);
+  });
+
+  it.each(['a browser reconnect', 'an engine outage', 'a recovery awaiting the function'])(
+    'does not send a Save held back before %s',
+    async (change) => {
+      const { dialog, client } = await openGeneral();
+      const browserOnline = mockBrowser(true);
+      typeDescription(dialog, 'draft');
+      // Model the queue pausing before the page receives its browser event.
+      act(() => onlineManager.setOnline(false));
+      fireEvent.click(saveButton(dialog).getElement());
+      await waitFor(() => expect(client.getMutationCache().getAll()[0]?.state.isPaused).toBe(true));
+      const queued = client.getMutationCache().getAll()[0];
+      expect(engine.configurationUpdates).toEqual([]);
+
+      const detail = deferredEngineAnswer();
+      const reads = engine.gets.length;
+      engine.answerFunction = () => detail.promise;
+      const resume = () =>
+        act(async () => {
+          onlineManager.setOnline(true);
+          await client.resumePausedMutations();
+        });
+      if (change === 'a browser reconnect') {
+        browserOnline.mockReturnValue(false);
+        fireEvent(window, new Event('offline'));
+        browserOnline.mockReturnValue(true);
+        fireEvent(window, new Event('online'));
+        await resume();
+      } else {
+        connection.set({ kind: 'engine-unreachable', checkedAt: Date.now(), lastEmulatorPort: EMULATOR_PORT });
+        if (change === 'an engine outage') await resume();
+      }
+      connection.set(connectedResult());
+      if (change === 'a recovery awaiting the function') await resume();
+      await waitFor(() => expect(engine.gets).toHaveLength(reads + 1));
+      await waitFor(() => expect(queued?.state.status).toBe('error'));
+      expect(queued?.state.error).toMatchObject({ name: 'AbortError' });
+      const alert = await within(dialog).findByRole('alert');
+      expect(within(alert).getByRole('group')).toHaveFocus();
+      expect(descriptionField(dialog)).toHaveValue('draft');
+      expectBlocked(dialog, WAIT_FOR_DETAILS);
+      await verify(detail, dialog);
+      expect(descriptionField(dialog)).toHaveValue('draft');
+      expect(engine.configurationUpdates).toEqual([]);
+
+      fireEvent.click(saveButton(dialog).getElement());
+      await waitFor(() => expect(flashTexts()).toContain('General configuration of orders saved.'));
+      expect(engine.configurationUpdates).toEqual([{ Description: 'draft' }]);
+    },
+  );
+
+  it('shows the refusal of a Save sent before the browser went offline', async () => {
+    const { dialog } = await openGeneral();
+    const browserOnline = mockBrowser(true);
+    typeDescription(dialog, 'draft');
+    const write = deferredEngineAnswer();
+    engine.answerConfiguration = () => write.promise;
+    fireEvent.click(saveButton(dialog).getElement());
+    await waitFor(() => expect(engine.configurationUpdates).toHaveLength(1));
+    browserOnline.mockReturnValue(false);
+    fireEvent(window, new Event('offline'));
+    await act(async () => write.resolve(errorAnswer(400, 'InvalidParameterValueException', 'refused by the emulator')));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('refused by the emulator');
+    expect(within(alert).getByRole('group')).toHaveFocus();
+    expect(descriptionField(dialog)).toHaveValue('draft');
+    expectBlocked(dialog, OFFLINE_DETAIL);
+    expect(flashTexts()).toEqual([]);
+  });
+
+  it('closes with Escape while the engine is unreachable and stays closed after recovery', async () => {
+    const { dialog } = await openGeneral();
+    typeDescription(dialog, 'draft');
+    const { sent } = await refuseSave(dialog, () => expect(descriptionField(dialog)).toHaveValue('draft'));
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: GENERAL })).toHaveFocus();
+    loseHealth();
+    const detail = await reconnect();
+    engine.answerFunction = (request) => engine.emulator(request);
+    await act(async () => detail.resolve(currentDetail()));
+    const again = await openEditor();
+    expect(descriptionField(again)).toHaveValue(CONFIGURED.description);
+    expect(within(again).queryByRole('alert')).toBeNull();
+    expect(engine.configurationUpdates).toHaveLength(sent);
+  });
+
+  it.each(['Cancel', 'Close', 'Escape'])('gives the outage as the reason on the opener after %s', async (exit) => {
+    const { dialog } = await openGeneral();
+    loseHealth();
+    if (exit === 'Escape') {
+      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
+    } else {
+      fireEvent.click(within(dialog).getByRole('button', { name: exit }));
+    }
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    const opener = screen.getByRole('button', { name: GENERAL });
+    expect(opener).toHaveFocus();
+    expect(opener).toHaveAttribute('aria-disabled', 'true');
+    expect(opener).toHaveAccessibleDescription(engineSilent());
+    const variables = screen.getByRole('button', { name: 'Edit environment variables' });
+    expect(variables).toHaveAttribute('aria-disabled', 'true');
+    act(() => variables.focus());
+    expect(variables).toHaveAccessibleDescription(UPDATING);
+    expect(engine.configurationUpdates).toEqual([]);
+  });
+
+  it('keeps the draft when an outstanding detail read fails, and offers Retry once dismissed', async () => {
+    const { dialog, client } = await openGeneral();
+    typeDescription(dialog, 'draft');
+    // A browser reconnect rereads the function while its editor stays open.
+    fireEvent(window, new Event('offline'));
+    fireEvent(window, new Event('online'));
+    const outstanding = await reconnect();
+    loseHealth();
+    await dropRead(client, outstanding);
+    expect(descriptionField(dialog)).toHaveValue('draft');
+    expectBlocked(dialog, engineSilent());
+
+    const next = await reconnect();
+    expectBlocked(dialog, WAIT_FOR_DETAILS);
+    engine.down = true;
+    await dropRead(client, next);
+    expect(descriptionField(dialog)).toHaveValue('draft');
+    expectBlocked(dialog, `The EmuForge engine at ${engineOrigin} did not answer`);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(within(header()).getByRole('button', { name: 'Refresh' })).toHaveFocus();
+    expect(tabs()).toBeNull();
+    expect(document.body).toHaveTextContent(`The EmuForge engine at ${engineOrigin} did not answer`);
+    engine.down = false;
+    engine.answerFunction = (request) => engine.emulator(request);
+    fireEvent.click(retry);
+    expect(descriptionField(await openEditor())).toHaveValue(CONFIGURED.description);
+    expect(engine.configurationUpdates).toEqual([]);
+  });
+
+  it('keeps a refused draft blocked when another outage interrupts verification', async () => {
+    const { dialog, client } = await openGeneral();
+    typeDescription(dialog, 'draft');
+    const { sent, expectKept } = await refuseSave(dialog, () => expect(descriptionField(dialog)).toHaveValue('draft'));
+    const interrupted = await reconnect();
+    expectKept(WAIT_FOR_DETAILS);
+    loseHealth();
+    await dropRead(client, interrupted);
+    expectKept(engineSilent());
+    const detail = await reconnect();
+    expectKept(WAIT_FOR_DETAILS);
+    await verify(detail, dialog);
+    expect(descriptionField(dialog)).toHaveValue('draft');
+    expect(engine.configurationUpdates).toHaveLength(sent);
+  });
+
+  it.each([
+    { answer: 'a missing function', shown: 'Function not found', retry: false },
+    { answer: 'access denied', shown: 'Access denied', retry: true },
+  ])('replaces the dialog when recovery reads $answer', async ({ shown, retry }) => {
+    const { dialog } = await openGeneral();
+    typeDescription(dialog, 'draft');
+    await refuseSave(dialog, () => expect(descriptionField(dialog)).toHaveValue('draft'));
+    const detail = await reconnect();
+    if (!retry) engine.functions = [];
+    await act(async () =>
+      detail.resolve(retry ? errorAnswer(403, 'AccessDeniedException', 'may not read') : currentDetail()),
+    );
+    await waitFor(() => expect(screen.getAllByText(shown).length).toBeGreaterThan(0));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(tabs()).toBeNull();
+    expect(screen.queryAllByRole('button', { name: 'Retry' })).toHaveLength(retry ? 1 : 0);
+  });
+
+  it('carries no draft or late refusal to another function', async () => {
+    const { dialog, router } = await openGeneral();
+    engine.functions = [CONFIGURED, { ...CONFIGURED, name: 'invoices', description: 'Sends the invoices' }];
+    const write = deferredEngineAnswer();
+    engine.answerConfiguration = () => write.promise;
+    typeDescription(dialog, 'draft');
+    fireEvent.click(saveButton(dialog).getElement());
+    await waitFor(() => expect(engine.configurationUpdates).toHaveLength(1));
+    await act(() => router.navigate(`${pagePath('invoices')}?tab=configuration`));
+    const next = await openEditor();
+    await act(async () => write.resolve(errorAnswer(400, 'InvalidParameterValueException', 'late refusal')));
+    expect(dialog).not.toBeInTheDocument();
+    expect(descriptionField(next)).toHaveValue('Sends the invoices');
+    expect(document.body).not.toHaveTextContent('late refusal');
+    expect(flashTexts()).toEqual([]);
+    expect(engine.configurationUpdates).toHaveLength(1);
+  });
+
+  it.each(['engine address', 'emulator'])('starts again when the %s changes with a refused draft', async (change) => {
+    const { dialog } = await openGeneral();
+    typeDescription(dialog, 'draft');
+    const { sent } = await refuseSave(dialog, () => expect(descriptionField(dialog)).toHaveValue('draft'));
+    const earlier = await reconnect();
+    engine.functions = [{ ...CONFIGURED, description: 'On the other target' }];
+    engine.answerFunction = (request) => engine.emulator(request);
+    if (change === 'emulator') {
+      connection.set({
+        kind: 'connected',
+        checkedAt: Date.now(),
+        emulator: { port: EMULATOR_PORT + 1, endpoint: `https://127.0.0.1:${String(EMULATOR_PORT + 1)}` },
+      });
+    } else {
+      nextPort += 1;
+      engineOrigin = engineEndpoint(nextPort);
+      connection.value = { ...connection.value, engineOrigin };
+      connection.set(connectedResult());
+    }
+    expect(dialog).not.toBeInTheDocument();
+    await waitFor(() => expect(value('Description')).toBe('On the other target'));
+    engine.functions = [{ ...CONFIGURED, description: 'Late detail' }];
+    await act(async () => earlier.resolve(currentDetail()));
+    expect(value('Description')).toBe('On the other target');
+    const next = await openEditor();
+    expect(descriptionField(next)).toHaveValue('On the other target');
+    expect(within(next).queryByRole('alert')).toBeNull();
+    expect(engine.configurationUpdates).toHaveLength(sent);
+    expect(flashTexts()).toEqual([]);
   });
 });
 

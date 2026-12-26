@@ -11,13 +11,13 @@ import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { EnvironmentVariable, LambdaFunction } from '../api';
+import { useReportEditor } from '../configuration-drafts';
 import { NOT_READY } from '../configuration-form';
 import { memoryText, NONE, timeoutText } from '../format';
 import type { useAsyncInvocation, useFunctionConcurrency, useFunctionTags } from '../queries';
 import { AsyncInvocationSection } from './async-invocation-section';
 import { FunctionConcurrency } from './concurrency-section';
-import { EditGeneralDialog } from './edit-general-dialog';
-import type { EditDialogProps } from './edit-runtime-dialog';
+import { EditGeneralDialog, type EditGeneralDialogProps } from './edit-general-dialog';
 import { EditVariablesDialog } from './edit-variables-dialog';
 import { FunctionTags } from './function-sections';
 import { FunctionLayers, type FunctionLayerChanges } from './function-layers';
@@ -36,11 +36,22 @@ export interface ConfigurationTabProps {
   /** False while the function is being created or updated: an action that changes it is unavailable. */
   ready: boolean;
   verified?: boolean;
+  /** Why the function is not verified, for an open editor's blocked action. */
+  unverifiedReason?: string | undefined;
   urlChanges: FunctionUrlChanges;
   tags: ReturnType<typeof useFunctionTags>;
   concurrency?: ReturnType<typeof useFunctionConcurrency> | undefined;
   asyncInvocation?: ReturnType<typeof useAsyncInvocation> | undefined;
   layerChanges?: FunctionLayerChanges | undefined;
+  /**
+   * The connection session. The editors of variables and the function URL start again with a new one. The General and
+   * tag editors stay, and send nothing submitted in an earlier one.
+   */
+  session?: string | undefined;
+  /** Told while a General, tag, concurrency or asynchronous invocation editor is open. */
+  onEditorChange?: ((open: boolean) => void) | undefined;
+  /** Told the section's heading when a tag, concurrency or asynchronous invocation editor is dismissed. */
+  onEditorDismiss?: ((heading: HTMLElement | null) => void) | undefined;
 }
 
 const EXECUTION_ROLE = 'Execution role';
@@ -50,6 +61,9 @@ interface SectionProps {
   name: string;
   connection: AreaConnection;
   ready: boolean;
+  unavailableReason?: string | undefined;
+  session?: string | undefined;
+  onEditorChange?: ((open: boolean) => void) | undefined;
 }
 
 /**
@@ -57,19 +71,20 @@ interface SectionProps {
  * and focus goes back to "Edit" when it closes.
  */
 function useEdit(
-  { fn, name, connection, ready }: SectionProps,
+  { fn, name, connection, ready, unavailableReason, session, onEditorChange }: SectionProps,
   section: string,
-  Dialog: (props: EditDialogProps) => ReactNode,
+  Dialog: (props: EditGeneralDialogProps) => ReactNode,
 ): { button: ReactNode; dialog: ReactNode } {
   const [editing, setEditing] = useState(false);
   const edit = useRef<ButtonProps.Ref>(null);
+  useReportEditor(editing, onEditorChange);
   return {
     button: (
       <Button
         ref={edit}
         ariaLabel={`Edit ${section}`}
         disabled={!ready}
-        disabledReason={NOT_READY}
+        disabledReason={unavailableReason ?? NOT_READY}
         onClick={() => {
           setEditing(true);
         }}
@@ -84,6 +99,8 @@ function useEdit(
         engineOrigin={connection.engineOrigin}
         connection={connection}
         ready={ready}
+        unavailableReason={unavailableReason}
+        session={session}
         onClose={() => {
           setEditing(false);
           edit.current?.focus();
@@ -171,13 +188,28 @@ function EnvironmentVariables(props: SectionProps) {
 }
 
 /** The function’s Configuration sections, in display order. */
-export function ConfigurationTab({ verified = true, ...props }: ConfigurationTabProps) {
+export function ConfigurationTab({
+  verified = true,
+  unverifiedReason,
+  session,
+  onEditorChange,
+  onEditorDismiss,
+  ...props
+}: ConfigurationTabProps) {
   const ready = props.ready && verified;
+  const unavailableReason = unverifiedReason ?? (ready ? undefined : NOT_READY);
   return (
     <SpaceBetween size="l">
-      <GeneralConfiguration {...props} ready={ready} />
-      <EnvironmentVariables {...props} ready={ready} />
+      <GeneralConfiguration
+        {...props}
+        ready={ready}
+        unavailableReason={unavailableReason}
+        session={session}
+        onEditorChange={onEditorChange}
+      />
+      <EnvironmentVariables key={`variables ${session}`} {...props} ready={ready} />
       <FunctionUrlActions
+        key={`url ${session}`}
         url={props.fn.url}
         name={props.name}
         engineOrigin={props.connection.engineOrigin}
@@ -196,13 +228,20 @@ export function ConfigurationTab({ verified = true, ...props }: ConfigurationTab
         name={props.name}
         arn={props.fn.arn}
         verified={verified}
+        unverifiedReason={unverifiedReason}
+        session={session}
+        onEditorChange={onEditorChange}
+        onEditorDismiss={onEditorDismiss}
       />
       {props.concurrency !== undefined && (
         <FunctionConcurrency
           name={props.name}
           connection={props.connection}
           ready={ready}
+          unavailableReason={unavailableReason}
           reading={props.concurrency}
+          onEditorChange={onEditorChange}
+          onEditorDismiss={onEditorDismiss}
         />
       )}
       {props.asyncInvocation !== undefined && (
@@ -210,7 +249,10 @@ export function ConfigurationTab({ verified = true, ...props }: ConfigurationTab
           name={props.name}
           connection={props.connection}
           ready={ready}
+          unavailableReason={unavailableReason}
           reading={props.asyncInvocation}
+          onEditorChange={onEditorChange}
+          onEditorDismiss={onEditorDismiss}
         />
       )}
     </SpaceBetween>

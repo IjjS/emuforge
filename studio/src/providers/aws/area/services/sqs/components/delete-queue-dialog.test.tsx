@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -28,6 +29,7 @@ function open(overrides: Partial<DeleteQueueDialogProps> = {}) {
     visible: true,
     name: 'orders',
     sources: [],
+    counts: undefined,
     pending: false,
     onConfirm,
     onDismiss,
@@ -41,6 +43,15 @@ const text = (element: Element) => (element.textContent ?? '').replace(/\s+/g, '
 
 function deleteButton(dialog: HTMLElement): HTMLButtonElement {
   return within(dialog).getByRole('button', { name: 'Delete' });
+}
+
+/** The header's and the content's text of the open modal, found with Cloudscape's test utils. */
+async function shownModal(): Promise<{ header: string; content: string }> {
+  return waitFor(() => {
+    const modal = createWrapper(document.body).findModal();
+    if (!modal?.isVisible()) throw new Error('Expected an open modal');
+    return { header: text(modal.findHeader().getElement()), content: text(modal.findContent().getElement()) };
+  });
 }
 
 describe('the delete dialog of a queue', () => {
@@ -79,6 +90,45 @@ describe('the delete dialog of a queue', () => {
     const unknown = await screen.findByRole('dialog');
     expect(text(unknown)).not.toContain('dead-letter queue of');
     expect(text(unknown)).toContain(BODY);
+  });
+
+  it('2 available, 1 in flight, 3 delayed and a source: the total of 6 once, beside the source sentence and the warning', async () => {
+    open({ counts: { available: 2, inFlight: 1, delayed: 3 }, sources: ['a'] });
+    const { header, content } = await shownModal();
+
+    expect(header).toBe('Delete orders?');
+    expect(content.split('At the last refresh, this queue held approximately 6 messages.')).toHaveLength(2);
+    expect(content.split('At the last refresh')).toHaveLength(2);
+    expect(content).toContain('It is the dead-letter queue of a. Their redrive policies keep naming it.');
+    expect(content).toContain(BODY);
+  });
+
+  it.each([
+    ['delayed', { available: 0, inFlight: 0, delayed: 1 }],
+    ['in flight', { available: 0, inFlight: 1, delayed: 0 }],
+  ])('one message only, %s, sources unknown: "approximately 1 message."', async (_, counts) => {
+    open({ counts, sources: undefined });
+    const { header, content } = await shownModal();
+
+    expect(header).toBe('Delete orders?');
+    expect(content).toContain('At the last refresh, this queue held approximately 1 message.');
+    expect(content).toContain(BODY);
+  });
+
+  it.each([
+    ['three zeros', { available: 0, inFlight: 0, delayed: 0 }],
+    ['available missing', { inFlight: 1, delayed: 3 }],
+    ['in flight missing', { available: 2, delayed: 3 }],
+    ['delayed missing', { available: 2, inFlight: 1 }],
+  ])('%s: the warning and the sources without any estimate', async (_, counts) => {
+    open({ counts, sources: ['a'] });
+    const { header, content } = await shownModal();
+
+    expect(header).toBe('Delete orders?');
+    expect(content).toContain(BODY);
+    expect(content).toContain('It is the dead-letter queue of a.');
+    expect(content).not.toContain('At the last refresh');
+    expect(content).not.toContain('approximately');
   });
 
   it('pending: neither button acts and the dialog stays', async () => {

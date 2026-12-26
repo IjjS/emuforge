@@ -5,11 +5,12 @@ import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
+import { useReportEditor } from '../configuration-drafts';
 import { useReadAgain, type useFunctionConcurrency } from '../queries';
 import {
   ConcurrencyDialog,
@@ -25,16 +26,40 @@ interface FunctionConcurrencyProps {
   name: string;
   connection: AreaConnection;
   ready: boolean;
+  /** Why the function cannot be changed while not `ready`. */
+  unavailableReason?: string | undefined;
   reading: ReturnType<typeof useFunctionConcurrency>;
+  onEditorChange?: ((open: boolean) => void) | undefined;
+  /** Told the section's heading when its editor is dismissed without a save. */
+  onEditorDismiss?: ((heading: HTMLElement | null) => void) | undefined;
 }
 
-export function FunctionConcurrency({ name, connection, ready, reading }: FunctionConcurrencyProps) {
+const LOADING = 'Loading reserved concurrency…';
+
+export function FunctionConcurrency({
+  name,
+  connection,
+  ready,
+  unavailableReason,
+  reading,
+  onEditorChange,
+  onEditorDismiss,
+}: FunctionConcurrencyProps) {
   const { reservation, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
   const available =
     ready && connection.result?.kind === 'connected' && !loading && failure === undefined && reservation !== undefined;
   const [action, setAction] = useState<ConcurrencyAction>();
+  useReportEditor(action !== undefined, onEditorChange);
+  const heading = useRef<HTMLSpanElement>(null);
   const [unavailable, setUnavailable] = useState<Partial<Record<ConcurrencyAction['kind'], true>>>({});
+  const sectionReason = loading
+    ? LOADING
+    : failure === undefined
+      ? undefined
+      : failure.kind === 'not-implemented'
+        ? CONCURRENCY_UNAVAILABLE
+        : 'Could not load reserved concurrency.';
   const flash = usePageFlash();
   const reread = useReadAgain(endpoint, name, true);
 
@@ -66,12 +91,14 @@ export function FunctionConcurrency({ name, connection, ready, reading }: Functi
             )
           }
         >
-          Reserved concurrency
+          <span ref={heading} tabIndex={-1}>
+            Reserved concurrency
+          </span>
         </Header>
       }
     >
       {loading ? (
-        <StatusIndicator type="loading">Loading reserved concurrency…</StatusIndicator>
+        <StatusIndicator type="loading">{LOADING}</StatusIndicator>
       ) : failure !== undefined ? (
         <ConcurrencyFailure failure={failure} endpoint={endpoint} onRetry={() => void refresh()} />
       ) : (
@@ -95,7 +122,12 @@ export function FunctionConcurrency({ name, connection, ready, reading }: Functi
           name={name}
           endpoint={endpoint}
           available={available}
-          onClose={() => setAction(undefined)}
+          unavailableReason={unavailableReason ?? sectionReason}
+          result={connection.result}
+          onClose={() => {
+            setAction(undefined);
+            onEditorDismiss?.(heading.current);
+          }}
           onUnavailable={(kind) => setUnavailable((current) => ({ ...current, [kind]: true }))}
           onSaved={(message) => {
             setAction(undefined);

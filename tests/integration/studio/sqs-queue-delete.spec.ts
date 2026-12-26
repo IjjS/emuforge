@@ -2,7 +2,7 @@
 // engine and emulator (test-criteria.md, issue 490).
 //
 // `studio.sqs-delete-queue-from-the-list`, `studio.sqs-delete-dead-letter-queue-from-its-page`,
-// `studio.sqs-delete-queue-already-gone`.
+// `studio.sqs-delete-queue-already-gone`, and the last message count before deletion (issue 505).
 //
 // Each check names its queues with its own prefix `<p>` and deletes every queue under it when it ends (`SqsSeeded`).
 // What the emulator holds afterwards is read directly. Words, direct calls and readers: `services/sqs/sqs.ts`.
@@ -10,7 +10,7 @@
 import { expect, startStack, test } from './support';
 import { ACTION, addressOf, heading } from './support/frame';
 import { Lines } from './support/lines';
-import { checkPrefix } from './support/service-screens';
+import { checkPrefix, modalContent, modalDialog } from './support/service-screens';
 import {
   answered,
   attributesDirect,
@@ -35,6 +35,7 @@ import {
   queueNamesDirect,
   queuePath,
   queueRadio,
+  queueScreen,
   QUEUES_PATH,
   searchQueues,
   sqsOk,
@@ -140,4 +141,48 @@ test('studio.sqs-delete-queue-already-gone', async ({ ctx, page }) => {
   );
 
   lines.end();
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+
+test('studio.sqs-delete-dialog-shows-last-message-count', async ({ ctx, page }) => {
+  const { emulatorPort: port } = await startStack(ctx);
+  const prefix = checkPrefix(ctx, 'd-count');
+  const seeded = new SqsSeeded(ctx, port, prefix);
+  const orders = await seeded.queue(`${prefix}-orders`);
+  const screen = queueScreen(page);
+  const dialog = modalDialog(page);
+  const body = modalContent(page);
+  const warning = 'The queue and every message in it are deleted from the local emulator. This cannot be undone.';
+
+  async function openDelete(counts: Awaited<ReturnType<typeof countsDirect>>) {
+    await expectValue(page, 'Available', String(counts.available));
+    await expectValue(page, 'In flight', String(counts.inFlight));
+    await expectValue(page, 'Delayed', String(counts.delayed));
+    await screen.main.getByRole('button', { name: DELETE_QUEUE }).click(ACTION);
+    await expect(dialog).toBeVisible();
+    await expect(body).toContainText(warning);
+  }
+
+  async function cancel() {
+    await dialog.getByRole('button', { name: 'Cancel' }).click(ACTION);
+    await expect(dialog).toBeHidden();
+  }
+
+  const empty = await countsDirect(ctx, port, orders.url);
+  expect(empty).toEqual({ available: 0, inFlight: 0, delayed: 0 });
+  await open(page, queuePath(orders.name), orders.name);
+  await openDelete(empty);
+  await expect(body).not.toContainText('At the last refresh');
+  await cancel();
+
+  await seeded.messages(orders, 3);
+  const filled = await countsDirect(ctx, port, orders.url);
+  const total = filled.available + filled.inFlight + filled.delayed;
+  expect(total).toBe(3);
+  await screen.refresh.click(ACTION);
+  await openDelete(filled);
+  await expect(body).toContainText(`At the last refresh, this queue held approximately ${total} messages.`);
+  await cancel();
+  expect(await countsDirect(ctx, port, orders.url)).toEqual(filled);
 });
