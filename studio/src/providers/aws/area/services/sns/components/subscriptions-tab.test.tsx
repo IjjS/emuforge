@@ -1515,4 +1515,176 @@ describe('the selected subscription settings', () => {
       }
     },
   );
+
+  describe('while the same topic is read again', () => {
+    const OTHER_ARN = 'arn:aws:sns:us-east-1:000000000000:invoices';
+    const pathOf = (arn: string) => `/aws/sns/topics/topic/${encodeURIComponent(arn)}`;
+    const topicRead = (confirmed: number, arn = TOPIC_ARN): api.TopicRead => ({
+      found: true,
+      topic: { arn, fifo: false, contentBasedDeduplication: false, confirmed, pending: 0 },
+    });
+    const refused = (operation: string) =>
+      new RequestError({ kind: 'other', operation, code: 'InternalError', message: 'it broke' });
+    const reads = [api.getTopic, api.listSubscriptions, api.readDelivery, api.getSubscriptionSettings];
+    const readCounts = () => reads.map((read) => vi.mocked(read).mock.calls.length);
+
+    function topicRefresh() {
+      const button = PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton();
+      if (!button) {
+        throw new Error('Missing the topic Refresh button');
+      }
+      expect(button.getElement()).toHaveAccessibleName('Refresh');
+      return button;
+    }
+
+    function topicStatus() {
+      return PAGE.findContentLayout()
+        ?.findContent()
+        ?.findAllStatusIndicators()
+        .map((indicator) => text(indicator.getElement()));
+    }
+
+    function trigger(how: 'Refresh' | 'reconnect') {
+      if (how === 'Refresh') {
+        topicRefresh().click();
+      } else {
+        connection.set(notStartedResult());
+        connection.set(connectedResult());
+      }
+    }
+
+    function expectKept() {
+      expect(PAGE.findTabs()).not.toBeNull();
+      expect(rowSelection(2)?.getElement()).toBeChecked();
+      expectOpenEditor();
+      expect(editor()?.findContent().find('.aws-area-value-address')?.getElement().textContent).toBe(second.arn);
+      expectPolicy(replacement);
+    }
+
+    /** The second subscription selected, its settings open and an unsaved filter policy typed. */
+    async function openDraft() {
+      vi.mocked(api.getTopic).mockReset().mockResolvedValue(topicRead(2));
+      holdSubscriptions({ '': { subscriptions: [first, second] } });
+      holdDeliveries({});
+      vi.mocked(api.getSubscriptionSettings).mockReset().mockResolvedValue({ FilterPolicy: policy });
+      const router = open();
+      await waitFor(() => expect(rowSelection(2)?.getElement()).toBeVisible());
+      openSettings(2);
+      await waitFor(() => expectPolicy(policy));
+      fireEvent.change(policyTextarea() as HTMLTextAreaElement, { target: { value: replacement } });
+      expectKept();
+      await waitFor(() => expect(topicRefresh().findLoadingIndicator()).toBeNull());
+      return router;
+    }
+
+    it.each(['Refresh', 'reconnect'] as const)(
+      '%s → the selection, the open settings and the typed policy stay, the button is busy, and everything shown is read afresh',
+      async (how) => {
+        await openDraft();
+        const before = readCounts();
+        const counts = hold<api.TopicRead>();
+        const list = hold<api.SubscriptionPage>();
+        const settings = hold<api.SubscriptionSettingsAttributes>();
+        // The page's own read of the topic, and the open settings' read of its type.
+        vi.mocked(api.getTopic).mockReturnValue(counts.promise);
+        vi.mocked(api.listSubscriptions).mockReturnValue(list.promise);
+        vi.mocked(api.getSubscriptionSettings).mockReturnValue(settings.promise);
+        holdDeliveries({ [queueArn('jobs')]: { kind: 'allowed' }, [queueArn('archive')]: { kind: 'allowed' } });
+
+        trigger(how);
+        await waitFor(() => {
+          expect(readCounts()).toEqual(before.map((count, index) => count + (index === 0 || index === 2 ? 2 : 1)));
+        });
+        expect(topicRefresh().findLoadingIndicator()).not.toBeNull();
+        expect(topicStatus()).not.toContain('Loading topic');
+        expectKept();
+        topicRefresh().click();
+        expect(vi.mocked(api.getTopic).mock.calls.length).toBe((before[0] ?? 0) + 2);
+
+        await act(async () => {
+          counts.resolve(topicRead(3));
+          list.resolve({ subscriptions: [sqs('new'), second] });
+          settings.resolve({ FilterPolicy: '{"color":["green"]}' });
+        });
+        await expectText('3 confirmed, 0 pending');
+        await expectRows([
+          ['sqs', queueArn('new'), 'Confirmed', 'No permission'],
+          ['sqs', queueArn('archive'), 'Confirmed', 'Allowed'],
+        ]);
+        await waitFor(() => expect(topicRefresh().findLoadingIndicator()).toBeNull());
+        expect(editor()?.findContent().getElement()).toHaveTextContent('{"color":["green"]}');
+        expectKept();
+      },
+    );
+
+    it('reconnected after a refused list → the list is read again with the selection and the typed policy kept', async () => {
+      await openDraft();
+      vi.mocked(api.listSubscriptions).mockRejectedValue(refused('ListSubscriptionsByTopic'));
+      topicRefresh().click();
+      await waitFor(() => expect(table().findEmptySlot()?.findButton()?.getElement()).toHaveTextContent('Retry'));
+      holdSubscriptions({ '': { subscriptions: [first, second] } });
+      trigger('reconnect');
+      await waitFor(() => expect(rowSelection(2)?.getElement()).toBeVisible());
+      expectKept();
+    });
+
+    it.each(['Refresh', 'reconnect'] as const)(
+      '%s finds the selected subscription gone → its selection and settings go, the tabs stay',
+      async (how) => {
+        await openDraft();
+        holdSubscriptions({ '': { subscriptions: [first] } });
+        trigger(how);
+        await waitFor(() => expect(editor()).toBeNull());
+        expect(table().findRows()).toHaveLength(1);
+        expect(rowSelection(1)?.getElement()).not.toBeChecked();
+        expect(isDisabled(action('Subscription settings'))).toBe(true);
+      },
+    );
+
+    it.each(['Refresh', 'reconnect'] as const)(
+      '%s refused → the failure in place of the tabs; "Retry" shows "Loading topic", then "Topic not found"',
+      async (how) => {
+        await openDraft();
+        vi.mocked(api.getTopic).mockRejectedValue(refused('GetTopicAttributes'));
+        trigger(how);
+        const retry = await screen.findByRole('button', { name: 'Retry' });
+        expect(PAGE.findContentLayout()?.findContent()?.getElement()).toHaveTextContent('InternalError: it broke');
+        expect(PAGE.findTabs()).toBeNull();
+        expect(topicRefresh().findLoadingIndicator()).toBeNull();
+
+        const answer = hold<api.TopicRead>();
+        vi.mocked(api.getTopic).mockReturnValue(answer.promise);
+        fireEvent.click(retry);
+        await waitFor(() => expect(topicStatus()).toEqual(['Loading topic']));
+        expect(PAGE.findTabs()).toBeNull();
+        answer.resolve({ found: false });
+        expect(await screen.findByText('Topic not found')).toBeVisible();
+
+        vi.mocked(api.getTopic).mockReturnValue(new Promise(() => undefined));
+        topicRefresh().click();
+        await waitFor(() => expect(topicStatus()).toEqual(['Loading topic']));
+        expect(screen.queryByText('Topic not found')).toBeNull();
+      },
+    );
+
+    it('another topic opened after a "Refresh", and the first one again → each starts from "Loading topic", nothing kept', async () => {
+      const router = await openDraft();
+      const calls = vi.mocked(api.getTopic).mock.calls.length;
+      topicRefresh().click();
+      await waitFor(() => expect(vi.mocked(api.getTopic).mock.calls.length).toBe(calls + 2));
+      await waitFor(() => expect(topicRefresh().findLoadingIndicator()).toBeNull());
+      expectKept();
+
+      vi.mocked(api.getTopic).mockReturnValue(new Promise(() => undefined));
+      for (const arn of [OTHER_ARN, TOPIC_ARN]) {
+        await act(async () => {
+          await router.navigate(pathOf(arn));
+        });
+        await waitFor(() => expect(topicStatus()).toEqual(['Loading topic']));
+        expect(vi.mocked(api.getTopic).mock.lastCall?.[1]).toBe(arn);
+        expect(PAGE.findTabs()).toBeNull();
+        expect(editor()).toBeNull();
+      }
+    });
+  });
 });
