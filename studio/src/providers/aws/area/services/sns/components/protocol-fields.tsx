@@ -18,9 +18,11 @@ import {
   describeRole,
   platformApplicationChoices,
   platformEndpointChoices,
+  streamChoiceAfter,
   type EndpointChoice,
   type EndpointErrors,
   type HeldStream,
+  type StreamChoice,
 } from '../endpoint-choices';
 
 // S4's endpoint for the protocols besides a queue and a function (issue 546, R2): an address typed for email, HTTP and
@@ -233,12 +235,12 @@ export function ApplicationFields({
   );
 }
 
-type StreamChoice = Extract<EndpointChoice, { protocol: 'firehose' }>;
-
 /** "Delivery stream" and "Subscription role"; neither narrows the other. */
 export function StreamFields({ engineOrigin, connection, value, onChange, errors, ref }: FieldsProps<StreamChoice>) {
-  const { stream, role } = value ?? { stream: undefined, role: undefined };
-  const chosen = stream !== undefined;
+  const choice: StreamChoice = value ?? { protocol: 'firehose', stream: undefined, role: undefined };
+  const { stream, role } = choice;
+  // An unverified stream is the first field to see to, as one not chosen is.
+  const chosen = stream !== undefined && choice.unverified !== true;
   const streamRef = useRef<SelectProps.Ref>(null);
   const roleRef = useRef<SelectProps.Ref>(null);
   useImperativeHandle(ref, () => ({ focus: () => (chosen ? roleRef : streamRef).current?.focus() }), [chosen]);
@@ -246,10 +248,10 @@ export function StreamFields({ engineOrigin, connection, value, onChange, errors
     <SpaceBetween size="l">
       <HeldField<HeldStream>
         label="Delivery stream"
-        source={deliveryStreamChoices(engineOrigin, (name) => {
-          // The stream chosen may be gone: it is not subscribed until a list gives it again. The role stands.
-          if (name === stream?.name) {
-            onChange({ protocol: 'firehose', stream: undefined, role });
+        source={deliveryStreamChoices(engineOrigin, (reading) => {
+          const next = streamChoiceAfter(choice, reading);
+          if (next !== choice) {
+            onChange(next);
           }
         })}
         connection={connection}
@@ -274,7 +276,7 @@ export function StreamFields({ engineOrigin, connection, value, onChange, errors
         errorText={errors?.role}
         selectRef={roleRef}
         onChange={(next) => {
-          onChange({ protocol: 'firehose', stream, role: next });
+          onChange({ ...choice, role: next });
         }}
       />
     </SpaceBetween>

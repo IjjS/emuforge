@@ -655,7 +655,7 @@ describe('a delivery stream and its role', () => {
     expect(chosen).toMatchObject({ stream: { arn: streamArn('held') } });
   });
 
-  it("the chosen stream's description fails on reopening → the stream is dropped, the role kept", async () => {
+  it("the chosen stream's description finds it gone on reopening → the stream is dropped, the role kept", async () => {
     answers.set('ListDeliveryStreams', () => streamsPage(['other', 'held']));
     answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) => streamDescribed(String(DeliveryStreamName)));
     answers.set('ListRoles', () => rolesPage([{ name: 'deliver', trusts: 'sns.amazonaws.com' }]));
@@ -725,6 +725,124 @@ describe('a delivery stream and its role', () => {
     await openField(STREAM, [streamArn('other'), streamArn('held')]);
     expect(chosen).toMatchObject(both);
     expect(triggerText(STREAM)).toContain('held');
+  });
+
+  /** The failures of a renewed read that do not say the stream is gone, by the operation that gave them. */
+  const UNREAD: [name: string, operation: string, reply: () => Reply, shown: string][] = [
+    [
+      'the emulator silent',
+      'DescribeDeliveryStream',
+      () => refusal('DescribeDeliveryStream', 400, 'EmulatorUnavailable', 'no emulator'),
+      'The emulator did not answer',
+    ],
+    [
+      'the engine silent',
+      'DescribeDeliveryStream',
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      'did not answer',
+    ],
+    [
+      'a denied description',
+      'DescribeDeliveryStream',
+      () => refusal('DescribeDeliveryStream', 400, 'AccessDeniedException', 'not for you'),
+      'Access denied. DescribeDeliveryStream was refused: not for you',
+    ],
+    [
+      'another refusal',
+      'DescribeDeliveryStream',
+      () => refusal('DescribeDeliveryStream', 400, 'LimitExceededException', 'slow down'),
+      'LimitExceededException: slow down',
+    ],
+    [
+      'a list that fails before any description',
+      'ListDeliveryStreams',
+      () => refusal('ListDeliveryStreams', 400, 'EmulatorUnavailable', 'no emulator'),
+      'The emulator did not answer',
+    ],
+  ];
+
+  it.each(UNREAD)(
+    'reopened, %s → the stream and the role are kept, unverified; "Retry" that reads the stream verifies it',
+    async (_name, operation, reply, shownFailure) => {
+      answers.set('ListDeliveryStreams', () => streamsPage(['held']));
+      answers.set('DescribeDeliveryStream', () => streamDescribed('held'));
+      answers.set('ListRoles', () =>
+        rolesPage([
+          { name: 'deliver', trusts: 'sns.amazonaws.com' },
+          { name: 'other', trusts: 'sns.amazonaws.com' },
+        ]),
+      );
+      render(tree('firehose', false));
+      await pick(ROLE, roleArn('deliver'));
+      await pick(STREAM, streamArn('held'));
+      expect(chosen).not.toHaveProperty('unverified');
+
+      const answered = answers.get(operation);
+      answers.set(operation, reply);
+      fieldSelect(STREAM).openDropdown();
+      await waitFor(() => {
+        expect(dropdownText(STREAM)).toContain(shownFailure);
+      });
+      expect(chosen).toMatchObject({
+        stream: { arn: streamArn('held') },
+        role: { arn: roleArn('deliver') },
+        unverified: true,
+      });
+      expect(triggerText(STREAM)).toContain('held');
+      fieldSelect(STREAM).closeDropdown();
+      // Another role says nothing of the stream.
+      await pick(ROLE, roleArn('other'));
+      expect(chosen).toMatchObject({ role: { arn: roleArn('other') }, unverified: true });
+
+      fieldSelect(STREAM).openDropdown();
+      await waitFor(() => {
+        expect(dropdownText(STREAM)).toContain(shownFailure);
+      });
+      answers.set(operation, answered ?? reply);
+      retry(fieldSelect(STREAM));
+      await waitFor(() => {
+        expect(valuesOf(STREAM)).toEqual([streamArn('held')]);
+      });
+      expect(chosen).toMatchObject({ stream: { arn: streamArn('held') }, role: { arn: roleArn('other') } });
+      expect(chosen).not.toHaveProperty('unverified');
+      fieldSelect(STREAM).closeDropdown();
+      expect(triggerText(STREAM)).toContain('held');
+    },
+  );
+
+  it('a refusal that comes after the list is closed → the choice stays as it was', async () => {
+    answers.set('ListDeliveryStreams', () => streamsPage(['held']));
+    answers.set('DescribeDeliveryStream', () => streamDescribed('held'));
+    render(tree('firehose', false));
+    await pick(STREAM, streamArn('held'));
+    const before = chosen;
+
+    const late: (() => void)[] = [];
+    for (const code of ['LimitExceededException', 'ResourceNotFoundException']) {
+      answers.set(
+        'DescribeDeliveryStream',
+        () =>
+          new Promise((resolve) => {
+            late.push(() => {
+              resolve(refusal('DescribeDeliveryStream', 400, code, 'too late'));
+            });
+          }),
+      );
+      sent = [];
+      fieldSelect(STREAM).openDropdown();
+      await waitFor(() => {
+        expect(requestsOf('DescribeDeliveryStream')).toHaveLength(1);
+      });
+      fieldSelect(STREAM).closeDropdown();
+    }
+    for (const answer of late) {
+      answer();
+    }
+    // A whole reading of another list comes after them.
+    answers.set('ListRoles', () => rolesPage([{ name: 'deliver', trusts: 'sns.amazonaws.com' }]));
+    await openField(ROLE, [roleArn('deliver')]);
+    expect(late).toHaveLength(2);
+    expect(chosen).toBe(before);
   });
 });
 
