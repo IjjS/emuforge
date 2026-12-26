@@ -263,7 +263,7 @@ function SelectedDelivery({
               <Box color="text-body-secondary">{SELECT_FOR_DELIVERY}</Box>
             ) : (
               <SpaceBetween size="xxs">
-                <ValueText kind="name" value={name} />
+                <ValueText kind="address" value={name} />
                 {row.deliveryProtocol === undefined ? (
                   <Box color="text-body-secondary">
                     {`Studio does not check delivery for ${row.subscription.protocol}.`}
@@ -325,24 +325,24 @@ function PendingConfirmation({
       type="info"
       header="Waiting for a confirmation token"
       action={
-        <SpaceBetween size="xxs">
-          <Button
-            disabled={unavailable}
-            disabledReason={`Not implemented by the emulator: ${OPERATIONS.confirmSubscription}.`}
-            onClick={onConfirm}
-          >
-            {CONFIRM_SUBSCRIPTION}
-          </Button>
-          <Box color="inherit" fontSize="body-s">
-            {count === 1 ? 'It cannot be deleted while pending.' : 'They cannot be deleted while pending.'}
-          </Box>
-        </SpaceBetween>
+        <Button
+          disabled={unavailable}
+          disabledReason={`Not implemented by the emulator: ${OPERATIONS.confirmSubscription}.`}
+          onClick={onConfirm}
+        >
+          {CONFIRM_SUBSCRIPTION}
+        </Button>
       }
     >
-      {count === 1
-        ? '1 subscription of this topic is pending confirmation.'
-        : `${String(count)} subscriptions of this topic are pending confirmation. Each has its own token.`}
-      {unavailable && ` The emulator answered 501 Not Implemented for ${OPERATIONS.confirmSubscription}.`}
+      <SpaceBetween size="xxs">
+        <div>
+          {count === 1
+            ? '1 subscription of this topic is pending confirmation.'
+            : `${String(count)} subscriptions of this topic are pending confirmation. Each has its own token.`}
+          {unavailable && ` The emulator answered 501 Not Implemented for ${OPERATIONS.confirmSubscription}.`}
+        </div>
+        <div>{count === 1 ? 'It cannot be deleted while pending.' : 'They cannot be deleted while pending.'}</div>
+      </SpaceBetween>
     </Alert>
   );
 }
@@ -474,7 +474,8 @@ export function SubscriptionsTab({
     if (deleteTarget === undefined || deleteTarget.pending) {
       return;
     }
-    const name = endpointName(deleteTarget.endpoint);
+    // Whole for a URL, so it is broken as an address.
+    const name = <ValueText kind="address" value={endpointName(deleteTarget.endpoint)} />;
     const signal = pageSignal();
     setDeleting(true);
     unsubscribe(deleteTarget.arn, signal).then(
@@ -486,7 +487,7 @@ export function SubscriptionsTab({
         setDeleteTarget(undefined);
         setSelectedKey(undefined);
         setDeletions((current) => current + 1);
-        flash.show([{ type: 'success', content: `Deleted the subscription of ${name}` }]);
+        flash.show([{ type: 'success', content: <>Deleted the subscription of {name}</> }]);
       },
       (error: unknown) => {
         if (signal.aborted) {
@@ -494,12 +495,10 @@ export function SubscriptionsTab({
         }
         setDeleting(false);
         setDeleteTarget(undefined);
+        const failure = failureOf(error, OPERATIONS.unsubscribe);
+        const item = actionFailureItem(failure, 'Delete the subscription', connection.engineOrigin);
         flash.show([
-          actionFailureItem(
-            failureOf(error, OPERATIONS.unsubscribe),
-            `Delete the subscription of ${name}`,
-            connection.engineOrigin,
-          ),
+          failure.kind === 'other' ? { ...item, header: <>Delete the subscription of {name} failed</> } : item,
         ]);
       },
     );

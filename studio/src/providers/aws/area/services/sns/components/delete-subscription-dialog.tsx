@@ -7,7 +7,7 @@ import { ValueText } from '../../../components/value-text';
 
 export interface DeleteSubscriptionDialogProps {
   visible: boolean;
-  /** The endpoint's name. */
+  /** The endpoint's name, or a whole URL, email address or phone number. */
   endpointName: string;
   /** The topic's name. */
   topicName: string;
@@ -35,7 +35,7 @@ export function DeleteSubscriptionDialog({
       body={
         <>
           <ValueText kind="text" value="The subscription of " />
-          <ValueText kind="name" value={endpointName} />
+          <ValueText kind="address" value={endpointName} />
           <ValueText kind="text" value=" to " />
           <ValueText kind="name" value={topicName} />
           <ValueText

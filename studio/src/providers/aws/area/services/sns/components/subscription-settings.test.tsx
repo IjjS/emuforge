@@ -1135,6 +1135,8 @@ describe('the saved dead-letter queue (issue 546, R1)', () => {
     vi.mocked(api.isQueueHeld).mockResolvedValue(false);
     await openSettings();
     await waitFor(() => expect(savedText()).toContain('The emulator holds no queue with this ARN.'));
+    // Free text of the area, which never breaks inside a word that fits its line.
+    expect(screen.getByText('The emulator holds no queue with this ARN.')).toHaveClass('aws-area-value-text');
     expect(savedText()).toContain(arn);
     expect(link()).toBeNull();
     expect(lookups()).toEqual([arn]);
