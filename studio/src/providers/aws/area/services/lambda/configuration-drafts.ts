@@ -66,6 +66,21 @@ export function useSubmissionCheck(available: boolean, session: string | undefin
   }, []);
 }
 
+/**
+ * Called at a submission, gives a check of whether the engine has left a health check unanswered since then, whatever
+ * a later one found. It tells an outage from the other reasons for which a submission is no longer current.
+ */
+export function useOutageCheck(result: CheckResult | undefined): () => () => boolean {
+  const lastUnanswered = useRef<CheckResult>(undefined);
+  useLayoutEffect(() => {
+    if (result?.kind === 'engine-unreachable') lastUnanswered.current = result;
+  }, [result]);
+  return useCallback(() => {
+    const known = lastUnanswered.current;
+    return () => lastUnanswered.current !== known;
+  }, []);
+}
+
 /** Tells the page while a section's editor is open, until it closes or its section goes. */
 export function useReportEditor(open: boolean, onEditorChange: ((open: boolean) => void) | undefined): void {
   useLayoutEffect(() => {

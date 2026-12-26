@@ -12,6 +12,7 @@ import {
   reportedServiceCode,
   requestFailure,
 } from '../../../../../../lib/aws/request';
+import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import { AreaModal } from '../../../components/area-modal';
 import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem, Code } from '../../../components/failure-states';
@@ -19,7 +20,7 @@ import type { FlashItem } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import type { TagRow } from '../../../lib/tag-rows';
 import { LIST_TAGS, listFunctionTags, TAG_RESOURCE, tagFunction, UNTAG_RESOURCE, untagFunction } from '../api';
-import { useSubmissionCheck } from '../configuration-drafts';
+import { useOutageCheck, useSubmissionCheck } from '../configuration-drafts';
 import { checkFunctionTag, TAG_LENGTHS } from '../tag-form';
 
 export type TagAction = { kind: 'add' } | { kind: 'remove'; key: string };
@@ -35,6 +36,8 @@ interface TagDialogProps {
   unavailableReason: string | undefined;
   /** The connection session a submission belongs to. */
   session: string | undefined;
+  /** The latest health check, which tells an engine outage during a submission. */
+  result: CheckResult | undefined;
   onClose: () => void;
   onSaved: (message: string) => void;
 }
@@ -48,6 +51,7 @@ export function TagDialog({
   available,
   unavailableReason,
   session,
+  result,
   onClose,
   onSaved,
 }: TagDialogProps) {
@@ -59,6 +63,7 @@ export function TagDialog({
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController>(null);
   const checkSubmission = useSubmissionCheck(available, session);
+  const checkOutage = useOutageCheck(result);
   const keyInput = useRef<InputProps.Ref>(null);
   const valueInput = useRef<InputProps.Ref>(null);
   useLayoutEffect(
@@ -87,6 +92,7 @@ export function TagDialog({
     if (adding && !validate(tags)) return;
 
     const isCurrent = checkSubmission();
+    const hadOutage = checkOutage();
     const controller = new AbortController();
     const { signal } = controller;
     const dispose = bindAwsMutationAuthorization(controller, { cancelInFlight: true });
@@ -97,7 +103,15 @@ export function TagDialog({
       if (action.kind === 'add') {
         const current = await listFunctionTags(endpoint, arn, signal);
         // The engine can go and come back while the tags are read. Only a new submission may write then.
-        if (signal.aborted || !isCurrent() || !validate(current)) return;
+        if (signal.aborted) return;
+        if (!isCurrent()) {
+          // The read succeeded and no write was sent, so the refusal names the engine and no failed operation.
+          if (hadOutage()) {
+            setFailure(actionFailureItem({ kind: 'engine-did-not-answer', operation }, operation, endpoint));
+          }
+          return;
+        }
+        if (!validate(current)) return;
         operation = TAG_RESOURCE;
         await tagFunction(endpoint, arn, tag, signal);
         if (!signal.aborted) onSaved(`Tag ${tag.key} added.`);
