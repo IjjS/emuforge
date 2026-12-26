@@ -19,7 +19,7 @@ import {
   type Subscription,
   type SubscriptionSetting,
 } from '../api';
-import { endpointName, subscribeHref } from '../format';
+import { endpointName, NONE, subscribeHref } from '../format';
 import {
   deliveryTargetKey,
   failureOf,
@@ -66,10 +66,29 @@ export interface SubscriptionsTabProps {
 
 const DESCRIPTION =
   'Delivery says what the policy of the subscribed queue or function allows. The emulator delivers a notification only where that policy lets this topic deliver.';
+
+/** The table's description: whose policy the finding is about, and what "-" under Delivery means for the others. */
+const TABLE_DESCRIPTION = (
+  <>
+    <Box variant="span" display="block" color="inherit" fontWeight="bold">
+      Amazon SQS and AWS Lambda subscriptions
+    </Box>
+    <Box variant="span" display="block" color="inherit">
+      {DESCRIPTION}
+    </Box>
+    <Box variant="span" display="block" color="inherit" fontWeight="bold" margin={{ top: 'xxs' }}>
+      Other protocols
+    </Box>
+    <Box variant="span" display="block" color="inherit">
+      Studio does not check their delivery and shows &quot;{NONE}&quot;.
+    </Box>
+  </>
+);
 const ALLOW_REASON = 'Select a subscription whose delivery says No permission.';
 const PENDING_REASON = 'A subscription that is pending confirmation has no ARN to delete it by.';
 const SELECT_FIRST = 'Select a subscription';
 
+const SELECTED_DELIVERY = 'Delivery of the selected subscription';
 const SELECT_FOR_DELIVERY = 'Select a subscription to see its delivery here.';
 
 /** Where the table may not show every column at once, so the selected row's delivery is said above it as well. */
@@ -117,9 +136,9 @@ function rowsOf(subscriptions: readonly Subscription[]): Row[] {
   });
 }
 
-/** The header's counter: the page's rows, with a plus while a next page follows. */
-function counterText(rows: number, openEnd: boolean): string {
-  return `(${String(rows)}${openEnd ? '+' : ''})`;
+/** The header's counter: every subscription when one page holds them all, else what the page holds. */
+function counterText(rows: number, partial: boolean): string {
+  return partial ? `${String(rows)} on this page` : `(${String(rows)})`;
 }
 
 /** The result of "Allow delivery" in the Flashbar (design task 1 step 5). */
@@ -143,6 +162,27 @@ interface KnownDelivery {
 /** The delivery says that the policy lets the topic send nothing yet: the one finding "Allow delivery" acts on. */
 function isWithoutPermission(view: DeliveryView | undefined): boolean {
   return view?.kind === 'read' && view.delivery.kind === 'none';
+}
+
+/**
+ * "Allow delivery" and "Retry" go once the policy is read again. Focus that was on one stays in `area`, on what the
+ * policy now says; `press` is called when one is chosen.
+ */
+function useFocusStays(signature: string) {
+  const area = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
+  useLayoutEffect(() => {
+    if (pressed.current) {
+      pressed.current = false;
+      if (document.activeElement === null || document.activeElement === document.body) {
+        area.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [signature]);
+  const press = () => {
+    pressed.current = true;
+  };
+  return { area, press };
 }
 
 interface RowDeliveryProps {
@@ -175,27 +215,16 @@ function RowDelivery({ row, topicArn, connection, allowing, onAllow, onView }: R
     onView(row.deliveryKey, { view: JSON.parse(signature) as DeliveryView, retry: refresh });
   }, [onView, row.deliveryKey, signature, refresh]);
 
-  // "Allow delivery" and "Retry" go once the policy is read again. Focus that was on one stays in the row, on what the
-  // policy now says.
   const canAllow = isWithoutPermission(view);
-  const cell = useRef<HTMLDivElement>(null);
-  const pressed = useRef(false);
-  useLayoutEffect(() => {
-    if (pressed.current) {
-      pressed.current = false;
-      if (document.activeElement === null || document.activeElement === document.body) {
-        cell.current?.focus({ preventScroll: true });
-      }
-    }
-  }, [signature]);
+  const { area, press } = useFocusStays(signature);
   const handleRetry = () => {
-    pressed.current = true;
+    press();
     refresh();
   };
 
   const label = `Allow delivery to ${row.subscription.endpoint}`;
   return (
-    <div ref={cell} tabIndex={-1}>
+    <div ref={area} tabIndex={-1}>
       <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
         <DeliveryStatus view={view} connection={connection} onRetry={handleRetry} />
         {canAllow && (
@@ -206,7 +235,7 @@ function RowDelivery({ row, topicArn, connection, allowing, onAllow, onView }: R
             nativeButtonAttributes={{ title: label }}
             loading={allowing}
             onClick={() => {
-              pressed.current = true;
+              press();
               onAllow(row);
             }}
           />
@@ -216,34 +245,79 @@ function RowDelivery({ row, topicArn, connection, allowing, onAllow, onView }: R
   );
 }
 
-/** The selected subscription's delivery beside its endpoint, for a table too narrow to show both columns at once. */
+/**
+ * The selected subscription's delivery and status under their labels, for a table too narrow to show every column at
+ * once, with "Allow delivery" beside "No permission".
+ */
 function SelectedDelivery({
   row,
   known,
   connection,
+  allowing,
+  onAllow,
 }: {
   row: Row | undefined;
   known: KnownDelivery | undefined;
   connection: AreaConnection;
+  /** The permission of the selected endpoint is being added. */
+  allowing: boolean;
+  onAllow: (row: Row) => void;
 }) {
+  const { area, press } = useFocusStays(JSON.stringify([row?.key, known?.view]));
+  const name = row === undefined ? '' : endpointName(row.subscription.endpoint);
   return (
-    <div role="status" data-testid="selected-delivery">
-      {row === undefined ? (
-        <Box color="text-body-secondary">{SELECT_FOR_DELIVERY}</Box>
-      ) : (
-        <SpaceBetween size="xxs">
-          <ValueText kind="name" value={endpointName(row.subscription.endpoint)} />
-          {row.deliveryProtocol === undefined ? (
-            <Box color="text-body-secondary">{`Studio does not check delivery for ${row.subscription.protocol}.`}</Box>
-          ) : (
-            <DeliveryStatus
-              view={known?.view ?? { kind: 'checking' }}
-              connection={connection}
-              {...(known === undefined ? {} : { onRetry: known.retry })}
-            />
+    <div ref={area} tabIndex={-1} role="group" aria-label={SELECTED_DELIVERY}>
+      <SpaceBetween size="xs">
+        {row !== undefined && <Box variant="awsui-key-label">{SELECTED_DELIVERY}</Box>}
+        <SpaceBetween direction="horizontal" size="s" alignItems="end">
+          <div role="status" data-testid="selected-delivery">
+            {row === undefined ? (
+              <Box color="text-body-secondary">{SELECT_FOR_DELIVERY}</Box>
+            ) : (
+              <SpaceBetween size="xxs">
+                <ValueText kind="name" value={name} />
+                {row.deliveryProtocol === undefined ? (
+                  <Box color="text-body-secondary">
+                    {`Studio does not check delivery for ${row.subscription.protocol}.`}
+                  </Box>
+                ) : (
+                  <DeliveryStatus
+                    view={known?.view ?? { kind: 'checking' }}
+                    connection={connection}
+                    {...(known === undefined
+                      ? {}
+                      : {
+                          onRetry: () => {
+                            press();
+                            known.retry();
+                          },
+                        })}
+                  />
+                )}
+              </SpaceBetween>
+            )}
+          </div>
+          {row !== undefined && isWithoutPermission(known?.view) && (
+            <Button
+              variant="inline-link"
+              ariaLabel={`Allow delivery to ${name}, the selected subscription`}
+              loading={allowing}
+              onClick={() => {
+                press();
+                onAllow(row);
+              }}
+            >
+              Allow delivery
+            </Button>
           )}
         </SpaceBetween>
-      )}
+        {row !== undefined && (
+          <div>
+            <Box variant="awsui-key-label">Status</Box>
+            <SubscriptionStatus subscription={row.subscription} />
+          </div>
+        )}
+      </SpaceBetween>
     </div>
   );
 }
@@ -263,13 +337,18 @@ function PendingConfirmation({
       type="info"
       header="Waiting for a confirmation token"
       action={
-        <Button
-          disabled={unavailable}
-          disabledReason={`Not implemented by the emulator: ${OPERATIONS.confirmSubscription}.`}
-          onClick={onConfirm}
-        >
-          {CONFIRM_SUBSCRIPTION}
-        </Button>
+        <SpaceBetween size="xxs">
+          <Button
+            disabled={unavailable}
+            disabledReason={`Not implemented by the emulator: ${OPERATIONS.confirmSubscription}.`}
+            onClick={onConfirm}
+          >
+            {CONFIRM_SUBSCRIPTION}
+          </Button>
+          <Box color="inherit" fontSize="body-s">
+            {count === 1 ? 'It cannot be deleted while pending.' : 'They cannot be deleted while pending.'}
+          </Box>
+        </SpaceBetween>
       }
     >
       {count === 1
@@ -549,8 +628,8 @@ export function SubscriptionsTab({
         header={
           <Header
             variant="h2"
-            counter={items === undefined ? undefined : counterText(items.length, listing.openEnd)}
-            description={DESCRIPTION}
+            counter={items === undefined ? undefined : counterText(items.length, listing.openEnd || currentPage > 1)}
+            description={TABLE_DESCRIPTION}
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
@@ -597,7 +676,13 @@ export function SubscriptionsTab({
         }
         filter={
           narrow && rows.length > 0 ? (
-            <SelectedDelivery row={selected} known={selectedDelivery} connection={connection} />
+            <SelectedDelivery
+              row={selected}
+              known={selectedDelivery}
+              connection={connection}
+              allowing={selected !== undefined && allowing.has(selected.deliveryKey)}
+              onAllow={handleAllow}
+            />
           ) : undefined
         }
         pagination={
@@ -634,6 +719,7 @@ export function SubscriptionsTab({
         visible={deleteTarget !== undefined}
         endpointName={endpointName(deleteTarget?.endpoint ?? '')}
         topicName={topicName}
+        hasPolicy={deleteTarget === undefined || deliveryProtocolOf(deleteTarget.protocol) !== undefined}
         pending={deleting}
         onConfirm={handleDelete}
         onDismiss={() => {
