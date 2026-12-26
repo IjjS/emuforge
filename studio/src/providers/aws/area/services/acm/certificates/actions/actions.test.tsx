@@ -98,7 +98,51 @@ function hold() {
 
 const bytes = (text: string) => Uint8Array.from(new TextEncoder().encode(text));
 const inputs = (request: typeof list) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
+const hexOf = (text: string) => Array.from(bytes(text), (byte) => byte.toString(16).padStart(2, '0')).join('');
+const base64Of = (text: string) => btoa(String.fromCharCode(...bytes(text)));
+
+const results = () => createWrapper().findFlashbar()?.findItemsByType('success') ?? [];
+const result = () => present(results()[0]?.findContent(), 'result').getElement();
+const findResult = (text: string) =>
+  waitFor(() => expect(results()[0]?.findContent()?.getElement()).toHaveTextContent(text));
+
+/** The content of the page's container of that heading, or `undefined` while it is not shown. */
+function container(title: string) {
+  return createWrapper()
+    .findAllContainers()
+    .find((each) => each.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title)
+    ?.findContent();
+}
+
+/** The value beside `label` in the key-value pairs of the container `title`. */
+const valueOf = (title: string, label: string) =>
+  container(title)
+    ?.findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .find((item) => item.findLabel()?.getElement().textContent === label)
+    ?.findValue()
+    ?.getElement();
+
+const pageContent = () => createWrapper().findContentLayout()?.findContent().getElement();
+const findDetails = () => waitFor(() => expect(container('Details')).toBeDefined());
+
+/** The inventory's rows, each as the text of its ID and exported cells, once they are read. */
+async function listed() {
+  await waitFor(() => expect(createWrapper().findTable()?.findRows()).not.toHaveLength(0));
+  const table = present(createWrapper().findTable(), 'certificates table');
+  expect(table.findLoadingText()).toBeNull();
+  const headers = table.findColumnHeaders().map((header) => header.getElement().textContent);
+  const cell = (row: number, column: string) =>
+    present(table.findBodyCell(row, headers.indexOf(column) + 1), column).getElement();
+  return table.findRows().map((_, index) => {
+    expect(cell(index + 1, 'Certificate ID')).toHaveRole('rowheader');
+    return {
+      id: cell(index + 1, 'Certificate ID').textContent,
+      exported: cell(index + 1, 'Exported').textContent,
+    };
+  });
+}
+
 const menu = () =>
   present(
     createWrapper()
@@ -106,18 +150,39 @@ const menu = () =>
       .find((each) => each.findTriggerButton()?.getElement().textContent === 'Actions'),
     'Actions menu',
   );
-const trigger = () => screen.getByRole('button', { name: 'Actions' });
+const trigger = () => menu().findNativeButton().getElement();
+/** An action in the open menu, as assistive technology meets it. */
+const menuItem = (id: string) =>
+  within(present(menu().findItemById(id), `${id} item`).getElement()).getByRole('menuitem');
 
 async function openPage() {
   const app = renderApp(certificatePath(ARN));
-  await screen.findByRole('heading', { name: 'Details' });
+  await findDetails();
   return app;
 }
 
 async function dialog() {
-  await screen.findByRole('dialog');
+  await waitFor(() => expect(createWrapper().findModal()).not.toBeNull());
   return present(createWrapper().findModal(), 'dialog');
 }
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent(header));
+  return dialog();
+}
+
+/** Wait for the dialog's alert of that heading, and return it. */
+async function findRefusal(title: string) {
+  const alert = () => createWrapper().findModal()?.findContent().findAlert();
+  await waitFor(() => expect(alert()?.findHeader()?.getElement()).toHaveTextContent(title));
+  return present(alert(), 'refusal');
+}
+
+const findUnsupported = async (operation: string) =>
+  expect((await findRefusal('Not implemented by the emulator')).findContent().getElement()).toHaveTextContent(
+    `The emulator answered 501 Not Implemented for ${operation}.`,
+  );
 
 /** Open an action's dialog from the page, as the pointer does. */
 async function choose(id: string) {
@@ -174,7 +239,7 @@ async function press(name: string | RegExp) {
   fireEvent.click(await button(name));
 }
 
-const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
 
 /** Every write, each filled up to its submission. */
 const writes = [
@@ -232,7 +297,14 @@ const writes = [
     receipt: 'Renewal requested.',
     certificate: described(),
     answer: {},
-    fill: () => screen.findByText('Export the private certificate before requesting renewal.'),
+    fill: async () => {
+      const modal = await dialog();
+      await waitFor(() =>
+        expect(modal.findContent().getElement()).toHaveTextContent(
+          'Export the private certificate before requesting renewal.',
+        ),
+      );
+    },
     kept: () => Promise.resolve(''),
     value: '',
     input: { CertificateArn: ARN },
@@ -333,10 +405,9 @@ it.each<[string, object, Partial<Record<Write['id'], string>>]>([
   await openPage();
   menu().openDropdown();
   for (const { id, text } of writes) {
-    const item = present(menu().findItemById(id), text).getElement();
-    expect(item).toHaveTextContent(text);
+    expect(menu().findItemById(id)?.getElement()).toHaveTextContent(text);
     const reason = reasons[id];
-    const target = within(item).getByRole('menuitem');
+    const target = menuItem(id);
     if (reason === undefined) {
       expect(target).not.toHaveAttribute('aria-disabled', 'true');
     } else {
@@ -353,8 +424,9 @@ it('leaves an uncertain export to the emulator and shows its refusal', async () 
   await choose('export');
   await type('Passphrase', 'four');
   await press('Export');
-  expect(await within((await dialog()).getElement()).findByText('Could not export certificate.')).toBeInTheDocument();
-  expect((await dialog()).getElement()).toHaveTextContent('ValidationException: Not an export enabled one');
+  expect((await findRefusal('Could not export certificate.')).findContent().getElement()).toHaveTextContent(
+    'ValidationException: Not an export enabled one',
+  );
 });
 
 it('judges an action by the certificate as it is when the dialog opens', async () => {
@@ -420,7 +492,7 @@ describe('certificate options', () => {
     await choose('options');
     for (const [label, value] of Object.entries(picks)) await pick(label, value);
     await press('Save options');
-    await screen.findByText('Certificate options updated.');
+    await findResult('Certificate options updated.');
     expect(inputs(requests.UpdateCertificateOptions)).toStrictEqual([{ CertificateArn: ARN, Options }]);
   });
 
@@ -478,37 +550,69 @@ describe('the validation email', () => {
     });
     await pick(DOMAIN, 'www.a.example.test');
     await press('Resend email');
-    await screen.findByText('Validation email requested.');
+    await findResult('Validation email requested.');
     expect(inputs(requests.ResendValidationEmail)).toStrictEqual([
       { CertificateArn: ARN, Domain: 'www.a.example.test', ValidationDomain: 'www.a.example.test' },
     ]);
   });
 
-  it('narrows the destinations with the name, keeping, clearing and restoring the choice', async () => {
+  const chosen = async () => (await choices(DOMAIN)).chosen;
+  const reason = async () => (await field(DOMAIN)).findError()?.getElement().textContent;
+
+  it.each(['chosen by hand', 'preselected'])(
+    'narrows the destinations with the name, keeping, clearing and restoring one %s',
+    async (origin) => {
+      const start = origin === 'preselected' ? 'example.test' : 'one.example.test';
+      describeRequest.mockResolvedValue(
+        pendingEmail(email('one.example.test', start), email('two.example.test'), email('three.other.test')),
+      );
+      requests.ResendValidationEmail.mockResolvedValue({});
+      await openPage();
+      await choose('resend');
+      const labels = async () => (await choices(DOMAIN)).shown.map(({ label }) => label);
+      await pick(NAME, 'one.example.test');
+      expect(await chosen()).toBe(start);
+      if (origin === 'chosen by hand') await pick(DOMAIN, 'example.test');
+
+      await pick(NAME, 'two.example.test');
+      expect(await labels()).toEqual(['two.example.test', 'example.test']);
+      expect(await chosen()).toBe('example.test');
+      expect(await reason()).toBeUndefined();
+
+      await pick(NAME, 'three.other.test');
+      expect(await labels()).toEqual(['three.other.test', 'other.test']);
+      expect(await chosen()).toBe('Choose a validation domain');
+      expect(await reason()).toContain('Choose a validation domain for three.other.test.');
+      await press('Resend email');
+      expect(requests.ResendValidationEmail).not.toHaveBeenCalled();
+
+      await pick(NAME, 'one.example.test');
+      expect(await chosen()).toBe('example.test');
+      expect(await reason()).toBeUndefined();
+
+      await pick(NAME, 'two.example.test');
+      await press('Resend email');
+      await findResult('Validation email requested.');
+      expect(inputs(requests.ResendValidationEmail)).toStrictEqual([
+        { CertificateArn: ARN, Domain: 'two.example.test', ValidationDomain: 'example.test' },
+      ]);
+    },
+  );
+
+  it('explains at once a preselected destination that a sibling name does not allow', async () => {
     describeRequest.mockResolvedValue(
-      pendingEmail(email('one.example.test'), email('two.example.test'), email('three.other.test')),
+      pendingEmail(email('one.example.test'), email('two.example.test', 'example.test')),
     );
     await openPage();
     await choose('resend');
-    const labels = async () => (await choices(DOMAIN)).shown.map(({ label }) => label);
     await pick(NAME, 'one.example.test');
-    await pick(DOMAIN, 'example.test');
-
+    expect(await chosen()).toBe('one.example.test');
     await pick(NAME, 'two.example.test');
-    expect(await labels()).toEqual(['two.example.test', 'example.test']);
-    expect((await choices(DOMAIN)).chosen).toBe('example.test');
-
-    await pick(NAME, 'three.other.test');
-    expect(await labels()).toEqual(['three.other.test', 'other.test']);
-    expect((await choices(DOMAIN)).chosen).toBe('Choose a validation domain');
-    const reason = 'Choose a validation domain for three.other.test.';
-    expect((await field(DOMAIN)).findError()?.getElement()).toHaveTextContent(reason);
-    await press('Resend email');
-    expect(requests.ResendValidationEmail).not.toHaveBeenCalled();
-
+    expect(await chosen()).toBe('Choose a validation domain');
+    expect(await reason()).toContain('Choose a validation domain for two.example.test.');
     await pick(NAME, 'one.example.test');
-    expect((await choices(DOMAIN)).chosen).toBe('example.test');
-    expect((await field(DOMAIN)).findError()).toBeNull();
+    expect(await chosen()).toBe('one.example.test');
+    expect(await reason()).toBeUndefined();
   });
 
   it('claims no delivery after a refusal', async () => {
@@ -516,8 +620,9 @@ describe('the validation email', () => {
     requests.ResendValidationEmail.mockRejectedValue(refusal(400, 'InvalidStateException', 'Still in progress'));
     await prepare(resend);
     await press(resend.submit);
-    await screen.findByText(resend.failed);
-    expect(screen.queryByText(resend.receipt)).not.toBeInTheDocument();
+    await findRefusal(resend.failed);
+    expect(results()).toHaveLength(0);
+    expect(document.body).not.toHaveTextContent(resend.receipt);
     expect(document.body).not.toHaveTextContent(/\bsent\b|delivered/i);
   });
 });
@@ -538,9 +643,25 @@ describe('export', () => {
 
     await type('Passphrase', 'éé');
     await press('Export');
-    await screen.findByRole('group', { name: 'Exported certificate' });
+    await findDialog('Exported certificate');
     expect(inputs(requests.ExportCertificate)).toStrictEqual([{ CertificateArn: ARN, Passphrase: bytes('éé') }]);
   });
+
+  /** The open result holds the whole bundle. */
+  async function expectBundle() {
+    const modal = await findDialog('Exported certificate');
+    expect(within(modal.getElement()).getByRole('group', { name: 'Exported certificate' })).toBeInTheDocument();
+    for (const [label, value] of [
+      ['Certificate body', 'the body'],
+      ['Certificate chain', 'the chain'],
+      ['Encrypted private key', 'the key'],
+    ] as const) {
+      const text = present((await field(label)).findControl()?.findTextarea(), label);
+      expect(text.getTextareaValue()).toBe(value);
+      expect(text.findNativeTextarea().getElement()).toHaveAccessibleName(label);
+    }
+    return modal.getElement();
+  }
 
   async function exported() {
     const target = write('export');
@@ -548,11 +669,7 @@ describe('export', () => {
     const app = await prepare(target);
     expect(requests.ExportCertificate).not.toHaveBeenCalled();
     await press(target.submit);
-    const result = await screen.findByRole('group', { name: 'Exported certificate' });
-    expect(within(result).getByRole('textbox', { name: 'Certificate body' })).toHaveValue('the body');
-    expect(within(result).getByRole('textbox', { name: 'Certificate chain' })).toHaveValue('the chain');
-    expect(within(result).getByRole('textbox', { name: 'Encrypted private key' })).toHaveValue('the key');
-    const modal = (await dialog()).getElement();
+    const modal = await expectBundle();
     await waitFor(() => expect(modal).toContainElement(document.activeElement as HTMLElement));
     return app;
   }
@@ -562,7 +679,7 @@ describe('export', () => {
     await press('Close');
     await closed();
     expect(screen.queryByDisplayValue('the key')).not.toBeInTheDocument();
-    expect(screen.getByText('Certificate exported.')).toBeInTheDocument();
+    expect(result()).toHaveTextContent('Certificate exported.');
     await waitFor(() => expect(trigger()).toHaveFocus());
     await choose('export');
     expect(passphrase(await field('Passphrase'))).toHaveValue('');
@@ -570,29 +687,96 @@ describe('export', () => {
 
     list.mockResolvedValue({ CertificateSummaryList: [{ CertificateArn: ARN, Exported: true }] });
     await act(() => router.navigate(CERTIFICATES_PATH));
-    expect(await screen.findByRole('row', { name: new RegExp(`${ID}.* Yes`) })).toBeInTheDocument();
+    expect(await listed()).toEqual([{ id: ID, exported: 'Yes' }]);
   });
+
+  /** The inventory and the certificate are separate pages, so the inventory is read when it is opened again. */
+  it.each(['the certificate read again first', 'the inventory answering first'])(
+    'keeps the bundle and the receipt, then lists the new export state, with %s',
+    async (order) => {
+      const target = write('export');
+      requests.ExportCertificate.mockResolvedValue(target.answer);
+      list.mockResolvedValue({ CertificateSummaryList: [{ CertificateArn: ARN, Exported: false }] });
+      describeRequest.mockResolvedValue(target.certificate);
+      const { router } = await openPage();
+      await act(() => router.navigate(CERTIFICATES_PATH));
+      expect(await listed()).toEqual([{ id: ID, exported: 'No' }]);
+      await act(() => router.navigate(certificatePath(ARN)));
+      await findDetails();
+      await choose('export');
+      await target.fill();
+
+      const reread = hold();
+      describeRequest.mockReturnValueOnce(reread.promise);
+      const answerDetail = () =>
+        act(() => reread.resolve(described({ DomainName: 'late.example.test', RenewalEligibility: 'ELIGIBLE' })));
+      const reads = describeRequest.mock.calls.length;
+      await press(target.submit);
+      await expectBundle();
+      await findResult(target.receipt);
+      await waitFor(() => expect(describeRequest).toHaveBeenCalledTimes(reads + 1));
+      if (order === 'the certificate read again first') {
+        await answerDetail();
+        await waitFor(() =>
+          expect(valueOf('Renewal and updates', 'Renewal eligibility')).toHaveTextContent('ELIGIBLE'),
+        );
+        await expectBundle();
+        expect(result()).toHaveTextContent(target.receipt);
+      }
+      await press('Close');
+      await closed();
+      expect(screen.queryByDisplayValue('the key')).not.toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(certificatePath(ARN));
+      expect(result()).toHaveTextContent(target.receipt);
+      expect(list).toHaveBeenCalledTimes(1);
+
+      list.mockResolvedValue({ CertificateSummaryList: [{ CertificateArn: ARN, Exported: true }] });
+      await act(() => router.navigate(CERTIFICATES_PATH));
+      expect(await listed()).toEqual([{ id: ID, exported: 'Yes' }]);
+      expect(list).toHaveBeenCalledTimes(2);
+      if (order === 'the inventory answering first') {
+        const before = createWrapper().findTable()?.getElement().textContent;
+        await answerDetail();
+        expect(createWrapper().findTable()?.getElement().textContent).toBe(before);
+        expect(await listed()).toEqual([{ id: ID, exported: 'Yes' }]);
+        expect(list).toHaveBeenCalledTimes(2);
+      }
+    },
+  );
 
   it('clears the bundle when the page changes', async () => {
     const { router } = await exported();
     await act(() => router.navigate(CERTIFICATES_PATH));
     await closed();
     await act(() => router.navigate(certificatePath(ARN)));
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     expect(screen.queryByDisplayValue('the key')).not.toBeInTheDocument();
     expect(requests.ExportCertificate).toHaveBeenCalledTimes(1);
   });
 
+  const WITHHELD = `Refused: ${PASSPHRASE_WITHHELD}`;
+  const REASON_WITHHELD = `Invalid: ${PASSPHRASE_WITHHELD}`;
+
+  // Synthetic passphrases. The multibyte ones take five bytes, and the last one is white space alone.
   it.each([
-    ['as written', 'pass phrase', 'pass phrase'],
-    ['in Base64', 'pass phrase', btoa('pass phrase')],
-  ])('withholds a refusal that gives the passphrase back %s', async (_, secret, echo) => {
-    requests.ExportCertificate.mockRejectedValue(refusal(400, 'ValidationException', `Bad value ${echo}`));
+    ['a reason, as written', 'pass phrase', 'Invalid', 'Bad value pass phrase', REASON_WITHHELD],
+    ['a reason, in Base64', 'pass phrase', 'Invalid', `Bad value ${btoa('pass phrase')}`, REASON_WITHHELD],
+    ['a reason, in multibyte hexadecimal', '키é', 'Invalid', `Bad value ${hexOf('키é')}`, REASON_WITHHELD],
+    ['a reason, in multibyte Base64', '키é', 'Invalid', `Bad value ${base64Of('키é')}`, REASON_WITHHELD],
+    ['its code alone, as written', 'four', 'four', '', WITHHELD],
+    ['its code alone, in multibyte hexadecimal', '키é', hexOf('키é').toUpperCase(), '', WITHHELD],
+    ['its code alone, in multibyte Base64', '키é', base64Of('키é'), '', WITHHELD],
+    ['its code alone, in hexadecimal of white space', '    ', hexOf('    '), '', WITHHELD],
+    ['its code beside a safe reason', '키é', hexOf('키é'), 'Not exportable', 'Refused: Not exportable'],
+    ['its code and its reason', '키é', hexOf('키é'), `Bad value ${base64Of('키é')}`, WITHHELD],
+  ])('withholds a passphrase given back in %s', async (_, secret, code, message, shown) => {
+    requests.ExportCertificate.mockRejectedValue(refusal(400, code, message));
     await openPage();
     await choose('export');
     await type('Passphrase', secret);
     await press('Export');
-    expect(await screen.findByText(new RegExp(PASSPHRASE_WITHHELD))).toBeInTheDocument();
+    const alert = await findRefusal('Could not export certificate.');
+    expect(alert.findContent().getElement().textContent).toBe(`ExportCertificate failed. ${shown}`);
     expect(document.body).not.toHaveTextContent('Bad value');
   });
 });
@@ -604,11 +788,12 @@ it('tells an accepted renewal and a refused one from a renewed certificate', asy
   ).mockResolvedValue({});
   await prepare(renew);
   await press(renew.submit);
-  await screen.findByText(renew.failed);
-  expect(screen.queryByText(renew.receipt)).not.toBeInTheDocument();
+  await findRefusal(renew.failed);
+  expect(results()).toHaveLength(0);
+  expect(document.body).not.toHaveTextContent(renew.receipt);
   await press(renew.submit);
-  await screen.findByText(renew.receipt);
-  expect(flash()).toHaveTextContent('Use Refresh to follow the renewal status.');
+  await findResult(renew.receipt);
+  expect(result()).toHaveTextContent('Use Refresh to follow the renewal status.');
   expect(document.body).not.toHaveTextContent(/renewed/i);
 });
 
@@ -633,7 +818,7 @@ describe('revoke and delete', () => {
     await pick('Revocation reason', reason);
     await confirm('revoke');
     await press('Revoke');
-    await waitFor(() => expect(flash()).toHaveTextContent(`Certificate ${ARN} revoked.`));
+    await findResult(`Certificate ${ARN} revoked.`);
     expect(inputs(requests.RevokeCertificate)).toStrictEqual([{ CertificateArn: ARN, RevocationReason: reason }]);
   });
 
@@ -658,18 +843,19 @@ describe('revoke and delete', () => {
     requests.DeleteCertificate.mockRejectedValue(refusal(400, 'ResourceInUseException', 'In use by a domain'));
     const { router } = await prepare(remove);
     await press(remove.submit);
-    await screen.findByText(remove.failed);
-    expect((await dialog()).getElement()).toHaveTextContent('ResourceInUseException: In use by a domain');
+    expect((await findRefusal(remove.failed)).findContent().getElement()).toHaveTextContent(
+      'ResourceInUseException: In use by a domain',
+    );
     await press('Cancel');
     await closed();
     expect(router.state.location.pathname).toBe(certificatePath(ARN));
-    expect(screen.getByRole('heading', { name: 'Details' })).toBeInTheDocument();
+    expect(container('Details')).toBeDefined();
     expect(list).not.toHaveBeenCalled();
   });
 });
 
 describe.each(['options', 'resend', 'export', 'renew', 'revoke'] as const)('opening %s', (id) => {
-  it.each<[string, unknown, readonly string[]]>([
+  it.each<[string, unknown, readonly [string, string]]>([
     ['a denial', refusal(403, 'AccessDeniedException', 'Denied'), ['Access denied', 'Denied']],
     [
       'a refusal',
@@ -693,6 +879,7 @@ describe.each(['options', 'resend', 'export', 'renew', 'revoke'] as const)('open
     describeRequest.mockRejectedValueOnce(error);
     const modal = await choose(id);
     const alert = await within(modal.getElement()).findByRole('alert');
+    expect(modal.findContent().findStatusIndicator()?.getElement()).toHaveTextContent(texts[0]);
     for (const text of texts) expect(alert).toHaveTextContent(text);
     expect(await button(target.submit)).toBeDisabled();
     await press('Retry');
@@ -706,14 +893,18 @@ describe.each(['options', 'resend', 'export', 'renew', 'revoke'] as const)('open
     await openPage();
     describeRequest.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     const modal = await choose(id);
-    await waitFor(() => expect(modal.getElement()).toHaveTextContent('Not implemented by the emulator'));
+    await waitFor(() =>
+      expect(modal.findContent().findStatusIndicator()?.getElement()).toHaveTextContent(
+        'Not implemented by the emulator',
+      ),
+    );
     expect(modal.getElement()).toHaveTextContent('501 Not Implemented for DescribeCertificate');
     expect(await button(target.submit)).toBeDisabled();
   });
 });
 
 describe.each(writes)('$text', (target) => {
-  const { id, text, operation, submit, failed, receipt, answer, input, kept, value } = target;
+  const { id, operation, submit, failed, receipt, answer, input, kept, value } = target;
   const request = requests[operation];
 
   it('is sent once while pending, keeping focus and claiming nothing', async () => {
@@ -729,10 +920,10 @@ describe.each(writes)('$text', (target) => {
     expect(send).toHaveFocus();
     expect(await kept()).toContain(value);
     fireEvent.click(await button('Cancel'));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(createWrapper().findModal()).not.toBeNull();
     expect(createWrapper().findFlashbar()?.findItems() ?? []).toHaveLength(0);
     await act(() => held.resolve(answer));
-    await waitFor(() => expect(flash()).toHaveTextContent(receipt));
+    await findResult(receipt);
     expect(inputs(request)).toStrictEqual([input]);
   });
 
@@ -745,13 +936,13 @@ describe.each(writes)('$text', (target) => {
     request.mockRejectedValueOnce(error).mockResolvedValue(answer);
     await prepare(target);
     await press(submit);
-    await screen.findByText(failed);
+    const alert = await findRefusal(failed);
+    for (const each of [operation, ...texts]) expect(alert.findContent().getElement()).toHaveTextContent(each);
     const modal = (await dialog()).getElement();
-    for (const each of [operation, ...texts]) expect(modal).toHaveTextContent(each);
     await waitFor(() => expect(within(modal).getByRole('group', { name: new RegExp(failed) })).toHaveFocus());
     expect(await kept()).toContain(value);
     await press(submit);
-    await waitFor(() => expect(flash()).toHaveTextContent(receipt));
+    await findResult(receipt);
     expect(inputs(request)).toStrictEqual([input, input]);
   });
 
@@ -759,7 +950,7 @@ describe.each(writes)('$text', (target) => {
     request.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     await prepare(target);
     await press(submit);
-    await screen.findByText(`The emulator answered 501 Not Implemented for ${operation}.`);
+    await findUnsupported(operation);
     const reason = `${operation} is not implemented by the emulator.`;
     expect(await button(new RegExp(`^${submit}`))).toHaveAccessibleDescription(reason);
     await press(new RegExp(`^${submit}`));
@@ -767,9 +958,8 @@ describe.each(writes)('$text', (target) => {
     await press('Cancel');
     await closed();
     menu().openDropdown();
-    const item = within(present(menu().findItemById(id), text).getElement()).getByRole('menuitem');
-    expect(item).toHaveAttribute('aria-disabled', 'true');
-    expect(item).toHaveAccessibleDescription(reason);
+    expect(menuItem(id)).toHaveAttribute('aria-disabled', 'true');
+    expect(menuItem(id)).toHaveAccessibleDescription(reason);
   });
 
   it.each(['Cancel', 'Escape'])('writes nothing on %s and gives focus back', async (way) => {
@@ -794,7 +984,7 @@ describe.each(['certificate', 'validations'] as const)('with the %s answering fi
       'options',
       described({ Options: { CertificateTransparencyLoggingPreference: 'DISABLED' } }),
       { ActiveValidationConfiguration: { ValidationMethod: 'HTTP' } },
-      ['DISABLED', 'HTTP'],
+      [['Options', 'Certificate transparency logging', 'DISABLED'], 'HTTP'],
     ],
     [
       'resend',
@@ -807,27 +997,27 @@ describe.each(['certificate', 'validations'] as const)('with the %s answering fi
           },
         },
       },
-      ['PENDING_VALIDATION', 'admin@reread.test'],
+      [['Details', 'Status', 'PENDING_VALIDATION'], 'admin@reread.test'],
     ],
     [
       'export',
       described({ RenewalEligibility: 'ELIGIBLE' }),
       { DomainName: 'reread.example.test' },
-      ['ELIGIBLE', 'reread.example.test'],
+      [['Renewal and updates', 'Renewal eligibility', 'ELIGIBLE'], 'reread.example.test'],
     ],
     [
       'renew',
       described({ RenewalSummary: { RenewalStatus: 'PENDING_AUTO_RENEWAL', DomainValidationOptions: [] } }),
       { DomainName: 'reread.example.test' },
-      ['PENDING_AUTO_RENEWAL', 'reread.example.test'],
+      [['Renewal and updates', 'Renewal status', 'PENDING_AUTO_RENEWAL'], 'reread.example.test'],
     ],
     [
       'revoke',
       described({ ...PRIVATE, Status: 'REVOKED', RevocationReason: 'KEY_COMPROMISE' }),
       { DomainName: 'reread.example.test' },
-      ['REVOKED', 'reread.example.test'],
+      [['Details', 'Status', 'REVOKED'], 'reread.example.test'],
     ],
-  ] as const)('%s keeps its receipt and shows what was read again', async (id, certificate, validation, texts) => {
+  ] as const)('%s keeps its receipt and shows what was read again', async (id, certificate, validation, reread) => {
     const target = write(id);
     requests[target.operation].mockResolvedValue(target.answer);
     await prepare(target);
@@ -835,7 +1025,7 @@ describe.each(['certificate', 'validations'] as const)('with the %s answering fi
     describeRequest.mockReturnValueOnce(detailRead.promise);
     validations.mockReturnValueOnce(validationRead.promise);
     await press(target.submit);
-    await waitFor(() => expect(flash()).toHaveTextContent(target.receipt));
+    await findResult(target.receipt);
     const answers = [
       () => detailRead.resolve(certificate),
       () => validationRead.resolve({ DomainValidationSummaryList: [validation] }),
@@ -843,19 +1033,21 @@ describe.each(['certificate', 'validations'] as const)('with the %s answering fi
     if (first === 'validations') answers.reverse();
     for (const answer of answers) {
       await act(() => answer());
-      expect(flash()).toHaveTextContent(target.receipt);
+      expect(result()).toHaveTextContent(target.receipt);
       if (id === 'export') {
-        expect(screen.getByRole('textbox', { name: 'Encrypted private key' })).toHaveValue('the key');
+        const key = (await field('Encrypted private key')).findControl()?.findTextarea();
+        expect(key?.getTextareaValue()).toBe('the key');
       }
     }
     if (id === 'export') await press('Close');
     await closed();
     await waitFor(() => expect(trigger()).toHaveFocus());
-    for (const text of texts) expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
+    const [[title, label, value], validated] = reread;
+    await waitFor(() => expect(valueOf(title, label)?.textContent).toBe(value));
+    await waitFor(() => expect(container('Domain validations')?.getElement()).toHaveTextContent(validated));
     if (id === 'revoke') {
       menu().openDropdown();
-      const item = within(present(menu().findItemById('revoke'), 'item').getElement()).getByRole('menuitem');
-      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(menuItem('revoke')).toHaveAttribute('aria-disabled', 'true');
     }
   });
 });
@@ -873,13 +1065,12 @@ it.each(['the list first', 'a missing certificate first'])('keeps the deletion r
   const gone = () => reread.reject(refusal(400, 'ResourceNotFoundException', 'Gone'));
   if (order === 'a missing certificate first') {
     await act(gone);
-    await screen.findByText('The local emulator could not find this certificate.');
+    await waitFor(() => expect(pageContent()).toHaveTextContent('The local emulator could not find this certificate.'));
   }
   await act(() => removal.resolve({}));
   await waitFor(() => expect(router.state.location.pathname).toBe(CERTIFICATES_PATH));
   await act(() => listing.resolve({ CertificateSummaryList: [{ CertificateArn: `${ARN}-other` }] }));
   await act(gone);
-  expect(await screen.findByRole('rowheader', { name: `${ID}-other` })).toBeInTheDocument();
-  expect(screen.queryByRole('rowheader', { name: ID })).not.toBeInTheDocument();
-  expect(flash()).toHaveTextContent(`Certificate ${ARN} deleted.`);
+  expect((await listed()).map(({ id }) => id)).toEqual([`${ID}-other`]);
+  expect(result()).toHaveTextContent(`Certificate ${ARN} deleted.`);
 });

@@ -29,15 +29,18 @@ export function ResendDialog({ arn, connection, unsupported, onUnsupported, onDo
     onUnsupported,
   });
   const [domain, setDomain] = useState<string>();
-  /** The destination chosen by hand. It is kept while a name does not allow it, so it comes back with one that does. */
-  const [picked, setPicked] = useState<string>();
+  /**
+   * The destination to keep across names: the one chosen by hand, or the one a name started with once another name
+   * is chosen. It stays while a name does not allow it, so it comes back with one that does.
+   */
+  const [kept, setKept] = useState<string>();
   const [tried, setTried] = useState(false);
 
   const validations = certificate === undefined ? [] : emailValidations(certificate);
   const only = validations.length === 1 ? validations[0]?.DomainName : undefined;
   const validation = validations.find(({ DomainName }) => DomainName === (domain ?? only));
   const destinations = validation === undefined ? [] : emailDestinations(validation);
-  const wanted = picked ?? validation?.ValidationDomain;
+  const wanted = kept ?? validation?.ValidationDomain;
   const destination = wanted !== undefined && destinations.includes(wanted) ? wanted : undefined;
 
   const names = validations.map(({ DomainName = '', ValidationStatus, ValidationDomain }) => ({
@@ -56,7 +59,12 @@ export function ResendDialog({ arn, connection, unsupported, onUnsupported, onDo
           description: destinationDescription(each, validation),
         }));
   const selectedName = names.find(({ value }) => value === validation?.DomainName) ?? null;
-  const missing = validation !== undefined && destination === undefined && (tried || picked !== undefined);
+  const missing = validation !== undefined && destination === undefined && (tried || kept !== undefined);
+
+  function handleNameChange(name: string | undefined) {
+    setKept(wanted);
+    setDomain(name);
+  }
 
   function handleSubmit() {
     setTried(true);
@@ -93,7 +101,7 @@ export function ResendDialog({ arn, connection, unsupported, onUnsupported, onDo
               options={names}
               selectedOption={selectedName}
               readOnly={write.pending}
-              onChange={({ detail }) => setDomain(detail.selectedOption.value)}
+              onChange={({ detail }) => handleNameChange(detail.selectedOption.value)}
             />
           </FormField>
           <FormField
@@ -113,7 +121,7 @@ export function ResendDialog({ arn, connection, unsupported, onUnsupported, onDo
               options={choices}
               selectedOption={choices.find(({ value }) => value === destination) ?? null}
               readOnly={write.pending}
-              onChange={({ detail }) => setPicked(detail.selectedOption.value)}
+              onChange={({ detail }) => setKept(detail.selectedOption.value)}
             />
           </FormField>
         </SpaceBetween>
