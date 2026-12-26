@@ -7,7 +7,10 @@ import { EKS_KEYS, type EksRead } from '../queries';
 import { OPERATIONS, type RecordRead } from '../requests/client';
 import { describeUpdate, type UpdateRecord } from '../requests/updates';
 
-export type UpdateRead = EksRead<RecordRead<UpdateRecord, 'update'>>;
+export interface UpdateRead extends EksRead<RecordRead<UpdateRecord, 'update'>> {
+  /** The operation a 501 to another ID stopped, when this ID failed for a reason of its own. It has no Retry then. */
+  stopped: string | undefined;
+}
 
 /** A number per mount, so a read of an earlier mount is never shown. */
 let mounts = 0;
@@ -15,7 +18,7 @@ let mounts = 0;
 /**
  * One read for each of `ids`, however often an ID is named: a row of the list and the selected update share it. An
  * ID named anew is read afresh, and one no longer named drops its read. After a 501 the operation is not sent again
- * for any ID, and an ID without an answer has that 501 as its failure.
+ * for any ID. An ID that was never answered has that 501 as its failure, and one that was refused keeps its reason.
  */
 export function useUpdateReads(
   endpoint: string | undefined,
@@ -63,6 +66,10 @@ export function useUpdateReads(
         {
           value: query.isSuccess ? query.data : undefined,
           failure,
+          stopped:
+            unavailable !== undefined && failure !== undefined && failure.kind !== 'not-implemented'
+              ? unavailable.operation
+              : undefined,
           loading: !query.isSuccess && failure === undefined,
           reading: query.isFetching,
           refresh: () => void reread(keyOf(id)),

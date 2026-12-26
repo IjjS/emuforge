@@ -18,7 +18,6 @@ import {
   useInsightsRefresh,
   useStartInsightsRefresh,
   useVisit,
-  type EksRead,
 } from '../queries';
 import { LIST_PAGE_SIZE, OPERATIONS } from '../requests/client';
 import type { InsightRow, InsightsRefresh, StartedInsightsRefresh } from '../requests/insights';
@@ -27,16 +26,14 @@ import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState
 import { insightStatusType, refreshStatusType } from './status';
 import {
   REVEAL_MARGIN,
-  useHeldAnswers,
   useKeptUnavailable,
   useRefreshes,
   useReveal,
   useRowActivation,
+  useSettledSince,
   useUnavailable,
 } from './use-activity';
 import { WriteRefusal } from './write-dialog';
-
-type RefreshRead = ReturnType<typeof useInsightsRefresh>['value'];
 
 // The widths keep the ID in view at 1280, where the columns of fixed words take most of the table.
 const COLUMNS: TableProps.ColumnDefinition<InsightRow>[] = [
@@ -118,22 +115,19 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
 
   const start = useStartInsightsRefresh(endpoint, name);
   const unavailable = useUnavailable(OPERATIONS.startInsightsRefresh, start.failure);
-  const heldAnswers = useHeldAnswers();
-  // Shown in place of the answers from before it, and gone for good once a newer one is there.
-  const [accepted, setAccepted] = useState<{ refresh: StartedInsightsRefresh; replaces: ReadonlySet<unknown> }>();
-  if (accepted !== undefined && status.value !== undefined && !accepted.replaces.has(status.value)) {
-    setAccepted(undefined);
-  }
-  const shownStatus: EksRead<NonNullable<RefreshRead>> =
-    accepted !== undefined && status.failure === undefined
-      ? { ...status, value: { found: true, value: { startedAt: undefined, endedAt: undefined, ...accepted.refresh } } }
-      : status;
+  const since = useSettledSince(EKS_KEYS.insightsRefresh(name));
+  // Shown in place of what was read before it, and gone for good once the read after it settles, also with a failure.
+  // A read answered 501 never tells more, so the accepted status then stays, beside that 501.
+  const [accepted, setAccepted] = useState<StartedInsightsRefresh>();
+  const noStatusRead = status.failure?.kind === 'not-implemented';
+  if (accepted !== undefined && since.settled && !noStatusRead) setAccepted(undefined);
 
   function handleStart() {
     const isCurrent = beginVisit();
     start.submit(undefined, (refresh) => {
       if (!isCurrent()) return;
-      setAccepted({ refresh, replaces: heldAnswers(EKS_KEYS.insightsRefresh(name)) });
+      since.mark();
+      setAccepted(refresh);
       onResult([
         {
           type: 'success',
@@ -186,16 +180,21 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
             <WriteRefusal failure={start.failure} title="Could not refresh the insights." />
           </div>
         )}
-        <RecordState
-          read={shownStatus}
-          connection={connection}
-          resource="refresh status"
-          clusterName={name}
-          // The insights below can still say when each was last refreshed, so this says whose record is missing.
-          missing={<KeyValuePairs items={[{ label: 'Insight refresh record', value: 'No refresh recorded' }]} />}
-        >
-          {(refresh) => <RefreshStatus refresh={refresh} />}
-        </RecordState>
+        {accepted !== undefined && (
+          <RefreshStatus refresh={{ startedAt: undefined, endedAt: undefined, ...accepted }} />
+        )}
+        {(accepted === undefined || noStatusRead) && (
+          <RecordState
+            read={status}
+            connection={connection}
+            resource={accepted === undefined ? 'refresh status' : 'progress of this refresh'}
+            clusterName={name}
+            // The insights below can still say when each was last refreshed, so this says whose record is missing.
+            missing={<KeyValuePairs items={[{ label: 'Insight refresh record', value: 'No refresh recorded' }]} />}
+          >
+            {(refresh) => <RefreshStatus refresh={refresh} />}
+          </RecordState>
+        )}
         <div {...activation}>
           <Table
             variant="borderless"
