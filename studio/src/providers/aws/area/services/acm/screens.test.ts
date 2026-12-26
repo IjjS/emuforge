@@ -1,0 +1,110 @@
+import { ACMClient } from '@aws-sdk/client-acm';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { preloadArea } from '../../../../../test/area-preload';
+import { connectedTo, FakeEngine, present, renderApp } from '../../../../../test/home-test-kit';
+import { patternParams } from '../../screen-paths';
+import { registryFaults } from '../../screens';
+import { ACM_PATH, CERTIFICATE_PATH, certificatePath, CERTIFICATES_PATH } from './paths';
+import { SCREENS } from './screens';
+import service from './service.json';
+
+await preloadArea(() => import('../../index'));
+
+const INTRODUCTION = 'Request or import certificates, inspect their validation status and manage ACME endpoints.';
+const FIRST = 'arn:aws:acm:us-east-1:000000000000:certificate/one/%2F two';
+const SECOND = 'arn:aws:acm:us-east-1:000000000000:certificate/second';
+
+const send = vi.fn<(operation: string, input: unknown) => Promise<unknown>>();
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  const engine = new FakeEngine();
+  engine.healthAnswers = [connectedTo('local')];
+  vi.stubGlobal('fetch', engine.fetch);
+  send.mockReset().mockRejectedValue(new Error('Unexpected request'));
+  vi.spyOn(
+    ACMClient.prototype as unknown as { send: (command: { input: unknown }) => Promise<unknown> },
+    'send',
+  ).mockImplementation((command) => send(command.constructor.name.replace(/Command$/, ''), command.input));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function navigation() {
+  return present(createWrapper().findSideNavigation(), 'side navigation').getElement();
+}
+
+function crumbs() {
+  return present(createWrapper().findBreadcrumbGroup(), 'breadcrumbs')
+    .findBreadcrumbLinks()
+    .map((crumb) => crumb.getElement().textContent);
+}
+
+it('registers its screens under the service', () => {
+  expect(service).toEqual({ label: 'Certificate Manager', crumb: 'ACM' });
+  expect(registryFaults([{ folder: 'acm', screens: SCREENS }], () => true)).toEqual([]);
+});
+
+it('opens the landing page with its introduction and links, reading nothing', async () => {
+  renderApp('/aws');
+  const services = await screen.findByRole('list', { name: 'Services' });
+  fireEvent.click(within(services).getByRole('link', { name: 'Certificate Manager' }));
+  expect(await screen.findByRole('heading', { name: 'Certificate Manager', level: 1 })).toBeInTheDocument();
+  expect(screen.getByText(INTRODUCTION)).toBeInTheDocument();
+  expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM']);
+  expect(within(navigation()).getByRole('link', { name: 'ACM' })).toHaveAttribute('href', ACM_PATH);
+  const entry = within(navigation()).getByRole('link', { name: 'Certificates' });
+  expect(entry).toHaveAttribute('href', CERTIFICATES_PATH);
+  expect(entry).not.toHaveAccessibleDescription('No screen yet');
+  const links = screen.getAllByRole('link', { name: 'Certificates' });
+  expect(links.length).toBeGreaterThan(1);
+  for (const link of links) expect(link).toHaveAttribute('href', CERTIFICATES_PATH);
+  expect(screen.queryByText(/are in your local emulator$/)).not.toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('follows certificates of the same name by their encoded ARNs to the exact request target', async () => {
+  send.mockImplementation((operation) =>
+    operation === 'ListCertificates'
+      ? Promise.resolve({
+          CertificateSummaryList: [FIRST, SECOND].map((CertificateArn) => ({
+            CertificateArn,
+            DomainName: 'same.example.test',
+          })),
+        })
+      : new Promise(() => undefined),
+  );
+  const { router } = renderApp(ACM_PATH);
+  fireEvent.click(within(navigation()).getByRole('link', { name: 'Certificates' }));
+  expect(await screen.findByText('These certificates are in your local emulator')).toBeInTheDocument();
+  expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates']);
+
+  for (const [arn, id] of [
+    [FIRST, 'one/%2F two'],
+    [SECOND, 'second'],
+  ] as const) {
+    fireEvent.click(await screen.findByRole('link', { name: id }));
+    expect(await screen.findByRole('heading', { name: id, level: 1 })).toBeInTheDocument();
+    const { pathname } = router.state.location;
+    expect(pathname).toBe(certificatePath(arn));
+    expect(pathname.slice(CERTIFICATES_PATH.length + 1)).not.toContain('/');
+    expect(patternParams(CERTIFICATE_PATH, pathname)).toEqual({ arn });
+    await waitFor(() => expect(send).toHaveBeenCalledWith('DescribeCertificate', { CertificateArn: arn }));
+    expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', id]);
+    expect(document.title).toContain(id);
+    expect(within(navigation()).getByRole('link', { name: 'Certificates' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('These certificates are in your local emulator')).toBeInTheDocument();
+    await act(() => router.navigate(CERTIFICATES_PATH));
+  }
+});

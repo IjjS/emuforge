@@ -1,0 +1,132 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Header from '@cloudscape-design/components/header';
+import Link from '@cloudscape-design/components/link';
+import Table, { type TableProps } from '@cloudscape-design/components/table';
+import { useState } from 'react';
+
+import { creationDateText } from '../../../../components/format-date';
+import { NameText } from '../../../../components/name-text';
+import { useShowsResources } from '../../../../components/page-resources';
+import { useFollow } from '../../../../components/use-follow';
+import { ValueText } from '../../../../components/value-text';
+import type { ScreenPageProps } from '../../../../screens';
+import { certificateId, certificatePath, CERTIFICATES_TITLE } from '../../paths';
+import { AcmReadFailure } from '../../shared/read-failure';
+import { TokenPagination } from '../../shared/token-pagination';
+import type { CertificateRow } from './api';
+import { useCertificateListing } from './queries';
+import { CertificateSearchForm, SEARCH_LABELS } from './search-form';
+
+// Leave room for 24-character names and the table cell padding.
+const NAME_COLUMN_MIN_WIDTH = 'calc(28ch + 32px)';
+
+function CertificateLink({ arn }: { arn: string | undefined }) {
+  const follow = useFollow();
+  return arn ? (
+    <Link href={certificatePath(arn)} onFollow={follow}>
+      <NameText name={certificateId(arn)} />
+    </Link>
+  ) : (
+    '-'
+  );
+}
+
+function yesNo(value: boolean | undefined) {
+  if (value === undefined) return '-';
+  return value ? 'Yes' : 'No';
+}
+
+const columns: TableProps.ColumnDefinition<CertificateRow>[] = [
+  {
+    id: 'id',
+    header: 'Certificate ID',
+    isRowHeader: true,
+    minWidth: NAME_COLUMN_MIN_WIDTH,
+    cell: ({ arn }) => <CertificateLink arn={arn} />,
+  },
+  {
+    id: 'domain',
+    header: 'Domain name',
+    minWidth: NAME_COLUMN_MIN_WIDTH,
+    cell: ({ domainName }) => <NameText name={domainName} none="-" />,
+  },
+  { id: 'status', header: 'Status', cell: ({ status }) => <ValueText kind="fixed" value={status} none="-" /> },
+  { id: 'type', header: 'Type', cell: ({ type }) => <ValueText kind="fixed" value={type} none="-" /> },
+  {
+    id: 'algorithm',
+    header: 'Key algorithm',
+    cell: ({ keyAlgorithm }) => <ValueText kind="fixed" value={keyAlgorithm} none="-" />,
+  },
+  { id: 'in-use', header: 'In use', cell: ({ inUse }) => yesNo(inUse) },
+  {
+    id: 'export-option',
+    header: 'Export option',
+    cell: ({ exportOption }) => <ValueText kind="fixed" value={exportOption} none="-" />,
+  },
+  { id: 'exported', header: 'Exported', cell: ({ exported }) => yesNo(exported) },
+  {
+    id: 'expires',
+    header: 'Expires',
+    cell: ({ expires }) => <ValueText kind="fixed" value={creationDateText(expires)} />,
+  },
+];
+
+export function CertificatesPage({ connection }: ScreenPageProps) {
+  useShowsResources('certificates');
+  const listing = useCertificateListing(connection.engineOrigin);
+  const { search, failure } = listing;
+  const [searchUnsupported, setSearchUnsupported] = useState(false);
+  if (search !== undefined && failure?.kind === 'not-implemented' && !searchUnsupported) setSearchUnsupported(true);
+
+  let empty = 'No certificates in your local emulator.';
+  if (listing.pastEnd) empty = 'No certificates on this page.';
+  else if (search !== undefined) empty = 'No certificates match this search.';
+
+  return (
+    <Table
+      variant="full-page"
+      ariaLabels={{ tableLabel: CERTIFICATES_TITLE }}
+      items={listing.items ?? []}
+      columnDefinitions={columns}
+      wrapLines
+      loading={listing.loading}
+      loadingText="Loading certificates…"
+      empty={
+        failure === undefined ? (
+          <Box textAlign="center" color="inherit">
+            {empty}
+          </Box>
+        ) : (
+          <AcmReadFailure failure={failure} connection={connection} resource="certificates" onRetry={listing.refresh} />
+        )
+      }
+      header={
+        <Header
+          variant="awsui-h1-sticky"
+          description={search && `Showing matches for ${SEARCH_LABELS[search.mode].toLowerCase()} “${search.text}”.`}
+          actions={
+            <Button
+              iconName="refresh"
+              ariaLabel="Refresh"
+              onClick={listing.refreshFromStart}
+              disabled={failure?.kind === 'not-implemented'}
+            />
+          }
+        >
+          {CERTIFICATES_TITLE}
+        </Header>
+      }
+      filter={
+        <CertificateSearchForm
+          active={search !== undefined}
+          unavailable={searchUnsupported}
+          onSubmit={listing.submit}
+        />
+      }
+      pagination={
+        listing.pagesCount > 1 || listing.openEnd ? <TokenPagination listing={listing} of="certificates" /> : undefined
+      }
+    />
+  );
+}
