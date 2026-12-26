@@ -1,11 +1,14 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import CollectionPreferences from '@cloudscape-design/components/collection-preferences';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
+import { useState } from 'react';
 
+import { useAreaModalRoot } from '../../../components/area-modal';
 import { NameText } from '../../../components/name-text';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
@@ -19,12 +22,17 @@ import {
   REGISTER_CLUSTER_TITLE,
 } from '../contracts';
 import { useClusterListing } from '../queries';
+import { LIST_PAGE_SIZE } from '../requests/client';
 import { EksReadFailure } from '../requests/read-failure';
+
+const PAGE_SIZES = [4, 10, LIST_PAGE_SIZE, 50];
 
 export function ClustersPage({ connection }: Pick<ScreenPageProps, 'connection'>) {
   useShowsResources('clusters');
   const follow = useFollow();
-  const listing = useClusterListing(connection.engineOrigin);
+  const modalRoot = useAreaModalRoot();
+  const [pageSize, setPageSize] = useState(LIST_PAGE_SIZE);
+  const listing = useClusterListing(connection.engineOrigin, pageSize);
   const { failure } = listing;
 
   // The list returns names alone. A cluster's status and kind are on its own page.
@@ -109,6 +117,22 @@ export function ClustersPage({ connection }: Pick<ScreenPageProps, 'connection'>
             }}
           />
         ) : undefined
+      }
+      preferences={
+        <CollectionPreferences
+          {...modalRoot}
+          title="Preferences"
+          confirmLabel="Confirm"
+          cancelLabel="Cancel"
+          closeAriaLabel="Close modal"
+          disabled={failure?.kind === 'not-implemented'}
+          preferences={{ pageSize }}
+          pageSizePreference={{
+            title: 'Page size',
+            options: PAGE_SIZES.map((size) => ({ value: size, label: `${String(size)} clusters` })),
+          }}
+          onConfirm={({ detail }) => setPageSize(detail.pageSize ?? pageSize)}
+        />
       }
     />
   );

@@ -26,6 +26,9 @@ export const OPERATIONS = {
   startInsightsRefresh: 'StartInsightsRefresh',
 } as const;
 
+/** How many items a page of clusters, updates or insights asks for unless the caller chooses another size. */
+export const LIST_PAGE_SIZE = 25;
+
 type Send<T> = (client: EKSClient, abortSignal: AbortSignal) => Promise<T>;
 
 const clients = new Map<string, EKSClient>();

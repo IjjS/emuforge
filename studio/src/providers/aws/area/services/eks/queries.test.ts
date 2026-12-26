@@ -6,6 +6,7 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePagedChoices } from '../../components/use-paged-choices';
+import type { TokenListing } from '../../components/use-token-listing';
 import { groupChoices, subnetChoices } from './choices/sources';
 import * as hooks from './queries';
 
@@ -155,7 +156,7 @@ describe('a read whose identity changes while it is outstanding', () => {
   });
 
   it('shows only the latest page of updates, and starts another cluster from its first page', async () => {
-    const { result, rerender } = mount((name: string) => hooks.useUpdateListing(ENGINE, name), 'orders');
+    const { result, rerender } = mount((name: string) => hooks.useUpdateListing(ENGINE, name, 2), 'orders');
     await (await call(1)).answer({ updateIds: ['u-1'], nextToken: 'n1' });
     await waitFor(() => expect(result.current.items).toEqual(['u-1']));
 
@@ -172,6 +173,45 @@ describe('a read whose identity changes while it is outstanding', () => {
     rerender('billing');
     expect(result.current.items).toBeUndefined();
     expect((await call(4)).input).toEqual({ name: 'billing', maxResults: 2 });
+  });
+
+  it.each<{ list: string; hook: (size: number) => TokenListing<unknown>; page: object; scope: object }>([
+    {
+      list: 'clusters',
+      hook: (size: number) => hooks.useClusterListing(ENGINE, size),
+      page: { clusters: ['orders'], nextToken: 'n1' },
+      scope: { include: ['all'] },
+    },
+    {
+      list: 'updates',
+      hook: (size: number) => hooks.useUpdateListing(ENGINE, 'orders', size),
+      page: { updateIds: ['u-1'], nextToken: 'n1' },
+      scope: { name: 'orders' },
+    },
+    {
+      list: 'insights',
+      hook: (size: number) => hooks.useInsightListing(ENGINE, 'orders', size),
+      page: { insights: [{ id: 'i-1' }], nextToken: 'n1' },
+      scope: { clusterName: 'orders' },
+    },
+  ])('starts $list from the first page on every change of size', async ({ hook, page, scope }) => {
+    const { result, rerender } = mount(hook, 25);
+    await (await call(1)).answer(page);
+    await waitFor(() => expect(result.current.openEnd).toBe(true));
+    act(() => result.current.goToPage(2));
+    const further = await call(2);
+    expect(further.input).toEqual({ ...scope, maxResults: 25, nextToken: 'n1' });
+
+    rerender(2);
+    const smaller = await call(3);
+    expect(further.signal.aborted).toBe(true);
+    expect(smaller.input).toEqual({ ...scope, maxResults: 2 });
+    expect(result.current).toMatchObject({ currentPage: 1, openEnd: false, loading: true });
+
+    // Back before the smaller size answered: the page left at 25 must not come back.
+    rerender(25);
+    expect((await call(4)).input).toEqual({ ...scope, maxResults: 25 });
+    expect(result.current.currentPage).toBe(1);
   });
 
   it('stops when the screen is left', async () => {

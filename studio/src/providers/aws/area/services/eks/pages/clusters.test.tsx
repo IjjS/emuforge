@@ -1,11 +1,13 @@
 import { EKSClient, type ListClustersCommand, type ListClustersResponse } from '@aws-sdk/client-eks';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
+import { AreaRootContext } from '../../../area-root';
 import { ClustersPage } from './clusters';
 
 // The page is mounted by itself: the service's folder registers its screens in a unit of its own.
@@ -40,11 +42,16 @@ function Address() {
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRef<HTMLDivElement>();
   const tree = (engineOrigin: string) => (
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ClustersPage connection={{ result: undefined, engineOrigin }} />
-        <Address />
+        <AreaRootContext value={root}>
+          <div ref={root}>
+            <ClustersPage connection={{ result: undefined, engineOrigin }} />
+            <Address />
+          </div>
+        </AreaRootContext>
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -62,7 +69,14 @@ function hold() {
 
 const inputs = () => list.mock.calls.map(([input]) => input);
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
-const FIRST = { include: ['all'], maxResults: 4 };
+const FIRST = { include: ['all'], maxResults: 25 };
+
+async function choosePageSize(size: number) {
+  press('Preferences');
+  const dialog = within(await screen.findByRole('dialog', { name: 'Preferences' }));
+  fireEvent.click(dialog.getByRole('radio', { name: `${String(size)} clusters` }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm' }));
+}
 
 it('shows loading, then the empty list and both ways to add a cluster', async () => {
   const first = hold();
@@ -104,6 +118,28 @@ it('pages by the tokens, links each name to its cluster and asks nothing per row
   const next = { ...FIRST, nextToken: 'n1' };
   expect(inputs()).toEqual([FIRST, next, FIRST, next, FIRST]);
   expect(new Set(operations)).toEqual(new Set(['ListClustersCommand']));
+});
+
+it('starts from the first page in the chosen size and keeps it on every page', async () => {
+  list.mockImplementation(async ({ nextToken }) =>
+    nextToken === undefined ? { clusters: ['orders'], nextToken: 'n1' } : { clusters: ['billing'] },
+  );
+  renderPage();
+  await screen.findByRole('link', { name: 'orders' });
+  press('Next page');
+  await screen.findByRole('link', { name: 'billing' });
+
+  await choosePageSize(4);
+  await screen.findByRole('link', { name: 'orders' });
+  press('Next page');
+  await screen.findByRole('link', { name: 'billing' });
+  press('Previous page');
+  await screen.findByRole('link', { name: 'orders' });
+  press('Refresh');
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(6));
+
+  const small = { include: ['all'], maxResults: 4 };
+  expect(inputs()).toEqual([FIRST, { ...FIRST, nextToken: 'n1' }, small, { ...small, nextToken: 'n1' }, small, small]);
 });
 
 it('says a further page is empty without calling the list empty', async () => {

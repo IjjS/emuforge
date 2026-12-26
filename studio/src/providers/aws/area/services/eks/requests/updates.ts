@@ -8,13 +8,11 @@ import {
 } from '@aws-sdk/client-eks';
 
 import type { TokenPage } from '../../../components/use-token-listing';
-import { OPERATIONS, readRecord, sendEks, unreadable, type RecordRead } from './client';
+import { LIST_PAGE_SIZE, OPERATIONS, readRecord, sendEks, unreadable, type RecordRead } from './client';
 
 export type UpdateRecord = Update & { id: string };
 /** `rollbackConfig` is left out: the emulator accepts it and shows it nowhere. */
 export type UpdateClusterVersionInput = Omit<UpdateClusterVersionRequest, 'clientRequestToken' | 'rollbackConfig'>;
-
-const UPDATES_PAGE_SIZE = 2;
 
 export function submittedUpdate(operation: string, update: Update | undefined): UpdateRecord {
   if (!update?.id) throw unreadable(operation, 'The response did not identify the update.');
@@ -26,16 +24,17 @@ function requestedUpdate(operation: string, update: Update | undefined, id: stri
   return { ...update, id };
 }
 
-/** The IDs of the cluster's own updates, in the emulator's order, which is not one of time. */
+/** The IDs of the cluster's own updates, in the emulator's order, which is not one of time. A page holds 25 at most. */
 export async function listUpdates(
   endpoint: string,
   name: string,
   token: string | undefined,
   signal: AbortSignal,
+  maxResults = LIST_PAGE_SIZE,
 ): Promise<TokenPage<string>> {
   const command = new ListUpdatesCommand({
     name,
-    maxResults: UPDATES_PAGE_SIZE,
+    maxResults,
     ...(token === undefined ? {} : { nextToken: token }),
   });
   const { updateIds, nextToken } = await sendEks(
