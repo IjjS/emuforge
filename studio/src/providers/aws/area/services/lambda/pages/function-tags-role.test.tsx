@@ -798,6 +798,8 @@ const generalSaved = 'General configuration of orders saved.';
 const buttonOf = (dialog: HTMLElement, name: string) =>
   new ButtonWrapper(within(dialog).getByRole<HTMLButtonElement>('button', { name }));
 
+/** The refusal of a submission that an outage interrupted, whole: it names no operation. */
+const engineRefusal = () => `The EmuForge engine at ${engineEndpoint(port)} did not answer`;
 const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
 
 /** The focusable name in a section's heading. */
@@ -1158,17 +1160,23 @@ describe('Tag dialogs through an engine outage', () => {
   });
 
   it.each(['while the engine is unreachable', 'while the function is verified again', 'after a new verification'])(
-    'writes nothing when the check for a duplicate succeeds %s',
+    'refuses once and writes nothing when the check for a duplicate succeeds %s',
     async (moment) => {
       const area = open();
       const { dialog, expectDraft } = await openNewTag();
+      const announced = recordRefusals(new RegExp(`^${engineRefusal()}$`));
       const check = hold();
       const checks = readTags();
       engine.readTags = () => check.promise;
       submit(dialog);
       await waitFor(() => expect(readTags()).toBe(checks + 1));
       engine.readTags = engine.tagAnswer;
-      const answerCheck = () => act(async () => check.answer(engine.tagAnswer('orders')));
+      const refusal = () => within(dialog).getByRole('group', { name: `Error ${engineRefusal()}` });
+      const answerCheck = async () => {
+        expect(announced()).toEqual([]);
+        await act(async () => check.answer(engine.tagAnswer('orders')));
+        await waitFor(() => expect(refusal()).toHaveFocus());
+      };
       const expectNoWrite = () => {
         expect(dialog).toBeVisible();
         expectDraft();
@@ -1205,7 +1213,10 @@ describe('Tag dialogs through an engine outage', () => {
       await waitFor(() => expect(buttonOf(dialog, 'Save').isDisabled()).toBe(false));
       await settled();
       expectNoWrite();
-      expect(within(dialog).queryByRole('group', { name: /did not answer/ })).toBeNull();
+      // The refusal outlives the recovery, and names neither the read that succeeded nor the write never sent.
+      expect(refusal()).toHaveFocus();
+      expect(dialog).not.toHaveTextContent(/ListTags|TagResource|failed/);
+      expect(announced()).toEqual(['focus']);
 
       submit(dialog);
       await waitFor(() => expect(pairs()).toContainEqual(['owner', 'draft value']));
@@ -1213,6 +1224,32 @@ describe('Tag dialogs through an engine outage', () => {
       expect(success('Tag owner added.')).toBeVisible();
     },
   );
+
+  it('names no engine outage when only the section reads its tags again during the check', async () => {
+    open();
+    const { dialog, expectDraft } = await openNewTag();
+    const announced = recordRefusals(new RegExp(`^${engineRefusal()}$`));
+    const [check, section] = [hold(), hold()];
+    const checks = readTags();
+    engine.readTags = () => check.promise;
+    submit(dialog);
+    await waitFor(() => expect(readTags()).toBe(checks + 1));
+    engine.readTags = () => section.promise;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(readTags()).toBe(checks + 2));
+    await act(async () => check.answer(engine.tagAnswer('orders')));
+    await waitFor(() => expectHeldBack(dialog, 'Save', 'Loading tags'));
+    expect(within(dialog).queryByRole('group', { name: /did not answer/ })).toBeNull();
+    expect(announced()).toEqual([]);
+    expectDraft();
+    expect(engine.additions).toEqual([]);
+    engine.readTags = engine.tagAnswer;
+    await act(async () => section.answer(engine.tagAnswer('orders')));
+    await waitFor(() => expect(buttonOf(dialog, 'Save').isDisabled()).toBe(false));
+    submit(dialog);
+    await waitFor(() => expect(success('Tag owner added.')).toBeVisible());
+    expect(engine.additions).toEqual([{ resource: arn('orders'), body: { Tags: { owner: 'draft value' } } }]);
+  });
 
   it('closes with Cancel while the engine is unreachable and stays closed after recovery', async () => {
     const area = open();

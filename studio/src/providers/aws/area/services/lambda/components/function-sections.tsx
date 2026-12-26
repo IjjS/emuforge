@@ -219,6 +219,7 @@ export function FunctionTags({
           tags={tags}
           available={available}
           session={session}
+          result={connection.result}
           unavailableReason={unverifiedReason ?? (loading ? 'Loading tags' : state?.firstText)}
           onClose={() => {
             setAction(undefined);
