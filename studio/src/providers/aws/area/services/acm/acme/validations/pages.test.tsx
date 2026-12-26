@@ -1,5 +1,5 @@
 import { ACMClient } from '@aws-sdk/client-acm';
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import createWrapper, { FlashbarWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
@@ -176,22 +176,115 @@ function open(path: string) {
 }
 
 const inputs = (request: typeof list) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-const noFlash = () => expect(createWrapper().findFlashbar()?.findItems() ?? []).toHaveLength(0);
+const flashes = () => createWrapper().findFlashbar()?.findItems() ?? [];
+const flashItem = () => present(flashes()[0], 'flash');
+const flash = () => flashItem().getElement();
+const noFlash = () => expect(flashes()).toHaveLength(0);
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const idOf = (arn: string) => present(arn.split('/acme-domain-validation/')[1], 'ID');
-const rowOf = (arn: string) => screen.findByRole('rowheader', { name: idOf(arn) });
-const noRowOf = (arn: string) => expect(screen.queryByRole('rowheader', { name: idOf(arn) })).not.toBeInTheDocument();
-const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-const dialogButton = (name: string | RegExp) => within(screen.getByRole('dialog')).getByRole('button', { name });
+const modal = () => present(createWrapper().findModal(), 'dialog');
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+const dialogButton = (name: string | RegExp) => within(modal().getElement()).getByRole('button', { name });
 const setText = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 
-function picker() {
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent(header));
+}
+
+/** Wait for the dialog's alert of that heading, and return its content. */
+async function findRefusal(title: string) {
+  const alert = () => createWrapper().findModal()?.findContent().findAlert();
+  await waitFor(() => expect(alert()?.findHeader()?.getElement().textContent).toBe(title));
+  return present(alert(), 'refusal').findContent().getElement();
+}
+
+const pageLayout = () => present(createWrapper().findContentLayout(), 'page');
+const pageContent = () => pageLayout().findContent();
+
+/** Wait for the page of that heading, found as the header of its Cloudscape layout. */
+async function findPageTitle(name: string) {
+  const header = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe(name));
+  expect(header()?.find('h1')?.getElement()).toHaveTextContent(name);
+}
+
+const LIST = 'Domain validations';
+type TableTitle = typeof LIST | 'Tags';
+
+/** The Cloudscape table under the heading `title`. */
+function tableOf(title: TableTitle) {
+  const found = createWrapper()
+    .findAllTables()
+    .find((each) => each.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  return present(found, `${title} table`);
+}
+
+const cell = (row: number, column: number) =>
+  present(tableOf(LIST).findBodyCell(row, column), `cell ${String(row)}, ${String(column)}`);
+
+/** The texts of the first `columns` cells of each row the list shows. */
+const rows = (columns: number) =>
+  tableOf(LIST)
+    .findRows()
+    .map((_, row) =>
+      Array.from({ length: columns }, (_each, column) => cell(row + 1, column + 1).getElement().textContent),
+    );
+const listedIds = () => rows(1).flat();
+
+/** Wait for the row the validation heads, and return its number. */
+async function rowOf(arn: string) {
+  await waitFor(() => expect(listedIds()).toContain(idOf(arn)));
+  const row = listedIds().indexOf(idOf(arn)) + 1;
+  expect(cell(row, 1).getElement()).toHaveRole('rowheader');
+  return row;
+}
+const noRowOf = (arn: string) => expect(listedIds()).not.toContain(idOf(arn));
+
+const emptySlot = (title: TableTitle) => present(tableOf(title).findEmptySlot(), `empty slot of ${title}`).getElement();
+const waitForEmpty = (title: TableTitle, text: string) =>
+  waitFor(() => expect(emptySlot(title).textContent).toBe(text));
+const waitForLoading = () =>
+  waitFor(() =>
+    expect(tableOf(LIST).findLoadingText()?.getElement()).toHaveTextContent('Loading ACME domain validations…'),
+  );
+
+function turnPage(to: 'Next' | 'Previous') {
+  const pagination = present(tableOf(LIST).findPagination(), 'pagination');
+  const button = to === 'Next' ? pagination.findNextPageButton() : pagination.findPreviousPageButton();
+  expect(button.getElement()).toHaveAccessibleName(`${to} page`);
+  button.click();
+}
+
+/** The Cloudscape container under the second-level heading `title`. */
+function container(title: string) {
+  const found = createWrapper()
+    .findAllContainers()
+    .find((each) => each.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  return present(found, `${title} container`);
+}
+
+/** The part of the detail page that holds the validation's own read: its first container. */
+const validationArea = () => present(pageContent().findContainer(), 'validation area').getElement();
+const MISSING = 'The local emulator could not find this ACME domain validation.';
+const waitForMissing = () => waitFor(() => expect(validationArea()).toHaveTextContent(MISSING));
+const findDetails = () => waitFor(() => container('Details'));
+
+/** Wait for the state of a failed read inside `area`, found by its Cloudscape status. */
+const findReadState = (area: () => HTMLElement, first: string) =>
+  waitFor(() => expect(createWrapper(area()).findStatusIndicator()?.getElement()).toHaveTextContent(first));
+
+function endpointField() {
   const field = createWrapper()
     .findAllFormFields()
     .find((each) => each.findLabel()?.getElement().textContent === 'ACME endpoint');
-  return present(field?.findControl()?.findSelect(), 'endpoint choice');
+  return present(field, 'endpoint field');
 }
+
+const picker = () => present(endpointField().findControl()?.findSelect(), 'endpoint choice');
+/** Wait until the chosen endpoint is found among the held ones, which describes it under its field. */
+const endpointHeld = () =>
+  waitFor(() => expect(endpointField().findConstraint()?.getElement()).toHaveTextContent('ACTIVE'));
 
 async function pick(arn: string) {
   picker().openDropdown();
@@ -211,7 +304,7 @@ function details() {
 
 async function openDetail() {
   const app = open(acmeValidationPath(ARN));
-  await screen.findByRole('heading', { name: 'Details' });
+  await findDetails();
   return app;
 }
 
@@ -219,10 +312,13 @@ async function openDeletion() {
   const opener = screen.getByRole('button', { name: 'Delete domain validation' });
   opener.focus();
   fireEvent.click(opener);
-  return screen.findByRole('dialog');
+  await findDialog('Delete domain validation');
 }
 
-const word = () => within(screen.getByRole('dialog')).getByRole('textbox');
+const word = () =>
+  present(modal().findContent().findFormField()?.findControl()?.findInput(), 'confirmation')
+    .findNativeInput()
+    .getElement();
 
 /** Fill the confirmation, so only the press is left. */
 async function readyToDelete() {
@@ -238,18 +334,19 @@ describe('the list', () => {
       return Promise.resolve(NextToken === undefined ? { ...listed(ARN), NextToken: ' more+/= ' } : listed(OTHER));
     });
     const { address } = open(ACME_VALIDATIONS_PATH);
-    expect(await screen.findByText('Choose an endpoint first.')).toBeInTheDocument();
+    await findPageTitle('ACME domain validations');
+    expect(pageContent().getElement()).toHaveTextContent('Choose an endpoint first.');
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
     expect(list).not.toHaveBeenCalled();
     await pick(A);
     await rowOf(ARN);
     expect(address()).toBe(LIST_A);
-    press('Next page');
+    turnPage('Next');
     await rowOf(OTHER);
     noRowOf(ARN);
-    press('Previous page');
+    turnPage('Previous');
     await rowOf(ARN);
-    press('Next page');
+    turnPage('Next');
     await rowOf(OTHER);
     await pick(B);
     await rowOf(OF_B);
@@ -269,15 +366,16 @@ describe('the list', () => {
     });
     const { address } = open(acmeEndpointPath(A));
     fireEvent.click(await screen.findByRole('link', { name: 'View domain validations' }));
-    const first = present((await rowOf(ARN)).closest('tr'), 'first row');
+    expect(await rowOf(ARN)).toBe(1);
     expect(address()).toBe(LIST_A);
-    expect(within(first).getByRole('link')).toHaveAttribute('href', acmeValidationPath(ARN));
-    const cells = (row: HTMLElement) =>
-      within(row)
-        .getAllByRole('cell')
-        .map(({ textContent }) => textContent);
-    expect(cells(first)).toEqual(['app.example.test', 'VALIDATING', 'DNS', A]);
-    expect(cells(present((await rowOf(OTHER)).closest('tr'), 'second row'))).toEqual(['-', '-', '-', '-']);
+    const first = present(tableOf(LIST).findRows()[0], 'first row').getElement();
+    expect(within(first).getAllByRole('link')).toHaveLength(1);
+    expect(cell(1, 1).findLink()?.getElement()).toHaveAttribute('href', acmeValidationPath(ARN));
+    expect(await rowOf(OTHER)).toBe(2);
+    expect(rows(5)).toEqual([
+      [idOf(ARN), 'app.example.test', 'VALIDATING', 'DNS', A],
+      [idOf(OTHER), '-', '-', '-', '-'],
+    ]);
     expect(screen.getByRole('link', { name: 'Create domain validation' })).toHaveAttribute(
       'href',
       withParentEndpoint(CREATE_ACME_VALIDATION_PATH, A),
@@ -287,15 +385,15 @@ describe('the list', () => {
   it('says when an endpoint has none and shows one made outside Studio after Refresh', async () => {
     list.mockResolvedValueOnce({ AcmeDomainValidations: [] });
     open(LIST_A);
-    expect(await screen.findByText('No ACME domain validations for this endpoint.')).toBeInTheDocument();
+    await waitForEmpty(LIST, 'No ACME domain validations for this endpoint.');
     press('Refresh');
     await rowOf(ARN);
     list.mockResolvedValue({
       AcmeDomainValidations: [{ ...listed(ARN).AcmeDomainValidations[0], Status: 'VALID' }],
     });
     press('Refresh');
-    expect(await screen.findByText('VALID')).toBeInTheDocument();
-    expect(screen.queryByText('VALIDATING')).not.toBeInTheDocument();
+    await waitFor(() => expect(cell(1, 3).getElement().textContent).toBe('VALID'));
+    expect(rows(3)).toEqual([[idOf(ARN), 'app.example.test', 'VALID']]);
   });
 
   it.each([
@@ -307,9 +405,9 @@ describe('the list', () => {
   ] as const)('draws the returned status %s as %s', async (status, type) => {
     list.mockResolvedValue({ AcmeDomainValidations: [{ ...listed(ARN).AcmeDomainValidations[0], Status: status }] });
     open(LIST_A);
-    const cell = present(within(present((await rowOf(ARN)).closest('tr'), 'row')).getAllByRole('cell')[1], 'status');
-    expect(cell).toHaveTextContent(new RegExp(`^${status}$`));
-    const indicator = present(createWrapper(cell).findStatusIndicator(), 'indicator').getElement();
+    const shown = cell(await rowOf(ARN), 3);
+    expect(shown.getElement()).toHaveTextContent(new RegExp(`^${status}$`));
+    const indicator = present(shown.findStatusIndicator(), 'indicator').getElement();
     expect(indicator.className).toMatch(new RegExp(`\\bawsui_status-${type}_`));
   });
 
@@ -317,12 +415,50 @@ describe('the list', () => {
     const late = hold();
     list.mockImplementation((input) => (parentOf(input) === A ? late.promise : Promise.resolve(listed(OF_B))));
     const { router } = open(LIST_A);
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await waitForLoading();
+    expect(list).toHaveBeenCalledTimes(1);
     await act(() => router.navigate(LIST_B));
     await rowOf(OF_B);
     await act(() => late.resolve(listed(ARN)));
     noRowOf(ARN);
-    expect(await rowOf(OF_B)).toBeInTheDocument();
+    expect(await rowOf(OF_B)).toBe(1);
+  });
+
+  it('keeps Refresh shown but unavailable after a 501, for that endpoint and emulator alone', async () => {
+    const unsupported = refusal(501, 'NotImplemented', 'No');
+    list.mockImplementation((input) =>
+      parentOf(input) === A ? Promise.reject(unsupported) : Promise.resolve(listed(OF_B)),
+    );
+    const { router, changeTarget } = open(LIST_A);
+    const refresh = () => screen.getByRole('button', { name: 'Refresh' });
+    const findUnavailable = async () => {
+      await findReadState(() => emptySlot(LIST), 'Not implemented by the emulator');
+      expect(refresh()).toBeVisible();
+      expect(refresh()).toBeDisabled();
+    };
+    await findUnavailable();
+    const reads = endpoints.mock.calls.length;
+    press('Refresh');
+    await act(() => Promise.resolve());
+    await findUnavailable();
+    expect(endpoints).toHaveBeenCalledTimes(reads);
+    expect(inputs(list).map(parentOf)).toEqual([A]);
+
+    await act(() => router.navigate(LIST_B));
+    await rowOf(OF_B);
+    expect(refresh()).toBeEnabled();
+    press('Refresh');
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    await rowOf(OF_B);
+    expect(inputs(list).map(parentOf)).toEqual([A, B, B]);
+
+    await act(() => router.navigate(LIST_A));
+    await findUnavailable();
+    list.mockResolvedValue(listed(ARN));
+    await changeTarget();
+    await rowOf(ARN);
+    expect(refresh()).toBeEnabled();
+    expect(inputs(list).map(parentOf)).toEqual([A, B, B, A, A]);
   });
 });
 
@@ -345,7 +481,9 @@ describe('the detail page', () => {
       'Record type': RECORD.Type,
       'Record value': RECORD.Value,
     });
-    expect(screen.getByText('Refresh to check the validation status.')).toBeInTheDocument();
+    expect(container('Details').findHeader()?.findHeader()?.findDescription()?.getElement()).toHaveTextContent(
+      'Refresh to check the validation status.',
+    );
     expect(screen.getByRole('link', { name: 'View ACME endpoint' })).toHaveAttribute('href', acmeEndpointPath(A));
     for (const [name, value] of [
       ['Copy ARN', ARN],
@@ -377,7 +515,7 @@ describe('the detail page', () => {
       Subdomains: 'Not set',
       Wildcards: 'Not set',
     });
-    expect(screen.getByText('No DNS record returned.')).toBeInTheDocument();
+    expect(container('DNS record').findContent().getElement()).toHaveTextContent('No DNS record returned.');
   });
 
   it('changes and removes the tags of the exact validation', async () => {
@@ -385,12 +523,13 @@ describe('the detail page', () => {
     requests.UntagResource.mockResolvedValue({});
     await openDetail();
     press('Edit tags');
+    await findDialog('Edit tags');
     setText(await screen.findByRole('textbox', { name: 'Value of team' }), 'changed');
     fireEvent.click(dialogButton('Save tags'));
-    await screen.findByText('Tags updated.');
+    await waitFor(() => expect(flashItem().findContent()?.getElement()).toHaveTextContent('Tags updated.'));
     await closed();
     fireEvent.click(await screen.findByRole('button', { name: 'Remove tag team' }));
-    await screen.findByRole('dialog');
+    await findDialog('Remove tag');
     fireEvent.click(dialogButton('Remove tag'));
     await closed();
     expect(inputs(tags)).toContainEqual({ ResourceArn: ARN });
@@ -405,8 +544,8 @@ describe('the detail page', () => {
     describeRequest.mockResolvedValue(described({ Status: 'VALID' }));
     tags.mockResolvedValue({ Tags: [] });
     press('Refresh');
-    expect(await screen.findByText('VALID')).toBeInTheDocument();
-    expect(await screen.findByText('No tags for this ACME domain validation.')).toBeInTheDocument();
+    await waitFor(() => expect(details().Status).toBe('VALID'));
+    await waitForEmpty('Tags', 'No tags for this ACME domain validation.');
   });
 
   it.each([
@@ -417,10 +556,11 @@ describe('the detail page', () => {
     describeRequest.mockRejectedValue(gone());
     if (when === 'refreshed') press('Refresh');
     else open(acmeValidationPath(ARN));
-    expect(await screen.findByText('The local emulator could not find this ACME domain validation.')).toBeVisible();
+    await waitForMissing();
+    expect(validationArea()).toBeVisible();
     expect(screen.getByRole('link', { name: 'Go to ACME domain validations' })).toHaveAttribute('href', back);
     expect(screen.queryByRole('button', { name: /domain validation$/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(createWrapper().findTable()).toBeNull();
   });
 });
 
@@ -435,7 +575,7 @@ it.each([
   ['a detail', acmeValidationPath(ARN), ['ACME domain validations', 'first/%2F one'], 'first/%2F one'],
 ])('places %s under its own entry with its notice', async (_, path, trail, heading) => {
   open(path);
-  expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
+  await findPageTitle(heading);
   const crumbs = present(createWrapper().findBreadcrumbGroup(), 'breadcrumbs');
   expect(crumbs.findBreadcrumbLinks().map((each) => each.getElement().textContent)).toEqual([
     'EmuForge',
@@ -446,13 +586,18 @@ it.each([
   if (trail.length > 1) {
     expect(crumbs.findBreadcrumbLink(4)?.getElement()).toHaveAttribute('href', ACME_VALIDATIONS_PATH);
   }
-  const navigation = within(present(createWrapper().findSideNavigation(), 'side navigation').getElement());
-  const current = navigation.getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page');
-  expect(current.map((link) => link.getAttribute('href'))).toEqual([ACME_VALIDATIONS_PATH]);
-  expect(screen.getByText('These ACME domain validations are in your local emulator')).toBeInTheDocument();
+  const navigation = present(createWrapper().findSideNavigation(), 'side navigation');
+  const links = within(navigation.getElement()).getAllByRole('link');
+  expect(links.filter((link) => link.getAttribute('aria-current') === 'page')).toEqual([
+    navigation.findActiveLink()?.getElement(),
+  ]);
+  expect(navigation.findActiveLink()?.getElement()).toHaveAttribute('href', ACME_VALIDATIONS_PATH);
+  expect(createWrapper().findAlert()?.findHeader()?.getElement().textContent).toBe(
+    'These ACME domain validations are in your local emulator',
+  );
 });
 
-const failures: readonly [string, unknown, readonly string[]][] = [
+const failures: readonly [string, unknown, readonly [string, string]][] = [
   ['a denial', refusal(403, 'AccessDeniedException', 'Denied locally'), ['Access denied', 'Denied locally']],
   ['a refusal', refusal(400, 'ValidationException', 'Refused'), ['Could not load', 'ValidationException: Refused']],
   [
@@ -468,20 +613,16 @@ const failures: readonly [string, unknown, readonly string[]][] = [
 ];
 
 describe.each([
-  ['list', LIST_A, 'ListAcmeDomainValidations', () => rowOf(ARN)],
-  [
-    'detail',
-    acmeValidationPath(ARN),
-    'DescribeAcmeDomainValidation',
-    () => screen.findByRole('heading', { name: 'Details' }),
-  ],
-] as const)('a failed read of the %s', (_, path, operation, loaded) => {
+  ['list', LIST_A, 'ListAcmeDomainValidations', () => emptySlot(LIST), () => rowOf(ARN)],
+  ['detail', acmeValidationPath(ARN), 'DescribeAcmeDomainValidation', validationArea, findDetails],
+] as const)('a failed read of the %s', (_, path, operation, area, loaded) => {
   it.each(failures)('shows %s and recovers on Retry', async (_name, failure, texts) => {
     requests[operation].mockRejectedValueOnce(failure);
     open(path);
-    const alert = await screen.findByRole('alert');
+    await findReadState(area, texts[0]);
+    const alert = within(area()).getByRole('alert');
     for (const text of texts) expect(alert).toHaveTextContent(text);
-    expect(screen.queryByText(/^No ACME domain validations/)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('No ACME domain validations');
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     await loaded();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -490,8 +631,8 @@ describe.each([
   it('names an operation the emulator does not implement', async () => {
     requests[operation].mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     open(path);
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(document.body).toHaveTextContent(`501 Not Implemented for ${operation}`);
+    await findReadState(area, 'Not implemented by the emulator');
+    expect(area()).toHaveTextContent(`501 Not Implemented for ${operation}`);
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 });
@@ -499,7 +640,8 @@ describe.each([
 describe('deleting', () => {
   it('names the exact validation and the effect, and waits for the word', async () => {
     await openDetail();
-    const dialog = await openDeletion();
+    await openDeletion();
+    const dialog = modal().findContent().getElement();
     expect(dialog).toHaveTextContent(`Delete ACME domain validation ${ARN} from your local emulator?`);
     expect(dialog).toHaveTextContent('This removes the domain validation from its ACME endpoint.');
     for (const typed of ['', 'Delete', 'delete ']) {
@@ -532,7 +674,7 @@ describe('deleting', () => {
     button.focus();
     fireEvent.click(button);
     fireEvent.click(button);
-    fireEvent.submit(present(screen.getByRole('dialog').querySelector('form'), 'form'));
+    fireEvent.submit(present(modal().find('form'), 'form').getElement());
     await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
     expect(button).toHaveFocus();
     expect(address()).toBe(acmeValidationPath(ARN));
@@ -553,10 +695,8 @@ describe('deleting', () => {
     await openDetail();
     await readyToDelete();
     fireEvent.click(dialogButton('Delete'));
-    await screen.findByText('Could not delete domain validation.');
-    for (const text of ['DeleteAcmeDomainValidation', ...texts]) {
-      expect(screen.getByRole('dialog')).toHaveTextContent(text);
-    }
+    const refused = await findRefusal('Could not delete domain validation.');
+    for (const text of ['DeleteAcmeDomainValidation', ...texts]) expect(refused).toHaveTextContent(text);
     expect(word()).toHaveValue('delete');
     fireEvent.click(dialogButton('Delete'));
     await waitFor(() => expect(flash()).toHaveTextContent(`ACME domain validation ${ARN} deleted.`));
@@ -567,13 +707,15 @@ describe('deleting', () => {
     await openDetail();
     await readyToDelete();
     fireEvent.click(dialogButton('Delete'));
-    await screen.findByText('The emulator answered 501 Not Implemented for DeleteAcmeDomainValidation.');
+    expect(await findRefusal('Not implemented by the emulator')).toHaveTextContent(
+      'The emulator answered 501 Not Implemented for DeleteAcmeDomainValidation.',
+    );
     fireEvent.click(dialogButton('Cancel'));
     await closed();
     const opener = screen.getByRole('button', { name: /^Delete domain validation/ });
     expect(opener).toHaveAccessibleDescription('DeleteAcmeDomainValidation is not implemented by the emulator.');
     fireEvent.click(opener);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(createWrapper().findModal()).toBeNull();
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
@@ -590,7 +732,7 @@ describe('deleting', () => {
       fireEvent.click(dialogButton('Delete'));
       if (first === 'the missing validation') {
         await act(() => reread.reject(gone()));
-        await screen.findByText('The local emulator could not find this ACME domain validation.');
+        await waitForMissing();
       }
       await act(() => removal.resolve({}));
       await waitFor(() => expect(address()).toBe(LIST_A));
@@ -612,8 +754,9 @@ const writes = [
     receipt: `ACME domain validation ${OTHER} created.`,
     fill: async () => {
       const app = open(withParentEndpoint(CREATE_ACME_VALIDATION_PATH, A));
-      setText(await screen.findByRole('textbox', { name: 'Domain name' }), 'app.example.test');
-      await screen.findByText(/ACTIVE/);
+      await findPageTitle('Create domain validation');
+      setText(screen.getByRole('textbox', { name: 'Domain name' }), 'app.example.test');
+      await endpointHeld();
       return app;
     },
     submit: () => press('Create domain validation'),
@@ -656,10 +799,11 @@ describe.each(writes)('the receipt of a $name', ({ name, request, answer, receip
     const put = new Set<string>();
     const observer = new MutationObserver((records) => {
       for (const node of records.flatMap(({ addedNodes }) => [...addedNodes])) {
-        if (!(node instanceof Element)) continue;
-        for (const item of [node, ...node.querySelectorAll('[data-itemid]')]) {
-          const id = item.getAttribute('data-itemid');
-          if (id !== null && item.querySelector('[data-flash-text]') !== null) put.add(id);
+        const added = document.createElement('div');
+        added.append(node.cloneNode(true));
+        for (const item of new FlashbarWrapper(added).findItems()) {
+          const id = item.find('[data-itemid]')?.getElement().getAttribute('data-itemid');
+          if (id != null && item.findContent() !== null) put.add(id);
         }
       }
     });
@@ -677,10 +821,12 @@ describe.each(writes)('the receipt of a $name', ({ name, request, answer, receip
     await rowOf(OTHER);
     expect(flash()).toHaveTextContent(receipt);
     if (name === 'deletion') {
-      expect(within(flash()).queryByRole('link')).not.toBeInTheDocument();
+      expect(present(flashItem().findContent(), 'receipt').findLink()).toBeNull();
       return;
     }
-    fireEvent.click(within(flash()).getByRole('link', { name: OTHER }));
+    const link = present(flashItem().findContent()?.findLink(), 'link of the receipt').getElement();
+    expect(link).toHaveAccessibleName(OTHER);
+    fireEvent.click(link);
     await waitFor(() => expect(address()).toBe(acmeValidationPath(OTHER)));
     await waitFor(() => expect(inputs(describeRequest)).toContainEqual({ AcmeDomainValidationArn: OTHER }));
     noFlash();
@@ -766,7 +912,7 @@ it.each([
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   for (const arn of visited) {
     await act(() => router.navigate(withParentEndpoint(CREATE_ACME_VALIDATION_PATH, arn)));
-    await screen.findByText(/ACTIVE/);
+    await endpointHeld();
   }
   const last = present(visited.at(-1), 'endpoint');
   await act(() => held.resolve(creation.answer));

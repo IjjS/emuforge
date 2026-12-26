@@ -246,24 +246,29 @@ it('leads from the ACME domain validations entry to the create page and to each 
       : new Promise(() => undefined);
   });
   const { router } = renderApp(ACM_PATH);
-  fireEvent.click(within(navigation()).getByRole('link', { name: 'ACME domain validations' }));
-  expect(await screen.findByText('Choose an endpoint first.')).toBeInTheDocument();
+  const entry = navigationLink(ACME_VALIDATIONS_PATH);
+  expect(entry).toHaveAccessibleName('ACME domain validations');
+  fireEvent.click(entry);
+  await findPageTitle('ACME domain validations');
+  const layout = () => createWrapper().findContentLayout();
+  expect(layout()?.findContent().getElement()).toHaveTextContent('Choose an endpoint first.');
   expect(send).not.toHaveBeenCalled();
 
-  for (const [link, heading, path] of [
-    ['Create domain validation', 'Create domain validation', CREATE_ACME_VALIDATION_PATH],
-    [first[1], first[1], acmeValidationPath(first[0])],
-    [second[1], second[1], acmeValidationPath(second[0])],
+  const createLink = () => layout()?.findHeader()?.findHeader()?.findActions()?.findButton('a');
+  const rowLink = (row: number) => () => createWrapper().findTable()?.findBodyCell(row, 1)?.findLink();
+  for (const [find, heading, path] of [
+    [createLink, 'Create domain validation', CREATE_ACME_VALIDATION_PATH],
+    [rowLink(1), first[1], acmeValidationPath(first[0])],
+    [rowLink(2), second[1], acmeValidationPath(second[0])],
   ] as const) {
     await act(() => router.navigate(`${ACME_VALIDATIONS_PATH}?endpoint=${encodeURIComponent(endpoint)}`));
-    fireEvent.click(await screen.findByRole('link', { name: link }));
-    expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
+    const link = await waitFor(() => present(find(), `link ${heading}`).getElement());
+    expect(link).toHaveAccessibleName(heading);
+    fireEvent.click(link);
+    await findPageTitle(heading);
     expect(router.state.location.pathname).toBe(path);
     expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'ACME domain validations', heading]);
-    expect(within(navigation()).getByRole('link', { name: 'ACME domain validations' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    expectActiveEntry('ACME domain validations');
     if (path === CREATE_ACME_VALIDATION_PATH) continue;
     const { arn } = patternParams(ACME_VALIDATION_PATH, path) ?? {};
     expect([first[0], second[0]]).toContain(arn);

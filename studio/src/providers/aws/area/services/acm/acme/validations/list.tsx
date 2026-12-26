@@ -7,6 +7,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
+import { useLayoutEffect, useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { NameText } from '../../../../components/name-text';
@@ -83,9 +84,25 @@ const columns: TableProps.ColumnDefinition<ValidationRow>[] = [
   },
 ];
 
-function ValidationTable({ endpointArn, connection }: { endpointArn: string; connection: AreaConnection }) {
+interface ValidationTableProps {
+  endpointArn: string;
+  connection: AreaConnection;
+  /** Told whether the emulator does not implement the list this table shows. */
+  onUnavailable: (unavailable: boolean) => void;
+}
+
+function ValidationTable({ endpointArn, connection, onUnavailable }: ValidationTableProps) {
   const listing = useValidationListing(connection.engineOrigin, endpointArn);
   const { failure } = listing;
+  const unavailable = failure?.kind === 'not-implemented';
+
+  // Taken back when the table goes, so it never holds for another endpoint or emulator.
+  useLayoutEffect(() => {
+    if (!unavailable) return;
+    onUnavailable(true);
+    return () => onUnavailable(false);
+  }, [unavailable, onUnavailable]);
+
   return (
     <Table
       ariaLabels={{ tableLabel: ACME_VALIDATIONS_TITLE }}
@@ -125,6 +142,7 @@ export function AcmeValidationsPage({ connection }: ScreenPageProps) {
   const follow = useFollow();
   const parent = useParentEndpoint(connection.engineOrigin);
   const chosen = parent.state.kind === 'none' ? '' : parent.state.arn;
+  const [unavailable, setUnavailable] = useState(false);
   useScopedReceipt(VALIDATION_RESULTS, chosen);
 
   return (
@@ -135,7 +153,12 @@ export function AcmeValidationsPage({ connection }: ScreenPageProps) {
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               {/* The endpoint is looked for again first. Its validations are then read from their first page. */}
-              <Button iconName="refresh" ariaLabel="Refresh" disabled={chosen === ''} onClick={parent.refresh} />
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                disabled={chosen === '' || unavailable}
+                onClick={parent.refresh}
+              />
               <Button variant="primary" href={scopedPath(CREATE_ACME_VALIDATION_PATH, chosen)} onFollow={follow}>
                 {CREATE_ACME_VALIDATION_TITLE}
               </Button>
@@ -151,7 +174,7 @@ export function AcmeValidationsPage({ connection }: ScreenPageProps) {
           <ParentField parent={parent} connection={connection} />
         </Container>
         <ParentScope parent={parent} connection={connection}>
-          {({ arn }) => <ValidationTable endpointArn={arn} connection={connection} />}
+          {({ arn }) => <ValidationTable endpointArn={arn} connection={connection} onUnavailable={setUnavailable} />}
         </ParentScope>
       </SpaceBetween>
     </ContentLayout>
