@@ -186,9 +186,16 @@ async function openInstances(id: string) {
   act(() => instances().openDropdown());
   await waitFor(() => expect(instances().findDropdown().findOptionByValue(id)).not.toBeNull());
 }
+/** Chooses an open list's option and lets the field retire that list, as it does before a user can open it again. */
+async function selectInstance(id: string) {
+  await act(async () => {
+    instances().selectOptionByValue(id);
+    await Promise.resolve();
+  });
+}
 async function chooseInstance(id: string) {
   await openInstances(id);
-  act(() => instances().selectOptionByValue(id));
+  await selectInstance(id);
 }
 const typeId = (value: string) => act(() => modal().findContent().findInput()?.setInputValue(value));
 
@@ -371,7 +378,7 @@ describe('associate an address', () => {
       [endpoint, undefined, signal],
       [endpoint, 'page-two', signal],
     ]);
-    act(() => instances().selectOptionByValue('i-running'));
+    await selectInstance('i-running');
     const warning = () => modal().findContent().findAlert()?.getElement();
     expect(warning()).toHaveTextContent('Current public IP address: 3.0.0.2');
     expect(warning()).toHaveTextContent('This replaces the instance’s current public IP address.');
