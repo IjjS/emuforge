@@ -994,6 +994,88 @@ describe('insight refresh', () => {
       expect(flash()).toBeEmptyDOMElement();
     },
   );
+
+  describe.each(['Reload', 'Refresh page'])('a refused refresh and %s', (control) => {
+    const refusals = () =>
+      createWrapper()
+        .findAllAlerts()
+        .map((alert) => alert.getElement().textContent);
+    const reasonOf = (name: string) =>
+      createWrapper()
+        .findAllButtons()
+        .find((each) => each.getElement() === button(name))
+        ?.findDisabledReason()
+        ?.getElement();
+
+    beforeEach(() => requests.ListInsights.mockResolvedValue({ insights: [finding] }));
+
+    async function readAgain() {
+      const before = requests.DescribeInsightsRefresh.mock.calls.length;
+      press(control);
+      await waitFor(() => expect(requests.DescribeInsightsRefresh).toHaveBeenCalledTimes(before + 1));
+      await waitFor(() => expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED'));
+      await findRow('Insight Skew');
+    }
+
+    it('drops the refusal, keeps the findings and lets another refresh be sent', async () => {
+      await renderPage();
+      await findRow('Insight Skew');
+      requests.StartInsightsRefresh.mockRejectedValueOnce(
+        refused('StartInsightsRefresh', { code: 'ResourceInUseException', message: 'Another refresh is running.' }),
+      );
+      press('Refresh insights');
+      await waitFor(() => expect(refusals().join()).toContain('Another refresh is running.'));
+      expect(refusals().join()).toContain('Could not refresh the insights.');
+      expect(rowRadio('Insight Skew')).toBeInTheDocument();
+
+      requests.DescribeInsightsRefresh.mockResolvedValue(COMPLETED);
+      await readAgain();
+      expect(refusals()).toEqual([]);
+      expect(requests.StartInsightsRefresh).toHaveBeenCalledTimes(1);
+
+      requests.StartInsightsRefresh.mockResolvedValueOnce({ status: 'IN_PROGRESS' });
+      press('Refresh insights');
+      await waitFor(() => expect(flash()).toHaveTextContent('Insight refresh requested for orders.'));
+      expect(requests.StartInsightsRefresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops the message of a 501 and keeps the action unavailable with its reason', async () => {
+      await renderPage();
+      await findRow('Insight Skew');
+      requests.StartInsightsRefresh.mockRejectedValueOnce(refused('StartInsightsRefresh', 'unimplemented'));
+      press('Refresh insights');
+      await waitFor(() => expect(refusals().join()).toContain(notImplemented('StartInsightsRefresh')));
+
+      requests.DescribeInsightsRefresh.mockResolvedValue(COMPLETED);
+      await readAgain();
+      expect(refusals()).toEqual([]);
+      const action = button('Refresh insights');
+      expect(isInactive(action)).toBe(true);
+      act(() => action.focus());
+      await waitFor(() =>
+        expect(reasonOf('Refresh insights')).toHaveTextContent(
+          'StartInsightsRefresh is not implemented by the emulator.',
+        ),
+      );
+      press('Refresh insights');
+      expect(requests.StartInsightsRefresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a pending refresh pending and shows its refusal when that comes', async () => {
+      await renderPage();
+      await findRow('Insight Skew');
+      const start = hold(requests.StartInsightsRefresh);
+      press('Refresh insights');
+      requests.DescribeInsightsRefresh.mockResolvedValue(COMPLETED);
+      await readAgain();
+      press('Refresh insights');
+      expect(requests.StartInsightsRefresh).toHaveBeenCalledTimes(1);
+      await start.refuse(refused('StartInsightsRefresh', 'denied'));
+      await waitFor(() => expect(refusals().join()).toContain('No policy allows it.'));
+      expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED');
+      expect(rowRadio('Insight Skew')).toBeInTheDocument();
+    });
+  });
 });
 
 describe('a submitted update and its cancellation', () => {

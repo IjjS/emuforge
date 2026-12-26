@@ -102,7 +102,11 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
   const [leftHeight, setLeftHeight] = useState<number>();
   const record = useKeptUnavailable();
   const status = record.kept(useInsightsRefresh(record.unavailable ? undefined : endpoint, name));
+  const start = useStartInsightsRefresh(endpoint, name);
+  const unavailable = useUnavailable(OPERATIONS.startInsightsRefresh, start.failure);
   const reload = () => {
+    // A refusal is about what was shown before this. A refresh still pending goes on, and a 501 stays on its button.
+    start.clear();
     status.refresh();
     listing.refresh();
     insight.refresh();
@@ -113,8 +117,6 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
     record.unavailable !== undefined &&
     (selected === undefined || detail.unavailable !== undefined);
 
-  const start = useStartInsightsRefresh(endpoint, name);
-  const unavailable = useUnavailable(OPERATIONS.startInsightsRefresh, start.failure);
   const since = useSettledSince(EKS_KEYS.insightsRefresh(name));
   // Shown in place of what was read before it, and gone for good once the read after it settles, also with a failure.
   // A read answered 501 never tells more, so the accepted status then stays, beside that 501.
