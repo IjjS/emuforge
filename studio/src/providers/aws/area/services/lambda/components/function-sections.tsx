@@ -4,7 +4,7 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 
 import { reportedNotImplementedMessage, reportedServiceCode } from '../../../../../../lib/aws/request';
 import { CopyValue } from '../../../components/copy-value';
@@ -111,6 +111,7 @@ export function FunctionTags({
   verified,
   unverifiedReason,
   onEditorChange,
+  onEditorDismiss,
 }: {
   reading: ReturnType<typeof useFunctionTags>;
   connection: AreaConnection;
@@ -119,11 +120,14 @@ export function FunctionTags({
   verified: boolean;
   unverifiedReason?: string | undefined;
   onEditorChange?: ((open: boolean) => void) | undefined;
+  /** Told the section's heading when its editor is dismissed without a save. */
+  onEditorDismiss?: ((heading: HTMLElement | null) => void) | undefined;
 }) {
   const { tags, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
   const [action, setAction] = useState<TagAction>();
   useReportEditor(action !== undefined, onEditorChange);
+  const heading = useRef<HTMLSpanElement>(null);
   const flash = usePageFlash();
   const reread = useReadAgain(endpoint, name, true);
   const available = verified && !loading && failure === undefined;
@@ -153,7 +157,9 @@ export function FunctionTags({
             )
           }
         >
-          Tags
+          <span ref={heading} tabIndex={-1}>
+            Tags
+          </span>
         </Header>
       }
     >
@@ -210,7 +216,10 @@ export function FunctionTags({
           tags={tags}
           available={available}
           unavailableReason={unverifiedReason ?? (loading ? 'Loading tags' : state?.firstText)}
-          onClose={() => setAction(undefined)}
+          onClose={() => {
+            setAction(undefined);
+            onEditorDismiss?.(heading.current);
+          }}
           onSaved={(message) => {
             setAction(undefined);
             flash.show([{ type: 'success', content: message }]);

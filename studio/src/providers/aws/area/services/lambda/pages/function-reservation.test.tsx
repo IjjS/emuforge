@@ -683,6 +683,9 @@ describe('Test reservation refusals', () => {
 const WAIT_FOR_DETAILS = 'Wait for current function details.';
 const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
 
+/** The focusable name in a section's heading. */
+const headingOf = (name: string) => within(screen.getByRole('heading', { name })).getByText(name);
+
 /** An action held back with its reason: focusable, so the reason can be read, and unavailable. */
 function expectHeldBack(action: HTMLElement, reason: string) {
   expect(action).toHaveAttribute('aria-disabled', 'true');
@@ -861,18 +864,18 @@ describe('Reserved concurrency through an engine outage', () => {
     { title: SET, held: null, exit: 'Escape' },
     { title: EDIT, held: 7, exit: 'Cancel' },
     { title: REMOVE, held: 7, exit: 'Close' },
-  ])('moves focus to Refresh when $title closes with $exit in an outage', async ({ title, held, exit }) => {
+  ])('moves focus to the section heading when $title closes with $exit in an outage', async ({ title, held, exit }) => {
     if (held !== null) engine.reservations.set('orders', held);
     open();
     const { dialog } = await openDialog(title);
     engine.down = true;
     reportUnreachable();
     await dismiss(dialog, exit);
-    expect(button('Refresh')).toHaveFocus();
+    expect(headingOf('Reserved concurrency')).toHaveFocus();
     expect(engine.writes).toHaveLength(0);
   });
 
-  it('moves focus to Refresh when the dialog closes before the current reservation is read', async () => {
+  it('moves focus to the section heading when the dialog closes before the current reservation is read', async () => {
     open();
     const { dialog, scope } = await openDialog(SET);
     engine.down = true;
@@ -884,7 +887,7 @@ describe('Reserved concurrency through an engine outage', () => {
     const save = scope.getByRole('button', { name: 'Save' });
     await waitFor(() => expectHeldBack(save, 'Loading reserved concurrency…'));
     await dismiss(dialog, 'Cancel');
-    expect(button('Refresh')).toHaveFocus();
+    expect(headingOf('Reserved concurrency')).toHaveFocus();
     await act(async () => current.resolve(reservationAnswer(null)));
     await checkValue('Not reserved');
     expect(engine.writes).toHaveLength(0);

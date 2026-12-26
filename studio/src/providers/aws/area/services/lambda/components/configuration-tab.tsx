@@ -47,6 +47,8 @@ export interface ConfigurationTabProps {
   session?: string | undefined;
   /** Told while a General, tag, concurrency or asynchronous invocation editor is open. */
   onEditorChange?: ((open: boolean) => void) | undefined;
+  /** Told the section's heading when a tag, concurrency or asynchronous invocation editor is dismissed. */
+  onEditorDismiss?: ((heading: HTMLElement | null) => void) | undefined;
 }
 
 const EXECUTION_ROLE = 'Execution role';
@@ -78,7 +80,7 @@ function useEdit(
         ref={edit}
         ariaLabel={`Edit ${section}`}
         disabled={!ready}
-        disabledReason={NOT_READY}
+        disabledReason={unavailableReason ?? NOT_READY}
         onClick={() => {
           setEditing(true);
         }}
@@ -186,6 +188,7 @@ export function ConfigurationTab({
   unverifiedReason,
   session,
   onEditorChange,
+  onEditorDismiss,
   ...props
 }: ConfigurationTabProps) {
   const ready = props.ready && verified;
@@ -221,6 +224,7 @@ export function ConfigurationTab({
         verified={verified}
         unverifiedReason={unverifiedReason}
         onEditorChange={onEditorChange}
+        onEditorDismiss={onEditorDismiss}
       />
       {props.concurrency !== undefined && (
         <FunctionConcurrency
@@ -230,6 +234,7 @@ export function ConfigurationTab({
           unavailableReason={unavailableReason}
           reading={props.concurrency}
           onEditorChange={onEditorChange}
+          onEditorDismiss={onEditorDismiss}
         />
       )}
       {props.asyncInvocation !== undefined && (
@@ -240,6 +245,7 @@ export function ConfigurationTab({
           unavailableReason={unavailableReason}
           reading={props.asyncInvocation}
           onEditorChange={onEditorChange}
+          onEditorDismiss={onEditorDismiss}
         />
       )}
     </SpaceBetween>
