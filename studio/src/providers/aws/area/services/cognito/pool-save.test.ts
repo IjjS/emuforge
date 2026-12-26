@@ -228,3 +228,76 @@ it.each(['ON', 'OPTIONAL'] as const)('gives no input, "not editable", when the s
     kind: 'not-editable',
   });
 });
+
+// Issue 866, R1: the emulator refuses an update with both the password policy's temporary password lifetime (current)
+// and the admin configuration's deprecated one (legacy).
+
+/** A read with each lifetime given, and an admin configuration that holds settings beside the legacy one. */
+function lifetimes({ current, legacy }: { current?: number; legacy?: number }): UserPoolType {
+  const policy = { ...read().Policies?.PasswordPolicy };
+  delete policy.TemporaryPasswordValidityDays;
+  return read({
+    Policies: {
+      PasswordPolicy: { ...policy, ...(current === undefined ? {} : { TemporaryPasswordValidityDays: current }) },
+    },
+    AdminCreateUserConfig: { ...ADMIN, ...(legacy === undefined ? {} : { UnusedAccountValidityDays: legacy }) },
+  });
+}
+
+const ADMIN = {
+  AllowAdminCreateUserOnly: true,
+  InviteMessageTemplate: { EmailSubject: 'Welcome', EmailMessage: '{username} {####}' },
+};
+
+/** The input of a save of a pool opened as `opened`, read as `saved` at the save, with `patch` as the edits. */
+function savedWith(opened: UserPoolType, saved: UserPoolType, patch: Partial<PoolForm>) {
+  const base = poolOf(opened, ID);
+  return inputOf(poolSave(base, saved, { ...poolFormOf(base), ...patch }));
+}
+
+it('sends the edits and the current lifetime alone when the read has both, and keeps every other setting', () => {
+  const both = { ...lifetimes({ current: 7, legacy: 7 }), UserPoolTags: { Purpose: 'before' } };
+  const input = savedWith(both, both, {
+    minimumLength: '11',
+    deletionProtection: true,
+    tags: [{ key: 'Purpose', value: 'after' }],
+  });
+  expect(input).toStrictEqual({
+    ...UPDATE_INPUT_OF_READ,
+    Policies: { PasswordPolicy: { ...both.Policies?.PasswordPolicy, MinimumLength: 11 } },
+    DeletionProtection: 'ACTIVE',
+    UserPoolTags: { Purpose: 'after' },
+    AdminCreateUserConfig: ADMIN,
+  });
+  expect(input.Policies?.PasswordPolicy).toMatchObject({ TemporaryPasswordValidityDays: 7, PasswordHistorySize: 3 });
+});
+
+it.each([
+  { current: 30, legacy: 7 },
+  { current: 7, legacy: 30 },
+])("sends the read's current lifetime alone when only a tag changed: $current, not the legacy $legacy", (days) => {
+  const input = savedWith(lifetimes({ current: 7 }), lifetimes(days), { tags: [{ key: 'a', value: '2' }] });
+  expect(input.UserPoolTags).toEqual({ a: '2' });
+  expect(input.Policies?.PasswordPolicy?.TemporaryPasswordValidityDays).toBe(days.current);
+  expect(input.AdminCreateUserConfig).toStrictEqual(ADMIN);
+});
+
+it.each([
+  { title: 'both lifetimes at 7', opened: { current: 7 }, saved: { current: 7, legacy: 7 } },
+  { title: 'the legacy 30 alone', opened: {}, saved: { legacy: 30 } },
+])("sends the developer's lifetime alone when the read has $title", ({ opened, saved }) => {
+  const input = savedWith(lifetimes(opened), lifetimes(saved), { temporaryPasswordDays: '14' });
+  expect(input.Policies?.PasswordPolicy?.TemporaryPasswordValidityDays).toBe(14);
+  expect(input.AdminCreateUserConfig).toStrictEqual(ADMIN);
+});
+
+it.each([
+  { title: 'the current 30 alone', opened: { current: 30 }, saved: { current: 30 } },
+  { title: 'the legacy 30 alone', opened: {}, saved: { legacy: 30 } },
+  { title: 'neither', opened: {}, saved: {} },
+])('keeps the lifetimes as read when another rule of the policy changed: $title', ({ opened, saved }) => {
+  const later = lifetimes(saved);
+  const input = savedWith(lifetimes(opened), later, { minimumLength: '11' });
+  expect(input.Policies).toStrictEqual({ PasswordPolicy: { ...later.Policies?.PasswordPolicy, MinimumLength: 11 } });
+  expect(input.AdminCreateUserConfig).toStrictEqual(later.AdminCreateUserConfig);
+});

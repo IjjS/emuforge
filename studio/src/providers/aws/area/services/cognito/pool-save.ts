@@ -8,6 +8,10 @@ import { poolFormOf, sentTags, type PoolForm } from './pool-form';
 // left out, so the save sends `PoolName` and every member of the operation that the read made at the save has, with
 // the developer's value in each field the developer changed since the form opened. A field the developer changed
 // that the pool has changed too since the form opened is a conflict, and nothing is sent.
+//
+// A temporary password's lifetime has two members: the password policy's and the admin configuration's deprecated
+// `UnusedAccountValidityDays`. A read may give both, and the emulator refuses an update with both (issue 866), so the
+// deprecated one is sent only when the save has no other.
 
 /** A field of the form, one row of the requirement's table; the password policy is one field as a whole. */
 export type PoolField = 'name' | 'passwordPolicy' | 'deletionProtection' | 'tier' | 'tags';
@@ -126,9 +130,16 @@ export function poolSave(opening: UserPool, saved: UserPoolType, entries: PoolFo
         RequireLowercase: entries.requireLowercase,
         RequireNumbers: entries.requireNumbers,
         RequireSymbols: entries.requireSymbols,
-        TemporaryPasswordValidityDays: Number(entries.temporaryPasswordDays),
+        // The form shows a starting value for a lifetime the pool lacks; only one the developer entered is sent.
+        ...(wholeOrText(entries.temporaryPasswordDays) === wholeOrText(opened.temporaryPasswordDays)
+          ? {}
+          : { TemporaryPasswordValidityDays: Number(entries.temporaryPasswordDays) }),
       },
     };
+  }
+  if (input.AdminCreateUserConfig && input.Policies?.PasswordPolicy?.TemporaryPasswordValidityDays !== undefined) {
+    input.AdminCreateUserConfig = { ...input.AdminCreateUserConfig };
+    delete input.AdminCreateUserConfig.UnusedAccountValidityDays;
   }
   if (mine.has('deletionProtection')) input.DeletionProtection = entries.deletionProtection ? 'ACTIVE' : 'INACTIVE';
   if (mine.has('tier')) input.UserPoolTier = entries.tier;
