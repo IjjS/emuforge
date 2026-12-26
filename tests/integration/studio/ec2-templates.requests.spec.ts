@@ -90,10 +90,11 @@ test('studio.ec2-request-launch-template', async ({ ctx, studio }) => {
   const launch = (id: string) => api.launchFromTemplate(studio.endpoint, id, studio.signal);
   const initial = new Set((await instancesDirect(ctx, r.port, {})).map((i) => i.id));
   const launched = await launch(id);
+  ids.push(launched);
   const additions = (await instancesDirect(ctx, r.port, {})).filter((i) => !initial.has(i.id));
   ids.push(
     ...additions
-      .filter((i) => i.tags.Name === r.prefix || i.tags['aws:ec2launchtemplate:id'] === id || i.id === launched)
+      .filter((i) => i.id !== launched && (i.tags.Name === r.prefix || i.tags['aws:ec2launchtemplate:id'] === id))
       .map((i) => i.id),
   );
   expect(additions.map((i) => i.id)).toEqual([launched]);
