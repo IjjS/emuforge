@@ -21,6 +21,7 @@ import {
   REQUEST_CERTIFICATE_PATH,
   REQUEST_CERTIFICATE_TITLE,
 } from '../../paths';
+import { CertificateStatus } from '../../shared/certificate-status';
 import { AcmReadFailure } from '../../shared/read-failure';
 import { TokenPagination } from '../../shared/token-pagination';
 import { ExpiryEvents } from '../actions/expiry';
@@ -30,6 +31,11 @@ import { CertificateSearchForm, SEARCH_LABELS } from './search-form';
 
 // Leave room for 24-character names and the table cell padding.
 const NAME_COLUMN_MIN_WIDTH = 'calc(28ch + 32px)';
+// An ID is a UUID, which takes two lines here and leaves the width to the columns after it.
+const ID_COLUMN_MIN_WIDTH = 'calc(20ch + 32px)';
+// The longest status beside its icon, and a date on two lines, so neither makes a row taller than its ID.
+const STATUS_COLUMN_MIN_WIDTH = 'calc(23ch + 32px)';
+const DATE_COLUMN_MIN_WIDTH = 'calc(20ch + 32px)';
 
 function CertificateLink({ arn }: { arn: string | undefined }) {
   const follow = useFollow();
@@ -49,19 +55,30 @@ function yesNo(value: boolean | undefined) {
 
 const columns: TableProps.ColumnDefinition<CertificateRow>[] = [
   {
-    id: 'id',
-    header: 'Certificate ID',
-    isRowHeader: true,
-    minWidth: NAME_COLUMN_MIN_WIDTH,
-    cell: ({ arn }) => <CertificateLink arn={arn} />,
-  },
-  {
     id: 'domain',
     header: 'Domain name',
     minWidth: NAME_COLUMN_MIN_WIDTH,
     cell: ({ domainName }) => <NameText name={domainName} none="-" />,
   },
-  { id: 'status', header: 'Status', cell: ({ status }) => <ValueText kind="fixed" value={status} none="-" /> },
+  {
+    id: 'id',
+    header: 'Certificate ID',
+    isRowHeader: true,
+    minWidth: ID_COLUMN_MIN_WIDTH,
+    cell: ({ arn }) => <CertificateLink arn={arn} />,
+  },
+  {
+    id: 'status',
+    header: 'Status',
+    minWidth: STATUS_COLUMN_MIN_WIDTH,
+    cell: ({ status }) => <CertificateStatus status={status} />,
+  },
+  {
+    id: 'expires',
+    header: 'Expires',
+    minWidth: DATE_COLUMN_MIN_WIDTH,
+    cell: ({ expires }) => <ValueText kind="fixed" value={creationDateText(expires)} />,
+  },
   { id: 'type', header: 'Type', cell: ({ type }) => <ValueText kind="fixed" value={type} none="-" /> },
   {
     id: 'algorithm',
@@ -75,11 +92,6 @@ const columns: TableProps.ColumnDefinition<CertificateRow>[] = [
     cell: ({ exportOption }) => <ValueText kind="fixed" value={exportOption} none="-" />,
   },
   { id: 'exported', header: 'Exported', cell: ({ exported }) => yesNo(exported) },
-  {
-    id: 'expires',
-    header: 'Expires',
-    cell: ({ expires }) => <ValueText kind="fixed" value={creationDateText(expires)} />,
-  },
 ];
 
 export function CertificatesPage({ connection }: ScreenPageProps) {

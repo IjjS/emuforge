@@ -116,28 +116,28 @@ it('shows every column as returned, keeping rows without names or dates and orig
   await row('full');
   const { headers, row: rowText } = cells();
   expect(headers).toEqual([
-    'Certificate ID',
     'Domain name',
+    'Certificate ID',
     'Status',
+    'Expires',
     'Type',
     'Key algorithm',
     'In use',
     'Export option',
     'Exported',
-    'Expires',
   ]);
   expect(rowText(1)).toEqual([
-    'full',
     'full.example.test',
+    'full',
     'ISSUED',
+    creationDateText(EXPIRES),
     'AMAZON_ISSUED',
     'RSA-2048',
     'Yes',
     'ENABLED',
     'No',
-    creationDateText(EXPIRES),
   ]);
-  expect(rowText(2)).toEqual(['sparse', '-', '-', '-', 'EC-prime256v1', 'No', '-', 'Yes', '-']);
+  expect(rowText(2)).toEqual(['-', 'sparse', '-', '-', '-', 'EC-prime256v1', 'No', '-', 'Yes']);
   expect(rowText(3)).toEqual(headers.map(() => '-'));
 });
 
@@ -198,17 +198,17 @@ it('searches each way from a fresh first page, shows the search fields and clear
   searchFor(' find ');
   await row('match');
   expect(cells().row(1)).toEqual([
-    'match',
     'www.find.example.test',
+    'match',
     'ISSUED',
+    creationDateText(EXPIRES),
     'PRIVATE',
     'RSA_3072',
     'No',
     'DISABLED',
     'Yes',
-    creationDateText(EXPIRES),
   ]);
-  expect(cells().row(2)).toEqual(['bare', '-', '-', '-', '-', '-', '-', '-', '-']);
+  expect(cells().row(2)).toEqual(['-', 'bare', '-', '-', '-', '-', '-', '-', '-']);
   expect(screen.getByText('Showing matches for common name contains “find”.')).toBeInTheDocument();
   press('Next page');
   await row('match-two');

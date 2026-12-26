@@ -10,6 +10,7 @@ import { CopyValue } from '../../../../components/copy-value';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { creationDateText } from '../../../../components/format-date';
 import { ValueText, type ValueKind } from '../../../../components/value-text';
+import { CertificateStatus } from '../../shared/certificate-status';
 import type { TagOperations } from '../../shared/tags/tag-dialogs';
 import { TagsSection, type TagEditing } from '../../shared/tags/tags-section';
 import { ACTION_OPERATIONS, addTagsToCertificate, removeTagsFromCertificate } from '../actions/api';
@@ -51,7 +52,7 @@ export function CertificateSummary({ certificate }: { certificate: CertificateDe
     <Container header={<Header variant="h2">Details</Header>}>
       <Pairs
         items={[
-          pair('Status', certificate.Status),
+          { label: 'Status', value: <CertificateStatus status={certificate.Status} /> },
           ...returned(certificate.FailureReason, (reason) => pair('Failure reason', reason)),
           ...returned(certificate.RevocationReason, (reason) => pair('Revocation reason', reason)),
           ...returned(certificate.RevokedAt, (date) => datePair('Revoked', date)),
