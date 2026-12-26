@@ -8,13 +8,11 @@ import Header from '@cloudscape-design/components/header';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
-import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
-import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
+import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
@@ -24,6 +22,9 @@ import { failureOf, usePageSignal } from '../../../components/use-token-listing'
 import { withValues } from '../../../lib/ec2-client';
 import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
+import { VolumeOptionalChoice } from '../components/volume-optional-choice';
+import { volumeOutage } from '../components/volume-outage';
+import { VolumeCreateOutage, VolumeFieldFailure, VolumeFieldReason } from '../components/volume-read-failure';
 import { VOLUME_OPERATIONS, type NewVolume, type VolumeSnapshot } from '../volume-api';
 import { VOLUMES_PATH, VOLUMES_WORD, volumeHref } from '../volume-format';
 import {
@@ -38,6 +39,9 @@ import {
 } from '../volume-form';
 import { useCreateVolume, useRefreshVolumeData, volumeSnapshotChoices } from '../volume-queries';
 
+const ZONES = 'Availability Zones';
+const CONNECT = 'Connect to the emulator to create a volume.';
+
 function CreateVolumeForm({
   connection,
   endpoint,
@@ -48,10 +52,15 @@ function CreateVolumeForm({
   const refresh = useRefreshVolumeData();
   const create = useCreateVolume(endpoint);
   const zones = useAvailabilityZones(endpoint);
-  const zoneNotImplemented =
-    zones.failure?.kind === 'not-implemented'
-      ? readFailureState(zones.failure, connection, 'Availability Zones')
-      : undefined;
+  const zoneFailure = zones.failure && readFailureState(zones.failure, connection, ZONES);
+  const zoneNotImplemented = zones.failure?.kind === 'not-implemented' ? zoneFailure : undefined;
+  const zoneOutage = volumeOutage(connection, ZONES);
+  const snapshotOutage = volumeOutage(connection, 'snapshots');
+  const kmsKeyOutage = volumeOutage(connection, 'KMS keys');
+  const zoneReason = zoneOutage ?? zoneNotImplemented;
+  let zoneStatus: NonNullable<SelectProps['statusType']> = 'finished';
+  if (zoneFailure !== undefined) zoneStatus = 'error';
+  else if (zones.loading && endpoint !== undefined) zoneStatus = 'loading';
   const [zone, setZone] = useState<string>();
   const [settings, setSettings] = useState(DEFAULT_VOLUME_SETTINGS);
   const [snapshot, setSnapshot] = useState<VolumeSnapshot>();
@@ -183,9 +192,7 @@ function CreateVolumeForm({
       <Header variant="h1" description="Choose the zone where you will attach this volume.">
         Create volume
       </Header>
-      {zones.failure !== undefined && zoneNotImplemented === undefined && (
-        <ReadFailure state={readFailureState(zones.failure, connection, 'Availability Zones')} onRetry={zones.retry} />
-      )}
+      {zoneOutage !== undefined && <VolumeCreateOutage state={zoneOutage} reason={CONNECT} />}
       {failure !== undefined && (
         <Alert type={failure.type} header={failure.header}>
           {failure.content}
@@ -203,6 +210,7 @@ function CreateVolumeForm({
                 loading={pending}
                 loadingText="Creating volume"
                 disabled={unavailable || zoneNotImplemented !== undefined || endpoint === undefined}
+                {...(zoneOutage !== undefined && { disabledReason: CONNECT })}
               >
                 Create volume
               </Button>
@@ -212,30 +220,29 @@ function CreateVolumeForm({
           <SpaceBetween size="l">
             <Container header={<Header variant="h2">Volume settings</Header>}>
               <SpaceBetween size="l">
-                <FormField
-                  label="Availability Zone"
-                  errorText={tried && selected === undefined ? 'Choose an Availability Zone.' : undefined}
-                  constraintText={
-                    zoneNotImplemented && (
-                      <>
-                        <StatusIndicator type={zoneNotImplemented.type}>{zoneNotImplemented.first}</StatusIndicator>{' '}
-                        {zoneNotImplemented.detail}
-                      </>
-                    )
-                  }
-                >
-                  <Select
-                    ref={zoneRef}
-                    selectedOption={selected ?? null}
-                    options={options}
-                    placeholder="Choose an Availability Zone"
-                    loadingText="Loading Availability Zones"
-                    empty="No Availability Zones"
-                    statusType={zones.loading && endpoint !== undefined ? 'loading' : 'finished'}
-                    onChange={({ detail }) => setZone(detail.selectedOption.value)}
-                    disabled={pending || zoneNotImplemented !== undefined || endpoint === undefined}
-                  />
-                </FormField>
+                <SpaceBetween size="xs">
+                  <FormField
+                    label="Availability Zone"
+                    errorText={tried && selected === undefined ? 'Choose an Availability Zone.' : undefined}
+                    constraintText={zoneReason && <VolumeFieldReason state={zoneReason} />}
+                  >
+                    <Select
+                      ref={zoneRef}
+                      selectedOption={selected ?? null}
+                      options={options}
+                      placeholder="Choose an Availability Zone"
+                      loadingText="Loading Availability Zones"
+                      empty="No Availability Zones"
+                      errorText={`The ${ZONES} could not be read.`}
+                      statusType={zoneStatus}
+                      onChange={({ detail }) => setZone(detail.selectedOption.value)}
+                      disabled={pending || zoneNotImplemented !== undefined || endpoint === undefined}
+                    />
+                  </FormField>
+                  {zoneFailure !== undefined && zoneNotImplemented === undefined && (
+                    <VolumeFieldFailure state={zoneFailure} thing={ZONES} onRetry={zones.retry} />
+                  )}
+                </SpaceBetween>
                 <FormField label="Volume type" errorText={errors.type}>
                   <Select
                     ref={typeRef}
@@ -249,8 +256,12 @@ function CreateVolumeForm({
                     }}
                   />
                 </FormField>
-                <FormField label="Snapshot - optional">
-                  <ChoiceSelect
+                <FormField
+                  label="Snapshot - optional"
+                  constraintText={snapshotOutage && <VolumeFieldReason state={snapshotOutage} />}
+                >
+                  <VolumeOptionalChoice
+                    down={snapshotOutage !== undefined}
                     source={volumeSnapshotChoices(endpoint)}
                     connection={connection}
                     things="snapshots"
@@ -321,8 +332,12 @@ function CreateVolumeForm({
                   Encrypt the volume
                 </Checkbox>
                 {encrypted && (
-                  <FormField label="KMS key">
-                    <ChoiceSelect
+                  <FormField
+                    label="KMS key"
+                    constraintText={kmsKeyOutage && <VolumeFieldReason state={kmsKeyOutage} />}
+                  >
+                    <VolumeOptionalChoice
+                      down={kmsKeyOutage !== undefined}
                       source={kmsKeyChoices(endpoint)}
                       connection={connection}
                       things="KMS keys"
@@ -354,7 +369,7 @@ function CreateVolumeForm({
 
 export function CreateVolumePage({ connection }: ScreenPageProps) {
   useShowsResources(VOLUMES_WORD);
-  const down = connection.result !== undefined && connection.result.kind !== 'connected';
-  const endpoint = down ? undefined : connection.engineOrigin;
+  // Losing the connection ends the form with its reads and its pending creation, even at the same engine origin.
+  const endpoint = volumeOutage(connection, ZONES) === undefined ? connection.engineOrigin : undefined;
   return <CreateVolumeForm key={endpoint} connection={connection} endpoint={endpoint} />;
 }
