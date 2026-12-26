@@ -172,10 +172,9 @@ test('studio.acm-request-detail', async ({ ctx }) => {
     if (arn === http) expect(redirects.length).toBeGreaterThan(0);
     expect(g.api.httpRedirects(c.DomainValidationOptions)).toEqual(redirects);
     expect(g.api.isImportedCertificate(c)).toBe(arn === imported);
-    for (const action of ['export', 'revoke'])
-      expect(g.api.whyUnavailable(action, c) === undefined).toBe(
-        arn === privateArn || ([enabled, disabled].includes(arn) && certificate.Options?.Export === 'ENABLED'),
-      );
+    const exportablePublic = [enabled, disabled].includes(arn) && certificate.Options?.Export === 'ENABLED';
+    expect(g.api.whyUnavailable('export', c) === undefined).toBe(arn === privateArn || exportablePublic);
+    expect(g.api.whyUnavailable('revoke', c) === undefined).toBe(exportablePublic);
     expect(g.api.whyUnavailable('renew', c) === undefined).toBe(arn === privateArn);
     expect(g.api.whyUnavailable('options', c) === undefined).toBe([privateArn, enabled, disabled].includes(arn));
     expect(g.api.whyUnavailable('resend', c)).toBeTruthy();
