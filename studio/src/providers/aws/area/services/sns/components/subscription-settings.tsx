@@ -4,6 +4,7 @@ import Container from '@cloudscape-design/components/container';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import Link from '@cloudscape-design/components/link';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
@@ -16,12 +17,15 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { ReadFailure, readFailureState } from '../../../components/failure-states';
 import { noQueuesText, queueChoices, type QueueItem } from '../../../components/queue-topic-choices';
+import { queuePath } from '../../../components/resource-paths';
+import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { Subscription, SubscriptionSetting, SubscriptionSettingsAttributes } from '../api';
 import {
   DEAD_LETTER_LABEL,
   deadLetterArnOf,
   deadLetterDescription,
+  endpointName,
   NO_DEAD_LETTER,
   NO_DEAD_LETTER_ON_SETTINGS,
   RAW_ON_LAMBDA_REASON,
@@ -29,13 +33,15 @@ import {
   redrivePolicyOf,
   SCOPE_SENTENCES,
 } from '../format';
-import { usePageSignal, useSubscriptionSettings, useTopic } from '../queries';
+import { usePageSignal, useSavedQueue, useSubscriptionSettings, useTopic } from '../queries';
 import { useStartedChoice } from './started-choice';
 
 const SCOPE_OPTIONS = [
   { value: 'MessageAttributes', label: 'Message attributes', description: SCOPE_SENTENCES.MessageAttributes },
   { value: 'MessageBody', label: 'Message body', description: SCOPE_SENTENCES.MessageBody },
 ] as const;
+
+const SAVED_QUEUE_LABEL = 'Saved dead-letter queue ARN';
 
 const RAW_OPTIONS = [
   { value: 'true', label: 'On', description: RAW_SENTENCES.true },
@@ -68,18 +74,111 @@ interface SettingsFieldsProps {
   /** Why the topic's type could not be read. */
   topicFailure: string | undefined;
   arn: string;
+  /** How the settings shown stand: the last answer, being read again, or left from before a failed read. */
+  reading: SettingsReading;
   disabled: boolean;
   saving: SubscriptionSetting | undefined;
   settingsClose: RefObject<ButtonProps.Ref | null>;
   onSave: (setting: SubscriptionSetting, recovery?: FilterPolicyRecovery) => Promise<boolean>;
 }
 
+type SettingsReading = 'current' | 'loading' | 'failed';
 type DraftName = Exclude<SubscriptionSetting['name'], 'RedrivePolicy'>;
 type Drafts = Record<DraftName, string | undefined>;
 
 /** The queue a subscription's `RedrivePolicy` names, as a choice, before the list says more of it. */
 function startedQueue(arn: string): QueueItem {
   return { arn, name: arn, url: '', fifo: arn.endsWith('.fifo'), byQueue: false };
+}
+
+/**
+ * The dead-letter queue the subscription holds, as last read (issue 546, R1), whatever the editor below has chosen: its
+ * ARN always, and "View dead-letter queue" only once the emulator is seen to hold the queue of that very ARN. The queue
+ * is looked up again for each answer of the settings, and there is no link while they are read or could not be.
+ */
+function SavedDeadLetterQueue({
+  settings,
+  reading,
+  connection,
+}: {
+  settings: SubscriptionSettingsAttributes;
+  reading: SettingsReading;
+  connection: AreaConnection;
+}) {
+  const handleFollow = useFollow();
+  // Each answer is an object of its own; numbered so an earlier answer's lookup never stands for a later one's.
+  const [answer, setAnswer] = useState({ settings, number: 0 });
+  if (answer.settings !== settings) {
+    setAnswer({ settings, number: answer.number + 1 });
+  }
+  const arn = deadLetterArnOf(settings.RedrivePolicy);
+  const current = reading === 'current';
+  const queue = useSavedQueue(connection.engineOrigin, arn, answer.number, current);
+  const failure =
+    queue.failure === undefined ? undefined : readFailureState(queue.failure, connection, 'dead-letter queue');
+
+  let finding: ReactNode;
+  if (reading === 'loading') {
+    finding = <StatusIndicator type="loading">Reading the saved queue again</StatusIndicator>;
+  } else if (reading === 'failed') {
+    finding = (
+      <StatusIndicator type="warning">
+        From an earlier read. The subscription settings could not be read again.
+      </StatusIndicator>
+    );
+  } else if (arn === undefined) {
+    finding =
+      settings.RedrivePolicy === undefined || settings.RedrivePolicy === '' ? undefined : (
+        <StatusIndicator type="info">
+          This redrive policy names no dead-letter queue that Studio can read.
+        </StatusIndicator>
+      );
+  } else if (queue.loading) {
+    finding = <StatusIndicator type="loading">Looking up the queue</StatusIndicator>;
+  } else if (failure !== undefined) {
+    finding = (
+      <SpaceBetween size="xxs">
+        <StatusIndicator type={failure.type}>{failure.first}</StatusIndicator>
+        {failure.detail !== undefined && <Box>{failure.detail}</Box>}
+        {failure.recovery && (
+          <Link href="/" onFollow={handleFollow}>
+            Connection status
+          </Link>
+        )}
+        {queue.failure?.kind !== 'not-implemented' && <Button onClick={queue.refresh}>Retry</Button>}
+      </SpaceBetween>
+    );
+  } else if (queue.value === true) {
+    finding = (
+      <Link href={queuePath(endpointName(arn))} onFollow={handleFollow}>
+        View dead-letter queue
+      </Link>
+    );
+  } else {
+    finding = <StatusIndicator type="warning">The emulator holds no queue with this ARN.</StatusIndicator>;
+  }
+
+  return (
+    <div data-testid="subscription-saved-dead-letter-queue">
+      <KeyValuePairs
+        items={[
+          {
+            label: SAVED_QUEUE_LABEL,
+            value: (
+              <SpaceBetween size="xxs">
+                {arn === undefined ? (
+                  <ValueText kind="text" value={settings.RedrivePolicy} none={NO_DEAD_LETTER} />
+                ) : (
+                  <CopyValue label={SAVED_QUEUE_LABEL} value={arn} kind="address" />
+                )}
+                {finding !== undefined && <div role="status">{finding}</div>}
+              </SpaceBetween>
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
 }
 
 interface DeadLetterEditorProps {
@@ -197,6 +296,7 @@ function SettingsFields({
   topicFifo,
   topicFailure,
   arn,
+  reading,
   disabled,
   saving,
   settingsClose,
@@ -432,6 +532,7 @@ function SettingsFields({
           Save raw message delivery
         </Button>
       </SpaceBetween>
+      <SavedDeadLetterQueue settings={settings} reading={reading} connection={connection} />
       <DeadLetterSetting
         reported={deadLetterArnOf(settings.RedrivePolicy)}
         connection={connection}
@@ -587,6 +688,7 @@ export function SubscriptionSettings({
             topicFifo={topicFifo}
             topicFailure={topicFailure}
             arn={arn}
+            reading={loading ? 'loading' : failure === undefined ? 'current' : 'failed'}
             disabled={disabled}
             saving={pending?.arn === arn ? pending.setting : undefined}
             settingsClose={settingsClose}

@@ -594,6 +594,14 @@ async function queueOfEndpoint(
   return read;
 }
 
+/**
+ * Whether the emulator holds the queue `arn` names (issue 546, R1): the queue found by the ARN's name reports that very
+ * ARN. A queue of the same name in another Region or account is not it.
+ */
+export async function isQueueHeld(endpoint: string, arn: string, signal: AbortSignal): Promise<boolean> {
+  return (await queueOfEndpoint(endpoint, arn, signal)) !== NOT_FOUND;
+}
+
 /** The endpoint names a function of the topic's Region and account; any other the emulator cannot be holding. */
 function isFunctionOfTopic(functionArn: string, topicArn: string): boolean {
   const fn = FUNCTION_ARN.exec(functionArn);
