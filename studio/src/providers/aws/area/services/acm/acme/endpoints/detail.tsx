@@ -18,8 +18,10 @@ import { useShowsResources } from '../../../../components/page-resources';
 import { useFollow } from '../../../../components/use-follow';
 import { ValueText } from '../../../../components/value-text';
 import type { ScreenPageProps } from '../../../../screens';
-import { acmeEndpointId, ACME_ENDPOINTS_PATH, ACME_VALIDATIONS_PATH } from '../../paths';
+import { ACME_BINDINGS_PATH, acmeEndpointId, ACME_ENDPOINTS_PATH, ACME_VALIDATIONS_PATH } from '../../paths';
 import { AcmReadFailure } from '../../shared/read-failure';
+import { AccountsSection } from '../accounts/accounts-section';
+import { useAccountListing } from '../accounts/queries';
 import { withParentEndpoint } from '../shared/parent-endpoint';
 import { ResourceTags, useResourceTags } from '../shared/tags';
 import { EndpointActions } from './actions';
@@ -40,9 +42,14 @@ function EndpointSummary({ arn, endpoint }: { arn: string; endpoint: AcmeEndpoin
     <Container
       header={<Header variant="h2">Details</Header>}
       footer={
-        <Link href={withParentEndpoint(ACME_VALIDATIONS_PATH, arn)} onFollow={follow}>
-          View domain validations
-        </Link>
+        <SpaceBetween direction="horizontal" size="l">
+          <Link href={withParentEndpoint(ACME_VALIDATIONS_PATH, arn)} onFollow={follow}>
+            View domain validations
+          </Link>
+          <Link href={withParentEndpoint(ACME_BINDINGS_PATH, arn)} onFollow={follow}>
+            View external account bindings
+          </Link>
+        </SpaceBetween>
       }
     >
       <KeyValuePairs
@@ -101,12 +108,18 @@ function EndpointView({ connection, arn }: { connection: AreaConnection; arn: st
   const follow = useFollow();
   const read = useAcmeEndpoint(connection.engineOrigin, arn);
   const tags = useResourceTags(connection.engineOrigin, arn);
+  const accounts = useAccountListing(connection.engineOrigin, arn);
   const missing = read.value?.found === false;
   const endpoint = read.value?.found ? read.value.endpoint : undefined;
 
-  function handleRefresh() {
+  function handleChanged() {
     read.refresh();
     tags.refresh();
+  }
+
+  function handleRefresh() {
+    handleChanged();
+    accounts.refreshFromStart();
   }
 
   return (
@@ -117,7 +130,7 @@ function EndpointView({ connection, arn }: { connection: AreaConnection; arn: st
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button iconName="refresh" ariaLabel="Refresh" onClick={handleRefresh} />
-              <EndpointActions arn={arn} connection={connection} missing={missing} onChanged={handleRefresh} />
+              <EndpointActions arn={arn} connection={connection} missing={missing} onChanged={handleChanged} />
             </SpaceBetween>
           }
         >
@@ -149,8 +162,9 @@ function EndpointView({ connection, arn }: { connection: AreaConnection; arn: st
             )}
           </Container>
         )}
+        <AccountsSection endpointArn={arn} listing={accounts} connection={connection} missing={missing} />
         {!missing && (
-          <ResourceTags arn={arn} kind="ACME endpoint" read={tags} connection={connection} onChanged={handleRefresh} />
+          <ResourceTags arn={arn} kind="ACME endpoint" read={tags} connection={connection} onChanged={handleChanged} />
         )}
         {endpoint !== undefined && <CertificateTags tags={endpoint.CertificateTags} />}
       </SpaceBetween>

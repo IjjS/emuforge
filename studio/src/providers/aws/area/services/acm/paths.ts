@@ -39,6 +39,16 @@ export function acmeValidationPath(arn: string): string {
   return fillPattern(ACME_VALIDATION_PATH, { arn });
 }
 
+export const ACME_BINDINGS_PATH = `${ACM_PATH}/acme-external-account-bindings`;
+export const ACME_BINDINGS_TITLE = 'ACME external account bindings';
+export const CREATE_ACME_BINDING_PATH = `${ACME_BINDINGS_PATH}/create`;
+export const CREATE_ACME_BINDING_TITLE = 'Create external account binding';
+export const ACME_BINDING_PATH = `${ACME_BINDINGS_PATH}/{arn}`;
+
+export function acmeBindingPath(arn: string): string {
+  return fillPattern(ACME_BINDING_PATH, { arn });
+}
+
 /** The part of an ARN after its resource type, or the whole value when it has none. */
 function afterType(arn: string): string {
   return arn.slice(arn.indexOf('/') + 1) || arn;
@@ -55,3 +65,4 @@ function afterChildType(arn: string, type: string): string {
 }
 
 export const acmeValidationId = (arn: string) => afterChildType(arn, 'acme-domain-validation');
+export const acmeBindingId = (arn: string) => afterChildType(arn, 'acme-external-account-binding');

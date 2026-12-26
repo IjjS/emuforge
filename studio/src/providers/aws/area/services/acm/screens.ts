@@ -1,4 +1,7 @@
 import type { ScreenNavigation, ServiceScreen } from '../../screens';
+import { CreateAcmeBindingPage } from './acme/bindings/create';
+import { AcmeBindingPage } from './acme/bindings/detail';
+import { AcmeBindingsPage } from './acme/bindings/list';
 import { CreateAcmeEndpointPage } from './acme/endpoints/create';
 import { AcmeEndpointPage } from './acme/endpoints/detail';
 import { AcmeEndpointsPage } from './acme/endpoints/list';
@@ -12,12 +15,16 @@ import { ReimportCertificatePage } from './certificates/obtain/reimport';
 import { RequestCertificatePage } from './certificates/obtain/request';
 import {
   ACM_PATH,
+  ACME_BINDING_PATH,
+  ACME_BINDINGS_PATH,
+  ACME_BINDINGS_TITLE,
   ACME_ENDPOINT_PATH,
   ACME_ENDPOINTS_PATH,
   ACME_ENDPOINTS_TITLE,
   ACME_VALIDATION_PATH,
   ACME_VALIDATIONS_PATH,
   ACME_VALIDATIONS_TITLE,
+  acmeBindingId,
   acmeEndpointId,
   acmeValidationId,
   CERTIFICATE_PATH,
@@ -25,6 +32,8 @@ import {
   certificatePath,
   CERTIFICATES_PATH,
   CERTIFICATES_TITLE,
+  CREATE_ACME_BINDING_PATH,
+  CREATE_ACME_BINDING_TITLE,
   CREATE_ACME_ENDPOINT_PATH,
   CREATE_ACME_ENDPOINT_TITLE,
   CREATE_ACME_VALIDATION_PATH,
@@ -43,6 +52,7 @@ const certificateNavigation: ScreenNavigation = {
 };
 const endpointNavigation: ScreenNavigation = { ...certificateNavigation, activeHref: ACME_ENDPOINTS_PATH };
 const validationNavigation: ScreenNavigation = { ...certificateNavigation, activeHref: ACME_VALIDATIONS_PATH };
+const bindingNavigation: ScreenNavigation = { ...certificateNavigation, activeHref: ACME_BINDINGS_PATH };
 
 export const SCREENS: readonly ServiceScreen[] = [
   {
@@ -131,5 +141,26 @@ export const SCREENS: readonly ServiceScreen[] = [
     ],
     navigation: validationNavigation,
     Page: AcmeValidationPage,
+  },
+  {
+    paths: [ACME_BINDINGS_PATH],
+    title: ACME_BINDINGS_TITLE,
+    crumbs: [{ text: ACME_BINDINGS_TITLE }],
+    navigation: bindingNavigation,
+    Page: AcmeBindingsPage,
+  },
+  {
+    paths: [CREATE_ACME_BINDING_PATH],
+    title: CREATE_ACME_BINDING_TITLE,
+    crumbs: [{ text: ACME_BINDINGS_TITLE, href: ACME_BINDINGS_PATH }, { text: CREATE_ACME_BINDING_TITLE }],
+    navigation: bindingNavigation,
+    Page: CreateAcmeBindingPage,
+  },
+  {
+    paths: [ACME_BINDING_PATH],
+    title: ({ arn = '' }) => acmeBindingId(arn),
+    crumbs: ({ arn = '' }) => [{ text: ACME_BINDINGS_TITLE, href: ACME_BINDINGS_PATH }, { text: acmeBindingId(arn) }],
+    navigation: bindingNavigation,
+    Page: AcmeBindingPage,
   },
 ];
