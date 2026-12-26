@@ -583,8 +583,10 @@ it.each(['at once', 'after the receipt'] as const)(
     expect(result).toBeInTheDocument();
     const flash = receipt();
     expect(flash).toHaveTextContent(`ARN: ${ARN}`);
-    expect(within(flash).getByRole('link', { name: ID })).toHaveAttribute('href', certificatePath(ARN));
-    expect(within(flash).getByRole('link', { name: ID })).toHaveTextContent(`View certificate ${ID}`);
+    const link = within(flash).getByRole('link', { name: ID });
+    expect(link).toHaveAttribute('href', certificatePath(ARN));
+    expect(link).toHaveAccessibleName(ID);
+    expect(link.textContent).toBe(ID);
     expect(flash).not.toHaveTextContent(/issued/i);
   },
 );

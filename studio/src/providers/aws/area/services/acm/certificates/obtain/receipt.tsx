@@ -1,3 +1,5 @@
+import './receipt.css';
+
 import Link from '@cloudscape-design/components/link';
 
 import { NameText } from '../../../../components/name-text';
@@ -12,9 +14,9 @@ export function Receipt({ result, arn, showArn = false }: { result: string; arn:
     <>
       <span>{result}</span>{' '}
       <Link color="inverted" href={certificatePath(arn)} onFollow={follow}>
-        {/* The ID's own box paints no underline, so these words show the link; its name stays the ID. */}
-        <span aria-hidden="true">View certificate </span>
-        <NameText name={certificateId(arn)} />
+        <span className="acm-certificate-receipt">
+          <NameText name={certificateId(arn)} />
+        </span>
       </Link>
       {showArn && (
         <div>
