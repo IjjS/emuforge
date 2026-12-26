@@ -27,7 +27,7 @@ import { Ec2ReadButton, Ec2ReadFailure } from '../components/ec2-read-action';
 import { unavailableRead } from '../components/ec2-read-unavailable';
 import { ResourceTagDialog } from '../components/resource-tag-dialog';
 import { ResourceTagTable } from '../components/resource-tag-table';
-import { EDIT_RULE_TITLE, RuleEditor } from '../components/rule-editor';
+import { EDIT_RULE_TITLE, RuleEditor, type RuleBlock } from '../components/rule-editor';
 import { volumeOutage } from '../components/volume-outage';
 import { VolumeOutage } from '../components/volume-read-failure';
 import {
@@ -57,6 +57,8 @@ const RULES_DESCRIPTION = 'The inbound and outbound rules of this group.';
 const SELECT_ONE_RULE = 'Select one rule.';
 const MISSING_FOR_DELETE = 'This rule is missing details needed to delete it.';
 const NO_RULE_ID = 'Rule without an ID';
+/** Room for an ID on one line within the cell's padding; the table scrolls on a narrow page. */
+const ID_MIN_WIDTH = '28ch';
 const DEFAULT_REASON = 'The default security group cannot be deleted.';
 
 function Details({ group }: { group: SecurityGroup }) {
@@ -162,6 +164,7 @@ function Rules({ group, listing, connection, editUnavailable, editPending, onEdi
     {
       id: 'peer',
       header: 'Source or destination',
+      minWidth: ID_MIN_WIDTH,
       cell: (rule) =>
         rule.peer?.kind === 'group' ? (
           <Link href={securityGroupHref(rule.peer.value)} onFollow={handleFollow}>
@@ -179,6 +182,7 @@ function Rules({ group, listing, connection, editUnavailable, editPending, onEdi
     {
       id: 'id',
       header: 'Rule ID',
+      minWidth: ID_MIN_WIDTH,
       isRowHeader: true,
       cell: (rule) => <ValueText kind="name" value={rule.id} none={NONE} />,
     },
@@ -403,7 +407,13 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   if (latest !== undefined && latest !== editing && isEditable(latest)) {
     setEditing(latest);
   }
-  const incomplete = latest !== undefined && !isEditable(latest);
+  // Its values are the rule's own only while the group and the rules are read and hold it, whole.
+  let editBlock: RuleBlock | undefined;
+  if (failure !== undefined) editBlock = { kind: 'failed', thing: 'security group', failure };
+  else if (rules.failure !== undefined) editBlock = { kind: 'failed', thing: 'rules', failure: rules.failure };
+  else if (group === undefined || rules.items === undefined) editBlock = { kind: 'reading' };
+  else if (latest === undefined) editBlock = { kind: 'missing' };
+  else if (!isEditable(latest)) editBlock = { kind: 'incomplete' };
 
   let details;
   if (outage !== undefined) {
@@ -431,12 +441,13 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   } else {
     details = <Details group={group} />;
   }
-  // Under a failed read of the group its "Retry" reads both, so the rules show only once they have rows to show.
+  // Under a failed read of the group its "Retry" reads both, and the rules show only while they have rows: the emulator
+  // answers no rules for a group it no longer holds, which is not a group without rules.
   const showsRules =
     outage === undefined &&
     known !== undefined &&
     read?.found !== false &&
-    (failure === undefined || rules.items !== undefined);
+    (failure === undefined || (rules.items !== undefined && rules.items.length > 0));
 
   const name = group === undefined || group.name === '' ? undefined : group.name;
   const deleteReason = group?.name === DEFAULT_GROUP_NAME ? DEFAULT_REASON : undefined;
@@ -525,7 +536,8 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
           key={editing.id}
           group={known}
           rule={editing}
-          incomplete={incomplete}
+          block={editBlock}
+          onRetry={readAgain}
           connection={connection}
           pending={edit.pending}
           refusal={edit.refusal}

@@ -771,8 +771,8 @@ describe('"Edit rule" on a security group', () => {
 
   beforeEach(() => {
     vi.mocked(api.modifySecurityGroupRule).mockReset();
-    vi.mocked(listGroupChoices).mockReset();
-    vi.mocked(listManagedPrefixListChoices).mockReset();
+    vi.mocked(listGroupChoices).mockReset().mockResolvedValue({ choices: [] });
+    vi.mocked(listManagedPrefixListChoices).mockReset().mockResolvedValue({ choices: [] });
   });
 
   it('a rule of a later page → its group, ID, direction, protocol, prefix list and values; "Cancel" writes nothing', async () => {
@@ -875,6 +875,91 @@ describe('"Edit rule" on a security group', () => {
     expect(inDialog().queryByText(MISSING_DETAILS)).toBeNull();
     expect(field('First port').value).toBe('8001');
     expect(canSave()).toBe(true);
+  });
+
+  // What the emulator answers a page left open over its restart: it holds neither the group nor a rule of it.
+  const MALFORMED = other('InvalidGroupId.Malformed', 'Invalid id: "sg-a"', 'DescribeSecurityGroups');
+  function restart() {
+    vi.mocked(api.getSecurityGroup).mockRejectedValue(MALFORMED);
+    rulesAre({});
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+  }
+
+  it('after a restart, the group read failing and no rules → the failure alone, never "No rules"; "Retry" recovers', async () => {
+    groupIs({ found: true, group: GROUP });
+    rulesAre({ 'sg-a|': { rules: [PLAIN] } });
+    open(PATH);
+    await screen.findByRole('radio', { name: 'sgr-1' });
+    restart();
+    await waitFor(() => expect(text(document.body)).toContain('InvalidGroupId.Malformed'));
+    await settled();
+    expect(screen.queryByText('No rules')).toBeNull();
+    expect(screen.queryByText('This group has no rule.')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Add rule' })).toBeNull();
+    expect(PAGE.findContentLayout()?.findContent()?.findTable()).toBeNull();
+    groupIs({ found: true, group: GROUP });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    // The group was read, so its empty rules are its own.
+    expect(await screen.findByText('No rules')).toBeInTheDocument();
+    expect(screen.getByText('Security group details')).toBeInTheDocument();
+  });
+
+  it('the group read failing while the editor is open → the reason and no save; its "Retry" recovers, the input kept', async () => {
+    await edit(PLAIN);
+    type('First port', '8001');
+    expect(canSave()).toBe(true);
+    restart();
+    await waitFor(() => expect(text(dialog().getElement())).toContain('The security group could not be read'));
+    expect(text(dialog().getElement())).toContain('InvalidGroupId.Malformed');
+    expect(canSave()).toBe(false);
+    fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
+    expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+    groupIs({ found: true, group: GROUP });
+    rulesAre({ 'sg-a|': { rules: [PLAIN] } });
+    fireEvent.click(inDialog().getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(canSave()).toBe(true));
+    expect(field('First port').value).toBe('8001');
+    expect(text(dialog().getElement())).not.toContain('could not be read');
+  });
+
+  it.each([
+    ['refused', other('InternalError', 'rules broke', 'DescribeSecurityGroupRules'), 'rules broke', true],
+    [
+      'answered with 501',
+      new RequestError({ kind: 'not-implemented', operation: 'DescribeSecurityGroupRules' }),
+      '501 Not Implemented for DescribeSecurityGroupRules',
+      false,
+    ],
+  ])('the rules read %s while the editor is open → the reason and no save', async (_, error, reason, retries) => {
+    await edit(PLAIN);
+    type('First port', '8001');
+    vi.mocked(api.listSecurityGroupRules).mockRejectedValue(error);
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+    await waitFor(() => expect(text(dialog().getElement())).toContain(reason));
+    expect(canSave()).toBe(false);
+    expect(inDialog().queryByRole('button', { name: 'Retry' }) !== null).toBe(retries);
+  });
+
+  it('the rules read again without the rule while the editor is open → said so and no save; "Cancel" closes', async () => {
+    await edit(PLAIN, OUT_ALL);
+    type('First port', '8001');
+    const ruleReads = hold(api.listSecurityGroupRules);
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+    await waitFor(() => expect(text(dialog().getElement())).toContain('Reading the rule again.'));
+    expect(canSave()).toBe(false);
+    await answer(() => ruleReads.at(-1)?.resolve({ rules: [OUT_ALL] }));
+    await waitFor(() =>
+      expect(text(dialog().getElement())).toContain('This rule is no longer among the rules shown for the group'),
+    );
+    expect(canSave()).toBe(false);
+    expect(field('First port').value).toBe('8001');
+    fireEvent.click(inDialog().getByRole('button', { name: 'Cancel' }));
+    await closed();
+    await expectRows([ROW_OUT]);
+    expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
   });
 
   it.each(['tcp', 'udp'])(
@@ -1038,6 +1123,16 @@ describe('"Edit rule" on a security group', () => {
     const ruleOf = ({ kind, start }: Selector): api.SecurityGroupRule => ({ ...PLAIN, peer: { kind, value: start } });
     const answers = (selector: Selector, page: { choices: { id: string }[]; nextToken?: string }) =>
       (selector.read as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(page);
+    type Answered = { choices: { id: string }[]; nextToken?: string };
+    /** The list a page at a time, by the token each is asked with (`''` for none). */
+    const pagesAre = (selector: Selector, pages: Record<string, Answered | RequestError>) =>
+      (selector.read as unknown as ReturnType<typeof vi.fn>).mockImplementation((...args: unknown[]) => {
+        const page = pages[(args[args.length - 2] as string | undefined) ?? ''];
+        return page instanceof RequestError ? Promise.reject(page) : Promise.resolve(page ?? { choices: [] });
+      });
+    const nameOf = ({ choices: [own] }: Selector) => (own as { name: string }).name;
+    const others = ({ choices, start }: Selector) => choices.filter(({ id }) => id !== start);
+    const fieldRetry = () => inDialog().queryByRole('button', { name: 'Retry' });
     const openList = () => act(() => choiceField().openDropdown());
     const closeList = () =>
       act(async () => {
@@ -1060,6 +1155,10 @@ describe('"Edit rule" on a security group', () => {
         const [first, second, third] = selector.choices as [{ id: string }, { id: string }, { id: string }];
         answers(selector, { choices: [first, second], nextToken: 'c-2' });
         await edit(ruleOf(selector));
+        // The lookup that names the rule's own one, before any opening.
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        expect(selector.tokens()).toEqual([undefined]);
+        selector.read.mockClear();
         openList();
         await optionShown(second.id);
         await closeList();
@@ -1092,6 +1191,140 @@ describe('"Edit rule" on a security group', () => {
       },
     );
 
+    it.each(selectors)(
+      '$things: the rule’s own one is named beside its ID before the list is opened, from the page that holds it',
+      async (selector) => {
+        const [own] = selector.choices as [{ id: string }];
+        pagesAre(selector, { '': { choices: others(selector), nextToken: 'c-2' }, 'c-2': { choices: [own] } });
+        await edit(ruleOf(selector));
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        expect(trigger()).toContain(own.id);
+        expect(selector.tokens()).toEqual([undefined, 'c-2']);
+        if (selector.kind === 'group') {
+          expect(vi.mocked(listGroupChoices).mock.calls.map((call) => call[1])).toEqual([
+            { vpcId: 'vpc-1' },
+            { vpcId: 'vpc-1' },
+          ]);
+        }
+        expect(canSave()).toBe(false);
+        // The opened list starts afresh, and its first page takes nothing back.
+        openList();
+        await optionShown(selector.next);
+        expect(selector.tokens()).toEqual([undefined, 'c-2', undefined]);
+        expect(trigger()).toContain(nameOf(selector));
+        // Read again, not kept, once a lost connection is back.
+        await closeList();
+        pagesAre(selector, { '': { choices: [{ ...own, name: 'renamed' } as { id: string }] } });
+        connection.change(notStartedResult());
+        await waitFor(() => expect(trigger()).toBe(own.id));
+        connection.change(connectedResult());
+        await waitFor(() => expect(trigger()).toContain('renamed'));
+      },
+    );
+
+    it.each(selectors)(
+      '$things: a whole list without the rule’s own ID → said before it is opened',
+      async (selector) => {
+        pagesAre(selector, { '': { choices: others(selector), nextToken: 'c-2' }, 'c-2': { choices: [] } });
+        await edit(ruleOf(selector));
+        await waitFor(() => expect(trigger()).toContain("Not in the emulator's list"));
+        expect(trigger()).toContain(selector.start);
+      },
+    );
+
+    const recoverable: [string, (operation: string) => RequestError, RegExp][] = [
+      ['another failure', (operation) => other('InternalError', 'broke', operation), /InternalError: broke/],
+      [
+        'a denial',
+        (operation) => new RequestError({ kind: 'access-denied', operation, message: 'no policy allows it' }),
+        /Access denied.*no policy allows it/,
+      ],
+      [
+        'the emulator silent',
+        (operation) => new RequestError({ kind: 'emulator-did-not-answer', operation, message: 'timed out' }),
+        /The emulator did not answer.*timed out/,
+      ],
+    ];
+    it.each(
+      selectors.flatMap((selector) => recoverable.map((each) => [selector.things, each[0], selector, each] as const)),
+    )(
+      '%s, the first lookup, %s → the reason and "Retry" at the field, which recovers with the drafts kept',
+      async (_things, _failure, selector, [, fail, reason]) => {
+        selector.read.mockRejectedValue(fail(selector.operation));
+        await edit(ruleOf(selector));
+        type('First port', '8001');
+        type('Description - optional', 'draft');
+        await waitFor(() => expect(text(dialog().getElement())).toMatch(reason));
+        expect(text(dialog().getElement())).toContain(`The ${selector.things} could not be read`);
+        expect(trigger()).toBe(selector.start);
+        expect(canSave()).toBe(true);
+        const asked = selector.read.mock.calls.length;
+        answers(selector, { choices: selector.choices });
+        fireEvent.click(fieldRetry() as HTMLElement);
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        expect(selector.read).toHaveBeenCalledTimes(asked + 1);
+        expect(choiceField().findTrigger().getElement()).toHaveFocus();
+        expect(fieldRetry()).toBeNull();
+        expect(text(dialog().getElement())).not.toMatch(reason);
+        expect([field('First port').value, field('Description - optional').value]).toEqual(['8001', 'draft']);
+        expect(canSave()).toBe(true);
+      },
+    );
+
+    it.each(
+      selectors.flatMap((selector) =>
+        (['the page that holds it', 'another choice'] as const).map((by) => ({ selector, by })),
+      ),
+    )('$selector.things: a failed lookup stays said until $by', async ({ selector, by }) => {
+      pagesAre(selector, {
+        '': { choices: others(selector), nextToken: 'c-2' },
+        'c-2': { choices: selector.choices.filter(({ id }) => id === selector.start) },
+      });
+      selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
+      await edit(ruleOf(selector));
+      await waitFor(() => expect(fieldRetry()).not.toBeNull());
+      openList();
+      await optionShown(selector.next);
+      // The page read does not hold it, so what it is stays unknown.
+      expect(text(dialog().getElement())).toContain('InternalError: broke');
+      if (by === 'another choice') {
+        await choose(selector.next);
+      } else {
+        act(() => choiceField().findDropdownFooter()?.findButton()?.click());
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+      }
+      await waitFor(() => expect(text(dialog().getElement())).not.toContain('InternalError'));
+      expect(fieldRetry()).toBeNull();
+    });
+
+    it.each(selectors)(
+      '$things: a lookup answered with 501 → the operation named, no "Retry" and no request, until a lost connection is back',
+      async (selector) => {
+        selector.read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: selector.operation }));
+        await edit(ruleOf(selector));
+        await waitFor(() =>
+          expect(text(dialog().getElement())).toContain(`501 Not Implemented for ${selector.operation}`),
+        );
+        expect(fieldRetry()).toBeNull();
+        expect(trigger()).toBe(selector.start);
+        openList();
+        await waitFor(() => expect(listText()).toContain('Not implemented by the emulator'));
+        await settled();
+        expect(retryButton()).toBeNull();
+        expect(trigger()).not.toContain("Not in the emulator's list");
+        await closeList();
+        expect(selector.read).toHaveBeenCalledOnce();
+        type('Description - optional', 'still editable');
+        expect(canSave()).toBe(true);
+        answers(selector, { choices: selector.choices });
+        connection.change(notStartedResult());
+        connection.change(connectedResult());
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        expect(text(dialog().getElement())).not.toContain('501 Not Implemented');
+        expect(field('Description - optional').value).toBe('still editable');
+      },
+    );
+
     const optionOf = (id: string) => choiceField().findDropdown().findOptionByValue(id);
 
     it.each(selectors)(
@@ -1117,12 +1350,14 @@ describe('"Edit rule" on a security group', () => {
     it.each(selectors)(
       '$things: a page that is not the last does not call the starting ID unlisted',
       async (selector) => {
-        answers(selector, { choices: selector.choices.filter(({ id }) => id !== selector.start), nextToken: 'c-2' });
+        pagesAre(selector, {
+          '': { choices: others(selector), nextToken: 'c-2' },
+          'c-2': { choices: selector.choices.filter(({ id }) => id === selector.start) },
+        });
         await edit(ruleOf(selector));
         openList();
         await optionShown(selector.next);
         expect(trigger()).not.toContain("Not in the emulator's list");
-        answers(selector, { choices: selector.choices.filter(({ id }) => id === selector.start) });
         act(() => choiceField().findDropdownFooter()?.findButton()?.click());
         await optionShown(selector.start);
         expect(trigger()).not.toContain("Not in the emulator's list");
@@ -1132,10 +1367,11 @@ describe('"Edit rule" on a security group', () => {
     it.each(selectors)(
       '$things: a failure says why and "Retry" recovers; an empty answer has its own words',
       async (selector) => {
-        selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
         answers(selector, { choices: [] });
         await edit(ruleOf(selector));
         type('First port', '8001');
+        await waitFor(() => expect(trigger()).toContain("Not in the emulator's list"));
+        selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
         openList();
         await waitFor(() => expect(listText()).toContain('InternalError: broke'));
         expect(listText()).not.toContain(selector.empty);
@@ -1147,8 +1383,11 @@ describe('"Edit rule" on a security group', () => {
     );
 
     it.each(selectors)('$things: a 501 names the operation and nothing asks again', async (selector) => {
-      selector.read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: selector.operation }));
+      answers(selector, { choices: selector.choices });
       await edit(ruleOf(selector));
+      await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+      selector.read.mockClear();
+      selector.read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: selector.operation }));
       openList();
       await waitFor(() => expect(inDialog().getAllByText('Not implemented by the emulator').length).toBeGreaterThan(0));
       expect(text(dialog().getElement())).toContain(`501 Not Implemented for ${selector.operation}`);
@@ -1157,6 +1396,8 @@ describe('"Edit rule" on a security group', () => {
       openList();
       await settled();
       expect(selector.read).toHaveBeenCalledOnce();
+      // What the lookup had found stays.
+      expect(trigger()).toContain(nameOf(selector));
       type('Description - optional', 'still editable');
       expect(canSave()).toBe(true);
     });
@@ -1169,20 +1410,26 @@ describe('"Edit rule" on a security group', () => {
         const calls = hold(selector.read as unknown as () => Promise<{ choices: { id: string }[] }>);
         await edit(ruleOf(selector));
         openList();
-        await waitFor(() => expect(calls).toHaveLength(1));
-        connection.change(notStartedResult());
+        // The lookup and the opened list.
         await waitFor(() => expect(calls).toHaveLength(2));
+        connection.change(notStartedResult());
+        // The list alone: nothing is looked up during the outage.
+        await waitFor(() => expect(calls).toHaveLength(3));
         await answer(() =>
-          calls[1]?.reject(
+          calls[2]?.reject(
             new RequestError({ kind: 'emulator-did-not-answer', operation: selector.operation, message: '' }),
           ),
         );
         await waitFor(() => expect(listText()).toContain('Not started on port 9309'));
         connection.change(connectedResult());
-        await waitFor(() => expect(calls).toHaveLength(3));
-        await answer(() => calls[2]?.resolve({ choices: [{ id: selector.next }] }));
+        await waitFor(() => expect(calls).toHaveLength(5));
+        await answer(() => {
+          for (const call of calls.slice(3)) call.resolve({ choices: [{ id: selector.next }] });
+        });
         await optionShown(selector.next);
-        await answer(() => calls[0]?.resolve({ choices: [{ id: 'late' }] }));
+        await answer(() => {
+          for (const call of calls.slice(0, 2)) call.resolve({ choices: [{ id: 'late' }] });
+        });
         expect(optionOf('late')).toBeNull();
       },
     );
