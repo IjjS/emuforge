@@ -68,6 +68,7 @@ function DomainMethods({ validations }: { validations: CertificateDetail['Domain
   return (
     <KeyValuePairs
       columns={2}
+      minColumnWidth={200}
       items={validations.map(({ DomainName, ValidationMethod }) => ({
         label: <NameText name={DomainName} none="-" />,
         value: ValidationMethod ?? '-',
