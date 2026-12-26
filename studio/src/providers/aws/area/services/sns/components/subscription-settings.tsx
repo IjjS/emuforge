@@ -9,18 +9,18 @@ import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ChoiceSelect } from '../../../components/choice-select';
-import { ReadFailure, readFailureState } from '../../../components/failure-states';
+import { ReadFailure, readFailureState, useAnnouncer } from '../../../components/failure-states';
 import { noQueuesText, queueChoices, type QueueItem } from '../../../components/queue-topic-choices';
 import { queuePath } from '../../../components/resource-paths';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
-import type { Subscription, SubscriptionSetting, SubscriptionSettingsAttributes } from '../api';
+import { OPERATIONS, type Subscription, type SubscriptionSetting, type SubscriptionSettingsAttributes } from '../api';
 import {
   DEAD_LETTER_LABEL,
   deadLetterArnOf,
@@ -40,6 +40,9 @@ const SCOPE_OPTIONS = [
   { value: 'MessageAttributes', label: 'Message attributes', description: SCOPE_SENTENCES.MessageAttributes },
   { value: 'MessageBody', label: 'Message body', description: SCOPE_SENTENCES.MessageBody },
 ] as const;
+
+const LOADING_SETTINGS = 'Loading subscription settings';
+const SETTINGS_LOADED = 'Subscription settings loaded';
 
 const SAVED_QUEUE_LABEL = 'Saved dead-letter queue ARN';
 
@@ -76,7 +79,10 @@ interface SettingsFieldsProps {
   arn: string;
   /** How the settings shown stand: the last answer, being read again, or left from before a failed read. */
   reading: SettingsReading;
+  /** Nothing can be saved: the settings are being read, or `locked`. */
   disabled: boolean;
+  /** Unavailable for a reason other than a read in flight. */
+  locked: boolean;
   saving: SubscriptionSetting | undefined;
   settingsClose: RefObject<ButtonProps.Ref | null>;
   onSave: (setting: SubscriptionSetting, recovery?: FilterPolicyRecovery) => Promise<boolean>;
@@ -118,7 +124,7 @@ function SavedDeadLetterQueue({
     queue.failure === undefined ? undefined : readFailureState(queue.failure, connection, 'dead-letter queue');
 
   let finding: ReactNode;
-  if (reading === 'loading') {
+  if (reading === 'loading' && arn !== undefined) {
     finding = <StatusIndicator type="loading">Reading the saved queue again</StatusIndicator>;
   } else if (reading === 'failed') {
     finding = (
@@ -302,6 +308,7 @@ function SettingsFields({
   arn,
   reading,
   disabled,
+  locked,
   saving,
   settingsClose,
   onSave,
@@ -436,7 +443,9 @@ function SettingsFields({
           <Textarea
             ref={policyInput}
             value={policy}
-            disabled={disabled}
+            // Read-only while the settings are read again: a disabled field would lose the focus of who types in it.
+            readOnly={reading === 'loading'}
+            disabled={locked}
             onChange={({ detail }) => {
               setPolicyError(undefined);
               handleDraft('FilterPolicy', detail.value);
@@ -637,7 +646,14 @@ export function SubscriptionSettings({
       heading.scrollIntoView?.({ block: 'center' });
     }
   }, []);
-  const disabled = loading || failure !== undefined || pending !== undefined || saveUnavailable;
+  const locked = failure !== undefined || pending !== undefined || saveUnavailable;
+  const disabled = loading || locked;
+  // The panel's own read, said apart from the topic's. In an effect, so the region is there before its first words.
+  const [announcement, announce] = useAnnouncer();
+  const readStatus = loading ? LOADING_SETTINGS : (failureState?.firstText ?? SETTINGS_LOADED);
+  useEffect(() => {
+    announce(readStatus);
+  }, [announce, readStatus]);
 
   return (
     <Container
@@ -647,7 +663,13 @@ export function SubscriptionSettings({
           variant="h2"
           actions={
             <SpaceBetween direction="horizontal" size="xs">
-              <Button onClick={refresh} disabled={readUnavailable || loading}>
+              {/* Loading, and disabled with a reason, both block activation and keep the button's focus. */}
+              <Button
+                onClick={refresh}
+                loading={loading}
+                disabled={readUnavailable}
+                disabledReason={`Not implemented by the emulator: ${OPERATIONS.getSubscriptionAttributes}.`}
+              >
                 Refresh
               </Button>
               <Button ref={settingsClose} onClick={onClose}>
@@ -671,7 +693,7 @@ export function SubscriptionSettings({
         />
         {(loading || failureState !== undefined) && (
           <div data-testid="subscription-settings-read-status">
-            {loading && <StatusIndicator type="loading">Loading subscription settings</StatusIndicator>}
+            {loading && <StatusIndicator type="loading">{LOADING_SETTINGS}</StatusIndicator>}
             {!loading &&
               failureState !== undefined &&
               (readUnavailable ? (
@@ -694,12 +716,14 @@ export function SubscriptionSettings({
             arn={arn}
             reading={loading ? 'loading' : failure === undefined ? 'current' : 'failed'}
             disabled={disabled}
+            locked={locked}
             saving={pending?.arn === arn ? pending.setting : undefined}
             settingsClose={settingsClose}
             onSave={(setting, recovery) => (disabled ? Promise.resolve(false) : onSave(arn, setting, recovery))}
           />
         )}
       </SpaceBetween>
+      {announcement}
     </Container>
   );
 }
