@@ -9,29 +9,22 @@ import { useEffect, useRef, useState } from 'react';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import type { ActivitySectionProps } from '../contracts';
-import {
-  useCancelUpdate,
-  useUpdate,
-  useUpdateClusterVersion,
-  useUpdateListing,
-  useVisit,
-  type EksRead,
-} from '../queries';
-import { OPERATIONS } from '../requests/client';
+import { useCancelUpdate, useUpdateClusterVersion, useUpdateListing, useVisit } from '../queries';
+import { LIST_PAGE_SIZE, OPERATIONS } from '../requests/client';
 import { canCancelRollback } from '../requests/readings';
 import type { UpdateRecord } from '../requests/updates';
 import { ChangeVersionDialog, type VersionChange } from './change-version';
-import { EmptyList, ListPagination, RecordState } from './parts';
+import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState } from './parts';
 import { CancellationFields, UpdateFields } from './update-detail';
+import { useUpdateReads, type UpdateRead } from './update-reads';
+import { UpdateRowStatus } from './update-row';
 import { useRefreshes, useUnavailable } from './use-activity';
 import { WriteDialog } from './write-dialog';
-
-type UpdateRead = ReturnType<typeof useUpdate>['value'];
 
 /** An accepted cancellation, and the read shown when it came. That read is out of date until another replaces it. */
 interface CancellationAnswer {
   update: UpdateRecord;
-  replaces: UpdateRead;
+  replaces: UpdateRead['value'];
 }
 
 /** The changes of the cluster itself: its version, the updates EKS keeps, and the cancellation of a rollback. */
@@ -54,11 +47,14 @@ export function Updates({
     if (submittedUpdateId !== undefined) setSelected(submittedUpdateId);
   }
 
-  const listing = useUpdateListing(endpoint, name);
-  const read = useUpdate(endpoint, name, selected);
+  const [pageSize, setPageSize] = useState(LIST_PAGE_SIZE);
+  const listing = useUpdateListing(endpoint, name, pageSize);
+  const rows = listing.items ?? [];
+  const reads = useUpdateReads(endpoint, name, selected === undefined ? rows : [...rows, selected]);
   const refresh = () => {
+    // The rows go until the list answers, and then each is read again. The selected update stays, so it is read here.
     listing.refresh();
-    read.refresh();
+    if (selected !== undefined) reads.get(selected)?.refresh();
   };
   useRefreshes(refreshes, refresh);
 
@@ -76,12 +72,19 @@ export function Updates({
     if (answer !== undefined) detail.current?.focus();
   }, [answer]);
 
-  const answered = answer?.update.id === selected ? answer : undefined;
-  const shown: EksRead<NonNullable<UpdateRead>> =
-    answered !== undefined && read.value !== undefined && read.value === answered.replaces
-      ? { ...read, value: { found: true, value: answered.update } }
+  function shownRead(id: string): UpdateRead | undefined {
+    const read = reads.get(id);
+    return answer?.update.id === id && read?.value !== undefined && read.value === answer.replaces
+      ? { ...read, value: { found: true, value: answer.update } }
       : read;
-  const update = shown.value?.found ? shown.value.value : undefined;
+  }
+  function shownUpdate(id: string): UpdateRecord | undefined {
+    const value = shownRead(id)?.value;
+    return value?.found ? value.value : undefined;
+  }
+  const answered = answer?.update.id === selected ? answer : undefined;
+  const shown = selected === undefined ? undefined : shownRead(selected);
+  const update = selected === undefined ? undefined : shownUpdate(selected);
   const cancellation = update?.cancellation ?? answered?.update.cancellation;
   const cancellable = update !== undefined && canCancelRollback(cluster, update);
   const settled = update !== undefined && update.id === cancelling && !cancellable;
@@ -110,12 +113,11 @@ export function Updates({
     cancel.submit(id, (cancelled) => {
       if (!isCurrent()) return;
       setCancelling(undefined);
-      setAnswer({ update: cancelled, replaces: read.value });
+      setAnswer({ update: cancelled, replaces: reads.get(id)?.value });
       onResult([{ type: 'success', content: `Cancellation requested for ${id}.` }]);
     });
   }
 
-  const rows = listing.items ?? [];
   return (
     <Container
       header={
@@ -167,7 +169,34 @@ export function Updates({
               id: 'id',
               header: 'Update ID',
               isRowHeader: true,
+              minWidth: 200,
               cell: (id) => <ValueText kind="name" value={id} />,
+            },
+            {
+              id: 'type',
+              header: 'Type',
+              cell: (id) => {
+                const listed = shownUpdate(id);
+                return listed && <ValueText kind="fixed" value={listed.type} none={NONE} />;
+              },
+            },
+            {
+              id: 'status',
+              header: 'Status',
+              minWidth: 180,
+              cell: (id) => {
+                const listed = shownRead(id);
+                return listed && <UpdateRowStatus id={id} read={listed} connection={connection} />;
+              },
+            },
+            {
+              id: 'created',
+              header: 'Created',
+              minWidth: 180,
+              cell: (id) => {
+                const listed = shownUpdate(id);
+                return listed && <DateText date={listed.createdAt} />;
+              },
             },
           ]}
           wrapLines
@@ -183,6 +212,14 @@ export function Updates({
             />
           }
           pagination={<ListPagination listing={listing} of="updates" />}
+          preferences={
+            <ListPreferences
+              title="Update list preferences"
+              things="updates"
+              pageSize={pageSize}
+              onChange={setPageSize}
+            />
+          }
         />
         {selected === undefined ? (
           rows.length > 0 && <Box color="text-body-secondary">Choose an update to see what it changed.</Box>
@@ -208,15 +245,17 @@ export function Updates({
               >
                 Selected update
               </Header>
-              <RecordState
-                read={shown}
-                connection={connection}
-                resource="update"
-                clusterName={name}
-                missing={`Update ${selected} was not found.`}
-              >
-                {(value) => <UpdateFields update={value} />}
-              </RecordState>
+              {shown !== undefined && (
+                <RecordState
+                  read={shown}
+                  connection={connection}
+                  resource="update"
+                  clusterName={name}
+                  missing={`Update ${selected} was not found.`}
+                >
+                  {(value) => <UpdateFields update={value} />}
+                </RecordState>
+              )}
               {cancellation !== undefined && <CancellationFields cancellation={cancellation} />}
             </SpaceBetween>
           </div>

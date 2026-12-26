@@ -19,22 +19,23 @@ import {
   useVisit,
   type EksRead,
 } from '../queries';
-import { OPERATIONS } from '../requests/client';
+import { LIST_PAGE_SIZE, OPERATIONS } from '../requests/client';
 import type { InsightRow, InsightsRefresh, StartedInsightsRefresh } from '../requests/insights';
 import { InsightFields } from './insight-detail';
-import { DateText, EmptyList, ListPagination, NONE, RecordState, StatusText } from './parts';
+import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState, StatusText } from './parts';
 import { insightStatusType, refreshStatusType } from './status';
 import { useRefreshes, useUnavailable } from './use-activity';
 import { WriteRefusal } from './write-dialog';
 
 type RefreshRead = ReturnType<typeof useInsightsRefresh>['value'];
 
+// The widths keep the ID in view at 1280, where the columns of fixed words take most of the table.
 const COLUMNS: TableProps.ColumnDefinition<InsightRow>[] = [
   {
     id: 'name',
     header: 'Name',
     isRowHeader: true,
-    minWidth: 200,
+    minWidth: 140,
     cell: ({ name }) => <ValueText kind="text" value={name} none={NONE} />,
   },
   {
@@ -55,7 +56,7 @@ const COLUMNS: TableProps.ColumnDefinition<InsightRow>[] = [
   {
     id: 'refreshed',
     header: 'Last refresh',
-    minWidth: 180,
+    minWidth: 115,
     cell: ({ lastRefreshTime }) => <DateText date={lastRefreshTime} />,
   },
   { id: 'id', header: 'Insight ID', minWidth: 200, cell: ({ id }) => <ValueText kind="name" value={id} /> },
@@ -83,7 +84,8 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
   const beginVisit = useVisit(name);
   const [selected, setSelected] = useState<string>();
 
-  const listing = useInsightListing(endpoint, name);
+  const [pageSize, setPageSize] = useState(LIST_PAGE_SIZE);
+  const listing = useInsightListing(endpoint, name, pageSize);
   const insight = useInsight(endpoint, name, selected);
   const status = useInsightsRefresh(endpoint, name);
   const reload = () => {
@@ -189,6 +191,14 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
             />
           }
           pagination={<ListPagination listing={listing} of="insights" />}
+          preferences={
+            <ListPreferences
+              title="Insight list preferences"
+              things="insights"
+              pageSize={pageSize}
+              onChange={setPageSize}
+            />
+          }
         />
         {selected === undefined ? (
           rows.length > 0 && <Box color="text-body-secondary">Choose an insight to see its reason and advice.</Box>

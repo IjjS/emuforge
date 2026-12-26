@@ -188,17 +188,47 @@ const updateDetail = (id: string) => screen.findByRole('group', { name: `Update 
 const insightDetail = (id: string) => screen.findByRole('group', { name: `Insight ${id}` });
 const dialog = () => screen.findByRole('dialog');
 
+const FIRST_UPDATES = { name: NAME, maxResults: 25 };
+const FIRST_INSIGHTS = { clusterName: NAME, maxResults: 25 };
+const describing = (...ids: string[]) => ids.map((updateId) => ({ name: NAME, updateId }));
+
+/** Opens the preferences of one list, chooses `size` and returns the sizes offered. */
+async function choosePageSize(things: 'updates' | 'insights', size: number) {
+  press(things === 'updates' ? 'Update list preferences' : 'Insight list preferences');
+  const preferences = within(await dialog());
+  const offered = preferences.getAllByRole('radio').map((radio) => radio.getAttribute('value'));
+  fireEvent.click(preferences.getByRole('radio', { name: `${String(size)} ${things}` }));
+  fireEvent.click(preferences.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  return offered;
+}
+
 describe('lists and selections', () => {
   it('says both lists are empty and that no refresh is recorded', async () => {
     await renderPage();
     expect(await screen.findByText('No cluster updates')).toBeInTheDocument();
     expect(await screen.findByText('No insights')).toBeInTheDocument();
     expect(await screen.findByText('No refresh recorded')).toBeInTheDocument();
-    expect(inputs('ListUpdates')).toEqual([{ name: NAME, maxResults: 2 }]);
-    expect(inputs('ListInsights')).toEqual([{ clusterName: NAME, maxResults: 2 }]);
+    expect(inputs('ListUpdates')).toEqual([FIRST_UPDATES]);
+    expect(inputs('ListInsights')).toEqual([FIRST_INSIGHTS]);
     expect(inputs('DescribeInsightsRefresh')).toEqual([{ clusterName: NAME }]);
     expect(requests.DescribeUpdate).not.toHaveBeenCalled();
     expect(requests.DescribeInsight).not.toHaveBeenCalled();
+  });
+
+  it('gives each list a page size of its own, and offers no page of updates above 25', async () => {
+    await renderPage();
+    await screen.findByText('No cluster updates');
+    await screen.findByText('No insights');
+    expect(await choosePageSize('updates', 2)).toEqual(['2', '10', '25']);
+    await waitFor(() => expect(inputs('ListUpdates')).toEqual([FIRST_UPDATES, { name: NAME, maxResults: 2 }]));
+    expect(inputs('ListInsights')).toEqual([FIRST_INSIGHTS]);
+
+    await choosePageSize('insights', 10);
+    await waitFor(() =>
+      expect(inputs('ListInsights')).toEqual([FIRST_INSIGHTS, { clusterName: NAME, maxResults: 10 }]),
+    );
+    expect(requests.ListUpdates).toHaveBeenCalledTimes(2);
   });
 
   it('pages updates of the cluster alone, in the returned order, and shows each chosen one', async () => {
@@ -229,7 +259,13 @@ describe('lists and selections', () => {
     });
     await renderPage();
     await screen.findByRole('radio', { name: 'Update u-z' });
-    expect(rowsOf('Updates')).toEqual([['u-z'], ['u-a']]);
+    await choosePageSize('updates', 2);
+    await waitFor(() =>
+      expect(rowsOf('Updates')).toEqual([
+        ['u-z', 'VersionUpdate', 'Failed', expect.stringContaining('2026')],
+        ['u-a', 'LoggingUpdate', 'Successful', '–'],
+      ]),
+    );
 
     choose('Update u-z');
     const failed = await updateDetail('u-z');
@@ -259,12 +295,51 @@ describe('lists and selections', () => {
     choose('Update u-m');
     expect(await screen.findByText('Update u-m was not found.')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Update u-m' })).toBeInTheDocument();
+    expect(rowsOf('Updates')).toEqual([['u-m', 'Not found']]);
 
     expect(inputs('ListUpdates')).toEqual([
+      FIRST_UPDATES,
       { name: NAME, maxResults: 2 },
       { name: NAME, maxResults: 2, nextToken: 'n1' },
     ]);
-    expect(inputs('DescribeUpdate')).toEqual(['u-z', 'u-a', 'u-m'].map((updateId) => ({ name: NAME, updateId })));
+    // Both sizes read their two rows. Choosing one reads nothing again, and the chosen one stays on the next page.
+    expect(inputs('DescribeUpdate')).toEqual(describing('u-z', 'u-a', 'u-z', 'u-a', 'u-m'));
+  });
+
+  it('reads each listed update once, keeps the order of the list and a failure in its row', async () => {
+    requests.ListUpdates.mockResolvedValue({ updateIds: ['u-c', 'u-a', 'u-b'] });
+    const [third, first, second] = [1, 2, 3].map(() => hold(requests.DescribeUpdate));
+    await renderPage();
+    await waitFor(() => expect(inputs('DescribeUpdate')).toEqual(describing('u-c', 'u-a', 'u-b')));
+
+    await second?.answer({ update: { id: 'u-b', type: 'LoggingUpdate', status: 'Successful' } });
+    await first?.refuse(refused('DescribeUpdate', { code: 'ServerException', message: 'It broke.' }));
+    // Chosen while it is still read: the row and the detail wait for the same answer.
+    choose('Update u-c');
+    const detail = await updateDetail('u-c');
+    expect(within(detail).getByText('Loading update')).toBeInTheDocument();
+    await third?.answer({ update: { id: 'u-c', type: 'VersionUpdate', status: 'InProgress' } });
+    await waitFor(() => expect(valueOf('Type', detail)).toHaveTextContent('VersionUpdate'));
+    await waitFor(() =>
+      expect(rowsOf('Updates')).toEqual([
+        ['u-c', 'VersionUpdate', 'InProgress', '–'],
+        ['u-a', expect.stringMatching(/DescribeUpdate failed\..*ServerException.*It broke\./)],
+        ['u-b', 'LoggingUpdate', 'Successful', '–'],
+      ]),
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    choose('Update u-b');
+    expect(valueOf('Type', await updateDetail('u-b'))).toHaveTextContent('LoggingUpdate');
+    choose('Update u-a');
+    expect(within(await updateDetail('u-a')).getByRole('alert')).toHaveTextContent('It broke.');
+    expect(requests.DescribeUpdate).toHaveBeenCalledTimes(3);
+
+    requests.DescribeUpdate.mockResolvedValueOnce({ update: { id: 'u-a', type: 'ConfigUpdate', status: 'Failed' } });
+    press('Retry update u-a');
+    await waitFor(() => expect(rowsOf('Updates')[1]).toEqual(['u-a', 'ConfigUpdate', 'Failed', '–']));
+    expect(valueOf('Type', await updateDetail('u-a'))).toHaveTextContent('ConfigUpdate');
+    expect(inputs('DescribeUpdate')).toEqual(describing('u-c', 'u-a', 'u-b', 'u-a'));
   });
 
   it('pages insights of the cluster and shows each chosen one with its affected resources', async () => {
@@ -299,6 +374,8 @@ describe('lists and selections', () => {
       throw missing('No insight found.');
     });
     await renderPage();
+    await screen.findByRole('radio', { name: 'Insight Version skew' });
+    await choosePageSize('insights', 2);
     await screen.findByRole('radio', { name: 'Insight Version skew' });
     const [first, second] = rowsOf('Insights');
     expect(first).toEqual([
@@ -344,6 +421,7 @@ describe('lists and selections', () => {
     expect(await screen.findByText('Insight i-gone was not found.')).toBeInTheDocument();
     expect(rowsOf('Insights')).toHaveLength(1);
     expect(inputs('ListInsights')).toEqual([
+      FIRST_INSIGHTS,
       { clusterName: NAME, maxResults: 2 },
       { clusterName: NAME, maxResults: 2, nextToken: 'n1' },
     ]);
@@ -361,7 +439,7 @@ describe('lists and selections', () => {
     await updateDetail('u-1');
     press('Refresh insights');
     showCluster('billing');
-    await waitFor(() => expect(inputs('ListUpdates')).toContainEqual({ name: 'billing', maxResults: 2 }));
+    await waitFor(() => expect(inputs('ListUpdates')).toContainEqual({ name: 'billing', maxResults: 25 }));
     await start.answer({ status: 'IN_PROGRESS' });
     expect(screen.queryByRole('group', { name: 'Update u-1' })).not.toBeInTheDocument();
     expect(flash()).toBeEmptyDOMElement();
@@ -482,12 +560,8 @@ describe('a submitted update and its cancellation', () => {
     await screen.findByText('VersionRollback');
     expect(await screen.findByRole('radio', { name: 'Update u-1' })).not.toBeChecked();
     submit('u-key');
-    await updateDetail('u-key');
-    await screen.findByText('LoggingUpdate');
-    expect(inputs('DescribeUpdate')).toEqual([
-      { name: NAME, updateId: 'u-roll' },
-      { name: NAME, updateId: 'u-key' },
-    ]);
+    await within(await updateDetail('u-key')).findByText('LoggingUpdate');
+    expect(inputs('DescribeUpdate')).toEqual(describing('u-roll', 'u-1', 'u-key'));
   });
 
   it('Refresh updates reads the cluster, the list and the chosen update again', async () => {
@@ -499,7 +573,7 @@ describe('a submitted update and its cancellation', () => {
     await waitFor(() => expect(valueOf('Status')).toHaveTextContent('Successful'));
     await waitFor(() => expect(requests.ListUpdates).toHaveBeenCalledTimes(2));
     expect(requests.DescribeCluster).toHaveBeenCalledTimes(2);
-    expect(requests.DescribeUpdate).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(inputs('DescribeUpdate')).toEqual(describing('u-roll', 'u-1', 'u-roll', 'u-1')));
     expect(screen.queryByRole('button', { name: 'Cancel rollback' })).not.toBeInTheDocument();
   });
 
@@ -560,6 +634,19 @@ describe('a submitted update and its cancellation', () => {
     }
     expect(inputs('CancelUpdate')).toEqual([{ name: NAME, updateId: 'u-roll' }]);
     await waitFor(() => expect(requests.ListUpdates).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows the answer in the row of the rollback too', async () => {
+    requests.ListUpdates.mockResolvedValue({ updateIds: ['u-roll'] });
+    const { confirm } = await openCancellation();
+    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'VersionRollback', 'InProgress', '–']]));
+    requests.CancelUpdate.mockResolvedValueOnce({ update: { ...rollback, status: 'Cancelled' } });
+    const update = hold(requests.DescribeUpdate);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'VersionRollback', 'Cancelled', '–']]));
+    await update.answer({ update: { ...rollback, status: 'Successful' } });
+    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'VersionRollback', 'Successful', '–']]));
+    expect(inputs('DescribeUpdate')).toEqual(describing('u-roll', 'u-roll'));
   });
 
   it('keeps the refusal in view when the rollback settled first', async () => {
@@ -806,7 +893,7 @@ describe('a failed read', () => {
       requests.DescribeInsightsRefresh.mockResolvedValue(REFRESHED);
       const shown: Record<string, () => unknown> = {
         ListUpdates: () => screen.getByRole('radio', { name: 'Update u-1' }),
-        DescribeUpdate: () => screen.getByText('LoggingUpdate'),
+        DescribeUpdate: () => expect(valueOf('Type')).toHaveTextContent('LoggingUpdate'),
         ListInsights: () => screen.getByRole('radio', { name: 'Insight Skew' }),
         DescribeInsight: () => screen.getByText('About skew.'),
         DescribeInsightsRefresh: () => screen.getByText('COMPLETED'),
