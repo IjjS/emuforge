@@ -139,6 +139,29 @@ function descriptions(): string[] {
   return (select().findDropdown().findOptions() ?? []).map((option) => text(option.findDescription()?.getElement()));
 }
 
+/** The field `label`. */
+function fieldOf(label: string) {
+  const field = PAGE.findAllFormFields().find((each) => text(each.findLabel()?.getElement()) === label);
+  if (field === undefined) {
+    throw new Error(`no field "${label}"`);
+  }
+  return field;
+}
+
+/** Presses "Retry" of the open list `field`. */
+function retry(field: ReturnType<typeof select>) {
+  const button = field.findErrorRecoveryButton();
+  expect(text(button?.getElement())).toBe('Retry');
+  button?.click();
+}
+
+/** Presses "Load more" at the end of the open list `field`. */
+function loadMore(field: ReturnType<typeof select>) {
+  const button = field.findDropdownFooter()?.findButton();
+  expect(text(button?.getElement())).toBe('Load more');
+  button?.click();
+}
+
 /** Opens the list and waits for the first read to show. */
 async function openList(expected: number) {
   select().openDropdown();
@@ -171,7 +194,9 @@ describe('the queues', () => {
 
   it('a standard topic → only the standard queues, described with their kind and ARN; the field says why', async () => {
     render(tree('sqs', false));
-    expect(screen.getByText('Only standard queues: a standard topic does not deliver to a FIFO queue.')).toBeVisible();
+    const description = fieldOf('Queue').findDescription()?.getElement();
+    expect(text(description)).toBe('Only standard queues: a standard topic does not deliver to a FIFO queue.');
+    expect(description).toBeVisible();
     await openList(2);
     expect(shown()).toEqual(['inbox', 'audit']);
     expect(descriptions()).toEqual([`Standard · ${queueArn('inbox')}`, `Standard · ${queueArn('audit')}`]);
@@ -179,6 +204,7 @@ describe('the queues', () => {
 
   it('a FIFO topic → queues of both kinds and no such description', async () => {
     render(tree('sqs', true));
+    expect(fieldOf('Queue').findDescription()).toBeNull();
     expect(screen.queryByText(/does not deliver to a FIFO queue/)).toBeNull();
     await openList(3);
     expect(shown()).toEqual(['inbox', 'orders.fifo', 'audit']);
@@ -254,7 +280,7 @@ describe('the queues', () => {
     });
     expect(text(select().findDropdown().getElement())).toContain('InternalError');
     refuseQueues = false;
-    fireEvent.click(screen.getByText('Retry'));
+    retry(select());
     await waitFor(() => {
       expect(shown()).toEqual(['inbox', 'audit']);
     });
@@ -382,8 +408,7 @@ const requestsOf = (operation: string) => sent.filter((each) => each.operation =
 
 /** The select of the field `label`. */
 function fieldSelect(label: string) {
-  const field = PAGE.findAllFormFields().find((each) => text(each.findLabel()?.getElement()) === label);
-  const found = field?.findControl()?.findSelect();
+  const found = fieldOf(label).findControl()?.findSelect();
   if (found === undefined || found === null) {
     throw new Error(`no select "${label}"`);
   }
@@ -431,7 +456,9 @@ describe('the typed endpoints', () => {
     (protocol, rule, address) => {
       render(tree(protocol, false));
       expect(PAGE.findSelect()).toBeNull();
-      expect(screen.getByText(rule)).toBeVisible();
+      const constraint = fieldOf('Endpoint').findConstraint()?.getElement();
+      expect(text(constraint)).toBe(rule);
+      expect(constraint).toBeVisible();
       const input = screen.getByRole('textbox', { name: 'Endpoint' });
       fireEvent.change(input, { target: { value: address } });
       expect(chosen).toEqual({ protocol, address });
@@ -466,7 +493,7 @@ describe('a platform endpoint', () => {
 
     await openField(PLATFORM_ENDPOINT, [first]);
     expect(descriptionOf(PLATFORM_ENDPOINT, first)).toBe(`Enabled: false · ${first}`);
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    loadMore(fieldSelect(PLATFORM_ENDPOINT));
     await waitFor(() => {
       expect(valuesOf(PLATFORM_ENDPOINT)).toEqual([first, second]);
     });
@@ -535,7 +562,7 @@ describe('a platform endpoint', () => {
     answers.set('ListEndpointsByPlatformApplication', () => endpointsPage([{ arn: held }]));
     render(tree('application', false));
     await openField(APPLICATION, [applicationArn('first')]);
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    loadMore(fieldSelect(APPLICATION));
     await waitFor(() => {
       expect(valuesOf(APPLICATION)).toEqual([applicationArn('first'), applicationArn('second')]);
     });
@@ -564,7 +591,7 @@ describe('a delivery stream and its role', () => {
     await openField(STREAM, [streamArn('alpha'), streamArn('beta')]);
     expect(descriptionOf(STREAM, streamArn('alpha'))).toBe('DirectPut · ACTIVE');
     expect(descriptionOf(STREAM, streamArn('beta'))).toBe('KinesisStreamAsSource · CREATING');
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    loadMore(fieldSelect(STREAM));
     await waitFor(() => {
       expect(valuesOf(STREAM)).toEqual([streamArn('alpha'), streamArn('beta'), streamArn('gamma')]);
     });
@@ -585,7 +612,7 @@ describe('a delivery stream and its role', () => {
     render(tree('firehose', false));
     await openField(ROLE, [roleArn('deliver')]);
     expect(descriptionOf(ROLE, roleArn('deliver'))).toBe(`${roleArn('deliver')} · For streams`);
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    loadMore(fieldSelect(ROLE));
     await waitFor(() => {
       expect(valuesOf(ROLE)).toEqual([roleArn('deliver'), roleArn('other')]);
     });
@@ -619,13 +646,85 @@ describe('a delivery stream and its role', () => {
     expect(chosen).toBeUndefined();
 
     answers.set('ListDeliveryStreams', () => streamsPage(['held']));
-    fireEvent.click(screen.getByText('Retry'));
+    retry(fieldSelect(STREAM));
     await waitFor(() => {
       expect(valuesOf(STREAM)).toEqual([streamArn('held')]);
     });
     expect(requestsOf('ListDeliveryStreams')).toHaveLength(2);
     fieldSelect(STREAM).selectOptionByValue(streamArn('held'));
     expect(chosen).toMatchObject({ stream: { arn: streamArn('held') } });
+  });
+
+  it("the chosen stream's description fails on reopening → the stream is dropped, the role kept", async () => {
+    answers.set('ListDeliveryStreams', () => streamsPage(['other', 'held']));
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) => streamDescribed(String(DeliveryStreamName)));
+    answers.set('ListRoles', () => rolesPage([{ name: 'deliver', trusts: 'sns.amazonaws.com' }]));
+    render(tree('firehose', false));
+    await pick(ROLE, roleArn('deliver'));
+    await pick(STREAM, streamArn('held'));
+
+    // Both are gone, and the chosen one's refusal comes last: the list says nothing until it has come.
+    let refuseHeld: () => void = () => undefined;
+    const gone = (name: string) =>
+      refusal('DescribeDeliveryStream', 400, 'ResourceNotFoundException', `Firehose ${name} not found.`);
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) =>
+      DeliveryStreamName === 'held'
+        ? new Promise((resolve) => {
+            refuseHeld = () => {
+              resolve(gone('held'));
+            };
+          })
+        : gone('other'),
+    );
+    sent = [];
+    fieldSelect(STREAM).openDropdown();
+    await waitFor(() => {
+      expect(requestsOf('DescribeDeliveryStream')).toHaveLength(2);
+    });
+    expect(chosen).toMatchObject({ stream: { arn: streamArn('held') } });
+    refuseHeld();
+    await waitFor(() => {
+      expect(dropdownText(STREAM)).toContain('ResourceNotFoundException: Firehose other not found.');
+    });
+    expect(chosen).toMatchObject({ protocol: 'firehose', stream: undefined, role: { arn: roleArn('deliver') } });
+    fieldSelect(STREAM).closeDropdown();
+    expect(triggerText(STREAM)).toContain('Choose a delivery stream');
+    expect(triggerText(ROLE)).toContain('deliver');
+  });
+
+  it("another stream's description fails on reopening, or the list is closed before it answers → the choice is kept", async () => {
+    answers.set('ListDeliveryStreams', () => streamsPage(['other', 'held']));
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) => streamDescribed(String(DeliveryStreamName)));
+    answers.set('ListRoles', () => rolesPage([{ name: 'deliver', trusts: 'sns.amazonaws.com' }]));
+    render(tree('firehose', false));
+    await pick(ROLE, roleArn('deliver'));
+    await pick(STREAM, streamArn('held'));
+    const both = { stream: { arn: streamArn('held') }, role: { arn: roleArn('deliver') } };
+
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) =>
+      DeliveryStreamName === 'other'
+        ? refusal('DescribeDeliveryStream', 400, 'ResourceNotFoundException', 'Firehose other not found.')
+        : streamDescribed('held'),
+    );
+    fieldSelect(STREAM).openDropdown();
+    await waitFor(() => {
+      expect(dropdownText(STREAM)).toContain('ResourceNotFoundException: Firehose other not found.');
+    });
+    expect(chosen).toMatchObject(both);
+    fieldSelect(STREAM).closeDropdown();
+
+    answers.set('DescribeDeliveryStream', () => new Promise(() => undefined));
+    sent = [];
+    fieldSelect(STREAM).openDropdown();
+    await waitFor(() => {
+      expect(requestsOf('DescribeDeliveryStream')).toHaveLength(2);
+    });
+    fieldSelect(STREAM).closeDropdown();
+    // The next opening reads anew, after the reads of the closed list have ended.
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) => streamDescribed(String(DeliveryStreamName)));
+    await openField(STREAM, [streamArn('other'), streamArn('held')]);
+    expect(chosen).toMatchObject(both);
+    expect(triggerText(STREAM)).toContain('held');
   });
 });
 
@@ -735,7 +834,7 @@ describe.each(SOURCES)('the states of "$label"', ({ label, protocol, things, ope
     expect(valuesOf(label)).toEqual([]);
     expect(chosen).toBeUndefined();
     answers.set(operation, held);
-    fireEvent.click(screen.getByText('Retry'));
+    retry(fieldSelect(label));
     await waitFor(() => {
       expect(valuesOf(label)).toEqual([value]);
     });
@@ -758,7 +857,7 @@ describe.each(SOURCES)('the states of "$label"', ({ label, protocol, things, ope
       expect(dropdownText(label)).toContain('The emulator did not answer');
     });
     answers.set(operation, () => Promise.reject(new TypeError('Failed to fetch')));
-    fireEvent.click(screen.getByText('Retry'));
+    retry(fieldSelect(label));
     await waitFor(() => {
       expect(dropdownText(label)).toMatch(/EmuForge engine .*did not answer/);
     });
