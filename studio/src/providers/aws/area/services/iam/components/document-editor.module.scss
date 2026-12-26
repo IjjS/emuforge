@@ -1,0 +1,7 @@
+@use '@cloudscape-design/components/styling/textarea' as textarea;
+@use '@cloudscape-design/design-tokens' as awsui;
+
+/* The text of an edited document, and nothing else of the field: Cloudscape's published slot and monospace token. */
+.document {
+  @include textarea.textarea($font-family: awsui.$font-family-monospace);
+}
