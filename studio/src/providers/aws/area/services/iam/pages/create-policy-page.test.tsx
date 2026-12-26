@@ -215,6 +215,28 @@ describe('"Create policy"', () => {
     expect(createPolicy).not.toHaveBeenCalled();
   });
 
+  // Test criteria, "Unit s3 — …/create-policy-page.test.tsx" (issue 852).
+  it('says where the document goes wrong, with the focus on it, and clears it when the text is corrected', async () => {
+    open();
+    await opened();
+    const errors = () =>
+      createWrapper(document.body)
+        .findAllFormFields()
+        .flatMap((field) => field.findError()?.getElement().textContent ?? []);
+    const malformed = '{\n  "Statement": [],\n  }';
+    type(nameField(), 'p-new');
+    type(documentField(), malformed);
+    submit();
+
+    expect(errors()).toEqual(['Enter the policy as one JSON value. Line 3, column 3.']);
+    expect(documentField()).toHaveFocus();
+    expect(documentField()).toHaveValue(malformed);
+
+    type(documentField(), '{\n  "Statement": []\n  }');
+    expect(errors()).toEqual([]);
+    expect(createPolicy).not.toHaveBeenCalled();
+  });
+
   it('shows each field its message when several are wrong at once', async () => {
     open();
     await opened();
@@ -224,7 +246,7 @@ describe('"Create policy"', () => {
 
     expect(await screen.findByText('Enter a policy name.')).toBeTruthy();
     expect(screen.getByText('The description can have up to 1000 characters.')).toBeTruthy();
-    expect(screen.getByText('Enter the policy as one JSON value.')).toBeTruthy();
+    expect(screen.getByText('Enter the policy as one JSON value. Line 1, column 1.')).toBeTruthy();
     expect(createPolicy).not.toHaveBeenCalled();
   });
 

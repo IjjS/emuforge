@@ -44,7 +44,9 @@ export function EditTrustPolicyDialog({
 }: EditTrustPolicyDialogProps) {
   const [startText] = useState(() => documentTextForDisplay(document));
   const [text, setText] = useState(startText);
-  const [errorText, setErrorText] = useState<string>();
+  // Once a save was tried, the document's error follows the text.
+  const [checked, setChecked] = useState(false);
+  const errorText = checked ? documentErrorText(text) : undefined;
   const [failure, setFailure] = useState<FlashItem>();
   const flash = usePageFlash();
   const update = useUpdateTrustPolicy(engineOrigin);
@@ -60,9 +62,8 @@ export function EditTrustPolicyDialog({
     if (pending || roleMissing) {
       return;
     }
-    const validation = documentErrorText(text);
-    setErrorText(validation);
-    if (validation !== undefined) {
+    setChecked(true);
+    if (documentErrorText(text) !== undefined) {
       return;
     }
     setFailure(undefined);
