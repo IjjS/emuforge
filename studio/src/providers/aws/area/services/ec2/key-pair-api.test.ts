@@ -101,14 +101,15 @@ const PRIVATE_KEY = '-----BEGIN RSA PRIVATE KEY-----\nMIIEow<b>x</b>\n-----END R
 const PUBLIC_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOm4 dev@example';
 
 describe('the key pairs', () => {
-  it("one DescribeKeyPairs with no page; each one's name, ID, type, fingerprint and creation time, in order", async () => {
+  it("one DescribeKeyPairs with no page; each one's name, ID, type, fingerprint, creation time and tags, in order", async () => {
     engine.on('DescribeKeyPairs', () =>
       ok(
         'DescribeKeyPairs',
         `<keySet>
           <item><keyPairId>key-0a</keyPairId><keyType>rsa</keyType><tagSet/><keyName>dev key</keyName>
             <keyFingerprint>${FINGERPRINT}</keyFingerprint><createTime>2026-11-20T01:02:03.000Z</createTime></item>
-          <item><keyPairId>key-0b</keyPairId><keyType>ed25519</keyType><keyName>b</keyName></item>
+          <item><keyPairId>key-0b</keyPairId><keyType>ed25519</keyType><keyName>b</keyName>
+            <tagSet><item><key>a  b</key><value>x  y</value></item><item><key>ENV</key><value></value></item></tagSet></item>
           <item><keyPairId>key-0c</keyPairId></item>
         </keySet>`,
       ),
@@ -121,7 +122,15 @@ describe('the key pairs', () => {
         fingerprint: FINGERPRINT,
         createdAt: new Date('2026-11-20T01:02:03.000Z'),
       },
-      { name: 'b', id: 'key-0b', type: 'ed25519' },
+      {
+        name: 'b',
+        id: 'key-0b',
+        type: 'ed25519',
+        tags: [
+          { key: 'a  b', value: 'x  y' },
+          { key: 'ENV', value: '' },
+        ],
+      },
     ]);
     const sent = engine.of('DescribeKeyPairs');
     expect(sent).toHaveLength(1);
