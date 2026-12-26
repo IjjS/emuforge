@@ -221,7 +221,7 @@ it('sends the typed text as QueueNamePrefix, and none without a text', async () 
     'ord',
     undefined,
   ]);
-  expect(queueChoices(endpoint, { kind: 'any' }).filtering).toBe('sent');
+  expect(queueChoices(endpoint, { kind: 'any' })).toMatchObject({ filtering: 'sent', byPrefix: true });
 });
 
 it('reads on past a page with no queue of the kind, and offers more by the token of a page with a choice', async () => {

@@ -54,9 +54,12 @@ const TRIGGER_SELECTOR = 'button[aria-haspopup][aria-expanded]';
 const OPEN_LIST_SELECTOR = '[data-open="true"]';
 /** The part of the open list whose height Cloudscape limits; the filter, the options and the footer are in it. */
 const LIST_CONTENT_SELECTOR = '[class*="awsui_dropdown-content_"]';
-/** The space left between the bars and a list that opens upward. */
+const DROP_UP = 'awsui_dropdown-drop-up_';
+/** The space left between the open list and the bars, or the end of the window. */
 const LIST_GAP = 8;
-/** The height "Load more" keeps for the filter, some options and the footer, scrolling the page for it. */
+/** The height an open list is given, by scrolling the page: its filter, some options and "Load more". */
+const USABLE_LIST_HEIGHT = 240;
+/** The height below which the list is given the room of its field too, in a window too short for both. */
 const LEAST_LIST_HEIGHT = 160;
 
 /** Where the page can be seen from: below Studio's bar, which `html`'s scroll padding states, and the area's own. */
@@ -67,28 +70,129 @@ function visibleTop(): number {
 }
 
 /**
- * Keep the start of the open list, where its filter is, clear of the bars fixed over the page. Cloudscape measures the
- * room above a field to the viewport's edge, so a list that opens upward is limited here to the room under the bars.
- * As a list opens the page must stay where it is: the list opens on the press, and a field moved from under the pointer
- * makes the release a click outside, which closes it.
+ * Keeps the open list of `field` clear of the bars fixed over the page and high enough to use. Cloudscape measures the
+ * room above a field to the viewport's edge, and takes what room there is however little, so an upward list is limited
+ * here to the room under the bars, and in a short window the page is scrolled until the list has a usable height.
+ *
+ * The list opens on the press, and a field moved from under the pointer makes the release a click outside, which
+ * closes it: the page is scrolled once the click is over, and not again after the developer has moved it.
  */
-function keepListClear(field: HTMLElement, mayScroll: boolean) {
-  const list = field.querySelector<HTMLElement>(OPEN_LIST_SELECTOR);
-  const content = list?.querySelector<HTMLElement>(LIST_CONTENT_SELECTOR);
-  const trigger = field.querySelector(TRIGGER_SELECTOR)?.getBoundingClientRect();
-  // An open dialog is drawn above the bars, and the page behind it does not scroll.
-  if (!list || !content || !trigger || field.closest('[role="dialog"]') !== null) return;
+class ListRoom {
+  /** The height Cloudscape gave the list, and the one given here in its place. */
+  private placed = 0;
+  private given = '';
+  /** A mouse button is down, or its click is still to come. */
+  private pressed = false;
+  /** The developer has scrolled since the list opened. */
+  private moved = false;
+  /** The page may have been scrolled for the list, which then keeps its usable height at least. */
+  private raised = false;
 
-  const clear = visibleTop();
-  let top = trigger.bottom;
-  if (list.className.includes('awsui_dropdown-drop-up_')) {
-    const room = Math.max(trigger.top - clear - LIST_GAP, mayScroll ? LEAST_LIST_HEIGHT : 0);
-    const placed = Number.parseFloat(content.style.maxBlockSize);
-    if (room < placed) content.style.maxBlockSize = `${String(room)}px`;
-    // The list may still grow to its limit as its options arrive, and it is not placed again then.
-    top = trigger.top - Math.min(placed, room);
+  constructor(private readonly field: HTMLElement) {}
+
+  /** Follows the field until the function returned is called. */
+  follow(): () => void {
+    const controller = new AbortController();
+    const listen = (type: string, handler: () => void) =>
+      window.addEventListener(type, handler, { capture: true, passive: true, signal: controller.signal });
+    listen('mousedown', () => {
+      this.pressed = true;
+    });
+    // A press released outside the window has no click.
+    listen('keydown', () => {
+      this.pressed = false;
+    });
+    for (const type of ['wheel', 'touchmove']) {
+      listen(type, () => {
+        this.moved = true;
+      });
+    }
+    window.addEventListener(
+      'click',
+      () => {
+        this.pressed = false;
+        this.refit();
+      },
+      { signal: controller.signal },
+    );
+    window.addEventListener('scroll', () => this.fit(false), { passive: true, signal: controller.signal });
+    window.addEventListener(
+      'resize',
+      () => {
+        // Cloudscape does not place an open list again for a window of another size.
+        this.placed = window.innerHeight;
+        this.fit(false);
+      },
+      { signal: controller.signal },
+    );
+    // Cloudscape places the list again as it opens and as its options come and go, each time writing its height.
+    const observer = new MutationObserver((records) => {
+      const placed = records.some(({ target }) => target instanceof Element && target.matches(LIST_CONTENT_SELECTOR));
+      if (placed) this.refit();
+    });
+    observer.observe(this.field, { subtree: true, attributes: true, attributeFilter: ['style'] });
+    return () => {
+      controller.abort();
+      observer.disconnect();
+    };
   }
-  if (mayScroll && top < clear) window.scrollBy({ top: top - clear, behavior: 'instant' });
+
+  /** A list newly opened has nothing of the one before. */
+  opened() {
+    this.moved = false;
+    this.raised = false;
+  }
+
+  /** Fits the list after a change of its own, scrolling unless that would move the page under the developer. */
+  refit() {
+    this.fit(!this.pressed && !this.moved);
+  }
+
+  fit(mayScroll: boolean) {
+    const list = this.field.querySelector<HTMLElement>(OPEN_LIST_SELECTOR);
+    const content = list?.querySelector<HTMLElement>(LIST_CONTENT_SELECTOR);
+    const trigger = this.field.querySelector(TRIGGER_SELECTOR);
+    // An open dialog is drawn above the bars, and the page behind it does not scroll.
+    if (!list || !content || !trigger || this.field.closest('[role="dialog"]') !== null) return;
+
+    if (content.style.maxBlockSize !== this.given) this.placed = Number.parseFloat(content.style.maxBlockSize);
+    const start = visibleTop() + LIST_GAP;
+    const end = window.innerHeight - LIST_GAP;
+    const opensUp = () => list.className.includes(DROP_UP);
+    const room = () => {
+      const { top, bottom } = trigger.getBoundingClientRect();
+      return opensUp() ? top - start : end - bottom;
+    };
+    const visible = end - start;
+    const beside = visible - trigger.getBoundingClientRect().height;
+    const usable = Math.min(USABLE_LIST_HEIGHT, Math.max(beside, Math.min(LEAST_LIST_HEIGHT, visible)));
+
+    if (mayScroll) this.raised = true;
+    if (mayScroll && room() < usable) {
+      if (opensUp()) {
+        window.scrollBy({ top: room() - usable, behavior: 'instant' });
+        // At the top of the page there is nothing to scroll back to: the list goes below its field instead.
+        if (room() < usable) {
+          list.classList.remove(...[...list.classList].filter((name) => name.startsWith(DROP_UP)));
+          list.style.insetBlockEnd = '';
+        }
+      }
+      if (!opensUp()) {
+        // The height comes first, as the end of the list may be what the page can then be scrolled to.
+        this.give(content, Math.max(this.placed, usable));
+        window.scrollBy({ top: usable - room(), behavior: 'instant' });
+      }
+    }
+    const least = this.raised ? usable : 0;
+    const height = Math.max(this.placed, least);
+    this.give(content, opensUp() ? Math.min(height, Math.max(room(), least)) : height);
+  }
+
+  private give(content: HTMLElement, height: number) {
+    const size = `${String(height)}px`;
+    if (content.style.maxBlockSize !== size) content.style.maxBlockSize = size;
+    this.given = content.style.maxBlockSize;
+  }
 }
 
 /** What both fields are given besides their value. */
@@ -193,11 +297,13 @@ export function useChoiceField<T>(
   const [opened, setOpened] = useState(false);
   const [text, setText] = useState('');
   const fieldRef = useRef<HTMLDivElement>(null);
+  const listRoom = useRef<ListRoom>(null);
   const filtering = source.filtering ?? 'none';
   const choices = usePagedChoices(source, opened && lockedBy === undefined, text);
 
   const readsOnOpen = source.readAgainOnOpen === true;
   const handleExpansion = useEffectEvent((expanded: boolean) => {
+    if (expanded) listRoom.current?.opened();
     if (readsOnOpen) {
       if (expanded) {
         setOpened(true);
@@ -231,15 +337,10 @@ export function useChoiceField<T>(
   }, []);
 
   useEffect(() => {
-    const field = fieldRef.current;
-    if (field === null) return;
-    // Cloudscape places the list again as it opens and as its options come and go, each time writing its height.
-    const observer = new MutationObserver((records) => {
-      const placed = records.some(({ target }) => target instanceof Element && target.matches(LIST_CONTENT_SELECTOR));
-      if (placed) keepListClear(field, false);
-    });
-    observer.observe(field, { subtree: true, attributes: true, attributeFilter: ['style'] });
-    return () => observer.disconnect();
+    if (fieldRef.current === null) return;
+    const room = new ListRoom(fieldRef.current);
+    listRoom.current = room;
+    return room.follow();
   }, []);
 
   // "Load more" leaves the list while its page is read. Focus moves as it is pressed, never when the page arrives, to
@@ -251,7 +352,7 @@ export function useChoiceField<T>(
       field?.querySelector<HTMLElement>('[role="listbox"]');
     target?.focus({ preventScroll: true });
     // The page may have been scrolled since the list opened, leaving the filter under the bars.
-    if (field !== null) keepListClear(field, true);
+    listRoom.current?.fit(true);
     choices.loadMore();
   };
   const items = choices.choices ?? [];
@@ -274,10 +375,19 @@ export function useChoiceField<T>(
   const more = statusType === 'finished' && choices.more;
   // A local filter narrows the choices read here, so its text is the field's own, not the text read for.
   const typed = filtering === 'local' ? text : choices.text;
-  const empty = typed === '' ? (none ?? `No ${things}`) : `No ${things} match`;
+  const findWords = source.byPrefix === true ? `Find ${things} by name prefix` : `Find ${things}`;
+  const noMatch =
+    source.byPrefix === true && typed !== ''
+      ? `No ${things} have a name that starts with "${typed}"`
+      : `No ${things} match`;
+  const empty = typed === '' ? (none ?? `No ${things}`) : noMatch;
   // With a fixed first choice the list is never empty, so the words that it holds nothing stand at its end.
   const finishedText =
     fixedOption !== undefined && choices.choices !== undefined && items.length === 0 ? empty : undefined;
+
+  // Cloudscape does not place the list again for options added to others, though the page may end lower with them.
+  const shownCount = flat.length;
+  useLayoutEffect(() => listRoom.current?.refit(), [shownCount, statusType]);
 
   return {
     choices,
@@ -297,13 +407,13 @@ export function useChoiceField<T>(
       empty,
       disabled: lockedBy !== undefined,
       ...(finishedText === undefined ? {} : { finishedText }),
-      noMatch: `No ${things} match`,
+      noMatch,
       ...(filtering === 'none'
         ? {}
         : {
             filteringType: 'manual' as const,
-            filteringPlaceholder: `Find ${things}`,
-            filteringAriaLabel: `Find ${things}`,
+            filteringPlaceholder: findWords,
+            filteringAriaLabel: findWords,
           }),
       onLoadItems: ({ detail }) => {
         if (!readsOnOpen) setOpened(true);

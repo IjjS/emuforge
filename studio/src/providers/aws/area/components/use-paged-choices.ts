@@ -47,6 +47,8 @@ export interface ChoiceSource<T> {
   operation: string;
   /** What a typed text does; `none` when not given. */
   filtering?: ChoiceFiltering | undefined;
+  /** The API matches a typed text with the start of a name only, which the field then says. */
+  byPrefix?: boolean | undefined;
   /** `false` while the source cannot read yet (what it filters by is still read): shown loading, nothing asked. */
   ready?: boolean | undefined;
   /**

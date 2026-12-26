@@ -298,6 +298,7 @@ export function queueChoices(endpoint: string | undefined, narrowing: QueueNarro
     endpoint,
     operation: LIST_QUEUES,
     filtering: 'sent',
+    byPrefix: true,
     readAgainOnOpen: true,
     read: (at, prefix, token, signal) => readQueues(at, prefix, token, { ...narrowing, redriveAllow }, signal),
     optionOf: (queue) => ({
