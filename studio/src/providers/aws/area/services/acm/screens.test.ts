@@ -161,11 +161,15 @@ it('follows certificates of the same name by their encoded ARNs to the exact req
 it('leads from the list to the request and import pages, each under the Certificates entry', async () => {
   send.mockResolvedValue({ CertificateSummaryList: [] });
   const { router } = renderApp(CERTIFICATES_PATH);
+  const headerLink = (path: string) =>
+    createWrapper().findTable()?.findHeaderSlot()?.findHeader()?.findActions()?.find(`a[href="${path}"]`);
   for (const [name, path] of [
     ['Request certificate', REQUEST_CERTIFICATE_PATH],
     ['Import certificate', IMPORT_CERTIFICATE_PATH],
   ] as const) {
-    fireEvent.click(await screen.findByRole('link', { name }));
+    const link = await waitFor(() => present(headerLink(path), `header link ${path}`).getElement());
+    expect(link).toHaveAccessibleName(name);
+    fireEvent.click(link);
     await findPageTitle(name);
     expect(router.state.location.pathname).toBe(path);
     expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', name]);

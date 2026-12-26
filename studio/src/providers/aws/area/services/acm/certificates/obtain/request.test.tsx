@@ -439,7 +439,11 @@ describe('a private certificate authority', () => {
 
     const select = selectOf('Certificate authority');
     select.openDropdown();
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    const more = await waitFor(() =>
+      present(select.findDropdownFooter()?.findButton(), 'dropdown footer action').getElement(),
+    );
+    expect(more).toHaveAccessibleName('Load more');
+    fireEvent.click(more);
     await waitFor(() => expect(select.findDropdown().findOptions()).toHaveLength(2));
     const [first, second] = select.findDropdown().findOptions();
     expect(first?.getElement()).toHaveTextContent('Local root');

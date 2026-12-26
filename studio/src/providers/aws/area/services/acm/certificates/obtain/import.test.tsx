@@ -101,6 +101,8 @@ function hold() {
 
 const bytes = (text: string) => Uint8Array.from(new TextEncoder().encode(text));
 const hexOf = (text: string) => Array.from(bytes(text), (byte) => byte.toString(16).padStart(2, '0')).join('');
+/** The text with a no-break space after every eighth character, so that no longer part of it stays whole. */
+const spaced = (text: string) => text.replace(/.{8}/gs, '$&\u00a0');
 const sent = () => importRequest.mock.calls.map(([input]) => input as Record<string, unknown>);
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const box = (name: string) => screen.getByRole('textbox', { name });
@@ -358,6 +360,9 @@ describe.each(pages)('the $page form', (target) => {
     ['in Base64', btoa(KEY)],
     ['in part of its Base64', btoa(KEY).slice(41, 90)],
     ['in hexadecimal', hexOf(KEY)],
+    ['with no-break spaces', spaced(KEY)],
+    ['in Base64 with no-break spaces', spaced(btoa(KEY))],
+    ['in hexadecimal of a copy with no-break spaces', hexOf(spaced(KEY))],
   ])('withholds a refusal that gives the key back %s', async (_, echo) => {
     await open(target);
     fill();
@@ -374,6 +379,7 @@ describe.each(pages)('the $page form', (target) => {
     ['a code of short multibyte hexadecimal', '키é', 'ed82a4c3a9', '', `Refused: ${ECHO_WITHHELD}`],
     ['a reason of short multibyte hexadecimal', '키é', 'Invalid', 'Bad ed82a4c3a9', `Invalid: ${ECHO_WITHHELD}`],
     ['a reason of short multibyte Base64', '키é', 'Invalid', 'Bad 7YKkw6k=', `Invalid: ${ECHO_WITHHELD}`],
+    ['its code alone, with no-break spaces', KEY, spaced(KEY), '', `Refused: ${ECHO_WITHHELD}`],
   ])('withholds the key given back in %s', async (_, key, code, message, shown) => {
     await open(target);
     fill(key);
