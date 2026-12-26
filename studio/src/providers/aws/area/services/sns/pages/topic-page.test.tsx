@@ -331,11 +331,6 @@ describe("a topic's page", () => {
       },
       /InvalidParameter.*Invalid parameter: TopicArn/,
     ],
-    [
-      'not implemented',
-      { kind: 'not-implemented', operation: 'GetTopicAttributes' },
-      /501 Not Implemented for GetTopicAttributes/,
-    ],
     ['access denied', { kind: 'access-denied', operation: 'GetTopicAttributes', message: 'no' }, /Access denied/],
     [
       'the emulator not answering',
@@ -365,6 +360,46 @@ describe("a topic's page", () => {
       await loaded();
     });
   }
+
+  it.each([
+    ['Subscriptions', 'the first read'],
+    ['Subscriptions', 'a refresh'],
+    ['Publish', 'the first read'],
+    ['Publish', 'a refresh'],
+  ])('on "%s", %s answered 501 → the operation named, "Refresh" unavailable, nothing read again', async (tab, when) => {
+    const refresh = () => PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton();
+    if (when === 'a refresh') {
+      vi.mocked(api.getTopic).mockResolvedValueOnce(standard());
+    }
+    vi.mocked(api.getTopic).mockRejectedValue(
+      new RequestError({ kind: 'not-implemented', operation: 'GetTopicAttributes' }),
+    );
+    const router = open(`${pathOf(ARN)}?tab=${tab.toLowerCase()}`);
+    if (when === 'a refresh') {
+      await loaded();
+      refresh()?.click();
+    }
+    const expectUnavailable = () =>
+      waitFor(() => {
+        const alert = PAGE.findContentLayout()?.findContent()?.findAlert();
+        expect(text(alert?.findHeader()?.getElement())).toBe('Not implemented by the emulator');
+        expect(text(alert?.findContent().getElement())).toBe(
+          'The emulator answered 501 Not Implemented for GetTopicAttributes.',
+        );
+      });
+    await expectUnavailable();
+    const calls = when === 'a refresh' ? 2 : 1;
+    expect(refresh()?.isDisabled()).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    refresh()?.click();
+    connection.set(notStartedResult());
+    connection.set(connectedResult());
+    await expectUnavailable();
+    await act(() => router.navigate(`${pathOf(ARN)}?tab=settings`));
+    await expectUnavailable();
+    expect(refresh()?.isDisabled()).toBe(true);
+    expect(api.getTopic).toHaveBeenCalledTimes(calls);
+  });
 
   it('no query → "Subscriptions"; ?tab=publish → "Publish"; choosing a tab changes the query alone', async () => {
     vi.mocked(api.getTopic).mockResolvedValue(standard());

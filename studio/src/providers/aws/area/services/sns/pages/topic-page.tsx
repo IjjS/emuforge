@@ -259,7 +259,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     const key = operationKey(operation);
     setUnavailableOperations((current) => new Set([...current, key]));
   };
-  const attributesUnavailable = inSettings && unavailableOperations.has(operationKey(OPERATIONS.getTopicAttributes));
+  const attributesUnavailable = unavailableOperations.has(operationKey(OPERATIONS.getTopicAttributes));
   const reading = useTopic(endpoint, arn, !attributesUnavailable, !inSettings);
   const { value: read, failure, refresh } = reading;
   const readTabAgain = useReadTabAgain(endpoint, arn);
@@ -271,8 +271,8 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     arn,
     inSettings && topic !== undefined && !attributesUnavailable && !tagsUnavailable,
   );
-  const operationUnavailable = attributesUnavailable || (inSettings && failure?.kind === 'not-implemented');
-  if (inSettings && !attributesUnavailable && failure?.kind === 'not-implemented') {
+  const operationUnavailable = attributesUnavailable || failure?.kind === 'not-implemented';
+  if (!attributesUnavailable && failure?.kind === 'not-implemented') {
     rememberUnavailable(OPERATIONS.getTopicAttributes);
   }
   if (inSettings && !tagsUnavailable && tags.failure?.kind === 'not-implemented') {
