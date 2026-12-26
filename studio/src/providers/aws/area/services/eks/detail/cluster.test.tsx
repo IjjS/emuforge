@@ -307,6 +307,15 @@ const tab = (id: string) => {
   if (!link) throw new Error(`No tab ${id}`);
   act(() => link.click());
 };
+/** The row of an update, once its own read has filled it. */
+const updateRowRead = (id: string) =>
+  waitFor(() => {
+    const row = createWrapper()
+      .findAllTables()
+      .flatMap((table) => table.findRows())
+      .find((each) => each.getElement().textContent.includes(id));
+    expect(row?.getElement()).toHaveTextContent('InProgress');
+  });
 const loaded = () => screen.findByRole('heading', { level: 2, name: /^(Overview|Registration)$/ });
 
 function field(label: string) {
@@ -546,6 +555,29 @@ describe('a cluster that cannot be shown', () => {
     expect(screen.getByRole('radio', { name: /u-old/ })).toBeChecked();
   });
 
+  it('leaves DescribeCluster alone once it answers 501, and still refreshes the updates', async () => {
+    open();
+    await loaded();
+    tab('activity');
+    await updateRowRead('u-old');
+    answering({
+      DescribeCluster: () => Promise.reject(new RequestError({ kind: 'not-implemented', operation })),
+      ListUpdates: () => ({ updateIds: ['u-new'] }),
+    });
+    press('Refresh');
+    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
+    await updateRowRead('u-new');
+    expect(sent('DescribeCluster')).toHaveLength(2);
+
+    answering({ ListUpdates: () => ({ updateIds: ['u-newer'] }) });
+    press('Refresh updates');
+    await updateRowRead('u-newer');
+    expect(sent('DescribeCluster')).toHaveLength(2);
+    expect(screen.getByText('Not implemented by the emulator')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(button('Refresh')).toBeDisabled();
+  });
+
   it.each([
     ['activity', 'ListUpdates', /u-old/, 'radio'],
     ['activity', 'ListInsights', /No insights/, undefined],
@@ -563,12 +595,15 @@ describe('a cluster that cannot be shown', () => {
     expect(alert).toHaveTextContent('Not here.');
     expect(values()['Cluster ARN']).toBe(ARN);
     expect(button('Delete cluster')).toBeEnabled();
+    // The list of updates reads its row after it answers, so that read belongs to what was asked before Retry.
+    if (failing === 'ListInsights') await updateRowRead('u-old');
     const others = calls.filter((call) => call.operation !== failing);
 
     respond.mockImplementation(held);
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     if (role === undefined) expect(await screen.findByText(shown)).toBeInTheDocument();
     else expect(await screen.findByRole(role, { name: shown })).toBeInTheDocument();
+    if (failing === 'ListUpdates') await updateRowRead('u-old');
     // The recovered list of updates reads its one row. Nothing else is asked again.
     const rows =
       failing === 'ListUpdates' ? [{ operation: 'DescribeUpdate', input: { name: NAME, updateId: 'u-old' } }] : [];
@@ -844,29 +879,80 @@ describe('results of other pages and sections', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Associate key' }));
   }
 
-  it('opens the update of an association in the activity, also when the section is gone by then', async () => {
-    cluster = PLAIN;
-    const write = hold();
-    answering({ AssociateEncryptionConfig: () => write.promise });
-    open();
-    await loaded();
-    await associate();
-    answering({
-      DescribeCluster: () =>
-        Promise.reject(new RequestError({ kind: 'engine-did-not-answer', operation: 'DescribeCluster' })),
-    });
-    press('Refresh');
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  const associationDialog = () => screen.findByRole('dialog', { name: 'Associate encryption key' });
+  const readFailure = () =>
+    new RequestError({ kind: 'engine-did-not-answer', operation: 'DescribeCluster' } satisfies RequestFailure);
 
-    await write.answer({ update: { id: 'u-key', status: 'InProgress' } });
-    expect(flashText()).toBe(`Update u-key requested for ${NAME}.`);
-    respond.mockImplementation(held);
-    press('Retry');
-    await loaded();
-    tab('activity');
-    expect(await selected('u-key')).toHaveTextContent('InProgress');
-    expect(flashText()).toBe(`Update u-key requested for ${NAME}.`);
-  });
+  it.each([
+    ['could not be read', 'Retry', readFailure, true],
+    ['was missing, with the section gone', 'Refresh', missing, false],
+  ] as const)(
+    'opens the update of an association in the activity when the cluster %s before the answer',
+    async (_what, again, failure, stays) => {
+      cluster = PLAIN;
+      const write = hold();
+      const record = hold();
+      open();
+      await loaded();
+      answering({ DescribeCluster: () => record.promise, AssociateEncryptionConfig: () => write.promise });
+      press('Refresh');
+      await associate();
+      await record.refuse(failure());
+      await waitFor(() => expect(screen.queryByRole('heading', { name: 'Overview' })).not.toBeInTheDocument());
+      expect(screen.queryAllByRole('dialog')).toHaveLength(stays ? 1 : 0);
+
+      await write.answer({ update: { id: 'u-key', status: 'InProgress' } });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(flashText()).toBe(`Update u-key requested for ${NAME}.`);
+      respond.mockImplementation(held);
+      press(again);
+      await loaded();
+      tab('activity');
+      expect(await selected('u-key')).toHaveTextContent('InProgress');
+      expect(flashText()).toBe(`Update u-key requested for ${NAME}.`);
+    },
+  );
+
+  it.each(['read', 'association'])(
+    'keeps the key and the reason of a refused association when the %s fails first',
+    async (first) => {
+      cluster = PLAIN;
+      const write = hold();
+      const record = hold();
+      open();
+      await loaded();
+      answering({ DescribeCluster: () => record.promise, AssociateEncryptionConfig: () => write.promise });
+      press('Refresh');
+      await associate();
+      const refusal = new RequestError({
+        kind: 'other',
+        operation: 'AssociateEncryptionConfig',
+        code: 'InvalidParameterException',
+        message: 'The key cannot be used.',
+      });
+      const failures = [() => record.refuse(readFailure()), () => write.refuse(refusal)];
+      for (const fail of first === 'read' ? failures : failures.reverse()) await fail();
+
+      const refused = async () => {
+        expect(await associationDialog()).toHaveTextContent('The key cannot be used.');
+        expect(await associationDialog()).toHaveTextContent(KEY);
+        expect(within(await associationDialog()).getByRole('button', { name: 'Associate key' })).toBeEnabled();
+      };
+      // What the record last said of encryption does not stand in for the failed read.
+      await waitFor(() =>
+        expect(screen.queryByRole('heading', { name: 'Secrets encryption' })).not.toBeInTheDocument(),
+      );
+      await refused();
+
+      respond.mockImplementation(held);
+      press('Retry');
+      await loaded();
+      expect(screen.getByRole('heading', { name: 'Secrets encryption' })).toBeInTheDocument();
+      await refused();
+      expect(sent('AssociateEncryptionConfig')).toHaveLength(1);
+      expect(flashText()).toBe('');
+    },
+  );
 
   it('drops the answer of an association once its visit has ended', async () => {
     cluster = PLAIN;
