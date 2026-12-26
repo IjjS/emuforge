@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|ec2.elastic-ips|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ec2-manage-elastic-ip studio.ec2-request-instance-sources studio.ec2-request-instance-sources-next studio.ec2-request-address-list studio.ec2-request-allocate-address studio.ec2-request-allocate-address-tags studio.ec2-request-associate-address studio.ec2-request-disassociate-address studio.ec2-request-release-address
 Issue-Commit: 9bb0a6c407d4ad2dac9aaa256bd8789cb6fa5ee5
 
 # Build EC2's Elastic IP screens: allocate, associate, disassociate, release

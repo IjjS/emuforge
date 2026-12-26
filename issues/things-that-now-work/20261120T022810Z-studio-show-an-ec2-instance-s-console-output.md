@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|ec2.console-output|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ec2-request-console-output
 Issue-Commit: 9bb0a6c407d4ad2dac9aaa256bd8789cb6fa5ee5
 
 # Show an EC2 instance's console output
