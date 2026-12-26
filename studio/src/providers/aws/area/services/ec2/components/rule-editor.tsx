@@ -8,6 +8,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useId, useState, type FormEvent } from 'react';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
 import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -19,7 +20,7 @@ import { groupChoices } from '../choices-queries';
 import { GROUP_OPERATIONS, type RuleReplacement, type SecurityGroup, type StoredRulePeer } from '../group-api';
 import { FIRST_PORT_RULE, RULE_DESCRIPTION_RULE } from '../group-form';
 import { directionText, protocolText } from '../group-format';
-import { prefixListChoices } from '../rule-choices';
+import { prefixListChoices, readPeerGroup, readPeerPrefixList } from '../rule-choices';
 import {
   boundsKind,
   EDIT_LAST_PORT_RULE,
@@ -31,6 +32,7 @@ import {
   type EditableRule,
   type RuleFields,
 } from '../rule-form';
+import { unavailableRead } from './ec2-read-unavailable';
 import { RulePeerSelect } from './rule-peer-select';
 
 // "Edit rule" of S6 (issue 868, requirement R3): one rule of the group, replaced in place. It holds only what the
@@ -39,6 +41,7 @@ import { RulePeerSelect } from './rule-peer-select';
 export const EDIT_RULE_TITLE = 'Edit rule';
 
 const SAVING = 'Saving changes';
+const MISSING_RULE = 'This rule is no longer among the rules shown for the group, so changes to it cannot be saved.';
 
 const PEER_KINDS: Record<StoredRulePeer['kind'], string> = {
   ipv4: 'IPv4 CIDR',
@@ -47,12 +50,23 @@ const PEER_KINDS: Record<StoredRulePeer['kind'], string> = {
   'prefix-list': 'Prefix list',
 };
 
+/** Why the page's latest reading gives no rule to edit. */
+export type RuleBlock =
+  | { kind: 'failed'; thing: 'security group' | 'rules'; failure: RequestFailure }
+  | { kind: 'reading' }
+  /** The rules were read, and this one is not among them. */
+  | { kind: 'missing' }
+  /** The rule was read without something an edit needs. */
+  | { kind: 'incomplete' };
+
 export interface RuleEditorProps {
   group: Pick<SecurityGroup, 'id' | 'vpcId'>;
   /** The rule as last read with everything an edit needs. */
   rule: EditableRule;
-  /** The latest reading of the rule lacks something an edit needs. */
-  incomplete: boolean;
+  /** Nothing can be saved while the rule is not as last read. */
+  block: RuleBlock | undefined;
+  /** Reads the group and its rules again. */
+  onRetry: () => void;
   connection: AreaConnection;
   pending: boolean;
   refusal: FlashItem | undefined;
@@ -60,10 +74,48 @@ export interface RuleEditorProps {
   onCancel: () => void;
 }
 
+function BlockAlert({
+  block,
+  connection,
+  onRetry,
+}: {
+  block: RuleBlock;
+  connection: AreaConnection;
+  onRetry: () => void;
+}) {
+  if (block.kind === 'reading') {
+    return (
+      <Alert type="info" statusIconAriaLabel="Info">
+        Reading the rule again. Changes can be saved once it has been read.
+      </Alert>
+    );
+  }
+  if (block.kind === 'failed') {
+    const state = readFailureState(block.failure, connection, block.thing);
+    return (
+      <Alert
+        type="warning"
+        statusIconAriaLabel="Warning"
+        header={state.first}
+        action={unavailableRead(block.failure) === undefined && <Button onClick={onRetry}>Retry</Button>}
+      >
+        {state.detail !== undefined && <div>{state.detail}</div>}
+        <div>Changes can be saved once the {block.thing} can be read.</div>
+      </Alert>
+    );
+  }
+  return (
+    <Alert type="warning" statusIconAriaLabel="Warning">
+      {block.kind === 'missing' ? MISSING_RULE : MISSING_DETAILS}
+    </Alert>
+  );
+}
+
 export function RuleEditor({
   group,
   rule,
-  incomplete,
+  block,
+  onRetry,
   connection,
   pending,
   refusal,
@@ -77,7 +129,7 @@ export function RuleEditor({
   const messages = fieldMessages(rule, fields);
   const replacement = Object.keys(messages).length > 0 ? undefined : replacementOf(rule, fields);
   const down = connection.result !== undefined && connection.result.kind !== 'connected';
-  const canSave = replacement !== undefined && !incomplete && !down && connection.engineOrigin !== undefined;
+  const canSave = replacement !== undefined && block === undefined && !down && connection.engineOrigin !== undefined;
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -159,14 +211,11 @@ export function RuleEditor({
                 </Link>
               </Alert>
             )}
-            {incomplete && !down && (
-              <Alert type="warning" statusIconAriaLabel="Warning">
-                {MISSING_DETAILS}
-              </Alert>
-            )}
+            {block !== undefined && !down && <BlockAlert block={block} connection={connection} onRetry={onRetry} />}
           </div>
           <KeyValuePairs
             columns={2}
+            minColumnWidth={220}
             ariaLabel="Rule"
             items={[
               { label: 'Group ID', value: <ValueText kind="name" value={group.id} /> },
@@ -177,17 +226,17 @@ export function RuleEditor({
             ]}
           />
           {bounds === 'ports' && (
-            <>
+            <SpaceBetween size="m">
               <FormField label="First port" constraintText={FIRST_PORT_RULE} errorText={messages.first}>
                 {input('first', true)}
               </FormField>
               <FormField label="Last port" constraintText={EDIT_LAST_PORT_RULE} errorText={messages.last}>
                 {input('last', true)}
               </FormField>
-            </>
+            </SpaceBetween>
           )}
           {bounds === 'icmp' && (
-            <>
+            <SpaceBetween size="m">
               {/* No numeric keyboard: a phone's may have no minus sign. */}
               <FormField label="Type" constraintText={ICMP_RULE} errorText={messages.first}>
                 {input('first')}
@@ -195,7 +244,7 @@ export function RuleEditor({
               <FormField label="Code" constraintText={ICMP_RULE} errorText={messages.last}>
                 {input('last')}
               </FormField>
-            </>
+            </SpaceBetween>
           )}
           <FormField
             label={kind === 'ipv4' || kind === 'ipv6' ? PEER_KINDS[kind] : sideLabel}
@@ -205,6 +254,7 @@ export function RuleEditor({
             {kind === 'group' ? (
               <RulePeerSelect
                 {...choice}
+                readPeer={readPeerGroup}
                 source={groupChoices(connection.engineOrigin, group.vpcId)}
                 things="security groups"
                 placeholder="Choose a security group"
@@ -213,6 +263,7 @@ export function RuleEditor({
             ) : kind === 'prefix-list' ? (
               <RulePeerSelect
                 {...choice}
+                readPeer={readPeerPrefixList}
                 source={prefixListChoices(connection.engineOrigin)}
                 things="prefix lists"
                 placeholder="Choose a prefix list"

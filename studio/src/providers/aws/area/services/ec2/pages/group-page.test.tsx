@@ -8,12 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
+import { readSecurityGroupsById } from '../../../components/security-group-choices';
 import AwsArea from '../../../index';
 import { listGroupChoices, type GroupChoice } from '../choices-api';
 import * as api from '../group-api';
 import { MISSING_DETAILS } from '../rule-form';
 import { putResourceTag } from '../resource-tag-api';
-import { listManagedPrefixListChoices, type PrefixListChoice } from '../rule-choices-api';
+import { getManagedPrefixListChoice, listManagedPrefixListChoices, type PrefixListChoice } from '../rule-choices-api';
 
 // S6 rendered inside the area's layout, with the calls of `group-api.ts` answered by the case (`group-api.test.ts`
 // proves the calls against a fake engine). What "Tags" does as on the key pairs page is in
@@ -37,6 +38,11 @@ vi.mock('../choices-api', async (importOriginal) => ({
   listGroupChoices: vi.fn(),
 }));
 
+vi.mock('../../../components/security-group-choices', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../components/security-group-choices')>()),
+  readSecurityGroupsById: vi.fn(),
+}));
+
 vi.mock('../resource-tag-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../resource-tag-api')>()),
   putResourceTag: vi.fn(),
@@ -45,6 +51,7 @@ vi.mock('../resource-tag-api', async (importOriginal) => ({
 vi.mock('../rule-choices-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../rule-choices-api')>()),
   listManagedPrefixListChoices: vi.fn(),
+  getManagedPrefixListChoice: vi.fn(),
 }));
 
 // TanStack Query hands its notifications to React on a 0 ms timer; here it notifies in a microtask, as
@@ -773,6 +780,8 @@ describe('"Edit rule" on a security group', () => {
     vi.mocked(api.modifySecurityGroupRule).mockReset();
     vi.mocked(listGroupChoices).mockReset();
     vi.mocked(listManagedPrefixListChoices).mockReset();
+    vi.mocked(readSecurityGroupsById).mockReset().mockResolvedValue([]);
+    vi.mocked(getManagedPrefixListChoice).mockReset().mockResolvedValue(undefined);
   });
 
   it('a rule of a later page → its group, ID, direction, protocol, prefix list and values; "Cancel" writes nothing', async () => {
@@ -875,6 +884,91 @@ describe('"Edit rule" on a security group', () => {
     expect(inDialog().queryByText(MISSING_DETAILS)).toBeNull();
     expect(field('First port').value).toBe('8001');
     expect(canSave()).toBe(true);
+  });
+
+  // What the emulator answers a page left open over its restart: it holds neither the group nor a rule of it.
+  const MALFORMED = other('InvalidGroupId.Malformed', 'Invalid id: "sg-a"', 'DescribeSecurityGroups');
+  function restart() {
+    vi.mocked(api.getSecurityGroup).mockRejectedValue(MALFORMED);
+    rulesAre({});
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+  }
+
+  it('after a restart, the group read failing and no rules → the failure alone, never "No rules"; "Retry" recovers', async () => {
+    groupIs({ found: true, group: GROUP });
+    rulesAre({ 'sg-a|': { rules: [PLAIN] } });
+    open(PATH);
+    await screen.findByRole('radio', { name: 'sgr-1' });
+    restart();
+    await waitFor(() => expect(text(document.body)).toContain('InvalidGroupId.Malformed'));
+    await settled();
+    expect(screen.queryByText('No rules')).toBeNull();
+    expect(screen.queryByText('This group has no rule.')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Add rule' })).toBeNull();
+    expect(PAGE.findContentLayout()?.findContent()?.findTable()).toBeNull();
+    groupIs({ found: true, group: GROUP });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    // The group was read, so its empty rules are its own.
+    expect(await screen.findByText('No rules')).toBeInTheDocument();
+    expect(screen.getByText('Security group details')).toBeInTheDocument();
+  });
+
+  it('the group read failing while the editor is open → the reason and no save; its "Retry" recovers, the input kept', async () => {
+    await edit(PLAIN);
+    type('First port', '8001');
+    expect(canSave()).toBe(true);
+    restart();
+    await waitFor(() => expect(text(dialog().getElement())).toContain('The security group could not be read'));
+    expect(text(dialog().getElement())).toContain('InvalidGroupId.Malformed');
+    expect(canSave()).toBe(false);
+    fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
+    expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+    groupIs({ found: true, group: GROUP });
+    rulesAre({ 'sg-a|': { rules: [PLAIN] } });
+    fireEvent.click(inDialog().getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(canSave()).toBe(true));
+    expect(field('First port').value).toBe('8001');
+    expect(text(dialog().getElement())).not.toContain('could not be read');
+  });
+
+  it.each([
+    ['refused', other('InternalError', 'rules broke', 'DescribeSecurityGroupRules'), 'rules broke', true],
+    [
+      'answered with 501',
+      new RequestError({ kind: 'not-implemented', operation: 'DescribeSecurityGroupRules' }),
+      '501 Not Implemented for DescribeSecurityGroupRules',
+      false,
+    ],
+  ])('the rules read %s while the editor is open → the reason and no save', async (_, error, reason, retries) => {
+    await edit(PLAIN);
+    type('First port', '8001');
+    vi.mocked(api.listSecurityGroupRules).mockRejectedValue(error);
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+    await waitFor(() => expect(text(dialog().getElement())).toContain(reason));
+    expect(canSave()).toBe(false);
+    expect(inDialog().queryByRole('button', { name: 'Retry' }) !== null).toBe(retries);
+  });
+
+  it('the rules read again without the rule while the editor is open → said so and no save; "Cancel" closes', async () => {
+    await edit(PLAIN, OUT_ALL);
+    type('First port', '8001');
+    const ruleReads = hold(api.listSecurityGroupRules);
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+    await waitFor(() => expect(text(dialog().getElement())).toContain('Reading the rule again.'));
+    expect(canSave()).toBe(false);
+    await answer(() => ruleReads.at(-1)?.resolve({ rules: [OUT_ALL] }));
+    await waitFor(() =>
+      expect(text(dialog().getElement())).toContain('This rule is no longer among the rules shown for the group'),
+    );
+    expect(canSave()).toBe(false);
+    expect(field('First port').value).toBe('8001');
+    fireEvent.click(inDialog().getByRole('button', { name: 'Cancel' }));
+    await closed();
+    await expectRows([ROW_OUT]);
+    expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
   });
 
   it.each(['tcp', 'udp'])(
@@ -1014,6 +1108,10 @@ describe('"Edit rule" on a security group', () => {
         choices: GROUPS,
         words: ['db sg-b · Databases', 'web sg-a', 'made-outside sg-c · By a script'],
         read: vi.mocked(listGroupChoices),
+        named: (item?: { id: string }) =>
+          vi.mocked(readSecurityGroupsById).mockResolvedValue(item === undefined ? [] : [item]),
+        readName: vi.mocked(readSecurityGroupsById),
+        asked: ['sg-b'] as unknown,
         tokens: () => vi.mocked(listGroupChoices).mock.calls.map((call) => call[2]),
       },
       {
@@ -1030,6 +1128,9 @@ describe('"Edit rule" on a security group', () => {
           'pl-c pl-c',
         ],
         read: vi.mocked(listManagedPrefixListChoices),
+        named: (item?: { id: string }) => vi.mocked(getManagedPrefixListChoice).mockResolvedValue(item),
+        readName: vi.mocked(getManagedPrefixListChoice),
+        asked: 'pl-b' as unknown,
         tokens: () => vi.mocked(listManagedPrefixListChoices).mock.calls.map((call) => call[1]),
       },
     ];
@@ -1091,6 +1192,37 @@ describe('"Edit rule" on a security group', () => {
         });
       },
     );
+
+    it.each(selectors)(
+      '$things: the rule’s own one is named beside its ID before the list is opened, and again after a lost connection',
+      async (selector) => {
+        const [own] = selector.choices as [{ id: string; name: string }];
+        selector.named(own);
+        await edit(ruleOf(selector));
+        await waitFor(() => expect(trigger()).toContain(own.name));
+        expect(trigger()).toContain(own.id);
+        expect(selector.readName.mock.calls.map((call) => call.slice(0, 2))).toEqual([[ENGINE, selector.asked]]);
+        expect(selector.read).not.toHaveBeenCalled();
+        expect(canSave()).toBe(false);
+        selector.named({ ...own, name: 'renamed' } as { id: string });
+        connection.change(notStartedResult());
+        await waitFor(() => expect(trigger()).toBe(own.id));
+        connection.change(connectedResult());
+        await waitFor(() => expect(trigger()).toContain('renamed'));
+      },
+    );
+
+    it.each(selectors)('$things: a name that cannot be read is said to be so, and the ID stays', async (selector) => {
+      selector.readName.mockRejectedValue(other('InternalError', 'broke', selector.operation));
+      answers(selector, { choices: selector.choices });
+      await edit(ruleOf(selector));
+      await waitFor(() => expect(trigger()).toContain('Its name could not be read.'));
+      expect(trigger()).toContain(selector.start);
+      openList();
+      await optionShown(selector.start);
+      await waitFor(() => expect(trigger()).not.toContain('Its name could not be read.'));
+      expect(trigger()).toContain((selector.choices[0] as { name: string }).name);
+    });
 
     const optionOf = (id: string) => choiceField().findDropdown().findOptionByValue(id);
 
