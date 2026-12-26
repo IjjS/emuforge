@@ -413,21 +413,24 @@ test('studio.cloudfront-request-monitoring-remove', async ({ ctx, studio }) => {
 test('studio.cloudfront-request-alias', async ({ ctx, studio }) => {
   const g = given(ctx);
   const { cf } = g;
-  const { calls: a } = await api(studio);
+  const { calls: a, errors } = await api(studio);
   const id = await g.seed();
 
   const before = (await g.read(id)).config;
   const Alias = g.name() + '.example.invalid';
-  const failure = await sameFailure(
-    studio,
-    'AssociateAlias',
-    cf.associateAlias({ TargetDistributionId: id, Alias }),
-    a.associateAlias(id, Alias),
-  );
-  expect(failure).toMatchObject({
-    operation: 'AssociateAlias',
-    kind: 'not-implemented',
-  });
+  const [direct, actual] = await Promise.all([
+    refused(cf.associateAlias({ TargetDistributionId: id, Alias })),
+    refused(a.associateAlias(id, Alias)),
+  ]);
+  const status = direct.$metadata.httpStatusCode;
+  expect(status).toBeGreaterThanOrEqual(400);
+  // Judge the refusal independently of the mapper used by the Studio request.
+  let kind = 'other';
+  if (status === 501) kind = 'not-implemented';
+  else if (['AccessDenied', 'AccessDeniedException'].includes(direct.name)) kind = 'access-denied';
+  else if (['EmulatorUnavailable', 'EmulatorTimeout'].includes(direct.name)) kind = 'emulator-did-not-answer';
+  expect(actual.failure).toMatchObject({ operation: 'AssociateAlias', kind });
+  expect(errors.reportedServiceCode(actual.failure)).toBe(direct.name);
   expect((await g.read(id)).config).toEqual(before);
 });
 test('studio.cloudfront-request-batches', async ({ ctx, studio }) => {
