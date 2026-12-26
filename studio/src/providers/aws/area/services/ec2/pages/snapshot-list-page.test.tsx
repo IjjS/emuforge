@@ -377,18 +377,72 @@ describe('snapshot list', () => {
       { kind: 'emulator-did-not-answer', operation: 'DescribeSnapshots', message: 'timed out' },
       ['The emulator did not answer', 'timed out'],
     ],
-    [
-      'a 501',
-      { kind: 'not-implemented', operation: 'DescribeSnapshots' },
-      ['Not implemented by the emulator', '501 Not Implemented for DescribeSnapshots'],
-    ],
   ])('says what stopped the read after %s and shows the snapshots on Retry', async (_name, failure, texts) => {
     vi.mocked(listSnapshots).mockRejectedValueOnce(refusal(failure));
     open();
     await waitFor(() => expect(empty()?.findButton()?.getElement()).toHaveTextContent('Retry'));
     for (const text of texts) expect(empty()?.getElement()).toHaveTextContent(text);
+    expect(headerAction('Refresh').isDisabled()).toBe(false);
     act(() => empty()?.findButton()?.click());
     await expectIds([first.id, second.id]);
+  });
+
+  /** Every control that would read the list again is unavailable and, pressed, sends nothing. */
+  function expectNoMoreReads() {
+    const reads = vi.mocked(listSnapshots).mock.calls.length;
+    expect(empty()?.findStatusIndicator()?.getElement()).toHaveTextContent('Not implemented by the emulator');
+    expect(empty()?.getElement()).toHaveTextContent(
+      'The emulator answered 501 Not Implemented for DescribeSnapshots, so Studio cannot show the snapshot list.',
+    );
+    const retry = empty()?.findButton();
+    expect(retry?.getElement()).toHaveTextContent('Retry');
+    for (const button of [retry, headerAction('Refresh')]) {
+      expect(button?.isDisabled()).toBe(true);
+      act(() => button?.focus());
+      expect(button?.findDisabledReason()?.getElement()).toHaveTextContent('501 Not Implemented for DescribeSnapshots');
+      act(() => button?.click());
+    }
+    for (const direction of ['previous', 'next'] as const) {
+      expect(pageButton(direction).getElement()).toHaveAttribute('aria-disabled', 'true');
+      act(() => pageButton(direction).click());
+    }
+    expect(listSnapshots).toHaveBeenCalledTimes(reads);
+  }
+
+  it('names DescribeSnapshots answered 501 and makes Refresh, Retry and the pages unavailable', async () => {
+    vi.mocked(listSnapshots).mockRejectedValue(refusal({ kind: 'not-implemented', operation: 'DescribeSnapshots' }));
+    open();
+    await waitFor(() => expect(empty()?.findButton()?.getElement()).toHaveTextContent('Retry'));
+    expectNoMoreReads();
+    expect(listSnapshots).toHaveBeenCalledOnce();
+    expect(headerAction('Create snapshot').isDisabled()).toBe(false);
+  });
+
+  it('does the same when a further page is answered 501', async () => {
+    vi.mocked(listSnapshots)
+      .mockResolvedValueOnce({ items: [first], next: 'page-two' })
+      .mockRejectedValue(refusal({ kind: 'not-implemented', operation: 'DescribeSnapshots' }));
+    open();
+    await expectIds([first.id]);
+    act(() => pageButton('next').click());
+    await waitFor(() => expect(empty()?.findButton()?.getElement()).toHaveTextContent('Retry'));
+    expectNoMoreReads();
+    expect(listSnapshots).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not read a 501 again when the connection is first known, but does after a lost one', async () => {
+    vi.mocked(listSnapshots).mockRejectedValue(refusal({ kind: 'not-implemented', operation: 'DescribeSnapshots' }));
+    const { connect } = open({ engineOrigin: endpoint, result: undefined });
+    await waitFor(() => expect(empty()?.findButton()?.getElement()).toHaveTextContent('Retry'));
+    connect(connected);
+    expectNoMoreReads();
+    expect(listSnapshots).toHaveBeenCalledOnce();
+    vi.mocked(listSnapshots).mockResolvedValue({ items: [second] });
+    connect(notStarted);
+    expect(listSnapshots).toHaveBeenCalledOnce();
+    connect(connected);
+    await expectIds([second.id]);
+    expect(headerAction('Refresh').isDisabled()).toBe(false);
   });
 });
 

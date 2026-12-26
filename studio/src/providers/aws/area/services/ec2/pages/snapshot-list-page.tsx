@@ -11,7 +11,6 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
 import {
   actionFailureItem,
-  ReadFailure,
   readFailureState,
   useAnnouncer,
   type ReadFailureState,
@@ -23,6 +22,8 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, noEndpoint, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { Ec2ReadButton, Ec2ReadFailure } from '../components/ec2-read-action';
+import { unavailableRead } from '../components/ec2-read-unavailable';
 import { SnapshotDeleteDialog } from '../components/snapshot-delete-dialog';
 import { NONE } from '../format';
 import { deleteSnapshot, SNAPSHOT_OPERATIONS, type Snapshot } from '../snapshot-api';
@@ -99,7 +100,7 @@ function listFailure(failure: RequestFailure, connection: AreaConnection): ReadF
 
 /**
  * `/aws/ec2/snapshots`. A failed read, or a list shown while the connection was not connected, is read again by itself
- * once the connection is connected again.
+ * once the connection is connected again. A read answered with 501 is asked for again only after a lost connection.
  */
 export function SnapshotListPage({ connection }: ScreenPageProps) {
   useShowsResources(SNAPSHOTS_WORD);
@@ -120,10 +121,14 @@ export function SnapshotListPage({ connection }: ScreenPageProps) {
   const inFlight = useRef(false);
 
   const selected = listing.items?.find(({ id }) => id === selectedId);
-  const readFailure = listing.failure && listFailure(listing.failure, connection);
+  const readFailure = listing.failure && {
+    failure: listing.failure,
+    state: listFailure(listing.failure, connection),
+  };
+  const unreadable = unavailableRead(listing.failure) !== undefined;
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
-  const failureLine = readFailure?.firstText;
+  const failureLine = readFailure?.state.firstText;
   const [seenFailureLine, setSeenFailureLine] = useState<string>();
   const connected = connection.result?.kind === 'connected';
   const [seenConnected, setSeenConnected] = useState(connected);
@@ -138,7 +143,7 @@ export function SnapshotListPage({ connection }: ScreenPageProps) {
   }
   if (connected !== seenConnected) {
     setSeenConnected(connected);
-    if (connected && (listing.failure !== undefined || wasDown)) {
+    if (connected && ((listing.failure !== undefined && !unreadable) || wasDown)) {
       setWasDown(false);
       refresh();
     }
@@ -198,7 +203,7 @@ export function SnapshotListPage({ connection }: ScreenPageProps) {
               {listing.pastEnd ? 'No more snapshots.' : 'No snapshots found.'}
             </Box>
           ) : (
-            <ReadFailure state={readFailure} onRetry={refresh} />
+            <Ec2ReadFailure {...readFailure} onRetry={refresh} />
           )
         }
         header={
@@ -207,7 +212,13 @@ export function SnapshotListPage({ connection }: ScreenPageProps) {
             description="Only your snapshots are shown."
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" loading={listing.loading} onClick={refresh} />
+                <Ec2ReadButton
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  loading={listing.loading}
+                  failure={listing.failure}
+                  onRead={refresh}
+                />
                 <Button
                   disabled={deleteBlocked !== undefined}
                   {...(deleteBlocked !== undefined && { disabledReason: deleteBlocked })}
@@ -232,7 +243,7 @@ export function SnapshotListPage({ connection }: ScreenPageProps) {
             currentPageIndex={listing.currentPage}
             pagesCount={listing.pagesCount}
             openEnd={listing.openEnd}
-            disabled={listing.loading}
+            disabled={listing.loading || unreadable}
             ariaLabels={{
               nextPageLabel: 'Next page',
               previousPageLabel: 'Previous page',
