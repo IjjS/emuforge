@@ -244,6 +244,7 @@ export function ImageListPage({ connection }: ScreenPageProps) {
         items={items ?? []}
         columnDefinitions={COLUMNS}
         wrapLines
+        stickyColumns={{ first: 1 }}
         {...(own && {
           selectionType: 'single' as const,
           selectedItems: selected === undefined ? [] : [selected],

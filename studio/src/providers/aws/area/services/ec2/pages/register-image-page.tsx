@@ -164,7 +164,7 @@ export function RegisterImagePage({ connection }: ScreenPageProps) {
             />
           </FormField>
           {settings.rootType === 'ebs' && (
-            <>
+            <SpaceBetween size="l">
               <FormField label="Snapshot">
                 <ChoiceSelect
                   source={volumeSnapshotChoices(engineOrigin)}
@@ -213,7 +213,7 @@ export function RegisterImagePage({ connection }: ScreenPageProps) {
                   onChange={(deletion) => change({ deletion })}
                 />
               </FormField>
-            </>
+            </SpaceBetween>
           )}
         </SpaceBetween>
       </Container>
