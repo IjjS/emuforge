@@ -42,7 +42,7 @@ const NUMBER_START = /-?(?:(?:0|[1-9]\d*)(?:\.(?:\d+(?:[eE][+-]?\d*)?)?|[eE][+-]
 /** As much of a string's escape as stands there; `\u` is whole with four digits. */
 const ESCAPE_START = /\\(?:["\\/bfnrt]|u[\dA-Fa-f]{0,4})?/y;
 
-/** The index after what the sticky `pattern`, which also matches nothing, matches at `index`. */
+/** The index after what the sticky `pattern` matches at `index`. It must match there, if only the empty string. */
 function endOfMatch(pattern: RegExp, text: string, index: number): number {
   pattern.lastIndex = index;
   pattern.test(text);
