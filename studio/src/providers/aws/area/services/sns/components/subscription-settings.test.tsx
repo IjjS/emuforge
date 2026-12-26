@@ -1463,4 +1463,205 @@ describe('the settings read again in the open panel (issue 546)', () => {
     await waitFor(() => expect(said()?.textContent).toBe('Subscription settings loaded'));
     expect(screen.getByText('Topic refreshed')).toBeInTheDocument();
   });
+
+  // Final critique round 6: focus stays in the panel when a read takes away what holds it, and the draft can be copied.
+
+  const savedLink = () =>
+    editor()?.findContent().find('[data-testid="subscription-saved-dead-letter-queue"]')?.findLink()?.getElement();
+
+  it.each([
+    ['{Enter}', 'answered'],
+    [' ', 'answered'],
+    ['{Enter}', 'failed again'],
+    [' ', 'failed again'],
+  ])('"Retry" pressed with "%s", then %s → focus on the panel\'s "Refresh" throughout', async (key, outcome) => {
+    const user = userEvent.setup();
+    const again = hold<undefined>();
+    vi.mocked(api.getSubscriptionSettings)
+      .mockResolvedValueOnce(SETTINGS)
+      .mockRejectedValueOnce(notFound('GetSubscriptionAttributes'))
+      .mockReturnValueOnce(
+        again.promise.then(() => {
+          if (outcome === 'failed again') {
+            throw notFound('GetSubscriptionAttributes');
+          }
+          return { ...SETTINGS, FilterPolicy: REPLACEMENT };
+        }),
+      );
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    refreshSettings().click();
+    await waitFor(() => expectReadStatus('The subscription settings could not be read'));
+    const target = refreshSettings().getElement();
+    const retry = readStatus()?.findButton()?.getElement();
+    expect(retry).toHaveTextContent('Retry');
+    retry?.focus();
+    await user.keyboard(key);
+    await waitFor(() => expectReadStatus('Loading subscription settings'));
+    expect(target).toHaveFocus();
+    // The press that moved the focus is not a press of "Refresh" as well, and a second one sends nothing.
+    await user.keyboard(key);
+    expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(3);
+
+    again.resolve(undefined);
+    if (outcome === 'failed again') {
+      await waitFor(() => expect(readStatus()?.findButton()?.getElement()).toHaveTextContent('Retry'));
+    } else {
+      await waitFor(() => expectPolicy(REPLACEMENT));
+    }
+    expect(refreshSettings().getElement()).toBe(target);
+    expect(target).toHaveFocus();
+    expect(target).not.toBeDisabled();
+  });
+
+  it('"Retry" after a first read that failed → focus on "Refresh" and kept when the settings arrive', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getSubscriptionSettings)
+      .mockRejectedValueOnce(notFound('GetSubscriptionAttributes'))
+      .mockResolvedValueOnce(SETTINGS);
+    await openSettings();
+    await waitFor(() => expect(readStatus()?.findButton()).not.toBeNull());
+    readStatus()?.findButton()?.getElement().focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expectPolicy(POLICY));
+    expect(refreshSettings().getElement()).toHaveFocus();
+  });
+
+  it.each([
+    ['"Save filter policy"', () => writeButton('save-policy').getElement()],
+    ['the raw message delivery select', () => fieldSelect('raw-message-delivery').findTrigger().getElement()],
+    ['"View dead-letter queue"', () => savedLink()],
+  ])('%s focused when a read starts → focus moves to "Refresh" and stays, every write locked', async (_, held) => {
+    const again = heldReads({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+    await openSettings();
+    await waitFor(() => expect(savedLink()).toBeDefined());
+    changePolicy(REPLACEMENT);
+    const element = held();
+    element?.focus();
+    expect(element).toHaveFocus();
+    refreshSettings().click();
+    await waitFor(() => expectReadStatus('Loading subscription settings'));
+    const target = refreshSettings().getElement();
+    expect(target).toHaveFocus();
+    expect(savedLink()).toBeUndefined();
+    for (const id of [...SAVE_ACTIONS, 'clear-policy', 'save-dead-letter']) {
+      expect(writeButton(id).isDisabled()).toBe(true);
+    }
+    again.resolve({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+    await waitFor(() => expect(savedLink()).toBeDefined());
+    expect(target).toHaveFocus();
+  });
+
+  it('a save pressed by keyboard → once its readback locks the button, focus is on "Refresh"', async () => {
+    const user = userEvent.setup();
+    const again = heldReads(SETTINGS);
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    changePolicy(REPLACEMENT);
+    writeButton('save-policy').getElement().focus();
+    await user.keyboard('{Enter}');
+    await expectWriteSuccess();
+    await waitFor(() => expect(writeButton('save-policy').getElement()).toBeDisabled());
+    expect(refreshSettings().getElement()).toHaveFocus();
+    again.resolve({ ...SETTINGS, FilterPolicy: REPLACEMENT });
+    await waitFor(() => expect(readStatus()).toBeNull());
+    expect(refreshSettings().getElement()).toHaveFocus();
+  });
+
+  it('focus outside the panel, or on nothing, when a read starts → left where it is', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockImplementation(async () => ({ ...SETTINGS }));
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    const save = writeButton('save-policy').getElement();
+    changePolicy(REPLACEMENT);
+    save.focus();
+    const opener = settingsOpener().getElement();
+    opener.focus();
+    refreshSettings().click();
+    await waitFor(() => expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(readStatus()).toBeNull());
+    expect(opener).toHaveFocus();
+
+    save.focus();
+    save.blur();
+    refreshSettings().click();
+    await waitFor(() => expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(readStatus()).toBeNull());
+    expect(document.body).toHaveFocus();
+  });
+
+  it('typing when a read fails → the draft stays focused and read-only to copy, writes locked, no link', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getSubscriptionSettings)
+      .mockResolvedValueOnce({ ...SETTINGS, RedrivePolicy: redrive('audit') })
+      .mockRejectedValueOnce(notFound('GetSubscriptionAttributes'));
+    await openSettings();
+    await waitFor(() => expect(savedLink()).toBeDefined());
+    const textarea = policyTextarea() as HTMLTextAreaElement;
+    changePolicy('draft');
+    textarea.focus();
+    refreshSettings().click();
+    await waitFor(() => expectReadStatus('The subscription settings could not be read'));
+    expect(policyTextarea()).toBe(textarea);
+    expect(textarea).toHaveFocus();
+    expect(textarea).not.toBeDisabled();
+    expect(textarea.readOnly).toBe(true);
+    await user.keyboard('x');
+    expectPolicy('draft');
+    for (const id of [...SAVE_ACTIONS, 'clear-policy', 'save-dead-letter']) {
+      expect(writeButton(id).isDisabled()).toBe(true);
+    }
+    expect(savedLink()).toBeUndefined();
+    // Free text of the area, which never breaks inside a word that fits its line.
+    expect(screen.getByText('From an earlier read. The subscription settings could not be read again.')).toHaveClass(
+      'aws-area-value-text',
+    );
+  });
+
+  it.each([true, false])(
+    'typing, a read answered 501 (at once: %s) → the filter policy disabled, focus on "Refresh"',
+    async (atOnce) => {
+      const again = hold<undefined>();
+      vi.mocked(api.getSubscriptionSettings)
+        .mockResolvedValueOnce(SETTINGS)
+        .mockReturnValueOnce(
+          again.promise.then(() => {
+            throw new RequestError({ kind: 'not-implemented', operation: 'GetSubscriptionAttributes' });
+          }),
+        );
+      await openSettings();
+      await waitFor(() => expectPolicy(POLICY));
+      policyTextarea()?.focus();
+      refreshSettings().click();
+      if (!atOnce) {
+        await waitFor(() => expectReadStatus('Loading subscription settings'));
+        expect(policyTextarea()).toHaveFocus();
+      }
+      again.resolve(undefined);
+      await waitFor(() => expectReadStatus('Not implemented by the emulator'));
+      expect(policyTextarea()).toBeDisabled();
+      expect(refreshSettings().getElement()).toHaveFocus();
+    },
+  );
+
+  it('"Retry" of the saved queue\'s lookup → focus on "Refresh", not lost with the button', async () => {
+    const user = userEvent.setup();
+    const lookup = hold<boolean>();
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+    vi.mocked(api.isQueueHeld)
+      .mockRejectedValueOnce(
+        new RequestError({ kind: 'other', operation: 'GetQueueUrl', code: 'InternalError', message: 'it broke' }),
+      )
+      .mockReturnValueOnce(lookup.promise);
+    await openSettings();
+    await waitFor(() => expect(savedQueue()).toHaveTextContent('InternalError: it broke'));
+    screen.getByRole('button', { name: 'Retry' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(savedQueue()).toHaveTextContent('Looking up the queue'));
+    expect(refreshSettings().getElement()).toHaveFocus();
+    lookup.resolve(true);
+    await waitFor(() => expect(savedLink()).toBeDefined());
+    expect(refreshSettings().getElement()).toHaveFocus();
+    expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(1);
+  });
 });

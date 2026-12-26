@@ -9,7 +9,7 @@ import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { CopyValue } from '../../../components/copy-value';
@@ -79,18 +79,57 @@ interface SettingsFieldsProps {
   arn: string;
   /** How the settings shown stand: the last answer, being read again, or left from before a failed read. */
   reading: SettingsReading;
-  /** Nothing can be saved: the settings are being read, or `locked`. */
+  /** Nothing can be saved: the settings are being read or could not be, or `locked`. */
   disabled: boolean;
-  /** Unavailable for a reason other than a read in flight. */
+  /** The filter policy cannot be typed or copied either: a save in flight, or an operation the emulator lacks. */
   locked: boolean;
   saving: SubscriptionSetting | undefined;
   settingsClose: RefObject<ButtonProps.Ref | null>;
+  settingsRefresh: RefObject<ButtonProps.Ref | null>;
   onSave: (setting: SubscriptionSetting, recovery?: FilterPolicyRecovery) => Promise<boolean>;
 }
 
 type SettingsReading = 'current' | 'loading' | 'failed';
 type DraftName = Exclude<SubscriptionSetting['name'], 'RedrivePolicy'>;
 type Drafts = Record<DraftName, string | undefined>;
+
+/**
+ * Keeps keyboard focus in the panel while its settings are read again: when the read removes or disables the element
+ * that holds it, focus moves to `fallback`. Focus outside the panel, or that the user took away from it, is left alone.
+ * `unsettled`: a read is in flight or failed, as one that fails at once is never seen in flight.
+ */
+function useFocusThroughReads(unsettled: boolean, saving: boolean, fallback: RefObject<ButtonProps.Ref | null>) {
+  const held = useRef<Element | null>(null);
+  const reading = useRef(false);
+  // After every commit, as what a read changes may come in the commits after it, up to the end of the save it follows.
+  useLayoutEffect(() => {
+    reading.current ||= unsettled;
+    const element = held.current;
+    const active = document.activeElement;
+    if (
+      reading.current &&
+      element !== null &&
+      (!element.isConnected || element.matches(':disabled')) &&
+      // A browser drops the focus of a disabled element only later.
+      (active === null || active === document.body || active === element)
+    ) {
+      fallback.current?.focus();
+    }
+    reading.current &&= unsettled || saving;
+  });
+  return {
+    onFocus: ({ currentTarget, target }: FocusEvent<HTMLElement>) => {
+      // The events of a dialog's portal arrive here too.
+      held.current = currentTarget.contains(target) ? target : null;
+    },
+    onBlur: ({ target }: FocusEvent<HTMLElement>) => {
+      // The element stays active when only the window loses focus. React reports no blur of an element it removes.
+      if (document.activeElement !== target) {
+        held.current = null;
+      }
+    },
+  };
+}
 
 /** The queue a subscription's `RedrivePolicy` names, as a choice, before the list says more of it. */
 function startedQueue(arn: string): QueueItem {
@@ -106,10 +145,12 @@ function SavedDeadLetterQueue({
   settings,
   reading,
   connection,
+  settingsRefresh,
 }: {
   settings: SubscriptionSettingsAttributes;
   reading: SettingsReading;
   connection: AreaConnection;
+  settingsRefresh: RefObject<ButtonProps.Ref | null>;
 }) {
   const handleFollow = useFollow();
   // Each answer is an object of its own; numbered so an earlier answer's lookup never stands for a later one's.
@@ -129,7 +170,7 @@ function SavedDeadLetterQueue({
   } else if (reading === 'failed') {
     finding = (
       <StatusIndicator type="warning">
-        From an earlier read. The subscription settings could not be read again.
+        <ValueText kind="text" value="From an earlier read. The subscription settings could not be read again." />
       </StatusIndicator>
     );
   } else if (arn === undefined) {
@@ -151,7 +192,17 @@ function SavedDeadLetterQueue({
             Connection status
           </Link>
         )}
-        {queue.failure?.kind !== 'not-implemented' && <Button onClick={queue.refresh}>Retry</Button>}
+        {queue.failure?.kind !== 'not-implemented' && (
+          <Button
+            onClick={() => {
+              // This button goes while the queue is looked up, and would take the focus with it.
+              settingsRefresh.current?.focus();
+              queue.refresh();
+            }}
+          >
+            Retry
+          </Button>
+        )}
       </SpaceBetween>
     );
   } else if (queue.value === true) {
@@ -311,6 +362,7 @@ function SettingsFields({
   locked,
   saving,
   settingsClose,
+  settingsRefresh,
   onSave,
 }: SettingsFieldsProps) {
   const policyInput = useRef<TextareaProps.Ref>(null);
@@ -443,8 +495,9 @@ function SettingsFields({
           <Textarea
             ref={policyInput}
             value={policy}
-            // Read-only while the settings are read again: a disabled field would lose the focus of who types in it.
-            readOnly={reading === 'loading'}
+            // Read-only while the settings are read again and after a failed read: a disabled field would lose the focus
+            // of who types in it, and its draft could not be copied by keyboard.
+            readOnly={reading !== 'current'}
             disabled={locked}
             onChange={({ detail }) => {
               setPolicyError(undefined);
@@ -545,7 +598,12 @@ function SettingsFields({
           Save raw message delivery
         </Button>
       </SpaceBetween>
-      <SavedDeadLetterQueue settings={settings} reading={reading} connection={connection} />
+      <SavedDeadLetterQueue
+        settings={settings}
+        reading={reading}
+        connection={connection}
+        settingsRefresh={settingsRefresh}
+      />
       <DeadLetterSetting
         reported={deadLetterArnOf(settings.RedrivePolicy)}
         connection={connection}
@@ -638,6 +696,7 @@ export function SubscriptionSettings({
   const readUnavailable = failure?.kind === 'not-implemented';
   const headingText = useRef<HTMLSpanElement>(null);
   const settingsClose = useRef<ButtonProps.Ref>(null);
+  const settingsRefresh = useRef<ButtonProps.Ref>(null);
   useLayoutEffect(() => {
     const heading = headingText.current?.closest('h2');
     if (heading !== undefined && heading !== null) {
@@ -646,8 +705,14 @@ export function SubscriptionSettings({
       heading.scrollIntoView?.({ block: 'center' });
     }
   }, []);
-  const locked = failure !== undefined || pending !== undefined || saveUnavailable;
-  const disabled = loading || locked;
+  const locked = readUnavailable || pending !== undefined || saveUnavailable;
+  const disabled = loading || failure !== undefined || locked;
+  const focusHandlers = useFocusThroughReads(loading || failure !== undefined, pending !== undefined, settingsRefresh);
+  const handleRetry = () => {
+    // "Retry" goes with the failure while the settings are read, and would take the focus with it.
+    settingsRefresh.current?.focus();
+    refresh();
+  };
   // The panel's own read, said apart from the topic's. In an effect, so the region is there before its first words.
   const [announcement, announce] = useAnnouncer();
   const readStatus = loading ? LOADING_SETTINGS : (failureState?.firstText ?? SETTINGS_LOADED);
@@ -656,74 +721,78 @@ export function SubscriptionSettings({
   }, [announce, readStatus]);
 
   return (
-    <Container
-      data-testid="subscription-settings"
-      header={
-        <Header
-          variant="h2"
-          actions={
-            <SpaceBetween direction="horizontal" size="xs">
-              {/* Loading, and disabled with a reason, both block activation and keep the button's focus. */}
-              <Button
-                onClick={refresh}
-                loading={loading}
-                disabled={readUnavailable}
-                disabledReason={`Not implemented by the emulator: ${OPERATIONS.getSubscriptionAttributes}.`}
-              >
-                Refresh
-              </Button>
-              <Button ref={settingsClose} onClick={onClose}>
-                Close
-              </Button>
-            </SpaceBetween>
-          }
-        >
-          <span ref={headingText}>Subscription settings</span>
-        </Header>
-      }
-    >
-      <SpaceBetween size="l">
-        <KeyValuePairs
-          columns={2}
-          minColumnWidth={260}
-          items={[
-            { label: 'Subscription ARN', value: <CopyValue label="Subscription ARN" value={arn} kind="address" /> },
-            { label: 'Endpoint', value: <CopyValue label="Endpoint" value={endpoint} kind="address" /> },
-          ]}
-        />
-        {(loading || failureState !== undefined) && (
-          <div data-testid="subscription-settings-read-status">
-            {loading && <StatusIndicator type="loading">{LOADING_SETTINGS}</StatusIndicator>}
-            {!loading &&
-              failureState !== undefined &&
-              (readUnavailable ? (
-                <SpaceBetween size="xxs">
-                  <StatusIndicator type={failureState.type}>{failureState.first}</StatusIndicator>
-                  <Box variant="p">{failureState.detail}</Box>
-                </SpaceBetween>
-              ) : (
-                <ReadFailure state={failureState} onRetry={refresh} />
-              ))}
-          </div>
-        )}
-        {value !== undefined && (
-          <SettingsFields
-            settings={value}
-            subscription={subscription}
-            connection={connection}
-            topicFifo={topicFifo}
-            topicFailure={topicFailure}
-            arn={arn}
-            reading={loading ? 'loading' : failure === undefined ? 'current' : 'failed'}
-            disabled={disabled}
-            locked={locked}
-            saving={pending?.arn === arn ? pending.setting : undefined}
-            settingsClose={settingsClose}
-            onSave={(setting, recovery) => (disabled ? Promise.resolve(false) : onSave(arn, setting, recovery))}
+    <div {...focusHandlers}>
+      <Container
+        data-testid="subscription-settings"
+        header={
+          <Header
+            variant="h2"
+            actions={
+              <SpaceBetween direction="horizontal" size="xs">
+                {/* Loading, and disabled with a reason, both block activation and keep the button's focus. */}
+                <Button
+                  ref={settingsRefresh}
+                  onClick={refresh}
+                  loading={loading}
+                  disabled={readUnavailable}
+                  disabledReason={`Not implemented by the emulator: ${OPERATIONS.getSubscriptionAttributes}.`}
+                >
+                  Refresh
+                </Button>
+                <Button ref={settingsClose} onClick={onClose}>
+                  Close
+                </Button>
+              </SpaceBetween>
+            }
+          >
+            <span ref={headingText}>Subscription settings</span>
+          </Header>
+        }
+      >
+        <SpaceBetween size="l">
+          <KeyValuePairs
+            columns={2}
+            minColumnWidth={260}
+            items={[
+              { label: 'Subscription ARN', value: <CopyValue label="Subscription ARN" value={arn} kind="address" /> },
+              { label: 'Endpoint', value: <CopyValue label="Endpoint" value={endpoint} kind="address" /> },
+            ]}
           />
-        )}
-      </SpaceBetween>
-      {announcement}
-    </Container>
+          {(loading || failureState !== undefined) && (
+            <div data-testid="subscription-settings-read-status">
+              {loading && <StatusIndicator type="loading">{LOADING_SETTINGS}</StatusIndicator>}
+              {!loading &&
+                failureState !== undefined &&
+                (readUnavailable ? (
+                  <SpaceBetween size="xxs">
+                    <StatusIndicator type={failureState.type}>{failureState.first}</StatusIndicator>
+                    <Box variant="p">{failureState.detail}</Box>
+                  </SpaceBetween>
+                ) : (
+                  <ReadFailure state={failureState} onRetry={handleRetry} />
+                ))}
+            </div>
+          )}
+          {value !== undefined && (
+            <SettingsFields
+              settings={value}
+              subscription={subscription}
+              connection={connection}
+              topicFifo={topicFifo}
+              topicFailure={topicFailure}
+              arn={arn}
+              reading={loading ? 'loading' : failure === undefined ? 'current' : 'failed'}
+              disabled={disabled}
+              locked={locked}
+              saving={pending?.arn === arn ? pending.setting : undefined}
+              settingsClose={settingsClose}
+              settingsRefresh={settingsRefresh}
+              onSave={(setting, recovery) => (disabled ? Promise.resolve(false) : onSave(arn, setting, recovery))}
+            />
+          )}
+        </SpaceBetween>
+        {announcement}
+      </Container>
+    </div>
   );
 }
