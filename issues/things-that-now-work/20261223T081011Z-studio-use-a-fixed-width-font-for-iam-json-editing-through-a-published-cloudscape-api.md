@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|iam.document-editor|fixed-width-editing
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/services/iam/components/document-editor.test.tsx studio-unit:src/providers/aws/area/services/iam/components/edit-policy-dialog.test.tsx studio-unit:src/providers/aws/area/services/iam/components/edit-trust-policy-dialog.test.tsx studio-unit:src/providers/aws/area/services/iam/components/inline-policy-dialog.test.tsx studio-unit:src/providers/aws/area/services/iam/pages/create-policy-page.test.tsx studio.iam-role-permission-changes-reach-the-emulator studio.iam-request-update-a-trust-policy studio.iam-request-policy-versions studio.iam-request-create-a-policy-with-path-and-tags
 Issue-Commit: b8011de5b6a817ebcc630a0c6b8b8d1f4e84b376
 
 # Use a fixed-width font for IAM JSON editing through a published Cloudscape API
