@@ -10,6 +10,7 @@ import { cidrField, newCidr, newNetwork, type CidrRow, type RemoteNetwork, type 
 
 interface RemoteNetworksProps {
   kind: 'node' | 'pod';
+  heading: string;
   networks: readonly RemoteNetwork[];
   errors: FieldErrors<SettingsField>;
   disabled: boolean;
@@ -17,7 +18,7 @@ interface RemoteNetworksProps {
 }
 
 /** The remote networks of one kind, each a group of CIDR blocks. */
-export function RemoteNetworks({ kind, networks, errors, disabled, onChange }: RemoteNetworksProps) {
+export function RemoteNetworks({ kind, heading, networks, errors, disabled, onChange }: RemoteNetworksProps) {
   const addNetwork = useRef<ButtonProps.Ref>(null);
   // The row just added, which takes focus as it appears.
   const [added, setAdded] = useState<number>();
@@ -29,7 +30,7 @@ export function RemoteNetworks({ kind, networks, errors, disabled, onChange }: R
 
   return (
     <SpaceBetween size="s">
-      <Header variant="h3">Remote {kind} networks</Header>
+      <Header variant="h3">{heading}</Header>
       {networks.map(({ key, cidrs }, index) => {
         const name = `${kind} network ${String(index + 1)}`;
         return (

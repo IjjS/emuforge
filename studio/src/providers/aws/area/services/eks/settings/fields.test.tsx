@@ -245,6 +245,7 @@ const PROTECTION = 'Deletion protection';
 describe('optional settings', () => {
   const VERSION_LABELS = [VERSION, SUPPORT, TIER];
   const OTHER_LABELS = [MODE, CREATOR, 'Logging', ZONAL, PROTECTION];
+  const networkHeadings = () => screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
   const marked = (names: readonly string[]) => names.map((name) => `${name} - optional`);
 
   it('marks each setting of a new cluster, but no field inside a choice', async () => {
@@ -252,6 +253,7 @@ describe('optional settings', () => {
     await detailsRead();
     await choose(MODE, 'API');
     expect(labels()).toEqual(marked([...VERSION_LABELS, ...OTHER_LABELS]));
+    expect(networkHeadings()).toEqual(marked(['Remote node networks', 'Remote pod networks']));
 
     fireEvent.click(screen.getByRole('radio', { name: 'Choose log types' }));
     press('Add node network');
@@ -265,6 +267,7 @@ describe('optional settings', () => {
     mount(edit({}));
     await detailsRead();
     expect(labels()).toEqual([SUPPORT, TIER, MODE, 'Logging', ZONAL, PROTECTION]);
+    expect(networkHeadings()).toEqual(['Remote node networks', 'Remote pod networks']);
   });
 
   it('come apart from the version and what depends on it', async () => {

@@ -68,6 +68,7 @@ export function OptionalSettings(props: SettingsSectionProps) {
         <SpaceBetween size="l">
           <RemoteNetworks
             kind="node"
+            heading={optionalLabel(subject, 'Remote node networks')}
             networks={draft.nodeNetworks}
             errors={errors}
             disabled={disabled}
@@ -75,6 +76,7 @@ export function OptionalSettings(props: SettingsSectionProps) {
           />
           <RemoteNetworks
             kind="pod"
+            heading={optionalLabel(subject, 'Remote pod networks')}
             networks={draft.podNetworks}
             errors={errors}
             disabled={disabled}
