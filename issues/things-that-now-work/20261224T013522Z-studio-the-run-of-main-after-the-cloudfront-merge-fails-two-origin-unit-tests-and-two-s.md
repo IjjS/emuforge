@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|main-run-51469389126|bug
-Issue-Check-Ids: studio.cloudfront-request-alias, studio.dynamodb-delete-a-table
+Issue-Check-Ids: studio.cloudfront-request-alias studio.dynamodb-delete-a-table
 Issue-Commit: 28878a33ed6d90eadd7288f0159c1eb172b28d0a
 
 # The run of main after the CloudFront merge fails two origin unit tests and two Studio integration checks

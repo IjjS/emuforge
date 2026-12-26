@@ -480,6 +480,13 @@ const belowTable = (part: { toSelector(): string }) => part.toSelector().slice(t
 const columns = belowTable(tableParts.findColumnHeaders());
 const dataRows = belowTable(tableParts.findRows());
 
+/** Selectors for a browser observer. Substitute the one-based row and column in the cell selector. */
+export const tableSelectors = {
+  columns,
+  dataRows,
+  cell: belowTable(tableParts.findBodyCell(987654, 123456)),
+};
+
 /** The column headings of `table` as shown, the selection column (no heading) left out. */
 export async function headersOf(table: Locator): Promise<string[]> {
   return (await table.locator(columns).allTextContents()).map((text) => text.replace(/\s+/g, ' ').trim()).filter(Boolean);
