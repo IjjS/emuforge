@@ -23,6 +23,7 @@ import { checkTagRows } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
 import { imageChoices } from '../choices-queries';
 import { Ec2ReadSelect } from '../components/ec2-read-choice';
+import { unavailableRead } from '../components/ec2-read-unavailable';
 import { TemplateAdvanced } from '../components/template-create-advanced';
 import { TemplateNetwork } from '../components/template-create-network';
 import { TemplateReadFailure } from '../components/template-create-read-failure';
@@ -43,6 +44,7 @@ import {
   templateErrors,
   templateFormChanged,
   templateZone,
+  uncheckedTypeWarning,
   VERSION_DESCRIPTION_RULE,
   type TemplateForm,
 } from '../template-create-form';
@@ -95,6 +97,11 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
     setForm((current) => ({ ...current, type: undefined }));
   }
   const checkingType = form.type !== undefined && zone !== undefined && offerings.value === undefined;
+  let typeWarning =
+    clearedType === undefined ? undefined : `${clearedType} was cleared because it doesn’t fit the image or the zone.`;
+  if (form.type !== undefined && zone !== undefined && offerings.failure !== undefined) {
+    typeWarning = uncheckedTypeWarning(form, form.type.type, zone, unavailableRead(offerings.failure) === undefined);
+  }
   if (
     form.defaultGroups.length > 0 &&
     defaultVpc.value !== undefined &&
@@ -288,11 +295,7 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
                 <FormField
                   label="Instance type - optional"
                   description="Only types that run the image, in the chosen zone if there is one, are listed."
-                  warningText={
-                    clearedType === undefined
-                      ? undefined
-                      : `${clearedType} was cleared because it doesn’t fit the image or the zone.`
-                  }
+                  warningText={typeWarning}
                 >
                   <Ec2ReadSelect
                     source={templateTypeChoices(endpoint, zone, {

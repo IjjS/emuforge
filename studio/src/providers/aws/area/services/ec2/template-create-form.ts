@@ -111,6 +111,24 @@ export function templateZone(form: TemplateForm): string | undefined {
   return form.network === 'subnet' ? form.subnet?.zone : form.zone?.name;
 }
 
+/**
+ * Why a template with the type `type` can't be sent while the types offered in `zone` can't be read, and what gets out.
+ * A zone chosen for the default network can be left out like the type; a subnet's comes with the subnet.
+ */
+export function uncheckedTypeWarning(
+  { network }: Pick<TemplateForm, 'network'>,
+  type: string,
+  zone: string,
+  retryable: boolean,
+): string {
+  const [place, ways] =
+    network === 'subnet'
+      ? [`${zone}, the subnet’s Availability Zone`, 'choose “Chosen by the emulator” for the instance type']
+      : [zone, 'choose “Chosen by the emulator” for the instance type or the Availability Zone'];
+  const next = retryable ? `Retry, or ${ways}` : `${ways.charAt(0).toUpperCase()}${ways.slice(1)}`;
+  return `${type} can’t be checked against ${place}. ${next} to create the template.`;
+}
+
 /** The fields a check can refuse, in the form's order. */
 export const CHECKED_FIELDS = [
   'name',

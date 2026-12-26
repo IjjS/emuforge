@@ -618,6 +618,105 @@ describe('the image and the instance type', () => {
     expect(listInstanceTypeOfferings).toHaveBeenCalledTimes(1);
   });
 
+  const RECOVERABLE_FAILURE = present(RECOVERABLE[0], 'failure')[1];
+  const LACKING_OFFERINGS: RequestFailure = {
+    kind: 'not-implemented',
+    operation: 'DescribeInstanceTypeOfferings',
+  };
+  const typeWarning = () => text(field(TYPE).findWarning()?.getElement());
+  const blocked = (zone: string) => `${T3.type} can’t be checked against ${zone}`;
+
+  /** A filled form whose chosen type can't be checked against the zone of `mode`, with nothing sent for it. */
+  async function uncheckedType(mode: 'default' | 'subnet', failure: RequestFailure) {
+    vi.mocked(listInstanceTypeOfferings).mockRejectedValue(new RequestError(failure));
+    const { reconnect } = await openPage();
+    await fillRequired();
+    await choose(TYPE, T3.type);
+    expect(field(TYPE).findWarning()).toBeNull();
+    if (mode === 'default') {
+      await choose(ZONE, ZONE_A.name);
+    } else {
+      network('subnet');
+      await choose(VPC, 'vpc-1');
+      await choose(SUBNET, 'subnet-vpc-1');
+    }
+    // The wrapper's warning finder marks the DOM, which would start the wait again at once.
+    await waitFor(() => expect(text(field(TYPE).getElement())).toContain('can’t be checked'));
+    expect(shown(TYPE)).toContain(T3.type);
+    expect(sendable()).toBe(false);
+    submit();
+    act(() => page.findForm()?.getElement().closest('form')?.requestSubmit());
+    expect(createLaunchTemplate).not.toHaveBeenCalled();
+    return reconnect;
+  }
+
+  const DEFAULT_WAYS = 'choose “Chosen by the emulator” for the instance type or the Availability Zone';
+  const SUBNET_WAYS = 'choose “Chosen by the emulator” for the instance type';
+  const capital = (ways: string) => ways.replace(/^c/, 'C');
+
+  it.each([
+    ['default', ZONE_A.name, DEFAULT_WAYS, { zone: ZONE_A.name }],
+    [
+      'subnet',
+      `${ZONE_B.name}, the subnet’s Availability Zone`,
+      SUBNET_WAYS,
+      { networkInterface: { subnetId: 'subnet-vpc-1' } },
+    ],
+  ] as const)(
+    'names the type and the zone that block the %s network, and clears that after Retry',
+    async (mode, zone, ways, sent) => {
+      await uncheckedType(mode, RECOVERABLE_FAILURE);
+      expect(typeWarning()).toContain(`${blocked(zone)}. Retry, or ${ways} to create the template.`);
+      vi.mocked(listInstanceTypeOfferings).mockResolvedValue(new Set([T3.type]));
+      act(() => present(parentRetry('Instance'), 'Retry').click());
+      await waitFor(() => expect(sendable()).toBe(true));
+      expect(field(TYPE).findWarning()).toBeNull();
+      await expect(submitted()).resolves.toEqual({ instanceType: T3.type, ...sent });
+    },
+  );
+
+  it.each([
+    ['default', ZONE_A.name, DEFAULT_WAYS, { zone: ZONE_A.name }],
+    [
+      'subnet',
+      `${ZONE_B.name}, the subnet’s Availability Zone`,
+      SUBNET_WAYS,
+      { networkInterface: { subnetId: 'subnet-vpc-1' } },
+    ],
+  ] as const)(
+    'offers no Retry after a 501 for the %s network, and sends once the type is left to the emulator',
+    async (mode, zone, ways, sent) => {
+      await uncheckedType(mode, LACKING_OFFERINGS);
+      expect(typeWarning()).toContain(`${blocked(zone)}. ${capital(ways)} to create the template.`);
+      expect(text(section('Instance').getElement())).not.toContain('Retry');
+      await choose(TYPE, '');
+      expect(field(TYPE).findWarning()).toBeNull();
+      expect(sendable()).toBe(true);
+      await expect(submitted()).resolves.toEqual(sent);
+    },
+  );
+
+  it.each([
+    ['a refusal', RECOVERABLE_FAILURE],
+    ['a 501', LACKING_OFFERINGS],
+  ])('keeps the type once the default network’s zone is left to the emulator after %s', async (_name, failure) => {
+    await uncheckedType('default', failure);
+    await choose(ZONE, '');
+    expect(field(TYPE).findWarning()).toBeNull();
+    expect(sendable()).toBe(true);
+    await expect(submitted()).resolves.toEqual({ instanceType: T3.type });
+  });
+
+  it('checks the type again and drops the warning when a lost connection is back after a 501', async () => {
+    const reconnect = await uncheckedType('subnet', LACKING_OFFERINGS);
+    vi.mocked(listInstanceTypeOfferings).mockResolvedValue(new Set([M5.type]));
+    reconnect();
+    await waitFor(() => expect(shown(TYPE)).toContain('Chosen by the emulator'));
+    expect(typeWarning()).toContain(`${T3.type} was cleared`);
+    expect(typeWarning()).not.toContain('can’t be checked');
+    expect(sendable()).toBe(true);
+  });
+
   it.each([
     ['without a text', ''],
     ['with a part of a type’s name', 'mic'],
