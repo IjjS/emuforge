@@ -13,6 +13,7 @@ import {
   actionFailureItem,
   ReadFailure,
   readFailureState,
+  useAnnouncer,
   type ReadFailureState,
 } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
@@ -96,17 +97,23 @@ function listFailure(failure: RequestFailure, connection: AreaConnection): ReadF
   return { ...state, first, firstText: first };
 }
 
-function SnapshotListing({
-  connection,
-  endpoint,
-}: Pick<ScreenPageProps, 'connection'> & { endpoint: string | undefined }) {
+/**
+ * `/aws/ec2/snapshots`. A failed read, or a list shown while the connection was not connected, is read again by itself
+ * once the connection is connected again.
+ */
+export function SnapshotListPage({ connection }: ScreenPageProps) {
+  useShowsResources(SNAPSHOTS_WORD);
   const handleFollow = useFollow();
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
   const client = useQueryClient();
-  const listing = useSnapshotListing(endpoint);
+  const [announcement, announce] = useAnnouncer();
+  const { engineOrigin } = connection;
+  const listing = useSnapshotListing(engineOrigin);
+  const { refresh } = listing;
   const [selectedId, setSelectedId] = useState<string>();
-  const [deleteFor, setDeleteFor] = useState<string>();
+  // The snapshot as it was when its dialog opened: a read behind the dialog does not change it.
+  const [deleting, setDeleting] = useState<Snapshot>();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<FlashItem>();
   const [unavailable, setUnavailable] = useState(false);
@@ -114,30 +121,53 @@ function SnapshotListing({
 
   const selected = listing.items?.find(({ id }) => id === selectedId);
   const readFailure = listing.failure && listFailure(listing.failure, connection);
+
+  // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
+  const failureLine = readFailure?.firstText;
+  const [seenFailureLine, setSeenFailureLine] = useState<string>();
+  const connected = connection.result?.kind === 'connected';
+  const [seenConnected, setSeenConnected] = useState(connected);
+  const down = connection.result !== undefined && !connected;
+  const [wasDown, setWasDown] = useState(down);
+  if (down && !wasDown) {
+    setWasDown(true);
+  }
+  if (failureLine !== seenFailureLine) {
+    setSeenFailureLine(failureLine);
+    if (failureLine !== undefined) announce(failureLine);
+  }
+  if (connected !== seenConnected) {
+    setSeenConnected(connected);
+    if (connected && (listing.failure !== undefined || wasDown)) {
+      setWasDown(false);
+      refresh();
+    }
+  }
+
   let deleteBlocked: string | undefined;
   if (unavailable) deleteBlocked = 'Not implemented by the emulator.';
   else if (selected === undefined) deleteBlocked = 'Select one snapshot.';
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async ({ id }: Snapshot) => {
     if (inFlight.current) return;
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
     setFailure(undefined);
     try {
-      await deleteSnapshot(endpoint ?? noEndpoint(), id, signal);
+      await deleteSnapshot(engineOrigin ?? noEndpoint(), id, signal);
       if (signal.aborted) return;
-      setDeleteFor(undefined);
+      setDeleting(undefined);
       setSelectedId(undefined);
       flash.show([{ type: 'success', content: `Deleted snapshot ${id}.` }]);
       invalidateSnapshots(client);
     } catch (error) {
       if (signal.aborted) return;
       const reason = failureOf(error, SNAPSHOT_OPERATIONS.deleteSnapshot);
-      const item = actionFailureItem(reason, 'Delete snapshot', endpoint);
+      const item = actionFailureItem(reason, 'Delete snapshot', engineOrigin);
       if (reason.kind === 'not-implemented') {
         setUnavailable(true);
-        setDeleteFor(undefined);
+        setDeleting(undefined);
         flash.show([item]);
       } else {
         setFailure(item);
@@ -168,7 +198,7 @@ function SnapshotListing({
               {listing.pastEnd ? 'No more snapshots.' : 'No snapshots found.'}
             </Box>
           ) : (
-            <ReadFailure state={readFailure} onRetry={listing.refresh} />
+            <ReadFailure state={readFailure} onRetry={refresh} />
           )
         }
         header={
@@ -177,13 +207,13 @@ function SnapshotListing({
             description="Only your snapshots are shown."
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" loading={listing.loading} onClick={listing.refresh} />
+                <Button iconName="refresh" ariaLabel="Refresh" loading={listing.loading} onClick={refresh} />
                 <Button
                   disabled={deleteBlocked !== undefined}
                   {...(deleteBlocked !== undefined && { disabledReason: deleteBlocked })}
                   onClick={() => {
                     setFailure(undefined);
-                    setDeleteFor(selected?.id);
+                    setDeleting(selected);
                   }}
                 >
                   Delete snapshot
@@ -215,22 +245,16 @@ function SnapshotListing({
           />
         }
       />
-      {deleteFor !== undefined && (
+      {deleting !== undefined && (
         <SnapshotDeleteDialog
-          id={deleteFor}
+          snapshot={deleting}
           pending={pending}
           failure={failure}
-          onConfirm={() => void handleDelete(deleteFor)}
-          onDismiss={() => setDeleteFor(undefined)}
+          onConfirm={() => void handleDelete(deleting)}
+          onDismiss={() => setDeleting(undefined)}
         />
       )}
+      {announcement}
     </>
   );
-}
-
-export function SnapshotListPage({ connection }: ScreenPageProps) {
-  useShowsResources(SNAPSHOTS_WORD);
-  const down = connection.result !== undefined && connection.result.kind !== 'connected';
-  const endpoint = down ? undefined : connection.engineOrigin;
-  return <SnapshotListing key={endpoint} connection={connection} endpoint={endpoint} />;
 }

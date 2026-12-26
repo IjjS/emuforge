@@ -26,3 +26,20 @@ it('describes a volume by its size, state and zone, leaving out what was not ret
   });
   expect(optionOf({ id: 'vol-2', state: 'available', attachments: [] }).description).toBe('available');
 });
+
+it('names the instance and the device of each attachment, leaving out what was not returned', () => {
+  const { optionOf } = snapshotVolumeChoices(endpoint);
+  const attachments = [
+    { instanceId: 'i-1', device: '/dev/xvda', state: 'attached' },
+    { instanceId: 'i-2' },
+    { device: '/dev/sdf' },
+    { state: 'attaching' },
+  ];
+  expect(optionOf({ id: 'vol-1', size: 8, state: 'in-use', attachments })).toEqual({
+    value: 'vol-1',
+    label: 'vol-1',
+    description: '8 GiB · in-use',
+    tags: ['i-1 /dev/xvda', 'i-2', '/dev/sdf'],
+  });
+  expect(optionOf({ id: 'vol-2', attachments: [{ state: 'attaching' }] })).not.toHaveProperty('tags');
+});

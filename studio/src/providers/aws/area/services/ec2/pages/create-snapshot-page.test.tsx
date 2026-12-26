@@ -1,7 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { createContext, useContext, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -44,6 +44,16 @@ const connected: AreaConnection = {
   engineOrigin: endpoint,
   result: { kind: 'connected', checkedAt: 0, emulator: { port: 9311, endpoint: 'https://127.0.0.1:9311' } },
 };
+const notStarted: AreaConnection = {
+  engineOrigin: endpoint,
+  result: {
+    kind: 'emulator-unreachable',
+    reason: 'not_started',
+    message: 'The emulator is not started.',
+    checkedAt: 1,
+    emulator: { port: 9311, endpoint: 'https://127.0.0.1:9311' },
+  },
+};
 const page = createWrapper(document.body);
 const id = 'snap-created';
 const near: Volume = { id: 'vol-near', size: 3, state: 'available', zone: 'us-east-1a', attachments: [] };
@@ -65,17 +75,29 @@ function Area({ connection }: { connection: AreaConnection }) {
   );
 }
 
-function open() {
-  const router = createMemoryRouter([{ path: '/aws/*', element: <Area connection={connected} /> }], {
+const Connection = createContext(connected);
+
+function ConnectedArea() {
+  return <Area connection={useContext(Connection)} />;
+}
+
+function openWith(first: AreaConnection) {
+  const router = createMemoryRouter([{ path: '/aws/*', element: <ConnectedArea /> }], {
     initialEntries: [`${list}/create`],
   });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+  const client = new QueryClient();
+  const tree = (connection: AreaConnection) => (
+    <Connection value={connection}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Connection>
   );
-  return router;
+  const view = render(tree(first));
+  return { router, connect: (connection: AreaConnection) => view.rerender(tree(connection)) };
 }
+
+const open = () => openWith(connected).router;
 
 function deferred<T>() {
   let resolve!: (answer: T) => void;
@@ -243,6 +265,29 @@ describe('volume choice', () => {
     await waitFor(() => expect(createSnapshot).toHaveBeenCalledWith(endpoint, { volumeId: far.id }, signal));
   });
 
+  it('tells attached volumes alike in all else apart by instance and device, in the list and once chosen', async () => {
+    const alike = { size: 8, state: 'in-use', zone: 'us-east-1a' };
+    vi.mocked(listVolumes).mockResolvedValue({
+      items: [
+        { ...alike, id: 'vol-1', attachments: [{ instanceId: 'i-web', device: '/dev/xvda', state: 'attached' }] },
+        { ...alike, id: 'vol-2', attachments: [{ instanceId: 'i-db', device: '/dev/xvda', state: 'attached' }] },
+      ],
+    });
+    open();
+    await waitFor(volumes);
+    await openVolumes('vol-1', 'vol-2');
+    const tags = (each: string) =>
+      volumes()
+        .findDropdown()
+        .findOptionByValue(each)
+        ?.findTags()
+        ?.map((tag) => tag.getElement().textContent);
+    expect(tags('vol-1')).toEqual(['i-web /dev/xvda']);
+    expect(tags('vol-2')).toEqual(['i-db /dev/xvda']);
+    act(() => volumes().selectOptionByValue('vol-2'));
+    expect(volumes().findTrigger().getElement()).toHaveTextContent('i-db /dev/xvda');
+  });
+
   it('says there are no volumes, and offers one made outside on the next opening', async () => {
     vi.mocked(listVolumes).mockResolvedValueOnce({ items: [] });
     open();
@@ -283,6 +328,78 @@ describe('volume choice', () => {
     await waitFor(() => expect(volumes().findStatusIndicator()?.getElement()).toHaveTextContent(text));
     act(() => volumes().findErrorRecoveryButton()?.click());
     await shownVolume(near.id);
+  });
+});
+
+describe('while the emulator is not started', () => {
+  const silent = () => refusal({ kind: 'emulator-did-not-answer', operation: 'DescribeVolumes', message: '' });
+  const unread = () => screen.queryByText('The volume list could not be read.');
+  // The emulator line has a link and a status of its own; the field's stand in the form.
+  const inForm = () => {
+    const form = page.findForm();
+    if (form === null) throw new Error('Missing form');
+    return within(form.getElement());
+  };
+
+  it('says the volumes could not be read, with Retry and Connection status, and what was entered stays', async () => {
+    vi.mocked(listVolumes).mockRejectedValue(silent());
+    openWith(notStarted);
+    await waitFor(volumes);
+    describeIt('before change');
+    act(() => volumes().openDropdown());
+    await waitFor(() => expect(unread()).toBeVisible());
+    expect(volumes().findStatusIndicator()?.getElement()).toHaveTextContent('Not started on port 9311');
+    act(() => volumes().closeDropdown());
+    expect(unread()).toBeVisible();
+    expect(inForm().getByText('9311').parentElement).toHaveTextContent('Not started on port 9311');
+    expect(inForm().getByRole('link', { name: 'Connection status' })).toHaveAttribute('href', '/');
+
+    const reads = vi.mocked(listVolumes).mock.calls.length;
+    act(() => inForm().getByRole('button', { name: 'Retry' }).click());
+    await waitFor(() => expect(listVolumes).toHaveBeenCalledTimes(reads + 1));
+    await waitFor(() => expect(inForm().getByRole('button', { name: 'Retry' })).not.toHaveAttribute('aria-disabled'));
+    expect(unread()).toBeVisible();
+
+    vi.mocked(listVolumes).mockResolvedValue({ items: [near] });
+    act(() => inForm().getByRole('button', { name: 'Retry' }).click());
+    await waitFor(() => expect(unread()).toBeNull());
+    await openVolumes(near.id);
+    expect(description().getTextareaValue()).toBe('before change');
+    expect(createSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('reads an open list of volumes again by itself once connected again', async () => {
+    vi.mocked(listVolumes).mockRejectedValue(silent());
+    const { connect } = openWith(notStarted);
+    await waitFor(volumes);
+    act(() => volumes().openDropdown());
+    await waitFor(() => expect(unread()).toBeVisible());
+    vi.mocked(listVolumes).mockResolvedValue({ items: [near] });
+    connect(connected);
+    await shownVolume(near.id);
+    expect(unread()).toBeNull();
+  });
+
+  it('keeps the volume, the description and the tags through a lost connection, and sends them after it', async () => {
+    const { connect } = openWith(connected);
+    await waitFor(volumes);
+    await chooseNear();
+    describeIt('before change');
+    addTag(0, 'env', 'dev');
+    connect(notStarted);
+    vi.mocked(createSnapshot).mockRejectedValueOnce(
+      refusal({ kind: 'emulator-did-not-answer', operation: 'CreateSnapshot', message: 'timed out' }),
+    );
+    submit();
+    await waitFor(() => expect(failureAlert()?.getElement()).toHaveTextContent('The emulator did not answer'));
+    connect(connected);
+    submit();
+    await waitFor(() => expect(listedIds()).toEqual([id]));
+    expect(createSnapshot).toHaveBeenLastCalledWith(
+      endpoint,
+      { volumeId: near.id, description: 'before change', tags: [{ key: 'env', value: 'dev' }] },
+      signal,
+    );
   });
 });
 

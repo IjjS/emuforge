@@ -11,27 +11,30 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
-import { actionFailureItem } from '../../../components/failure-states';
+import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
-import { failureOf, usePageSignal } from '../../../components/use-token-listing';
+import type { ChoiceSource } from '../../../components/use-paged-choices';
+import { failureOf, noEndpoint, usePageSignal } from '../../../components/use-token-listing';
 import { withValues } from '../../../lib/ec2-client';
 import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
+import { SnapshotVolumeFailure } from '../components/snapshot-volume-failure';
 import { createSnapshot, SNAPSHOT_OPERATIONS, type NewSnapshot } from '../snapshot-api';
 import { SNAPSHOTS_PATH, SNAPSHOTS_WORD } from '../snapshot-format';
 import { invalidateSnapshots, snapshotVolumeChoices } from '../snapshot-queries';
-import type { Volume } from '../volume-api';
+import { VOLUME_OPERATIONS, type Volume } from '../volume-api';
 
 const CREATING = 'Creating snapshot';
 
-function CreateSnapshotForm({
-  connection,
-  endpoint,
-}: Pick<ScreenPageProps, 'connection'> & { endpoint: string | undefined }) {
+/** `/aws/ec2/snapshots/create`. What was entered stays while the connection is down and once it is connected again. */
+export function CreateSnapshotPage({ connection }: ScreenPageProps) {
+  useShowsResources(SNAPSHOTS_WORD);
+  const { engineOrigin } = connection;
   const navigate = useNavigate();
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
@@ -58,6 +61,49 @@ function CreateSnapshotForm({
     if (failure !== undefined) failureRef.current?.focus();
   }, [failure]);
 
+  // The last read of the volumes that failed, until one succeeds or the connection is connected again.
+  const [volumeFailure, setVolumeFailure] = useState<RequestFailure>();
+  const [retrying, setRetrying] = useState(false);
+  // One more each time the connection is connected again, so an open list of volumes is read again by itself.
+  const [reconnects, setReconnects] = useState(0);
+  const connected = connection.result?.kind === 'connected';
+  const [seenConnected, setSeenConnected] = useState(connected);
+  if (connected !== seenConnected) {
+    setSeenConnected(connected);
+    if (connected) {
+      setReconnects(reconnects + 1);
+      setVolumeFailure(undefined);
+    }
+  }
+
+  const volumeChoices = snapshotVolumeChoices(engineOrigin);
+  const readVolumes: ChoiceSource<Volume>['read'] = async (at, text, token, signal) => {
+    try {
+      const answer = await volumeChoices.read(at, text, token, signal);
+      if (!signal.aborted) setVolumeFailure(undefined);
+      return answer;
+    } catch (error) {
+      if (!signal.aborted) setVolumeFailure(failureOf(error, VOLUME_OPERATIONS.describeVolumes));
+      throw error;
+    }
+  };
+  const volumeState =
+    volumeFailure === undefined ? undefined : readFailureState(volumeFailure, connection, 'volume list');
+
+  // The list is closed by the time "Retry" is pressed and is read afresh when it opens: this asks whether it can be.
+  const handleRetryVolumes = async () => {
+    if (retrying || engineOrigin === undefined) return;
+    const signal = pageSignal();
+    setRetrying(true);
+    try {
+      await readVolumes(engineOrigin, '', undefined, signal);
+    } catch {
+      // The failure is shown with the field.
+    } finally {
+      if (!signal.aborted) setRetrying(false);
+    }
+  };
+
   // The emulator refuses a key that begins with "aws:".
   const checkedTags = checkTagRows(tags, undefined, { awsPrefix: true });
   const missingVolume = tried && volume === undefined;
@@ -65,7 +111,7 @@ function CreateSnapshotForm({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy.current || asking || unavailable || endpoint === undefined) return;
+    if (busy.current || asking || unavailable) return;
 
     setTried(true);
     if (volume === undefined) {
@@ -83,7 +129,7 @@ function CreateSnapshotForm({
     setPending(true);
     try {
       const id = await createSnapshot(
-        endpoint,
+        engineOrigin ?? noEndpoint(),
         withValues<NewSnapshot>(
           { volumeId: volume.id },
           {
@@ -101,7 +147,7 @@ function CreateSnapshotForm({
       busy.current = false;
       setPending(false);
       const reason = failureOf(error, SNAPSHOT_OPERATIONS.createSnapshot);
-      setFailure(actionFailureItem(reason, 'Create snapshot', endpoint));
+      setFailure(actionFailureItem(reason, 'Create snapshot', engineOrigin));
       setUnavailable(reason.kind === 'not-implemented');
     }
   };
@@ -120,7 +166,10 @@ function CreateSnapshotForm({
 
   return (
     <SpaceBetween size="l">
-      <Header variant="h1" description="You can create new volumes from the snapshot.">
+      <Header
+        variant="h1"
+        description="This creates a snapshot of the volume you choose. You can create new volumes from the snapshot."
+      >
         Create snapshot
       </Header>
       <form noValidate onSubmit={(event) => void handleSubmit(event)}>
@@ -130,12 +179,7 @@ function CreateSnapshotForm({
               <Button ref={cancelRef} variant="link" formAction="none" disabled={pending} onClick={handleCancel}>
                 Cancel
               </Button>
-              <Button
-                variant="primary"
-                loading={pending}
-                loadingText={CREATING}
-                disabled={unavailable || endpoint === undefined}
-              >
+              <Button variant="primary" loading={pending} loadingText={CREATING} disabled={unavailable}>
                 Create snapshot
               </Button>
             </SpaceBetween>
@@ -146,7 +190,7 @@ function CreateSnapshotForm({
               <SpaceBetween size="l">
                 <FormField label="Volume" errorText={missingVolume ? 'Choose a volume.' : undefined}>
                   <ChoiceSelect
-                    source={snapshotVolumeChoices(endpoint)}
+                    source={{ ...volumeChoices, key: [...volumeChoices.key, reconnects], read: readVolumes }}
                     connection={connection}
                     things="volumes"
                     none="No volumes found."
@@ -160,6 +204,13 @@ function CreateSnapshotForm({
                     onChange={setVolume}
                   />
                 </FormField>
+                {volumeState?.recovery === true && (
+                  <SnapshotVolumeFailure
+                    state={volumeState}
+                    retrying={retrying}
+                    onRetry={() => void handleRetryVolumes()}
+                  />
+                )}
                 <FormField label="Description - optional">
                   <Textarea
                     value={description}
@@ -189,11 +240,4 @@ function CreateSnapshotForm({
       {asking && <DiscardDialog visible onAnswer={handleDiscardAnswer} />}
     </SpaceBetween>
   );
-}
-
-export function CreateSnapshotPage({ connection }: ScreenPageProps) {
-  useShowsResources(SNAPSHOTS_WORD);
-  const down = connection.result !== undefined && connection.result.kind !== 'connected';
-  const endpoint = down ? undefined : connection.engineOrigin;
-  return <CreateSnapshotForm key={endpoint} connection={connection} endpoint={endpoint} />;
 }

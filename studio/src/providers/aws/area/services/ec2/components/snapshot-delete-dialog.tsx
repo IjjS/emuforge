@@ -4,17 +4,26 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { ConfirmDialog } from '../../../components/confirm-dialog';
 import { DialogRefusal } from '../../../components/dialog-refusal';
 import type { FlashItem } from '../../../components/page-flash';
-import { ValueText } from '../../../components/value-text';
+import { ValueText, type ValueKind } from '../../../components/value-text';
+import type { Snapshot } from '../snapshot-api';
+import { volumeSizeText } from '../volume-format';
 
 interface SnapshotDeleteDialogProps {
-  id: string;
+  snapshot: Snapshot;
   pending: boolean;
   failure: FlashItem | undefined;
   onConfirm: () => void;
   onDismiss: () => void;
 }
 
-export function SnapshotDeleteDialog({ id, pending, failure, onConfirm, onDismiss }: SnapshotDeleteDialogProps) {
+export function SnapshotDeleteDialog({ snapshot, pending, failure, onConfirm, onDismiss }: SnapshotDeleteDialogProps) {
+  const { id, volumeId, size, description } = snapshot;
+  // What tells this snapshot from another, each only when the emulator returned it.
+  const details: { label: string; kind: ValueKind; value: string | undefined }[] = [
+    { label: 'Description', kind: 'text', value: description },
+    { label: 'Size', kind: 'fixed', value: volumeSizeText(size) },
+    { label: 'Source volume ID', kind: 'name', value: volumeId },
+  ];
   return (
     <ConfirmDialog
       visible
@@ -22,6 +31,14 @@ export function SnapshotDeleteDialog({ id, pending, failure, onConfirm, onDismis
       body={
         <>
           <ValueText kind="name" value={id} /> is deleted from the local emulator. This cannot be undone.
+          {details.map(
+            ({ label, kind, value }) =>
+              value !== undefined && (
+                <Box key={label} variant="span" display="block" margin={{ top: 'xxs' }}>
+                  {label}: <ValueText kind={kind} value={value} />
+                </Box>
+              ),
+          )}
           {failure !== undefined && (
             <Box variant="span" display="block" margin={{ top: 's' }}>
               <DialogRefusal as="span" occurrence={failure}>
