@@ -1,21 +1,30 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useState } from 'react';
 
+import type { RequestFailure } from '../../../../../lib/aws/request';
+import type { AreaConnection } from '../../components/emulator-line';
 import {
   DESCRIBE_SECURITY_GROUPS,
   listSecurityGroupChoices,
   type SecurityGroupChoice,
 } from '../../components/security-group-choices';
 import type { ChoiceSource } from '../../components/use-paged-choices';
-import { noEndpoint, type TokenPage } from '../../components/use-token-listing';
+import { failureOf, noEndpoint, type TokenPage } from '../../components/use-token-listing';
 import {
   DESCRIBE_AVAILABILITY_ZONES,
   listAvailabilityZoneDetails,
   type AvailabilityZone,
 } from '../../lib/ec2-availability-zones';
-import { NETWORK_CHOICE_OPERATIONS, type ChoicePage } from '../../lib/ec2-network-choices';
-import { CHOICE_OPERATIONS, listInstanceTypeChoices, type InstanceTypeChoice } from './choices-api';
+import { NETWORK_CHOICE_OPERATIONS, type ChoicePage, type VpcChoice } from '../../lib/ec2-network-choices';
+import {
+  CHOICE_OPERATIONS,
+  getDefaultVpc,
+  listInstanceTypeChoices,
+  listInstanceTypeOfferings,
+  type InstanceTypeChoice,
+} from './choices-api';
 import { instanceTypeChoices } from './choices-queries';
+import { unavailableRead, type UnavailableRead } from './components/ec2-read-unavailable';
 import { instanceProfileChoices, type InstanceProfileChoice } from './instance-profile-choices';
 import { KEY_PAIR_OPERATIONS, listKeyPairs, type KeyPair } from './key-pair-api';
 import { EC2_KEYS } from './queries';
@@ -122,6 +131,84 @@ export function templateGroupChoices(
       tokenPage(await listSecurityGroupChoices(at, { vpcId, ...(text === '' ? {} : { name: text }) }, token, signal)),
     optionOf: (group) => ({ value: group.id, label: group.name ?? group.id, ...described(group.id, group.vpcId) }),
   };
+}
+
+let visits = 0;
+
+/** A read that decides what other fields of the form may hold. */
+export interface TemplateParent<T> {
+  /** The answer, only while it is current: absent while it is read, again or for another key, and after a failure. */
+  value: T | undefined;
+  pending: boolean;
+  failure: RequestFailure | undefined;
+  retry: () => void;
+}
+
+/**
+ * Reads what `key` names; nothing without a key. It is read again when a lost connection is back, as the emulator may
+ * have started anew. After a 501 the operation is not asked for again, for this key or another, until then.
+ */
+function useTemplateParent<T>(
+  { engineOrigin: endpoint, result }: AreaConnection,
+  operation: string,
+  key: readonly unknown[] | undefined,
+  read: (endpoint: string, signal: AbortSignal) => Promise<T>,
+): TemplateParent<T> {
+  const [visit] = useState(() => (visits += 1));
+  const [generation, setGeneration] = useState(0);
+  const [held, setHeld] = useState<{ endpoint: string | undefined; failure: UnavailableRead }>();
+  // Set while rendering, so no render shows an answer from before the loss as current.
+  const [lost, setLost] = useState(false);
+  if (!lost && result !== undefined && result.kind !== 'connected') setLost(true);
+  if (lost && result?.kind === 'connected') {
+    setLost(false);
+    setHeld(undefined);
+    setGeneration(generation + 1);
+  }
+  const retry = useCallback(() => setGeneration((current) => current + 1), []);
+
+  const unavailable = held !== undefined && held.endpoint === endpoint ? held.failure : undefined;
+  const query = useQuery({
+    queryKey: [...(key ?? EC2_KEYS.choices('template-parent')), operation, endpoint, visit, generation],
+    queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : read(endpoint, signal)),
+    enabled: endpoint !== undefined && key !== undefined && unavailable === undefined,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const answered = query.isError && !query.isFetching ? failureOf(query.error, operation) : undefined;
+  const lacking = unavailableRead(answered);
+  if (lacking !== undefined && unavailable === undefined) setHeld({ endpoint, failure: lacking });
+
+  if (key === undefined) return { value: undefined, pending: false, failure: undefined, retry };
+  const failure = unavailable ?? answered;
+  const value = failure === undefined && query.isSuccess && !query.isFetching ? query.data : undefined;
+  return { value, pending: failure === undefined && value === undefined, failure, retry };
+}
+
+/** The default VPC, whose groups the default network offers; `null` when the emulator has none. */
+export function useTemplateDefaultVpc(connection: AreaConnection): TemplateParent<VpcChoice | null> {
+  return useTemplateParent(
+    connection,
+    CHOICE_OPERATIONS.describeVpcs,
+    EC2_KEYS.choices('template-default-vpc'),
+    async (endpoint, signal) => (await getDefaultVpc(endpoint, signal)) ?? null,
+  );
+}
+
+/** The instance types offered in `zone`; nothing is read without one. */
+export function useTemplateOfferings(
+  connection: AreaConnection,
+  zone: string | undefined,
+): TemplateParent<ReadonlySet<string>> {
+  return useTemplateParent(
+    connection,
+    CHOICE_OPERATIONS.describeInstanceTypeOfferings,
+    zone === undefined ? undefined : EC2_KEYS.choices('template-offerings', zone),
+    (endpoint, signal) => (zone === undefined ? noEndpoint() : listInstanceTypeOfferings(endpoint, zone, signal)),
+  );
 }
 
 /** Creates a launch template; every view of launch templates reads again afterwards. */

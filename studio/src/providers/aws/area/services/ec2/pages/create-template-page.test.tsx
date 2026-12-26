@@ -1,7 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { act, render, waitFor } from '@testing-library/react';
+import { createContext, useContext, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
@@ -95,6 +95,17 @@ const connection: AreaConnection = {
   result: { kind: 'connected', checkedAt: 0, emulator: { port: 9331, endpoint: 'https://127.0.0.1:9331' } },
 };
 
+const NOT_STARTED: AreaConnection = {
+  engineOrigin: ENDPOINT,
+  result: {
+    kind: 'emulator-unreachable',
+    reason: 'not_started',
+    message: 'No emulator listens there',
+    checkedAt: 0,
+    emulator: { port: 9331, endpoint: 'https://127.0.0.1:9331' },
+  },
+};
+
 const INTEL = { id: 'ami-intel', name: 'al2023-x86', architecture: 'x86_64' };
 const ARM = { id: 'ami-arm', name: 'al2023-arm', architecture: 'arm64' };
 const T3: InstanceTypeChoice = { type: 't3.micro', architectures: ['x86_64'], vcpus: 2, memoryMiB: 1024 };
@@ -125,6 +136,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const Connection = createContext(connection);
+
 function Area() {
   const { pathname } = useLocation();
   const [visit, setVisit] = useState({ pathname, count: 0 });
@@ -135,21 +148,32 @@ function Area() {
       onPageTitle={() => undefined}
       onContentTarget={() => undefined}
       routeChanges={visit.count}
-      connection={connection}
+      connection={useContext(Connection)}
     />
   );
 }
 
-async function open() {
+async function openPage() {
   const router = createMemoryRouter([{ path: '/aws/*', element: <Area /> }], { initialEntries: [`${LIST}/create`] });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+  const client = new QueryClient();
+  const tree = (at: AreaConnection) => (
+    <Connection value={at}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Connection>
   );
+  const view = render(tree(connection));
   await waitFor(() => expect(page.findForm()).not.toBeNull());
-  return router;
+  /** The emulator stops and is found again, so what it holds may be new. */
+  const reconnect = () => {
+    view.rerender(tree(NOT_STARTED));
+    view.rerender(tree(connection));
+  };
+  return { router, reconnect };
 }
+
+const open = async () => (await openPage()).router;
 
 function field(label: string, index = 0) {
   const found = page.findAllFormFields().filter((each) => text(each.findLabel()?.getElement()) === label)[index];
@@ -213,10 +237,33 @@ function set(label: string, value: string) {
   act(() => chooser(label).selectOptionByValue(value));
 }
 
+/** The one button at the end of a choice's list, there while more can be read. */
+const moreButton = (label: string) => chooser(label).findDropdownFooter()?.findButton() ?? null;
+
 function loadMore(label: string) {
-  const list = chooser(label).findDropdown().getElement();
-  act(() => within(list).getByText('Load more').click());
+  const more = present(moreButton(label), `${label} further page`);
+  expect(text(more.getElement())).toBe('Load more');
+  act(() => more.click());
 }
+
+const chosenGroups = () =>
+  present(wrapped(GROUPS).findMultiselect(), GROUPS)
+    .findTokens()
+    .map((token) => text(token.findLabel().getElement()));
+
+function section(title: 'Instance' | 'Network') {
+  const found = page.findAllContainers().find((each) => text(each.findHeader()?.getElement()) === title);
+  return present(found, `${title} section`).findContent();
+}
+const statuses = (title: 'Instance' | 'Network') =>
+  section(title)
+    .findAllStatusIndicators()
+    .map((each) => text(each.getElement()));
+/** Retry of the section's parent read, its only button outside the choices. */
+const parentRetry = (title: 'Instance' | 'Network') =>
+  section(title)
+    .findAllButtons()
+    .find((each) => text(each.getElement()) === 'Retry');
 
 function find(label: string, typed: string) {
   act(() => present(chooser(label).findFilteringInput(), 'filter').setInputValue(typed));
@@ -231,6 +278,11 @@ const TARGETS: readonly TagTarget[] = ['template', 'instance', 'volume'];
 function tagRows(target: TagTarget) {
   return present(page.findAllAttributeEditors()[TARGETS.indexOf(target)], `${target} tags`);
 }
+
+const tagErrors = (target: TagTarget) =>
+  tagRows(target)
+    .findRows()
+    .map((row) => text(row.findField(1)?.findError()?.getElement()));
 
 function addTag(target: TagTarget, key: string, value: string) {
   act(() => tagRows(target).findAddButton().click());
@@ -274,6 +326,9 @@ async function submitted(): Promise<Omit<NewLaunchTemplate, 'name' | 'imageId'>>
   return rest;
 }
 
+const lacking = (operation: string) => new RequestError({ kind: 'not-implemented', operation });
+const notImplemented = (operation: string) => `The emulator answered 501 Not Implemented for ${operation}`;
+
 const groupsOf = (vpcId = 'vpc-default') => [
   { id: `sg-web-${vpcId}`, name: 'web', vpcId },
   { id: `sg-db-${vpcId}`, name: 'db', vpcId },
@@ -298,6 +353,9 @@ const FAILURES: [string, RequestFailure, string][] = [
   ],
   ['a 501', { kind: 'not-implemented', operation: 'Op' }, '501 Not Implemented for Op'],
 ];
+
+/** What a later request may answer otherwise; a 501 is none of it. */
+const RECOVERABLE = FAILURES.filter(([, { kind }]) => kind !== 'not-implemented');
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -377,13 +435,13 @@ describe('checks before sending', () => {
     for (const target of TARGETS) {
       addTag(target, '', 'value');
       submit();
-      expect(text(tagRows(target).getElement())).toContain('Enter a key.');
+      expect(tagErrors(target)).toContain('Enter a key.');
       const key = present(tagRows(target).findRow(1)?.findField(1)?.findControl()?.findInput(), 'key');
       expect(key.findNativeInput().getElement()).toHaveFocus();
       act(() => key.setInputValue('env'));
       addTag(target, 'env', '');
       submit();
-      expect(text(tagRows(target).getElement())).toContain('This key is already used.');
+      expect(tagErrors(target)).toContain('This key is already used.');
       act(() => tagRows(target).findRow(2)?.findRemoveButton()?.click());
     }
     expect(createLaunchTemplate).not.toHaveBeenCalled();
@@ -507,10 +565,57 @@ describe('the image and the instance type', () => {
     const content = () => text(page.findForm()?.findContent()?.getElement());
     await waitFor(() => expect(content()).toContain('Broken: <b>gone</b>'));
     expect(sendable()).toBe(false);
-    act(() => within(document.body).getByText('Retry').click());
+    act(() => present(parentRetry('Instance'), 'Retry').click());
     await waitFor(() => expect(sendable()).toBe(true));
     expect(content()).not.toContain('Broken');
     await expect(submitted()).resolves.toEqual({ instanceType: T3.type, zone: ZONE_A.name });
+  });
+
+  it.each(RECOVERABLE)('shows %s of a zone’s types with a Retry', async (_name, failure, reason) => {
+    vi.mocked(listInstanceTypeOfferings).mockRejectedValueOnce(new RequestError(failure));
+    await open();
+    await choose(IMAGE, INTEL.id);
+    await choose(ZONE, ZONE_A.name);
+    await waitFor(() => expect(text(section('Instance').getElement())).toContain(reason));
+    act(() => present(parentRetry('Instance'), 'Retry').click());
+    await openOn(TYPE, T3.type);
+    expect(parentRetry('Instance')).toBeUndefined();
+    expect(listInstanceTypeOfferings).toHaveBeenCalledTimes(2);
+  });
+
+  it('names DescribeInstanceTypeOfferings answered 501 and asks for it no more, whatever the zone', async () => {
+    vi.mocked(listInstanceTypeOfferings).mockRejectedValue(lacking('DescribeInstanceTypeOfferings'));
+    const { reconnect } = await openPage();
+    await fillRequired();
+    await choose(TYPE, T3.type);
+    for (const { name } of [ZONE_A, ZONE_B]) {
+      await choose(ZONE, name);
+      await waitFor(() => expect(statuses('Instance')).toEqual(['Not implemented by the emulator']));
+      expect(text(section('Instance').getElement())).toContain(notImplemented('DescribeInstanceTypeOfferings'));
+      expect(parentRetry('Instance')).toBeUndefined();
+      expect(shown(TYPE)).toContain(T3.type);
+      expect(sendable()).toBe(false);
+    }
+    expect(listInstanceTypeOfferings).toHaveBeenCalledExactlyOnceWith(ENDPOINT, ZONE_A.name, signal);
+
+    vi.mocked(listInstanceTypeOfferings).mockResolvedValue(new Set([T3.type]));
+    reconnect();
+    await waitFor(() => expect(sendable()).toBe(true));
+    expect(statuses('Instance')).toEqual([]);
+    expect(listInstanceTypeOfferings).toHaveBeenCalledTimes(2);
+    await expect(submitted()).resolves.toEqual({ instanceType: T3.type, zone: ZONE_B.name });
+  });
+
+  it('can leave the type to the emulator when a zone’s types are unavailable', async () => {
+    vi.mocked(listInstanceTypeOfferings).mockRejectedValue(lacking('DescribeInstanceTypeOfferings'));
+    await open();
+    await fillRequired();
+    await choose(TYPE, T3.type);
+    await choose(ZONE, ZONE_A.name);
+    await waitFor(() => expect(statuses('Instance')).toEqual(['Not implemented by the emulator']));
+    await choose(TYPE, '');
+    await expect(submitted()).resolves.toEqual({ zone: ZONE_A.name });
+    expect(listInstanceTypeOfferings).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -534,11 +639,11 @@ describe('the image and the instance type', () => {
       find(TYPE, typed);
       await waitFor(() => expect(listInstanceTypeChoices).toHaveBeenLastCalledWith(ENDPOINT, typed, undefined, signal));
     }
-    await waitFor(() => expect(dropdown(TYPE)).toContain('Load more'));
+    await waitFor(() => expect(moreButton(TYPE)).not.toBeNull());
     expect(offered(TYPE)).toEqual(['one']);
     loadMore(TYPE);
     await waitFor(() => expect(offered(TYPE)).toEqual(['one', 'three']));
-    expect(dropdown(TYPE)).not.toContain('Load more');
+    expect(moreButton(TYPE)).toBeNull();
     expect(
       vi
         .mocked(listInstanceTypeChoices)
@@ -593,10 +698,126 @@ describe('the network', () => {
     await open();
     const content = () => text(page.findForm()?.findContent()?.getElement());
     await waitFor(() => expect(content()).toContain('Broken: <b>gone</b>'));
-    act(() => within(document.body).getByText('Retry').click());
+    act(() => present(parentRetry('Network'), 'Retry').click());
     await waitFor(() => expect(content()).toContain('No default VPC found. Choose a subnet to use another VPC.'));
     expect(content()).not.toContain(GROUPS);
     expect(listSecurityGroupChoices).not.toHaveBeenCalled();
+  });
+
+  it.each(RECOVERABLE)('shows %s of the default VPC with a Retry', async (_name, failure, reason) => {
+    vi.mocked(getDefaultVpc).mockRejectedValueOnce(new RequestError(failure));
+    await open();
+    await waitFor(() => expect(text(section('Network').getElement())).toContain(reason));
+    act(() => present(parentRetry('Network'), 'Retry').click());
+    await openOn(GROUPS, 'sg-web-vpc-default');
+    expect(parentRetry('Network')).toBeUndefined();
+    expect(getDefaultVpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('names DescribeVpcs answered 501 for the default VPC and asks for it no more', async () => {
+    vi.mocked(getDefaultVpc).mockRejectedValue(lacking('DescribeVpcs'));
+    const { reconnect } = await openPage();
+    await waitFor(() => expect(statuses('Network')).toEqual(['Not implemented by the emulator']));
+    expect(text(section('Network').getElement())).toContain(notImplemented('DescribeVpcs'));
+    expect(parentRetry('Network')).toBeUndefined();
+    expand(GROUPS);
+    await waitFor(() => expect(dropdown(GROUPS)).toContain('Security groups unavailable'));
+    expect(chooser(GROUPS).findErrorRecoveryButton()).toBeNull();
+    collapse(GROUPS);
+    network('subnet');
+    network('default');
+    expect(statuses('Network')).toEqual(['Not implemented by the emulator']);
+    expect(getDefaultVpc).toHaveBeenCalledTimes(1);
+    expect(listSecurityGroupChoices).not.toHaveBeenCalled();
+
+    vi.mocked(getDefaultVpc).mockResolvedValue({ id: 'vpc-default', isDefault: true });
+    reconnect();
+    await openOn(GROUPS, 'sg-web-vpc-default');
+    expect(getDefaultVpc).toHaveBeenCalledTimes(2);
+  });
+
+  /** A filled form with a group of the default VPC, whose next read waits for the case's answer. */
+  async function rereadWithGroup() {
+    const next = deferred<Awaited<ReturnType<typeof getDefaultVpc>>>();
+    const { reconnect } = await openPage();
+    await fillRequired();
+    await chooseGroups('sg-web-vpc-default');
+    expect(sendable()).toBe(true);
+    vi.mocked(getDefaultVpc).mockReturnValueOnce(next.promise);
+    reconnect();
+    expect(sendable()).toBe(false);
+    expect(text(field(GROUPS).getElement())).toContain('Loading the default VPC');
+    expect(chosenGroups()).toEqual(['web']);
+    submit();
+    act(() => page.findForm()?.getElement().closest('form')?.requestSubmit());
+    expect(createLaunchTemplate).not.toHaveBeenCalled();
+    return next;
+  }
+  const CLEARED = 'The chosen security groups were cleared because the default VPC changed.';
+
+  it('holds a chosen group while the default VPC is read again, and keeps it in the same VPC', async () => {
+    const next = await rereadWithGroup();
+    await act(async () => next.resolve({ id: 'vpc-default', isDefault: true }));
+    await waitFor(() => expect(sendable()).toBe(true));
+    expect(chosenGroups()).toEqual(['web']);
+    await expect(submitted()).resolves.toEqual({ securityGroupIds: ['sg-web-vpc-default'] });
+  });
+
+  it('clears a chosen group of an earlier default VPC and offers the new one’s', async () => {
+    const next = await rereadWithGroup();
+    await act(async () => next.resolve({ id: 'vpc-new', isDefault: true }));
+    await waitFor(() => expect(sendable()).toBe(true));
+    expect(chosenGroups()).toEqual([]);
+    expect(text(field(GROUPS).findWarning()?.getElement())).toContain(CLEARED);
+    await chooseGroups('sg-db-vpc-new');
+    expect(field(GROUPS).findWarning()).toBeNull();
+    await expect(submitted()).resolves.toEqual({ securityGroupIds: ['sg-db-vpc-new'] });
+  });
+
+  it('clears a chosen group when the emulator no longer has a default VPC', async () => {
+    const next = await rereadWithGroup();
+    await act(async () => next.resolve(undefined));
+    await waitFor(() =>
+      expect(statuses('Network')).toEqual(['No default VPC found. Choose a subnet to use another VPC.']),
+    );
+    expect(text(section('Network').getElement())).toContain(CLEARED);
+    await expect(submitted()).resolves.toEqual({});
+  });
+
+  it.each([
+    ['a refusal, until Retry', present(RECOVERABLE[0], 'failure')[1]],
+    ['a 501, until the group is removed', { kind: 'not-implemented', operation: 'DescribeVpcs' } as const],
+  ])('holds a chosen group after the default VPC’s read ends in %s', async (_name, failure) => {
+    const next = await rereadWithGroup();
+    await act(async () => next.reject(new RequestError(failure)));
+    const unchecked = 'These groups can’t be checked against the default VPC.';
+    // The wrapper's warning finder marks the DOM, which would start the wait again at once.
+    await waitFor(() => expect(text(field(GROUPS).getElement())).toContain(unchecked));
+    expect(text(field(GROUPS).findWarning()?.getElement())).toContain(unchecked);
+    expect(chosenGroups()).toEqual(['web']);
+    expect(sendable()).toBe(false);
+    submit();
+    expect(createLaunchTemplate).not.toHaveBeenCalled();
+    if (failure.kind === 'not-implemented') {
+      expect(parentRetry('Network')).toBeUndefined();
+      act(() => present(wrapped(GROUPS).findMultiselect(), GROUPS).findToken(1)?.findDismiss().click());
+      expect(chosenGroups()).toEqual([]);
+      await expect(submitted()).resolves.toEqual({});
+      expect(getDefaultVpc).toHaveBeenCalledTimes(2);
+    } else {
+      act(() => present(parentRetry('Network'), 'Retry').click());
+      await waitFor(() => expect(sendable()).toBe(true));
+      await expect(submitted()).resolves.toEqual({ securityGroupIds: ['sg-web-vpc-default'] });
+    }
+  });
+
+  it('holds nothing for the default network’s group while a subnet is chosen instead', async () => {
+    await rereadWithGroup();
+    network('subnet');
+    await choose(VPC, 'vpc-1');
+    await choose(SUBNET, 'subnet-vpc-1');
+    await waitFor(() => expect(sendable()).toBe(true));
+    await expect(submitted()).resolves.toEqual({ networkInterface: { subnetId: 'subnet-vpc-1' } });
   });
 
   it('needs a VPC and then its subnet, and clears both children when the VPC changes', async () => {
@@ -639,7 +860,7 @@ describe('the network', () => {
     await waitFor(() => expect(option(VPC, 'vpc-2')).not.toBeNull());
     act(() => chooser(VPC).selectOptionByValue('vpc-2'));
     expect(shown(SUBNET)).toContain('Choose a subnet');
-    expect(text(wrapped(GROUPS).getElement())).not.toContain('Remove');
+    expect(chosenGroups()).toEqual([]);
     expect(createLaunchTemplate).not.toHaveBeenCalled();
     await choose(SUBNET, 'subnet-a-vpc-2');
     expect(vi.mocked(listTemplateVpcs).mock.calls).toEqual([
@@ -849,6 +1070,9 @@ describe('the settings sent', () => {
 const SOURCES: {
   label: string;
   things: string;
+  operation: string;
+  /** Another value of what the choice depends on. */
+  changeParent?: () => Promise<void>;
   reach?: () => Promise<void>;
   read: () => Mock;
   empty: unknown;
@@ -857,6 +1081,7 @@ const SOURCES: {
   {
     label: IMAGE,
     things: 'images',
+    operation: 'DescribeImages',
     read: () => vi.mocked(listImageChoices) as Mock,
     empty: { choices: [] },
     answer: (id) => ({ choices: [{ id }] }),
@@ -864,14 +1089,17 @@ const SOURCES: {
   {
     label: TYPE,
     things: 'instance types',
+    operation: 'DescribeInstanceTypes',
+    changeParent: () => choose(IMAGE, ARM.id),
     reach: () => choose(IMAGE, INTEL.id),
     read: () => vi.mocked(listInstanceTypeChoices) as Mock,
     empty: { choices: [] },
-    answer: (type) => ({ choices: [{ type, architectures: ['x86_64'] }] }),
+    answer: (type) => ({ choices: [{ type, architectures: ['x86_64', 'arm64'] }] }),
   },
   {
     label: KEY_PAIR,
     things: 'key pairs',
+    operation: 'DescribeKeyPairs',
     read: () => vi.mocked(listKeyPairs) as Mock,
     empty: [],
     answer: (name) => [{ name }],
@@ -879,6 +1107,7 @@ const SOURCES: {
   {
     label: PROFILES,
     things: 'instance profiles',
+    operation: 'ListInstanceProfiles',
     read: () => readProfiles,
     empty: { items: [] },
     answer: (name) => ({ items: [{ name, arn: 'arn', roleCount: 0 }] }),
@@ -886,6 +1115,7 @@ const SOURCES: {
   {
     label: ZONE,
     things: 'Availability Zones',
+    operation: 'DescribeAvailabilityZones',
     read: () => vi.mocked(listAvailabilityZoneDetails) as Mock,
     empty: [],
     answer: (name) => [{ name }],
@@ -893,6 +1123,20 @@ const SOURCES: {
   {
     label: GROUPS,
     things: 'security groups',
+    operation: 'DescribeSecurityGroups',
+    read: () => vi.mocked(listSecurityGroupChoices) as Mock,
+    empty: { choices: [] },
+    answer: (id) => ({ choices: [{ id }] }),
+  },
+  {
+    label: GROUPS,
+    things: 'security groups',
+    operation: 'DescribeSecurityGroups',
+    reach: async () => {
+      network('subnet');
+      await choose(VPC, 'vpc-1');
+    },
+    changeParent: () => choose(VPC, 'vpc-2'),
     read: () => vi.mocked(listSecurityGroupChoices) as Mock,
     empty: { choices: [] },
     answer: (id) => ({ choices: [{ id }] }),
@@ -900,6 +1144,7 @@ const SOURCES: {
   {
     label: VPC,
     things: 'VPCs',
+    operation: 'DescribeVpcs',
     reach: async () => network('subnet'),
     read: () => vi.mocked(listTemplateVpcs) as Mock,
     empty: { choices: [] },
@@ -908,6 +1153,8 @@ const SOURCES: {
   {
     label: SUBNET,
     things: 'subnets',
+    operation: 'DescribeSubnets',
+    changeParent: () => choose(VPC, 'vpc-2'),
     reach: async () => {
       network('subnet');
       await choose(VPC, 'vpc-1');
@@ -946,7 +1193,7 @@ describe('each choice', () => {
       expect(option(label, 'made-outside')).not.toBeNull();
       collapse(label);
 
-      for (const [, failure, reason] of FAILURES) {
+      for (const [, failure, reason] of RECOVERABLE) {
         read().mockRejectedValueOnce(new RequestError(failure)).mockResolvedValueOnce(answer('<b>after</b>'));
         expand(label);
         await waitFor(() => expect(dropdown(label)).toContain(reason));
@@ -955,6 +1202,50 @@ describe('each choice', () => {
         expect(text(option(label, '<b>after</b>')?.getElement())).toContain('<b>after</b>');
         collapse(label);
       }
+    },
+  );
+
+  it.each(SOURCES)(
+    '$label names $operation answered 501 and asks for it no more',
+    async ({ label, operation, reach, changeParent, read, answer }) => {
+      const { reconnect } = await openPage();
+      await waitFor(() => expect(text(field(GROUPS).getElement())).not.toContain('Loading the default VPC'));
+      await reach?.();
+      read().mockReset().mockRejectedValue(lacking(operation));
+      const close = () =>
+        act(async () => {
+          chooser(label).closeDropdown();
+          await Promise.resolve();
+        });
+      const expectUnavailable = async () => {
+        await waitFor(() => expect(dropdown(label)).toContain(`${notImplemented(operation)}.`));
+        expect(chooser(label).findErrorRecoveryButton()).toBeNull();
+        expect(moreButton(label)).toBeNull();
+      };
+      expand(label);
+      await expectUnavailable();
+      await close();
+      const states = wrapped(label)
+        .findAllStatusIndicators()
+        .map((each) => text(each.getElement()));
+      expect(states).toContain('Not implemented by the emulator');
+      expect(text(field(label).getElement())).toContain(notImplemented(operation));
+      expand(label);
+      await expectUnavailable();
+      await close();
+      if (changeParent !== undefined) {
+        await changeParent();
+        expand(label);
+        await expectUnavailable();
+        await close();
+      }
+      expect(read()).toHaveBeenCalledTimes(1);
+
+      read().mockResolvedValue(answer('back'));
+      reconnect();
+      await waitFor(() => expect(text(field(label).getElement())).not.toContain('Loading the default VPC'));
+      await openOn(label, 'back');
+      expect(read()).toHaveBeenCalledTimes(2);
     },
   );
 });
@@ -998,6 +1289,42 @@ describe('the result', () => {
     expect(createLaunchTemplate).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['at once', 'after the result is shown'])(
+    'keeps the ID and the warning of a profile that is gone at submission when the list answers %s',
+    async (timing) => {
+      let profiles = [PROFILE];
+      readProfiles.mockImplementation(async () => ({ items: profiles }));
+      vi.mocked(createLaunchTemplate).mockImplementation(async (_at, { instanceProfileName: name }) => ({
+        id: ID,
+        warnings: profiles.some((held) => held.name === name)
+          ? []
+          : [{ code: 'Missing.Profile', message: `The profile ${String(name)} does not exist.` }],
+      }));
+      const read = deferred<{ items: LaunchTemplate[] }>();
+      vi.mocked(listLaunchTemplates).mockReturnValue(read.promise);
+      if (timing === 'at once') read.resolve({ items: [SAVED] });
+      const router = await open();
+      await fillRequired();
+      await choose(TYPE, T3.type);
+      await choose(PROFILES, PROFILE.name);
+      profiles = [];
+      submit();
+      await waitFor(() => expect(flashText('success')).toEqual([CREATED]));
+      const warning = ['Missing.Profile: The profile app does not exist.'];
+      expect(flashText('warning')).toEqual(warning);
+      expect(createLaunchTemplate).toHaveBeenCalledExactlyOnceWith(
+        ENDPOINT,
+        { name: 'web', imageId: INTEL.id, instanceType: T3.type, instanceProfileName: PROFILE.name },
+        signal,
+      );
+      await act(async () => read.resolve({ items: [SAVED] }));
+      await waitFor(() => expect(text(page.findTable()?.getElement())).toContain(ID));
+      expect(router.state.location.pathname).toBe(LIST);
+      expect(flashText('success')).toEqual([CREATED]);
+      expect(flashText('warning')).toEqual(warning);
+    },
+  );
+
   it('offers the new template when the choice on Launch instance is opened again', async () => {
     let held: LaunchTemplate[] = [{ id: 'lt-old', name: 'old', tags: [] }];
     vi.mocked(listLaunchTemplates).mockImplementation(async () => ({ items: held }));
@@ -1030,7 +1357,14 @@ describe('the result', () => {
       { kind: 'other', operation: 'CreateLaunchTemplate', code: 'AlreadyExists', message: 'web <b>exists</b>' },
       ['Create launch template failed', 'AlreadyExists: web <b>exists</b>'],
     ],
-    ...FAILURES.slice(1).map(([name, failure, reason]) => [name, failure, [reason]] as const),
+    ...FAILURES.slice(1).map(
+      ([name, failure, reason]) =>
+        [
+          name,
+          { ...failure, operation: 'CreateLaunchTemplate' },
+          [reason.replace(/\bOp\b/, 'CreateLaunchTemplate')],
+        ] as const,
+    ),
   ] as [string, RequestFailure, string[]][])('keeps what was entered after %s', async (_name, failure, reasons) => {
     vi.mocked(createLaunchTemplate).mockRejectedValueOnce(new RequestError(failure));
     const router = await open();
@@ -1047,6 +1381,8 @@ describe('the result', () => {
     expect(shown('Purchasing option')).toContain('Spot');
     expect(tagRows('instance').findRows()).toHaveLength(1);
     expect(sendable()).toBe(failure.kind !== 'not-implemented');
+    expect(createLaunchTemplate).toHaveBeenCalledTimes(1);
+    if (failure.kind === 'not-implemented') submit();
     expect(createLaunchTemplate).toHaveBeenCalledTimes(1);
   });
 });

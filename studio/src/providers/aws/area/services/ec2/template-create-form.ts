@@ -46,6 +46,8 @@ export interface TemplateForm extends FixedSettings {
   network: NetworkMode;
   zone: AvailabilityZone | undefined;
   defaultGroups: SecurityGroupChoice[];
+  /** The default VPC `defaultGroups` were chosen in; absent with no group chosen. */
+  defaultGroupsVpc: string | undefined;
   vpc: TemplateVpc | undefined;
   subnet: SubnetChoice | undefined;
   subnetGroups: SecurityGroupChoice[];
@@ -69,6 +71,7 @@ export const EMPTY_TEMPLATE: TemplateForm = {
   network: 'default',
   zone: undefined,
   defaultGroups: [],
+  defaultGroupsVpc: undefined,
   vpc: undefined,
   subnet: undefined,
   subnetGroups: [],
