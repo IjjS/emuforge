@@ -1,9 +1,11 @@
-import { useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { notifyManager, useQueryClient, type Query, type QueryKey } from '@tanstack/react-query';
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -29,6 +31,28 @@ export function useRefreshes(refreshes: number, refresh: () => void): void {
 export function useHeldAnswers(): (queryKey: QueryKey) => ReadonlySet<unknown> {
   const client = useQueryClient();
   return (queryKey) => new Set(client.getQueriesData({ queryKey }).map(([, answer]) => answer));
+}
+
+/** How often a read has settled, with an answer or a failure. A read that was dropped does not count. */
+const timesSettled = ({ state }: Query) => state.dataUpdateCount + state.errorUpdateCount;
+
+/**
+ * Whether a read under `queryKey` has settled since `mark` was last called, with a failure as well as an answer. A
+ * write marks the moment it is accepted, and what it answered is out of date once this is true.
+ */
+export function useSettledSince(queryKey: QueryKey): { settled: boolean; mark: () => void } {
+  const cache = useQueryClient().getQueryCache();
+  const [marked, setMarked] = useState<ReadonlyMap<string, number>>();
+  const settled = useSyncExternalStore(
+    useCallback((changed) => cache.subscribe(notifyManager.batchCalls(changed)), [cache]),
+    () =>
+      marked !== undefined &&
+      cache.findAll({ queryKey }).some((read) => timesSettled(read) > (marked.get(read.queryHash) ?? 0)),
+  );
+  return {
+    settled,
+    mark: () => setMarked(new Map(cache.findAll({ queryKey }).map((read) => [read.queryHash, timesSettled(read)]))),
+  };
 }
 
 /**

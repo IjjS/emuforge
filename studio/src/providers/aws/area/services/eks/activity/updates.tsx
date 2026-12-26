@@ -17,7 +17,7 @@ import { ChangeVersionDialog, type VersionChange } from './change-version';
 import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState } from './parts';
 import { CancellationFields, UpdateFields } from './update-detail';
 import { useUpdateReads, type UpdateRead } from './update-reads';
-import { UpdateRowStatus } from './update-row';
+import { StoppedUpdate, UpdateRowStatus } from './update-row';
 import {
   REVEAL_MARGIN,
   useHeldAnswers,
@@ -260,7 +260,10 @@ export function Updates({
               >
                 Selected update
               </Header>
-              {shown !== undefined && (
+              {shown?.failure !== undefined && shown.stopped !== undefined && (
+                <StoppedUpdate failure={shown.failure} operation={shown.stopped} connection={connection} />
+              )}
+              {shown !== undefined && shown.stopped === undefined && (
                 <RecordState
                   read={shown}
                   connection={connection}
