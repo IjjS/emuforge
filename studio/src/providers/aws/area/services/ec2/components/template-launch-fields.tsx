@@ -9,7 +9,6 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import type { ReactNode, Ref } from 'react';
 
-import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import { NONE } from '../format';
@@ -18,6 +17,7 @@ import type { DefaultTemplateVersion } from '../template-launch-api';
 import type { LaunchTemplate } from '../template-list-api';
 import { CREATE_TEMPLATE_PATH, CREATE_TEMPLATE_TITLE, TEMPLATES_WORD } from '../template-list-format';
 import { templateChoices } from '../template-list-queries';
+import { Ec2ReadSelect } from './ec2-read-choice';
 
 function DefaultVersion({ version }: { version: DefaultTemplateVersion }) {
   const { number, description, imageId, instanceType } = version;
@@ -73,7 +73,7 @@ export function TemplateLaunchFields({
             </Link>
           }
         >
-          <ChoiceSelect<LaunchTemplate>
+          <Ec2ReadSelect<LaunchTemplate>
             selectRef={selectRef}
             source={templateChoices(connection.engineOrigin)}
             connection={connection}
@@ -82,7 +82,8 @@ export function TemplateLaunchFields({
             invalid={errorText !== undefined}
             triggerVariant="option"
             value={template}
-            // The chosen template may have changed or gone since; its summary is read again with the choices.
+            // The chosen template may have changed or gone since; its summary is read again with the choices, unless
+            // the emulator lacks that read (`useDefaultTemplateVersion`).
             onOpen={version.refresh}
             onChange={(chosen) => {
               if (chosen !== undefined) onChange(chosen);

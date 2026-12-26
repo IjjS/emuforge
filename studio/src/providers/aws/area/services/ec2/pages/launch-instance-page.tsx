@@ -198,7 +198,7 @@ export function LaunchInstancePage({ connection }: ScreenPageProps) {
   const [mode, setMode] = useState<LaunchMode>('settings');
   const [template, setTemplate] = useState<LaunchTemplate>();
   const [templateUnavailable, setTemplateUnavailable] = useState(false);
-  const version = useDefaultTemplateVersion(engineOrigin, mode === 'template' ? template?.id : undefined);
+  const version = useDefaultTemplateVersion(connection, mode === 'template' ? template?.id : undefined);
   const [form, setForm] = useState<LaunchFormState>(START);
   const [tried, setTried] = useState(false);
   const [failure, setFailure] = useState<FlashItem>();

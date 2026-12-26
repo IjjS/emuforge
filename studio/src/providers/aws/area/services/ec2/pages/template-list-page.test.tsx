@@ -1,7 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -57,6 +57,16 @@ const connection: AreaConnection = {
   engineOrigin: ENDPOINT,
   result: { kind: 'connected', checkedAt: 0, emulator: { port: 9326, endpoint: 'https://127.0.0.1:9326' } },
 };
+const NOT_STARTED: AreaConnection = {
+  engineOrigin: ENDPOINT,
+  result: {
+    kind: 'emulator-unreachable',
+    reason: 'not_started',
+    message: 'No emulator listens there',
+    checkedAt: 0,
+    emulator: { port: 9326, endpoint: 'https://127.0.0.1:9326' },
+  },
+};
 const WEB: api.LaunchTemplate = {
   id: 'lt-web',
   name: 'web',
@@ -86,6 +96,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+const Connection = createContext(connection);
+
 function Area() {
   const { pathname } = useLocation();
   const [visit, setVisit] = useState({ path: pathname, count: 0 });
@@ -96,19 +108,23 @@ function Area() {
       onPageTitle={() => undefined}
       onContentTarget={() => undefined}
       routeChanges={visit.count}
-      connection={connection}
+      connection={useContext(Connection)}
     />
   );
 }
 
-function open() {
+function open(at = connection) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <Area /> }], { initialEntries: [PATH] });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+  const client = new QueryClient();
+  const tree = (now: AreaConnection) => (
+    <Connection value={now}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Connection>
   );
-  return router;
+  const view = render(tree(at));
+  return { router, connect: (now: AreaConnection) => view.rerender(tree(now)) };
 }
 
 const table = () => present(page.findTable(), 'launch template table');
@@ -123,7 +139,16 @@ const rowIds = () =>
       ),
     );
 const emptyText = () => text(table().findEmptySlot()?.getElement());
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+/** The empty slot's one button: Retry after a failure, else the way to the create form. */
+const emptyButton = () => present(table().findEmptySlot()?.findButton(), 'button of the empty list');
+
+const ACTIONS = ['Refresh', 'Delete launch template', 'Create launch template'] as const;
+function action(name: (typeof ACTIONS)[number]) {
+  const buttons = table().findHeaderSlot()?.findHeader()?.findActions()?.findAllButtons() ?? [];
+  const button = present(buttons[ACTIONS.indexOf(name)], name);
+  expect(button.getElement()).toHaveAccessibleName(name);
+  return button;
+}
 
 function pageButton(direction: 'next' | 'previous') {
   const pagination = present(table().findPagination(), 'pagination');
@@ -136,7 +161,7 @@ const deleteButton = () => present(dialog()?.findFooter()?.findAllButtons()[1], 
 async function openDelete(template: api.LaunchTemplate) {
   await waitFor(() => expect(rowIds()).toContain(template.id));
   fireEvent.click(present(table().findRowSelectionArea(rowIds().indexOf(template.id) + 1), 'row').getElement());
-  press('Delete launch template');
+  act(() => action('Delete launch template').click());
   await waitFor(() => expect(dialog()).toBeDefined());
   return present(dialog(), 'delete dialog');
 }
@@ -192,7 +217,7 @@ describe('launch template list', () => {
     vi.mocked(api.listLaunchTemplates).mockReturnValue(answer.promise);
     open();
     await waitFor(() => expect(text(table().findLoadingText()?.getElement())).toBe('Loading launch templates…'));
-    expect(screen.getByText('These launch templates are in your local emulator')).toBeVisible();
+    expect(page.findAlert()?.getElement()).toHaveTextContent('These launch templates are in your local emulator');
     await act(async () => answer.resolve({ items: [WEB] }));
     await waitFor(() => expect(rowIds()).toEqual(['lt-web']));
 
@@ -204,12 +229,13 @@ describe('launch template list', () => {
 
   it('opens the create form from the header and from the empty list', async () => {
     vi.mocked(api.listLaunchTemplates).mockResolvedValue({ items: [] });
-    const router = open();
+    const { router } = open();
     await waitFor(() => expect(emptyText()).toContain('No launch templates found.'));
-    const links = screen.getAllByRole('link', { name: 'Create launch template' });
-    expect(links).toHaveLength(2);
-    for (const link of links) expect(link).toHaveAttribute('href', `${PATH}/create`);
-    fireEvent.click(present(links[0], 'create link'));
+    for (const link of [action('Create launch template'), emptyButton()]) {
+      expect(link.getElement()).toHaveTextContent('Create launch template');
+      expect(link.getElement()).toHaveAttribute('href', `${PATH}/create`);
+    }
+    act(() => action('Create launch template').click());
     expect(await screen.findByRole('heading', { name: 'Create form' })).toBeVisible();
     expect(router.state.location.pathname).toBe(`${PATH}/create`);
   });
@@ -238,7 +264,7 @@ describe('launch template list', () => {
     open();
     await waitFor(() => expect(rowIds()).toEqual(['lt-web', 'lt-jobs']));
     vi.mocked(api.listLaunchTemplates).mockResolvedValue({ items: [JOBS] });
-    press('Refresh');
+    act(() => action('Refresh').click());
     await waitFor(() => expect(rowIds()).toEqual(['lt-jobs']));
   });
 
@@ -247,7 +273,7 @@ describe('launch template list', () => {
     vi.mocked(api.listLaunchTemplates)
       .mockReturnValueOnce(earlier.promise)
       .mockResolvedValue({ items: [JOBS] });
-    const router = open();
+    const { router } = open();
     await waitFor(() => expect(api.listLaunchTemplates).toHaveBeenCalledTimes(1));
     await act(() => router.navigate(`${PATH}/create`));
     await screen.findByRole('heading', { name: 'Create form' });
@@ -263,17 +289,67 @@ describe('launch template list', () => {
     await waitFor(() => {
       for (const word of words) expect(emptyText()).toContain(word);
     });
-    press('Retry');
+    expect(emptyButton().getElement()).toHaveTextContent('Retry');
+    act(() => emptyButton().click());
     await waitFor(() => expect(rowIds()).toEqual(['lt-web', 'lt-jobs']));
   });
 
-  it('names the operation the emulator does not implement', async () => {
-    vi.mocked(api.listLaunchTemplates).mockRejectedValue(
-      new RequestError({ kind: 'not-implemented', operation: 'DescribeLaunchTemplates' }),
-    );
+  const lacking = new RequestError({ kind: 'not-implemented', operation: 'DescribeLaunchTemplates' });
+
+  /** The 501 stays on the page with its operation, and no control of the list sends the read again. */
+  function expectNoMoreReads() {
+    const reads = vi.mocked(api.listLaunchTemplates).mock.calls.length;
+    const words = '501 Not Implemented for DescribeLaunchTemplates';
+    expect(emptyText()).toContain('Not implemented by the emulator');
+    expect(emptyText()).toContain(`The emulator answered ${words}, so Studio cannot show the launch template list.`);
+    expect(emptyButton().getElement()).toHaveTextContent('Retry');
+    for (const button of [emptyButton(), action('Refresh')]) {
+      expect(button.isDisabled()).toBe(true);
+      act(() => button.focus());
+      expect(button.findDisabledReason()?.getElement()).toHaveTextContent(words);
+      act(() => button.click());
+    }
+    for (const direction of ['previous', 'next'] as const) {
+      expect(pageButton(direction).getElement()).toHaveAttribute('aria-disabled', 'true');
+      act(() => pageButton(direction).click());
+    }
+    expect(api.listLaunchTemplates).toHaveBeenCalledTimes(reads);
+  }
+
+  it('names DescribeLaunchTemplates answered 501 and makes Refresh, Retry and the pages unavailable', async () => {
+    vi.mocked(api.listLaunchTemplates).mockRejectedValue(lacking);
     open();
     await waitFor(() => expect(emptyText()).toContain('Not implemented by the emulator'));
-    expect(emptyText()).toContain('DescribeLaunchTemplates');
+    expectNoMoreReads();
+    expect(api.listLaunchTemplates).toHaveBeenCalledOnce();
+    expect(action('Create launch template').isDisabled()).toBe(false);
+  });
+
+  it('does the same when a further page is answered 501', async () => {
+    vi.mocked(api.listLaunchTemplates)
+      .mockResolvedValueOnce({ items: [WEB], next: 'page-two' })
+      .mockRejectedValue(lacking);
+    open();
+    await waitFor(() => expect(rowIds()).toEqual(['lt-web']));
+    act(() => pageButton('next').click());
+    await waitFor(() => expect(emptyText()).toContain('Not implemented by the emulator'));
+    expectNoMoreReads();
+    expect(api.listLaunchTemplates).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not read a 501 again when the connection is first known, but does after a lost one', async () => {
+    vi.mocked(api.listLaunchTemplates).mockRejectedValue(lacking);
+    const { connect } = open({ engineOrigin: ENDPOINT, result: undefined });
+    await waitFor(() => expect(emptyText()).toContain('Not implemented by the emulator'));
+    connect(connection);
+    expectNoMoreReads();
+    expect(api.listLaunchTemplates).toHaveBeenCalledOnce();
+    vi.mocked(api.listLaunchTemplates).mockResolvedValue({ items: [JOBS] });
+    connect(NOT_STARTED);
+    expect(api.listLaunchTemplates).toHaveBeenCalledOnce();
+    connect(connection);
+    await waitFor(() => expect(rowIds()).toEqual(['lt-jobs']));
+    expect(action('Refresh').isDisabled()).toBe(false);
   });
 });
 
@@ -352,11 +428,15 @@ describe('deleting a launch template', () => {
     await waitFor(() => expect(flashes().join()).toContain('Not implemented by the emulator'));
     expect(flashes().join()).toContain('DeleteLaunchTemplate');
     expect(dialog()).toBeUndefined();
-    expect(screen.getByRole('button', { name: 'Delete launch template' })).toHaveAttribute('aria-disabled', 'true');
+    await waitFor(() => expect(rowIds()).toContain('lt-web'));
+    expect(action('Delete launch template').isDisabled()).toBe(true);
+    act(() => action('Delete launch template').click());
+    expect(dialog()).toBeUndefined();
+    expect(api.deleteLaunchTemplate).toHaveBeenCalledOnce();
   });
 
   it('leaves the deleted template out of the launch choices, with no preview of it', async () => {
-    const router = open();
+    const { router } = open();
     await openDelete(WEB);
     vi.mocked(api.listLaunchTemplates).mockResolvedValue({ items: [JOBS] });
     confirmWith('lt-web');
@@ -364,8 +444,10 @@ describe('deleting a launch template', () => {
     await waitFor(() => expect(rowIds()).toEqual(['lt-jobs']));
 
     await act(() => router.navigate('/aws/ec2/instances/launch'));
-    fireEvent.click(await screen.findByRole('radio', { name: 'Use a launch template' }));
-    expect(screen.queryByText('Version number')).not.toBeInTheDocument();
+    const template = () => page.findTiles()?.findInputByValue('template')?.getElement();
+    await waitFor(() => expect(template()).toBeDefined());
+    fireEvent.click(present(template(), 'template mode'));
+    expect(page.findForm()?.findContent()?.findKeyValuePairs()).toBeNull();
     const select = present(page.findSelect(), 'launch template choice');
     act(() => select.openDropdown());
     await waitFor(() => expect(select.findDropdown().findOptionByValue('lt-jobs')).not.toBeNull());
