@@ -1004,13 +1004,13 @@ export interface Published {
 
 /** The members `Publish` and an entry of `PublishBatch` share. */
 function messageInput(content: OutgoingContent) {
-  const attributes: Record<string, MessageAttributeValue> = {};
-  for (const { name, type, value } of content.attributes ?? []) {
-    attributes[name] = {
-      DataType: type,
-      ...(typeof value === 'string' ? { StringValue: value } : { BinaryValue: value }),
-    };
-  }
+  // `fromEntries` makes every name an own key; assigning `__proto__` would set the object's prototype instead.
+  const attributes = Object.fromEntries(
+    (content.attributes ?? []).map(({ name, type, value }): [string, MessageAttributeValue] => [
+      name,
+      { DataType: type, ...(typeof value === 'string' ? { StringValue: value } : { BinaryValue: value }) },
+    ]),
+  );
   return {
     Message: content.message,
     ...(content.structure === undefined ? {} : { MessageStructure: content.structure }),
