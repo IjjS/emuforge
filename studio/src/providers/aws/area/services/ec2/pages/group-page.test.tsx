@@ -12,10 +12,12 @@ import AwsArea from '../../../index';
 import { listGroupChoices, type GroupChoice } from '../choices-api';
 import * as api from '../group-api';
 import { MISSING_DETAILS } from '../rule-form';
+import { putResourceTag } from '../resource-tag-api';
 import { listManagedPrefixListChoices, type PrefixListChoice } from '../rule-choices-api';
 
 // S6 rendered inside the area's layout, with the calls of `group-api.ts` answered by the case (`group-api.test.ts`
-// proves the calls against a fake engine).
+// proves the calls against a fake engine). What "Tags" does as on the key pairs page is in
+// `resource-tag-pages.test.tsx`.
 
 vi.mock('../group-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../group-api')>();
@@ -33,6 +35,11 @@ vi.mock('../group-api', async (importOriginal) => {
 vi.mock('../choices-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../choices-api')>()),
   listGroupChoices: vi.fn(),
+}));
+
+vi.mock('../resource-tag-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../resource-tag-api')>()),
+  putResourceTag: vi.fn(),
 }));
 
 vi.mock('../rule-choices-api', async (importOriginal) => ({
@@ -416,7 +423,7 @@ describe("a security group's page", () => {
     expect(api.listSecurityGroupRules).toHaveBeenCalledOnce();
   });
 
-  const failures: [string, RequestFailure, RegExp, boolean?][] = [
+  const failures: [string, RequestFailure, RegExp][] = [
     ['access denied', { kind: 'access-denied', operation: 'DescribeSecurityGroups', message: 'no' }, /Access denied/],
     [
       'the emulator not answering',
@@ -433,13 +440,9 @@ describe("a security group's page", () => {
       { kind: 'other', operation: 'DescribeSecurityGroups', code: 'InternalError', message: 'broke' },
       /InternalError.*broke/,
     ],
-    ['not connected', { kind: 'other', operation: 'DescribeSecurityGroups', code: 'X' }, /Not started on port/, true],
   ];
-  for (const [kind, failure, shown, down] of failures) {
+  for (const [kind, failure, shown] of failures) {
     it(`a failed read of the group, ${kind} → its state with "Retry", which reads again`, async () => {
-      if (down === true) {
-        connection.value = { result: notStartedResult(), engineOrigin: ENGINE };
-      }
       vi.mocked(api.getSecurityGroup).mockRejectedValue(new RequestError(failure));
       rulesAre({});
       open(PATH);
@@ -454,6 +457,22 @@ describe("a security group's page", () => {
       expect(vi.mocked(api.getSecurityGroup).mock.calls.length).toBe(calls + 1);
     });
   }
+
+  it('a read while not connected → the reason and "Connection status", no "Retry"; connected again → read by itself', async () => {
+    connection.value = { result: notStartedResult(), engineOrigin: ENGINE };
+    vi.mocked(api.getSecurityGroup).mockRejectedValue(
+      new RequestError({ kind: 'other', operation: 'DescribeSecurityGroups', code: 'X' }),
+    );
+    rulesAre({});
+    open(PATH);
+    expect(await screen.findByText('The security group could not be read.')).toBeInTheDocument();
+    expect(text(document.body)).toMatch(/Not started on port/);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(isDisabled(screen.getByRole('button', { name: 'Refresh' }))).toBe(true);
+    groupIs({ found: true, group: GROUP });
+    connection.change(connectedResult());
+    expect(await screen.findByText('Security group details')).toBeInTheDocument();
+  });
 
   it('a failed read of the rules fails the "Rules" section alone, with its "Retry"', async () => {
     groupIs({ found: true, group: GROUP });
@@ -1393,6 +1412,75 @@ describe('"Edit rule" on a security group', () => {
       // The late answer asked for no further reading.
       expect([groupReads.length, ruleReads.length]).toEqual([1, 1]);
       expect(PAGE.findModal()).toBeNull();
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('"Tags" on a security group', () => {
+  const TAG = { key: 'env', value: 'dev' };
+  const NEW = { key: 'team', value: 'core' };
+  const SAVED = 'Tag team saved for sg-a.';
+  const tagged = (...tags: (typeof TAG)[]): api.GroupRead => ({ found: true, group: { ...GROUP, tags } });
+  const tagRows = () =>
+    within(screen.getByRole('table', { name: 'Tags' }))
+      .getAllByRole('rowheader')
+      .map((cell) => cell.querySelector('.aws-area-value')?.textContent);
+  const flash = () => text(PAGE.findFlashbar()?.getElement() as HTMLElement);
+
+  /** With a rule selected, adds the tag `team`. */
+  async function addTag() {
+    groupIs(tagged(TAG));
+    rulesAre({ 'sg-a|': { rules: [IN_RANGE] } });
+    vi.mocked(putResourceTag).mockResolvedValue(undefined);
+    open(PATH);
+    fireEvent.click(await screen.findByRole('radio', { name: 'sgr-1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Key'), { target: { value: NEW.key } });
+    fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: NEW.value } });
+    groupIs(tagged(TAG, NEW));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save tag' }));
+    await waitFor(() => expect(flash()).toBe(SAVED));
+  }
+
+  it('with a rule selected → the tag goes to the group, and the rule keeps its row, selection and actions', async () => {
+    await addTag();
+    expect(vi.mocked(putResourceTag).mock.calls.map((call) => call.slice(0, 3))).toEqual([[ENGINE, 'sg-a', NEW]]);
+    await waitFor(() => expect(tagRows()).toEqual(['env', 'team']));
+    expect(rows()).toEqual([ROW_RANGE]);
+    expect(screen.getByRole('radio', { name: 'sgr-1' })).toBeChecked();
+    for (const name of ['Edit rule', 'Delete rule']) expect(isDisabled(action(name))).toBe(false);
+  });
+
+  it.each(['group', 'rules'])(
+    'a "Refresh" after a save, the %s answering first → the tags, the rules and the result all stay',
+    async (first) => {
+      await addTag();
+      await waitFor(() => expect(tagRows()).toEqual(['env', 'team']));
+      const answers: Record<string, () => void> = {};
+      vi.mocked(api.getSecurityGroup).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answers['group'] = () => resolve(tagged(TAG, NEW));
+          }),
+      );
+      vi.mocked(api.listSecurityGroupRules).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answers['rules'] = () => resolve({ rules: [IN_RANGE] });
+          }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+      await waitFor(() => expect(Object.keys(answers)).toHaveLength(2));
+      for (const each of first === 'group' ? ['group', 'rules'] : ['rules', 'group']) {
+        act(() => answers[each]?.());
+        await settled();
+        expect(flash()).toBe(SAVED);
+      }
+      expect(tagRows()).toEqual(['env', 'team']);
+      expect(rows()).toEqual([ROW_RANGE]);
     },
   );
 });
