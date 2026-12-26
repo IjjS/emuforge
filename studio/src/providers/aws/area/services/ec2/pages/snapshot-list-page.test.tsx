@@ -44,6 +44,16 @@ const connected: AreaConnection = {
   engineOrigin: endpoint,
   result: { kind: 'connected', checkedAt: 0, emulator: { port: 9311, endpoint: 'https://127.0.0.1:9311' } },
 };
+const notStarted: AreaConnection = {
+  engineOrigin: endpoint,
+  result: {
+    kind: 'emulator-unreachable',
+    reason: 'not_started',
+    message: 'The emulator is not started.',
+    checkedAt: 1,
+    emulator: { port: 9311, endpoint: 'https://127.0.0.1:9311' },
+  },
+};
 const page = createWrapper(document.body);
 const first: Snapshot = {
   id: 'snap-first',
@@ -81,7 +91,7 @@ function ConnectedArea() {
   return <Area connection={useContext(Connection)} />;
 }
 
-function open() {
+function open(at = connected) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <ConnectedArea /> }], { initialEntries: [list] });
   const client = new QueryClient();
   const tree = (connection: AreaConnection) => (
@@ -91,7 +101,7 @@ function open() {
       </QueryClientProvider>
     </Connection>
   );
-  const view = render(tree(connected));
+  const view = render(tree(at));
   return { router, connect: (connection: AreaConnection) => view.rerender(tree(connection)) };
 }
 
@@ -318,6 +328,34 @@ describe('snapshot list', () => {
     expect(ids()).toEqual([second.id]);
   });
 
+  it('says the emulator is not started, with Retry and Connection status, and reads by itself once connected', async () => {
+    vi.mocked(listSnapshots).mockRejectedValue(
+      refusal({ kind: 'emulator-did-not-answer', operation: 'DescribeSnapshots', message: '' }),
+    );
+    const { connect } = open(notStarted);
+    await waitFor(() => expect(empty()?.getElement()).toHaveTextContent('Not started on port 9311'));
+    expect(empty()?.getElement()).toHaveTextContent('The snapshot list could not be read.');
+    expect(empty()?.findLink()?.getElement()).toHaveTextContent('Connection status');
+    expect(empty()?.findLink()?.getElement()).toHaveAttribute('href', '/');
+    expect(table().findLoadingText()).toBeNull();
+    act(() => empty()?.findButton()?.click());
+    await waitFor(() => expect(listSnapshots).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(empty()?.findButton()?.getElement()).toHaveTextContent('Retry'));
+    vi.mocked(listSnapshots).mockResolvedValue({ items: [second] });
+    connect(connected);
+    await expectIds([second.id]);
+  });
+
+  it('reads a list shown before the connection was lost again once connected again', async () => {
+    const { connect } = open();
+    await expectIds([first.id, second.id]);
+    connect(notStarted);
+    expect(ids()).toEqual([first.id, second.id]);
+    vi.mocked(listSnapshots).mockResolvedValue({ items: [] });
+    connect(connected);
+    await waitFor(() => expect(empty()?.getElement()).toHaveTextContent('No snapshots found.'));
+  });
+
   it.each<[string, RequestFailure, string[]]>([
     [
       'a refusal',
@@ -369,6 +407,22 @@ describe('delete snapshot', () => {
     await waitFor(() => expect(page.findModal()).toBeNull());
     expect(deleteSnapshot).not.toHaveBeenCalled();
     expect(ids()).toEqual([first.id, second.id]);
+  });
+
+  it('names the description, size and source volume of the snapshot, only those returned', async () => {
+    open();
+    await askToDelete(first.id);
+    const content = () => dialog().findContent().getElement();
+    expect(content()).toHaveTextContent('snap-first is deleted from the local emulator. This cannot be undone.');
+    expect(content()).toHaveTextContent('Description: <b>before</b> change');
+    expect(content()).toHaveTextContent('Size: 3 GiB');
+    expect(content()).toHaveTextContent('Source volume ID: vol-outside');
+    act(() => dialogAction('Cancel').click());
+    await waitFor(() => expect(page.findModal()).toBeNull());
+    await askToDelete(second.id);
+    for (const label of ['Description', 'Size', 'Source volume ID']) {
+      expect(content()).not.toHaveTextContent(label);
+    }
   });
 
   it.each(['at once', 'after the result is shown'])(
