@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffectEvent, useLayoutEffect, type ReactNode } from 'react';
 
 import { useHandOverNote, usePageFlash, type FlashResult } from '../../../../components/page-flash';
 import { withParentEndpoint } from '../shared/parent-endpoint';
@@ -40,33 +40,21 @@ export function useScopedHandOver(kind: ScopedKind): (result: ScopedResult) => v
 }
 
 /**
- * Shows a result handed to the list while the list stays on that result's endpoint. The area keeps a result through
- * a change of the query, and one a page shows through a change of target, so it is removed here before another
- * endpoint or target is painted, and it does not come back with its endpoint.
+ * Keeps a result handed to the list only while the list stays on that result's endpoint. The area drops it with a
+ * change of path or target and keeps it through a change of the query, so it is removed here before another endpoint
+ * is painted, and it does not come back with its own. The result is left as it was handed over: showing it again
+ * would put a second one beside it while the first is animated away.
  */
 export function useScopedReceipt(kind: ScopedKind, endpointArn: string): void {
   const flash = usePageFlash();
   const note = useHandOverNote();
-  const retire = useRef<() => void>(undefined);
-
-  const receive = useEffectEvent(() => {
-    const receipt = receiptOf(kind, note?.operation, note?.arn);
-    if (receipt === undefined) return;
-    // Showing the result in place of the one handed over gives the means to remove it, and uses up its note.
-    flash.show(receipt, (remove) => {
-      if (note?.endpointArn === endpointArn) retire.current = remove;
-      else remove();
-    });
+  const receipt = receiptOf(kind, note?.operation, note?.arn);
+  const stray = receipt !== undefined && note?.endpointArn !== endpointArn;
+  const removeStray = useEffectEvent(() => {
+    // Only a page's own result can be removed: this one takes the place of the one handed over and goes at once.
+    if (receipt !== undefined) flash.show(receipt, (remove) => remove());
   });
   useLayoutEffect(() => {
-    receive();
-  }, [note]);
-
-  useLayoutEffect(
-    () => () => {
-      retire.current?.();
-      retire.current = undefined;
-    },
-    [endpointArn],
-  );
+    if (stray) removeStray();
+  }, [stray]);
 }

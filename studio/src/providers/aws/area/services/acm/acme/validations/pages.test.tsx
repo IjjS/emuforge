@@ -637,6 +637,24 @@ describe.each(writes)('the receipt of a $name', ({ name, request, answer, receip
     return { ...app, answerLate: () => act(() => held.resolve(answer)) };
   }
 
+  it('is put on the page once', async () => {
+    const put = new Set<string>();
+    const observer = new MutationObserver((records) => {
+      for (const node of records.flatMap(({ addedNodes }) => [...addedNodes])) {
+        if (!(node instanceof Element)) continue;
+        for (const item of [node, ...node.querySelectorAll('[data-itemid]')]) {
+          const id = item.getAttribute('data-itemid');
+          if (id !== null && item.querySelector('[data-flash-text]') !== null) put.add(id);
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    await submitted();
+    observer.disconnect();
+    // A second one would be shown beside the first while the page animates that one away.
+    expect(put.size).toBe(1);
+  });
+
   it('stays through a Refresh of its endpoint', async () => {
     const { address } = await submitted();
     list.mockResolvedValue(listed(OTHER));
