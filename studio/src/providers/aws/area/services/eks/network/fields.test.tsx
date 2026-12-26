@@ -163,10 +163,16 @@ function open(subject: EditorSubject = { mode: 'create' }, { submitted = false, 
   };
 }
 
+const labels = () =>
+  createWrapper()
+    .findAllFormFields()
+    .map((each) => each.findLabel()?.getElement().textContent);
+
+/** The field of `label`, marked optional or not. */
 function field(label: string) {
   const found = createWrapper()
     .findAllFormFields()
-    .find((candidate) => candidate.findLabel()?.getElement().textContent === label);
+    .find((each) => each.findLabel()?.getElement().textContent?.replace(' - optional', '') === label);
   if (!found) throw new Error(`No field ${label}`);
   return found;
 }
@@ -253,6 +259,30 @@ describe('name and role', () => {
     expect(screen.queryByRole('textbox', { name: 'Cluster name' })).not.toBeInTheDocument();
     expect(page.update()).toEqual({});
     expect(page.changed()).toBe(false);
+  });
+});
+
+describe('optional settings', () => {
+  const REQUIRED = ['Cluster name', 'Cluster role', 'VPC', 'Subnets'];
+  const OPTIONAL = [
+    'Security groups',
+    'Public access',
+    'Private access',
+    'Public access CIDRs',
+    'Control plane egress mode',
+    'IP family',
+    'Service IPv4 range',
+  ];
+
+  it('marks what a new cluster can go without, and nothing it needs', () => {
+    open();
+    expect(labels()).toEqual([...REQUIRED, ...OPTIONAL.map((label) => `${label} - optional`)]);
+  });
+
+  it('marks nothing on an edit', () => {
+    open(cluster());
+    expect(labels()).toContain('Security groups');
+    expect(labels().filter((label) => label?.includes('optional'))).toEqual([]);
   });
 });
 
@@ -497,8 +527,8 @@ describe('egress and IP settings', () => {
 
   it('offers neither range nor family on an edit', () => {
     open(cluster());
-    expect(screen.queryByText('IP family')).not.toBeInTheDocument();
-    expect(screen.queryByText('Service IPv4 range')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^IP family/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Service IPv4 range/)).not.toBeInTheDocument();
   });
 
   it.each(['AWS_MANAGED', 'CUSTOMER_ROUTED', 'CUSTOMER_ISOLATED'])('creates with egress mode %s', async (mode) => {
@@ -516,6 +546,16 @@ describe('egress and IP settings', () => {
     await choose('Control plane egress mode', 'CUSTOMER_ROUTED');
     expect(page.confirmations()).toEqual([{ kind: 'customer-routed-egress' }]);
     expect(page.update()).toEqual({ resourcesVpcConfig: { controlPlaneEgressMode: 'CUSTOMER_ROUTED' } });
+  });
+
+  it.each([
+    ['a new cluster', { mode: 'create' }],
+    ['a cluster that is AWS_MANAGED', cluster()],
+    ['a cluster that is CUSTOMER_ISOLATED', cluster({ controlPlaneEgressMode: 'CUSTOMER_ISOLATED' })],
+  ] satisfies [string, EditorSubject][])('says nothing about leaving routed on %s', async (_, subject) => {
+    open(subject);
+    await choose('Control plane egress mode', 'CUSTOMER_ROUTED');
+    expect(field('Control plane egress mode').findConstraint()).toBeNull();
   });
 
   it('leaves routed for isolated alone, never directly for managed', async () => {

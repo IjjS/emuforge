@@ -14,7 +14,7 @@ import type { ChoiceOption } from '../../../components/use-paged-choices';
 import { ValueText } from '../../../components/value-text';
 import { EMULATOR_DEFAULT, literalOption, switchOptions } from '../choices/fixed';
 import { clusterRoleChoices, groupChoices, subnetChoices, vpcChoices } from '../choices/sources';
-import type { SectionProps } from '../contracts';
+import type { EditorSubject, SectionProps } from '../contracts';
 import { markUnlisted, useHeldChoices } from './held-choices';
 import { HeldFailure } from './held-failure';
 import {
@@ -47,6 +47,9 @@ const NOT_RETURNED: ChoiceOption = {
   description: 'Leave this setting out of the request.',
 };
 
+/** The label of a setting a new cluster can go without. An existing cluster shows its value under the plain label. */
+const optionalLabel = (label: string, { mode }: EditorSubject) => (mode === 'create' ? `${label} - optional` : label);
+
 function Fields({ disabled, children }: { disabled: boolean; children: ReactNode }) {
   return (
     <fieldset disabled={disabled} style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>
@@ -62,7 +65,7 @@ interface FixedFieldProps<Value extends string> {
   onChange: (value: Value) => void;
   disabled: boolean;
   description?: string;
-  constraint?: string;
+  constraint?: string | undefined;
   error?: string | undefined;
   invalid?: boolean;
 }
@@ -90,6 +93,7 @@ export function IdentityFields({ connection, subject, draft, onChange, errors, d
     return (
       <KeyValuePairs
         columns={2}
+        minColumnWidth={200}
         items={[
           { label: 'Cluster name', value: <ValueText kind="name" value={draft.name} /> },
           { label: 'Cluster role', value: <ValueText kind="address" value={draft.role?.arn} none="–" /> },
@@ -109,7 +113,7 @@ export function IdentityFields({ connection, subject, draft, onChange, errors, d
       </FormField>
       <FormField
         label="Cluster role"
-        description="The emulator accepts a role whatever its trust policy allows."
+        description="Every IAM role is listed, whatever its trust policy."
         errorText={errors.role}
       >
         <ChoiceSelect
@@ -171,7 +175,7 @@ function SubnetAndGroupFields({ connection, subject, draft, onChange, errors }: 
   const offersDefault = subject.mode === 'create' && !draft.replaceGroups;
 
   return (
-    <>
+    <SpaceBetween size="l">
       <FormField
         label="Subnets"
         constraintText={subnetError === SUBNET_RULE ? undefined : SUBNET_RULE}
@@ -192,7 +196,7 @@ function SubnetAndGroupFields({ connection, subject, draft, onChange, errors }: 
         <HeldFailure held={heldSubnets} connection={connection} things="subnets" pickerRef={subnetPicker} />
       </FormField>
       <FormField
-        label="Security groups"
+        label={optionalLabel('Security groups', subject)}
         constraintText={groupError === GROUP_RULE ? undefined : GROUP_RULE}
         errorText={groupError}
       >
@@ -224,7 +228,7 @@ function SubnetAndGroupFields({ connection, subject, draft, onChange, errors }: 
         )}
         <HeldFailure held={heldGroups} connection={connection} things="security groups" pickerRef={groupPicker} />
       </FormField>
-    </>
+    </SpaceBetween>
   );
 }
 
@@ -238,7 +242,7 @@ function PublicCidrField({ subject, draft, onChange, errors, disabled }: Network
     <SpaceBetween size="s">
       {subject.mode === 'create' && (
         <FixedField
-          label="Public access CIDRs"
+          label={optionalLabel('Public access CIDRs', subject)}
           description="The list is kept while public access is off."
           options={[EMULATOR_DEFAULT, CIDR_LIST]}
           value={cidrs === undefined ? '' : 'list'}
@@ -312,7 +316,7 @@ export function NetworkFields(props: NetworkSectionProps) {
       )}
       <SubnetAndGroupFields {...props} />
       <FixedField
-        label="Public access"
+        label={optionalLabel('Public access', subject)}
         options={[...unset(start.publicAccess), ...switchOptions('public access')]}
         value={draft.publicAccess}
         disabled={disabled}
@@ -320,7 +324,7 @@ export function NetworkFields(props: NetworkSectionProps) {
         onChange={(publicAccess) => onChange((current) => ({ ...current, publicAccess }))}
       />
       <FixedField
-        label="Private access"
+        label={optionalLabel('Private access', subject)}
         options={[...unset(start.privateAccess), ...switchOptions('private access')]}
         value={draft.privateAccess}
         disabled={disabled}
@@ -329,8 +333,12 @@ export function NetworkFields(props: NetworkSectionProps) {
       />
       <PublicCidrField {...props} />
       <FixedField
-        label="Control plane egress mode"
-        constraint="You cannot switch directly from CUSTOMER_ROUTED to AWS_MANAGED."
+        label={optionalLabel('Control plane egress mode', subject)}
+        constraint={
+          start.egressMode === 'CUSTOMER_ROUTED'
+            ? 'You cannot switch directly from CUSTOMER_ROUTED to AWS_MANAGED.'
+            : undefined
+        }
         options={[
           ...unset(start.egressMode),
           ...egressChoices(start).map((mode) => literalOption(mode, 'egress mode')),
@@ -341,7 +349,7 @@ export function NetworkFields(props: NetworkSectionProps) {
       />
       {creating && (
         <FixedField
-          label="IP family"
+          label={optionalLabel('IP family', subject)}
           options={[EMULATOR_DEFAULT, ...IP_FAMILIES.map((family) => literalOption(family, 'IP family'))]}
           value={draft.ipFamily}
           disabled={disabled}
@@ -350,7 +358,7 @@ export function NetworkFields(props: NetworkSectionProps) {
       )}
       {creating && draft.ipFamily !== 'ipv6' && (
         <FormField
-          label="Service IPv4 range"
+          label={optionalLabel('Service IPv4 range', subject)}
           description="Leave it empty to use the emulator default."
           constraintText="Use a private IPv4 range with a /12 to /24 prefix outside the VPC range."
         >
