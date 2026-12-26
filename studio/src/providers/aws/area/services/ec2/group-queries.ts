@@ -10,6 +10,7 @@ import {
   listSecurityGroupRules,
   listSecurityGroups,
   type GroupRead,
+  type RuleToDelete,
   type SecurityGroup,
   type SecurityGroupRule,
 } from './group-api';
@@ -92,10 +93,10 @@ export function useDeleteGroup(endpoint: string | undefined): (id: string, signa
 /** "Delete" of a rule of the group `groupId`. Once it succeeds that group's rules are read again. */
 export function useDeleteRule(
   endpoint: string | undefined,
-): (groupId: string, rule: Pick<SecurityGroupRule, 'id' | 'egress'>, signal: AbortSignal) => Promise<void> {
+): (groupId: string, rule: RuleToDelete, signal: AbortSignal) => Promise<void> {
   const client = useQueryClient();
   return useCallback(
-    async (groupId: string, rule: Pick<SecurityGroupRule, 'id' | 'egress'>, signal: AbortSignal) => {
+    async (groupId: string, rule: RuleToDelete, signal: AbortSignal) => {
       if (endpoint === undefined) {
         noEndpoint();
       }

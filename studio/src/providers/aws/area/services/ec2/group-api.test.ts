@@ -8,6 +8,8 @@ import {
   getSecurityGroup,
   listSecurityGroupRules,
   listSecurityGroups,
+  modifySecurityGroupRule,
+  type RuleReplacement,
 } from './group-api';
 
 // The test plays the engine behind the page's `fetch`: its session route, and each request as it leaves the browser,
@@ -268,6 +270,133 @@ describe('the rules page', () => {
   });
 });
 
+describe('what a rule read keeps apart', () => {
+  async function read(members: string) {
+    engine.on('DescribeSecurityGroupRules', () =>
+      ok('DescribeSecurityGroupRules', `<securityGroupRuleSet><item>${members}</item></securityGroupRuleSet>`),
+    );
+    return (await listSecurityGroupRules(endpoint, 'sg-a', undefined, signal())).rules;
+  }
+  const ID = '<securityGroupRuleId>sgr-1</securityGroupRuleId>';
+  const TCP = '<ipProtocol>tcp</ipProtocol>';
+  const V4 = '<cidrIpv4>10.0.0.0/8</cidrIpv4>';
+
+  it('an inbound direction from one the answer did not give', async () => {
+    expect(await read(`${ID}<isEgress>false</isEgress>${TCP}`)).toEqual([
+      { id: 'sgr-1', egress: false, protocol: 'tcp' },
+    ]);
+    expect(await read(`${ID}${TCP}`)).toEqual([{ id: 'sgr-1', protocol: 'tcp' }]);
+  });
+
+  it('a bound of zero from a missing one', async () => {
+    expect(await read(`${ID}${TCP}<fromPort>0</fromPort><toPort>0</toPort>`)).toEqual([
+      { id: 'sgr-1', protocol: 'tcp', fromPort: 0, toPort: 0 },
+    ]);
+    expect(await read(`${ID}${TCP}<fromPort>0</fromPort>`)).toEqual([{ id: 'sgr-1', protocol: 'tcp', fromPort: 0 }]);
+    expect(await read(`${ID}${TCP}<toPort>0</toPort>`)).toEqual([{ id: 'sgr-1', protocol: 'tcp', toPort: 0 }]);
+  });
+
+  it.each([
+    [V4, { kind: 'ipv4', value: '10.0.0.0/8' }],
+    ['<cidrIpv6>::/0</cidrIpv6>', { kind: 'ipv6', value: '::/0' }],
+    ['<referencedGroupInfo><groupId>sg-b</groupId></referencedGroupInfo>', { kind: 'group', value: 'sg-b' }],
+    ['<prefixListId>pl-1</prefixListId>', { kind: 'prefix-list', value: 'pl-1' }],
+  ])('the one peer of %s', async (members, peer) => {
+    expect(await read(`${ID}${TCP}${members}`)).toEqual([{ id: 'sgr-1', protocol: 'tcp', peer }]);
+  });
+
+  it('no peer, and more than one', async () => {
+    expect(await read(`${ID}${TCP}<referencedGroupInfo/>`)).toEqual([{ id: 'sgr-1', protocol: 'tcp' }]);
+    expect(await read(`${ID}${TCP}${V4}<prefixListId>pl-1</prefixListId>`)).toEqual([
+      {
+        id: 'sgr-1',
+        protocol: 'tcp',
+        ambiguousPeers: [
+          { kind: 'ipv4', value: '10.0.0.0/8' },
+          { kind: 'prefix-list', value: 'pl-1' },
+        ],
+      },
+    ]);
+  });
+
+  it('an empty description from an absent one; a rule without an ID or a protocol stays in the list', async () => {
+    expect(await read(`${ID}${TCP}<description></description>`)).toEqual([
+      { id: 'sgr-1', protocol: 'tcp', description: '' },
+    ]);
+    expect(await read(V4)).toEqual([{ id: '', protocol: '', peer: { kind: 'ipv4', value: '10.0.0.0/8' } }]);
+  });
+});
+
+describe('a rule replaced in place', () => {
+  const IPV4 = { kind: 'ipv4', value: '10.1.2.3/16' } as const;
+  const cases: [string, RuleReplacement, Record<string, string>][] = [
+    [
+      'TCP ports, an IPv4 range and a description',
+      { protocol: 'tcp', fromPort: 0, toPort: 65535, peer: IPV4, description: 'api' },
+      { IpProtocol: 'tcp', FromPort: '0', ToPort: '65535', CidrIpv4: '10.1.2.3/16', Description: 'api' },
+    ],
+    [
+      'UDP, an IPv6 range, no description',
+      { protocol: 'udp', fromPort: 53, toPort: 53, peer: { kind: 'ipv6', value: '2001:db8::/32' } },
+      { IpProtocol: 'udp', FromPort: '53', ToPort: '53', CidrIpv6: '2001:db8::/32' },
+    ],
+    [
+      'a security group, the description cleared',
+      { protocol: 'tcp', fromPort: 22, toPort: 22, peer: { kind: 'group', value: 'sg-b' }, description: '' },
+      { IpProtocol: 'tcp', FromPort: '22', ToPort: '22', ReferencedGroupId: 'sg-b', Description: '' },
+    ],
+    [
+      'a prefix list',
+      { protocol: 'tcp', fromPort: 443, toPort: 443, peer: { kind: 'prefix-list', value: 'pl-1' } },
+      { IpProtocol: 'tcp', FromPort: '443', ToPort: '443', PrefixListId: 'pl-1' },
+    ],
+    [
+      'an ICMP type with every code',
+      { protocol: 'icmp', fromPort: 8, toPort: -1, peer: IPV4 },
+      { IpProtocol: 'icmp', FromPort: '8', ToPort: '-1', CidrIpv4: '10.1.2.3/16' },
+    ],
+    [
+      'all traffic with its bounds',
+      { protocol: '-1', fromPort: -1, toPort: -1, peer: IPV4, description: 'all' },
+      { IpProtocol: '-1', FromPort: '-1', ToPort: '-1', CidrIpv4: '10.1.2.3/16', Description: 'all' },
+    ],
+    [
+      'a numbered protocol without bounds',
+      { protocol: '50', peer: IPV4, description: 'esp' },
+      { IpProtocol: '50', CidrIpv4: '10.1.2.3/16', Description: 'esp' },
+    ],
+  ];
+  it.each(cases)('%s → one request with that rule alone, whole', async (_, replacement, members) => {
+    await modifySecurityGroupRule(endpoint, 'sg-a', 'sgr-1', replacement, signal());
+    const sent = engine.sent.map(({ params }) =>
+      Object.fromEntries([...params].filter(([name]) => name !== 'Version')),
+    );
+    const rule = Object.entries(members).map(([name, value]) => [
+      `SecurityGroupRule.1.SecurityGroupRule.${name}`,
+      value,
+    ]);
+    expect(sent).toEqual([
+      {
+        Action: 'ModifySecurityGroupRules',
+        GroupId: 'sg-a',
+        'SecurityGroupRule.1.SecurityGroupRuleId': 'sgr-1',
+        ...Object.fromEntries(rule),
+      },
+    ]);
+  });
+
+  it('a refusal → a failure with the code and message', async () => {
+    engine.on('ModifySecurityGroupRules', () => refused('InvalidParameterValue', 'CIDR block nonsense is malformed'));
+    const replacement: RuleReplacement = { protocol: '-1', peer: { kind: 'ipv4', value: 'nonsense' } };
+    expect(await failureOf(modifySecurityGroupRule(endpoint, 'sg-a', 'sgr-1', replacement, signal()))).toEqual({
+      kind: 'other',
+      operation: 'ModifySecurityGroupRules',
+      code: 'InvalidParameterValue',
+      message: 'CIDR block nonsense is malformed',
+    });
+  });
+});
+
 describe('the deletes', () => {
   it('a group → DeleteSecurityGroup with the ID', async () => {
     await deleteSecurityGroup(endpoint, 'sg-a', signal());
@@ -323,6 +452,17 @@ describe('every call', () => {
     [
       'RevokeSecurityGroupEgress',
       (abort) => deleteSecurityGroupRule(endpoint, 'sg-a', { id: 'r', egress: true }, abort),
+    ],
+    [
+      'ModifySecurityGroupRules',
+      (abort) =>
+        modifySecurityGroupRule(
+          endpoint,
+          'sg-a',
+          'r',
+          { protocol: '-1', peer: { kind: 'ipv4', value: '0.0.0.0/0' } },
+          abort,
+        ),
     ],
   ];
   for (const [operation, call] of calls) {
