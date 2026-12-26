@@ -25,6 +25,7 @@ import {
   STATUS_MIN_WIDTH,
   SubscriptionEndpoint,
   SubscriptionStatus,
+  useNarrowSubscriptions,
 } from './subscription-endpoint';
 
 // "Result" of the "Publish" tab: what the emulator answered to the last publish (issue 536, design task 3; issue 546,
@@ -42,6 +43,10 @@ const DELIVERS_WHERE_ALLOWED =
 const NO_SUBSCRIPTIONS = 'This topic has no subscriptions, so the message was delivered nowhere.';
 const BATCH_DELIVERS_WHERE_ALLOWED =
   'The emulator accepted the published entries. A subscription receives them only if the policy of its queue or function allows this topic; Delivery on the Subscriptions tab says which do.';
+/** Whose policy the sentence on delivery is about, as the Subscriptions tab heads it. */
+const CHECKED_PROTOCOLS = 'Amazon SQS and AWS Lambda subscriptions';
+const OTHER_PROTOCOLS = 'Other protocols';
+const OTHER_PROTOCOLS_UNCHECKED = `Studio does not check their delivery and shows "${NONE}" on the Subscriptions tab.`;
 const SNAPSHOT_TITLE = 'Subscriptions read after publishing';
 const MORE_SUBSCRIPTIONS = 'More subscriptions are on the Subscriptions tab.';
 
@@ -79,15 +84,59 @@ function sentenceOf(snapshot: PublishSnapshot | undefined): string {
   return page.nextToken === undefined ? NO_SUBSCRIPTIONS : ACCEPTED;
 }
 
-/** The ids of an accepted message, each with its copy control; the sequence number only when there is one. */
-function idItems({ messageId, sequenceNumber }: Published): { label: string; value: ReactNode }[] {
+/** A sentence on what a policy allows, under the protocols it holds for, and what is known of the others. */
+function DeliveryGuidance({ children }: { children: string }) {
+  return (
+    <SpaceBetween size="xs">
+      <div>
+        <Box variant="strong" display="block">
+          {CHECKED_PROTOCOLS}
+        </Box>
+        <Box variant="p" padding="n">
+          {children}
+        </Box>
+      </div>
+      <div>
+        <Box variant="strong" display="block">
+          {OTHER_PROTOCOLS}
+        </Box>
+        <Box variant="p" padding="n">
+          {OTHER_PROTOCOLS_UNCHECKED}
+        </Box>
+      </div>
+    </SpaceBetween>
+  );
+}
+
+/** What follows an accepted message: whose policy decides, or the one sentence that holds without subscriptions. */
+function AfterPublishing({ snapshot }: { snapshot: PublishSnapshot | undefined }) {
+  const sentence = sentenceOf(snapshot);
+  return sentence === DELIVERS_WHERE_ALLOWED ? (
+    <DeliveryGuidance>{sentence}</DeliveryGuidance>
+  ) : (
+    <Box variant="p">{sentence}</Box>
+  );
+}
+
+/** The room in pixels for a message ID on one line with its copy control (`aws-area.md`, entry 4). */
+const ID_MIN_WIDTH = 320;
+
+/**
+ * The ids of an accepted message, each with its copy control; the sequence number only when there is one. A narrow
+ * view writes them smaller, so a message ID and its control stay on one line there.
+ */
+function idItems({ messageId, sequenceNumber }: Published, narrow: boolean): { label: string; value: ReactNode }[] {
+  const fitted = (value: ReactNode) => (narrow ? <Box fontSize="body-s">{value}</Box> : value);
   const items: { label: string; value: ReactNode }[] = [
-    { label: 'Message ID', value: <CopyValue label="Message ID" value={messageId} kind="name" none={NONE} /> },
+    {
+      label: 'Message ID',
+      value: fitted(<CopyValue label="Message ID" value={messageId} kind="name" none={NONE} />),
+    },
   ];
   if (sequenceNumber !== undefined) {
     items.push({
       label: 'Sequence number',
-      value: (
+      value: fitted(
         <CopyToClipboard
           variant="inline"
           textToCopy={sequenceNumber}
@@ -96,7 +145,7 @@ function idItems({ messageId, sequenceNumber }: Published): { label: string; val
           copySuccessText="Sequence number copied"
           copyErrorText="Sequence number could not be copied"
           popoverRenderWithPortal={false}
-        />
+        />,
       ),
     });
   }
@@ -105,8 +154,20 @@ function idItems({ messageId, sequenceNumber }: Published): { label: string; val
 
 /** The subscriptions of the result's own read, drawn as on "Subscriptions" and without its actions. */
 function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connection: AreaConnection }) {
+  const narrow = useNarrowSubscriptions();
   const { page, deliveries } = snapshot;
   const subscriptions = page.value?.subscriptions ?? [];
+  const deliveryOf = (subscription: Subscription) => {
+    const read = deliveries[deliveryTargetKey(subscription)];
+    if (deliveryProtocolOf(subscription.protocol) === undefined) {
+      return <DeliveryStatus view={{ kind: 'other-protocol' }} connection={connection} />;
+    }
+    return read === undefined ? (
+      <DeliveryStatus view={{ kind: 'checking' }} connection={connection} />
+    ) : (
+      <DeliveryStatus view={deliveryView(read)} connection={connection} onRetry={read.refresh} />
+    );
+  };
   const columns: TableProps.ColumnDefinition<Subscription>[] = [
     {
       id: 'protocol',
@@ -118,8 +179,26 @@ function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connect
       header: 'Endpoint',
       isRowHeader: true,
       minWidth: ENDPOINT_MIN_WIDTH,
-      cell: (subscription) => <SubscriptionEndpoint subscription={subscription} />,
+      cell: (subscription) =>
+        narrow ? (
+          <SpaceBetween size="xs">
+            <SubscriptionEndpoint subscription={subscription} />
+            <div>
+              <Box variant="awsui-key-label">Status</Box>
+              <SubscriptionStatus subscription={subscription} />
+            </div>
+            <div>
+              <Box variant="awsui-key-label">Delivery</Box>
+              {deliveryOf(subscription)}
+            </div>
+          </SpaceBetween>
+        ) : (
+          <SubscriptionEndpoint subscription={subscription} />
+        ),
     },
+  ];
+  // A narrow view has no room for these two beside the endpoint: each row says them under it instead.
+  const wideColumns: typeof columns = [
     {
       id: 'status',
       header: 'Status',
@@ -130,17 +209,7 @@ function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connect
       id: 'delivery',
       header: 'Delivery',
       minWidth: DELIVERY_MIN_WIDTH,
-      cell: (subscription) => {
-        const read = deliveries[deliveryTargetKey(subscription)];
-        if (deliveryProtocolOf(subscription.protocol) === undefined) {
-          return <DeliveryStatus view={{ kind: 'other-protocol' }} connection={connection} />;
-        }
-        return read === undefined ? (
-          <DeliveryStatus view={{ kind: 'checking' }} connection={connection} />
-        ) : (
-          <DeliveryStatus view={deliveryView(read)} connection={connection} onRetry={read.refresh} />
-        );
-      },
+      cell: deliveryOf,
     },
   ];
   let body: ReactNode;
@@ -155,7 +224,7 @@ function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connect
       <Table<Subscription>
         variant="borderless"
         items={subscriptions}
-        columnDefinitions={columns}
+        columnDefinitions={narrow ? columns : [...columns, ...wideColumns]}
         wrapLines
         ariaLabels={{ tableLabel: SNAPSHOT_TITLE }}
       />
@@ -177,15 +246,16 @@ function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connect
 
 const FAULT_WORDS = { true: 'Yes', false: 'No' } as const;
 
-/** One entry's outcome under the ID it was submitted with. */
+/** One entry's outcome: first the ID it was submitted with, by which it is found. */
 function EntryResult({ entry }: { entry: EntryOutcome }) {
+  const narrow = useNarrowSubscriptions();
   const items: { label: string; value: ReactNode }[] = [
     { label: 'Entry ID', value: <ValueText kind="name" value={entry.id} none={NONE} /> },
   ];
   let status = <StatusIndicator type="warning">No result in the answer</StatusIndicator>;
   if (entry.kind === 'published') {
     status = <StatusIndicator type="success">{PUBLISHED}</StatusIndicator>;
-    items.push(...idItems(entry));
+    items.push(...idItems(entry, narrow));
   } else if (entry.kind === 'failed') {
     status = <StatusIndicator type="error">Failed</StatusIndicator>;
     items.push(
@@ -200,8 +270,13 @@ function EntryResult({ entry }: { entry: EntryOutcome }) {
   return (
     <div role="group" aria-label={`Result of entry ${entry.id}`}>
       <SpaceBetween size="xs">
+        <KeyValuePairs
+          {...(entry.kind === 'published'
+            ? { columns: 2, minColumnWidth: ID_MIN_WIDTH }
+            : { columns: 4, minColumnWidth: 180 })}
+          items={items}
+        />
         {status}
-        <KeyValuePairs columns={4} minColumnWidth={180} items={items} />
       </SpaceBetween>
     </div>
   );
@@ -245,6 +320,7 @@ export interface PublishResultViewProps {
 
 /** "Result": nothing yet, what the emulator answered, or why nothing was published. */
 export function PublishResultView({ result, snapshot, topicArn, connection }: PublishResultViewProps) {
+  const narrow = useNarrowSubscriptions();
   const handleFollow = useFollow();
   const link = (
     <Link href={topicHref(topicArn)} onFollow={handleFollow}>
@@ -260,9 +336,9 @@ export function PublishResultView({ result, snapshot, topicArn, connection }: Pu
       body = (
         <SpaceBetween size="m">
           <StatusIndicator type="success">{PUBLISHED}</StatusIndicator>
-          <KeyValuePairs columns={2} items={idItems(result.published)} />
+          <KeyValuePairs columns={2} minColumnWidth={ID_MIN_WIDTH} items={idItems(result.published, narrow)} />
           <SpaceBetween size="xxs">
-            <Box variant="p">{sentenceOf(snapshot)}</Box>
+            <AfterPublishing snapshot={snapshot} />
             {link}
           </SpaceBetween>
           {snapshot !== undefined && <Snapshot snapshot={snapshot} connection={connection} />}
@@ -276,7 +352,7 @@ export function PublishResultView({ result, snapshot, topicArn, connection }: Pu
             <StatusIndicator type={totalsType(result.entries)}>{totalsOf(result.entries)}</StatusIndicator>
             {result.entries.some((entry) => entry.kind === 'published') && (
               <SpaceBetween size="xxs">
-                <Box variant="p">{BATCH_DELIVERS_WHERE_ALLOWED}</Box>
+                <DeliveryGuidance>{BATCH_DELIVERS_WHERE_ALLOWED}</DeliveryGuidance>
                 {link}
               </SpaceBetween>
             )}
