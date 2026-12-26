@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestError } from '../../../../../lib/aws/request';
 import type { ChoiceSource } from '../../components/use-paged-choices';
 import * as api from './api';
-import { literalOption, switchOptions } from './choices/fixed';
+import { literalOption, switchOptions, tierOptions } from './choices/fixed';
 import * as sources from './choices/sources';
 
 // The test plays the engine behind the page's `fetch`, so each case covers what the SDK sends and decodes.
@@ -636,6 +636,24 @@ describe('choices', () => {
     expect(sent.map(({ query }) => query)).toEqual([{}, { nextToken: ['older'] }]);
 
     expect((await pageOf(sources.versionTargetChoices(endpoint, undefined))).options).toEqual([]);
+  });
+
+  it('offers the standard tier always, and the listed ones with the limits returned', () => {
+    const standard = { value: 'standard', label: 'standard', description: 'Uses the standard control plane tier.' };
+    expect(tierOptions(undefined)).toEqual([standard]);
+    const controlPlaneScalingTiers = [
+      { tierName: 'tier-xl', apiRequestConcurrency: 2000, podSchedulingRatePerSecond: 167, clusterDatabaseSizeGb: 16 },
+      { tierName: 'tier-new' },
+    ];
+    expect(tierOptions({ controlPlaneScalingTiers })).toEqual([
+      standard,
+      {
+        value: 'tier-xl',
+        label: 'tier-xl',
+        description: 'API request concurrency 2000 · 167 pods scheduled per second · 16 GB cluster database',
+      },
+      { value: 'tier-new', label: 'tier-new' },
+    ]);
   });
 
   it('says what a fixed choice sends', () => {
