@@ -378,6 +378,29 @@ describe('image catalogue', () => {
     expect(values(other.id)).toEqual(['web-other', 'available', '-', '-', '-', '-']);
   });
 
+  it.each(['all', 'self'] as const)(
+    'puts the details of each image first in its row among %s images',
+    async (scope) => {
+      open(scope === 'self' ? mine : list);
+      await waitFor(() => expect(ids()).toContain(own.id));
+      const headers = table()
+        .findColumnHeaders()
+        .map((header) => header.getElement().textContent);
+      expect(headers.slice(scope === 'self' ? 1 : 0)).toEqual([
+        'More',
+        'Name',
+        'Image ID',
+        'State',
+        'Owner',
+        'Architecture',
+        'Visibility',
+        'Root device type',
+      ]);
+      const details = cell(own.id, 'More').findExpandableSection();
+      expect(details?.findExpandButton().getElement()).toHaveAccessibleName(`Details of ${own.id}`);
+    },
+  );
+
   it('shows the state a refresh returns', async () => {
     open(mine);
     await waitFor(() => expect(cell(own.id, 'State').getElement()).toHaveTextContent('pending'));
@@ -469,6 +492,21 @@ describe('deregister image', () => {
     await waitFor(() => expect(page.findModal()).toBeNull());
     expect(deregisterImage).not.toHaveBeenCalled();
     expect(ids()).toEqual([own.id, other.id]);
+  });
+
+  it('names the snapshots that will be kept, and what will no longer offer the image', async () => {
+    open(mine);
+    await askToDeregister(own.id);
+    const content = () => dialog().findContent().getElement();
+    expect(content()).toHaveTextContent(
+      'After deregistration, the image lists and the launch form will no longer offer web-Server (ami-own).',
+    );
+    expect(content()).toHaveTextContent(/Snapshots that will be kept:\s*snap-data\s*snap-root/);
+    act(() => dialogAction('Cancel').click());
+    await waitFor(() => expect(page.findModal()).toBeNull());
+    await askToDeregister(other.id);
+    expect(content()).toHaveTextContent('Deregister this image and keep its snapshots.');
+    expect(content()).not.toHaveTextContent('Snapshots that will be kept');
   });
 
   it.each(['at once', 'after the result is shown'])(
