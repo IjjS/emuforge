@@ -413,21 +413,22 @@ test('studio.cloudfront-request-monitoring-remove', async ({ ctx, studio }) => {
 test('studio.cloudfront-request-alias', async ({ ctx, studio }) => {
   const g = given(ctx);
   const { cf } = g;
-  const { calls: a } = await api(studio);
+  const { calls: a, errors } = await api(studio);
   const id = await g.seed();
 
   const before = (await g.read(id)).config;
   const Alias = g.name() + '.example.invalid';
-  const failure = await sameFailure(
-    studio,
-    'AssociateAlias',
-    cf.associateAlias({ TargetDistributionId: id, Alias }),
-    a.associateAlias(id, Alias),
-  );
-  expect(failure).toMatchObject({
+  const [direct, actual] = await Promise.all([
+    refused(cf.associateAlias({ TargetDistributionId: id, Alias })),
+    refused(a.associateAlias(id, Alias)),
+  ]);
+  const status = direct.$metadata.httpStatusCode;
+  expect(status).toBeGreaterThanOrEqual(400);
+  expect(actual.failure).toMatchObject({
     operation: 'AssociateAlias',
-    kind: 'not-implemented',
+    kind: status === 501 ? 'not-implemented' : errors.requestFailure('AssociateAlias', direct).kind,
   });
+  expect(errors.reportedServiceCode(actual.failure)).toBe(direct.name);
   expect((await g.read(id)).config).toEqual(before);
 });
 test('studio.cloudfront-request-batches', async ({ ctx, studio }) => {
