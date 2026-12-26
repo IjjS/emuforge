@@ -1,10 +1,10 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createContext, useContext } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
@@ -158,7 +158,8 @@ function ConnectedArea() {
 }
 
 function open() {
-  const client = new QueryClient();
+  // Studio leaves reconnect reads to the function page after a fresh health result.
+  const client = new QueryClient({ defaultOptions: { queries: { refetchOnReconnect: false } } });
   const router = createMemoryRouter(
     [
       {
@@ -191,11 +192,11 @@ function open() {
   return router;
 }
 
-function section() {
+function section(title = SECTION) {
   const container = createWrapper(document.body)
     .findAllContainers()
-    .find((entry) => entry.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === SECTION);
-  if (!container) throw new Error(`Expected the ${SECTION} section.`);
+    .find((entry) => entry.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  if (!container) throw new Error(`Expected the ${title} section.`);
   return container;
 }
 
@@ -701,7 +702,19 @@ const WAIT_FOR_DETAILS = 'Wait for current function details.';
 const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
 
 /** The focusable name in a section's heading. */
-const headingOf = (name: string) => within(screen.getByRole('heading', { name })).getByText(name);
+function headingOf(title: string): HTMLElement {
+  const heading = section(title).findHeader()?.findHeader()?.findHeadingText();
+  const name = heading?.find('[tabindex="-1"]')?.getElement();
+  if (name === undefined) throw new Error(`Expected the ${title} heading.`);
+  expect(name).toHaveTextContent(title);
+  return name;
+}
+
+/** The words of each flash message on the page. */
+const flashTexts = () =>
+  (createWrapper(document.body).findFlashbar()?.findItems() ?? []).map(
+    (item) => item.findContent()?.getElement().textContent,
+  );
 
 /** An action held back with its reason: focusable, so the reason can be read, and unavailable. */
 function expectHeldBack(action: HTMLElement, reason: string) {
@@ -722,12 +735,48 @@ async function dismiss(dialog: HTMLElement, exit: string) {
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
 }
 
+const LIVE_REGIONS = '[aria-live], [role="alert"], [role="status"]';
+
+/** Every announcement of a refusal from now on: focus moved to it, or its words added to a live region. */
+function recordRefusals(words: RegExp): () => string[] {
+  const said: string[] = [];
+  const handleFocus = ({ target }: FocusEvent) => {
+    if (target instanceof Element && target.matches('[role="group"]') && words.test(target.textContent)) {
+      said.push('focus');
+    }
+  };
+  const record = (mutations: MutationRecord[]) => {
+    for (const { target, addedNodes } of mutations) {
+      for (const node of addedNodes) {
+        const element = node instanceof Element ? node : null;
+        const live =
+          (target instanceof Element && target.closest(LIVE_REGIONS) !== null) ||
+          element?.matches(LIVE_REGIONS) === true ||
+          (element?.querySelector(LIVE_REGIONS) ?? null) !== null;
+        if (live && words.test(node.textContent ?? '')) said.push('live region');
+      }
+    }
+  };
+  const observer = new MutationObserver(record);
+  observer.observe(document.body, { subtree: true, childList: true });
+  document.addEventListener('focusin', handleFocus);
+  onTestFinished(() => {
+    observer.disconnect();
+    document.removeEventListener('focusin', handleFocus);
+  });
+  return () => {
+    record(observer.takeRecords());
+    return [...said].sort();
+  };
+}
+
 /** Submits, fails the request and the health check in the given order, and repeats the failed check. */
 async function loseEngine(
   order: string,
   dialog: HTMLElement,
   { action, operation, expectDraft }: { action: string; operation: string; expectDraft: () => void },
 ) {
+  const announced = recordRefusals(new RegExp(`did not answer.*${operation}`));
   const request = hold();
   const answer = vi.fn(() => request.promise);
   const write = engine.write;
@@ -755,6 +804,7 @@ async function loseEngine(
     expect(dialog).toBeVisible();
     expect(refusal).toBeVisible();
     expect(cancel).toHaveFocus();
+    expect(announced()).toEqual(['focus']);
     expectDraft();
     const submit = within(dialog).getByRole('button', { name: action });
     expectHeldBack(submit, reason);
@@ -763,6 +813,24 @@ async function loseEngine(
   };
   expectKept(engineSilent());
   return { sent, expectKept };
+}
+
+/** Takes the browser offline and back with the engine answering. The action stays blocked until a new verification. */
+async function interruptBrowser(expectKept: (reason: string) => void, submit: HTMLElement) {
+  const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  onTestFinished(() => {
+    browserOnline.mockRestore();
+    act(() => onlineManager.setOnline(true));
+  });
+  engine.detail = engine.detailAnswer;
+  engine.read = engine.readAnswer;
+  fireEvent(window, new Event('offline'));
+  expectKept('Reconnect to verify this function.');
+  browserOnline.mockReturnValue(true);
+  fireEvent(window, new Event('online'));
+  expectKept('Wait for a new connection check.');
+  reportConnected();
+  await expectAvailable(submit);
 }
 
 describe('Asynchronous invocation settings through an engine outage', () => {
@@ -799,8 +867,14 @@ describe('Asynchronous invocation settings through an engine outage', () => {
 
   describe.each(['action first', 'health first'])('%s', (order) => {
     it('updates only the kept age after the current settings are read', async () => {
-      engine.settings.set('orders', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 302 });
+      engine.settings.set('orders', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 301 });
       open();
+      const earlier = await edit(EDIT);
+      enterAge(earlier.age, '302');
+      fireEvent.click(earlier.save);
+      await checkValues('1', '302');
+      expect(engine.writes.map(({ body }) => body)).toEqual([{ MaximumEventAgeInSeconds: 302 }]);
+      expect(engine.settings.get('orders')).toEqual({ MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 302 });
       const form = await edit(EDIT);
       enterAge(form.age, '301');
       const expectDraft = () => {
@@ -818,6 +892,7 @@ describe('Asynchronous invocation settings through an engine outage', () => {
       expectKept(LOADING);
       await act(async () => current.resolve(engine.readAnswer('orders')));
       await expectAvailable(form.save);
+      await interruptBrowser(expectKept, form.save);
       expectDraft();
 
       await submitAndReread('section', form.save);
@@ -825,7 +900,8 @@ describe('Asynchronous invocation settings through an engine outage', () => {
       expect(engine.writes).toHaveLength(sent + 1);
       expect(engine.writes.at(-1)).toMatchObject({ method: 'POST', path: settingsPath() });
       expect(engine.writes.at(-1)?.body).toEqual({ MaximumEventAgeInSeconds: 301 });
-      expect(screen.getByText(SAVED)).toBeVisible();
+      // The first is the earlier save's.
+      expect(flashTexts()).toEqual([SAVED, SAVED]);
       expect(form.dialog).not.toBeInTheDocument();
     });
 
@@ -848,6 +924,7 @@ describe('Asynchronous invocation settings through an engine outage', () => {
       expectKept('Wait until the function is ready.');
       engine.detail = engine.detailAnswer;
       await expectAvailable(form.save);
+      await interruptBrowser(expectKept, form.save);
       expectDraft();
       expect(engine.writes).toHaveLength(sent);
 
@@ -856,7 +933,7 @@ describe('Asynchronous invocation settings through an engine outage', () => {
       expect(engine.writes).toHaveLength(sent + 1);
       expect(engine.writes.at(-1)).toMatchObject({ method: 'PUT', path: settingsPath() });
       expect(engine.writes.at(-1)?.body).toEqual({ MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 301 });
-      expect(screen.getByText(SAVED)).toBeVisible();
+      expect(flashTexts()).toEqual([SAVED]);
     });
   });
 

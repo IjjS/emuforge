@@ -43,7 +43,10 @@ export interface ConfigurationTabProps {
   concurrency?: ReturnType<typeof useFunctionConcurrency> | undefined;
   asyncInvocation?: ReturnType<typeof useAsyncInvocation> | undefined;
   layerChanges?: FunctionLayerChanges | undefined;
-  /** The connection session. The editors of variables and the function URL start again with a new one. */
+  /**
+   * The connection session. The editors of variables and the function URL start again with a new one. The General and
+   * tag editors stay, and send nothing submitted in an earlier one.
+   */
   session?: string | undefined;
   /** Told while a General, tag, concurrency or asynchronous invocation editor is open. */
   onEditorChange?: ((open: boolean) => void) | undefined;
@@ -59,6 +62,7 @@ interface SectionProps {
   connection: AreaConnection;
   ready: boolean;
   unavailableReason?: string | undefined;
+  session?: string | undefined;
   onEditorChange?: ((open: boolean) => void) | undefined;
 }
 
@@ -67,7 +71,7 @@ interface SectionProps {
  * and focus goes back to "Edit" when it closes.
  */
 function useEdit(
-  { fn, name, connection, ready, unavailableReason, onEditorChange }: SectionProps,
+  { fn, name, connection, ready, unavailableReason, session, onEditorChange }: SectionProps,
   section: string,
   Dialog: (props: EditGeneralDialogProps) => ReactNode,
 ): { button: ReactNode; dialog: ReactNode } {
@@ -96,6 +100,7 @@ function useEdit(
         connection={connection}
         ready={ready}
         unavailableReason={unavailableReason}
+        session={session}
         onClose={() => {
           setEditing(false);
           edit.current?.focus();
@@ -199,6 +204,7 @@ export function ConfigurationTab({
         {...props}
         ready={ready}
         unavailableReason={unavailableReason}
+        session={session}
         onEditorChange={onEditorChange}
       />
       <EnvironmentVariables key={`variables ${session}`} {...props} ready={ready} />
@@ -223,6 +229,7 @@ export function ConfigurationTab({
         arn={props.fn.arn}
         verified={verified}
         unverifiedReason={unverifiedReason}
+        session={session}
         onEditorChange={onEditorChange}
         onEditorDismiss={onEditorDismiss}
       />

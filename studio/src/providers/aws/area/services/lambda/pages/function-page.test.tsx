@@ -4,7 +4,7 @@ import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, useSyncExternalStore } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
@@ -3974,6 +3974,41 @@ describe('the function’s tags alongside changes', () => {
   });
 });
 
+const LIVE_REGIONS = '[aria-live], [role="alert"], [role="status"]';
+
+/** Every announcement of a refusal from now on: focus moved to it, or its words added to a live region. */
+function recordRefusals(words: RegExp): () => string[] {
+  const said: string[] = [];
+  const handleFocus = ({ target }: FocusEvent) => {
+    if (target instanceof Element && target.matches('[role="group"]') && words.test(target.textContent)) {
+      said.push('focus');
+    }
+  };
+  const record = (mutations: MutationRecord[]) => {
+    for (const { target, addedNodes } of mutations) {
+      for (const node of addedNodes) {
+        const element = node instanceof Element ? node : null;
+        const live =
+          (target instanceof Element && target.closest(LIVE_REGIONS) !== null) ||
+          element?.matches(LIVE_REGIONS) === true ||
+          (element?.querySelector(LIVE_REGIONS) ?? null) !== null;
+        if (live && words.test(node.textContent ?? '')) said.push('live region');
+      }
+    }
+  };
+  const observer = new MutationObserver(record);
+  observer.observe(document.body, { subtree: true, childList: true });
+  document.addEventListener('focusin', handleFocus);
+  onTestFinished(() => {
+    observer.disconnect();
+    document.removeEventListener('focusin', handleFocus);
+  });
+  return () => {
+    record(observer.takeRecords());
+    return [...said].sort();
+  };
+}
+
 describe('General configuration through an engine outage', () => {
   const GENERAL = 'Edit general configuration';
   const CONFIGURED: FakeFunction = {
@@ -4022,6 +4057,7 @@ describe('General configuration through an engine outage', () => {
   }
 
   const engineSilent = () => `The EmuForge engine at ${engineOrigin} is not answering`;
+  const WAIT_FOR_CHECK = 'Wait for a new connection check.';
   const WAIT_FOR_DETAILS = 'Wait for current function details.';
   const UPDATING = 'Wait until the function is ready.';
 
@@ -4037,6 +4073,7 @@ describe('General configuration through an engine outage', () => {
 
   /** Saves, fails the request and the health check in the given order, and repeats the failed check. */
   async function refuseSave(dialog: HTMLElement, expectDraft: () => void, order = 'action first') {
+    const announced = recordRefusals(/did not answer/);
     const write = deferredEngineAnswer();
     engine.answerConfiguration = () => write.promise;
     fireEvent.click(saveButton(dialog).getElement());
@@ -4059,6 +4096,7 @@ describe('General configuration through an engine outage', () => {
     const expectKept = (reason: string) => {
       expect(alert).toBeVisible();
       expect(cancel).toHaveFocus();
+      expect(announced()).toEqual(['focus', 'live region']);
       expectDraft();
       expectBlocked(dialog, reason);
       expect(engine.configurationUpdates).toHaveLength(sent);
@@ -4097,6 +4135,27 @@ describe('General configuration through an engine outage', () => {
     await waitFor(() => expect(saveButton(dialog).isDisabled()).toBe(false));
   }
 
+  /** Takes the browser offline and back with the engine answering. Save stays blocked until a new verification. */
+  async function interruptBrowser(dialog: HTMLElement, expectKept: (reason: string) => void) {
+    const browserOnline = mockBrowser(false);
+    fireEvent(window, new Event('offline'));
+    expectKept(OFFLINE_DETAIL);
+    browserOnline.mockReturnValue(true);
+    fireEvent(window, new Event('online'));
+    expectKept(WAIT_FOR_CHECK);
+    connection.set(connectedResult());
+    await waitFor(() => expect(saveButton(dialog).isDisabled()).toBe(false));
+  }
+
+  function mockBrowser(online: boolean) {
+    const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+    onTestFinished(() => {
+      browserOnline.mockRestore();
+      act(() => onlineManager.setOnline(true));
+    });
+    return browserOnline;
+  }
+
   it.each(['action first', 'health first'])(
     'keeps a refused description and role until the function is ready, %s',
     async (order) => {
@@ -4125,6 +4184,7 @@ describe('General configuration through an engine outage', () => {
       expectKept(UPDATING);
       engine.functions = [CONFIGURED];
       await verify(settled, dialog);
+      await interruptBrowser(dialog, expectKept);
       expectDraft();
       expect(engine.configurationUpdates).toHaveLength(sent);
 
@@ -4160,6 +4220,10 @@ describe('General configuration through an engine outage', () => {
     expectBlocked(dialog, WAIT_FOR_DETAILS);
     engine.functions = [{ ...CONFIGURED, memorySize: 256 }];
     await verify(detail, dialog);
+    await interruptBrowser(dialog, (reason) => {
+      expectDraft();
+      expectBlocked(dialog, reason);
+    });
     expectDraft();
     expect(engine.configurationUpdates).toEqual([]);
 
@@ -4168,6 +4232,75 @@ describe('General configuration through an engine outage', () => {
     expect(engine.configurationUpdates).toEqual([
       { VpcConfig: { SubnetIds: ['subnet-a', 'subnet-b'], SecurityGroupIds: ['sg-a'] } },
     ]);
+  });
+
+  it.each(['a browser reconnect', 'an engine outage', 'a recovery awaiting the function'])(
+    'does not send a Save held back before %s',
+    async (change) => {
+      const { dialog, client } = await openGeneral();
+      const browserOnline = mockBrowser(true);
+      typeDescription(dialog, 'draft');
+      // Model the queue pausing before the page receives its browser event.
+      act(() => onlineManager.setOnline(false));
+      fireEvent.click(saveButton(dialog).getElement());
+      await waitFor(() => expect(client.getMutationCache().getAll()[0]?.state.isPaused).toBe(true));
+      const queued = client.getMutationCache().getAll()[0];
+      expect(engine.configurationUpdates).toEqual([]);
+
+      const detail = deferredEngineAnswer();
+      const reads = engine.gets.length;
+      engine.answerFunction = () => detail.promise;
+      const resume = () =>
+        act(async () => {
+          onlineManager.setOnline(true);
+          await client.resumePausedMutations();
+        });
+      if (change === 'a browser reconnect') {
+        browserOnline.mockReturnValue(false);
+        fireEvent(window, new Event('offline'));
+        browserOnline.mockReturnValue(true);
+        fireEvent(window, new Event('online'));
+        await resume();
+      } else {
+        connection.set({ kind: 'engine-unreachable', checkedAt: Date.now(), lastEmulatorPort: EMULATOR_PORT });
+        if (change === 'an engine outage') await resume();
+      }
+      connection.set(connectedResult());
+      if (change === 'a recovery awaiting the function') await resume();
+      await waitFor(() => expect(engine.gets).toHaveLength(reads + 1));
+      await waitFor(() => expect(queued?.state.status).toBe('error'));
+      expect(queued?.state.error).toMatchObject({ name: 'AbortError' });
+      const alert = await within(dialog).findByRole('alert');
+      expect(within(alert).getByRole('group')).toHaveFocus();
+      expect(descriptionField(dialog)).toHaveValue('draft');
+      expectBlocked(dialog, WAIT_FOR_DETAILS);
+      await verify(detail, dialog);
+      expect(descriptionField(dialog)).toHaveValue('draft');
+      expect(engine.configurationUpdates).toEqual([]);
+
+      fireEvent.click(saveButton(dialog).getElement());
+      await waitFor(() => expect(flashTexts()).toContain('General configuration of orders saved.'));
+      expect(engine.configurationUpdates).toEqual([{ Description: 'draft' }]);
+    },
+  );
+
+  it('shows the refusal of a Save sent before the browser went offline', async () => {
+    const { dialog } = await openGeneral();
+    const browserOnline = mockBrowser(true);
+    typeDescription(dialog, 'draft');
+    const write = deferredEngineAnswer();
+    engine.answerConfiguration = () => write.promise;
+    fireEvent.click(saveButton(dialog).getElement());
+    await waitFor(() => expect(engine.configurationUpdates).toHaveLength(1));
+    browserOnline.mockReturnValue(false);
+    fireEvent(window, new Event('offline'));
+    await act(async () => write.resolve(errorAnswer(400, 'InvalidParameterValueException', 'refused by the emulator')));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('refused by the emulator');
+    expect(within(alert).getByRole('group')).toHaveFocus();
+    expect(descriptionField(dialog)).toHaveValue('draft');
+    expectBlocked(dialog, OFFLINE_DETAIL);
+    expect(flashTexts()).toEqual([]);
   });
 
   it('closes with Escape while the engine is unreachable and stays closed after recovery', async () => {
