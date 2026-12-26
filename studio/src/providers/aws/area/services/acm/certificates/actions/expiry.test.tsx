@@ -66,11 +66,37 @@ function hold() {
 }
 
 const inputs = (request: ReturnType<typeof vi.fn<Request>>) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+const results = () => createWrapper().findFlashbar()?.findItemsByType('success') ?? [];
+const result = () => present(results()[0]?.findContent(), 'result').getElement();
+const dialog = () => present(createWrapper().findModal(), 'dialog');
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent(header));
+}
+
+/** Wait for the dialog's alert of that heading, and return its content. */
+async function findRefusal(title: string) {
+  const alert = () => createWrapper().findModal()?.findContent().findAlert();
+  await waitFor(() => expect(alert()?.findHeader()?.getElement()).toHaveTextContent(title));
+  return present(alert(), 'refusal').findContent().getElement();
+}
+
+const findUnsupported = async (operation: string) =>
+  expect(await findRefusal('Not implemented by the emulator')).toHaveTextContent(
+    `The emulator answered 501 Not Implemented for ${operation}.`,
+  );
+
+/** Wait for the state the dialog shows in place of its fields when its read fails. */
+const findReadState = (text: string) =>
+  waitFor(() =>
+    expect(createWrapper().findModal()?.findContent().findStatusIndicator()?.getElement()).toHaveTextContent(text),
+  );
 
 async function button(name: string | RegExp) {
-  return within(await screen.findByRole('dialog')).findByRole('button', { name });
+  await waitFor(() => expect(createWrapper().findModal()).not.toBeNull());
+  return within(dialog().getElement()).findByRole('button', { name });
 }
 
 async function press(name: string | RegExp) {
@@ -83,7 +109,7 @@ async function escape() {
   fireEvent.keyDown(inside, { key: 'Escape', code: 'Escape', keyCode: 27 });
 }
 
-const failures: readonly [string, unknown, readonly string[], readonly string[]][] = [
+const failures: readonly [string, unknown, readonly [string, string], readonly string[]][] = [
   [
     'a denial',
     refusal(403, 'AccessDeniedException', 'Denied locally'),
@@ -115,17 +141,38 @@ const opener = () => screen.getByRole('button', { name: 'Expiry events' });
 const days = () => screen.findByRole('textbox', { name: 'Days before expiry' });
 const setDays = async (value: string) => fireEvent.change(await days(), { target: { value } });
 const sent = () => inputs(save) as { ExpiryEvents: object; IdempotencyToken: string }[];
-const updated = () => within(screen.getByRole('dialog')).findByText(UPDATED);
+const isUpdated = () =>
+  dialog()
+    .findContent()
+    .findAllStatusIndicators()
+    .some((each) => each.getElement().textContent === UPDATED);
+const updated = () => waitFor(() => expect(isUpdated()).toBe(true));
+
+/** The dialog's one field, once the setting is read. */
+async function daysField() {
+  await days();
+  const field = present(dialog().findContent().findFormField(), 'days field');
+  expect(field.findLabel()?.getElement()).toHaveTextContent('Days before expiry');
+  return field;
+}
+
+/** Wait for the one certificate the inventory lists. */
+async function findListed(id: string) {
+  const cell = () => createWrapper().findTable()?.findBodyCell(1, 2)?.getElement();
+  await waitFor(() => expect(cell()?.textContent).toBe(id));
+  expect(cell()).toHaveRole('rowheader');
+  expect(createWrapper().findTable()?.findRows()).toHaveLength(1);
+}
 
 async function openPage() {
   renderApp(CERTIFICATES_PATH);
-  await screen.findByRole('rowheader', { name: 'before' });
+  await findListed('before');
 }
 
 async function openDialog() {
   opener().focus();
   fireEvent.click(opener());
-  await screen.findByRole('dialog');
+  await findDialog('Expiry events');
 }
 
 it('reads the setting only when opened and takes whole days from 1 to 45', async () => {
@@ -133,12 +180,13 @@ it('reads the setting only when opened and takes whole days from 1 to 45', async
   expect(read).not.toHaveBeenCalled();
   await openDialog();
   expect(await days()).toHaveValue('30');
-  expect(screen.getByText('Enter 1 to 45 days before expiry.')).toBeInTheDocument();
+  expect((await daysField()).findConstraint()?.getElement()).toHaveTextContent('Enter 1 to 45 days before expiry.');
+  expect((await daysField()).findError()).toBeNull();
   expect(inputs(read)).toStrictEqual([{}]);
   for (const value of ['', ' ', '1.5', '0', '46', '-1', '1e1', 'ten']) {
     await setDays(value);
     await press('Save');
-    expect(await screen.findByText('Enter a whole number from 1 to 45.')).toBeInTheDocument();
+    expect((await daysField()).findError()?.getElement()).toHaveTextContent('Enter a whole number from 1 to 45.');
     expect(await days()).toHaveFocus();
   }
   expect(save).not.toHaveBeenCalled();
@@ -152,7 +200,9 @@ it.each([1, 45])('sends %i days with a token alone, then shows the setting read 
   read.mockResolvedValue(setting(value));
   await press('Save');
   await updated();
-  expect(await screen.findByText(`Current setting: ${String(value)}`)).toBeInTheDocument();
+  await waitFor(async () =>
+    expect((await daysField()).findDescription()?.getElement().textContent).toBe(`Current setting: ${String(value)}`),
+  );
   expect(await days()).toHaveValue(String(value));
   expect(read).toHaveBeenCalledTimes(2);
   expect(sent()).toStrictEqual([
@@ -160,7 +210,7 @@ it.each([1, 45])('sends %i days with a token alone, then shows the setting read 
   ]);
   await press('Close');
   await closed();
-  expect(flash()).toHaveTextContent(UPDATED);
+  expect(result()).toHaveTextContent(UPDATED);
 });
 
 it('starts from the setting changed outside, with nothing to save until it differs', async () => {
@@ -183,7 +233,8 @@ describe('reading the setting', () => {
     read.mockRejectedValueOnce(error);
     await openPage();
     await openDialog();
-    const alert = await screen.findByRole('alert');
+    await findReadState(texts[0]);
+    const alert = within(dialog().getElement()).getByRole('alert');
     for (const text of texts) expect(alert).toHaveTextContent(text);
     expect(await button(/^Save/)).toHaveAttribute('aria-disabled', 'true');
     await press('Retry');
@@ -194,9 +245,8 @@ describe('reading the setting', () => {
     read.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     await openPage();
     await openDialog();
-    await waitFor(() =>
-      expect(screen.getByRole('dialog')).toHaveTextContent('501 Not Implemented for GetAccountConfiguration'),
-    );
+    await findReadState('Not implemented by the emulator');
+    expect(dialog().findContent().getElement()).toHaveTextContent('501 Not Implemented for GetAccountConfiguration');
     expect(await button(/^Save/)).toHaveAttribute('aria-disabled', 'true');
   });
 });
@@ -214,8 +264,9 @@ it('saves once while pending, keeping focus and the setting shown', async () => 
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   expect(send).toHaveFocus();
   expect(await days()).toHaveValue('10');
-  expect(screen.getByText('Current setting: 30')).toBeInTheDocument();
-  expect(screen.queryByText(UPDATED)).not.toBeInTheDocument();
+  expect((await daysField()).findDescription()?.getElement().textContent).toBe('Current setting: 30');
+  expect(isUpdated()).toBe(false);
+  expect(results()).toHaveLength(0);
   await act(() => answer.resolve({}));
   await updated();
   expect(send).toHaveFocus();
@@ -228,10 +279,8 @@ it.each(failures)('shows %s and sends the kept days again under the same token',
   await openDialog();
   await setDays('10');
   await press('Save');
-  await screen.findByText('Could not update expiry settings.');
-  for (const text of ['PutAccountConfiguration', ...texts]) {
-    expect(screen.getByRole('dialog')).toHaveTextContent(text);
-  }
+  const refused = await findRefusal('Could not update expiry settings.');
+  for (const text of ['PutAccountConfiguration', ...texts]) expect(refused).toHaveTextContent(text);
   expect(await days()).toHaveValue('10');
   await press('Save');
   await updated();
@@ -244,7 +293,7 @@ it('takes a fresh token for other days and for the same days saved anew', async 
   await openDialog();
   await setDays('10');
   await press('Save');
-  await screen.findByText('Could not update expiry settings.');
+  await findRefusal('Could not update expiry settings.');
   await setDays('11');
   await press('Save');
   await updated();
@@ -262,7 +311,7 @@ it('keeps saving unavailable under its operation once the emulator answers 501',
   await openDialog();
   await setDays('10');
   await press('Save');
-  await screen.findByText('The emulator answered 501 Not Implemented for PutAccountConfiguration.');
+  await findUnsupported('PutAccountConfiguration');
   await press('Cancel');
   await closed();
   await openDialog();
@@ -289,11 +338,11 @@ it.each(['the setting first', 'the inventory first'])('keeps the result and fres
   if (order === 'the inventory first') answers.reverse();
   for (const answer of answers) await act(() => answer());
   expect(await days()).toHaveValue('9');
-  expect(await updated()).toBeInTheDocument();
+  expect(isUpdated()).toBe(true);
   await press('Close');
   await closed();
-  expect(await screen.findByRole('rowheader', { name: 'after' })).toBeInTheDocument();
-  expect(flash()).toHaveTextContent(UPDATED);
+  await findListed('after');
+  expect(result()).toHaveTextContent(UPDATED);
 });
 
 it.each(['Cancel', 'Escape'])('changes nothing on %s and gives focus back', async (way) => {
