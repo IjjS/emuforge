@@ -1,6 +1,7 @@
 import { ImportCertificateCommand, type CertificateDetail } from '@aws-sdk/client-acm';
 
 import {
+  refusalMessage,
   RequestError,
   sendRequest,
   UNREADABLE_ANSWER,
@@ -33,15 +34,15 @@ function bytesOf(value: string): Uint8Array {
   return Uint8Array.from(new TextEncoder().encode(value));
 }
 
-/** The failure, with its text replaced when any of it gives the private key back. */
+/** The failure, with its code and its message each replaced when it gives the private key back. */
 function withoutSecret(failure: RequestFailure, privateKey: string): RequestFailure {
-  if (!('message' in failure)) return failure;
-  const code = failure.kind === 'other' ? failure.code : '';
-  if (!echoesSecret(failure.message ?? '', privateKey) && !echoesSecret(code, privateKey)) return failure;
-  const message = ECHO_WITHHELD;
-  return failure.kind === 'other'
-    ? { ...failure, code: echoesSecret(code, privateKey) ? 'Refused' : code, message }
-    : { ...failure, message };
+  if (failure.kind === 'other' && echoesSecret(failure.code, privateKey)) {
+    const message = refusalMessage(failure);
+    const kept = message !== undefined && !echoesSecret(message, privateKey);
+    return { ...failure, code: 'Refused', message: kept ? message : ECHO_WITHHELD };
+  }
+  if (!('message' in failure) || !echoesSecret(failure.message ?? '', privateKey)) return failure;
+  return { ...failure, message: ECHO_WITHHELD };
 }
 
 /** Import a bundle and return the certificate's ARN. No failure it throws holds the private key. */
