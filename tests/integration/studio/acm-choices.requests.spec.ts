@@ -33,6 +33,13 @@ async function choices(g: Fixture, kind: string, more: boolean) {
         break;
     }
   }
+  // Compare the two pages only after every new root has finished creating its key.
+  if (kind === 'authorities')
+    for (const CertificateAuthorityArn of keys)
+      await until(
+        () => g.pca.describeCertificateAuthority({ CertificateAuthorityArn }),
+        (r) => r.CertificateAuthority?.Status === 'PENDING_CERTIFICATE',
+      );
   if (kind === 'bindings') await g.acm.revokeAcmeExternalAccountBinding({ AcmeExternalAccountBindingArn: keys[0] });
   if (kind === 'validations')
     for (const AcmeDomainValidationArn of keys)
