@@ -121,15 +121,22 @@ function AfterPublishing({ snapshot }: { snapshot: PublishSnapshot | undefined }
 /** The room in pixels for a message ID on one line with its copy control (`aws-area.md`, entry 4). */
 const ID_MIN_WIDTH = 320;
 
-/** The ids of an accepted message, each with its copy control; the sequence number only when there is one. */
-function idItems({ messageId, sequenceNumber }: Published): { label: string; value: ReactNode }[] {
+/**
+ * The ids of an accepted message, each with its copy control; the sequence number only when there is one. A narrow
+ * view writes them smaller, so a message ID and its control stay on one line there.
+ */
+function idItems({ messageId, sequenceNumber }: Published, narrow: boolean): { label: string; value: ReactNode }[] {
+  const fitted = (value: ReactNode) => (narrow ? <Box fontSize="body-s">{value}</Box> : value);
   const items: { label: string; value: ReactNode }[] = [
-    { label: 'Message ID', value: <CopyValue label="Message ID" value={messageId} kind="name" none={NONE} /> },
+    {
+      label: 'Message ID',
+      value: fitted(<CopyValue label="Message ID" value={messageId} kind="name" none={NONE} />),
+    },
   ];
   if (sequenceNumber !== undefined) {
     items.push({
       label: 'Sequence number',
-      value: (
+      value: fitted(
         <CopyToClipboard
           variant="inline"
           textToCopy={sequenceNumber}
@@ -138,7 +145,7 @@ function idItems({ messageId, sequenceNumber }: Published): { label: string; val
           copySuccessText="Sequence number copied"
           copyErrorText="Sequence number could not be copied"
           popoverRenderWithPortal={false}
-        />
+        />,
       ),
     });
   }
@@ -241,13 +248,14 @@ const FAULT_WORDS = { true: 'Yes', false: 'No' } as const;
 
 /** One entry's outcome: first the ID it was submitted with, by which it is found. */
 function EntryResult({ entry }: { entry: EntryOutcome }) {
+  const narrow = useNarrowSubscriptions();
   const items: { label: string; value: ReactNode }[] = [
     { label: 'Entry ID', value: <ValueText kind="name" value={entry.id} none={NONE} /> },
   ];
   let status = <StatusIndicator type="warning">No result in the answer</StatusIndicator>;
   if (entry.kind === 'published') {
     status = <StatusIndicator type="success">{PUBLISHED}</StatusIndicator>;
-    items.push(...idItems(entry));
+    items.push(...idItems(entry, narrow));
   } else if (entry.kind === 'failed') {
     status = <StatusIndicator type="error">Failed</StatusIndicator>;
     items.push(
@@ -312,6 +320,7 @@ export interface PublishResultViewProps {
 
 /** "Result": nothing yet, what the emulator answered, or why nothing was published. */
 export function PublishResultView({ result, snapshot, topicArn, connection }: PublishResultViewProps) {
+  const narrow = useNarrowSubscriptions();
   const handleFollow = useFollow();
   const link = (
     <Link href={topicHref(topicArn)} onFollow={handleFollow}>
@@ -327,7 +336,7 @@ export function PublishResultView({ result, snapshot, topicArn, connection }: Pu
       body = (
         <SpaceBetween size="m">
           <StatusIndicator type="success">{PUBLISHED}</StatusIndicator>
-          <KeyValuePairs columns={2} minColumnWidth={ID_MIN_WIDTH} items={idItems(result.published)} />
+          <KeyValuePairs columns={2} minColumnWidth={ID_MIN_WIDTH} items={idItems(result.published, narrow)} />
           <SpaceBetween size="xxs">
             <AfterPublishing snapshot={snapshot} />
             {link}
