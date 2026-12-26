@@ -2,7 +2,8 @@ import { expect, type Ctx } from '../../support/check';
 import type { StudioCode } from '../../support/request-check';
 import { waitFor } from '../../support/wait';
 import { items, textAt, ec2, restingInstance, instanceDirect, type Xml, STATE_BOUND_MS } from './ec2';
-import { asked, everyDirect, seeded, ownVolumes, makeVolume, volumeDirect } from './ec2-requests';
+import { asked, everyDirect, seeded, ownVolumes, makeVolume } from './ec2-requests';
+import { freeVolume, readVolume, attachmentConfirmed } from './volumes';
 
 export type Params = Record<string, string>;
 export const value = (x: Xml | undefined, ...path: string[]) => textAt(x, ...path) || undefined;
@@ -24,6 +25,14 @@ export function required(v: string | null | undefined) {
   if (!v) throw new Error('Missing required EC2 value');
   return v;
 }
+// The SDK rounds fractional seconds to the nearest millisecond. Date.parse alone truncates them.
+export function timestampOf(raw: string) {
+  const fraction = /\.(\d+)(?=Z|[+-])/.exec(raw);
+  if (!fraction) return new Date(raw);
+  const seconds = Date.parse(raw.replace(fraction[0], ''));
+  return new Date(seconds + Math.round(Number(fraction[0]) * 1000));
+}
+
 export function mappings(x: Xml) {
   return items(x, 'blockDeviceMapping');
 }
@@ -51,28 +60,15 @@ export async function resources(ctx: Ctx) {
   const source = async (suffix: string) => {
     const id = await instance(suffix);
     const extra = await volume();
-    await direct('AttachVolume', { InstanceId: id, VolumeId: extra, Device: '/dev/sdf' });
-    expect(
-      await waitFor(STATE_BOUND_MS, async () =>
-        (await volumeDirect(ctx, port, extra))?.attachments.some((a) => a.instanceId === id) ? true : undefined,
-      ),
-    ).toBe(true);
-    const read = async () =>
-      items(items(await direct('DescribeInstances', { 'InstanceId.1': id }), 'reservationSet')[0], 'instancesSet')[0]!;
+    await freeVolume(ctx, port, extra);
+    const target = { instanceId: id, device: '/dev/sdf' };
+    await direct('AttachVolume', { InstanceId: id, VolumeId: extra, Device: target.device });
     const node = await waitFor(STATE_BOUND_MS, async () => {
-      const n = await read();
-      return mappings(n).some(
-        (m) =>
-          value(m, 'ebs', 'volumeId') === extra &&
-          value(m, 'ebs', 'status') ===
-            value(
-              mappings(n).find((d) => value(d, 'deviceName') === value(n, 'rootDeviceName')),
-              'ebs',
-              'status',
-            ),
-      )
-        ? n
-        : undefined;
+      const disk = await readVolume(ctx, port, extra);
+      if (!disk || !(await attachmentConfirmed(ctx, disk, 'attach', target))) return undefined;
+      const raw = await direct('DescribeInstances', { 'InstanceId.1': id });
+      const n = items(items(raw, 'reservationSet')[0], 'instancesSet')[0]!;
+      return mappings(n).some((m) => value(m, 'ebs', 'volumeId') === extra) ? n : undefined;
     });
     expect(node).toBeDefined();
     return { id, root: required(value(node, 'rootDeviceName')), devices: mappings(node!) };
@@ -172,7 +168,7 @@ export async function resources(ctx: Ctx) {
     const x = await direct('GetConsoleOutput', { InstanceId: id });
     return {
       text: Buffer.from(value(x, 'output') ?? '', 'base64').toString('utf8'),
-      timestamp: new Date(required(value(x, 'timestamp'))),
+      timestamp: timestampOf(required(value(x, 'timestamp'))),
     };
   };
   const refused = async (call: Promise<unknown>, action: string, params: Params) => {

@@ -13,6 +13,7 @@ import {
   mappings,
   comparePage,
   paged,
+  timestampOf,
   type Resources,
 } from './services/ec2/resources';
 
@@ -235,7 +236,7 @@ for (const choice of [false, true])
                 ? {}
                 : {
                     progress: value(n, 'progress'),
-                    startedAt: new Date(required(value(n, 'startTime'))),
+                    startedAt: timestampOf(required(value(n, 'startTime'))),
                     tags: tags(n),
                   }),
             })),

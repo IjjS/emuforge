@@ -10,6 +10,7 @@ import {
   tag,
   tags,
   value,
+  timestampOf,
   type Resources,
 } from './services/ec2/resources';
 import { profile } from './services/ec2/template-profiles';
@@ -46,7 +47,7 @@ for (const next of [false, true]) {
           name: value(n, 'launchTemplateName'),
           defaultVersion: Number(value(n, 'defaultVersionNumber')),
           latestVersion: Number(value(n, 'latestVersionNumber')),
-          createdAt: new Date(required(value(n, 'createTime'))),
+          createdAt: timestampOf(required(value(n, 'createTime'))),
           tags: tags(n),
         })),
     );
@@ -233,7 +234,11 @@ for (const shape of [
       const nic = interfaces[0]!;
       fields(nic, { deviceIndex: 0, subnetId: r.world.subnet[zone]! });
       expect(value(nic, 'associatePublicIpAddress')).toEqual(shape.endsWith('-false') ? 'false' : undefined);
-      expect(items(nic, 'groupSet').map((x) => x.text)).toEqual(groups ?? []);
+      expect(
+        child(nic, 'groupSet')
+          ?.children.filter((x) => x.name === 'groupId')
+          .map((x) => x.text) ?? [],
+      ).toEqual(groups ?? []);
     }
     if (shape === 'spot') fields(data, { 'instanceMarketOptions.marketType': 'spot' });
     if (shape === 'enclave') fields(data, { 'enclaveOptions.enabled': true });
