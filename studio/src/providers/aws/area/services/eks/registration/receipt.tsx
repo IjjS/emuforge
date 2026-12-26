@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { AreaModal } from '../../../components/area-modal';
 import { CopyValue } from '../../../components/copy-value';
 import { DateText, NONE } from '../activity/parts';
-import { DETAIL_COLUMNS } from '../detail/columns';
+import { IDENTITY_COLUMNS } from '../detail/columns';
 import type { RegistrationReceipt } from '../requests/clusters';
 
 interface DismissDialogProps {
@@ -70,7 +70,7 @@ export function ActivationReceipt({ receipt, onDismiss }: { receipt: Registratio
       }
     >
       <KeyValuePairs
-        {...DETAIL_COLUMNS}
+        {...IDENTITY_COLUMNS}
         items={[
           {
             label: 'Activation ID',
