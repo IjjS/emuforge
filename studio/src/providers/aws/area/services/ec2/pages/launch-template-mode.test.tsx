@@ -11,6 +11,7 @@ import type { TokenPage } from '../../../components/use-token-listing';
 import AwsArea from '../../../index';
 import * as instances from '../api';
 import * as choices from '../choices-api';
+import * as output from '../console-api';
 import * as direct from '../launch-api';
 import * as api from '../template-launch-api';
 import * as templates from '../template-list-api';
@@ -27,6 +28,11 @@ vi.mock('../choices-api', async (original) => ({
   getDefaultVpc: vi.fn(),
   listImageChoices: vi.fn(),
   listInstanceTypeChoices: vi.fn(),
+}));
+
+vi.mock('../console-api', async (original) => ({
+  ...(await original<typeof output>()),
+  getConsoleOutput: vi.fn(),
 }));
 
 vi.mock('../launch-api', async (original) => ({
@@ -171,6 +177,7 @@ beforeEach(() => {
   vi.mocked(instances.listInstances).mockResolvedValue({ instances: [] });
   vi.mocked(instances.getInstance).mockResolvedValue(FOUND);
   vi.mocked(instances.getTerminationProtection).mockResolvedValue(false);
+  vi.mocked(output.getConsoleOutput).mockResolvedValue({ log: { kind: 'none' } });
 });
 
 afterEach(() => {
@@ -428,34 +435,59 @@ describe('launching from a template', () => {
     expect(direct.launchInstance).not.toHaveBeenCalled();
   });
 
-  it.each([['protection', 'instance'] as const, ['instance', 'protection'] as const])(
-    'keeps the returned instance and the result while its reads answer, %s before %s',
-    async (...order) => {
-      const answers = { instance: deferred<instances.InstanceRead>(), protection: deferred<boolean>() };
-      vi.mocked(instances.getInstance).mockReturnValue(answers.instance.promise);
-      vi.mocked(instances.getTerminationProtection).mockReturnValue(answers.protection.promise);
-      const settle = {
-        instance: () => answers.instance.resolve(FOUND),
-        protection: () => answers.protection.resolve(true),
-      };
-      const router = await open();
-      const expectLaunched = () => {
-        expect(router.state.location.pathname).toBe('/aws/ec2/instances/instance/i-0new');
-        expect(screen.getByText(LAUNCHED)).toBeVisible();
-      };
-      await chooseWeb();
-      fireEvent.click(launchButton());
-      expect(await screen.findByText(LAUNCHED)).toBeVisible();
-      await waitFor(() => expect(instances.getInstance).toHaveBeenCalledTimes(1));
-      expect(instances.getTerminationProtection).toHaveBeenCalledTimes(1);
-      for (const read of order) {
-        await act(async () => settle[read]());
-        expectLaunched();
+  // The console output is read once the instance is there, so it never answers before the instance does.
+  it.each([
+    [['protection', 'instance', 'console']],
+    [['instance', 'console', 'protection']],
+    [['instance', 'protection', 'console']],
+  ] as const)('keeps the returned instance and the result while its reads answer in the order %j', async (order) => {
+    const answers = {
+      instance: deferred<instances.InstanceRead>(),
+      protection: deferred<boolean>(),
+      console: deferred<output.ConsoleOutput>(),
+    };
+    vi.mocked(instances.getInstance).mockReturnValue(answers.instance.promise);
+    vi.mocked(instances.getTerminationProtection).mockReturnValue(answers.protection.promise);
+    vi.mocked(output.getConsoleOutput).mockReturnValue(answers.console.promise);
+    const settle = {
+      instance: () => answers.instance.resolve(FOUND),
+      protection: () => answers.protection.resolve(true),
+      console: () => answers.console.resolve({ log: { kind: 'text', text: 'boot finished' } }),
+    };
+    const router = await open();
+    const expectLaunched = () => {
+      expect(router.state.location.pathname).toBe('/aws/ec2/instances/instance/i-0new');
+      expect(screen.getByText(LAUNCHED)).toBeVisible();
+    };
+    await chooseWeb();
+    fireEvent.click(launchButton());
+    expect(await screen.findByText(LAUNCHED)).toBeVisible();
+    await waitFor(() => expect(instances.getInstance).toHaveBeenCalledTimes(1));
+    expect(instances.getTerminationProtection).toHaveBeenCalledTimes(1);
+    expect(output.getConsoleOutput).not.toHaveBeenCalled();
+    for (const read of order) {
+      await act(async () => settle[read]());
+      if (read === 'instance') {
+        await waitFor(() =>
+          expect(output.getConsoleOutput).toHaveBeenCalledExactlyOnceWith(ENDPOINT, 'i-0new', expect.any(AbortSignal)),
+        );
       }
-      await waitFor(() => expect(screen.getByText('Changed with ModifyInstanceAttribute.')).toBeVisible());
       expectLaunched();
-    },
-  );
+    }
+    expect(await screen.findByText('boot finished')).toBeVisible();
+    expect(await screen.findByText('Changed with ModifyInstanceAttribute.')).toBeVisible();
+    expectLaunched();
+  });
+
+  it('keeps the result when every read of the instance answers at once', async () => {
+    vi.mocked(output.getConsoleOutput).mockResolvedValue({ log: { kind: 'text', text: 'boot finished' } });
+    const router = await open();
+    await chooseWeb();
+    fireEvent.click(launchButton());
+    expect(await screen.findByText('boot finished')).toBeVisible();
+    expect(router.state.location.pathname).toBe('/aws/ec2/instances/instance/i-0new');
+    expect(screen.getByText(LAUNCHED)).toBeVisible();
+  });
 
   it.each(FAILURES)('keeps the mode and the choice after %s, with no direct launch', async (_name, failure, words) => {
     vi.mocked(api.launchFromTemplate).mockRejectedValueOnce(new RequestError(failure));
