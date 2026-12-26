@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RequestError, type RequestFailure } from '../../../../../lib/aws/request';
@@ -15,6 +15,7 @@ import {
   listTopics,
   OPERATIONS,
   publish,
+  publishBatch,
   readDelivery,
   setSubscriptionSetting,
   setTopicSetting,
@@ -24,19 +25,30 @@ import {
   untagTopic,
   type AllowOutcome,
   type AllowTarget,
+  type BatchAnswer,
   type Delivery,
   type DeliveryProtocol,
   type NewSubscription,
   type NewTopic,
+  type OutgoingBatch,
   type OutgoingMessage,
   type Published,
   type Subscription,
   type SubscriptionConfirmation,
+  type SubscriptionPage,
   type SubscriptionSetting,
   type SubscriptionSettingsAttributes,
   type TopicRead,
   type TopicTag,
 } from './api';
+import {
+  EMPTY_BATCH,
+  EMPTY_FORM,
+  type BatchEntry,
+  type PublishForm,
+  type PublishMode,
+  type PublishResult,
+} from './publish-form';
 
 // The TanStack Query hooks of SNS's screens (issue 536, design "States and reading again"). Every read is a request of
 // its own on every mount, "Refresh" and "Retry", under a key that begins with the service's key and the engine's
@@ -583,4 +595,181 @@ export function usePublish(
   endpoint: string | undefined,
 ): (message: OutgoingMessage, signal: AbortSignal) => Promise<Published> {
   return useAction(endpoint, publish, false);
+}
+
+/** "Publish batch": what the emulator answered for its entries. Reads nothing again, as "Publish". */
+export function usePublishBatch(
+  endpoint: string | undefined,
+): (batch: OutgoingBatch, signal: AbortSignal) => Promise<BatchAnswer> {
+  return useAction(endpoint, publishBatch, false);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The "Publish" tab's state, which outlives the tab (issue 546, design "Publish lifetime and stale resources")
+
+/** One topic's drafts, its publish in flight and its last result. */
+interface PublishState {
+  form: PublishForm;
+  entries: readonly BatchEntry[];
+  mode: PublishMode;
+  publishing: PublishMode | undefined;
+  result: PublishResult | undefined;
+  /** The number of the result, unique in the document: what the snapshot read for it is keyed by. */
+  resultId: number;
+  /** The publish operations the emulator answered 501 to. */
+  unavailable: ReadonlySet<string>;
+}
+
+const NOTHING_PUBLISHED: PublishState = {
+  form: EMPTY_FORM,
+  entries: EMPTY_BATCH,
+  mode: 'single',
+  publishing: undefined,
+  result: undefined,
+  resultId: 0,
+  unavailable: new Set(),
+};
+
+let results = 0;
+
+/** The subscriptions as one read made for a published message found them, each with its delivery as read then. */
+export interface PublishSnapshot {
+  page: SnsRead<SubscriptionPage>;
+  /** The delivery reads, by `deliveryTargetKey`. */
+  deliveries: Readonly<Record<string, SnsRead<Delivery>>>;
+}
+
+/** What names one delivery read: subscriptions of one protocol and endpoint share it. */
+export function deliveryTargetKey(subscription: Pick<Subscription, 'protocol' | 'endpoint'>): string {
+  return `${subscription.protocol}\n${subscription.endpoint}`;
+}
+
+/** What the topic's page keeps for its "Publish" tab and hands it. */
+export interface PublishSession extends Omit<PublishState, 'resultId'> {
+  onFormChange: (form: PublishForm) => void;
+  onEntriesChange: (entries: readonly BatchEntry[]) => void;
+  onModeChange: (mode: PublishMode) => void;
+  /** Takes the topic's one place for a publish; `false` while another is in flight, and nothing may be sent. */
+  onPublishStart: (mode: PublishMode) => boolean;
+  /** The outcome of the publish in flight, which it ends. */
+  onResultChange: (result: PublishResult | undefined) => void;
+  /** The subscriptions read once the last result was a published message; `undefined` without one. */
+  snapshot: PublishSnapshot | undefined;
+}
+
+/** Read once: nothing but its own "Retry" reads a snapshot again, so it is under no key an action invalidates. */
+const SNAPSHOT_KEY = ['aws', 'sns-published'] as const;
+const READ_ONCE = {
+  staleTime: Infinity,
+  retry: false,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+  structuralSharing: false,
+} as const;
+
+function usePublishSnapshot(
+  endpoint: string | undefined,
+  topicArn: string,
+  resultId: number,
+  enabled: boolean,
+): PublishSnapshot | undefined {
+  const key = [...SNAPSHOT_KEY, endpoint, topicArn, resultId];
+  const page = useQuery({
+    ...READ_ONCE,
+    queryKey: key,
+    queryFn: ({ signal }) =>
+      endpoint === undefined ? noEndpoint() : listSubscriptions(endpoint, topicArn, undefined, signal),
+    enabled,
+  });
+  const targets = new Map<string, { protocol: DeliveryProtocol; endpoint: string }>();
+  for (const subscription of enabled ? (page.data?.subscriptions ?? []) : []) {
+    const { protocol } = subscription;
+    if (protocol === 'sqs' || protocol === 'lambda') {
+      targets.set(deliveryTargetKey(subscription), { protocol, endpoint: subscription.endpoint });
+    }
+  }
+  const deliveries = useQueries({
+    queries: [...targets.values()].map((target) => ({
+      ...READ_ONCE,
+      queryKey: [...key, target.protocol, target.endpoint],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        endpoint === undefined ? noEndpoint() : readDelivery(endpoint, { topicArn, ...target }, signal),
+    })),
+  });
+  if (!enabled) {
+    return undefined;
+  }
+  const read = <T>(
+    query: { data: T | undefined; error: Error | null; isFetching: boolean; refetch: () => unknown },
+    operation: string,
+  ): SnsRead<T> => ({
+    value: query.error === null ? query.data : undefined,
+    failure: query.error === null ? undefined : failureOf(query.error, operation),
+    loading: query.isFetching,
+    refresh: () => void query.refetch(),
+  });
+  return {
+    page: read(page, OPERATIONS.listSubscriptionsByTopic),
+    deliveries: Object.fromEntries(
+      [...targets].flatMap(([target, { protocol }], index) => {
+        const query = deliveries[index];
+        return query === undefined
+          ? []
+          : [[target, read(query, protocol === 'sqs' ? OPERATIONS.getQueueAttributes : OPERATIONS.getPolicy)]];
+      }),
+    ),
+  };
+}
+
+/**
+ * The state of the "Publish" tab of `topicArn`, held by the topic's page: the tab may be left and opened again while a
+ * publish is in flight. Each topic has its own, so an outcome that comes late is kept with the topic it was sent to.
+ */
+export function usePublishSession(endpoint: string | undefined, topicArn: string): PublishSession {
+  const scope = JSON.stringify([endpoint, topicArn]);
+  const [states, setStates] = useState<Readonly<Record<string, PublishState>>>({});
+  const inFlight = useRef(new Set<string>());
+  const { resultId, ...state } = states[scope] ?? NOTHING_PUBLISHED;
+  const snapshot = usePublishSnapshot(endpoint, topicArn, resultId, state.result?.kind === 'published');
+
+  const update = (change: (state: PublishState) => Partial<PublishState>) => {
+    setStates((current) => {
+      const own = current[scope] ?? NOTHING_PUBLISHED;
+      return { ...current, [scope]: { ...own, ...change(own) } };
+    });
+  };
+  return {
+    ...state,
+    snapshot,
+    onFormChange: (form) => {
+      update(() => ({ form }));
+    },
+    onEntriesChange: (entries) => {
+      update(() => ({ entries }));
+    },
+    onModeChange: (mode) => {
+      update(() => ({ mode }));
+    },
+    onPublishStart: (mode) => {
+      if (inFlight.current.has(scope)) {
+        return false;
+      }
+      inFlight.current.add(scope);
+      update(() => ({ publishing: mode }));
+      return true;
+    },
+    onResultChange: (result) => {
+      inFlight.current.delete(scope);
+      results += 1;
+      const id = results;
+      update(({ unavailable }) => ({
+        publishing: undefined,
+        result,
+        resultId: id,
+        ...(result?.kind === 'refused' && result.failure.kind === 'not-implemented'
+          ? { unavailable: new Set([...unavailable, result.failure.operation]) }
+          : {}),
+      }));
+    },
+  };
 }

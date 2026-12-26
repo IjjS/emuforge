@@ -39,6 +39,9 @@ vi.mock('../api', async (importOriginal) => {
     setSubscriptionSetting: vi.fn(),
     confirmSubscription: vi.fn(),
     listSubscriptions: vi.fn(),
+    publish: vi.fn(),
+    publishBatch: vi.fn(),
+    readDelivery: vi.fn(),
     listTopicTags: vi.fn(),
     setTopicSetting: vi.fn(),
     tagTopic: vi.fn(),
@@ -46,8 +49,8 @@ vi.mock('../api', async (importOriginal) => {
   };
 });
 
-/** The case renders the real "Subscriptions" tab in the stand-in's place. */
-const shown = { realSubscriptions: false };
+/** The case renders the real tab in the stand-in's place. */
+const shown = { realSubscriptions: false, realPublish: false };
 
 const handed: { subscriptions?: SubscriptionsTabProps; publish?: PublishTabProps } = {};
 
@@ -83,24 +86,30 @@ vi.mock('../components/subscriptions-tab', async (importOriginal) => {
   };
 });
 
-vi.mock('../components/publish-tab', () => ({
-  PublishTab: (props: PublishTabProps) => {
-    handed.publish = props;
-    return (
-      <div data-testid="stand-in-publish">
-        <button
-          type="button"
-          onClick={() => {
-            props.onFormChange(TYPED);
-            props.onResultChange({ kind: 'published', published: { messageId: 'm-1' } });
-          }}
-        >
-          Stand-in publish
-        </button>
-      </div>
-    );
-  },
-}));
+vi.mock('../components/publish-tab', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../components/publish-tab')>();
+  return {
+    PublishTab: (props: PublishTabProps) => {
+      handed.publish = props;
+      if (shown.realPublish) {
+        return <real.PublishTab {...props} />;
+      }
+      return (
+        <div data-testid="stand-in-publish">
+          <button
+            type="button"
+            onClick={() => {
+              props.onFormChange(TYPED);
+              props.onResultChange({ kind: 'published', published: { messageId: 'm-1' } });
+            }}
+          >
+            Stand-in publish
+          </button>
+        </div>
+      );
+    },
+  };
+});
 
 const ARN = 'arn:aws:sns:us-east-1:000000000000:orders';
 const FIFO_ARN = 'arn:aws:sns:us-east-1:000000000000:jobs.fifo';
@@ -1058,4 +1067,193 @@ describe('Settings on a topic page', () => {
       expect(api.getTopic).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+describe('publishing from a topic page (issue 546, R3 and R4)', () => {
+  const OTHER = 'arn:aws:sns:us-east-1:000000000000:invoices';
+  const queue = (name: string) => `arn:aws:sqs:us-east-1:000000000000:${name}`;
+  const subscription = (name: string): api.Subscription => ({
+    protocol: 'sqs',
+    endpoint: queue(name),
+    arn: `${ARN}:${name}`,
+    pending: false,
+  });
+  /** The tab's "Result". */
+  const container = () =>
+    text(
+      (PAGE.findTabs()?.findTabContent()?.findAllContainers() ?? [])
+        .find((each) => text(each.findHeader()?.getElement()) === 'Result')
+        ?.getElement(),
+    );
+  const rows = () =>
+    (PAGE.findTabs()?.findTabContent()?.findTable()?.findRows() ?? []).map((row) =>
+      row.findAll('td, th').map((cell) => text(cell.getElement())),
+    );
+  const field = (name: string) => screen.getByRole('textbox', { name });
+  const fill = (name: string, value: string) => {
+    fireEvent.change(field(name), { target: { value } });
+  };
+  const goTo = async (tab: 'Subscriptions' | 'Publish') => {
+    fireEvent.click(screen.getByRole('tab', { name: tab }));
+    await waitFor(() => {
+      expect(activeTab()).toBe(tab);
+    });
+  };
+  const submit = () => screen.getByRole('button', { name: /^Publish(ing)?( batch)?$/ });
+  /** Presses the form's button and submits the form itself, as Enter in a field does. */
+  const send = () => {
+    fireEvent.click(submit());
+    fireEvent.submit(submit().closest('form') as HTMLFormElement);
+  };
+
+  beforeEach(() => {
+    shown.realPublish = true;
+    vi.mocked(api.getTopic).mockReset();
+    vi.mocked(api.getTopic).mockImplementation((_, arn) => Promise.resolve(standard({ arn })));
+    vi.mocked(api.listSubscriptions).mockReset();
+    vi.mocked(api.listSubscriptions).mockResolvedValue({ subscriptions: [] });
+    vi.mocked(api.publish).mockReset();
+    vi.mocked(api.publishBatch).mockReset();
+    vi.mocked(api.readDelivery).mockReset();
+  });
+  afterEach(() => {
+    shown.realPublish = false;
+    shown.realSubscriptions = false;
+  });
+
+  it('left during the read after publishing → the same result, its rows and their own permissions, whatever changed since', async () => {
+    shown.realSubscriptions = true;
+    const read = hold<api.SubscriptionPage>();
+    const deliveries = { first: hold<api.Delivery>(), second: hold<api.Delivery>() };
+    vi.mocked(api.publish).mockResolvedValue({ messageId: 'm-1' });
+    vi.mocked(api.listSubscriptions).mockReturnValueOnce(read.promise);
+    vi.mocked(api.listSubscriptions).mockResolvedValue({ subscriptions: [subscription('later')] });
+    vi.mocked(api.readDelivery).mockImplementation((_, target) => {
+      if (target.endpoint === queue('first')) {
+        return deliveries.first.promise;
+      }
+      return target.endpoint === queue('second') ? deliveries.second.promise : Promise.resolve({ kind: 'none' });
+    });
+    open(`${pathOf(ARN)}?tab=publish`);
+    await loaded();
+    fill('Message', 'hello');
+    send();
+    await waitFor(() => {
+      expect(container()).toContain('m-1');
+    });
+    await goTo('Subscriptions');
+    await waitFor(() => {
+      expect(rows().map((row) => row.slice(-3))).toEqual([[queue('later'), 'Confirmed', 'No permission']]);
+    });
+    read.resolve({ subscriptions: [subscription('first'), subscription('second')] });
+    await waitFor(() => {
+      expect(vi.mocked(api.readDelivery).mock.calls.map((call) => call[1].endpoint)).toContain(queue('second'));
+    });
+    deliveries.second.resolve({ kind: 'none' });
+    deliveries.first.resolve({ kind: 'allowed' });
+    await goTo('Publish');
+    await waitFor(() => {
+      expect(rows()).toEqual([
+        ['sqs', queue('first'), 'Confirmed', 'Allowed'],
+        ['sqs', queue('second'), 'Confirmed', 'No permission'],
+      ]);
+    });
+    expect(container()).toContain('m-1');
+    expect(field('Message')).toHaveValue('hello');
+    expect(api.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('a batch’s draft and result are kept across the tabs', async () => {
+    vi.mocked(api.publishBatch).mockResolvedValue({ successful: [{ id: 'a', messageId: 'm-a' }], failed: [] });
+    open(`${pathOf(ARN)}?tab=publish`);
+    await loaded();
+    fireEvent.click(screen.getByRole('radio', { name: /^Batch of messages/ }));
+    fill('Entry ID', 'a');
+    fill('Message', 'hello');
+    send();
+    await waitFor(() => {
+      expect(container()).toContain('1 successful, 0 failed');
+    });
+    fill('Entry ID', 'edited');
+    await goTo('Subscriptions');
+    await goTo('Publish');
+    expect(field('Entry ID')).toHaveValue('edited');
+    expect(field('Message')).toHaveValue('hello');
+    expect(screen.getByRole('group', { name: 'Result of entry a' })).toHaveTextContent('m-a');
+  });
+
+  it('another topic opened before the answer → the late result is not shown there', async () => {
+    const answer = hold<api.Published>();
+    vi.mocked(api.publish).mockReturnValueOnce(answer.promise);
+    const router = open(`${pathOf(ARN)}?tab=publish`);
+    await loaded();
+    fill('Message', 'for orders');
+    send();
+    await act(() => router.navigate(`${pathOf(OTHER)}?tab=publish`));
+    await waitFor(() => {
+      expect(details()['ARN']).toBe(OTHER);
+    });
+    expect(field('Message')).toHaveValue('');
+    await act(async () => {
+      answer.resolve({ messageId: 'm-orders' });
+      await answer.promise;
+    });
+    expect(container()).toBe('ResultNothing published yet');
+    expect(api.listSubscriptions).not.toHaveBeenCalled();
+  });
+
+  it.each(['single', 'batch'] as const)(
+    'a %s submission unresolved while the tab is left and opened again → still busy, nothing more is sent',
+    async (mode) => {
+      const single = hold<api.Published>();
+      const batch = hold<api.BatchAnswer>();
+      vi.mocked(api.publish).mockReturnValue(single.promise);
+      vi.mocked(api.publishBatch).mockReturnValue(batch.promise);
+      open(`${pathOf(ARN)}?tab=publish`);
+      await loaded();
+      if (mode === 'batch') {
+        fireEvent.click(screen.getByRole('radio', { name: /^Batch of messages/ }));
+        fill('Entry ID', 'a');
+      }
+      fill('Message', 'hello');
+      send();
+      await goTo('Subscriptions');
+      await goTo('Publish');
+      expect(submit()).toHaveTextContent(mode === 'batch' ? 'Publishing batch' : 'Publishing');
+      expect(submit()).toHaveAttribute('aria-disabled', 'true');
+      send();
+      const sent = () => [vi.mocked(api.publish).mock.calls.length, vi.mocked(api.publishBatch).mock.calls.length];
+      expect(sent()).toEqual(mode === 'batch' ? [0, 1] : [1, 0]);
+      single.resolve({ messageId: 'm-1' });
+      batch.resolve({ successful: [{ id: 'a', messageId: 'm-1' }], failed: [] });
+      await waitFor(() => {
+        expect(container()).toContain('m-1');
+      });
+      expect(submit()).toHaveTextContent(mode === 'batch' ? 'Publish batch' : 'Publish');
+      expect(sent()).toEqual(mode === 'batch' ? [0, 1] : [1, 0]);
+    },
+  );
+
+  it('accepted while its subscriptions are read → the IDs are shown at once, and stay when that read fails', async () => {
+    const read = hold<api.SubscriptionPage>();
+    vi.mocked(api.publish).mockResolvedValue({ messageId: 'm-1', sequenceNumber: '10' });
+    vi.mocked(api.listSubscriptions).mockReturnValueOnce(read.promise);
+    open(`${pathOf(ARN)}?tab=publish`);
+    await loaded();
+    fill('Message', 'hello');
+    send();
+    await screen.findByText('Loading subscriptions');
+    const ids = () => {
+      const pairs = PAGE.findTabs()?.findTabContent()?.findKeyValuePairs()?.findItems() ?? [];
+      return pairs.map((item) => text(item.findValue()?.getElement()));
+    };
+    expect(screen.getByText('Published', { selector: '[role="tabpanel"] *:not([aria-live] *)' })).toBeInTheDocument();
+    expect(ids()).toEqual(['m-1', '10']);
+    read.reject(
+      new RequestError({ kind: 'other', operation: 'ListSubscriptionsByTopic', code: 'InternalError', message: 'no' }),
+    );
+    await screen.findByRole('button', { name: 'Retry' });
+    expect(ids()).toEqual(['m-1', '10']);
+    expect(api.publish).toHaveBeenCalledTimes(1);
+  });
 });

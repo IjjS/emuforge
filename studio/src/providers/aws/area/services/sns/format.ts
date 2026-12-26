@@ -135,3 +135,15 @@ export function deadLetterArnOf(redrivePolicy: string | undefined): string | und
 export function redrivePolicyOf(arn: string): string {
   return JSON.stringify({ deadLetterTargetArn: arn });
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Publish (issue 546, R3)
+
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/** The bytes the padded base64 `text` stands for; `undefined` for any other text, the empty one included. */
+export function base64ToBytes(text: string): Uint8Array | undefined {
+  return text === '' || !BASE64.test(text)
+    ? undefined
+    : Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
+}

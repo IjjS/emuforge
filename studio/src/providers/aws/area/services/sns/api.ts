@@ -11,6 +11,7 @@ import {
   ListSubscriptionsByTopicCommand,
   ListTagsForResourceCommand,
   ListTopicsCommand,
+  PublishBatchCommand,
   PublishCommand,
   SetSubscriptionAttributesCommand,
   SetTopicAttributesCommand,
@@ -60,6 +61,7 @@ export const OPERATIONS = {
   listDeliveryStreams: 'ListDeliveryStreams',
   describeDeliveryStream: 'DescribeDeliveryStream',
   publish: 'Publish',
+  publishBatch: 'PublishBatch',
   getQueueUrl: 'GetQueueUrl',
   getQueueAttributes: 'GetQueueAttributes',
   setQueueAttributes: 'SetQueueAttributes',
@@ -81,6 +83,8 @@ const NO_SUCH_QUEUE_CODES: ReadonlySet<string> = new Set([
 const LAMBDA_NOT_FOUND = 'ResourceNotFoundException';
 
 const snsClients = new Map<string, SNSClient>();
+/** The clients that publish: they send once, so a publish the emulator may have taken is never sent again. */
+const publishClients = new Map<string, SNSClient>();
 const sqsClients = new Map<string, SQSClient>();
 const lambdaClients = new Map<string, LambdaClient>();
 const firehoseClients = new Map<string, FirehoseClient>();
@@ -90,6 +94,15 @@ function snsClient(endpoint: string): SNSClient {
   if (client === undefined) {
     client = createAwsClient(SNSClient, { endpoint });
     snsClients.set(endpoint, client);
+  }
+  return client;
+}
+
+function publishClient(endpoint: string): SNSClient {
+  let client = publishClients.get(endpoint);
+  if (client === undefined) {
+    client = createAwsClient(SNSClient, { endpoint }, { maxAttempts: 1 });
+    publishClients.set(endpoint, client);
   }
   return client;
 }
@@ -959,21 +972,27 @@ export async function allowDelivery(endpoint: string, target: AllowTarget, signa
 // ---------------------------------------------------------------------------------------------------------------
 // Publish
 
-/** One message attribute as the publish form holds it. */
+/** One message attribute; a `Binary` one carries its bytes, any other its text. */
 export interface OutgoingAttribute {
   name: string;
   type: string;
-  value: string;
+  value: string | Uint8Array;
 }
 
-/** What "Publish" sends; an empty subject, group ID or deduplication ID is not sent. */
-export interface OutgoingMessage {
-  topicArn: string;
+/** One message, alone or as an entry of a batch; an empty subject, group ID or deduplication ID is not sent. */
+export interface OutgoingContent {
   message: string;
+  /** `MessageStructure`: `message` holds a body per protocol as JSON, sent as entered. */
+  structure?: 'json';
   subject?: string;
   attributes?: readonly OutgoingAttribute[];
   groupId?: string;
   deduplicationId?: string;
+}
+
+/** What "Publish" sends. */
+export interface OutgoingMessage extends OutgoingContent {
+  topicArn: string;
 }
 
 /** What `Publish` answered. */
@@ -983,33 +1002,129 @@ export interface Published {
   sequenceNumber?: string;
 }
 
-export async function publish(endpoint: string, message: OutgoingMessage, signal: AbortSignal): Promise<Published> {
+/** The members `Publish` and an entry of `PublishBatch` share. */
+function messageInput(content: OutgoingContent) {
   const attributes: Record<string, MessageAttributeValue> = {};
-  for (const attribute of message.attributes ?? []) {
-    attributes[attribute.name] = { DataType: attribute.type, StringValue: attribute.value };
+  for (const { name, type, value } of content.attributes ?? []) {
+    attributes[name] = {
+      DataType: type,
+      ...(typeof value === 'string' ? { StringValue: value } : { BinaryValue: value }),
+    };
   }
+  return {
+    Message: content.message,
+    ...(content.structure === undefined ? {} : { MessageStructure: content.structure }),
+    ...(content.subject === undefined || content.subject === '' ? {} : { Subject: content.subject }),
+    ...(Object.keys(attributes).length === 0 ? {} : { MessageAttributes: attributes }),
+    ...(content.groupId === undefined || content.groupId === '' ? {} : { MessageGroupId: content.groupId }),
+    ...(content.deduplicationId === undefined || content.deduplicationId === ''
+      ? {}
+      : { MessageDeduplicationId: content.deduplicationId }),
+  };
+}
+
+function publishedOf(messageId: string | undefined, sequenceNumber: string | undefined): Published {
+  const published: Published = { messageId: messageId ?? '' };
+  const sequence = text(sequenceNumber);
+  if (sequence !== undefined) {
+    published.sequenceNumber = sequence;
+  }
+  return published;
+}
+
+export async function publish(endpoint: string, message: OutgoingMessage, signal: AbortSignal): Promise<Published> {
   const output = await sendRequest(
     OPERATIONS.publish,
     (abortSignal) =>
-      snsClient(endpoint).send(
-        new PublishCommand({
-          TopicArn: message.topicArn,
-          Message: message.message,
-          ...(message.subject === undefined || message.subject === '' ? {} : { Subject: message.subject }),
-          ...(Object.keys(attributes).length === 0 ? {} : { MessageAttributes: attributes }),
-          ...(message.groupId === undefined || message.groupId === '' ? {} : { MessageGroupId: message.groupId }),
-          ...(message.deduplicationId === undefined || message.deduplicationId === ''
-            ? {}
-            : { MessageDeduplicationId: message.deduplicationId }),
+      publishClient(endpoint).send(new PublishCommand({ TopicArn: message.topicArn, ...messageInput(message) }), {
+        abortSignal,
+      }),
+    signal,
+  );
+  return publishedOf(output.MessageId, output.SequenceNumber);
+}
+
+/** One entry of a batch: a message and the ID its result is found by. */
+export interface OutgoingEntry extends OutgoingContent {
+  id: string;
+}
+
+/** What "Publish batch" sends, in one request. */
+export interface OutgoingBatch {
+  topicArn: string;
+  entries: readonly OutgoingEntry[];
+}
+
+/** An entry the emulator accepted. */
+export interface BatchSuccess extends Published {
+  id: string;
+}
+
+/** An entry the emulator refused; a value the answer lacks is absent. */
+export interface BatchFailure {
+  id: string;
+  code: string;
+  message?: string;
+  senderFault?: boolean;
+}
+
+/** What `PublishBatch` answered: its successes and its failures apart, each in the answer's order. */
+export interface BatchAnswer {
+  successful: BatchSuccess[];
+  failed: BatchFailure[];
+}
+
+export async function publishBatch(endpoint: string, batch: OutgoingBatch, signal: AbortSignal): Promise<BatchAnswer> {
+  const output = await sendRequest(
+    OPERATIONS.publishBatch,
+    (abortSignal) =>
+      publishClient(endpoint).send(
+        new PublishBatchCommand({
+          TopicArn: batch.topicArn,
+          PublishBatchRequestEntries: batch.entries.map((entry) => ({ Id: entry.id, ...messageInput(entry) })),
         }),
         { abortSignal },
       ),
     signal,
   );
-  const published: Published = { messageId: output.MessageId ?? '' };
-  const sequence = text(output.SequenceNumber);
-  if (sequence !== undefined) {
-    published.sequenceNumber = sequence;
-  }
-  return published;
+  return {
+    successful: (output.Successful ?? []).map((each) => ({
+      id: each.Id ?? '',
+      ...publishedOf(each.MessageId, each.SequenceNumber),
+    })),
+    failed: (output.Failed ?? []).map((each) => {
+      const failure: BatchFailure = { id: each.Id ?? '', code: each.Code ?? '' };
+      const message = text(each.Message);
+      if (message !== undefined) {
+        failure.message = message;
+      }
+      if (each.SenderFault !== undefined) {
+        failure.senderFault = each.SenderFault;
+      }
+      return failure;
+    }),
+  };
+}
+
+/** What became of one entry of a batch. */
+export type EntryOutcome =
+  | ({ kind: 'published' } & BatchSuccess)
+  | ({ kind: 'failed' } & BatchFailure)
+  /** The answer names no result for the entry. */
+  | { kind: 'unreported'; id: string };
+
+/** The results of `answer` by the submitted `ids`, in their order; one of an ID that was not submitted comes last. */
+export function entryOutcomes(ids: readonly string[], answer: BatchAnswer): EntryOutcome[] {
+  const reported: EntryOutcome[] = [
+    ...answer.successful.map((each) => ({ kind: 'published' as const, ...each })),
+    ...answer.failed.map((each) => ({ kind: 'failed' as const, ...each })),
+  ];
+  const submitted = new Set(ids);
+  return [
+    ...ids.flatMap((id): EntryOutcome[] => {
+      const own = reported.filter((each) => each.id === id);
+      return own.length === 0 ? [{ kind: 'unreported', id }] : own;
+    }),
+    ...reported.filter((each) => !submitted.has(each.id)),
+  ];
 }

@@ -8,6 +8,7 @@ import {
   createTopic,
   deleteTopic,
   describeDeliveryStream,
+  entryOutcomes,
   getSubscriptionSettings,
   getTopic,
   GONE_REASON,
@@ -19,6 +20,7 @@ import {
   listTopicTags,
   listTopics,
   publish,
+  publishBatch,
   readDelivery,
   setSubscriptionSetting,
   setTopicSetting,
@@ -947,6 +949,128 @@ describe('publish', () => {
   });
 });
 
+/** The form's members under `prefix`, without it. */
+function under(params: URLSearchParams | undefined, prefix: string): Record<string, string> {
+  return Object.fromEntries(
+    [...(params ?? [])].flatMap(([name, value]) =>
+      name.startsWith(prefix) ? [[name.slice(prefix.length), value] as const] : [],
+    ),
+  );
+}
+
+describe('publish by protocol, bytes and batches (issue 546, R3)', () => {
+  it('a JSON body → MessageStructure json with the text unchanged; bytes → BinaryValue, an array → its text', async () => {
+    const message = '{"default": "d",\n "sqs": "s"}';
+    await publish(
+      endpoint,
+      {
+        topicArn: TOPIC,
+        message,
+        structure: 'json',
+        attributes: [
+          { name: 'raw', type: 'Binary', value: new Uint8Array([0, 255, 16]) },
+          { name: 'tags', type: 'String.Array', value: '["a"' },
+        ],
+      },
+      signal(),
+    );
+    const params = engine.of('Publish')[0]?.params;
+    expect(params?.get('Message')).toBe(message);
+    expect(params?.get('MessageStructure')).toBe('json');
+    expect(under(params, 'MessageAttributes.entry.')).toEqual({
+      '1.Name': 'raw',
+      '1.Value.DataType': 'Binary',
+      '1.Value.BinaryValue': 'AP8Q',
+      '2.Name': 'tags',
+      '2.Value.DataType': 'String.Array',
+      '2.Value.StringValue': '["a"',
+    });
+  });
+
+  it('a batch → one PublishBatch with its entries in order; the successes and the failures as answered', async () => {
+    engine.on('PublishBatch', () =>
+      snsOk(
+        'PublishBatch',
+        '<Successful><member><Id>b</Id><MessageId>m-b</MessageId><SequenceNumber>7</SequenceNumber></member></Successful>' +
+          '<Failed><member><Id>a</Id><Code>InvalidParameter</Code><Message>no</Message><SenderFault>true</SenderFault></member>' +
+          '<member><Id>c</Id><Code>InternalError</Code><SenderFault>false</SenderFault></member></Failed>',
+      ),
+    );
+    const answer = await publishBatch(
+      endpoint,
+      {
+        topicArn: TOPIC,
+        entries: [
+          { id: 'a', message: 'one', structure: 'json' },
+          { id: 'b', message: 'two', subject: 'Hi', groupId: 'g1', deduplicationId: 'd1' },
+          { id: 'c', message: 'three', attributes: [{ name: 'n', type: 'Number', value: '1' }] },
+        ],
+      },
+      signal(),
+    );
+    expect(answer).toEqual({
+      successful: [{ id: 'b', messageId: 'm-b', sequenceNumber: '7' }],
+      failed: [
+        { id: 'a', code: 'InvalidParameter', message: 'no', senderFault: true },
+        { id: 'c', code: 'InternalError', senderFault: false },
+      ],
+    });
+    expect(engine.of('PublishBatch')).toHaveLength(1);
+    const params = engine.of('PublishBatch')[0]?.params;
+    expect(params?.get('TopicArn')).toBe(TOPIC);
+    expect(under(params, 'PublishBatchRequestEntries.member.')).toEqual({
+      '1.Id': 'a',
+      '1.Message': 'one',
+      '1.MessageStructure': 'json',
+      '2.Id': 'b',
+      '2.Message': 'two',
+      '2.Subject': 'Hi',
+      '2.MessageGroupId': 'g1',
+      '2.MessageDeduplicationId': 'd1',
+      '3.Id': 'c',
+      '3.Message': 'three',
+      '3.MessageAttributes.entry.1.Name': 'n',
+      '3.MessageAttributes.entry.1.Value.DataType': 'Number',
+      '3.MessageAttributes.entry.1.Value.StringValue': '1',
+    });
+  });
+
+  it('the outcomes follow the submitted IDs; an entry the answer leaves out has none, one it adds comes last', () => {
+    expect(
+      entryOutcomes(['a', 'b', 'c'], {
+        successful: [
+          { id: 'x', messageId: 'm-x' },
+          { id: 'c', messageId: 'm' },
+        ],
+        failed: [{ id: 'a', code: 'E' }],
+      }),
+    ).toEqual([
+      { kind: 'failed', id: 'a', code: 'E' },
+      { kind: 'unreported', id: 'b' },
+      { kind: 'published', id: 'c', messageId: 'm' },
+      { kind: 'published', id: 'x', messageId: 'm-x' },
+    ]);
+  });
+
+  const sends: [string, () => Promise<unknown>][] = [
+    ['Publish', () => publish(endpoint, { topicArn: TOPIC, message: 'x' }, signal())],
+    ['PublishBatch', () => publishBatch(endpoint, { topicArn: TOPIC, entries: [{ id: 'a', message: 'x' }] }, signal())],
+  ];
+  it.each(sends)('%s answered with a retryable failure → sent once, the failure returned', async (operation, send) => {
+    engine.on(operation, () => snsRefused(503, 'ServiceUnavailable', 'later'));
+    expect(await failureOf(send())).toEqual({ kind: 'other', operation, code: 'ServiceUnavailable', message: 'later' });
+    expect(engine.sent.map((sent) => sent.operation)).toEqual([operation]);
+  });
+
+  it.each(sends)('%s received and its connection lost → sent once, the failure returned', async (operation, send) => {
+    engine.on(operation, () => {
+      throw new TypeError('Failed to fetch');
+    });
+    expect(await failureOf(send())).toEqual({ kind: 'engine-did-not-answer', operation });
+    expect(engine.sent.map((sent) => sent.operation)).toEqual([operation]);
+  });
+});
+
 describe('every call', () => {
   const calls: [string, () => Promise<unknown>][] = [
     ['ListTopics', () => listTopics(endpoint, undefined, signal())],
@@ -968,6 +1092,7 @@ describe('every call', () => {
     ['ListDeliveryStreams', () => listDeliveryStreams(endpoint, undefined, signal())],
     ['DescribeDeliveryStream', () => describeDeliveryStream(endpoint, 'held', signal())],
     ['Publish', () => publish(endpoint, { topicArn: TOPIC, message: 'x' }, signal())],
+    ['PublishBatch', () => publishBatch(endpoint, { topicArn: TOPIC, entries: [{ id: 'a', message: 'x' }] }, signal())],
     ['GetQueueUrl', () => readDelivery(endpoint, { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE }, signal())],
     ['GetPolicy', () => readDelivery(endpoint, { topicArn: TOPIC, protocol: 'lambda', endpoint: FUNCTION }, signal())],
   ];

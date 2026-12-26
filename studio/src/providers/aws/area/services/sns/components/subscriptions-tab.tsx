@@ -20,11 +20,24 @@ import {
   type SubscriptionSetting,
 } from '../api';
 import { endpointName, subscribeHref } from '../format';
-import { failureOf, useAllowDelivery, useDelivery, useSubscriptionListing, useUnsubscribe } from '../queries';
+import {
+  deliveryTargetKey,
+  failureOf,
+  useAllowDelivery,
+  useDelivery,
+  useSubscriptionListing,
+  useUnsubscribe,
+} from '../queries';
 import { CONFIRM_SUBSCRIPTION } from './confirm-subscription-dialog';
 import { DeleteSubscriptionDialog } from './delete-subscription-dialog';
-import { DELIVERY_LABELS, DeliveryStatus, deliveryView, type DeliveryView } from './delivery-status';
-import { deliveryProtocolOf, SubscriptionEndpoint, SubscriptionStatus } from './subscription-endpoint';
+import { DELIVERY_MIN_WIDTH, DeliveryStatus, deliveryView, type DeliveryView } from './delivery-status';
+import {
+  deliveryProtocolOf,
+  ENDPOINT_MIN_WIDTH,
+  STATUS_MIN_WIDTH,
+  SubscriptionEndpoint,
+  SubscriptionStatus,
+} from './subscription-endpoint';
 import { SubscriptionSettings, type FilterPolicyRecovery } from './subscription-settings';
 
 // S3's "Subscriptions" tab (issue 536, design task 1 steps 3 to 5 and task 5 step 1): the topic's subscriptions, a
@@ -72,27 +85,10 @@ function isNarrowViewport() {
   return window.matchMedia?.(NARROW_VIEWPORT).matches ?? false;
 }
 
-const STATUS_LABELS = ['Confirmed', 'Pending confirmation'] as const;
-
-/** The characters a label's column adds to the label: the icon, its gap and the cell's padding. */
-const LABEL_ROOM = 8;
-
-/**
- * A status column keeps room for its longest label with the indicator's icon and gap before it and the cell's padding
- * on both sides, so no label breaks inside a word (`aws-area.md`, entry 4: a fixed word's column is as wide as its
- * longest word). The icon and its gap take about two characters, the padding about six.
- */
-function labelColumnWidth(labels: readonly string[]): string {
-  return `${String(Math.max(...labels.map((label) => label.length)) + LABEL_ROOM)}ch`;
-}
-
 /** The disabled reason of "Allow delivery" on a row that reads "Cannot tell". */
 function cannotTellReason(endpoint: string, reason: string): string {
   return `The policy of ${endpoint} is not one Studio evaluates: ${reason}.`;
 }
-
-/** An endpoint keeps room for a queue's or a function's name (`aws-area.md`, entry 4). */
-const ENDPOINT_MIN_WIDTH = '28ch';
 
 interface Row {
   /** Unique on the page: the subscription's ARN, or for a pending one its protocol, endpoint and occurrence. */
@@ -116,7 +112,7 @@ function rowsOf(subscriptions: readonly Subscription[]): Row[] {
       key: count === 1 ? base : `${base}\n${String(count)}`,
       subscription,
       deliveryProtocol: deliveryProtocolOf(subscription.protocol),
-      deliveryKey: `${subscription.protocol}\n${subscription.endpoint}`,
+      deliveryKey: deliveryTargetKey(subscription),
     };
   });
 }
@@ -464,13 +460,13 @@ export function SubscriptionsTab({
     {
       id: 'status',
       header: 'Status',
-      minWidth: labelColumnWidth(STATUS_LABELS),
+      minWidth: STATUS_MIN_WIDTH,
       cell: (row) => <SubscriptionStatus subscription={row.subscription} />,
     },
     {
       id: 'delivery',
       header: 'Delivery',
-      minWidth: labelColumnWidth(DELIVERY_LABELS),
+      minWidth: DELIVERY_MIN_WIDTH,
       cell: (row) => (
         <RowDelivery
           row={row}
