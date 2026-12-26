@@ -720,6 +720,7 @@ describe('"Create queue", the dead-letter field', () => {
     await openForm();
     toggleDeadLetter();
     const dropdownText = () => text(deadLetterSelect().findDropdown().getElement());
+    const offered = () => deadLetterSelect().findDropdown().findOptionByValue(`${ARN}:dead`);
     const openEmpty = async () => {
       act(() => {
         deadLetterSelect().openDropdown();
@@ -741,6 +742,9 @@ describe('"Create queue", the dead-letter field', () => {
 
     engine.queues = [standardQueue('dead')];
     await openChoices(['dead']);
+    await waitFor(() => {
+      expect(offered()).not.toBeNull();
+    });
     expect(optionDescriptions()).toEqual([`Standard · ${ARN}:dead`]);
     expect(engine.of('ListQueues').map((sent) => sent.body)).toEqual([firstPage, firstPage]);
     close();
@@ -748,6 +752,7 @@ describe('"Create queue", the dead-letter field', () => {
     engine.queues = [];
     await openEmpty();
     expect(optionLabels()).toEqual([]);
+    expect(offered()).toBeNull();
     expect(dropdownText()).not.toContain(`${ARN}:dead`);
     expect(engine.of('ListQueues').map((sent) => sent.body)).toEqual([firstPage, firstPage, firstPage]);
   });
