@@ -131,6 +131,11 @@ export function describedValidationRow(validation: DomainValidation): Validation
   };
 }
 
+/** The validations that carry an HTTP redirect. */
+export function httpRedirects(validations: readonly DomainValidation[] | undefined): DomainValidation[] {
+  return (validations ?? []).filter(({ HttpRedirect }) => HttpRedirect !== undefined);
+}
+
 export async function listCertificateDomainValidations(
   endpoint: string,
   arn: string,

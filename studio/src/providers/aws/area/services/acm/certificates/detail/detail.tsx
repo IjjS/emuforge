@@ -18,6 +18,7 @@ import { certificateId, CERTIFICATES_PATH, REIMPORT_CERTIFICATE_TITLE, reimportC
 import { AcmReadFailure } from '../../shared/read-failure';
 import { CertificateActions } from '../actions/certificate-actions';
 import { isImportedCertificate } from '../obtain/import-api';
+import { httpRedirects } from './api';
 import { CertificateContent } from './body';
 import { useCertificate, useCertificateTags, useDomainValidations } from './queries';
 import {
@@ -40,6 +41,7 @@ function CertificateView({ connection, arn }: { connection: AreaConnection; arn:
   const [refreshes, setRefreshes] = useState(0);
   const missing = read.value?.found === false;
   const certificate = read.value?.found ? read.value.certificate : undefined;
+  const redirects = httpRedirects(certificate?.DomainValidationOptions);
 
   function handleRefresh() {
     setRefreshes((current) => current + 1);
@@ -101,20 +103,13 @@ function CertificateView({ connection, arn }: { connection: AreaConnection; arn:
           </Container>
         )}
         {!missing && <DomainValidations listing={validations} connection={connection} />}
-        {certificate !== undefined && (
-          <>
-            <HttpRedirects validations={certificate.DomainValidationOptions} />
-            <CertificateUse uses={certificate.InUseBy} />
-            <CertificateSubject certificate={certificate} />
-          </>
-        )}
+        {/* One child each: SpaceBetween puts no gap between the parts of a fragment. */}
+        {redirects.length > 0 && <HttpRedirects redirects={redirects} />}
+        {certificate !== undefined && <CertificateUse uses={certificate.InUseBy} />}
+        {certificate !== undefined && <CertificateSubject certificate={certificate} />}
         {!missing && <CertificateContent key={refreshes} connection={connection} arn={arn} />}
-        {certificate !== undefined && (
-          <>
-            <CertificateOptions options={certificate.Options} />
-            <CertificateRenewal certificate={certificate} />
-          </>
-        )}
+        {certificate !== undefined && <CertificateOptions options={certificate.Options} />}
+        {certificate !== undefined && <CertificateRenewal certificate={certificate} />}
         {!missing && (
           <CertificateTags
             read={tags}
