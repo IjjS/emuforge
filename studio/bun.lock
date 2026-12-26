@@ -6,6 +6,7 @@
       "name": "emuforge-studio",
       "dependencies": {
         "@aws-sdk/client-acm": "3.1161.0",
+        "@aws-sdk/client-acm-pca": "3.1161.0",
         "@aws-sdk/client-api-gateway": "3.1161.0",
         "@aws-sdk/client-apigatewayv2": "3.1161.0",
         "@aws-sdk/client-appsync": "3.1161.0",
@@ -79,6 +80,8 @@
     "@aws-sdk/checksums": ["@aws-sdk/checksums@3.1002.5", "", { "dependencies": { "@aws-sdk/core": "^3.981.0", "@aws-sdk/types": "^3.975.1", "@smithy/core": "^3.40.0", "@smithy/types": "^4.20.0", "tslib": "^2.6.2" } }, "sha512-OHlfkNzDFjYnwNPABhwAkDTUi0HPjfsKUHJDR0bSMORpCXNzRpInPCNCIT08xKDhjaPlcLJ+2Av+Sk7hHnuC8A=="],
 
     "@aws-sdk/client-acm": ["@aws-sdk/client-acm@3.1161.0", "", { "dependencies": { "@aws-sdk/core": "^3.979.1", "@aws-sdk/credential-provider-node": "^3.972.92", "@aws-sdk/types": "^3.975.0", "@smithy/core": "^3.38.0", "@smithy/fetch-http-handler": "^5.8.0", "@smithy/node-http-handler": "^4.14.0", "@smithy/types": "^4.19.0", "tslib": "^2.6.2" } }, "sha512-K0QRw/rn0v2EMWIErFYA2CL8Ghi5a4rQXxXxkgRXuQWIQmTRF9pYlFxVPbbgRV6FUK/au3qi28mLNkbW06TaIQ=="],
+
+    "@aws-sdk/client-acm-pca": ["@aws-sdk/client-acm-pca@3.1161.0", "", { "dependencies": { "@aws-sdk/core": "^3.979.1", "@aws-sdk/credential-provider-node": "^3.972.92", "@aws-sdk/types": "^3.975.0", "@smithy/core": "^3.38.0", "@smithy/fetch-http-handler": "^5.8.0", "@smithy/node-http-handler": "^4.14.0", "@smithy/types": "^4.19.0", "tslib": "^2.6.2" } }, "sha512-B++Dio4+pM8OJS8oRjOijlOYdedyLPz+ZcbqtVZvXRAhwHFrkY0vNdRTeel28lNnFjcWBIsuvxg5KftbBPcZQw=="],
 
     "@aws-sdk/client-api-gateway": ["@aws-sdk/client-api-gateway@3.1161.0", "", { "dependencies": { "@aws-sdk/core": "^3.979.1", "@aws-sdk/credential-provider-node": "^3.972.92", "@aws-sdk/middleware-sdk-api-gateway": "^3.972.35", "@aws-sdk/types": "^3.975.0", "@smithy/core": "^3.38.0", "@smithy/fetch-http-handler": "^5.8.0", "@smithy/node-http-handler": "^4.14.0", "@smithy/types": "^4.19.0", "tslib": "^2.6.2" } }, "sha512-CK1CRvcJdcMboR1xztHTWPLm9Uj8wdxoXB0xmcd45s9T/xSMuS7XY3kWEgzxuki6z/zmd+VVTltdgw7gMN2/Wg=="],
 
