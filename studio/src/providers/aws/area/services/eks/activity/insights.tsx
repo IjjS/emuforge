@@ -24,7 +24,7 @@ import type { InsightRow, InsightsRefresh, StartedInsightsRefresh } from '../req
 import { InsightFields } from './insight-detail';
 import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState, StatusText } from './parts';
 import { insightStatusType, refreshStatusType } from './status';
-import { useRefreshes, useUnavailable } from './use-activity';
+import { REVEAL_MARGIN, useRefreshes, useReveal, useUnavailable } from './use-activity';
 import { WriteRefusal } from './write-dialog';
 
 type RefreshRead = ReturnType<typeof useInsightsRefresh>['value'];
@@ -41,6 +41,7 @@ const COLUMNS: TableProps.ColumnDefinition<InsightRow>[] = [
   {
     id: 'status',
     header: 'Status',
+    minWidth: 130,
     cell: ({ insightStatus }) => <StatusText status={insightStatus?.status} typeOf={insightStatusType} />,
   },
   {
@@ -59,7 +60,7 @@ const COLUMNS: TableProps.ColumnDefinition<InsightRow>[] = [
     minWidth: 115,
     cell: ({ lastRefreshTime }) => <DateText date={lastRefreshTime} />,
   },
-  { id: 'id', header: 'Insight ID', minWidth: 200, cell: ({ id }) => <ValueText kind="name" value={id} /> },
+  { id: 'id', header: 'Insight ID', minWidth: 170, cell: ({ id }) => <ValueText kind="name" value={id} /> },
 ];
 
 function RefreshStatus({ refresh }: { refresh: InsightsRefresh }) {
@@ -87,6 +88,7 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
   const [pageSize, setPageSize] = useState(LIST_PAGE_SIZE);
   const listing = useInsightListing(endpoint, name, pageSize);
   const insight = useInsight(endpoint, name, selected);
+  const { target: insightRef, reveal } = useReveal(!insight.loading);
   const status = useInsightsRefresh(endpoint, name);
   const reload = () => {
     status.refresh();
@@ -128,7 +130,7 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
       header={
         <Header
           variant="h2"
-          description="Checks of the cluster to read before a version change."
+          description="Checks EKS reports for the cluster."
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button iconName="refresh" onClick={reload}>
@@ -176,7 +178,10 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
           trackBy="id"
           selectionType="single"
           selectedItems={rows.filter(({ id }) => id === selected)}
-          onSelectionChange={({ detail }) => setSelected(detail.selectedItems[0]?.id)}
+          onSelectionChange={({ detail }) => {
+            setSelected(detail.selectedItems[0]?.id);
+            reveal();
+          }}
           columnDefinitions={COLUMNS}
           wrapLines
           loading={listing.loading}
@@ -203,7 +208,7 @@ export function Insights({ connection, cluster, refreshes, onResult }: ClusterSe
         {selected === undefined ? (
           rows.length > 0 && <Box color="text-body-secondary">Choose an insight to see its reason and advice.</Box>
         ) : (
-          <div role="group" aria-label={`Insight ${selected}`}>
+          <div ref={insightRef} tabIndex={-1} style={REVEAL_MARGIN} role="group" aria-label={`Insight ${selected}`}>
             <SpaceBetween size="m">
               <Header variant="h3">Selected insight</Header>
               <RecordState

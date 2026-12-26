@@ -4,7 +4,7 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
@@ -18,7 +18,7 @@ import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState
 import { CancellationFields, UpdateFields } from './update-detail';
 import { useUpdateReads, type UpdateRead } from './update-reads';
 import { UpdateRowStatus } from './update-row';
-import { useRefreshes, useUnavailable } from './use-activity';
+import { REVEAL_MARGIN, useRefreshes, useReveal, useUnavailable } from './use-activity';
 import { WriteDialog } from './write-dialog';
 
 /** An accepted cancellation, and the read shown when it came. That read is out of date until another replaces it. */
@@ -66,11 +66,6 @@ export function Updates({
   const cancel = useCancelUpdate(endpoint, name, cancelling);
   const cancelUnavailable = useUnavailable(OPERATIONS.cancelUpdate, cancel.failure);
   const [answer, setAnswer] = useState<CancellationAnswer>();
-  const detail = useRef<HTMLDivElement>(null);
-  // The button that opened the dialog goes with the rollback, so focus moves to what the cancellation changed.
-  useEffect(() => {
-    if (answer !== undefined) detail.current?.focus();
-  }, [answer]);
 
   function shownRead(id: string): UpdateRead | undefined {
     const read = reads.get(id);
@@ -85,6 +80,11 @@ export function Updates({
   const answered = answer?.update.id === selected ? answer : undefined;
   const shown = selected === undefined ? undefined : shownRead(selected);
   const update = selected === undefined ? undefined : shownUpdate(selected);
+  const { target: detail, reveal } = useReveal(shown !== undefined && !shown.loading);
+  // The button that opened the dialog goes with the rollback, so focus moves to what the cancellation changed.
+  useEffect(() => {
+    if (answer !== undefined) detail.current?.focus();
+  }, [answer, detail]);
   const cancellation = update?.cancellation ?? answered?.update.cancellation;
   const cancellable = update !== undefined && canCancelRollback(cluster, update);
   const settled = update !== undefined && update.id === cancelling && !cancellable;
@@ -163,14 +163,27 @@ export function Updates({
           trackBy={(id) => id}
           selectionType="single"
           selectedItems={rows.filter((id) => id === selected)}
-          onSelectionChange={({ detail: { selectedItems } }) => setSelected(selectedItems[0])}
+          onSelectionChange={({ detail: { selectedItems } }) => {
+            setSelected(selectedItems[0]);
+            reveal();
+          }}
+          // The widths keep the ID and the status in view at 390.
           columnDefinitions={[
             {
               id: 'id',
               header: 'Update ID',
               isRowHeader: true,
-              minWidth: 200,
+              minWidth: 130,
               cell: (id) => <ValueText kind="name" value={id} />,
+            },
+            {
+              id: 'status',
+              header: 'Status',
+              minWidth: 130,
+              cell: (id) => {
+                const listed = shownRead(id);
+                return listed && <UpdateRowStatus id={id} read={listed} connection={connection} />;
+              },
             },
             {
               id: 'type',
@@ -178,15 +191,6 @@ export function Updates({
               cell: (id) => {
                 const listed = shownUpdate(id);
                 return listed && <ValueText kind="fixed" value={listed.type} none={NONE} />;
-              },
-            },
-            {
-              id: 'status',
-              header: 'Status',
-              minWidth: 180,
-              cell: (id) => {
-                const listed = shownRead(id);
-                return listed && <UpdateRowStatus id={id} read={listed} connection={connection} />;
               },
             },
             {
@@ -224,7 +228,7 @@ export function Updates({
         {selected === undefined ? (
           rows.length > 0 && <Box color="text-body-secondary">Choose an update to see what it changed.</Box>
         ) : (
-          <div ref={detail} tabIndex={-1} role="group" aria-label={`Update ${selected}`}>
+          <div ref={detail} tabIndex={-1} style={REVEAL_MARGIN} role="group" aria-label={`Update ${selected}`}>
             <SpaceBetween size="m">
               <Header
                 variant="h3"

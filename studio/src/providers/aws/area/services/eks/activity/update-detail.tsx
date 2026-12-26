@@ -6,6 +6,7 @@ import Table from '@cloudscape-design/components/table';
 
 import { CopyValue } from '../../../components/copy-value';
 import { ValueText } from '../../../components/value-text';
+import { IDENTITY_COLUMNS } from '../detail/columns';
 import type { UpdateRecord } from '../requests/updates';
 import { DateText, NONE, StatusText } from './parts';
 import { updateStatusType } from './status';
@@ -88,8 +89,7 @@ export function UpdateFields({ update }: { update: UpdateRecord }) {
   return (
     <SpaceBetween size="m">
       <KeyValuePairs
-        columns={4}
-        minColumnWidth={200}
+        {...IDENTITY_COLUMNS}
         items={[
           { label: 'Update ID', value: <CopyValue label="Update ID" kind="name" value={update.id} /> },
           { label: 'Type', value: <ValueText kind="fixed" value={update.type} none={NONE} /> },

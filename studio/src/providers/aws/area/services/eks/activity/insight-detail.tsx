@@ -6,6 +6,7 @@ import Table from '@cloudscape-design/components/table';
 
 import { CopyValue } from '../../../components/copy-value';
 import { ValueText } from '../../../components/value-text';
+import { IDENTITY_COLUMNS } from '../detail/columns';
 import type { InsightRecord } from '../requests/insights';
 import { DateText, NONE, StatusText } from './parts';
 import { insightStatusType } from './status';
@@ -35,6 +36,7 @@ function AffectedResources({ resources }: { resources: readonly InsightResourceD
         {
           id: 'status',
           header: 'Status',
+          minWidth: 130,
           cell: ({ insightStatus }) => <StatusText status={insightStatus?.status} typeOf={insightStatusType} />,
         },
         {
@@ -53,8 +55,7 @@ export function InsightFields({ insight }: { insight: InsightRecord }) {
   return (
     <SpaceBetween size="m">
       <KeyValuePairs
-        columns={4}
-        minColumnWidth={200}
+        {...IDENTITY_COLUMNS}
         items={[
           { label: 'Name', value: <ValueText kind="text" value={insight.name} none={NONE} /> },
           { label: 'Insight ID', value: <CopyValue label="Insight ID" kind="name" value={insight.id} /> },
