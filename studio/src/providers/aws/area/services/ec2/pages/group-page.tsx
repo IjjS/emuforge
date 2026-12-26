@@ -57,8 +57,8 @@ const RULES_DESCRIPTION = 'The inbound and outbound rules of this group.';
 const SELECT_ONE_RULE = 'Select one rule.';
 const MISSING_FOR_DELETE = 'This rule is missing details needed to delete it.';
 const NO_RULE_ID = 'Rule without an ID';
-/** Room for an ID on one line; the table scrolls on a narrow page. */
-const ID_MIN_WIDTH = '24ch';
+/** Room for an ID on one line within the cell's padding; the table scrolls on a narrow page. */
+const ID_MIN_WIDTH = '28ch';
 const DEFAULT_REASON = 'The default security group cannot be deleted.';
 
 function Details({ group }: { group: SecurityGroup }) {
