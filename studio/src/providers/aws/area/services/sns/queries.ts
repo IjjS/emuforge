@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RequestError, type RequestFailure } from '../../../../../lib/aws/request';
 import {
   allowDelivery,
+  confirmSubscription,
   createTopic,
   deleteTopic,
   getSubscriptionSettings,
@@ -30,6 +31,7 @@ import {
   type OutgoingMessage,
   type Published,
   type Subscription,
+  type SubscriptionConfirmation,
   type SubscriptionSetting,
   type SubscriptionSettingsAttributes,
   type TopicRead,
@@ -517,6 +519,27 @@ export function useSubscribe(
   endpoint: string | undefined,
 ): (subscription: NewSubscription, signal: AbortSignal) => Promise<string | undefined> {
   return useAction(endpoint, subscribe);
+}
+
+/** "Confirm subscription": the confirmed subscription's ARN; then fresh reads of the topic's counts and list start. */
+export function useConfirmSubscription(
+  endpoint: string | undefined,
+): (confirmation: SubscriptionConfirmation, signal: AbortSignal) => Promise<string | undefined> {
+  const client = useQueryClient();
+  const confirm = useAction(endpoint, confirmSubscription, false);
+  return useCallback(
+    async (confirmation: SubscriptionConfirmation, signal: AbortSignal) => {
+      const arn = await confirm(confirmation, signal);
+      const { topicArn } = confirmation;
+      // A first read started before the write is otherwise reused when invalidated while still in flight.
+      for (const queryKey of [topicKey(endpoint, topicArn), [...SNS_KEY, 'subscriptions', topicArn, endpoint]]) {
+        void client.cancelQueries({ queryKey });
+        void client.invalidateQueries({ queryKey });
+      }
+      return arn;
+    },
+    [client, confirm, endpoint],
+  );
 }
 
 /** Saves one attribute, then starts fresh reads of that subscription and its topic's subscription list. */

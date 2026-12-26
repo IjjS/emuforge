@@ -1,6 +1,7 @@
 import { DescribeDeliveryStreamCommand, FirehoseClient, ListDeliveryStreamsCommand } from '@aws-sdk/client-firehose';
 import { AddPermissionCommand, GetFunctionCommand, GetPolicyCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import {
+  ConfirmSubscriptionCommand,
   CreateTopicCommand,
   DeleteTopicCommand,
   GetSubscriptionAttributesCommand,
@@ -52,6 +53,7 @@ export const OPERATIONS = {
   createTopic: 'CreateTopic',
   deleteTopic: 'DeleteTopic',
   subscribe: 'Subscribe',
+  confirmSubscription: 'ConfirmSubscription',
   unsubscribe: 'Unsubscribe',
   listPlatformApplications: 'ListPlatformApplications',
   listEndpointsByPlatformApplication: 'ListEndpointsByPlatformApplication',
@@ -67,7 +69,7 @@ export const OPERATIONS = {
 } as const;
 
 /** SNS's answer for a topic it does not hold. */
-const TOPIC_NOT_FOUND = 'NotFound';
+export const TOPIC_NOT_FOUND = 'NotFound';
 
 /** The codes with which SQS says it holds no such queue: the query code, and the JSON protocol's own. */
 const NO_SUCH_QUEUE_CODES: ReadonlySet<string> = new Set([
@@ -519,6 +521,36 @@ export async function subscribe(
           Endpoint: subscription.endpoint,
           ReturnSubscriptionArn: true,
           ...(Object.keys(attributes).length === 0 ? {} : { Attributes: attributes }),
+        }),
+        { abortSignal },
+      ),
+    signal,
+  );
+  return text(output.SubscriptionArn);
+}
+
+/** What `ConfirmSubscription` sends. The token, not the topic, decides which subscription is confirmed. */
+export interface SubscriptionConfirmation {
+  topicArn: string;
+  token: string;
+  /** `AuthenticateOnUnsubscribe`, sent only when on. */
+  authenticateOnUnsubscribe?: boolean;
+}
+
+/** `ConfirmSubscription`: the ARN of the subscription the token confirmed, as it came. */
+export async function confirmSubscription(
+  endpoint: string,
+  confirmation: SubscriptionConfirmation,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const output = await sendRequest(
+    OPERATIONS.confirmSubscription,
+    (abortSignal) =>
+      snsClient(endpoint).send(
+        new ConfirmSubscriptionCommand({
+          TopicArn: confirmation.topicArn,
+          Token: confirmation.token,
+          ...(confirmation.authenticateOnUnsubscribe === true ? { AuthenticateOnUnsubscribe: 'true' } : {}),
         }),
         { abortSignal },
       ),
