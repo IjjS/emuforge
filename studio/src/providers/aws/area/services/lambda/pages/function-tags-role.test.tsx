@@ -1362,7 +1362,9 @@ describe('Tag dialogs through an engine outage', () => {
         area.reportHealth();
       } else {
         fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-        await screen.findByText('Loading tags');
+        await waitFor(() =>
+          expect(section('Tags').findContent().findStatusIndicator()?.getElement()).toHaveTextContent(/^Loading tags$/),
+        );
         await releaseSession();
       }
       await waitFor(() => expect(buttonOf(dialog, 'Save').isDisabled()).toBe(false));
