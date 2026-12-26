@@ -82,6 +82,9 @@ const NO_SUCH_QUEUE_CODES: ReadonlySet<string> = new Set([
 /** Lambda's answer for a function it does not hold, and for a function without a policy. */
 const LAMBDA_NOT_FOUND = 'ResourceNotFoundException';
 
+/** Firehose's answer for a delivery stream it does not hold. */
+const STREAM_NOT_FOUND = 'ResourceNotFoundException';
+
 const snsClients = new Map<string, SNSClient>();
 /** The clients that publish: they send once, so a publish the emulator may have taken is never sent again. */
 const publishClients = new Map<string, SNSClient>();
@@ -725,6 +728,11 @@ export async function describeDeliveryStream(
     stream.status = status;
   }
   return stream;
+}
+
+/** `describeDeliveryStream` failed because the emulator holds no such stream; any other failure says nothing of it. */
+export function isMissingStream(error: unknown): boolean {
+  return isCode(error, STREAM_NOT_FOUND);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

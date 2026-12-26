@@ -1194,6 +1194,75 @@ describe('Create subscription, a destination with a part missing (issue 546, R2)
       },
     ]);
   });
+
+  it.each([
+    ['cannot be read for now', 'EmulatorUnavailable', 'no emulator', 'The emulator did not answer'],
+    [
+      'is denied',
+      'AccessDeniedException',
+      'not for you',
+      'Access denied. DescribeDeliveryStream was refused: not for you',
+    ],
+  ])(
+    'the chosen stream %s when its list is opened again → kept and not sent; after "Retry" it is sent as it was chosen',
+    async (_name, code, message, shownFailure) => {
+      holdDestinations();
+      const described = answers.get('DescribeDeliveryStream');
+      if (described === undefined) {
+        throw new Error('no description held');
+      }
+      const router = open();
+      await loaded();
+      chooseProtocol('firehose');
+      await chooseIn('Delivery stream', STREAM_ARN);
+      await chooseIn('Subscription role', ROLE_ARN);
+      await chooseIn('Dead-letter queue', queueArn('audit'));
+      const triggers = () =>
+        ['Delivery stream', 'Subscription role', 'Dead-letter queue'].map((label) =>
+          text(selectOf(label).findTrigger().getElement()),
+        );
+      const before = triggers();
+
+      answers.set('DescribeDeliveryStream', () => Response.json({ __type: code, message }, { status: 400 }));
+      const refusalShown = () =>
+        waitFor(() => {
+          expect(text(selectOf('Delivery stream').findStatusIndicator()?.getElement())).toContain(shownFailure);
+        });
+      selectOf('Delivery stream').openDropdown();
+      await refusalShown();
+      selectOf('Delivery stream').closeDropdown();
+      submit();
+      expect(text(errorOf('Delivery stream'))).toBe(
+        'This delivery stream could not be read again. Open the list to read it again, or choose another one.',
+      );
+      expect(errorOf('Subscription role')).toBeUndefined();
+      expect(selectOf('Delivery stream').findTrigger().getElement()).toHaveFocus();
+      expect(triggers()).toEqual(before);
+      expect(api.subscribe).not.toHaveBeenCalled();
+
+      selectOf('Delivery stream').openDropdown();
+      await refusalShown();
+      answers.set('DescribeDeliveryStream', described);
+      selectOf('Delivery stream').findErrorRecoveryButton()?.click();
+      await waitFor(() => {
+        expect(selectOf('Delivery stream').findDropdown().findOptionByValue(STREAM_ARN)).not.toBeNull();
+      });
+      selectOf('Delivery stream').closeDropdown();
+      expect(errorOf('Delivery stream')).toBeUndefined();
+      expect(triggers()).toEqual(before);
+      submit();
+      await onTopicPage(router);
+      expect(vi.mocked(api.subscribe).mock.calls.map((call) => call[1])).toEqual([
+        {
+          topicArn: ARN,
+          protocol: 'firehose',
+          endpoint: STREAM_ARN,
+          subscriptionRoleArn: ROLE_ARN,
+          deadLetterTargetArn: queueArn('audit'),
+        },
+      ]);
+    },
+  );
 });
 
 describe('Create subscription, the ARN of a choice made (issue 546, critique P3 8)', () => {
