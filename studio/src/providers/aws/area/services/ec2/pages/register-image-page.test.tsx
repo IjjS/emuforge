@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -132,7 +132,22 @@ function chooseRoot(type: 'instance-store' | 'ebs') {
   act(() => field('Root device type').findControl()?.findRadioGroup()?.findInputByValue(type)?.click());
 }
 
-const check = (label: string) => act(() => screen.getByRole('checkbox', { name: label }).click());
+function checkbox(label: string) {
+  const found = page
+    .findAllCheckboxes()
+    // The wrapper's label holds the description too.
+    .find((each) => each.findLabel().getElement().textContent.startsWith(label))
+    ?.findNativeInput()
+    .getElement();
+  if (found === undefined) throw new Error(`Missing ${label}`);
+  return found;
+}
+
+const check = (label: string) => act(() => checkbox(label).click());
+const openSnapshots = () => act(() => select('Snapshot').openDropdown());
+const closeSnapshots = () => act(() => select('Snapshot').closeDropdown());
+/** The button at the end of the snapshots, while more of them follow. */
+const loadMore = () => select('Snapshot').findDropdownFooter()?.findButton() ?? null;
 
 async function shownSnapshot(expected: string) {
   await waitFor(() => expect(select('Snapshot').findDropdown().findOptionByValue(expected)).not.toBeNull());
@@ -311,11 +326,11 @@ describe('snapshot choice', () => {
     const option = (snapshot: VolumeSnapshot) =>
       select('Snapshot').findDropdown().findOptionByValue(snapshot.id)?.getElement();
     expect(option(near)).toHaveTextContent('3 GiB · completed · vol-near');
-    act(() => screen.getByRole('button', { name: 'Load more' }).click());
+    act(() => loadMore()?.click());
     await shownSnapshot(far.id);
     expect(listVolumeSnapshots).toHaveBeenLastCalledWith(endpoint, 'page-two', signal);
     expect(option(far)).toHaveTextContent('8 GiB · pending · vol-far');
-    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    expect(loadMore()).toBeNull();
   });
 
   it('says there are no snapshots, then offers one made outside, which a late first answer does not replace', async () => {
@@ -324,7 +339,9 @@ describe('snapshot choice', () => {
     await open();
     chooseRoot('ebs');
     act(() => select('Snapshot').openDropdown());
-    expect(await screen.findByText('No snapshots found.')).toBeVisible();
+    await waitFor(() =>
+      expect(select('Snapshot').findDropdown().getElement()).toHaveTextContent('No snapshots found.'),
+    );
     act(() => select('Snapshot').closeDropdown());
     act(() => select('Snapshot').openDropdown());
     await waitFor(() => expect(listVolumeSnapshots).toHaveBeenCalledTimes(2));
@@ -382,15 +399,103 @@ describe('snapshot choice', () => {
       { kind: 'emulator-did-not-answer', operation: 'DescribeSnapshots', message: 'timed out' },
       'The emulator did not answer',
     ],
-    ['a 501', { kind: 'not-implemented', operation: 'DescribeSnapshots' }, '501 Not Implemented for DescribeSnapshots'],
   ])('shows the reason of %s and reads again on Retry', async (_name, failure, text) => {
     vi.mocked(listVolumeSnapshots).mockRejectedValueOnce(refusal(failure));
     await open();
     chooseRoot('ebs');
     act(() => select('Snapshot').openDropdown());
     await waitFor(() => expect(select('Snapshot').findStatusIndicator()?.getElement()).toHaveTextContent(text));
+    expect(unavailableSnapshots()).toBeUndefined();
     act(() => select('Snapshot').findErrorRecoveryButton()?.click());
     await shownSnapshot(near.id);
+  });
+
+  const lacksSnapshots = () => refusal({ kind: 'not-implemented', operation: 'DescribeSnapshots' });
+  /** The state under the field, there whether its list is open or closed. */
+  const unavailableSnapshots = () =>
+    field('Snapshot')
+      .findControl()
+      ?.findAllStatusIndicators()
+      .find((each) => each.getElement().textContent === 'Not implemented by the emulator');
+
+  /** The field says why it reads no more, and opening it, also once EBS is chosen again, sends nothing and shows `settled`. */
+  async function expectNoMoreSnapshots(settled: () => void) {
+    const reads = vi.mocked(listVolumeSnapshots).mock.calls.length;
+    for (const between of [() => undefined, () => chooseRoot('instance-store')]) {
+      closeSnapshots();
+      between();
+      chooseRoot('ebs');
+      expect(unavailableSnapshots()?.getElement()).toBeVisible();
+      expect(field('Snapshot').findControl()?.getElement()).toHaveTextContent(
+        '501 Not Implemented for DescribeSnapshots',
+      );
+      openSnapshots();
+      await waitFor(settled);
+      expect(select('Snapshot').findErrorRecoveryButton()).toBeNull();
+      expect(loadMore()).toBeNull();
+    }
+    expect(listVolumeSnapshots).toHaveBeenCalledTimes(reads);
+  }
+
+  it('names DescribeSnapshots answered 501, reads nothing more and still registers by size', async () => {
+    vi.mocked(listVolumeSnapshots).mockRejectedValue(lacksSnapshots());
+    await open();
+    enterRequired();
+    chooseRoot('ebs');
+    openSnapshots();
+    await waitFor(() => expect(unavailableSnapshots()).toBeDefined());
+    await expectNoMoreSnapshots(() =>
+      expect(select('Snapshot').findDropdown().getElement()).toHaveTextContent(
+        'Not implemented by the emulator. The emulator answered 501 Not Implemented for DescribeSnapshots.',
+      ),
+    );
+    expect(listVolumeSnapshots).toHaveBeenCalledExactlyOnceWith(endpoint, undefined, signal);
+    closeSnapshots();
+    enter('Size (GiB)', '9');
+    submit();
+    await landed();
+    expect(registerImage).toHaveBeenCalledExactlyOnceWith(
+      endpoint,
+      { name: 'web', rootDeviceName: '/dev/xvda', rootVolume: { size: 9 } },
+      signal,
+    );
+  });
+
+  it('keeps the snapshots read before a further page is answered 501, and the one chosen', async () => {
+    vi.mocked(listVolumeSnapshots)
+      .mockResolvedValueOnce({ items: [near], next: 'page-two' })
+      .mockRejectedValue(lacksSnapshots());
+    await open();
+    enterRequired();
+    chooseRoot('ebs');
+    openSnapshots();
+    await shownSnapshot(near.id);
+    act(() => loadMore()?.click());
+    await waitFor(() => expect(unavailableSnapshots()).toBeDefined());
+    await shownSnapshot(near.id);
+    act(() => select('Snapshot').selectOptionByValue(near.id));
+    await expectNoMoreSnapshots(() =>
+      expect(select('Snapshot').findDropdown().findOptionByValue(near.id)).not.toBeNull(),
+    );
+    expect(select('Snapshot').findTrigger().getElement()).toHaveTextContent(near.id);
+    closeSnapshots();
+    submit();
+    await landed();
+    expect(registerImage).toHaveBeenCalledExactlyOnceWith(
+      endpoint,
+      { name: 'web', rootDeviceName: '/dev/xvda', rootVolume: { snapshotId: near.id } },
+      signal,
+    );
+    expect(vi.mocked(listVolumeSnapshots).mock.calls.map(([, token]) => token)).toEqual([undefined, 'page-two']);
+  });
+
+  it('shows the EBS settings for an EBS root alone', async () => {
+    await open();
+    expect(select('Snapshot').getElement()).not.toBeVisible();
+    chooseRoot('ebs');
+    expect(select('Snapshot').getElement()).toBeVisible();
+    chooseRoot('instance-store');
+    expect(select('Snapshot').getElement()).not.toBeVisible();
   });
 });
 
@@ -441,7 +546,8 @@ describe('register image', () => {
       ['IMDSv2 support', 'Set instance metadata service support to v2.0.'],
       ['TPM support', 'Set Trusted Platform Module support to v2.0.'],
     ] as const) {
-      const box = screen.getByRole('checkbox', { name: label });
+      const box = checkbox(label);
+      expect(box).toHaveAccessibleName(label);
       expect(box).toHaveAccessibleDescription(sent);
       expect(box).not.toBeChecked();
     }
@@ -641,7 +747,8 @@ describe('register image', () => {
     expect(select('Snapshot').findTrigger().getElement()).toHaveTextContent(near.id);
     expect(select('Volume type - optional').findTrigger().getElement()).toHaveTextContent('gp3');
     expect(input('Key').getInputValue()).toBe('env');
-    expect(action('Register image').getElement().hasAttribute('disabled')).toBe(!sendable);
+    expect(action('Register image').isDisabled()).toBe(!sendable);
+    if (!sendable) submit();
     expect(registerImage).toHaveBeenCalledTimes(1);
   });
 });

@@ -9,13 +9,13 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
-import { ChoiceSelect } from '../../../components/choice-select';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { withValues } from '../../../lib/ec2-client';
 import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
+import { Ec2ReadSelect } from '../components/ec2-read-choice';
 import { ImageForm } from '../components/image-form';
 import { ImageSourceDevices } from '../components/image-source-devices';
 import { createImage, IMAGE_OPERATIONS, type NewImage } from '../image-api';
@@ -118,7 +118,7 @@ export function CreateImagePage({ connection }: ScreenPageProps) {
       <Container header={<Header variant="h2">Image settings</Header>}>
         <SpaceBetween size="l">
           <FormField label="Source instance" errorText={missingSource ? 'Choose an instance.' : undefined}>
-            <ChoiceSelect
+            <Ec2ReadSelect
               source={instanceSourceChoices(engineOrigin)}
               connection={connection}
               things="instances"
