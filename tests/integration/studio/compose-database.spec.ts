@@ -170,7 +170,10 @@ test('engine.compose-databases-answer-on-described-host-ports', async ({ ctx }) 
         return row?.Status === 'available' ? row : undefined;
       });
       expect(resource?.DBClusterIdentifier).toBe(id);
-      port = resource?.Port;
+      const writer = resource?.Endpoint?.match(/^[^:\s]+(?::(\d+))?$/);
+      expect(writer).toBeTruthy();
+      port = writer?.[1] === undefined ? resource?.Port : Number(writer[1]);
+      expect(Number.isInteger(port)).toBe(true);
     } else {
       await client.send(
         new CreateDBInstanceCommand({
