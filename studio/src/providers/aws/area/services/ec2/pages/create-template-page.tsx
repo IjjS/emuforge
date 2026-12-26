@@ -13,7 +13,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router';
 
-import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import { actionFailureItem, CodeAndMessage } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
@@ -22,7 +21,8 @@ import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { checkTagRows } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
-import { imageChoices, useDefaultVpc, useInstanceTypeOfferings } from '../choices-queries';
+import { imageChoices } from '../choices-queries';
+import { Ec2ReadSelect } from '../components/ec2-read-choice';
 import { TemplateAdvanced } from '../components/template-create-advanced';
 import { TemplateNetwork } from '../components/template-create-network';
 import { TemplateReadFailure } from '../components/template-create-read-failure';
@@ -33,6 +33,8 @@ import {
   templateProfileChoices,
   templateTypeChoices,
   useCreateTemplate,
+  useTemplateDefaultVpc,
+  useTemplateOfferings,
 } from '../template-create-choices';
 import {
   EMPTY_TEMPLATE,
@@ -61,7 +63,8 @@ function warningItem({ code, message }: TemplateWarning): FlashItem {
 /**
  * `/aws/ec2/launch-templates/create`: saves an image and optional settings as a launch template and returns to the
  * list with its ID and any warning. It launches nothing. The instance type follows the image and the zone: a type that
- * fits neither is cleared, and nothing is sent while a chosen type is still checked.
+ * fits neither is cleared, and nothing is sent while a chosen type is still checked. The default network's groups follow
+ * the default VPC the same way.
  */
 export function CreateTemplatePage({ connection }: ScreenPageProps) {
   useShowsResources(TEMPLATES_WORD);
@@ -73,6 +76,7 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
 
   const [form, setForm] = useState<TemplateForm>(EMPTY_TEMPLATE);
   const [clearedType, setClearedType] = useState<string>();
+  const [clearedGroups, setClearedGroups] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
@@ -82,18 +86,26 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
   const [kept, setKept] = useState(0);
   const busy = useRef(false);
 
-  const defaultVpc = useDefaultVpc(endpoint);
+  const defaultVpc = useTemplateDefaultVpc(connection);
   const zone = templateZone(form);
-  const offerings = useInstanceTypeOfferings(endpoint, zone);
+  const offerings = useTemplateOfferings(connection, zone);
   const architecture = form.image?.architecture;
-  if (
-    form.type !== undefined &&
-    !typeFitsTemplate(form.type, { architecture, offerings: zone === undefined ? undefined : offerings.types })
-  ) {
+  if (form.type !== undefined && !typeFitsTemplate(form.type, { architecture, offerings: offerings.value })) {
     setClearedType(form.type.type);
-    setForm({ ...form, type: undefined });
+    setForm((current) => ({ ...current, type: undefined }));
   }
-  const checkingType = form.type !== undefined && zone !== undefined && offerings.types === undefined;
+  const checkingType = form.type !== undefined && zone !== undefined && offerings.value === undefined;
+  if (
+    form.defaultGroups.length > 0 &&
+    defaultVpc.value !== undefined &&
+    defaultVpc.value?.id !== form.defaultGroupsVpc
+  ) {
+    setClearedGroups(true);
+    setForm((current) => ({ ...current, defaultGroups: [], defaultGroupsVpc: undefined }));
+  }
+  const checkingGroups =
+    form.network === 'default' && form.defaultGroups.length > 0 && defaultVpc.value?.id !== form.defaultGroupsVpc;
+  const checking = checkingType || checkingGroups;
 
   const change = (update: Partial<TemplateForm>) => setForm((current) => ({ ...current, ...update }));
 
@@ -148,7 +160,7 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy.current || asking || unavailable || checkingType || endpoint === undefined) return;
+    if (busy.current || asking || unavailable || checking || endpoint === undefined) return;
     setTried(true);
     if (focusInvalid() || form.image === undefined) return;
 
@@ -211,7 +223,7 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
                 variant="primary"
                 loading={pending}
                 loadingText={CREATING}
-                disabled={unavailable || checkingType || endpoint === undefined}
+                disabled={unavailable || checking || endpoint === undefined}
               >
                 {CREATE_TEMPLATE_TITLE}
               </Button>
@@ -257,7 +269,7 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
             <Container header={<Header variant="h2">Instance</Header>}>
               <SpaceBetween size="l">
                 <FormField label="Image" errorText={errors.image}>
-                  <ChoiceSelect
+                  <Ec2ReadSelect
                     selectRef={imageRef}
                     source={imageChoices(endpoint)}
                     connection={connection}
@@ -282,11 +294,11 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
                       : `${clearedType} was cleared because it doesn’t fit the image or the zone.`
                   }
                 >
-                  <ChoiceSelect
+                  <Ec2ReadSelect
                     source={templateTypeChoices(endpoint, zone, {
                       architecture,
                       offerings:
-                        zone === undefined ? undefined : offerings.failure === undefined ? offerings.types : NO_TYPES,
+                        zone === undefined ? undefined : offerings.failure === undefined ? offerings.value : NO_TYPES,
                     })}
                     connection={connection}
                     things="instance types"
@@ -312,7 +324,7 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
                   />
                 )}
                 <FormField label="Key pair - optional">
-                  <ChoiceSelect
+                  <Ec2ReadSelect
                     source={templateKeyPairChoices(endpoint)}
                     connection={connection}
                     things="key pairs"
@@ -324,7 +336,7 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
                   />
                 </FormField>
                 <FormField label="IAM instance profile - optional">
-                  <ChoiceSelect
+                  <Ec2ReadSelect
                     source={templateProfileChoices(endpoint)}
                     connection={connection}
                     things="instance profiles"
@@ -343,9 +355,13 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
               form={form}
               errors={errors}
               defaultVpc={defaultVpc}
+              clearedGroups={clearedGroups}
               vpcRef={vpcRef}
               subnetRef={subnetRef}
-              onChange={change}
+              onChange={(update) => {
+                if (update.defaultGroups !== undefined) setClearedGroups(false);
+                change(update);
+              }}
             />
 
             <Container header={<Header variant="h2">Protection and shutdown - optional</Header>}>
