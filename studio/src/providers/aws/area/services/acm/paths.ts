@@ -29,6 +29,16 @@ export function acmeEndpointPath(arn: string): string {
   return fillPattern(ACME_ENDPOINT_PATH, { arn });
 }
 
+export const ACME_VALIDATIONS_PATH = `${ACM_PATH}/acme-domain-validations`;
+export const ACME_VALIDATIONS_TITLE = 'ACME domain validations';
+export const CREATE_ACME_VALIDATION_PATH = `${ACME_VALIDATIONS_PATH}/create`;
+export const CREATE_ACME_VALIDATION_TITLE = 'Create domain validation';
+export const ACME_VALIDATION_PATH = `${ACME_VALIDATIONS_PATH}/{arn}`;
+
+export function acmeValidationPath(arn: string): string {
+  return fillPattern(ACME_VALIDATION_PATH, { arn });
+}
+
 /** The part of an ARN after its resource type, or the whole value when it has none. */
 function afterType(arn: string): string {
   return arn.slice(arn.indexOf('/') + 1) || arn;
@@ -36,3 +46,12 @@ function afterType(arn: string): string {
 
 export const certificateId = afterType;
 export const acmeEndpointId = afterType;
+
+/** The ID of a child of an endpoint, whose ARN names the endpoint first and then the child's own type and ID. */
+function afterChildType(arn: string, type: string): string {
+  const marker = `/${type}/`;
+  const at = arn.indexOf(marker);
+  return at < 0 ? afterType(arn) : arn.slice(at + marker.length) || arn;
+}
+
+export const acmeValidationId = (arn: string) => afterChildType(arn, 'acme-domain-validation');

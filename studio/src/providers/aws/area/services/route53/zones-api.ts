@@ -1,28 +1,22 @@
-import {
-  DeleteHostedZoneCommand,
-  GetHostedZoneCommand,
-  ListHostedZonesCommand,
-  type HostedZone,
-} from '@aws-sdk/client-route-53';
+import { DeleteHostedZoneCommand, GetHostedZoneCommand } from '@aws-sdk/client-route-53';
 
 import { RequestError, UNREADABLE_ANSWER, sendRequest, type RequestFailure } from '../../../../../lib/aws/request';
+import {
+  hostedZoneRow,
+  LIST_HOSTED_ZONES,
+  listHostedZones as listZones,
+  type HostedZoneRow,
+} from '../../components/hosted-zone-list';
 import type { TokenPage } from '../../components/use-token-listing';
 import { route53Client } from './client';
-import { hostedZoneId } from './paths';
+
+export type { HostedZoneRow } from '../../components/hosted-zone-list';
 
 export const OPERATIONS = {
-  listHostedZones: 'ListHostedZones',
+  listHostedZones: LIST_HOSTED_ZONES,
   readHostedZone: 'GetHostedZone',
   deleteHostedZone: 'DeleteHostedZone',
 } as const;
-
-export interface HostedZoneRow {
-  id: string;
-  name: string;
-  private: boolean;
-  recordCount: number | undefined;
-  comment: string | undefined;
-}
 
 export interface HostedZoneDetails extends HostedZoneRow {
   nameServers: string[];
@@ -32,33 +26,12 @@ export interface HostedZoneDetails extends HostedZoneRow {
 export type HostedZoneRead = { found: true; zone: HostedZoneDetails } | { found: false };
 type DeleteHostedZoneResult = { kind: 'deleted' } | { kind: 'not-empty' | 'not-found'; failure: RequestFailure };
 
-function rowOf(zone: HostedZone, id: string, name: string): HostedZoneRow {
-  return {
-    id: hostedZoneId(id),
-    name,
-    private: zone.Config?.PrivateZone === true,
-    recordCount: zone.ResourceRecordSetCount,
-    comment: zone.Config?.Comment,
-  };
-}
-
-export async function listHostedZones(
+export function listHostedZones(
   endpoint: string,
   marker: string | undefined,
   signal: AbortSignal,
 ): Promise<TokenPage<HostedZoneRow>> {
-  const command = new ListHostedZonesCommand({ MaxItems: 100, ...(marker === undefined ? {} : { Marker: marker }) });
-  const answer = await sendRequest(
-    OPERATIONS.listHostedZones,
-    (abortSignal) => route53Client(endpoint).send(command, { abortSignal }),
-    signal,
-  );
-  return {
-    items: (answer.HostedZones ?? []).flatMap((zone) =>
-      zone.Id === undefined || zone.Name === undefined ? [] : [rowOf(zone, zone.Id, zone.Name)],
-    ),
-    ...(answer.IsTruncated === true && answer.NextMarker !== undefined ? { next: answer.NextMarker } : {}),
-  };
+  return listZones(endpoint, marker, signal, undefined, route53Client(endpoint));
 }
 
 export async function readHostedZone(endpoint: string, id: string, signal: AbortSignal): Promise<HostedZoneRead> {
@@ -80,8 +53,8 @@ export async function readHostedZone(endpoint: string, id: string, signal: Abort
     throw error;
   });
   if (answer === undefined) return { found: false };
-  const zone = answer.HostedZone;
-  if (zone?.Id === undefined || zone.Name === undefined) {
+  const zone = hostedZoneRow(answer.HostedZone);
+  if (zone === undefined) {
     throw new RequestError({
       kind: 'other',
       operation,
@@ -92,7 +65,7 @@ export async function readHostedZone(endpoint: string, id: string, signal: Abort
   return {
     found: true,
     zone: {
-      ...rowOf(zone, zone.Id, zone.Name),
+      ...zone,
       nameServers: answer.DelegationSet?.NameServers ?? [],
       vpcs: (answer.VPCs ?? []).map(({ VPCId, VPCRegion }) => ({ id: VPCId, region: VPCRegion })),
     },
