@@ -336,6 +336,31 @@ describe('snapshot choice', () => {
     expect(select('Snapshot').findDropdown().findOptionByValue(near.id)).not.toBeNull();
   });
 
+  it('shows and names every value of the chosen snapshot in the closed field, on lines that wrap', async () => {
+    const description = `Created by CreateImage(i-source) for ami-source ${'nightly-backup-'.repeat(12)}<b>end</b>`;
+    const described = { ...near, description };
+    vi.mocked(listVolumeSnapshots).mockResolvedValue({ items: [described, { id: 'snap-bare' }] });
+    await open();
+    enterRequired();
+    chooseRoot('ebs');
+    await chooseSnapshot(described);
+    const values = `3 GiB · completed · vol-near · ${description}`;
+    const trigger = select('Snapshot').findTrigger().getElement();
+    expect(trigger).toHaveAccessibleName(expect.stringContaining(near.id));
+    expect(trigger).toHaveAccessibleName(expect.stringContaining(values));
+    expect(within(trigger).getByText(values)).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
+    await chooseSnapshot({ id: 'snap-bare' });
+    expect(trigger.textContent).toBe('snap-bare');
+    await chooseSnapshot(described);
+    submit();
+    await landed();
+    expect(registerImage).toHaveBeenCalledExactlyOnceWith(
+      endpoint,
+      { name: 'web', rootDeviceName: '/dev/xvda', rootVolume: { snapshotId: near.id } },
+      signal,
+    );
+  });
+
   it.each<[string, RequestFailure, string]>([
     [
       'a refusal',
