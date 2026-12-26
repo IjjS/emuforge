@@ -237,6 +237,9 @@ function expectCreatedVolume() {
     ['Type', 'gp2'],
     ['Availability Zone', 'us-east-1b'],
     ['State', 'available'],
+    ['Encrypted', '-'],
+    ['KMS key', '-'],
+    ['Source snapshot', '-'],
   ]);
 }
 
@@ -710,19 +713,84 @@ describe('create volume without a connection', () => {
     expect(dropdown.findOptionByValue('late-zone')).toBeNull();
   });
 
+  type SnapshotPage = Awaited<ReturnType<typeof listVolumeSnapshots>>;
+  type KeyPage = Awaited<ReturnType<typeof readKeys>>;
+
+  const typed = [
+    ['size', '8'],
+    ['IOPS', '4000'],
+    ['Throughput (MiB/s)', '250'],
+    ['Key', 'team'],
+    ['Value - optional', 'core'],
+  ] as const;
+
+  async function fillForm() {
+    await chooseZone();
+    await choose('Volume type', 'gp3');
+    await choose('Snapshot', 'snap-3');
+    encrypt();
+    await choose('KMS key', 'arn:key-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    for (const [name, value] of typed) enter(name, value);
+  }
+
+  function expectTyped() {
+    expect(choice('Volume type').findTrigger().getElement()).toHaveTextContent('gp3');
+    for (const [name, value] of typed) {
+      expect(field(name).findControl()?.findInput()?.getInputValue()).toBe(value);
+    }
+    expect(screen.getByRole('checkbox', { name: 'Encrypt the volume' })).toBeChecked();
+  }
+
+  /** Forget what was asked, so every later call is one of the new connection. */
+  function answerAfresh() {
+    vi.mocked(listAvailabilityZones).mockReset().mockResolvedValue(zones);
+    vi.mocked(listVolumeSnapshots)
+      .mockReset()
+      .mockResolvedValue({ items: [{ id: 'snap-3', size: 3 }] });
+    readKeys.mockReset().mockResolvedValue({ items: [volumeKey] });
+  }
+
+  function checkStatus(thing: string) {
+    return screen.queryByText(`Checking the previous ${thing}`);
+  }
+
+  function expectBlocked() {
+    expect(formAction('Create volume').getElement()).toHaveAttribute('aria-disabled', 'true');
+    const form = page.findForm()?.getElement().closest('form');
+    if (form == null) throw new Error('Missing form');
+    fireEvent.submit(form);
+    expect(createVolume).not.toHaveBeenCalled();
+  }
+
+  function creationReady() {
+    const button = formAction('Create volume').getElement();
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute('aria-disabled', 'true');
+  }
+
+  // Not for a wait: the wrapper marks the document to find it, which a wait answers by asking again without end.
+  function warning(name: string) {
+    return field(name).findWarning()?.getElement().textContent;
+  }
+
+  /** The failed read of a field's choices, beside its form field. */
+  function checkFailure(things: string) {
+    return page
+      .findAllBoxes()
+      .map((box) => createWrapper(box.getElement()))
+      .find((box) => box.findButton() !== null && box.getElement().textContent?.includes(`The ${things} could not be`));
+  }
+
   it.each(['Snapshot', 'KMS key'])(
-    'resets the form when the connection is lost with %s open, then reads every choice afresh',
+    'keeps what was entered when the connection is lost with %s open and checks each choice from the first page',
     async (name) => {
       const { connect } = openAt(connection);
-      await chooseZone();
-      fillSize('8');
-      await choose('Snapshot', 'snap-3');
-      encrypt();
-      await choose('KMS key', 'arn:key-1');
-      const lateSnapshots = deferred<Awaited<ReturnType<typeof listVolumeSnapshots>>>();
-      const lateKeys = deferred<Awaited<ReturnType<typeof readKeys>>>();
-      vi.mocked(listVolumeSnapshots).mockReturnValueOnce(lateSnapshots.promise);
-      readKeys.mockReturnValueOnce(lateKeys.promise);
+      await fillForm();
+      const oldSnapshots = deferred<SnapshotPage>();
+      const oldKeys = deferred<KeyPage>();
+      vi.mocked(listVolumeSnapshots).mockReturnValueOnce(oldSnapshots.promise);
+      readKeys.mockReturnValueOnce(oldKeys.promise);
       const opened = name === 'Snapshot' ? vi.mocked(listVolumeSnapshots) : readKeys;
       act(() => choice(name).closeDropdown());
       const before = opened.mock.calls.length;
@@ -730,44 +798,236 @@ describe('create volume without a connection', () => {
       await waitFor(() => expect(opened).toHaveBeenCalledTimes(before + 1));
 
       connect(notStarted);
-      expectOutage('Not started on port 9311', required);
-      vi.mocked(listAvailabilityZones).mockReset().mockResolvedValue(['us-east-1c']);
+      expectOutage('Not started on port 9311', withKey);
+      expectTyped();
+      expect(field('size').findConstraint()?.getElement()).not.toHaveTextContent("the snapshot's 3 GiB");
+
+      answerAfresh();
+      const freshZones = deferred<string[]>();
+      const lastSnapshots = deferred<SnapshotPage>();
+      const lastKeys = deferred<KeyPage>();
+      vi.mocked(listAvailabilityZones).mockReturnValueOnce(freshZones.promise);
       vi.mocked(listVolumeSnapshots)
-        .mockReset()
-        .mockResolvedValue({ items: [{ id: 'snap-new', size: 4 }], next: 'more' });
-      readKeys.mockReset().mockResolvedValue({ items: [{ id: 'key-2', arn: 'arn:key-2', aliases: [] }] });
+        .mockResolvedValueOnce({ items: [{ id: 'snap-new', size: 4 }], next: 'snapshots-2' })
+        .mockReturnValueOnce(lastSnapshots.promise);
+      readKeys
+        .mockResolvedValueOnce({ items: [{ id: 'key-2', arn: 'arn:key-2', aliases: [] }], next: 'keys-2' })
+        .mockReturnValueOnce(lastKeys.promise);
       connect(connection);
-
       expect(creationAlert()).toBeUndefined();
-      expect(select().findPlaceholder()?.getElement()).toHaveTextContent('Choose an Availability Zone');
-      expect(sizeInput().getInputValue()).toBe('');
-      expect(choice('Snapshot').findTrigger().getElement()).toHaveTextContent('No snapshot');
-      expect(screen.getByRole('checkbox', { name: 'Encrypt the volume' })).not.toBeChecked();
-      expect(listVolumeSnapshots).not.toHaveBeenCalled();
-      expect(readKeys).not.toHaveBeenCalled();
-      await act(async () => {
-        lateSnapshots.resolve({ items: [{ id: 'snap-late' }] });
-        lateKeys.resolve({ items: [{ id: 'key-late', arn: 'arn:key-late', aliases: [] }] });
-      });
+      expectTyped();
+      for (const thing of ['Availability Zone', 'snapshot', 'KMS key']) expect(checkStatus(thing)).toBeVisible();
+      expectBlocked();
+      await waitFor(() => expect(listVolumeSnapshots).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(readKeys).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(listVolumeSnapshots).mock.calls.map(([, token]) => token)).toEqual([undefined, 'snapshots-2']);
+      expect(readKeys.mock.calls.map(([, , token]) => token)).toEqual([undefined, 'keys-2']);
 
-      await chooseZone('us-east-1c');
-      await choose('Snapshot', 'snap-new');
-      expect(choice('Snapshot').findDropdown().findOptionByValue('snap-late')).toBeNull();
-      expect(listVolumeSnapshots).toHaveBeenCalledWith(endpoint, undefined, expect.any(AbortSignal));
-      encrypt();
-      await choose('KMS key', 'arn:key-2');
-      expect(readKeys).toHaveBeenCalledWith(endpoint, '', undefined, expect.any(AbortSignal));
+      // The answers of the earlier connection hold the choices and settle nothing.
+      await act(async () => {
+        oldSnapshots.resolve({ items: [{ id: 'snap-3', size: 3 }] });
+        oldKeys.resolve({ items: [volumeKey] });
+      });
+      await act(async () => freshZones.resolve(zones));
+      await waitFor(() => expect(checkStatus('Availability Zone')).not.toBeInTheDocument());
+      expectBlocked();
+      await act(async () => lastSnapshots.resolve({ items: [{ id: 'snap-3', size: 5 }], next: 'snapshots-3' }));
+      await waitFor(() => expect(checkStatus('snapshot')).not.toBeInTheDocument());
+      expect(field('size').findConstraint()?.getElement()).toHaveTextContent("the snapshot's 5 GiB");
+      expectBlocked();
+      await act(async () => lastKeys.resolve({ items: [{ ...volumeKey, aliases: ['alias/renamed'] }] }));
+      await waitFor(creationReady);
+      expect(choice('KMS key').findTrigger().getElement()).toHaveTextContent('alias/renamed');
+      expect(select().findTrigger().getElement()).toHaveTextContent('us-east-1b');
+      for (const each of ['zone', 'Snapshot', 'KMS key']) expect(warning(each)).toBeUndefined();
+      expect(listVolumeSnapshots).toHaveBeenCalledTimes(2);
+      expect(readKeys).toHaveBeenCalledTimes(2);
+      expectTyped();
+
       submit();
-      await waitFor(() =>
-        expect(createVolume).toHaveBeenCalledExactlyOnceWith(
-          endpoint,
-          { zone: 'us-east-1c', type: 'gp2', snapshotId: 'snap-new', encrypted: true, kmsKeyId: 'arn:key-2' },
-          expect.any(AbortSignal),
-        ),
-      );
       await waitFor(expectVolumeHeading);
+      expect(createVolume).toHaveBeenCalledExactlyOnceWith(
+        endpoint,
+        {
+          zone: 'us-east-1b',
+          type: 'gp3',
+          size: 8,
+          iops: 4000,
+          throughput: 250,
+          snapshotId: 'snap-3',
+          encrypted: true,
+          kmsKeyId: 'arn:key-1',
+          tags: [{ key: 'team', value: 'core' }],
+        },
+        expect.any(AbortSignal),
+      );
     },
   );
+
+  it('keeps entries made during the outage, and reads no optional choice that was not made', async () => {
+    const { connect } = openAt(connection);
+    await chooseZone();
+    connect(notStarted);
+    fillSize('9');
+    encrypt();
+    answerAfresh();
+    connect(connection);
+    await waitFor(creationReady);
+    expect(sizeInput().getInputValue()).toBe('9');
+    expect(listVolumeSnapshots).not.toHaveBeenCalled();
+    expect(readKeys).not.toHaveBeenCalled();
+    await choose('Snapshot', 'snap-3');
+    expect(listVolumeSnapshots).toHaveBeenCalledExactlyOnceWith(endpoint, undefined, expect.any(AbortSignal));
+  });
+
+  it('clears each choice the fresh reads no longer hold and says so at its field', async () => {
+    const { connect } = openAt(connection);
+    await fillForm();
+    connect(notStarted);
+    answerAfresh();
+    vi.mocked(listAvailabilityZones).mockResolvedValue(['us-east-1c']);
+    vi.mocked(listVolumeSnapshots)
+      .mockResolvedValueOnce({ items: [{ id: 'snap-new', size: 4 }], next: 'more' })
+      .mockResolvedValueOnce({ items: [], next: 'more' });
+    readKeys.mockResolvedValue({ items: [{ id: 'key-2', arn: 'arn:key-2', aliases: [] }] });
+    connect(connection);
+    await waitFor(() => expect(screen.queryAllByText(/^Checking the previous/)).toHaveLength(0));
+    expect(warning('zone')).toBe('The previous Availability Zone is no longer available.');
+    expect(warning('Snapshot')).toBe('The previous snapshot is no longer available.');
+    expect(warning('KMS key')).toBe('The previous KMS key is no longer available.');
+    expect(listVolumeSnapshots).toHaveBeenCalledTimes(2);
+    expect(select().findPlaceholder()?.getElement()).toHaveTextContent('Choose an Availability Zone');
+    expect(choice('Snapshot').findTrigger().getElement()).toHaveTextContent('No snapshot');
+    expect(choice('KMS key').findTrigger().getElement()).toHaveTextContent('Chosen by the emulator');
+    expectTyped();
+    submit();
+    expect(field('zone').findError()?.getElement()).toHaveTextContent('Choose an Availability Zone.');
+    expect(createVolume).not.toHaveBeenCalled();
+
+    await chooseZone('us-east-1c');
+    await choose('KMS key', 'arn:key-2');
+    expect(warning('zone')).toBeUndefined();
+    expect(warning('KMS key')).toBeUndefined();
+    submit();
+    await waitFor(expectVolumeHeading);
+    const sent = vi.mocked(createVolume).mock.calls[0]?.[1];
+    expect(sent).toMatchObject({ zone: 'us-east-1c', size: 8, kmsKeyId: 'arn:key-2' });
+    expect(sent).not.toHaveProperty('snapshotId');
+  });
+
+  it('offers Retry where a check fails, claims no absence and never submits the unchecked choice', async () => {
+    const { connect } = openAt(connection);
+    await fillForm();
+    connect(notStarted);
+    answerAfresh();
+    const failed = (operation: string) => new RequestError({ kind: 'other', operation, code: 'InternalError' });
+    vi.mocked(listAvailabilityZones).mockRejectedValueOnce(failed('DescribeAvailabilityZones'));
+    vi.mocked(listVolumeSnapshots).mockRejectedValueOnce(failed('DescribeSnapshots'));
+    readKeys.mockRejectedValueOnce(failed('ListKeys'));
+    connect(connection);
+    for (const [name, things, shown] of [
+      ['zone', 'Availability Zones', 'us-east-1b'],
+      ['Snapshot', 'snapshots', 'snap-3'],
+      ['KMS key', 'KMS keys', 'alias/volume-key'],
+    ] as const) {
+      await waitFor(() => expect(checkFailure(things)?.getElement()).toHaveTextContent('InternalError'));
+      expect(warning(name)).toBeUndefined();
+      expect(choice(name).findTrigger().getElement()).toHaveTextContent(shown);
+      expectBlocked();
+      act(() => checkFailure(things)?.findButton()?.click());
+      await waitFor(() => expect(checkFailure(things) === undefined).toBe(true));
+    }
+    await waitFor(creationReady);
+    expect(listVolumeSnapshots).toHaveBeenCalledTimes(2);
+    expect(readKeys).toHaveBeenCalledTimes(2);
+    expectTyped();
+  });
+
+  it('lets another choice replace one whose check failed', async () => {
+    const { connect } = openAt(connection);
+    await fillForm();
+    connect(notStarted);
+    answerAfresh();
+    vi.mocked(listVolumeSnapshots).mockRejectedValueOnce(
+      new RequestError({ kind: 'access-denied', operation: 'DescribeSnapshots', message: 'not allowed' }),
+    );
+    connect(connection);
+    await waitFor(() => expect(checkFailure('snapshots')?.getElement()).toHaveTextContent('not allowed'));
+    await choose('Snapshot', '');
+    expect(checkFailure('snapshots') === undefined).toBe(true);
+    await waitFor(creationReady);
+  });
+
+  it.each([
+    ['Snapshot', 'DescribeSnapshots', 'snap-3', 'No snapshot'],
+    ['KMS key', 'DescribeKey', 'alias/volume-key', 'Chosen by the emulator'],
+  ])(
+    'makes %s unavailable when its check is answered 501, leaving its first choice',
+    async (name, operation, shown, fixed) => {
+      const { connect } = openAt(connection);
+      await fillForm();
+      connect(notStarted);
+      answerAfresh();
+      const read = name === 'Snapshot' ? vi.mocked(listVolumeSnapshots) : readKeys;
+      read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation }));
+      connect(connection);
+      await screen.findByText(new RegExp(`501 Not Implemented for ${operation}`));
+      expect(field(name).findConstraint()?.getElement()).toHaveTextContent(`501 Not Implemented for ${operation}`);
+      expect(field(name).findConstraint()?.getElement()).toHaveTextContent('Not implemented by the emulator');
+      expect(choice(name).findTrigger().getElement()).toHaveTextContent(shown);
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+      expectBlocked();
+      act(() => choice(name).openDropdown());
+      expect(choice(name).findDropdown().findOptions()).toHaveLength(1);
+      act(() => choice(name).selectOption(1));
+      expect(choice(name).findTrigger().getElement()).toHaveTextContent(fixed);
+      await waitFor(creationReady);
+      expect(field(name).findConstraint()?.getElement()).toHaveTextContent(operation);
+      expect(read).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('drops a check the next outage interrupts and checks again after it', async () => {
+    const { connect } = openAt(connection);
+    await fillForm();
+    connect(notStarted);
+    answerAfresh();
+    const interrupted = deferred<SnapshotPage>();
+    vi.mocked(listVolumeSnapshots).mockReturnValueOnce(interrupted.promise);
+    connect(connection);
+    await waitFor(() => expect(listVolumeSnapshots).toHaveBeenCalledTimes(1));
+    connect(notStarted);
+    expectOutage('Not started on port 9311', withKey);
+    expect(checkStatus('snapshot')).not.toBeInTheDocument();
+    const second = deferred<SnapshotPage>();
+    vi.mocked(listVolumeSnapshots).mockReturnValueOnce(second.promise);
+    connect(connection);
+    await waitFor(() => expect(listVolumeSnapshots).toHaveBeenCalledTimes(2));
+    await act(async () => interrupted.resolve({ items: [] }));
+    expect(checkStatus('snapshot')).toBeVisible();
+    expect(warning('Snapshot')).toBeUndefined();
+    await act(async () => second.resolve({ items: [{ id: 'snap-3', size: 3 }] }));
+    await waitFor(creationReady);
+    expect(choice('Snapshot').findTrigger().getElement()).toHaveTextContent('snap-3');
+  });
+
+  it('starts a fresh form after leaving, whatever an outage kept', async () => {
+    const { router, connect } = openAt(connection);
+    await fillForm();
+    connect(notStarted);
+    cancel();
+    await answerDiscard('Discard');
+    await waitFor(expectListHeading);
+    connect(connection);
+    await act(() => router.navigate(`${list}/create`));
+    await openZoneChoices('us-east-1b');
+    expect(select().findPlaceholder()?.getElement()).toHaveTextContent('Choose an Availability Zone');
+    expect(choice('Volume type').findTrigger().getElement()).toHaveTextContent('gp2');
+    expect(sizeInput().getInputValue()).toBe('');
+    expect(choice('Snapshot').findTrigger().getElement()).toHaveTextContent('No snapshot');
+    expect(screen.getByRole('checkbox', { name: 'Encrypt the volume' })).not.toBeChecked();
+    expect(page.findForm()?.findContent()?.getElement()).not.toHaveTextContent('Value - optional');
+  });
 
   it.each<[string, AreaConnection, RequestFailure, string]>([
     [
@@ -853,7 +1113,8 @@ describe('create volume without a connection', () => {
     expect(router.state.location.pathname).toBe(`${list}/create`);
     expect(creationAlert()).toBeUndefined();
     expect(page.findFlashbar()?.findItemsByType('success') ?? []).toHaveLength(0);
-    expect(sizeInput().getInputValue()).toBe('');
+    expect(sizeInput().getInputValue()).toBe('8');
+    expect(select().findTrigger().getElement()).toHaveTextContent('us-east-1b');
     expect(formAction('Create volume').getElement()).toBeEnabled();
     expect(createVolume).toHaveBeenCalledTimes(1);
     expect(getVolume).not.toHaveBeenCalled();
