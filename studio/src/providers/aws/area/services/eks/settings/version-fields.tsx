@@ -24,7 +24,7 @@ import {
   type SettingsField,
 } from './draft';
 import { SettingSelect, type OptionStatus } from './setting-select';
-import { unsetOption } from './unset-option';
+import { optionalLabel, unsetOption } from './unset-option';
 
 /** The version with the settings whose choices depend on it. Reads the details of the version in effect. */
 export function VersionFields({
@@ -74,7 +74,7 @@ export function VersionFields({
       <SpaceBetween size="l">
         {creating ? (
           <FormField
-            label="Kubernetes version"
+            label={optionalLabel(subject, 'Kubernetes version')}
             constraintText={version === '' && info ? `The emulator's default is ${label}.` : undefined}
           >
             <ChoiceSelect
@@ -95,7 +95,7 @@ export function VersionFields({
             <Box variant="awsui-key-label">Kubernetes version</Box>
             <ValueText kind="fixed" value={version} none="–" />
             <Box color="text-body-secondary" fontSize="body-s">
-              Use Change version on the cluster page to move to another version.
+              To move to another version, use Change version in the Updates and insights tab of the cluster page.
             </Box>
           </div>
         )}
@@ -112,7 +112,7 @@ export function VersionFields({
           <StatusIndicator type="info">The emulator returned no details for {label}.</StatusIndicator>
         )}
         <SettingSelect<SupportType>
-          label="Support type"
+          label={optionalLabel(subject, 'Support type')}
           options={supportTypes.map((type) => literalOption(type, 'support type'))}
           value={draft.supportType.value}
           unset={unsetOption(subject, startingSupport)}
@@ -128,7 +128,7 @@ export function VersionFields({
           onChange={(value) => onChange((current) => ({ ...current, supportType: { value } }))}
         />
         <SettingSelect
-          label="Control plane scaling tier"
+          label={optionalLabel(subject, 'Control plane scaling tier')}
           options={tiers}
           value={draft.tier.value}
           unset={unsetOption(subject, startingTier)}

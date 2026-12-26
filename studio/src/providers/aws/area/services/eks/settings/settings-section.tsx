@@ -12,26 +12,35 @@ import { AUTHENTICATION_MODES, nextAuthenticationModes } from '../requests/readi
 import { LOG_TYPES, offersCreatorAdmin, type SettingsDraft, type SettingsField } from './draft';
 import { RemoteNetworks } from './remote-networks';
 import { SettingSelect, SwitchSelect } from './setting-select';
-import { unsetOption } from './unset-option';
+import { optionalLabel, unsetOption } from './unset-option';
 import { VersionFields } from './version-fields';
 
 type SettingsSectionProps = SectionProps<SettingsDraft, SettingsField>;
 
-/** Version, support, scaling tier, access, logging, zonal shift, deletion protection and remote networks. */
+/** Every setting of this section: the version with what depends on it, then the optional ones. */
 export function SettingsSection(props: SettingsSectionProps) {
+  return (
+    <SpaceBetween size="l">
+      <VersionFields {...props} />
+      <OptionalSettings {...props} />
+    </SpaceBetween>
+  );
+}
+
+/** Access, logging, zonal shift, deletion protection and remote networks. None of them depends on the version. */
+export function OptionalSettings(props: SettingsSectionProps) {
   const { subject, draft, onChange, errors, disabled } = props;
   const cluster = subject.mode === 'edit' ? subject.cluster : undefined;
   const change = (changes: Partial<SettingsDraft>) => onChange((current) => ({ ...current, ...changes }));
 
   return (
     <SpaceBetween size="l">
-      <VersionFields {...props} />
       <AccessFields {...props} />
       <LoggingFields {...props} />
       <Container header={<Header variant="h2">Resilience and protection</Header>}>
         <SpaceBetween size="l">
           <SwitchSelect
-            label="Zonal shift"
+            label={optionalLabel(subject, 'Zonal shift')}
             setting="zonal shift"
             value={draft.zonalShift}
             unset={unsetOption(subject, cluster?.zonalShiftConfig?.enabled)}
@@ -39,7 +48,7 @@ export function SettingsSection(props: SettingsSectionProps) {
             onChange={(zonalShift) => change({ zonalShift })}
           />
           <SwitchSelect
-            label="Deletion protection"
+            label={optionalLabel(subject, 'Deletion protection')}
             setting="deletion protection"
             constraint="Turn off deletion protection before deleting this cluster."
             value={draft.deletionProtection}
@@ -59,6 +68,7 @@ export function SettingsSection(props: SettingsSectionProps) {
         <SpaceBetween size="l">
           <RemoteNetworks
             kind="node"
+            heading={optionalLabel(subject, 'Remote node networks')}
             networks={draft.nodeNetworks}
             errors={errors}
             disabled={disabled}
@@ -66,6 +76,7 @@ export function SettingsSection(props: SettingsSectionProps) {
           />
           <RemoteNetworks
             kind="pod"
+            heading={optionalLabel(subject, 'Remote pod networks')}
             networks={draft.podNetworks}
             errors={errors}
             disabled={disabled}
@@ -86,7 +97,7 @@ function AccessFields({ subject, draft, onChange, disabled }: SettingsSectionPro
     <Container header={<Header variant="h2">Access</Header>}>
       <SpaceBetween size="l">
         <SettingSelect<AuthenticationMode>
-          label="Authentication mode"
+          label={optionalLabel(subject, 'Authentication mode')}
           options={modes.map((mode) => literalOption(mode, 'authentication mode'))}
           value={draft.authenticationMode}
           unset={unsetOption(subject, current)}
@@ -96,7 +107,7 @@ function AccessFields({ subject, draft, onChange, disabled }: SettingsSectionPro
         />
         {creating && offersCreatorAdmin(draft.authenticationMode) && (
           <SwitchSelect
-            label="Creator administrator access"
+            label={optionalLabel(subject, 'Creator administrator access')}
             setting="creator administrator access"
             constraint="On adds an access entry for the creator."
             value={draft.creatorAdmin}
@@ -126,7 +137,7 @@ function LoggingFields({ subject, draft, onChange, disabled }: SettingsSectionPr
     <Container header={<Header variant="h2">Control plane logs</Header>}>
       <SpaceBetween size="l">
         {unset && (
-          <FormField label="Logging">
+          <FormField label={optionalLabel(subject, 'Logging')}>
             <RadioGroup
               value={logTypes === undefined ? unset.value : CHOOSE_TYPES}
               items={[

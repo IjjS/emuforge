@@ -181,17 +181,24 @@ function scalingOf(tier: string) {
   return { tier: tier as ProvisionedControlPlaneTier };
 }
 
-function isChanged(start: SettingsDraft, draft: SettingsDraft): boolean {
+/** Whether a setting of `OptionalSettings` differs from the start. True as well whenever one of them has an error. */
+export function optionalSettingsChanged(start: SettingsDraft, draft: SettingsDraft): boolean {
   return (
-    start.version?.clusterVersion !== draft.version?.clusterVersion ||
-    start.supportType.value !== draft.supportType.value ||
-    start.tier.value !== draft.tier.value ||
     start.authenticationMode !== draft.authenticationMode ||
     start.creatorAdmin !== draft.creatorAdmin ||
     start.zonalShift !== draft.zonalShift ||
     start.deletionProtection !== draft.deletionProtection ||
     logTypesChanged(start, draft) ||
     remoteNetworksChanged(start, draft)
+  );
+}
+
+function isChanged(start: SettingsDraft, draft: SettingsDraft): boolean {
+  return (
+    start.version?.clusterVersion !== draft.version?.clusterVersion ||
+    start.supportType.value !== draft.supportType.value ||
+    start.tier.value !== draft.tier.value ||
+    optionalSettingsChanged(start, draft)
   );
 }
 
