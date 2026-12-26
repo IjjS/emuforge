@@ -1402,6 +1402,131 @@ describe('Tag dialogs through an engine outage', () => {
     expect(engine.additions).toEqual([{ resource: arn('orders'), body: { Tags: { owner: 'draft value' } } }]);
   });
 
+  describe('Remove tag held back', () => {
+    const removals = () => engine.count('DELETE', tagPath('orders'));
+    const removed = { resource: arn('orders'), keys: ['release / one'] };
+
+    async function openRemoval() {
+      engine.tags.set('orders', { 'release / one': 'production', kept: 'yes' });
+      const area = open();
+      const dialog = await openTag('remove');
+      return { area, dialog };
+    }
+
+    /** A new submission is the only thing that writes, once. */
+    async function removeExplicitly(dialog: HTMLElement, sent: number) {
+      await waitFor(() => expect(buttonOf(dialog, REMOVE).isDisabled()).toBe(false));
+      expect(dialog).toHaveTextContent('Remove tag release / one from orders?');
+      expect(removals()).toBe(sent);
+      submit(dialog, REMOVE);
+      await waitFor(() => expect(success('Tag release / one removed.')).toBeVisible());
+      await waitFor(() => expect(pairs()).toEqual([['kept', 'yes']]));
+      expect(removals()).toBe(sent + 1);
+      expect(engine.removals.at(-1)).toEqual(removed);
+    }
+
+    it.each([
+      'comes while the engine is unreachable',
+      'comes while the function is verified again',
+      'fails while the engine is unreachable',
+    ])('sends no write that waited for a session when the session %s', async (moment) => {
+      const { area, dialog } = await openRemoval();
+      const announced = recordRefusals(new RegExp(`^${engineRefusal()}$`));
+      const session = hold();
+      const asked = sessions();
+      // As another command does when the engine refuses the token they share.
+      engineSession(engineEndpoint(port)).forget(SESSION_TOKEN);
+      engine.readSession = () => session.promise;
+      submit(dialog, REMOVE);
+      await waitFor(() => expect(sessions()).toBe(asked + 1));
+      const releaseSession = async () => {
+        engine.readSession = engine.sessionAnswer;
+        await act(async () => {
+          if (moment.startsWith('fails')) session.fail(new TypeError('Failed to fetch'));
+          else session.answer(engine.sessionAnswer());
+        });
+      };
+      const expectHeld = async (reason: string) => {
+        const name = `Error ${engineRefusal()}`;
+        await waitFor(() => expect(within(dialog).getByRole('group', { name })).toHaveFocus());
+        await waitFor(() => expectHeldBack(dialog, REMOVE, reason));
+        expect(dialog).not.toHaveTextContent(/UntagResource|failed/);
+        expect(announced()).toEqual(['focus']);
+        expectBlocked(dialog, REMOVE, reason);
+        expect(removals()).toBe(0);
+      };
+
+      area.reportUnreachable();
+      expect(announced()).toEqual([]);
+      const verifying = moment.endsWith('verified again');
+      if (!verifying) {
+        await releaseSession();
+        await expectHeld(engineSilent());
+      }
+      const detail = hold();
+      const reads = readDetail();
+      engine.readFunction = () => detail.promise;
+      area.reportHealth();
+      if (verifying) await releaseSession();
+      // The reading that verifies the function is sent on the new session, and the write is not.
+      await waitFor(() => expect(readDetail()).toBe(reads + 1));
+      await expectHeld('Wait for current function details.');
+      engine.readFunction = engine.detailAnswer;
+      await act(async () => detail.answer(engine.detailAnswer('orders')));
+      await removeExplicitly(dialog, 0);
+    });
+
+    it.each([
+      'refused for its session',
+      'unanswered, while the engine is unreachable',
+      'unanswered, after a new verification',
+    ])('sends no second attempt after an outage when the first was %s', async (first) => {
+      const { area, dialog } = await openRemoval();
+      const announced = recordRefusals(/did not answer.*UntagResource/);
+      const [attempt, session] = [hold(), hold()];
+      const asked = sessions();
+      engine.writeTags = () => attempt.promise;
+      submit(dialog, REMOVE);
+      await waitFor(() => expect(removals()).toBe(1));
+      // A further attempt would be answered.
+      engine.writeTags = () => new Response(null, { status: 204 });
+      const waiting = first === 'refused for its session';
+      if (waiting) {
+        engine.readSession = () => session.promise;
+        await act(async () => attempt.answer(refused(401, 'SessionInvalid')));
+        await waitFor(() => expect(sessions()).toBe(asked + 1));
+      }
+      area.reportUnreachable();
+      if (first === 'unanswered, after a new verification') {
+        area.reportHealth();
+        await waitFor(() => expect(addButton()).toBeEnabled());
+      }
+      expect(announced()).toEqual([]);
+      engine.readSession = engine.sessionAnswer;
+      await act(async () => {
+        if (waiting) session.answer(engine.sessionAnswer());
+        else attempt.fail(new TypeError('Failed to fetch'));
+      });
+      const refusal = await within(dialog).findByRole('group', { name: /did not answer.*UntagResource failed/ });
+      expect(refusal).toHaveFocus();
+      expect(removals()).toBe(1);
+      area.reportHealth();
+      await removeExplicitly(dialog, 1);
+      expect(announced()).toEqual(['focus']);
+    });
+
+    it('repeats an unanswered attempt as usual while the engine stays connected', async () => {
+      const { dialog } = await openRemoval();
+      engine.writeTags = () => {
+        engine.writeTags = () => new Response(null, { status: 204 });
+        return Promise.reject(new TypeError('Failed to fetch'));
+      };
+      submit(dialog, REMOVE);
+      await waitFor(() => expect(success('Tag release / one removed.')).toBeVisible());
+      expect(engine.removals).toEqual([removed, removed]);
+    });
+  });
+
   it('closes with Cancel while the engine is unreachable and stays closed after recovery', async () => {
     const area = open();
     const { dialog, expectDraft } = await openNewTag();

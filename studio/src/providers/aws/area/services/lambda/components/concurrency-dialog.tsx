@@ -5,7 +5,7 @@ import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useLayoutEffect, useRef, useState } from 'react';
 
-import { bindAwsMutationAuthorization, requestFailure, type RequestFailure } from '../../../../../../lib/aws/request';
+import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import { AreaModal } from '../../../components/area-modal';
 import { NameText } from '../../../components/name-text';
 import {
@@ -14,7 +14,9 @@ import {
   PUT_FUNCTION_CONCURRENCY,
   putFunctionConcurrency,
 } from '../api';
+import { guardWrite, useOutageCheck, type WriteRefusal } from '../configuration-drafts';
 import { CONCURRENCY_UNAVAILABLE, ConcurrencyFailure } from './concurrency-failure';
+import { UnsentRefusal } from './unsent-refusal';
 
 export const REMOVE_RESERVATION = 'Remove reservation';
 export const SET_RESERVATION = 'Set reserved concurrency';
@@ -31,6 +33,8 @@ interface ConcurrencyDialogProps {
   available: boolean;
   /** Why the action is unavailable while not `available`. */
   unavailableReason: string | undefined;
+  /** The latest health check, which tells an engine outage during a submission. */
+  result: CheckResult | undefined;
   onClose: () => void;
   onSaved: (message: string) => void;
   onUnavailable: (kind: ConcurrencyAction['kind']) => void;
@@ -42,6 +46,7 @@ export function ConcurrencyDialog({
   endpoint,
   available,
   unavailableReason,
+  result,
   onClose,
   onSaved,
   onUnavailable,
@@ -51,9 +56,10 @@ export function ConcurrencyDialog({
   const title = removing ? REMOVE_RESERVATION : initial === null ? SET_RESERVATION : EDIT_RESERVATION;
   const [draft, setDraft] = useState(initial?.toString() ?? '');
   const [invalid, setInvalid] = useState(false);
-  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const [refusal, setRefusal] = useState<WriteRefusal>();
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController>(null);
+  const checkOutage = useOutageCheck(result);
   const input = useRef<InputProps.Ref>(null);
   useLayoutEffect(
     () => () => {
@@ -81,24 +87,24 @@ export function ConcurrencyDialog({
 
     const controller = new AbortController();
     const { signal } = controller;
-    const dispose = bindAwsMutationAuthorization(controller, { cancelInFlight: true });
+    const write = guardWrite(controller, checkOutage());
     request.current = controller;
     setPending(true);
     setRefusal(undefined);
     try {
-      if (removing) {
-        await deleteFunctionConcurrency(endpoint, name, signal);
-      } else {
-        await putFunctionConcurrency(endpoint, name, value, signal);
-      }
+      await write.send((signal) =>
+        removing
+          ? deleteFunctionConcurrency(endpoint, name, signal)
+          : putFunctionConcurrency(endpoint, name, value, signal),
+      );
       if (!signal.aborted) onSaved(removing ? 'Reservation removed.' : `Reserved concurrency set to ${value}.`);
     } catch (error) {
-      if (signal.aborted) return;
-      const refused = requestFailure(removing ? DELETE_FUNCTION_CONCURRENCY : PUT_FUNCTION_CONCURRENCY, error);
-      setRefusal({ failure: refused });
-      if (refused.kind === 'not-implemented') onUnavailable(action.kind);
+      const refused = write.refusal(removing ? DELETE_FUNCTION_CONCURRENCY : PUT_FUNCTION_CONCURRENCY, error);
+      if (refused === undefined) return;
+      setRefusal(refused);
+      if (refused.failure.kind === 'not-implemented') onUnavailable(action.kind);
     } finally {
-      dispose();
+      write.dispose();
       if (request.current === controller) {
         request.current = null;
         setPending(false);
@@ -133,9 +139,12 @@ export function ConcurrencyDialog({
       }
     >
       <SpaceBetween size="m">
-        {refusal !== undefined && (
-          <ConcurrencyFailure endpoint={endpoint} failure={refusal.failure} occurrence={refusal} />
-        )}
+        {refusal !== undefined &&
+          (refusal.unsent ? (
+            <UnsentRefusal endpoint={endpoint} refusal={refusal} />
+          ) : (
+            <ConcurrencyFailure endpoint={endpoint} failure={refusal.failure} occurrence={refusal} />
+          ))}
         {removing ? (
           <Box variant="p">
             Remove the reservation for <NameText name={name} />?

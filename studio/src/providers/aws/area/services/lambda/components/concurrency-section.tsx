@@ -123,6 +123,7 @@ export function FunctionConcurrency({
           endpoint={endpoint}
           available={available}
           unavailableReason={unavailableReason ?? sectionReason}
+          result={connection.result}
           onClose={() => {
             setAction(undefined);
             onEditorDismiss?.(heading.current);

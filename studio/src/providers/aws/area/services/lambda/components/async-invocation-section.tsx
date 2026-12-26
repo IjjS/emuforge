@@ -110,6 +110,7 @@ export function AsyncInvocationSection({
           endpoint={endpoint}
           available={available}
           unavailableReason={unavailableReason ?? sectionReason}
+          result={connection.result}
           onClose={() => {
             setInitial(undefined);
             onEditorDismiss?.(heading.current);
