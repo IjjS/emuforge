@@ -31,36 +31,63 @@ export function isOneJsonValue(text: string): boolean {
 /** The error text of a document that is not one JSON value (requirement, "EmuForge's own text"). */
 export const NOT_JSON_TEXT = 'Enter the policy as one JSON value.';
 
-const SCALAR = /true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
-const ESCAPE = /\\(?:["\\/bfnrt]|u[\dA-Fa-f]{4})/y;
-
-/** The index after what the sticky `pattern` matches at `index`; `undefined` when it does not match there. */
-function endOfMatch(pattern: RegExp, text: string, index: number): number | undefined {
-  pattern.lastIndex = index;
-  return pattern.test(text) ? pattern.lastIndex : undefined;
+/** How far a string, a number or a word can be read: the index after it, and whether it is whole there. */
+interface Token {
+  end: number;
+  whole: boolean;
 }
 
-/** The index of the quote that closes the string opened at `start`, or of what cannot be in it, or the text's end. */
-function endOfString(text: string, start: number): number {
+/** As much of a number as stands there; it is whole when it ends in a digit. */
+const NUMBER_START = /-?(?:(?:0|[1-9]\d*)(?:\.(?:\d+(?:[eE][+-]?\d*)?)?|[eE][+-]?\d*)?)?/y;
+/** As much of a string's escape as stands there; `\u` is whole with four digits. */
+const ESCAPE_START = /\\(?:["\\/bfnrt]|u[\dA-Fa-f]{0,4})?/y;
+
+/** The index after what the sticky `pattern`, which also matches nothing, matches at `index`. */
+function endOfMatch(pattern: RegExp, text: string, index: number): number {
+  pattern.lastIndex = index;
+  pattern.test(text);
+  return pattern.lastIndex;
+}
+
+function readString(text: string, start: number): Token {
   let index = start + 1;
-  while (index < text.length && text.charAt(index) !== '"' && text.charAt(index) >= ' ') {
-    if (text.charAt(index) === '\\') {
-      const end = endOfMatch(ESCAPE, text, index);
-      if (end === undefined) {
-        return index;
+  // A character below the space is not allowed in a string.
+  while (index < text.length && text.charAt(index) >= ' ') {
+    const sign = text.charAt(index);
+    if (sign === '"') {
+      return { end: index + 1, whole: true };
+    }
+    if (sign === '\\') {
+      const end = endOfMatch(ESCAPE_START, text, index);
+      if (end - index < (text.charAt(index + 1) === 'u' ? 6 : 2)) {
+        return { end, whole: false };
       }
       index = end;
     } else {
       index += 1;
     }
   }
-  return index;
+  return { end: index, whole: false };
+}
+
+function readScalar(text: string, start: number): Token {
+  const word = ['true', 'false', 'null'].find((known) => known.startsWith(text.charAt(start)));
+  if (word === undefined) {
+    const end = endOfMatch(NUMBER_START, text, start);
+    return { end, whole: end > start && /\d/.test(text.charAt(end - 1)) };
+  }
+  let length = 1;
+  while (length < word.length && text.charAt(start + length) === word.charAt(length)) {
+    length += 1;
+  }
+  return { end: start + length, whole: length === word.length };
 }
 
 /**
  * The index of the first character that cannot follow what stands before it in one JSON value. `undefined` when there
- * is none: the text is one JSON value, or it ends before the value does and no character of it is at fault. Read here
- * and not from the message of `JSON.parse`, whose words and position differ between browsers.
+ * is none: the text is one JSON value, or it ends before the value does, within a word or a number too, and no
+ * character of it is at fault. Read here and not from the message of `JSON.parse`, whose words and position differ
+ * between browsers.
  */
 function syntaxErrorIndex(text: string): number | undefined {
   // The sign that closes each open object and list, the innermost last.
@@ -92,19 +119,14 @@ function syntaxErrorIndex(text: string): number | undefined {
         index += 1;
         continue;
       }
-      if (sign === '"') {
-        const end = endOfString(text, index);
-        if (text.charAt(end) !== '"') {
-          return end < text.length ? end : undefined;
-        }
-        index = end + 1;
-      } else {
-        const end = isKey ? undefined : endOfMatch(SCALAR, text, index);
-        if (end === undefined) {
-          return index;
-        }
-        index = end;
+      if (isKey && sign !== '"') {
+        return index;
       }
+      const { end, whole } = sign === '"' ? readString(text, index) : readScalar(text, index);
+      if (!whole) {
+        return end < text.length ? end : undefined;
+      }
+      index = end;
       expected = isKey ? 'colon' : closers.length === 0 ? 'end' : 'separator';
     }
   }

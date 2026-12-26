@@ -307,7 +307,7 @@ describe('"Create policy"', () => {
 
     expect(await screen.findByText('Enter a policy name.')).toBeTruthy();
     expect(screen.getByText('The description can have up to 1000 characters.')).toBeTruthy();
-    expect(screen.getByText('Enter the policy as one JSON value. Line 1, column 1.')).toBeTruthy();
+    expect(screen.getByText('Enter the policy as one JSON value. Line 1, column 2.')).toBeTruthy();
     expect(createPolicy).not.toHaveBeenCalled();
   });
 
