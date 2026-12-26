@@ -12,6 +12,7 @@ import { actionFailureItem } from '../../../components/failure-states';
 import type { RoleChoice } from '../../../components/role-choices';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
+import { useSubmissionCheck } from '../configuration-drafts';
 import {
   checkDescription,
   checkEphemeralStorage,
@@ -36,6 +37,8 @@ function numberText(value: number | undefined): string {
 export interface EditGeneralDialogProps extends EditDialogProps {
   /** Why "Save" is unavailable while not `ready`. */
   unavailableReason?: string | undefined;
+  /** The connection session a submission belongs to. */
+  session?: string | undefined;
 }
 
 /** The dialog "Edit general configuration". */
@@ -45,6 +48,7 @@ export function EditGeneralDialog({
   engineOrigin,
   ready,
   unavailableReason = NOT_READY,
+  session,
   onClose,
   connection = { engineOrigin, result: undefined },
 }: EditGeneralDialogProps) {
@@ -84,6 +88,7 @@ export function EditGeneralDialog({
   const flash = usePageFlash();
   const update = useUpdateFunctionConfiguration(engineOrigin, name);
   const pending = update.isPending;
+  const checkSubmission = useSubmissionCheck(ready, session);
 
   useEffect(() => {
     if (failure !== undefined) {
@@ -162,6 +167,7 @@ export function EditGeneralDialog({
           setFailure(actionFailureItem(failed, failed.operation, engineOrigin));
         },
       },
+      checkSubmission(),
     );
   };
 

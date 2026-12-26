@@ -110,6 +110,7 @@ export function FunctionTags({
   arn,
   verified,
   unverifiedReason,
+  session,
   onEditorChange,
   onEditorDismiss,
 }: {
@@ -119,6 +120,8 @@ export function FunctionTags({
   arn: string | undefined;
   verified: boolean;
   unverifiedReason?: string | undefined;
+  /** The connection session a submission belongs to. */
+  session: string | undefined;
   onEditorChange?: ((open: boolean) => void) | undefined;
   /** Told the section's heading when its editor is dismissed without a save. */
   onEditorDismiss?: ((heading: HTMLElement | null) => void) | undefined;
@@ -215,6 +218,7 @@ export function FunctionTags({
           endpoint={endpoint}
           tags={tags}
           available={available}
+          session={session}
           unavailableReason={unverifiedReason ?? (loading ? 'Loading tags' : state?.firstText)}
           onClose={() => {
             setAction(undefined);

@@ -1,10 +1,10 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createContext, useContext } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
@@ -166,7 +166,8 @@ function ConnectedArea() {
 }
 
 function open(tab = 'configuration') {
-  const client = new QueryClient();
+  // Studio leaves reconnect reads to the function page after a fresh health result.
+  const client = new QueryClient({ defaultOptions: { queries: { refetchOnReconnect: false } } });
   const router = createMemoryRouter(
     [
       {
@@ -199,13 +200,15 @@ function open(tab = 'configuration') {
   return router;
 }
 
-function section(title = 'Reserved concurrency') {
+function sectionContainer(title: string) {
   const container = createWrapper(document.body)
     .findAllContainers()
     .find((entry) => entry.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title);
   if (!container) throw new Error(`Expected the ${title} section.`);
-  return within(container.getElement());
+  return container;
 }
+
+const section = (title = 'Reserved concurrency') => within(sectionContainer(title).getElement());
 
 const button = (name: string) => screen.getByRole('button', { name });
 const checkValue = async (value: string) => {
@@ -684,7 +687,19 @@ const WAIT_FOR_DETAILS = 'Wait for current function details.';
 const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
 
 /** The focusable name in a section's heading. */
-const headingOf = (name: string) => within(screen.getByRole('heading', { name })).getByText(name);
+function headingOf(title: string): HTMLElement {
+  const heading = sectionContainer(title).findHeader()?.findHeader()?.findHeadingText();
+  const name = heading?.find('[tabindex="-1"]')?.getElement();
+  if (name === undefined) throw new Error(`Expected the ${title} heading.`);
+  expect(name).toHaveTextContent(title);
+  return name;
+}
+
+/** The words of each flash message on the page. */
+const flashTexts = () =>
+  (createWrapper(document.body).findFlashbar()?.findItems() ?? []).map(
+    (item) => item.findContent()?.getElement().textContent,
+  );
 
 /** An action held back with its reason: focusable, so the reason can be read, and unavailable. */
 function expectHeldBack(action: HTMLElement, reason: string) {
@@ -705,12 +720,48 @@ async function dismiss(dialog: HTMLElement, exit: string) {
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
 }
 
+const LIVE_REGIONS = '[aria-live], [role="alert"], [role="status"]';
+
+/** Every announcement of a refusal from now on: focus moved to it, or its words added to a live region. */
+function recordRefusals(words: RegExp): () => string[] {
+  const said: string[] = [];
+  const handleFocus = ({ target }: FocusEvent) => {
+    if (target instanceof Element && target.matches('[role="group"]') && words.test(target.textContent)) {
+      said.push('focus');
+    }
+  };
+  const record = (mutations: MutationRecord[]) => {
+    for (const { target, addedNodes } of mutations) {
+      for (const node of addedNodes) {
+        const element = node instanceof Element ? node : null;
+        const live =
+          (target instanceof Element && target.closest(LIVE_REGIONS) !== null) ||
+          element?.matches(LIVE_REGIONS) === true ||
+          (element?.querySelector(LIVE_REGIONS) ?? null) !== null;
+        if (live && words.test(node.textContent ?? '')) said.push('live region');
+      }
+    }
+  };
+  const observer = new MutationObserver(record);
+  observer.observe(document.body, { subtree: true, childList: true });
+  document.addEventListener('focusin', handleFocus);
+  onTestFinished(() => {
+    observer.disconnect();
+    document.removeEventListener('focusin', handleFocus);
+  });
+  return () => {
+    record(observer.takeRecords());
+    return [...said].sort();
+  };
+}
+
 /** Submits, fails the request and the health check in the given order, and repeats the failed check. */
 async function loseEngine(
   order: string,
   dialog: HTMLElement,
   { action, operation, expectDraft }: { action: string; operation: string; expectDraft: () => void },
 ) {
+  const announced = recordRefusals(new RegExp(`did not answer.*${operation}`));
   const request = hold();
   const answer = vi.fn(() => request.promise);
   const write = engine.write;
@@ -738,6 +789,7 @@ async function loseEngine(
     expect(dialog).toBeVisible();
     expect(refusal).toBeVisible();
     expect(cancel).toHaveFocus();
+    expect(announced()).toEqual(['focus']);
     expectDraft();
     const submit = within(dialog).getByRole('button', { name: action });
     expectHeldBack(submit, reason);
@@ -746,6 +798,24 @@ async function loseEngine(
   };
   expectKept(engineSilent());
   return { sent, expectKept };
+}
+
+/** Takes the browser offline and back with the engine answering. The action stays blocked until a new verification. */
+async function interruptBrowser(expectKept: (reason: string) => void, submit: HTMLElement) {
+  const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  onTestFinished(() => {
+    browserOnline.mockRestore();
+    act(() => onlineManager.setOnline(true));
+  });
+  engine.detail = engine.detailAnswer;
+  engine.read = (name) => reservationAnswer(engine.reservations.get(name) ?? null);
+  fireEvent(window, new Event('offline'));
+  expectKept('Reconnect to verify this function.');
+  browserOnline.mockReturnValue(true);
+  fireEvent(window, new Event('online'));
+  expectKept('Wait for a new connection check.');
+  reportConnected();
+  await expectAvailable(submit);
 }
 
 describe('Reserved concurrency through an engine outage', () => {
@@ -802,6 +872,7 @@ describe('Reserved concurrency through an engine outage', () => {
       await act(async () => settled.resolve(engine.detailAnswer('orders')));
       const save = scope.getByRole('button', { name: 'Save' });
       await expectAvailable(save);
+      await interruptBrowser(expectKept, save);
       expectDraft();
       expect(engine.writes).toHaveLength(sent);
 
@@ -809,7 +880,7 @@ describe('Reserved concurrency through an engine outage', () => {
       await checkValue('7');
       expect(engine.writes).toHaveLength(sent + 1);
       expect(engine.writes.at(-1)).toMatchObject({ method: 'PUT', body: { ReservedConcurrentExecutions: 7 } });
-      expect(screen.getByText('Reserved concurrency set to 7.')).toBeVisible();
+      expect(flashTexts()).toEqual(['Reserved concurrency set to 7.']);
       expect(dialog).not.toBeInTheDocument();
     });
 
@@ -830,13 +901,14 @@ describe('Reserved concurrency through an engine outage', () => {
       await act(async () => current.resolve(reservationAnswer(7)));
       const save = scope.getByRole('button', { name: 'Save' });
       await expectAvailable(save);
+      await interruptBrowser(expectKept, save);
       expectDraft();
 
       await submitAndReread('detail', save);
       await checkValue('8');
       expect(engine.writes).toHaveLength(sent + 1);
       expect(engine.writes.at(-1)).toMatchObject({ method: 'PUT', body: { ReservedConcurrentExecutions: 8 } });
-      expect(screen.getByText('Reserved concurrency set to 8.')).toBeVisible();
+      expect(flashTexts()).toEqual(['Reserved concurrency set to 8.']);
     });
 
     it('removes the same reservation after recovery', async () => {
@@ -850,13 +922,14 @@ describe('Reserved concurrency through an engine outage', () => {
       await act(async () => detail.resolve(engine.detailAnswer('orders')));
       const remove = scope.getByRole('button', { name: REMOVE });
       await expectAvailable(remove);
+      await interruptBrowser(expectKept, remove);
       expectDraft();
 
       await submitAndReread('section', remove);
       await checkValue('Not reserved');
       expect(engine.writes).toHaveLength(sent + 1);
       expect(engine.writes.at(-1)).toMatchObject({ method: 'DELETE', path: concurrencyPath('DELETE') });
-      expect(screen.getByText('Reservation removed.')).toBeVisible();
+      expect(flashTexts()).toEqual(['Reservation removed.']);
     });
   });
 

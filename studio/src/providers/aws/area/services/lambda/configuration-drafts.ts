@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import type { CheckResult } from '../../../../../lib/engine/engine-client';
 import type { FunctionRead, LambdaFailure, LambdaFunction } from './api';
@@ -49,6 +49,21 @@ export function useConfigurationDrafts({
   const unanswered = read === undefined && (failure === undefined || failure.kind === 'engine-did-not-answer');
   const heldFunction = active && editorOpen && unanswered && last?.scope === scope ? last.fn : undefined;
   return { scope, editorOpen, setEditorOpen, heldFunction };
+}
+
+/**
+ * For an editor that outlives an outage: called at a submission, gives a check to make right before a write is sent.
+ * It holds while the action is available and the connection session that the submission was made in is still current.
+ */
+export function useSubmissionCheck(available: boolean, session: string | undefined): () => () => boolean {
+  const current = useRef({ available, session });
+  useLayoutEffect(() => {
+    current.current = { available, session };
+  }, [available, session]);
+  return useCallback(() => {
+    const submittedIn = current.current.session;
+    return () => current.current.available && current.current.session === submittedIn;
+  }, []);
 }
 
 /** Tells the page while a section's editor is open, until it closes or its section goes. */

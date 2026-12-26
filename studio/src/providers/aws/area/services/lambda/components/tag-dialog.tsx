@@ -19,6 +19,7 @@ import type { FlashItem } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import type { TagRow } from '../../../lib/tag-rows';
 import { LIST_TAGS, listFunctionTags, TAG_RESOURCE, tagFunction, UNTAG_RESOURCE, untagFunction } from '../api';
+import { useSubmissionCheck } from '../configuration-drafts';
 import { checkFunctionTag, TAG_LENGTHS } from '../tag-form';
 
 export type TagAction = { kind: 'add' } | { kind: 'remove'; key: string };
@@ -32,6 +33,8 @@ interface TagDialogProps {
   available: boolean;
   /** Why the action is unavailable while not `available`. */
   unavailableReason: string | undefined;
+  /** The connection session a submission belongs to. */
+  session: string | undefined;
   onClose: () => void;
   onSaved: (message: string) => void;
 }
@@ -44,6 +47,7 @@ export function TagDialog({
   tags,
   available,
   unavailableReason,
+  session,
   onClose,
   onSaved,
 }: TagDialogProps) {
@@ -54,6 +58,7 @@ export function TagDialog({
   const [failure, setFailure] = useState<FlashItem>();
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController>(null);
+  const checkSubmission = useSubmissionCheck(available, session);
   const keyInput = useRef<InputProps.Ref>(null);
   const valueInput = useRef<InputProps.Ref>(null);
   useLayoutEffect(
@@ -81,6 +86,7 @@ export function TagDialog({
     setFailure(undefined);
     if (adding && !validate(tags)) return;
 
+    const isCurrent = checkSubmission();
     const controller = new AbortController();
     const { signal } = controller;
     const dispose = bindAwsMutationAuthorization(controller, { cancelInFlight: true });
@@ -90,7 +96,8 @@ export function TagDialog({
     try {
       if (action.kind === 'add') {
         const current = await listFunctionTags(endpoint, arn, signal);
-        if (signal.aborted || !validate(current)) return;
+        // The engine can go and come back while the tags are read. Only a new submission may write then.
+        if (signal.aborted || !isCurrent() || !validate(current)) return;
         operation = TAG_RESOURCE;
         await tagFunction(endpoint, arn, tag, signal);
         if (!signal.aborted) onSaved(`Tag ${tag.key} added.`);
