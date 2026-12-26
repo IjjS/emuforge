@@ -18,6 +18,7 @@ import { acmeBindingPath } from '../../paths';
 import { AcmReadFailure } from '../../shared/read-failure';
 import { useDialogWrite } from '../../shared/tags/use-dialog-write';
 import { WriteDialog } from '../../shared/tags/write-dialog';
+import { AccountStatus } from './account-status';
 import { ACCOUNT_OPERATIONS, isAccountRevoked, revokeAcmeAccount } from './api';
 import { useAccount } from './queries';
 
@@ -53,7 +54,7 @@ function AccountPairs({ account }: { account: AcmeAccount }) {
       minColumnWidth={200}
       items={[
         { label: 'Account URL', value: <CopyValue label="account URL" value={account.AccountUrl} none="-" /> },
-        { label: 'Status', value: <ValueText kind="fixed" value={account.Status} none="-" /> },
+        { label: 'Status', value: <AccountStatus status={account.Status} /> },
         { label: 'Contacts', value: <Contacts contacts={account.Contacts} /> },
         { label: 'Created', value: <ValueText kind="fixed" value={creationDateText(account.CreatedAt)} /> },
         {

@@ -211,6 +211,26 @@ describe('the accounts of an endpoint', () => {
     expect(section().getAllByRole('button')).toHaveLength(1);
   });
 
+  it.each([
+    ['VALID', 'success'],
+    ['DEACTIVATED', 'stopped'],
+    ['REVOKED', 'error'],
+    ['SOMETHING_NEW', 'info'],
+  ] as const)('mark the status %s as %s in the list and the dialog', async (Status, type) => {
+    list.mockResolvedValue({ AcmeAccounts: [{ AccountUrl: URL_1, Status }] });
+    describeRequest.mockResolvedValue(described({ Status }));
+    await openEndpoint();
+    const cell = present((await rowOf(URL_1)).closest('tr'), 'row');
+    expect(createWrapper(cell).findStatusIndicator(`[class*="status-${type}"]`)?.getElement()).toHaveTextContent(
+      Status,
+    );
+    fireEvent.click(viewButton(URL_1));
+    await waitFor(() => expect(account().Status).toBe(Status));
+    expect(createWrapper(dialog()).findStatusIndicator(`[class*="status-${type}"]`)?.getElement()).toHaveTextContent(
+      Status,
+    );
+  });
+
   it('show their URL as text alone', async () => {
     await openEndpoint();
     expect(section().queryByRole('link')).not.toBeInTheDocument();

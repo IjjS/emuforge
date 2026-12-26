@@ -194,7 +194,7 @@ export function CreateAcmeBindingPage({ connection }: ScreenPageProps) {
             if (!pending) setDraft((current) => ({ ...current, ...changes }));
           };
           return (
-            <>
+            <SpaceBetween size="l">
               <Container header={<Header variant="h2">Role</Header>}>
                 <RoleField
                   value={role}
@@ -218,7 +218,7 @@ export function CreateAcmeBindingPage({ connection }: ScreenPageProps) {
                 readOnly={pending}
                 onChange={(rows) => handleChange({ tags: rows })}
               />
-            </>
+            </SpaceBetween>
           );
         }}
       </ScopedCreateForm>
