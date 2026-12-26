@@ -79,14 +79,50 @@ function hold() {
 
 const inputs = (request: typeof body) => request.mock.calls.map(([input]) => input);
 
-/** The Cloudscape container or table under the heading `name`. */
+const layout = () => present(createWrapper().findContentLayout(), 'certificate page');
+const page = () => createWrapper(layout().getElement());
+
+/** The Cloudscape container whose header reads `name`; absent while the page does not show it. */
+function containerOf(name: string) {
+  return page()
+    .findAllContainers()
+    .find((candidate) => candidate.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === name);
+}
+
+function tagsTable() {
+  const found = page()
+    .findAllTables()
+    .find((table) => table.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === 'Tags');
+  return present(found, 'tags table');
+}
+
+/** Wait for the Cloudscape container under the second-level heading `name`. */
 async function section(name: string) {
-  const heading = await screen.findByRole('heading', { name, level: 2 });
-  const wrapper = createWrapper();
-  const found = [...wrapper.findAllContainers(), ...wrapper.findAllTables()].find((candidate) =>
-    candidate.getElement().contains(heading),
-  );
-  return present(found, `${name} section`).getElement();
+  const found = await waitFor(() => present(containerOf(name), `${name} section`));
+  expect(found.findHeader()?.findHeader()?.find('h2')).not.toBeNull();
+  return found.getElement();
+}
+
+/** The part of the page that holds the certificate's own read until it is there: its first container, unnamed. */
+const certificateArea = () => present(layout().findContent().findContainer(), 'certificate area').getElement();
+const contentOf = (name: string) =>
+  present(containerOf(name), `${name} section`).findContent().getElement().textContent;
+const waitForValidations = (text: string) => waitFor(() => expect(contentOf('Domain validations')).toBe(text));
+
+/** The key and value cells of each tag shown. */
+function tagRows() {
+  const table = tagsTable();
+  return table
+    .findRows()
+    .map((_, row) => [1, 2].map((column) => table.findBodyCell(row + 1, column)?.getElement().textContent));
+}
+
+async function turnPage(to: 'Next' | 'Previous') {
+  const validations = createWrapper(await section('Domain validations'));
+  const pagination = present(validations.findPagination(), 'pagination');
+  const button = to === 'Next' ? pagination.findNextPageButton() : pagination.findPreviousPageButton();
+  expect(button.getElement()).toHaveAccessibleName(`${to} page`);
+  button.click();
 }
 
 function pairs(element: HTMLElement) {
@@ -139,7 +175,9 @@ it('reads the certificate, its validations and its tags by the exact ARN, and no
 
   describeRequest.mockResolvedValue(described({ DomainName: 'other.example.test' }, OTHER));
   await act(() => router.navigate(certificatePath(OTHER)));
-  expect(await screen.findByRole('heading', { name: 'other', level: 1 })).toBeInTheDocument();
+  const title = () => layout().findHeader()?.findHeader();
+  await waitFor(() => expect(title()?.findHeadingText().getElement().textContent).toBe('other'));
+  expect(title()?.find('h1')).not.toBeNull();
   await waitFor(() => expect(pairsOf('Details')).resolves.toMatchObject({ 'Domain name': 'other.example.test' }));
   expect(inputs(describeRequest).at(-1)).toStrictEqual({ CertificateArn: OTHER });
   expect(inputs(validations).at(-1)).toStrictEqual({ CertificateArn: OTHER, MaxItems: 10 });
@@ -267,9 +305,13 @@ it('shows every returned group of a certificate as the emulator gave it', async 
   });
   const renewal = screen.getByRole('table', { name: 'Renewal validations' });
   expect(within(renewal).getByRole('row', { name: /renewed\.example\.test FAILED DNS/ })).toBeInTheDocument();
-  const held = within(await section('Tags'));
-  expect(await held.findByRole('row', { name: (name) => name.startsWith(`team ${MARKUP}`) })).toBeInTheDocument();
-  expect(held.getByRole('row', { name: /^none -/ })).toBeInTheDocument();
+  await waitFor(() =>
+    expect(tagRows()).toEqual([
+      ['team', MARKUP],
+      ['empty', ''],
+      ['none', '-'],
+    ]),
+  );
   expect(document.querySelector('img')).toBeNull();
 });
 
@@ -284,9 +326,11 @@ it('omits what a certificate does not have, without a copy control for an absent
   expect(await section('Used by')).toHaveTextContent('No uses reported.');
   expect(await pairsOf('Options')).toMatchObject({ 'Stored validation method': 'Not set' });
   expect(await pairsOf('Renewal and updates')).toEqual({ 'Renewal eligibility': '-' });
-  expect(await screen.findByText('No domain validations returned.')).toBeInTheDocument();
-  expect(await screen.findByText('No tags for this certificate.')).toBeInTheDocument();
-  expect(screen.queryByRole('heading', { name: 'HTTP redirects' })).not.toBeInTheDocument();
+  await waitForValidations('No domain validations returned.');
+  await waitFor(() =>
+    expect(tagsTable().findEmptySlot()?.getElement().textContent).toBe('No tags for this certificate.'),
+  );
+  expect(containerOf('HTTP redirects')).toBeUndefined();
   expect(screen.queryByRole('button', { name: 'Copy domain name' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Copy serial number' })).not.toBeInTheDocument();
 });
@@ -367,7 +411,8 @@ it('pages the validations by their own token while every HTTP redirect stays sho
   }
 
   await expectRedirects();
-  expect(screen.getByText('Loading domain validations…')).toBeInTheDocument();
+  const validationState = () => containerOf('Domain validations')?.findContent().findStatusIndicator()?.getElement();
+  expect(validationState()).toHaveTextContent('Loading domain validations…');
   await act(() =>
     pending.resolve({
       DomainValidationSummaryList: [
@@ -376,15 +421,16 @@ it('pages the validations by their own token while every HTTP redirect stays sho
       NextToken: 'next/+=',
     }),
   );
-  expect(await screen.findByRole('rowheader', { name: 'one.example.test' })).toBeInTheDocument();
+  const validated = within(await section('Domain validations'));
+  expect(await validated.findByRole('rowheader', { name: 'one.example.test' })).toBeInTheDocument();
   await expectRedirects();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-  expect(await screen.findByText('No domain validations on this page.')).toBeInTheDocument();
+  await turnPage('Next');
+  await waitForValidations('No domain validations on this page.');
   await expectRedirects();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
-  expect(await screen.findByText('Could not load domain validations.')).toBeInTheDocument();
+  await turnPage('Previous');
+  await waitFor(() => expect(validationState()).toHaveTextContent('Could not load domain validations.'));
   await expectRedirects();
   expect(inputs(validations)).toStrictEqual([
     { CertificateArn: ARN, MaxItems: 10 },
@@ -429,9 +475,12 @@ it('leaves the other sections usable when the body is refused and the tags fail'
   expect(await within(await section('Certificate content')).findByRole('alert')).toHaveTextContent(
     'RequestInProgressException: Not yet issued',
   );
-  expect(await within(await section('Tags')).findByRole('alert')).toHaveTextContent('Tags refused');
+  const tagsFailure = await waitFor(() =>
+    within(present(tagsTable().findEmptySlot(), 'empty tags').getElement()).getByRole('alert'),
+  );
+  expect(tagsFailure).toHaveTextContent('Tags refused');
   expect(await pairsOf('Details')).toMatchObject({ ARN });
-  expect(screen.getByText('No domain validations returned.')).toBeInTheDocument();
+  await waitForValidations('No domain validations returned.');
 });
 
 it('keeps every late answer of one certificate out of the next', async () => {
@@ -456,7 +505,7 @@ it('keeps every late answer of one certificate out of the next', async () => {
   for (const request of [describeRequest, validations, tags, body]) {
     expect(request.mock.calls[0]?.[1].aborted).toBe(true);
   }
-  expect(screen.queryByText('late.example.test')).not.toBeInTheDocument();
+  expect(page().getElement()).not.toHaveTextContent('late.example.test');
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(body).toHaveBeenCalledTimes(1);
 });
@@ -465,7 +514,9 @@ it('says a missing certificate was not found and leads back to the list', async 
   describeRequest.mockRejectedValue(refusal(400, 'ResourceNotFoundException', 'Gone'));
   tags.mockRejectedValue(refusal(400, 'ResourceNotFoundException', 'Gone'));
   open();
-  expect(await screen.findByText('The local emulator could not find this certificate.')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(certificateArea()).toHaveTextContent('The local emulator could not find this certificate.'),
+  );
   expect(screen.getByRole('link', { name: 'Go to Certificates' })).toHaveAttribute('href', CERTIFICATES_PATH);
   expect(screen.queryByRole('button', { name: 'View certificate' })).not.toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -475,44 +526,56 @@ function refusal(status: number, name: string, message: string) {
   return { name, message, $fault: 'client', $metadata: { httpStatusCode: status } };
 }
 
+/** Each read with the part of the page that shows its state, and what that part shows once the read recovers. */
 const reads = [
   {
     operation: 'DescribeCertificate',
     request: describeRequest,
     resource: 'certificate',
+    area: certificateArea,
     recovered: described({ DomainName: 'recovered.example.test' }),
-    shown: 'recovered.example.test',
+    expectRecovered: async () => {
+      expect(await pairsOf('Details')).toMatchObject({ 'Domain name': 'recovered.example.test' });
+    },
   },
   {
     operation: 'ListCertificateDomainValidations',
     request: validations,
     resource: 'domain validations',
+    area: () => present(containerOf('Domain validations'), 'domain validations').getElement(),
     recovered: { DomainValidationSummaryList: [{ DomainName: 'recovered.example.test' }] },
-    shown: 'recovered.example.test',
+    expectRecovered: async () => {
+      const validated = within(await section('Domain validations'));
+      expect(await validated.findByRole('rowheader', { name: 'recovered.example.test' })).toBeInTheDocument();
+    },
   },
   {
     operation: 'ListTagsForCertificate',
     request: tags,
     resource: 'tags',
+    area: () => present(tagsTable().findEmptySlot(), 'empty tags').getElement(),
     recovered: { Tags: [{ Key: 'recovered' }] },
-    shown: 'recovered',
+    expectRecovered: () => waitFor(() => expect(tagRows()).toEqual([['recovered', '-']])),
   },
   {
     operation: 'GetCertificate',
     request: body,
     resource: 'certificate content',
+    area: () => present(containerOf('Certificate content'), 'certificate content').getElement(),
     recovered: { Certificate: 'recovered' },
-    shown: 'recovered',
+    expectRecovered: async () => {
+      expect(await screen.findByRole('textbox', { name: 'Certificate body' })).toHaveValue('recovered');
+    },
   },
 ];
 
-describe.each(reads)('$operation', ({ operation, request, resource, recovered, shown }) => {
+describe.each(reads)('$operation', ({ operation, request, resource, area, recovered, expectRecovered }) => {
   async function openRead() {
     open();
     if (request === body) await view();
   }
 
-  it.each<[string, unknown, readonly string[]]>([
+  it.each<[string, unknown, readonly [string, ...string[]]]>([
     ['access denied', refusal(403, 'AccessDeniedException', 'Denied locally'), ['Access denied', 'Denied locally']],
     [
       'refused',
@@ -532,7 +595,8 @@ describe.each(reads)('$operation', ({ operation, request, resource, recovered, s
   ])('shows %s in its section and reads only that section again on Retry', async (_kind, error, texts) => {
     request.mockRejectedValueOnce(error);
     await openRead();
-    const alert = await screen.findByRole('alert');
+    const alert = await waitFor(() => within(area()).getByRole('alert'));
+    expect(createWrapper(alert).findStatusIndicator()?.getElement()).toHaveTextContent(texts[0]);
     for (const text of texts) expect(alert).toHaveTextContent(text);
     const others = reads.map((read) => read.request).filter((other) => other !== request && other !== body);
     await waitFor(() => others.forEach((other) => expect(other).toHaveBeenCalledTimes(1)));
@@ -540,7 +604,7 @@ describe.each(reads)('$operation', ({ operation, request, resource, recovered, s
     request.mockResolvedValueOnce(recovered);
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
-    expect((await screen.findAllByText(shown)).length).toBeGreaterThan(0);
+    await expectRecovered();
     expect(request).toHaveBeenCalledTimes(2);
     for (const other of others) expect(other).toHaveBeenCalledTimes(1);
   });
@@ -548,8 +612,12 @@ describe.each(reads)('$operation', ({ operation, request, resource, recovered, s
   it('names the operation the emulator does not implement', async () => {
     request.mockRejectedValue(refusal(501, 'NotImplemented', 'Unavailable'));
     await openRead();
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(`501 Not Implemented for ${operation}`))).toBeInTheDocument();
+    await waitFor(() =>
+      expect(createWrapper(area()).findStatusIndicator()?.getElement().textContent).toBe(
+        'Not implemented by the emulator',
+      ),
+    );
+    expect(area()).toHaveTextContent(`501 Not Implemented for ${operation}`);
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
     if (request === body) {
       const button = screen.getByRole('button', { name: 'View certificate' });

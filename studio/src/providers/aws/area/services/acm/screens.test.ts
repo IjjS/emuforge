@@ -71,6 +71,27 @@ function crumbs() {
     .map((crumb) => crumb.getElement().textContent);
 }
 
+/** The side navigation's entry of that path, found by its address. */
+function navigationLink(path: string) {
+  const link = present(createWrapper().findSideNavigation(), 'side navigation').findLinkByHref(path);
+  return present(link, `navigation entry ${path}`).getElement();
+}
+
+function expectActiveEntry(name: string) {
+  const active = present(createWrapper().findSideNavigation()?.findActiveLink(), 'active entry').getElement();
+  expect(active).toHaveAccessibleName(name);
+  expect(active).toHaveAttribute('aria-current', 'page');
+}
+
+const noticeHeading = () => createWrapper().findAlert()?.findHeader()?.getElement();
+
+/** Wait for the page of that heading, found as the header of its Cloudscape layout. */
+async function findPageTitle(name: string) {
+  const header = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe(name));
+  expect(header()?.find('h1')?.getElement()).toHaveTextContent(name);
+}
+
 it('registers its screens under the service', () => {
   expect(service).toEqual({ label: 'Certificate Manager', crumb: 'ACM' });
   expect(registryFaults([{ folder: 'acm', screens: SCREENS }], () => true)).toEqual([]);
@@ -80,23 +101,25 @@ it('opens the landing page with its introduction and links, reading nothing', as
   renderApp('/aws');
   const services = await screen.findByRole('list', { name: 'Services' });
   fireEvent.click(within(services).getByRole('link', { name: 'Certificate Manager' }));
-  expect(await screen.findByRole('heading', { name: 'Certificate Manager', level: 1 })).toBeInTheDocument();
-  expect(screen.getByText(INTRODUCTION)).toBeInTheDocument();
+  await findPageTitle('Certificate Manager');
+  expect(createWrapper().findContentLayout()?.findContent().getElement()).toHaveTextContent(INTRODUCTION);
   expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM']);
-  expect(within(navigation()).getByRole('link', { name: 'ACM' })).toHaveAttribute('href', ACM_PATH);
+  const service = present(createWrapper().findSideNavigation()?.findHeaderLink(), 'navigation header').getElement();
+  expect(service).toHaveAccessibleName('ACM');
+  expect(service).toHaveAttribute('href', ACM_PATH);
   for (const [name, path] of [
     ['Certificates', CERTIFICATES_PATH],
     ['ACME endpoints', ACME_ENDPOINTS_PATH],
     ['ACME domain validations', ACME_VALIDATIONS_PATH],
   ] as const) {
-    const entry = within(navigation()).getByRole('link', { name });
-    expect(entry).toHaveAttribute('href', path);
+    const entry = navigationLink(path);
+    expect(entry).toHaveAccessibleName(name);
     expect(entry).not.toHaveAccessibleDescription('No screen yet');
     const links = screen.getAllByRole('link', { name });
     expect(links.length).toBeGreaterThan(1);
     for (const link of links) expect(link).toHaveAttribute('href', path);
   }
-  expect(screen.queryByText(/are in your local emulator$/)).not.toBeInTheDocument();
+  expect(createWrapper().findAlert()).toBeNull();
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -112,16 +135,20 @@ it('follows certificates of the same name by their encoded ARNs to the exact req
       : new Promise(() => undefined),
   );
   const { router } = renderApp(ACM_PATH);
-  fireEvent.click(within(navigation()).getByRole('link', { name: 'Certificates' }));
-  expect(await screen.findByText('These certificates are in your local emulator')).toBeInTheDocument();
+  fireEvent.click(navigationLink(CERTIFICATES_PATH));
+  await waitFor(() => expect(noticeHeading()).toHaveTextContent(/^These certificates are in your local emulator$/));
   expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates']);
 
-  for (const [arn, id] of [
-    [FIRST, 'one/%2F two'],
-    [SECOND, 'second'],
+  for (const [row, arn, id] of [
+    [1, FIRST, 'one/%2F two'],
+    [2, SECOND, 'second'],
   ] as const) {
-    fireEvent.click(await screen.findByRole('link', { name: id }));
-    expect(await screen.findByRole('heading', { name: id, level: 1 })).toBeInTheDocument();
+    const link = await waitFor(() =>
+      present(createWrapper().findTable()?.findBodyCell(row, 2)?.findLink(), `link of ${id}`).getElement(),
+    );
+    expect(link).toHaveAccessibleName(id);
+    fireEvent.click(link);
+    await findPageTitle(id);
     const { pathname } = router.state.location;
     expect(pathname).toBe(certificatePath(arn));
     expect(pathname.slice(CERTIFICATES_PATH.length + 1)).not.toContain('/');
@@ -129,18 +156,11 @@ it('follows certificates of the same name by their encoded ARNs to the exact req
     await waitFor(() => expect(send).toHaveBeenCalledWith('DescribeCertificate', { CertificateArn: arn }));
     expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', id]);
     expect(document.title).toContain(id);
-    expect(within(navigation()).getByRole('link', { name: 'Certificates' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByText('These certificates are in your local emulator')).toBeInTheDocument();
+    expectActiveEntry('Certificates');
+    expect(noticeHeading()).toHaveTextContent(/^These certificates are in your local emulator$/);
     await act(() => router.navigate(CERTIFICATES_PATH));
   }
 });
-
-/** Wait for the page of that heading, found as the header of its Cloudscape layout. */
-async function findPageTitle(name: string) {
-  const header = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
-  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe(name));
-  expect(header()?.find('h1')?.getElement()).toHaveTextContent(name);
-}
 
 it('leads from the list to the request and import pages, each under the Certificates entry', async () => {
   send.mockResolvedValue({ CertificateSummaryList: [] });
@@ -153,10 +173,8 @@ it('leads from the list to the request and import pages, each under the Certific
     await findPageTitle(name);
     expect(router.state.location.pathname).toBe(path);
     expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'Certificates', name]);
-    expect(within(navigation()).getByRole('link', { name: 'Certificates' })).toHaveAttribute('aria-current', 'page');
-    expect(createWrapper().findAlert()?.findHeader()?.getElement()).toHaveTextContent(
-      'These certificates are in your local emulator',
-    );
+    expectActiveEntry('Certificates');
+    expect(noticeHeading()).toHaveTextContent('These certificates are in your local emulator');
     await act(() => router.navigate(CERTIFICATES_PATH));
   }
 });

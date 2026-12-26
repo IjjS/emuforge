@@ -70,7 +70,45 @@ function hold() {
 }
 
 const inputs = (request: typeof list) => request.mock.calls.map(([input]) => input);
-const row = (id: string) => screen.findByRole('rowheader', { name: id });
+const table = () => present(createWrapper().findTable(), 'certificates table');
+const ID_COLUMN = 2;
+
+/** The cells that name the certificates shown, one for each row. */
+function idCells() {
+  const shown = table();
+  return shown.findRows().map((_, index) => present(shown.findBodyCell(index + 1, ID_COLUMN), 'ID cell').getElement());
+}
+const ids = () => idCells().map((cell) => cell.textContent);
+
+/** Wait for the row of the certificate, named by its ID cell. */
+async function row(id: string) {
+  const cell = await waitFor(() =>
+    present(
+      idCells().find(({ textContent }) => textContent === id),
+      `row ${id}`,
+    ),
+  );
+  expect(cell).toHaveRole('rowheader');
+}
+
+const emptySlot = () => present(table().findEmptySlot(), 'empty slot');
+const waitForEmpty = (text: string) => waitFor(() => expect(emptySlot().getElement().textContent).toBe(text));
+const description = () => table().findHeaderSlot()?.findHeader()?.findDescription()?.getElement().textContent;
+
+async function waitForUnsupported(operation: string) {
+  await waitFor(() =>
+    expect(emptySlot().findStatusIndicator()?.getElement().textContent).toBe('Not implemented by the emulator'),
+  );
+  expect(emptySlot().getElement()).toHaveTextContent(`501 Not Implemented for ${operation}`);
+}
+
+function turnPage(to: 'Next' | 'Previous') {
+  const pagination = present(table().findPagination(), 'pagination');
+  const button = to === 'Next' ? pagination.findNextPageButton() : pagination.findPreviousPageButton();
+  expect(button.getElement()).toHaveAccessibleName(`${to} page`);
+  button.click();
+}
+
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 function type(text: string) {
@@ -86,11 +124,11 @@ function searchFor(text: string, mode = 'common-name') {
 }
 
 function cells() {
-  const table = present(createWrapper().findTable(), 'certificates table');
-  const headers = table.findColumnHeaders().map((cell) => cell.getElement().textContent);
+  const shown = table();
+  const headers = shown.findColumnHeaders().map((cell) => cell.getElement().textContent);
   return {
     headers,
-    row: (index: number) => headers.map((_, column) => table.findBodyCell(index, column + 1)?.getElement().textContent),
+    row: (index: number) => headers.map((_, column) => shown.findBodyCell(index, column + 1)?.getElement().textContent),
   };
 }
 
@@ -150,11 +188,11 @@ it('pages in both directions with empty Includes and the matching token each tim
     .mockResolvedValueOnce(listed('second-again', 'third-token'));
   renderApp(CERTIFICATES_PATH);
   await row('first');
-  press('Next page');
+  turnPage('Next');
   await row('second');
-  press('Next page');
-  expect(await screen.findByText('No certificates on this page.')).toBeInTheDocument();
-  press('Previous page');
+  turnPage('Next');
+  await waitForEmpty('No certificates on this page.');
+  turnPage('Previous');
   await row('second-again');
   expect(inputs(list)).toStrictEqual([
     { Includes: {}, MaxItems: 10 },
@@ -209,13 +247,12 @@ it('searches each way from a fresh first page, shows the search fields and clear
     'Yes',
   ]);
   expect(cells().row(2)).toEqual(['-', 'bare', '-', '-', '-', '-', '-', '-', '-']);
-  expect(screen.getByText('Showing matches for common name contains “find”.')).toBeInTheDocument();
-  press('Next page');
+  expect(description()).toBe('Showing matches for common name contains “find”.');
+  turnPage('Next');
   await row('match-two');
 
   searchFor('shared.example.test', 'alternative-name');
-  expect(await screen.findByText('No certificates match this search.')).toBeInTheDocument();
-  expect(screen.queryByText('No certificates in your local emulator.')).not.toBeInTheDocument();
+  await waitForEmpty('No certificates match this search.');
   expect(inputs(search)).toStrictEqual([
     { FilterStatement: commonName('find'), MaxResults: 10 },
     { FilterStatement: commonName('find'), MaxResults: 10, NextToken: 'search-token' },
@@ -224,7 +261,7 @@ it('searches each way from a fresh first page, shows the search fields and clear
 
   press('Clear');
   await row('after');
-  expect(screen.queryByText(/^Showing matches for/)).not.toBeInTheDocument();
+  expect(description()).toBeUndefined();
   expect(inputs(list)).toStrictEqual([
     { Includes: {}, MaxItems: 10 },
     { Includes: {}, MaxItems: 10 },
@@ -236,18 +273,19 @@ it('asks for a name before sending a search', async () => {
   renderApp(CERTIFICATES_PATH);
   await row('held');
   searchFor('  ');
-  expect(screen.getByText('Enter a name to search for.')).toBeInTheDocument();
+  const field = present(createWrapper(screen.getByRole('search')).findFormField(), 'search field');
+  expect(field.findError()?.getElement()).toHaveTextContent('Enter a name to search for.');
   expect(search).not.toHaveBeenCalled();
-  expect(screen.getByRole('rowheader', { name: 'held' })).toBeInTheDocument();
+  expect(ids()).toEqual(['held']);
 });
 
 it('shows the empty inventory, then loads what an outside import added on Refresh', async () => {
   const imported = hold();
   list.mockResolvedValueOnce(listed()).mockReturnValueOnce(imported.promise);
   renderApp(CERTIFICATES_PATH);
-  expect(await screen.findByText('No certificates in your local emulator.')).toBeInTheDocument();
+  await waitForEmpty('No certificates in your local emulator.');
   press('Refresh');
-  expect(await screen.findByText('Loading certificates…')).toBeInTheDocument();
+  await waitFor(() => expect(table().findLoadingText()?.getElement()).toHaveTextContent('Loading certificates…'));
   await act(() => imported.resolve(listed('imported')));
   await row('imported');
 });
@@ -264,15 +302,15 @@ it('keeps the matches of a search that answers after Clear out of the inventory'
   await row('current');
   await act(() => late.resolve(found('late-match', 'late-token')));
   expect(search.mock.calls[0]?.[1].aborted).toBe(true);
-  expect(screen.queryByRole('rowheader', { name: 'late-match' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Next page' })).not.toBeInTheDocument();
+  expect(ids()).toEqual(['current']);
+  expect(table().findPagination()).toBeNull();
 });
 
 function refusal(status: number, name: string, message: string) {
   return { name, message, $fault: 'client', $metadata: { httpStatusCode: status } };
 }
 
-const failures: readonly [string, unknown, readonly string[]][] = [
+const failures: readonly [string, unknown, readonly [string, ...string[]]][] = [
   ['access denied', refusal(403, 'AccessDeniedException', 'Denied locally'), ['Access denied', 'Denied locally']],
   [
     'refused',
@@ -335,9 +373,10 @@ describe.each([
   it.each(failures)('shows %s with its reason and recovers on Retry', async (_kind, error, texts) => {
     request.mockRejectedValue(error);
     await open();
-    const alert = await screen.findByRole('alert');
+    const alert = await waitFor(() => within(emptySlot().getElement()).getByRole('alert'));
+    expect(createWrapper(alert).findStatusIndicator()?.getElement()).toHaveTextContent(texts[0]);
     for (const text of texts) expect(alert).toHaveTextContent(text);
-    expect(screen.queryByText(/^No certificates/)).not.toBeInTheDocument();
+    expect(emptySlot().getElement()).not.toHaveTextContent('No certificates');
     request.mockResolvedValueOnce(recovered);
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     await row('recovered');
@@ -347,10 +386,9 @@ describe.each([
   it('names an unsupported operation without calling the list empty', async () => {
     request.mockRejectedValue(refusal(501, 'NotImplemented', 'Unavailable'));
     await open();
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(`501 Not Implemented for ${operation}`))).toBeInTheDocument();
+    await waitForUnsupported(operation);
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
-    expect(screen.queryByText(/^No certificates/)).not.toBeInTheDocument();
+    expect(emptySlot().getElement()).not.toHaveTextContent('No certificates');
   });
 });
 
@@ -360,15 +398,11 @@ it('keeps an unsupported search visible and unavailable after clearing to the in
   renderApp(CERTIFICATES_PATH);
   await row('held');
   searchFor('name');
-  await screen.findByText('Not implemented by the emulator');
+  await waitForUnsupported('SearchCertificates');
   press('Clear');
   await row('current');
-  const button = present(
-    createWrapper(screen.getByRole('search'))
-      .findAllButtons()
-      .find((candidate) => candidate.getElement().textContent?.startsWith('Search')),
-    'search button',
-  );
+  const button = present(createWrapper(screen.getByRole('search')).findButton('[type="submit"]'), 'search button');
+  expect(button.getElement()).toHaveTextContent(/^Search/);
   expect(button.getElement()).toHaveAttribute('aria-disabled', 'true');
   expect(button.getElement()).toHaveAccessibleDescription('SearchCertificates is not implemented by the emulator.');
 });
