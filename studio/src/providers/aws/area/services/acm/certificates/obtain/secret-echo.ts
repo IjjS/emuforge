@@ -7,9 +7,24 @@ function utf8(text: string): string {
   return Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join('');
 }
 
+/**
+ * The white space of `\s`, each character as its whole UTF-8 sequence: a single byte of one also stands inside other
+ * characters. The last alternative is a no-break space of one byte, as Latin-1 has it: no UTF-8 puts it after ASCII.
+ */
+const WHITE_SPACE =
+  /[\t-\r ]|\xc2\xa0|\xe1\x9a\x80|\xe2\x80[\x80-\x8a\xa8\xa9\xaf]|\xe2\x81\x9f|\xe3\x80\x80|\xef\xbb\xbf|(?<=[^\x80-\xff])\xa0+/g;
+
 /** Leave out what does not tell two copies apart: PEM armor, white space and escaped line breaks. */
 function bare(bytes: string): string {
-  return bytes.replace(/-----[^-]*-----/g, '').replace(/\\+[nrt]|[\t-\r ]+/g, '');
+  return bytes
+    .replace(/-----[^-]*-----/g, '')
+    .replace(/\\+[nrt]/g, '')
+    .replace(WHITE_SPACE, '');
+}
+
+/** The bytes with the runs of an encoding whole again: without white space, line breaks and escaped slashes. */
+function joined(bytes: string): string {
+  return bytes.replace(/\\+[nr]|\\(?=\/)/g, '').replace(WHITE_SPACE, '');
 }
 
 function fromHex(digits: string): string {
@@ -24,7 +39,7 @@ function unescaped(text: string): string {
 
 /** Every reading of the Base64 runs that can hold `size` bytes, also of a run cut out of a longer one. */
 function base64Decoded(bytes: string, size: number): string[] {
-  const runs = bytes.replace(/\\+[nr]|\\(?=\/)|[\t-\r ]+/g, '').match(/[\w+/-]+/g) ?? [];
+  const runs = joined(bytes).match(/[\w+/-]+/g) ?? [];
   return runs
     .filter((run) => run.length * 6 >= size * 8)
     .flatMap((run) => {
@@ -39,7 +54,7 @@ function base64Decoded(bytes: string, size: number): string[] {
 
 /** Both readings of the hexadecimal runs that can hold `size` bytes: a digit may stand before the first pair. */
 function hexDecoded(bytes: string, size: number): string[] {
-  const runs = bytes.match(/[0-9a-f]+/gi) ?? [];
+  const runs = joined(bytes).match(/[0-9a-f]+/gi) ?? [];
   return runs
     .filter((run) => run.length >= size * 2)
     .flatMap((run) =>
