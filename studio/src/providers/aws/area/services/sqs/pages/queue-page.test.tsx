@@ -1747,4 +1747,46 @@ describe('"Delete queue" (issue 490)', () => {
       'It is the dead-letter queue of orders. Their redrive policies keep naming it.',
     );
   });
+
+  async function openDelete(): Promise<string> {
+    fireEvent.click(button('Delete queue'));
+    await waitFor(() => {
+      expect(PAGE.findModal()).not.toBeNull();
+    });
+    return text(modal().getElement());
+  }
+
+  it('the dialog gives the total of the last refresh, with no request on opening', async () => {
+    await openQueue({ name: 'orders', attributes: standard('orders', [1, 1, 2], SIZE) });
+    engine.queues = [{ name: 'orders', attributes: standard('orders', [1, 0, 0], SIZE) }];
+    const sentBefore = engine.sent.length;
+
+    expect(await openDelete()).toContain('At the last refresh, this queue held approximately 4 messages.');
+    expect(engine.sent).toHaveLength(sentBefore);
+    fireEvent.click(within(modal().getElement()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(PAGE.findModal()).toBeNull();
+    });
+
+    fireEvent.click(button('Refresh'));
+    await waitFor(() => {
+      expect(details()).toMatchObject({ Available: '1', 'In flight': '0', Delayed: '0' });
+    });
+    const reopened = await openDelete();
+    expect(reopened).toContain('At the last refresh, this queue held approximately 1 message.');
+    expect(reopened).not.toContain('4 messages');
+  });
+
+  it('a delayed count that is no number → the warning without a total', async () => {
+    await openQueue({
+      name: 'orders',
+      attributes: standard('orders', [2, 1, 0], { ...SIZE, ApproximateNumberOfMessagesDelayed: 'many' }),
+    });
+
+    const shown = await openDelete();
+    expect(shown).toContain(
+      'The queue and every message in it are deleted from the local emulator. This cannot be undone.',
+    );
+    expect(shown).not.toContain('At the last refresh');
+  });
 });

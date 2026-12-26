@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|sqs-delete-queue-dialog|message-count
-Issue-Check-Ids:
+Issue-Check-Ids: studio.sqs-delete-dialog-shows-last-message-count studio-unit:src/providers/aws/area/services/sqs/components/delete-queue-dialog.test.tsx studio-unit:src/providers/aws/area/services/sqs/pages/queue-list-page.test.tsx studio-unit:src/providers/aws/area/services/sqs/pages/queue-page.test.tsx
 Issue-Commit: 538f594dac81749ef4acd64e40b4fe2e232b2bc0
 
 # Say how many messages a queue holds in SQS's delete-queue dialog

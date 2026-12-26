@@ -838,6 +838,83 @@ describe('"Create queue" and "Delete" (issues 489 and 490)', () => {
     expect(text(modal().getElement())).not.toContain('dead-letter queue of');
   });
 
+  /** Opens "Delete" for the selected queue and gives the dialog's text. */
+  async function openDelete(): Promise<string> {
+    fireEvent.click(deleteButton());
+    await waitFor(() => {
+      expect(PAGE.findModal()).not.toBeNull();
+    });
+    return text(modal().getElement());
+  }
+
+  async function cancelDelete() {
+    fireEvent.click(within(modal().getElement()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(PAGE.findModal()).toBeNull();
+    });
+  }
+
+  const WARNING = 'The queue and every message in it are deleted from the local emulator. This cannot be undone.';
+  const held = (total: string) => `At the last refresh, this queue held approximately ${total}.`;
+
+  it('"Delete" of one queue, cancelled, then of another: each dialog gives its own queue’s total, with no request', async () => {
+    await openLoaded([
+      { name: 'orders', attributes: standard('orders', [3, 0, 0]) },
+      { name: 'later', attributes: standard('later', [0, 0, 2]) },
+    ]);
+    const sentBefore = engine.sent.length;
+
+    select('orders');
+    const first = await openDelete();
+    expect(first).toContain('Delete orders?');
+    expect(first).toContain(held('3 messages'));
+    await cancelDelete();
+
+    select('later');
+    const second = await openDelete();
+    expect(second).toContain('Delete later?');
+    expect(second).toContain(held('2 messages'));
+    expect(second).not.toContain(held('3 messages'));
+    await cancelDelete();
+    expect(engine.sent).toHaveLength(sentBefore);
+  });
+
+  it('the total is the last refresh’s: a change after it shows only once the list is refreshed', async () => {
+    await openLoaded([{ name: 'orders', attributes: standard('orders', [3, 0, 0]) }]);
+    select('orders');
+    engine.queues = [{ name: 'orders', attributes: standard('orders', [5, 0, 0]) }];
+    const sentBefore = engine.sent.length;
+
+    expect(await openDelete()).toContain(held('3 messages'));
+    expect(engine.sent).toHaveLength(sentBefore);
+    await cancelDelete();
+
+    fireEvent.click(refreshButton());
+    await waitFor(() => {
+      expect(rows()[0]?.[1]).toBe('5');
+    });
+    select('orders');
+    const sentAfterRefresh = engine.sent.length;
+    expect(await openDelete()).toContain(held('5 messages'));
+    expect(engine.sent).toHaveLength(sentAfterRefresh);
+  });
+
+  it('a row whose read failed, after a populated one: "Delete" opens with the warning and no total', async () => {
+    engine.on('GetQueueAttributes', (body) =>
+      body['QueueUrl'] === urlOf('jobs.fifo') ? refused(500, 'InternalError', 'boom') : undefined,
+    );
+    await openLoaded([ORDERS, FIFO]);
+    select('orders');
+    expect(await openDelete()).toContain(held('5 messages'));
+    await cancelDelete();
+
+    select('jobs.fifo');
+    const failed = await openDelete();
+    expect(failed).toContain('Delete jobs.fifo?');
+    expect(failed).toContain(WARNING);
+    expect(failed).not.toContain('At the last refresh');
+  });
+
   it('a page change or a filter → the selection dropped', async () => {
     engine.queues = Array.from({ length: 12 }, (_, index) => {
       const name = `q-${String(index + 1).padStart(2, '0')}`;
