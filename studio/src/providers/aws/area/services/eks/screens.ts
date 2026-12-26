@@ -17,6 +17,7 @@ import { ClustersPage } from './pages/clusters';
 import { CreateClusterPage } from './pages/create-page';
 import { EditClusterPage } from './pages/edit-page';
 import { RegisterClusterPage } from './pages/register-page';
+import { boundToTarget } from './queries';
 
 const navigation: ScreenNavigation = { header: { text: 'EKS', href: EKS_PATH }, activeHref: CLUSTERS_PATH };
 const clustersCrumb = { text: CLUSTERS_TITLE, href: CLUSTERS_PATH };
@@ -27,34 +28,34 @@ export const SCREENS: readonly ServiceScreen[] = [
     title: CLUSTERS_TITLE,
     crumbs: [{ text: CLUSTERS_TITLE }],
     navigation,
-    Page: ClustersPage,
+    Page: boundToTarget(ClustersPage),
   },
   {
     paths: [CREATE_CLUSTER_PATH],
     title: CREATE_CLUSTER_TITLE,
     crumbs: [clustersCrumb, { text: CREATE_CLUSTER_TITLE }],
     navigation,
-    Page: CreateClusterPage,
+    Page: boundToTarget(CreateClusterPage),
   },
   {
     paths: [REGISTER_CLUSTER_PATH],
     title: REGISTER_CLUSTER_TITLE,
     crumbs: [clustersCrumb, { text: REGISTER_CLUSTER_TITLE }],
     navigation,
-    Page: RegisterClusterPage,
+    Page: boundToTarget(RegisterClusterPage),
   },
   {
     paths: [CLUSTER_PATH],
     title: ({ name = '' }) => name,
     crumbs: ({ name = '' }) => [clustersCrumb, { text: name }],
     navigation,
-    Page: ClusterPage,
+    Page: boundToTarget(ClusterPage),
   },
   {
     paths: [EDIT_CLUSTER_PATH],
     title: ({ name = '' }) => `${EDIT_CLUSTER_TITLE} ${name}`,
     crumbs: ({ name = '' }) => [clustersCrumb, { text: name, href: clusterPath(name) }, { text: EDIT_CLUSTER_TITLE }],
     navigation,
-    Page: EditClusterPage,
+    Page: boundToTarget(EditClusterPage),
   },
 ];

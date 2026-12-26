@@ -1,14 +1,23 @@
 import { EC2Client } from '@aws-sdk/client-ec2';
 import { EKSClient, EKSServiceException } from '@aws-sdk/client-eks';
+import createWrapper, { type ElementWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { createElement, createRef, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
+import type { CheckResult } from '../../../../../lib/engine/engine-client';
+import { AreaRootContext } from '../../area-root';
+import type { AreaConnection } from '../../components/emulator-line';
 import { usePagedChoices } from '../../components/use-paged-choices';
 import type { TokenListing } from '../../components/use-token-listing';
+import type { ScreenPageProps } from '../../screens';
+import { useUpdateReads } from './activity/update-reads';
 import { groupChoices, subnetChoices } from './choices/sources';
+import { CLUSTER_PATH, CLUSTERS_PATH } from './contracts';
 import * as hooks from './queries';
+import { SCREENS } from './screens';
 
 const ENGINE = 'http://127.0.0.1:9941';
 const OTHER_ENGINE = 'http://127.0.0.1:9942';
@@ -252,16 +261,16 @@ const READS = {
   DescribeInsightsRefresh: { status: 'COMPLETED' },
 };
 
-function useEveryRead() {
+function useEveryRead(at = ENGINE) {
   return [
-    hooks.useClusterListing(ENGINE),
-    hooks.useCluster(ENGINE, 'orders'),
-    hooks.useClusterTags(ENGINE, ARN),
-    hooks.useUpdateListing(ENGINE, 'orders'),
-    hooks.useUpdate(ENGINE, 'orders', 'u-1'),
-    hooks.useInsightListing(ENGINE, 'orders'),
-    hooks.useInsight(ENGINE, 'orders', 'i-1'),
-    hooks.useInsightsRefresh(ENGINE, 'orders'),
+    hooks.useClusterListing(at),
+    hooks.useCluster(at, 'orders'),
+    hooks.useClusterTags(at, ARN),
+    hooks.useUpdateListing(at, 'orders'),
+    hooks.useUpdate(at, 'orders', 'u-1'),
+    hooks.useInsightListing(at, 'orders'),
+    hooks.useInsight(at, 'orders', 'i-1'),
+    hooks.useInsightsRefresh(at, 'orders'),
   ];
 }
 
@@ -444,6 +453,213 @@ describe('a write', () => {
     expect(result.current.pending).toBe(false);
     await (await call(1)).refuse('ResourceInUseException');
     expect(result.current.failure).toBeUndefined();
+  });
+});
+
+describe('a write that settles on a later visit', () => {
+  const EMULATOR = { port: 9300, endpoint: 'https://127.0.0.1:9300' };
+  const on = (target: string, engineOrigin = ENGINE): AreaConnection => ({
+    result: { kind: 'connected', checkedAt: 1, emulator: EMULATOR, target } as CheckResult,
+    engineOrigin,
+  });
+  const UNANSWERED: AreaConnection = { result: undefined, engineOrigin: ENGINE };
+  const UNREACHABLE: AreaConnection = {
+    result: { kind: 'engine-unreachable', checkedAt: 2, lastEmulatorPort: undefined },
+    engineOrigin: ENGINE,
+  };
+
+  /** Every read of the pages, the row of an update among them, and none of them answered. */
+  function useVisitedReads({ connection }: ScreenPageProps) {
+    useEveryRead(connection.engineOrigin);
+    useUpdateReads(connection.engineOrigin, 'orders', ['u-1']);
+    return null;
+  }
+  const READ_COUNT = Object.keys(READS).length + 1;
+
+  /** One page after another over one query client. Another `visit` mounts the page again, as the area's layout does. */
+  function visits(use: WriteCase['use']) {
+    let submit: Submit = () => undefined;
+    const Writer = hooks.boundToTarget(() => {
+      submit = use().submit;
+      return null;
+    });
+    const Reader = hooks.boundToTarget(useVisitedReads);
+    const tree = (Page: typeof Reader, connection: AreaConnection, visit: number) =>
+      createElement(QueryClientProvider, { client }, createElement(Page, { key: visit, connection, params: {} }));
+    const view = render(tree(Writer, on('a'), 0));
+    return {
+      write: async () => {
+        act(() => submit(() => undefined));
+        return call(1);
+      },
+      /** The reads the visit starts. */
+      read: async (connection: AreaConnection, visit = 1) => {
+        const before = calls.length;
+        view.rerender(tree(Reader, connection, visit));
+        await waitFor(() => expect(calls).toHaveLength(before + READ_COUNT));
+        return calls.slice(before);
+      },
+      /** The same visit with a later answer of the engine. */
+      hear: (connection: AreaConnection, visit = 1) => view.rerender(tree(Reader, connection, visit)),
+    };
+  }
+
+  let invalidate: MockInstance<QueryClient['invalidateQueries']>;
+  beforeEach(() => {
+    invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+  });
+
+  /** Waits until `count` rereads have stopped what they stop and asked for what they ask for. */
+  const rereads = (count: number) => waitFor(() => expect(invalidate).toHaveBeenCalledTimes(count));
+  /** Waits until those rereads are over. One that asked for a read ends only with its answer, which no case gives. */
+  const rereadsOver = (count: number) =>
+    waitFor(() =>
+      expect(invalidate.mock.settledResults.map(({ type }) => type)).toEqual(Array<string>(count).fill('fulfilled')),
+    );
+  const stopped = (reads: Call[]) =>
+    reads
+      .filter(({ signal }) => signal.aborted)
+      .map(({ operation }) => operation)
+      .sort();
+  /** `count` rereads ran to their end and touched none of `reads`, the only ones sent since the write. */
+  async function expectUntouched(reads: Call[], count = 1) {
+    await rereads(count);
+    expect(stopped(reads)).toEqual([]);
+    await rereadsOver(count);
+    expect(calls).toHaveLength(1 + READ_COUNT);
+  }
+  /** The row reads one update more. */
+  const withRow = (reads: string[]) =>
+    [...reads, ...(reads.includes('DescribeUpdate') ? ['DescribeUpdate'] : [])].sort();
+
+  it.each(WRITES)('$operation leaves the pending reads of another target alone', async (each) => {
+    const { write, read } = visits(each.use);
+    const sent = await write();
+    const reads = await read(on('b'));
+    await sent.answer(each.output);
+    await expectUntouched(reads);
+  });
+
+  it.each(WRITES)('$operation starts the pending reads it changed again on the same target', async (each) => {
+    const { write, read } = visits(each.use);
+    const sent = await write();
+    const reads = await read(on('a'));
+    await sent.answer(each.output);
+    const again = withRow(each.reads);
+    await waitFor(() => expect(calls).toHaveLength(1 + READ_COUNT + again.length));
+    expect(stopped(reads)).toEqual(again);
+    expect(
+      calls
+        .slice(1 + READ_COUNT)
+        .map(({ operation }) => operation)
+        .sort(),
+    ).toEqual(again);
+  });
+
+  const versionWrite = WRITES.find(({ operation }) => operation === 'UpdateClusterVersion') as WriteCase;
+  const cancelWrite = WRITES.find(({ operation }) => operation === 'CancelUpdate') as WriteCase;
+  const VERSION_READS = withRow(versionWrite.reads);
+
+  it('a refused cancellation leaves another target alone and reads its own again', async () => {
+    const { write, read } = visits(cancelWrite.use);
+    const sent = await write();
+    const other = await read(on('b'), 1);
+    const own = await read(on('a'), 2);
+    // Leaving the page stopped its reads. None is sent again.
+    await waitFor(() => expect(stopped(other)).toHaveLength(READ_COUNT));
+    await sent.refuse('InvalidRequestException');
+    const again = withRow(cancelWrite.reads);
+    await waitFor(() => expect(calls).toHaveLength(1 + 2 * READ_COUNT + again.length));
+    expect(stopped(own)).toEqual(again);
+  });
+
+  it('a target of the same name behind another engine is another target', async () => {
+    const { write, read } = visits(versionWrite.use);
+    const sent = await write();
+    const reads = await read(on('a', OTHER_ENGINE));
+    await sent.answer(versionWrite.output);
+    await expectUntouched(reads);
+  });
+
+  it.each([
+    { name: 'a', again: VERSION_READS },
+    { name: 'b', again: [] },
+  ])('waits for the engine to name the target, here $name', async ({ name, again }) => {
+    const { write, read, hear } = visits(versionWrite.use);
+    const sent = await write();
+    const reads = await read(UNANSWERED);
+    await sent.answer(versionWrite.output);
+    await expectUntouched(reads);
+    hear(on(name));
+    // Each read the write could have changed is decided on its own, whatever the name says.
+    const decided = 1 + VERSION_READS.length;
+    if (again.length === 0) {
+      await expectUntouched(reads, decided);
+    } else {
+      await rereads(decided);
+      await waitFor(() => expect(calls).toHaveLength(1 + READ_COUNT + again.length));
+      expect(stopped(reads)).toEqual(again);
+    }
+  });
+
+  it.each([
+    { name: 'a', again: VERSION_READS },
+    { name: 'b', again: [] },
+  ])('keeps the target last named, here $name, while the engine does not answer', async ({ name, again }) => {
+    const { write, read, hear } = visits(versionWrite.use);
+    const sent = await write();
+    const reads = await read(on(name));
+    hear(UNREACHABLE);
+    await sent.answer(versionWrite.output);
+    if (again.length === 0) {
+      await expectUntouched(reads);
+    } else {
+      await waitFor(() => expect(calls).toHaveLength(1 + READ_COUNT + again.length));
+      expect(stopped(reads)).toEqual(again);
+    }
+  });
+
+  it.each([
+    { target: 'b', again: 0 },
+    { target: 'a', again: 1 },
+  ])('holds for the registered pages, from target a to $target', async ({ target, again }) => {
+    const root = createRef<HTMLDivElement>();
+    const tree = (path: string, connection: AreaConnection) => {
+      const Page = SCREENS.find(({ paths }) => paths.includes(path))?.Page;
+      if (Page === undefined) throw new Error(`No page at ${path}.`);
+      const page = createElement(Page, { key: path, connection, params: { name: 'orders' } });
+      return createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(AreaRootContext, { value: root }, createElement('div', { ref: root }, page)),
+        ),
+      );
+    };
+    const view = render(tree(CLUSTER_PATH, on('a')));
+    await (await call(1)).answer(cluster('orders', { status: 'ACTIVE', arn: ARN }));
+    const buttonIn = (scope: ElementWrapper<Element> | null | undefined) =>
+      scope?.findAllButtons().find((button) => button.getElement().textContent === 'Delete cluster');
+    await waitFor(() => expect(buttonIn(createWrapper())).toBeDefined());
+    act(() => buttonIn(createWrapper())?.click());
+    await waitFor(() => expect(createWrapper().findModal()?.isVisible()).toBe(true));
+    const modal = createWrapper().findModal();
+    act(() => modal?.findContent().findInput()?.setInputValue('orders'));
+    act(() => buttonIn(modal?.findFooter())?.click());
+    await waitFor(() => expect(calls.some(({ operation }) => operation === 'DeleteCluster')).toBe(true));
+    const removal = calls.find(({ operation }) => operation === 'DeleteCluster') as Call;
+
+    view.rerender(tree(CLUSTERS_PATH, on(target)));
+    const lists = () => calls.filter(({ operation }) => operation === 'ListClusters');
+    await waitFor(() => expect(lists()).toHaveLength(1));
+    await removal.answer(cluster('orders'));
+    await rereads(1);
+    expect(lists()[0]?.signal.aborted).toBe(again === 1);
+    if (again === 0) await rereadsOver(1);
+    else await waitFor(() => expect(lists()).toHaveLength(2));
+    expect(lists()).toHaveLength(1 + again);
   });
 });
 

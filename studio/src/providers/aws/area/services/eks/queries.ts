@@ -1,8 +1,19 @@
-import { useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+  useQueryClient,
+  type Query,
+  type QueryFilters,
+  type QueryKey,
+} from '@tanstack/react-query';
+import { createElement, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 
 import type { RequestFailure } from '../../../../../lib/aws/request';
+import { targetOf } from '../../../../../lib/engine/engine-client';
+import type { AreaConnection } from '../../components/emulator-line';
 import { failureOf, noEndpoint, useTokenListing, type TokenPage } from '../../components/use-token-listing';
+import type { ScreenPageProps } from '../../screens';
 import { LIST_PAGE_SIZE, OPERATIONS } from './requests/client';
 import {
   associateEncryptionConfig,
@@ -45,13 +56,105 @@ export const EKS_KEYS = {
   insightsRefresh: (name: string | undefined) => [...EKS_KEY, OPERATIONS.describeInsightsRefresh, name],
 } as const;
 
+/** The target a page's requests go to. One engine address can lead to another target later. */
+interface EksTarget {
+  /** Its name, `''` when the engine names none. `undefined` until the engine has answered. */
+  name: () => string | undefined;
+  setName: (name: string) => void;
+  /** Settles once the name is known. */
+  named: Promise<void>;
+}
+
+function createTarget(initial: string | undefined): EksTarget {
+  let name = initial;
+  let settle: () => void = () => undefined;
+  const named = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  if (name !== undefined) settle();
+  return {
+    name: () => name,
+    setName: (next) => {
+      name = next;
+      settle();
+    },
+    named,
+  };
+}
+
+/** The name in the engine's latest answer, or `undefined` when it gave no answer that could name one. */
+function nameOfTarget({ result }: AreaConnection): string | undefined {
+  return result?.kind === 'connected' || result?.kind === 'emulator-unreachable' ? (targetOf(result) ?? '') : undefined;
+}
+
+const TARGET_META = 'eksTarget';
+
 /**
- * Read again what is on the screen under `keys`. An earlier read still pending is dropped first: it can carry an
+ * `Page` with every read and write below it bound to the connection's target. The page gets a client of its own over
+ * the same cache, whose default `meta` carries the target, so each query names its target whichever hook made it.
+ */
+export function boundToTarget(Page: ComponentType<ScreenPageProps>): ComponentType<ScreenPageProps> {
+  return function TargetPage(props: ScreenPageProps) {
+    const shared = useQueryClient();
+    const name = nameOfTarget(props.connection);
+    const [target, setTarget] = useState(() => createTarget(name));
+    const known = target.name();
+    // While the engine does not answer, the page stays with the target last named.
+    if (known !== undefined && name !== undefined && known !== name) setTarget(createTarget(name));
+    useLayoutEffect(() => {
+      if (name !== undefined && target.name() === undefined) target.setName(name);
+    }, [name, target]);
+
+    const client = useMemo(() => {
+      const defaults = shared.getDefaultOptions();
+      return new QueryClient({
+        queryCache: shared.getQueryCache(),
+        mutationCache: shared.getMutationCache(),
+        defaultOptions: { ...defaults, queries: { ...defaults.queries, meta: { [TARGET_META]: target } } },
+      });
+    }, [shared, target]);
+    return createElement(QueryClientProvider, { client }, createElement(Page, props));
+  };
+}
+
+function targetIn(meta: Record<string, unknown> | undefined): EksTarget | undefined {
+  return meta?.[TARGET_META] as EksTarget | undefined;
+}
+
+/**
+ * Read again what is on the screen among `reads`. An earlier read still pending is dropped first: it can carry an
  * answer from before the change, and invalidating alone would let a first read finish.
  */
-async function reread(client: QueryClient, keys: readonly QueryKey[]): Promise<void> {
-  await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
-  await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
+async function reread(client: QueryClient, reads: QueryFilters): Promise<void> {
+  await client.cancelQueries(reads);
+  await client.invalidateQueries(reads);
+}
+
+/**
+ * Read again what a write to `target` through `endpoint` changed under `keys`, on whichever visit it is shown now.
+ * Another target's reads are left alone. A read whose target is not named yet waits for the name to decide.
+ */
+function rereadAffected(
+  client: QueryClient,
+  endpoint: string,
+  target: EksTarget | undefined,
+  keys: readonly QueryKey[],
+): void {
+  const same = new Set<Query>();
+  for (const queryKey of keys) {
+    for (const read of client.getQueryCache().findAll({ queryKey })) {
+      if (!read.queryKey.includes(endpoint)) continue;
+      const other = targetIn(read.meta);
+      if (target?.name() === other?.name()) {
+        same.add(read);
+      } else if (target !== undefined && other !== undefined && other.name() === undefined) {
+        void other.named.then(() =>
+          reread(client, { predicate: (query) => query === read && target.name() === other.name() }),
+        );
+      }
+    }
+  }
+  void reread(client, { predicate: (query) => same.has(query) });
 }
 
 export interface EksRead<T> {
@@ -94,7 +197,7 @@ function useEksRead<T>(
     failure,
     loading: read !== undefined && !query.isSuccess && failure === undefined,
     reading: query.isFetching,
-    refresh: () => void reread(client, [queryKey]),
+    refresh: () => void reread(client, { queryKey }),
   };
 }
 
@@ -251,15 +354,17 @@ function useEksWrite<Input, Result>({
       if (endpoint === undefined || running.current.has(scope)) return;
       running.current.add(scope);
       setState({ scope, pending: true });
+      const sentTo = targetIn(client.getDefaultOptions().queries?.meta);
+      const rereadChanged = () => rereadAffected(client, endpoint, sentTo, affected(input));
       void send(endpoint, input, new AbortController().signal).then(
         (result) => {
           settle();
           accepted?.(result);
-          void reread(client, affected(input));
+          rereadChanged();
         },
         (error: unknown) => {
           settle(failureOf(error, operation));
-          if (rereadOnRefusal) void reread(client, affected(input));
+          if (rereadOnRefusal) rereadChanged();
         },
       );
     },
