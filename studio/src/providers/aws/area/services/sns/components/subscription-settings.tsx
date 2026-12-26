@@ -87,7 +87,7 @@ interface SettingsFieldsProps {
   locked: boolean;
   saving: SubscriptionSetting | undefined;
   settingsClose: RefObject<ButtonProps.Ref | null>;
-  focusRefresh: () => void;
+  panel: RefObject<HTMLElement | null>;
   onSave: (setting: SubscriptionSetting, recovery?: FilterPolicyRecovery) => Promise<boolean>;
 }
 
@@ -106,15 +106,22 @@ function isInClearView(element: Element, panel: Element): boolean {
   );
 }
 
+/** Scrolls the page to `element` only when it is out of view or under a sticky bar. */
+function bringIntoClearView(element: Element, panel: Element) {
+  if (!isInClearView(element, panel)) {
+    element.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }
+}
+
 /**
- * Focuses the panel's "Refresh" for the user, who may be far below it: the page scrolls only when the button is out of
- * view or under a sticky bar, which the browser's own scroll on focus does not see.
+ * Focuses the panel's "Refresh" for the user, who may be far below it, and brings it into clear view: the browser's own
+ * scroll on focus does not see a sticky bar.
  */
 function focusInClearView(button: ButtonProps.Ref | null, panel: Element | null) {
   button?.focus({ preventScroll: true });
   const focused = document.activeElement;
-  if (panel !== null && focused !== null && panel.contains(focused) && !isInClearView(focused, panel)) {
-    focused.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  if (panel !== null && focused !== null && panel.contains(focused)) {
+    bringIntoClearView(focused, panel);
   }
 }
 
@@ -165,17 +172,20 @@ function startedQueue(arn: string): QueueItem {
  * The dead-letter queue the subscription holds, as last read (issue 546, R1), whatever the editor below has chosen: its
  * ARN always, and "View dead-letter queue" only once the emulator is seen to hold the queue of that very ARN. The queue
  * is looked up again for each answer of the settings, and there is no link while they are read or could not be.
+ *
+ * "Retry" looks up the queue alone, so the user stays here: the button is kept, loading, until the answer, and when the
+ * answer has no "Retry" the block takes its focus. The block is brought into clear view at the press and the answer.
  */
 function SavedDeadLetterQueue({
   settings,
   reading,
   connection,
-  focusRefresh,
+  panel,
 }: {
   settings: SubscriptionSettingsAttributes;
   reading: SettingsReading;
   connection: AreaConnection;
-  focusRefresh: () => void;
+  panel: RefObject<HTMLElement | null>;
 }) {
   const handleFollow = useFollow();
   // Each answer is an object of its own; numbered so an earlier answer's lookup never stands for a later one's.
@@ -188,6 +198,48 @@ function SavedDeadLetterQueue({
   const queue = useSavedQueue(connection.engineOrigin, arn, answer.number, current);
   const failure =
     queue.failure === undefined ? undefined : readFailureState(queue.failure, connection, 'dead-letter queue');
+
+  const block = useRef<HTMLDivElement>(null);
+  const retryButton = useRef<ButtonProps.Ref>(null);
+  const retryFocused = useRef(false);
+  // The answer of the settings whose lookup was last retried: a first lookup has no "Retry" while it runs.
+  const [retried, setRetried] = useState<number>();
+  const retrying = current && queue.loading && retried === answer.number;
+  const retryShown =
+    retrying || (current && !queue.loading && failure !== undefined && queue.failure?.kind !== 'not-implemented');
+  const reveal = () => {
+    if (block.current !== null && panel.current !== null) {
+      bringIntoClearView(block.current, panel.current);
+    }
+  };
+  const wasRetrying = useRef(false);
+  useLayoutEffect(() => {
+    const answered = wasRetrying.current && !retrying;
+    wasRetrying.current = retrying;
+    if (!retryFocused.current) {
+      return;
+    }
+    if (retryShown) {
+      if (answered) {
+        reveal();
+      }
+      return;
+    }
+    retryFocused.current = false;
+    const active = document.activeElement;
+    // While the settings are read, the panel's own "Refresh" takes the focus instead.
+    if (current && (active === null || active === document.body)) {
+      block.current?.focus({ preventScroll: true });
+      reveal();
+    }
+  });
+  const handleRetry = () => {
+    // Not every browser focuses a button that is clicked.
+    retryButton.current?.focus({ preventScroll: true });
+    reveal();
+    setRetried(answer.number);
+    queue.refresh();
+  };
 
   let finding: ReactNode;
   if (reading === 'loading' && arn !== undefined) {
@@ -217,17 +269,6 @@ function SavedDeadLetterQueue({
             Connection status
           </Link>
         )}
-        {queue.failure?.kind !== 'not-implemented' && (
-          <Button
-            onClick={() => {
-              // This button goes while the queue is looked up, and would take the focus with it.
-              focusRefresh();
-              queue.refresh();
-            }}
-          >
-            Retry
-          </Button>
-        )}
       </SpaceBetween>
     );
   } else if (queue.value === true) {
@@ -245,7 +286,13 @@ function SavedDeadLetterQueue({
   }
 
   return (
-    <div data-testid="subscription-saved-dead-letter-queue">
+    <div
+      ref={block}
+      data-testid="subscription-saved-dead-letter-queue"
+      role="group"
+      aria-label="Saved dead-letter queue"
+      tabIndex={-1}
+    >
       <KeyValuePairs
         items={[
           {
@@ -258,6 +305,21 @@ function SavedDeadLetterQueue({
                   <CopyValue label={SAVED_QUEUE_LABEL} value={arn} kind="address" />
                 )}
                 {finding !== undefined && <div role="status">{finding}</div>}
+                {retryShown && (
+                  <div
+                    onFocus={() => {
+                      retryFocused.current = true;
+                    }}
+                    onBlur={({ target }) => {
+                      // The button stays active when only the window loses focus.
+                      retryFocused.current = document.activeElement === target;
+                    }}
+                  >
+                    <Button ref={retryButton} loading={retrying} onClick={handleRetry}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
               </SpaceBetween>
             ),
           },
@@ -387,7 +449,7 @@ function SettingsFields({
   locked,
   saving,
   settingsClose,
-  focusRefresh,
+  panel,
   onSave,
 }: SettingsFieldsProps) {
   const policyInput = useRef<TextareaProps.Ref>(null);
@@ -623,7 +685,7 @@ function SettingsFields({
           Save raw message delivery
         </Button>
       </SpaceBetween>
-      <SavedDeadLetterQueue settings={settings} reading={reading} connection={connection} focusRefresh={focusRefresh} />
+      <SavedDeadLetterQueue settings={settings} reading={reading} connection={connection} panel={panel} />
       <DeadLetterSetting
         reported={deadLetterArnOf(settings.RedrivePolicy)}
         connection={connection}
@@ -811,7 +873,7 @@ export function SubscriptionSettings({
               locked={locked}
               saving={pending?.arn === arn ? pending.setting : undefined}
               settingsClose={settingsClose}
-              focusRefresh={focusRefresh}
+              panel={panel}
               onSave={(setting, recovery) => (disabled ? Promise.resolve(false) : onSave(arn, setting, recovery))}
             />
           )}
