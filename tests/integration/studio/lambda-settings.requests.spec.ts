@@ -92,7 +92,16 @@ for (const [index, [scenario, edits]] of generalEdits.entries()) {
     });
 
     for (const edit of edits) {
+      const start = studio.requests.length;
       await api.updateFunctionConfiguration(endpoint, name, edit, signal);
+      if (scenario === 'unchanged') {
+        const path = `/${base.join('/')}/configuration`;
+        const update = studio.requests
+          .slice(start)
+          .find((request) => request.method === 'PUT' && new URL(request.path, request.to).pathname.endsWith(path));
+        expect(update?.status, 'the empty update reached Lambda and succeeded').toBeGreaterThanOrEqual(200);
+        expect(update?.status).toBeLessThan(300);
+      }
       const after = await settledFunction(ctx, port, name, 'changed');
       expect(after).toMatchObject({
         Description: edit.description ?? stored.Description,
