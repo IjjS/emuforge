@@ -53,7 +53,7 @@ function EndpointStatus({ status }: { status: string | undefined }) {
 
 const columns: TableProps.ColumnDefinition<EndpointRow>[] = [
   { id: 'arn', header: 'ARN', isRowHeader: true, minWidth: '40ch', cell: ({ arn }) => <EndpointLink arn={arn} /> },
-  { id: 'status', header: 'Status', cell: ({ status }) => <EndpointStatus status={status} /> },
+  { id: 'status', header: 'Status', minWidth: '18ch', cell: ({ status }) => <EndpointStatus status={status} /> },
   {
     id: 'url',
     header: 'Endpoint URL',
