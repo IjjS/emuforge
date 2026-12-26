@@ -1,0 +1,79 @@
+import Alert from '@cloudscape-design/components/alert';
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+
+import type { ReadFailureState } from '../../../components/failure-states';
+import { useFollow } from '../../../components/use-follow';
+
+function ConnectionStatusLink() {
+  const follow = useFollow();
+  return (
+    <Link href="/" onFollow={follow}>
+      Connection status
+    </Link>
+  );
+}
+
+/** A known outage in the place of the data. Nothing can be read until the connection is back, so it has no Retry. */
+export function VolumeOutage({ state }: { state: ReadFailureState }) {
+  return (
+    <Box textAlign="center" color="inherit">
+      <SpaceBetween size="xxs">
+        <StatusIndicator type={state.type}>{state.first}</StatusIndicator>
+        <Box variant="p" color="inherit">
+          {state.detail}
+        </Box>
+        <ConnectionStatusLink />
+      </SpaceBetween>
+    </Box>
+  );
+}
+
+/** Why no volume can be created during a known outage, above the form. */
+export function VolumeCreateOutage({ state, reason }: { state: ReadFailureState; reason: string }) {
+  return (
+    <Alert type="warning" header={reason}>
+      <SpaceBetween direction="horizontal" size="s">
+        <StatusIndicator type={state.type}>{state.first}</StatusIndicator>
+        <ConnectionStatusLink />
+      </SpaceBetween>
+    </Alert>
+  );
+}
+
+/** Why a field has no choices, as its constraint text. */
+export function VolumeFieldReason({ state }: { state: ReadFailureState }) {
+  return (
+    <>
+      <StatusIndicator type={state.type}>{state.first}</StatusIndicator> {state.detail}
+    </>
+  );
+}
+
+/** A failed read of a field's choices that can be repeated, under the field. */
+export function VolumeFieldFailure({
+  state,
+  thing,
+  onRetry,
+}: {
+  state: ReadFailureState;
+  thing: string;
+  onRetry: () => void;
+}) {
+  const summary = `The ${thing} could not be read`;
+  return (
+    <Box>
+      <SpaceBetween size="xxs">
+        <StatusIndicator type={state.type}>{state.first}</StatusIndicator>
+        {state.firstText !== summary && <Box variant="small">{summary}.</Box>}
+        {state.detail !== undefined && <Box variant="small">{state.detail}</Box>}
+        <Button variant="inline-link" formAction="none" onClick={onRetry}>
+          Retry
+        </Button>
+      </SpaceBetween>
+    </Box>
+  );
+}

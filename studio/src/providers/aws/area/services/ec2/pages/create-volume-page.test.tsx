@@ -1,13 +1,14 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RequestError } from '../../../../../../lib/aws/request';
+import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { kmsKeyChoices } from '../../../components/kms-key-choices';
+import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-choices';
+import type { ChoiceSource } from '../../../components/use-paged-choices';
 import AwsArea from '../../../index';
 import { listAvailabilityZones } from '../../../lib/ec2-availability-zones';
 import { createVolume, getVolume, listVolumeSnapshots, listVolumes } from '../volume-api';
@@ -36,6 +37,31 @@ const connection: AreaConnection = {
   engineOrigin: endpoint,
   result: { kind: 'connected', checkedAt: 0, emulator: { port: 9311, endpoint: 'https://127.0.0.1:9311' } },
 };
+const emulator = { port: 9311, endpoint: 'https://127.0.0.1:9311' };
+const notStarted: AreaConnection = {
+  engineOrigin: endpoint,
+  result: { kind: 'emulator-unreachable', reason: 'not_started', message: '', checkedAt: 1, emulator },
+};
+// Every other way to lose the connection, with what each says.
+const losses: [AreaConnection['result'], string][] = [
+  [
+    { kind: 'emulator-unreachable', reason: 'no_answer', message: '', checkedAt: 2, emulator },
+    'Not answering at https://127.0.0.1:9311',
+  ],
+  [
+    { kind: 'engine-unreachable', checkedAt: 3, lastEmulatorPort: 9311 },
+    'The EmuForge engine at http://127.0.0.1:8311 is not answering',
+  ],
+  [
+    { kind: 'engine-error', checkedAt: 4, status: 500, code: 'EngineBroken', message: undefined },
+    'The EmuForge engine answered with an error: EngineBroken',
+  ],
+  [
+    { kind: 'engine-error', checkedAt: 5, status: 502, code: undefined, message: undefined },
+    'The EmuForge engine answered with HTTP status 502',
+  ],
+];
+const Connection = createContext(connection);
 const page = createWrapper(document.body);
 
 function ListingObserver() {
@@ -58,22 +84,36 @@ function Area({ observe }: { observe: boolean }) {
         onPageTitle={() => undefined}
         onContentTarget={() => undefined}
         routeChanges={visit.count}
-        connection={connection}
+        connection={useContext(Connection)}
       />
     </>
   );
 }
 
-function open(observe = false) {
+function openAt(at: AreaConnection, observe = false) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <Area observe={observe} /> }], {
     initialEntries: [`${list}/create`],
   });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+  const client = new QueryClient();
+  const tree = (current: AreaConnection) => (
+    <Connection value={current}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Connection>
   );
-  return router;
+  const view = render(tree(at));
+  return { router, connect: (current: AreaConnection) => view.rerender(tree(current)) };
+}
+
+function open(observe = false) {
+  return openAt(connection, observe).router;
+}
+
+function frameStatusLink() {
+  return within(screen.getByRole('group', { name: 'Local emulator, not AWS' })).getByRole('link', {
+    name: 'Connection status',
+  });
 }
 
 function select() {
@@ -176,11 +216,13 @@ async function answerDiscard(answer: 'Keep editing' | 'Discard') {
 }
 
 function deferred<T>() {
-  let resolve!: (answer: T) => void;
-  const promise = new Promise<T>((done) => {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function expectCreatedVolume() {
@@ -204,6 +246,10 @@ function expectVolumeHeading() {
   expect(heading?.textContent).toBe(id);
 }
 
+const volumeKey: KmsKeyChoice = { id: 'key-1', arn: 'arn:key-1', aliases: ['alias/volume-key'] };
+const readKeys = vi.fn<ChoiceSource<KmsKeyChoice>['read']>();
+const encrypt = () => fireEvent.click(screen.getByRole('checkbox', { name: 'Encrypt the volume' }));
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal('matchMedia', (media: string) => ({
@@ -225,14 +271,15 @@ beforeEach(() => {
       { id: 'snap-large', size: 2000 },
     ],
   });
-  vi.mocked(kmsKeyChoices).mockReturnValue({
+  readKeys.mockResolvedValue({ items: [volumeKey] });
+  vi.mocked(kmsKeyChoices).mockImplementation((at) => ({
     key: ['test-kms'],
-    endpoint,
+    endpoint: at,
     operation: 'ListKeys',
     readAgainOnOpen: true,
-    read: async () => ({ items: [{ id: 'key-1', arn: 'arn:key-1', aliases: ['alias/volume-key'] }] }),
+    read: readKeys,
     optionOf: (key) => ({ value: key.arn, label: key.aliases[0] ?? key.id }),
-  });
+  }));
   vi.mocked(createVolume).mockResolvedValue(id);
   vi.mocked(listVolumes).mockResolvedValue({ items: [] });
   vi.mocked(getVolume).mockResolvedValue({
@@ -342,7 +389,16 @@ describe('create volume', () => {
     );
     open();
     act(() => choice('Snapshot').openDropdown());
-    expect(await screen.findByText(/501 Not Implemented for DescribeSnapshots/)).toBeVisible();
+    await waitFor(() =>
+      expect(field('Snapshot').findControl()?.findStatusIndicator()?.getElement()).toHaveTextContent(
+        'Not implemented by the emulator',
+      ),
+    );
+    act(() => choice('Snapshot').closeDropdown());
+    expect(field('Snapshot').getElement()).toHaveTextContent('501 Not Implemented for DescribeSnapshots');
+    act(() => choice('Snapshot').openDropdown());
+    expect(choice('Snapshot').findDropdown().findOptions()).toHaveLength(1);
+    expect(listVolumeSnapshots).toHaveBeenCalledTimes(1);
   });
 
   it('submits all chosen settings once and keeps them after refusal', async () => {
@@ -580,5 +636,227 @@ describe('create volume', () => {
     await answerDiscard('Discard');
     await waitFor(expectListHeading);
     expect(createVolume).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('create volume without a connection', () => {
+  const CONNECT = 'Connect to the emulator to create a volume.';
+
+  function expectOutage(reason: string, fields: [string, string][]) {
+    const alert = creationAlert();
+    expect(alert?.findHeader()?.getElement()).toHaveTextContent(CONNECT);
+    expect(alert?.findContent().getElement()).toHaveTextContent(reason);
+    expect(alert?.findContent().findLink()?.getElement()).toHaveTextContent('Connection status');
+    expect(alert?.findContent().findLink()?.getElement()).toHaveAttribute('href', '/');
+    expect(frameStatusLink()).toHaveAttribute('href', '/');
+    for (const [name, things] of fields) {
+      expect(field(name).findConstraint()?.getElement()).toHaveTextContent(reason);
+      expect(field(name).findConstraint()?.getElement()).toHaveTextContent(`The ${things} could not be read.`);
+      const control = field(name).findControl()?.findSelect();
+      expect(control?.isDisabled()).toBe(true);
+      act(() => control?.openDropdown());
+      expect(control?.findDropdown().findOpenDropdown()).toBeNull();
+    }
+    expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(formAction('Create volume').getElement()).toHaveAttribute('aria-disabled', 'true');
+    submit();
+    const form = page.findForm()?.getElement().closest('form');
+    if (form == null) throw new Error('Missing form');
+    fireEvent.submit(form);
+    expect(createVolume).not.toHaveBeenCalled();
+  }
+
+  const required: [string, string][] = [
+    ['zone', 'Availability Zones'],
+    ['Snapshot', 'snapshots'],
+  ];
+  const withKey: [string, string][] = [...required, ['KMS key', 'KMS keys']];
+  const checking: AreaConnection = { engineOrigin: endpoint, result: undefined };
+
+  function failureText(name: string) {
+    return choice(name).findDropdown().findFooterRegion()?.getElement();
+  }
+
+  it('explains the outage on direct entry, then each later state in its own words, and still cancels', async () => {
+    const { router, connect } = openAt(notStarted);
+    expectOutage('Not started on port 9311', required);
+    encrypt();
+    expectOutage('Not started on port 9311', withKey);
+    for (const [result, reason] of losses) {
+      connect({ engineOrigin: endpoint, result });
+      expectOutage(reason, withKey);
+      expect(screen.queryByText(/Not started/)).not.toBeInTheDocument();
+    }
+    expect(listAvailabilityZones).not.toHaveBeenCalled();
+    expect(listVolumeSnapshots).not.toHaveBeenCalled();
+    expect(readKeys).not.toHaveBeenCalled();
+    encrypt();
+    cancel();
+    await waitFor(expectListHeading);
+    expect(router.state.location.pathname).toBe(list);
+  });
+
+  it('ends a zone read that is under way', async () => {
+    const early = deferred<string[]>();
+    vi.mocked(listAvailabilityZones).mockReturnValueOnce(early.promise);
+    const { connect } = openAt(connection);
+    connect(notStarted);
+    expectOutage('Not started on port 9311', required);
+    await act(async () => early.resolve(['late-zone']));
+    expectOutage('Not started on port 9311', required);
+    connect(connection);
+    const dropdown = await openZoneChoices('us-east-1b');
+    expect(dropdown.findOptionByValue('late-zone')).toBeNull();
+  });
+
+  it.each(['Snapshot', 'KMS key'])(
+    'resets the form when the connection is lost with %s open, then reads every choice afresh',
+    async (name) => {
+      const { connect } = openAt(connection);
+      await chooseZone();
+      fillSize('8');
+      await choose('Snapshot', 'snap-3');
+      encrypt();
+      await choose('KMS key', 'arn:key-1');
+      const lateSnapshots = deferred<Awaited<ReturnType<typeof listVolumeSnapshots>>>();
+      const lateKeys = deferred<Awaited<ReturnType<typeof readKeys>>>();
+      vi.mocked(listVolumeSnapshots).mockReturnValueOnce(lateSnapshots.promise);
+      readKeys.mockReturnValueOnce(lateKeys.promise);
+      const opened = name === 'Snapshot' ? vi.mocked(listVolumeSnapshots) : readKeys;
+      act(() => choice(name).closeDropdown());
+      const before = opened.mock.calls.length;
+      act(() => choice(name).openDropdown());
+      await waitFor(() => expect(opened).toHaveBeenCalledTimes(before + 1));
+
+      connect(notStarted);
+      expectOutage('Not started on port 9311', required);
+      vi.mocked(listAvailabilityZones).mockReset().mockResolvedValue(['us-east-1c']);
+      vi.mocked(listVolumeSnapshots)
+        .mockReset()
+        .mockResolvedValue({ items: [{ id: 'snap-new', size: 4 }], next: 'more' });
+      readKeys.mockReset().mockResolvedValue({ items: [{ id: 'key-2', arn: 'arn:key-2', aliases: [] }] });
+      connect(connection);
+
+      expect(creationAlert()).toBeUndefined();
+      expect(select().findPlaceholder()?.getElement()).toHaveTextContent('Choose an Availability Zone');
+      expect(sizeInput().getInputValue()).toBe('');
+      expect(choice('Snapshot').findTrigger().getElement()).toHaveTextContent('No snapshot');
+      expect(screen.getByRole('checkbox', { name: 'Encrypt the volume' })).not.toBeChecked();
+      expect(listVolumeSnapshots).not.toHaveBeenCalled();
+      expect(readKeys).not.toHaveBeenCalled();
+      await act(async () => {
+        lateSnapshots.resolve({ items: [{ id: 'snap-late' }] });
+        lateKeys.resolve({ items: [{ id: 'key-late', arn: 'arn:key-late', aliases: [] }] });
+      });
+
+      await chooseZone('us-east-1c');
+      await choose('Snapshot', 'snap-new');
+      expect(choice('Snapshot').findDropdown().findOptionByValue('snap-late')).toBeNull();
+      expect(listVolumeSnapshots).toHaveBeenCalledWith(endpoint, undefined, expect.any(AbortSignal));
+      encrypt();
+      await choose('KMS key', 'arn:key-2');
+      expect(readKeys).toHaveBeenCalledWith(endpoint, '', undefined, expect.any(AbortSignal));
+      submit();
+      await waitFor(() =>
+        expect(createVolume).toHaveBeenCalledExactlyOnceWith(
+          endpoint,
+          { zone: 'us-east-1c', type: 'gp2', snapshotId: 'snap-new', encrypted: true, kmsKeyId: 'arn:key-2' },
+          expect.any(AbortSignal),
+        ),
+      );
+      await waitFor(expectVolumeHeading);
+    },
+  );
+
+  it.each<[string, AreaConnection, RequestFailure, string]>([
+    [
+      'access denied before the first status answer',
+      checking,
+      { kind: 'access-denied', operation: 'DescribeAvailabilityZones', message: 'not allowed' },
+      'DescribeAvailabilityZones was refused: not allowed',
+    ],
+    [
+      'no answer while connected',
+      connection,
+      { kind: 'emulator-did-not-answer', operation: 'DescribeAvailabilityZones', message: 'connection refused' },
+      'connection refused',
+    ],
+  ])('explains %s with the zones and shows the answer of a Retry', async (_name, at, failure, reason) => {
+    vi.mocked(listAvailabilityZones).mockRejectedValueOnce(new RequestError(failure));
+    openAt(at);
+    await waitFor(() => expect(zoneReadFailure()?.getElement()).toHaveTextContent(reason));
+    expect(zoneReadFailure()?.getElement()).toHaveTextContent('The Availability Zones could not be read.');
+    act(() => select().openDropdown());
+    expect(screen.queryByText('No Availability Zones')).not.toBeInTheDocument();
+    act(() => select().closeDropdown());
+    act(() => zoneReadFailure()?.findButton()?.click());
+    await chooseZone();
+    expect(zoneReadFailure()).toBeUndefined();
+  });
+
+  it.each([
+    ['Snapshot', 'snapshots', 'DescribeSnapshots', 'snap-3'],
+    ['KMS key', 'KMS keys', 'DescribeKey', 'arn:key-1'],
+  ])('reads %s again after a failure in its list', async (name, things, operation, value) => {
+    const denied = new RequestError({ kind: 'access-denied', operation, message: 'not allowed' });
+    vi.mocked(listVolumeSnapshots).mockRejectedValueOnce(denied);
+    readKeys.mockRejectedValueOnce(denied);
+    openAt(checking);
+    if (name === 'KMS key') encrypt();
+    act(() => choice(name).openDropdown());
+    await waitFor(() =>
+      expect(failureText(name)).toHaveTextContent(
+        `The ${things} could not be loaded: Access denied. ${operation} was refused: not allowed`,
+      ),
+    );
+    act(() => choice(name).findErrorRecoveryButton()?.click());
+    await waitFor(() => expect(choice(name).findDropdown().findOptionByValue(value)).not.toBeNull());
+  });
+
+  it.each(['ListAliases', 'ListKeys', 'DescribeKey'])(
+    'stops asking for KMS keys after a 501 of %s',
+    async (operation) => {
+      readKeys.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation }));
+      open();
+      encrypt();
+      act(() => choice('KMS key').openDropdown());
+      await waitFor(() =>
+        expect(field('KMS key').findControl()?.findStatusIndicator()?.getElement()).toHaveTextContent(
+          'Not implemented by the emulator',
+        ),
+      );
+      act(() => choice('KMS key').closeDropdown());
+      expect(field('KMS key').getElement()).toHaveTextContent(`501 Not Implemented for ${operation}`);
+      act(() => choice('KMS key').openDropdown());
+      expect(choice('KMS key').findErrorRecoveryButton()).toBeNull();
+      expect(readKeys).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['success', 'failure'])('ignores the late %s of a creation sent before the outage', async (outcome) => {
+    const submission = deferred<string>();
+    vi.mocked(createVolume).mockReturnValueOnce(submission.promise);
+    const { router, connect } = openAt(connection);
+    await chooseZone();
+    fillSize('8');
+    submit();
+    expect(createVolume).toHaveBeenCalledTimes(1);
+    connect(notStarted);
+    connect(connection);
+    await openZoneChoices('us-east-1b');
+
+    await act(async () => {
+      if (outcome === 'success') submission.resolve(id);
+      else submission.reject(new RequestError({ kind: 'other', operation: 'CreateVolume', code: 'LateRefusal' }));
+    });
+    expect(router.state.location.pathname).toBe(`${list}/create`);
+    expect(creationAlert()).toBeUndefined();
+    expect(page.findFlashbar()?.findItemsByType('success') ?? []).toHaveLength(0);
+    expect(sizeInput().getInputValue()).toBe('');
+    expect(formAction('Create volume').getElement()).toBeEnabled();
+    expect(createVolume).toHaveBeenCalledTimes(1);
+    expect(getVolume).not.toHaveBeenCalled();
+    expect(listVolumes).not.toHaveBeenCalled();
   });
 });
