@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../lib/aws/request';
 import { ChoiceSelect, type ChoiceSelectProps } from './choice-select';
@@ -764,5 +764,129 @@ describe('"Load more" by keyboard', () => {
     expect(text(select().findDropdown().findFooterRegion()?.getElement())).toBe(
       end === 'answers' ? '' : 'The things could not be loaded: Broken Retry',
     );
+  });
+});
+
+describe('the open list and the bars over the page', () => {
+  const VIEWPORT = 800;
+  const STUDIO_BAR = 56;
+  /** Where the area's own toolbar ends on a narrow page, below Studio's bar. */
+  const TOOLBAR_END = 96;
+  const FIELD_HEIGHT = 32;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.documentElement.removeAttribute('style');
+    document.querySelector('[data-testid="toolbar"]')?.remove();
+  });
+
+  /** Gives the page the layout jsdom has none of: the bars, the field's top edge and a list longer than the page. */
+  function layOut(fieldTop: number, { toolbar = false } = {}) {
+    let scrolled = 0;
+    document.documentElement.style.setProperty('scroll-padding-top', `${String(STUDIO_BAR)}px`);
+    if (toolbar) {
+      const bar = document.createElement('div');
+      bar.className = 'awsui_mobile-bar_test';
+      bar.dataset.testid = 'toolbar';
+      document.body.append(bar);
+    }
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(VIEWPORT);
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation((...[by]: unknown[]) => {
+      scrolled += (by as ScrollToOptions).top ?? 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-open') ? 2000 : FIELD_HEIGHT;
+    });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.matches('[data-testid="toolbar"]')
+        ? new DOMRect(0, STUDIO_BAR, 390, TOOLBAR_END - STUDIO_BAR)
+        : new DOMRect(0, fieldTop - scrolled, 300, FIELD_HEIGHT);
+    });
+    return {
+      scrollBy,
+      scrollPage: (by: number) => {
+        scrolled += by;
+      },
+      /** The top edge of the list, which stands on the field, once it is as high as it may be. */
+      listTop: () => fieldTop - scrolled - listLimit(),
+    };
+  }
+
+  function openList(): HTMLElement {
+    const list = document.querySelector<HTMLElement>('[data-open="true"]');
+    if (list === null) throw new Error('no open list');
+    return list;
+  }
+
+  function listLimit(): number {
+    const content = openList().querySelector<HTMLElement>('[class*="awsui_dropdown-content_"]');
+    return Number.parseFloat(content?.style.maxBlockSize ?? '');
+  }
+
+  function loadMore() {
+    const footer = select().findDropdownFooter()?.getElement();
+    if (footer === undefined) throw new Error('no footer');
+    return createWrapper(footer).findButton();
+  }
+
+  it.each([
+    ["Studio's bar", false, STUDIO_BAR],
+    ["the area's toolbar", true, TOOLBAR_END],
+  ])('a list that opens upward ends below %s, on open and after "Load more"', async (_bar, toolbar, end) => {
+    const page = layOut(590, { toolbar });
+    read
+      .mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' })
+      .mockResolvedValueOnce({ items: [thing('b')], next: 'tok-2' });
+    open();
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    expect(openList().className).toContain('awsui_dropdown-drop-up_');
+    expect(page.listTop()).toBeGreaterThan(end);
+    expect(page.listTop()).toBeLessThan(end + 20);
+
+    loadMore()?.click();
+    await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+    expect(page.listTop()).toBeGreaterThan(end);
+    expect(page.scrollBy).not.toHaveBeenCalled();
+  });
+
+  it('a list that opens downward keeps the height Cloudscape gives it', async () => {
+    const page = layOut(200);
+    read.mockResolvedValue({ items: [thing('a')] });
+    open();
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    expect(openList().className).not.toContain('awsui_dropdown-drop-up_');
+    expect(listLimit()).toBeGreaterThan(400);
+    expect(page.scrollBy).not.toHaveBeenCalled();
+  });
+
+  it('opening never scrolls the page, even with little room, so the press that opened it stays on the field', async () => {
+    const page = layOut(190);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(300);
+    read.mockResolvedValue({ items: [thing('a')] });
+    open();
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    expect(openList().className).toContain('awsui_dropdown-drop-up_');
+    expect(page.listTop()).toBeGreaterThan(STUDIO_BAR);
+    expect(page.scrollBy).not.toHaveBeenCalled();
+  });
+
+  it('"Load more" after the page was scrolled brings the filter back from under the bars', async () => {
+    const page = layOut(600);
+    read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockResolvedValueOnce({ items: [thing('b')] });
+    open();
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    page.scrollPage(480);
+    expect(page.listTop()).toBeLessThan(STUDIO_BAR);
+
+    loadMore()?.click();
+    await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+    expect(page.scrollBy).toHaveBeenCalledTimes(1);
+    expect(page.listTop()).toBeGreaterThanOrEqual(STUDIO_BAR);
+    expect(listLimit()).toBeGreaterThan(100);
+    expect(select().findFilteringInput()?.findNativeInput().getElement()).toHaveFocus();
   });
 });
