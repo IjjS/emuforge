@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|ec2.launch-templates|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ec2-launch-from-saved-template studio.ec2-request-templates studio.ec2-request-templates-next studio.ec2-request-template-default studio.ec2-request-launch-template studio.ec2-request-delete-template studio.ec2-request-template-images-next studio.ec2-request-template-images-name-next studio.ec2-request-template-types studio.ec2-request-template-types-next studio.ec2-request-template-types-name studio.ec2-request-template-types-name-next studio.ec2-request-template-vpcs studio.ec2-request-template-vpcs-next studio.ec2-request-template-zones studio.ec2-request-template-profiles-next studio.ec2-request-template-groups-name-next studio.ec2-request-create-template-minimal studio.ec2-request-create-template-profile-warning studio.ec2-request-create-template-network studio.ec2-request-create-template-subnet studio.ec2-request-create-template-subnet-false studio.ec2-request-create-template-groups studio.ec2-request-create-template-groups-false studio.ec2-request-create-template-spot studio.ec2-request-create-template-enclave studio.ec2-request-create-template-flags studio.ec2-request-create-template-settings
 Issue-Commit: 9bb0a6c407d4ad2dac9aaa256bd8789cb6fa5ee5
 
 # Build EC2's launch template screens: create one, launch from it, delete it

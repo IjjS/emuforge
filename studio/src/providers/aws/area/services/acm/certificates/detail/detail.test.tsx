@@ -65,6 +65,8 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'clipboard');
 });
 
+const EXPORT_NOTE = 'A private certificate can be exported regardless of this setting.';
+
 function described(overrides: object = {}, arn = ARN) {
   return { Certificate: { CertificateArn: arn, DomainName: 'first.example.test', Status: 'ISSUED', ...overrides } };
 }
@@ -284,7 +286,7 @@ it('shows every returned group of a certificate as the emulator gave it', async 
   // The stored option differs from the method the domain uses, and both stay as returned.
   expect(await pairsOf('Options')).toEqual({
     'Certificate transparency logging': 'DISABLED',
-    Export: 'ENABLED',
+    Export: `ENABLED${EXPORT_NOTE}`,
     'Stored validation method': 'EMAIL',
   });
   const effective = within(await section('Domain validations'));
@@ -313,6 +315,15 @@ it('shows every returned group of a certificate as the emulator gave it', async 
     ]),
   );
   expect(document.querySelector('img')).toBeNull();
+});
+
+it.each([
+  ['PRIVATE', `DISABLED${EXPORT_NOTE}`],
+  ['AMAZON_ISSUED', 'DISABLED'],
+])('explains the export option of a private certificate only: %s', async (Type, shown) => {
+  describeRequest.mockResolvedValue(described({ Type, Options: { Export: 'DISABLED' } }));
+  open();
+  expect(await pairsOf('Options')).toMatchObject({ Export: shown });
 });
 
 it('omits what a certificate does not have, without a copy control for an absent value', async () => {

@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|ec2.images|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ec2-request-catalogue-all studio.ec2-request-catalogue-all-next studio.ec2-request-catalogue-all-name studio.ec2-request-catalogue-all-name-next studio.ec2-request-catalogue-self studio.ec2-request-catalogue-self-next studio.ec2-request-catalogue-self-name studio.ec2-request-catalogue-self-name-next studio.ec2-request-image-snapshots studio.ec2-request-image-snapshots-next studio.ec2-request-register-store studio.ec2-request-register-size studio.ec2-request-register-snapshot studio.ec2-request-register-ebs studio.ec2-request-register-options studio.ec2-request-create-image-default studio.ec2-request-create-image-skip studio.ec2-request-create-image-tags studio.ec2-request-create-image-exclude studio.ec2-request-create-image-keep studio.ec2-request-create-image-delete studio.ec2-request-create-image-custom studio.ec2-request-deregister-image
 Issue-Commit: 9bb0a6c407d4ad2dac9aaa256bd8789cb6fa5ee5
 
 # Build EC2's image screens: browse the catalogue, register and deregister one's own

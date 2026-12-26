@@ -24,6 +24,7 @@ import { ValueText } from '../../../components/value-text';
 import { nameOf } from '../../../lib/ec2-client';
 import type { ScreenPageProps } from '../../../screens';
 import type { BlockDevice, Instance, InstanceGroup } from '../api';
+import { InstanceConsoleOutput } from '../components/console-output';
 import { InstanceActions } from '../components/instance-actions';
 import { InstanceAttributeEditor } from '../components/instance-attribute-editor';
 import { InstanceStateValue } from '../components/instance-state';
@@ -418,6 +419,7 @@ function InstanceVisit({ connection, id }: { connection: AreaConnection; id: str
         <Groups instance={instance} connection={connection} attributeWrites={attributeWrites} />
         <Volumes volumes={instance.volumes} />
         <InstanceTagEditor tags={instance.tags} endpoint={connection.engineOrigin} writes={contentWrites} />
+        <InstanceConsoleOutput id={id} connection={connection} />
       </SpaceBetween>
     );
   }

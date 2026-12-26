@@ -316,7 +316,7 @@ const writes = [
     submit: 'Revoke',
     failed: 'Could not revoke certificate.',
     receipt: `Certificate ${ARN} revoked.`,
-    certificate: described(),
+    certificate: described(EXPORTABLE),
     answer: { CertificateArn: ARN },
     fill: async () => {
       await pick('Revocation reason', 'KEY_COMPROMISE');
@@ -365,6 +365,7 @@ const IMPORTED = 'Not for an imported certificate.';
 const ISSUED_ONLY = 'Only for an issued certificate.';
 const PENDING_ONLY = 'Only for a certificate pending validation.';
 const PRIVATE_ONLY = 'Only for a private certificate.';
+const PUBLIC_ONLY = 'Only public certificates can be revoked.';
 const NO_EMAIL = 'No domain of this certificate is validated by email.';
 const NO_EXPORT = 'Export was not enabled when this certificate was requested, and cannot be changed later.';
 
@@ -375,7 +376,13 @@ it.each<[string, object, Partial<Record<Write['id'], string>>]>([
     { Type: 'AMAZON_ISSUED', Options: { Export: 'DISABLED' } },
     { resend: PENDING_ONLY, renew: PRIVATE_ONLY, export: NO_EXPORT, revoke: NO_EXPORT },
   ],
-  ['issued private, export disabled', PRIVATE, { resend: PENDING_ONLY }],
+  ['issued private, export disabled', PRIVATE, { resend: PENDING_ONLY, revoke: PUBLIC_ONLY }],
+  [
+    'private, of unknown status',
+    { ...PRIVATE, Status: undefined, DomainValidationOptions: [email('a.example.test')] },
+    { revoke: PUBLIC_ONLY },
+  ],
+  ['issued, of unknown type', {}, { resend: PENDING_ONLY }],
   [
     'imported',
     { Type: 'IMPORTED' },
@@ -429,13 +436,20 @@ it('leaves an uncertain export to the emulator and shows its refusal', async () 
   );
 });
 
-it('judges an action by the certificate as it is when the dialog opens', async () => {
+it.each<[string, object, string]>([
+  ['revoked', { ...EXPORTABLE, Status: 'REVOKED' }, ISSUED_ONLY],
+  ['issued and private', PRIVATE, PUBLIC_ONLY],
+  ['private, of unknown status', { ...PRIVATE, Status: undefined }, PUBLIC_ONLY],
+])('judges an action by the certificate as it is when the dialog opens: %s', async (_, latest, reason) => {
+  describeRequest.mockResolvedValue(described(EXPORTABLE));
   await openPage();
-  describeRequest.mockResolvedValue(described({ ...PRIVATE, Status: 'REVOKED' }));
+  describeRequest.mockResolvedValue(described(latest));
   const modal = await choose('revoke');
-  await waitFor(() => expect(modal.findContent().getElement()).toHaveTextContent(ISSUED_ONLY));
+  await waitFor(() => expect(modal.findContent().getElement()).toHaveTextContent(reason));
   expect(await button('Revoke')).toBeDisabled();
   expect(modal.findContent().findSelect()).toBeNull();
+  fireEvent.submit(present(modal.getElement().querySelector('form'), 'form'));
+  expect(requests.RevokeCertificate).not.toHaveBeenCalled();
 });
 
 describe('certificate options', () => {
@@ -473,6 +487,18 @@ describe('certificate options', () => {
     const methods = await field('Methods the domains use now');
     expect(methods.getElement()).toHaveTextContent('a.example.testDNSb.example.testHTTP');
     expect(modal.findContent().getElement()).toHaveTextContent('It cannot be changed.');
+  });
+
+  it.each([
+    ['PRIVATE', 'A private certificate can be exported regardless of this setting.'],
+    ['AMAZON_ISSUED', undefined],
+  ])('explains the export option of a private certificate only: %s', async (Type, note) => {
+    describeRequest.mockResolvedValue(described({ Type, Options: { Export: 'DISABLED' } }));
+    await openPage();
+    await choose('options');
+    const shown = await field('Export');
+    expect(shown.findControl()?.getElement().textContent).toBe('DISABLED');
+    expect(shown.findConstraint()?.getElement().textContent).toBe(note);
   });
 
   it.each([
@@ -870,6 +896,10 @@ it('tells an accepted renewal and a refused one from a renewed certificate', asy
 });
 
 describe('revoke and delete', () => {
+  beforeEach(() => {
+    describeRequest.mockResolvedValue(described(EXPORTABLE));
+  });
+
   it('describes all eleven reasons, both spellings included, and asks for one', async () => {
     await openPage();
     await choose('revoke');
@@ -1085,7 +1115,7 @@ describe.each(['certificate', 'validations'] as const)('with the %s answering fi
     ],
     [
       'revoke',
-      described({ ...PRIVATE, Status: 'REVOKED', RevocationReason: 'KEY_COMPROMISE' }),
+      described({ ...EXPORTABLE, Status: 'REVOKED', RevocationReason: 'KEY_COMPROMISE' }),
       { DomainName: 'reread.example.test' },
       [['Details', 'Status', 'REVOKED'], 'reread.example.test'],
     ],

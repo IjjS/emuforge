@@ -15,10 +15,15 @@ export function emailDestinations({ DomainName, ValidationDomain }: DomainValida
   return [...new Set([...validationDestinations(DomainName ?? ''), ...(ValidationDomain ? [ValidationDomain] : [])])];
 }
 
+/** What the export option of a private certificate leaves unsaid, `undefined` for any other type. */
+export function exportOptionNote({ Type }: Pick<CertificateDetail, 'Type'>): string | undefined {
+  return Type === 'PRIVATE' ? 'A private certificate can be exported regardless of this setting.' : undefined;
+}
+
 /**
  * Why an action cannot apply to the certificate as it was last read, or `undefined` when it can or when that is not
- * known: the emulator then decides, and its refusal is shown. A private certificate can be exported and revoked
- * although its export option reads DISABLED.
+ * known: the emulator then decides, and its refusal is shown. A private certificate can be exported although its
+ * export option reads DISABLED, but never revoked.
  */
 export function whyUnavailable(action: CertificateAction, certificate: CertificateDetail): string | undefined {
   const { Status: status, Type: type, Options: options } = certificate;
@@ -34,6 +39,7 @@ export function whyUnavailable(action: CertificateAction, certificate: Certifica
   if (isImportedCertificate(certificate)) return 'Not for an imported certificate.';
   if (status !== undefined && status !== 'ISSUED') return 'Only for an issued certificate.';
   if (action === 'renew' && type === 'AMAZON_ISSUED') return 'Only for a private certificate.';
+  if (action === 'revoke' && type === 'PRIVATE') return 'Only public certificates can be revoked.';
   if ((action === 'export' || action === 'revoke') && type === 'AMAZON_ISSUED' && options?.Export === 'DISABLED') {
     return 'Export was not enabled when this certificate was requested, and cannot be changed later.';
   }

@@ -108,7 +108,7 @@ function CertificateView({ connection, arn }: { connection: AreaConnection; arn:
         {certificate !== undefined && <CertificateUse uses={certificate.InUseBy} />}
         {certificate !== undefined && <CertificateSubject certificate={certificate} />}
         {!missing && <CertificateContent key={refreshes} connection={connection} arn={arn} />}
-        {certificate !== undefined && <CertificateOptions options={certificate.Options} />}
+        {certificate !== undefined && <CertificateOptions options={certificate.Options} type={certificate.Type} />}
         {certificate !== undefined && <CertificateRenewal certificate={certificate} />}
         {!missing && (
           <CertificateTags
