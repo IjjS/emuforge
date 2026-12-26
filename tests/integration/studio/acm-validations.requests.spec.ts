@@ -33,7 +33,11 @@ async function change(g: Fixture, kind: string) {
   const HostedZoneId = await g.zone(),
     empty = kind === 'keep-empty-scope';
   const arn = await g.validation(await g.endpoint(), { HostedZoneId, DomainScope: empty ? {} : scope });
-  check(await read(g, arn), { HostedZoneId, DomainScope: empty ? {} : scope });
+  const initial = await until(
+    () => read(g, arn),
+    (v) => v.Status === 'VALID',
+  );
+  check(initial, { HostedZoneId, DomainScope: empty ? {} : scope });
   const dns = empty
     ? { DomainScope: {}, HostedZoneId: await g.zone() }
     : kind === 'clear-zone'

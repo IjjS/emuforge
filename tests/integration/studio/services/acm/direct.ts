@@ -165,7 +165,8 @@ export function given(ctx: Ctx, port = ctx.emulatorPort) {
     return Id;
   }
   async function issued(Export = 'ENABLED') {
-    const base = domain(),
+    // A held .internal zone stays pending even with its record. Use the local issuance fixture.
+    const base = name() + '.emuforge.test',
       HostedZoneId = await zone(base);
     const arn = await request('www.' + base, { ValidationMethod: 'DNS', Options: { Export } });
     const rr = (

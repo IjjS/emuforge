@@ -167,7 +167,13 @@ test('studio.acm-request-in-use', async ({ ctx, studio }) => {
     regionalCertificateArn: CertificateArn,
     endpointConfiguration: { types: ['REGIONAL'] },
   });
-  g.own(() => g.gateway.deleteDomainName({ domainName }));
+  g.own(async () => {
+    await g.gateway.deleteDomainName({ domainName });
+    await until(
+      () => g.detail(CertificateArn),
+      (d) => d.InUseBy?.length === 0,
+    );
+  });
   const before = await until(
     () => g.detail(CertificateArn),
     (d) => !!d.InUseBy?.length,

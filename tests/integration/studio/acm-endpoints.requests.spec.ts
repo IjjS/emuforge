@@ -49,13 +49,15 @@ async function create(g: Fixture, options: boolean, resource: boolean, cert: boo
   });
   expect(held.EndpointUrl).toBeTruthy();
   expect(held.CreatedAt).toBeTruthy();
-  expect(held.CertificateTags ?? []).toEqual(input.CertificateTags ?? []);
+  expect((held.CertificateTags ?? []).map(({ Key, Value }) => ({ Key, Value }))).toEqual(input.CertificateTags ?? []);
   const heldTags = await g.resourceTags(arn);
   expect(heldTags).toHaveLength(input.Tags?.length ?? 0);
   expect(heldTags).toEqual(expect.arrayContaining(input.Tags ?? []));
 }
 async function update(g: Fixture, contact?: string, algorithms?: string[]) {
   const arn = await g.endpoint(configured);
+  const before = await describe(g, arn);
+  expect(before.CertificateTags?.map(({ Key, Value }) => ({ Key, Value }))).toEqual(certificateTags);
   await g.call('updateAcmeEndpoint', arn, { contact, algorithms });
   g.wire('UpdateAcmeEndpoint', {
     AcmeEndpointArn: arn,
@@ -65,7 +67,7 @@ async function update(g: Fixture, contact?: string, algorithms?: string[]) {
   const held = await describe(g, arn);
   expect(held.Contact).toBe(contact ?? configured.Contact);
   expect(held.CertificateAuthority).toEqual(algorithms ? authority(algorithms) : configured.CertificateAuthority);
-  expect(held.CertificateTags).toEqual(certificateTags);
+  expect(held.CertificateTags).toEqual(before.CertificateTags);
 }
 async function accounts(g: Fixture, more: boolean) {
   const parent = await g.endpoint();
