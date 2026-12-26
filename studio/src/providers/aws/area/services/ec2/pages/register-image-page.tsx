@@ -32,8 +32,8 @@ import {
   type RegistrationSettings,
   type RootType,
 } from '../image-settings';
+import { imageSnapshotChoices } from '../image-snapshot-choices';
 import { useImageWrite } from '../image-write';
-import { volumeSnapshotChoices } from '../volume-queries';
 
 const REGISTERING = 'Registering image';
 
@@ -167,7 +167,7 @@ export function RegisterImagePage({ connection }: ScreenPageProps) {
             <SpaceBetween size="l">
               <FormField label="Snapshot">
                 <ChoiceSelect
-                  source={volumeSnapshotChoices(engineOrigin)}
+                  source={imageSnapshotChoices(engineOrigin)}
                   connection={connection}
                   things="snapshots"
                   none="No snapshots found."

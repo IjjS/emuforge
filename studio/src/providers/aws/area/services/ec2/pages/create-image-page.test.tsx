@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -318,6 +318,19 @@ describe('source choice', () => {
     await act(async () => early.resolve({ items: [stopped] }));
     expect(select('Source instance').findDropdown().findOptionByValue(stopped.id)).toBeNull();
     expect(select('Source instance').findDropdown().findOptionByValue(running.id)).not.toBeNull();
+  });
+
+  it('shows and names every value of the chosen instance in the closed field, on lines that wrap', async () => {
+    const name = 'a-long-instance-name-'.repeat(10);
+    const addressed = { ...running, name, publicIp: '3.0.0.2', privateIp: '172.31.0.4' };
+    vi.mocked(listInstanceSources).mockResolvedValue({ items: [addressed] });
+    await open();
+    await chooseSource(running);
+    const values = `${name} · running · t3.micro · Public IP 3.0.0.2 · Private IP 172.31.0.4`;
+    const trigger = select('Source instance').findTrigger().getElement();
+    expect(trigger).toHaveAccessibleName(expect.stringContaining(running.id));
+    expect(trigger).toHaveAccessibleName(expect.stringContaining(values));
+    expect(within(trigger).getByText(values)).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
   });
 
   it.each<[string, RequestFailure, string]>([
