@@ -28,6 +28,7 @@ import { volumeOutage } from '../components/volume-outage';
 import {
   PreviousChoiceCheck,
   previousChoiceMissing,
+  VolumeClearedChoices,
   VolumeCreateOutage,
   VolumeFieldFailure,
   VolumeFieldReason,
@@ -138,13 +139,16 @@ export function CreateVolumePage({ connection }: ScreenPageProps) {
   const rules = volumeRules(settings.type);
   const mayInheritSize =
     snapshot?.size !== undefined && snapshot.size >= rules.size[0] && snapshot.size <= rules.size[1];
-  const missing = [
-    zoneMissing && previousChoiceMissing(ZONE),
-    snapshotChoice.missing && previousChoiceMissing('snapshot'),
-    kmsKeyChoice.missing && previousChoiceMissing('KMS key'),
-  ]
-    .filter(Boolean)
-    .join(' ');
+  // Said again by the actions: on a narrow screen the fields are far above them, and "Create volume" stays enabled.
+  const cleared: string[] = [];
+  if (zoneMissing) cleared.push(`${previousChoiceMissing(ZONE)} Choose another one.`);
+  if (snapshotChoice.missing) {
+    cleared.push(`${previousChoiceMissing('snapshot')} Unless you choose another one, the new volume will be empty.`);
+  }
+  if (kmsKeyChoice.missing) {
+    cleared.push(`${previousChoiceMissing('KMS key')} Unless you choose another one, no key is sent.`);
+  }
+  const missing = cleared.join(' ');
   if (missing !== seenMissing) {
     setSeenMissing(missing);
     if (missing !== '') announce(missing);
@@ -409,6 +413,7 @@ export function CreateVolumePage({ connection }: ScreenPageProps) {
               errors={tried ? checkedTags.errors : undefined}
               disabled={pending}
             />
+            {zoneOutage === undefined && cleared.length > 0 && <VolumeClearedChoices lines={cleared} />}
           </SpaceBetween>
         </Form>
       </form>
