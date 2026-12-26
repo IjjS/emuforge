@@ -6,7 +6,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useState } from 'react';
 
-import { actionFailureItem, readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
+import { actionFailureItem, readFailureState, useAnnouncer } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
 import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
@@ -16,6 +16,8 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { Ec2ReadButton, Ec2ReadFailure } from '../components/ec2-read-action';
+import { unavailableRead } from '../components/ec2-read-unavailable';
 import { TemplateDeleteDialog } from '../components/template-list-delete-dialog';
 import { NONE } from '../format';
 import { TEMPLATE_LIST_OPERATIONS, type LaunchTemplate } from '../template-list-api';
@@ -80,7 +82,8 @@ const COLUMNS: TableProps.ColumnDefinition<LaunchTemplate>[] = [
 
 /**
  * `/aws/ec2/launch-templates`: every launch template of the emulator, a page at a time, and the deletion of the one
- * selected. A list that failed, or was shown while the connection was down, is read again once it is connected.
+ * selected. A list that failed, or was shown while the connection was down, is read again once it is connected. A read
+ * answered with 501 is asked for again only after a lost connection.
  */
 export function TemplateListPage({ connection }: ScreenPageProps) {
   useShowsResources(TEMPLATES_WORD);
@@ -100,6 +103,7 @@ export function TemplateListPage({ connection }: ScreenPageProps) {
   const [unavailable, setUnavailable] = useState(false);
 
   const failure = listing.failure && readFailureState(listing.failure, connection, 'launch template list');
+  const unreadable = unavailableRead(listing.failure) !== undefined;
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
   const failureLine = failure?.firstText;
@@ -117,7 +121,7 @@ export function TemplateListPage({ connection }: ScreenPageProps) {
   }
   if (connected !== seenConnected) {
     setSeenConnected(connected);
-    if (connected && (listing.failure !== undefined || wasDown)) {
+    if (connected && ((listing.failure !== undefined && !unreadable) || wasDown)) {
       setWasDown(false);
       refresh();
     }
@@ -154,8 +158,8 @@ export function TemplateListPage({ connection }: ScreenPageProps) {
   };
 
   let empty;
-  if (failure !== undefined) {
-    empty = <ReadFailure state={failure} onRetry={refresh} />;
+  if (listing.failure !== undefined && failure !== undefined) {
+    empty = <Ec2ReadFailure failure={listing.failure} state={failure} onRetry={refresh} />;
   } else if (listing.pastEnd) {
     empty = (
       <Box textAlign="center" variant="strong">
@@ -204,7 +208,13 @@ export function TemplateListPage({ connection }: ScreenPageProps) {
             description="A launch uses a template’s default version, which can be older than its latest."
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" loading={listing.loading} onClick={refresh} />
+                <Ec2ReadButton
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  loading={listing.loading}
+                  failure={listing.failure}
+                  onRead={refresh}
+                />
                 <Button
                   disabled={selected === undefined || unavailable}
                   disabledReason={unavailable ? DELETE_UNAVAILABLE : selected === undefined ? SELECT_ONE : undefined}
@@ -229,7 +239,7 @@ export function TemplateListPage({ connection }: ScreenPageProps) {
             currentPageIndex={listing.currentPage}
             pagesCount={listing.pagesCount}
             openEnd={listing.openEnd}
-            disabled={listing.loading}
+            disabled={listing.loading || unreadable}
             ariaLabels={{
               nextPageLabel: 'Next page',
               previousPageLabel: 'Previous page',
