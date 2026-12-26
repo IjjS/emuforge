@@ -19,13 +19,14 @@ import {
   type Subscription,
   type SubscriptionSetting,
 } from '../api';
-import { endpointName, NONE, subscribeHref } from '../format';
+import { endpointName, NONE, notImplementedReason, subscribeHref } from '../format';
 import {
   deliveryTargetKey,
   failureOf,
   useAllowDelivery,
   useDelivery,
   useSubscriptionListing,
+  useUnavailableOperations,
   useUnsubscribe,
 } from '../queries';
 import { CONFIRM_SUBSCRIPTION } from './confirm-subscription-dialog';
@@ -88,6 +89,12 @@ const TABLE_DESCRIPTION = (
 const ALLOW_REASON = 'Select a subscription whose delivery says No permission.';
 const PENDING_REASON = 'A subscription that is pending confirmation has no ARN to delete it by.';
 const SELECT_FIRST = 'Select a subscription';
+
+/** What "Allow delivery" calls for a subscriber: without any one of them it cannot add the permission. */
+const ALLOW_OPERATIONS: Record<DeliveryProtocol, readonly string[]> = {
+  sqs: [OPERATIONS.getQueueUrl, OPERATIONS.getQueueAttributes, OPERATIONS.setQueueAttributes],
+  lambda: [OPERATIONS.getPolicy, OPERATIONS.addPermission],
+};
 
 const SELECTED_DELIVERY = 'Delivery of the selected subscription';
 const SELECT_FOR_DELIVERY = 'Select a subscription to see its delivery here.';
@@ -179,6 +186,8 @@ interface RowDeliveryProps {
   connection: AreaConnection;
   /** The permission of this row's endpoint is being added. */
   allowing: boolean;
+  /** The operation of "Allow delivery" on this row that the emulator answered 501 to. */
+  missing: string | undefined;
   onAllow: (row: Row) => void;
   onView: (deliveryKey: string, known: KnownDelivery) => void;
 }
@@ -187,7 +196,7 @@ interface RowDeliveryProps {
  * A row's "Delivery": read when the row is shown, and told to the tab, which decides "Allow delivery" by it. On
  * "No permission" the row has that action itself, an icon so the cell's text stays the finding alone.
  */
-function RowDelivery({ row, topicArn, connection, allowing, onAllow, onView }: RowDeliveryProps) {
+function RowDelivery({ row, topicArn, connection, allowing, missing, onAllow, onView }: RowDeliveryProps) {
   const protocol = row.deliveryProtocol;
   const read = useDelivery(
     connection.engineOrigin,
@@ -204,7 +213,7 @@ function RowDelivery({ row, topicArn, connection, allowing, onAllow, onView }: R
   }, [onView, row.deliveryKey, signature, refresh]);
 
   const canAllow = isWithoutPermission(view);
-  const { area, press } = useFocusStays(signature);
+  const { area, press } = useFocusStays(JSON.stringify([signature, missing]));
   const handleRetry = () => {
     press();
     refresh();
@@ -222,6 +231,7 @@ function RowDelivery({ row, topicArn, connection, allowing, onAllow, onView }: R
             ariaLabel={label}
             nativeButtonAttributes={{ title: label }}
             loading={allowing}
+            {...(missing !== undefined && { disabled: true, disabledReason: notImplementedReason(missing) })}
             onClick={() => {
               press();
               onAllow(row);
@@ -242,6 +252,7 @@ function SelectedDelivery({
   known,
   connection,
   allowing,
+  missing,
   onAllow,
 }: {
   row: Row | undefined;
@@ -249,9 +260,11 @@ function SelectedDelivery({
   connection: AreaConnection;
   /** The permission of the selected endpoint is being added. */
   allowing: boolean;
+  /** The operation of "Allow delivery" on this row that the emulator answered 501 to. */
+  missing: string | undefined;
   onAllow: (row: Row) => void;
 }) {
-  const { area, press } = useFocusStays(JSON.stringify([row?.key, known?.view]));
+  const { area, press } = useFocusStays(JSON.stringify([row?.key, known?.view, missing]));
   const name = row === undefined ? '' : endpointName(row.subscription.endpoint);
   return (
     <div ref={area} tabIndex={-1} role="group" aria-label={SELECTED_DELIVERY}>
@@ -290,6 +303,7 @@ function SelectedDelivery({
               variant="inline-link"
               ariaLabel={`Allow delivery to ${name}, the selected subscription`}
               loading={allowing}
+              {...(missing !== undefined && { disabled: true, disabledReason: notImplementedReason(missing) })}
               onClick={() => {
                 press();
                 onAllow(row);
@@ -363,6 +377,12 @@ export function SubscriptionsTab({
   const narrow = useNarrowSubscriptions();
   const allow = useAllowDelivery(connection.engineOrigin);
   const unsubscribe = useUnsubscribe(connection.engineOrigin);
+  const { unavailable, remember } = useUnavailableOperations(connection.engineOrigin);
+  const deleteUnavailable = unavailable.includes(OPERATIONS.unsubscribe);
+  const missingToAllow = (row: Row | undefined) =>
+    row?.deliveryProtocol === undefined
+      ? undefined
+      : ALLOW_OPERATIONS[row.deliveryProtocol].find((operation) => unavailable.includes(operation));
   const [selectedKey, setSelectedKey] = useState<string>();
   const [settingsFor, setSettingsFor] = useState<Subscription>();
   const settingsButton = useRef<ButtonProps.Ref>(null);
@@ -398,10 +418,13 @@ export function SubscriptionsTab({
   const selectedDelivery = selected === undefined ? undefined : deliveries[selected.deliveryKey];
   const selectedView = selectedDelivery?.view;
   const canAllow = isWithoutPermission(selectedView);
-  const allowReason =
-    selected !== undefined && selectedView?.kind === 'read' && selectedView.delivery.kind === 'unknown'
-      ? cannotTellReason(endpointName(selected.subscription.endpoint), selectedView.delivery.reason)
-      : ALLOW_REASON;
+  const selectedMissing = missingToAllow(selected);
+  let allowReason = ALLOW_REASON;
+  if (canAllow && selectedMissing !== undefined) {
+    allowReason = notImplementedReason(selectedMissing);
+  } else if (selected !== undefined && selectedView?.kind === 'read' && selectedView.delivery.kind === 'unknown') {
+    allowReason = cannotTellReason(endpointName(selected.subscription.endpoint), selectedView.delivery.reason);
+  }
 
   const handleView = useCallback((deliveryKey: string, known: KnownDelivery) => {
     setDeliveries((current) =>
@@ -439,7 +462,12 @@ export function SubscriptionsTab({
   /** "Allow delivery" for `row`, from the row itself or, for the selected one, from the table's actions. */
   const handleAllow = (row: Row) => {
     const { deliveryProtocol: protocol, deliveryKey } = row;
-    if (protocol === undefined || allowing.has(deliveryKey) || !isWithoutPermission(deliveries[deliveryKey]?.view)) {
+    if (
+      protocol === undefined ||
+      allowing.has(deliveryKey) ||
+      missingToAllow(row) !== undefined ||
+      !isWithoutPermission(deliveries[deliveryKey]?.view)
+    ) {
       return;
     }
     const endpoint = row.subscription.endpoint;
@@ -463,9 +491,9 @@ export function SubscriptionsTab({
         }
         setDone();
         const operation = protocol === 'sqs' ? OPERATIONS.setQueueAttributes : OPERATIONS.addPermission;
-        flash.show([
-          actionFailureItem(failureOf(error, operation), `Allow delivery to ${name}`, connection.engineOrigin),
-        ]);
+        const failure = failureOf(error, operation);
+        remember(failure);
+        flash.show([actionFailureItem(failure, `Allow delivery to ${name}`, connection.engineOrigin)]);
       },
     );
   };
@@ -496,6 +524,7 @@ export function SubscriptionsTab({
         setDeleting(false);
         setDeleteTarget(undefined);
         const failure = failureOf(error, OPERATIONS.unsubscribe);
+        remember(failure);
         const item = actionFailureItem(failure, 'Delete the subscription', connection.engineOrigin);
         flash.show([
           failure.kind === 'other' ? { ...item, header: <>Delete the subscription of {name} failed</> } : item,
@@ -539,6 +568,7 @@ export function SubscriptionsTab({
           topicArn={topicArn}
           connection={connection}
           allowing={allowing.has(row.deliveryKey)}
+          missing={missingToAllow(row)}
           onAllow={handleAllow}
           onView={handleView}
         />
@@ -579,7 +609,9 @@ export function SubscriptionsTab({
   }
 
   let deleteReason = SELECT_FIRST;
-  if (selected?.subscription.pending === true) {
+  if (deleteUnavailable) {
+    deleteReason = notImplementedReason(OPERATIONS.unsubscribe);
+  } else if (selected?.subscription.pending === true) {
     deleteReason = PENDING_REASON;
   }
 
@@ -634,7 +666,7 @@ export function SubscriptionsTab({
                   Subscription settings
                 </Button>
                 <Button
-                  disabled={!canAllow}
+                  disabled={!canAllow || selectedMissing !== undefined}
                   disabledReason={allowReason}
                   loading={selected !== undefined && allowing.has(selected.deliveryKey)}
                   onClick={() => {
@@ -646,7 +678,7 @@ export function SubscriptionsTab({
                   Allow delivery
                 </Button>
                 <Button
-                  disabled={selected === undefined || selected.subscription.pending}
+                  disabled={deleteUnavailable || selected === undefined || selected.subscription.pending}
                   disabledReason={deleteReason}
                   onClick={() => {
                     setDeleteTarget(selected?.subscription);
@@ -668,6 +700,7 @@ export function SubscriptionsTab({
               known={selectedDelivery}
               connection={connection}
               allowing={selected !== undefined && allowing.has(selected.deliveryKey)}
+              missing={selectedMissing}
               onAllow={handleAllow}
             />
           ) : undefined

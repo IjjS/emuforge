@@ -1163,10 +1163,9 @@ describe('the saved dead-letter queue (issue 546, R1)', () => {
     await waitFor(() => expect(savedText()).toContain('InternalError: it broke'));
     expect(savedText()).toContain(queueArn('audit'));
     expect(link()).toBeNull();
-    const retry = screen
-      .getAllByRole('button', { name: 'Retry' })
-      .find((button) => saved()?.getElement().contains(button));
-    fireEvent.click(retry as HTMLElement);
+    const [, retry] = saved()?.findAllButtons() ?? [];
+    expect(retry?.getElement()).toHaveTextContent('Retry');
+    retry?.click();
     await expectLink('audit');
     expect(lookups()).toEqual([queueArn('audit'), queueArn('audit')]);
   });

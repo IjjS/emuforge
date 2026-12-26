@@ -148,3 +148,8 @@ export function base64ToBytes(text: string): Uint8Array | undefined {
     ? undefined
     : Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 }
+
+/** Why a control is unavailable whose operation the emulator answered 501 to. */
+export function notImplementedReason(operation: string): string {
+  return `Not implemented by the emulator: ${operation}.`;
+}
