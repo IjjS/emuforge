@@ -40,21 +40,19 @@ export function hostedZoneRow(zone: HostedZone | undefined): HostedZoneRow | und
   };
 }
 
+/** One page of the zones. A service with a Route 53 client of its own sends through that `client`. */
 export async function listHostedZones(
   endpoint: string,
   marker: string | undefined,
   signal: AbortSignal,
   pageSize = PAGE_SIZE,
+  client = route53Client(endpoint),
 ): Promise<TokenPage<HostedZoneRow>> {
   const command = new ListHostedZonesCommand({
     MaxItems: pageSize,
     ...(marker === undefined ? {} : { Marker: marker }),
   });
-  const answer = await sendRequest(
-    LIST_HOSTED_ZONES,
-    (abortSignal) => route53Client(endpoint).send(command, { abortSignal }),
-    signal,
-  );
+  const answer = await sendRequest(LIST_HOSTED_ZONES, (abortSignal) => client.send(command, { abortSignal }), signal);
   return {
     items: (answer.HostedZones ?? []).flatMap((zone) => hostedZoneRow(zone) ?? []),
     ...(answer.IsTruncated === true && answer.NextMarker !== undefined ? { next: answer.NextMarker } : {}),

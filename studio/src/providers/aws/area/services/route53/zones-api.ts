@@ -1,10 +1,16 @@
 import { DeleteHostedZoneCommand, GetHostedZoneCommand } from '@aws-sdk/client-route-53';
 
 import { RequestError, UNREADABLE_ANSWER, sendRequest, type RequestFailure } from '../../../../../lib/aws/request';
-import { hostedZoneRow, LIST_HOSTED_ZONES, type HostedZoneRow } from '../../components/hosted-zone-list';
+import {
+  hostedZoneRow,
+  LIST_HOSTED_ZONES,
+  listHostedZones as listZones,
+  type HostedZoneRow,
+} from '../../components/hosted-zone-list';
+import type { TokenPage } from '../../components/use-token-listing';
 import { route53Client } from './client';
 
-export { listHostedZones, type HostedZoneRow } from '../../components/hosted-zone-list';
+export type { HostedZoneRow } from '../../components/hosted-zone-list';
 
 export const OPERATIONS = {
   listHostedZones: LIST_HOSTED_ZONES,
@@ -19,6 +25,14 @@ export interface HostedZoneDetails extends HostedZoneRow {
 
 export type HostedZoneRead = { found: true; zone: HostedZoneDetails } | { found: false };
 type DeleteHostedZoneResult = { kind: 'deleted' } | { kind: 'not-empty' | 'not-found'; failure: RequestFailure };
+
+export function listHostedZones(
+  endpoint: string,
+  marker: string | undefined,
+  signal: AbortSignal,
+): Promise<TokenPage<HostedZoneRow>> {
+  return listZones(endpoint, marker, signal, undefined, route53Client(endpoint));
+}
 
 export async function readHostedZone(endpoint: string, id: string, signal: AbortSignal): Promise<HostedZoneRead> {
   const operation = OPERATIONS.readHostedZone;
