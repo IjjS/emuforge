@@ -1299,3 +1299,168 @@ describe('the saved dead-letter queue (issue 546, R1)', () => {
     expect(writeButton('save-dead-letter').isDisabled()).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 546, final critique round 5: what the panel keeps and says while its settings are read again.
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('the settings read again in the open panel (issue 546)', () => {
+  beforeEach(() => {
+    queueNames = ['orders', 'audit'];
+    listedKinds = [];
+    listGate = undefined;
+    vi.stubGlobal('fetch', engine);
+  });
+
+  const said = () => editor()?.findContent().find('.aws-area-announcer')?.getElement();
+  const savedQueue = () =>
+    editor()?.findContent().find('[data-testid="subscription-saved-dead-letter-queue"]')?.getElement();
+
+  function heldReads(first: api.SubscriptionSettingsAttributes) {
+    const again = hold<api.SubscriptionSettingsAttributes>();
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValueOnce(first).mockReturnValueOnce(again.promise);
+    return again;
+  }
+
+  it.each(['{Enter}', ' '])(
+    '"Refresh" pressed with "%s" → it keeps focus and reads once until the answer',
+    async (key) => {
+      const user = userEvent.setup();
+      const again = heldReads(SETTINGS);
+      await openSettings();
+      await waitFor(() => expectPolicy(POLICY));
+      const refresh = refreshSettings();
+      const target = refresh.getElement();
+      target.focus();
+      await user.keyboard(key);
+      await waitFor(() => expect(refresh.findLoadingIndicator()).not.toBeNull());
+      expect(target).toHaveFocus();
+      // Not natively disabled, which drops the focus in a browser.
+      expect(target).not.toBeDisabled();
+      expect(refresh.isDisabled()).toBe(true);
+      await user.keyboard(key);
+      refresh.click();
+      expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(2);
+
+      again.resolve({ ...SETTINGS, FilterPolicy: REPLACEMENT });
+      await waitFor(() => expectPolicy(REPLACEMENT));
+      expect(refreshSettings().getElement()).toBe(target);
+      expect(target).toHaveFocus();
+      expect(refresh.isDisabled()).toBe(false);
+      expect(refresh.findLoadingIndicator()).toBeNull();
+    },
+  );
+
+  it('"Refresh" answered 501 → unavailable with the operation named, focus kept, nothing sent again', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getSubscriptionSettings)
+      .mockResolvedValueOnce(SETTINGS)
+      .mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'GetSubscriptionAttributes' }));
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    const refresh = refreshSettings();
+    const target = refresh.getElement();
+    target.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expectReadStatus('Not implemented by the emulator'));
+    expect(target).toHaveFocus();
+    expect(target).not.toBeDisabled();
+    expect(refresh.isDisabled()).toBe(true);
+    expect(target).toHaveAccessibleDescription('Not implemented by the emulator: GetSubscriptionAttributes.');
+    await user.keyboard('{Enter} ');
+    expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(2);
+    expect(policyTextarea()).toBeDisabled();
+    expect(said()).toHaveTextContent('Not implemented by the emulator');
+  });
+
+  it('typing in the filter policy when a read starts → read-only with its focus and text, every write locked, then typed on', async () => {
+    const user = userEvent.setup();
+    const again = heldReads(SETTINGS);
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    const textarea = policyTextarea() as HTMLTextAreaElement;
+    changePolicy('draft');
+    textarea.focus();
+    // A click by script moves no focus, as a read that a reconnection starts.
+    refreshSettings().click();
+    await waitFor(() => expectReadStatus('Loading subscription settings'));
+    expect(textarea).toHaveFocus();
+    expect(textarea).not.toBeDisabled();
+    expect(textarea.readOnly).toBe(true);
+    await user.keyboard('x');
+    expectPolicy('draft');
+    for (const id of [...SAVE_ACTIONS, 'clear-policy', 'save-dead-letter']) {
+      expect(writeButton(id).isDisabled()).toBe(true);
+    }
+
+    again.resolve({ ...SETTINGS });
+    await waitFor(() => expect(textarea.readOnly).toBe(false));
+    expect(policyTextarea()).toBe(textarea);
+    expect(textarea).toHaveFocus();
+    await user.keyboard('x');
+    expectPolicy('draftx');
+    expect(writeButton('save-policy').isDisabled()).toBe(false);
+  });
+
+  it('a write in flight → the filter policy stays disabled, not read-only', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(SETTINGS);
+    vi.mocked(api.setSubscriptionSetting).mockReturnValue(new Promise(() => undefined));
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    choose('raw-message-delivery', 'true');
+    writeButton('save-raw-delivery').click();
+    await waitFor(() => expect(policyTextarea()).toBeDisabled());
+    expect(policyTextarea()?.readOnly).toBe(false);
+  });
+
+  it.each([
+    ['no saved queue', undefined, 'None', false],
+    ['a policy without a target', '{"other":1}', 'names no dead-letter queue', false],
+    ['a saved queue', redrive('audit'), queueArn('audit'), true],
+  ])('%s read again → the queue is said to be read only when there is one', async (_, policy, shown, spoken) => {
+    const again = heldReads({ ...SETTINGS, ...(policy === undefined ? {} : { RedrivePolicy: policy }) });
+    await openSettings();
+    await waitFor(() => expect(savedQueue()).toHaveTextContent(shown));
+    refreshSettings().click();
+    await waitFor(() => expectReadStatus('Loading subscription settings'));
+    expect(savedQueue()).toHaveTextContent(shown);
+    expect(savedQueue()?.textContent.includes('Reading the saved queue again')).toBe(spoken);
+    again.resolve({ ...SETTINGS });
+    await waitFor(() => expect(readStatus()).toBeNull());
+  });
+
+  it("the panel's read → its start and its end announced in a region of its own, each time", async () => {
+    const opened = hold<api.SubscriptionSettingsAttributes>();
+    const again = hold<api.SubscriptionSettingsAttributes>();
+    vi.mocked(api.getSubscriptionSettings)
+      .mockReturnValueOnce(opened.promise)
+      .mockReturnValueOnce(again.promise)
+      .mockRejectedValueOnce(notFound('GetSubscriptionAttributes'));
+    await openSettings();
+    const region = said();
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    await waitFor(() => expect(region?.textContent).toBe('Loading subscription settings'));
+    opened.resolve(SETTINGS);
+    await waitFor(() => expect(region?.textContent).toBe('Subscription settings loaded'));
+    refreshSettings().click();
+    await waitFor(() => expect(region?.textContent).toBe('Loading subscription settings'));
+    again.resolve({ ...SETTINGS });
+    await waitFor(() => expect(region?.textContent).toBe('Subscription settings loaded'));
+    refreshSettings().click();
+    await waitFor(() => expect(region?.textContent).toBe('The subscription settings could not be read'));
+    expect(said()).toBe(region);
+    expect(screen.queryByText('Topic refreshed')).toBeNull();
+  });
+
+  it('the topic\'s "Refresh" → "Topic refreshed" as before, while the panel says its own read is still going', async () => {
+    const again = heldReads(SETTINGS);
+    await openSettings();
+    await waitFor(() => expect(said()).toHaveTextContent('Subscription settings loaded'));
+    PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton()?.click();
+    await waitFor(() => expect(screen.getByText('Topic refreshed')).toBeInTheDocument());
+    expect(said()?.textContent).toBe('Loading subscription settings');
+    again.resolve({ ...SETTINGS });
+    await waitFor(() => expect(said()?.textContent).toBe('Subscription settings loaded'));
+    expect(screen.getByText('Topic refreshed')).toBeInTheDocument();
+  });
+});
