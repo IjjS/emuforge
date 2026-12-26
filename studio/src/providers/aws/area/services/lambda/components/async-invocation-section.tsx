@@ -4,13 +4,14 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import type { AsyncInvocationSettings } from '../api';
 import { EDIT_ASYNC_INVOCATION, MAXIMUM_EVENT_AGE, MAXIMUM_RETRY_ATTEMPTS } from '../async-invocation-form';
+import { useReportEditor } from '../configuration-drafts';
 import { useReadAgain, type useAsyncInvocation } from '../queries';
 import { AsyncInvocationDialog } from './async-invocation-dialog';
 import { AsyncInvocationFailure } from './async-invocation-failure';
@@ -19,17 +20,41 @@ interface AsyncInvocationSectionProps {
   name: string;
   connection: AreaConnection;
   ready: boolean;
+  /** Why the function cannot be changed while not `ready`. */
+  unavailableReason?: string | undefined;
   reading: ReturnType<typeof useAsyncInvocation>;
+  onEditorChange?: ((open: boolean) => void) | undefined;
+  /** Told the section's heading when its editor is dismissed without a save. */
+  onEditorDismiss?: ((heading: HTMLElement | null) => void) | undefined;
 }
 
-export function AsyncInvocationSection({ name, connection, ready, reading }: AsyncInvocationSectionProps) {
+const LOADING = 'Loading asynchronous invocation settings…';
+
+export function AsyncInvocationSection({
+  name,
+  connection,
+  ready,
+  unavailableReason,
+  reading,
+  onEditorChange,
+  onEditorDismiss,
+}: AsyncInvocationSectionProps) {
   const { settings, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
   const available =
     ready && connection.result?.kind === 'connected' && !loading && failure === undefined && settings !== undefined;
   const [initial, setInitial] = useState<AsyncInvocationSettings | null>();
+  useReportEditor(initial !== undefined, onEditorChange);
+  const heading = useRef<HTMLSpanElement>(null);
   const [unavailable, setUnavailable] = useState<Partial<Record<'put' | 'update', true>>>({});
   const editUnavailable = unavailable[settings === null ? 'put' : 'update'] === true;
+  const sectionReason = loading
+    ? LOADING
+    : failure === undefined
+      ? undefined
+      : failure.kind === 'not-implemented'
+        ? 'Not implemented by the emulator'
+        : 'Could not load asynchronous invocation settings.';
   const flash = usePageFlash();
   const reread = useReadAgain(endpoint, name, true);
 
@@ -51,12 +76,14 @@ export function AsyncInvocationSection({ name, connection, ready, reading }: Asy
             )
           }
         >
-          Asynchronous invocation
+          <span ref={heading} tabIndex={-1}>
+            Asynchronous invocation
+          </span>
         </Header>
       }
     >
       {loading ? (
-        <StatusIndicator type="loading">Loading asynchronous invocation settings…</StatusIndicator>
+        <StatusIndicator type="loading">{LOADING}</StatusIndicator>
       ) : failure !== undefined ? (
         <AsyncInvocationFailure failure={failure} endpoint={endpoint} onRetry={() => void refresh()} />
       ) : settings === null ? (
@@ -82,7 +109,12 @@ export function AsyncInvocationSection({ name, connection, ready, reading }: Asy
           name={name}
           endpoint={endpoint}
           available={available}
-          onClose={() => setInitial(undefined)}
+          unavailableReason={unavailableReason ?? sectionReason}
+          result={connection.result}
+          onClose={() => {
+            setInitial(undefined);
+            onEditorDismiss?.(heading.current);
+          }}
           onUnavailable={() =>
             setUnavailable((current) => ({ ...current, [initial === null ? 'put' : 'update']: true }))
           }
