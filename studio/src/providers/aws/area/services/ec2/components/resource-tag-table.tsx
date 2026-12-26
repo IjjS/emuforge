@@ -3,7 +3,7 @@ import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { holdsHiddenWhiteSpace, nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
@@ -25,10 +25,12 @@ interface ResourceTagTableProps {
   /** The resource, or the reason its tags cannot change. */
   target: TagTarget | string;
   description?: ReactNode;
+  /** The heading's text, for a page that brings it into view. */
+  headingRef?: Ref<HTMLSpanElement>;
   writes: ResourceTagWrites;
 }
 
-export function ResourceTagTable({ tags, target, description, writes }: ResourceTagTableProps) {
+export function ResourceTagTable({ tags, target, description, headingRef, writes }: ResourceTagTableProps) {
   const blocked = typeof target === 'string' ? target : undefined;
   const putReason = blocked ?? writes.unavailable('put');
   const deleteReason = blocked ?? writes.unavailable('delete');
@@ -90,7 +92,7 @@ export function ResourceTagTable({ tags, target, description, writes }: Resource
             </Button>
           }
         >
-          Tags
+          <span ref={headingRef}>Tags</span>
         </Header>
       }
       empty={

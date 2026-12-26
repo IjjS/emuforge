@@ -5,7 +5,7 @@ import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import TextFilter from '@cloudscape-design/components/text-filter';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { actionFailureItem, readFailureState, useAnnouncer } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
@@ -41,7 +41,7 @@ const KEY_PAIRS_PAGE_SIZE = 25;
 const SELECT_ONE = 'Select one key pair.';
 const NO_ID = 'To change tags, the key pair must have a key pair ID.';
 
-/** A name keeps room for 24 characters (`aws-area.md`, entry 4). */
+/** A name and a key pair ID keep room for 24 characters (`aws-area.md`, entry 4). */
 const NAME_MIN_WIDTH = '24ch';
 
 /** What tells a key pair from every other one, one made later under its name included. */
@@ -137,6 +137,13 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
     if (tagWrites.action !== undefined && tagWrites.action.target.id !== keyPair?.id) tagWrites.abandon();
   };
 
+  // The tags are under the table, out of view on a narrow screen. Only the developer's own choice makes a selection, so
+  // a reading that keeps it moves nothing.
+  const tagsHeading = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (selection !== undefined) tagsHeading.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [selection]);
+
   const handleRetry = useCallback(() => {
     refresh();
   }, [refresh]);
@@ -195,7 +202,12 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
       header: 'Fingerprint',
       cell: (row) => <ValueText kind="address" value={row.fingerprint} none={NONE} />,
     },
-    { id: 'id', header: 'Key pair ID', cell: (row) => <ValueText kind="name" value={row.id} none={NONE} /> },
+    {
+      id: 'id',
+      header: 'Key pair ID',
+      minWidth: NAME_MIN_WIDTH,
+      cell: (row) => <ValueText kind="name" value={row.id} none={NONE} />,
+    },
     {
       id: 'created',
       header: 'Created',
@@ -251,7 +263,9 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
         selectionType="single"
         selectedItems={selected === undefined ? [] : [selected]}
         onSelectionChange={({ detail }) => {
-          choose(detail.selectedItems[0]);
+          const [keyPair] = detail.selectedItems;
+          choose(keyPair);
+          if (keyPair !== undefined) announce(`Tags of ${nameIdentity(keyPair.name)} are shown below the table.`);
         }}
         ariaLabels={{
           selectionGroupLabel: 'Key pair selection',
@@ -282,7 +296,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
         header={
           <Header
             variant="awsui-h1-sticky"
-            description="Select a key pair to see its tags."
+            description={readable && rows.length > 0 ? 'Select a key pair to see its tags.' : undefined}
             counter={shown === undefined ? undefined : `(${String(shown.length)})`}
             actions={
               <SpaceBetween direction="horizontal" size="xs">
@@ -344,6 +358,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
               {selected.id === undefined && <>. {NO_ID}</>}
             </>
           }
+          headingRef={tagsHeading}
           writes={tagWrites}
         />
       )}

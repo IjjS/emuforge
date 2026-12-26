@@ -216,6 +216,15 @@ describe('the key pairs list', () => {
     expect(screen.getByRole('heading', { level: 1, name: /Key pairs/ })).toBeInTheDocument();
   });
 
+  it('the name and the key pair ID keep room to stand whole on one line', async () => {
+    vi.mocked(api.listKeyPairs).mockResolvedValue([keyPair('dev')]);
+    open();
+    await waitFor(() => expect(names()).toEqual(['dev']));
+    const minWidthOf = (name: string) => screen.getByRole<HTMLElement>('columnheader', { name }).style.minWidth;
+    expect(minWidthOf('Name')).toBe('24ch');
+    expect(minWidthOf('Key pair ID')).toBe('24ch');
+  });
+
   it('none → "No key pairs" with "Create key pair", which leads to the create address', async () => {
     vi.mocked(api.listKeyPairs).mockResolvedValue([]);
     const router = open();
@@ -526,6 +535,76 @@ describe('"Tags" of the selected key pair', () => {
     expect(putResourceTag).not.toHaveBeenCalled();
     expect(deleteResourceTag).not.toHaveBeenCalled();
   }
+
+  describe('brought to the developer who selects', () => {
+    const SELECT_HINT = 'Select a key pair to see its tags.';
+    const reveal = vi.fn<(this: HTMLElement, options?: unknown) => void>();
+    const said = () => [...document.querySelectorAll('.aws-area-announcer')].map(text).join(' ').trim();
+    let original: PropertyDescriptor | undefined;
+
+    beforeEach(() => {
+      reveal.mockReset();
+      original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: reveal });
+    });
+
+    afterEach(() => {
+      if (original === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+      else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    });
+
+    it('each selection → said by name, and the "Tags" heading scrolled only as far as needed', async () => {
+      listIs(tagged('dev'), withoutId('my  ops'));
+      open();
+      await screen.findByRole('radio', { name: 'dev' });
+      expect(said()).not.toContain('Tags of');
+      expect(reveal).not.toHaveBeenCalled();
+      for (const [at, name] of ['dev', 'my\\u0020\\u0020ops'].entries()) {
+        selectRow(name);
+        await waitFor(() => expect(said()).toContain(`Tags of ${name} are shown below the table.`));
+        expect(reveal).toHaveBeenCalledTimes(at + 1);
+        expect(reveal).toHaveBeenLastCalledWith({ block: 'nearest', inline: 'nearest' });
+        expect(screen.getByRole('heading', { name: 'Tags' })).toContainElement(reveal.mock.contexts[at] ?? null);
+      }
+    });
+
+    it('the list read again → the selection kept, or ended, without moving the page', async () => {
+      listIs(tagged('dev'), tagged('ops'));
+      await choose('dev');
+      expect(reveal).toHaveBeenCalledOnce();
+      await reread(tagged('ops'), tagged('dev'), tagged('new'));
+      expect(screen.getByRole('radio', { name: 'dev' })).toBeChecked();
+      await reread(tagged('ops'));
+      expect(tags()).toBeNull();
+      expect(reveal).toHaveBeenCalledOnce();
+    });
+
+    it('the hint to select one → only while the table has a key pair to select', async () => {
+      listIs();
+      open();
+      await waitFor(() => expect(text(document.body)).toContain('No key pairs'));
+      expect(screen.queryByText(SELECT_HINT)).toBeNull();
+      await reread(tagged('dev'));
+      expect(screen.getByText(SELECT_HINT)).toBeInTheDocument();
+      typeFilter('zzz');
+      await waitFor(() => expect(text(document.body)).toContain('No key pairs match'));
+      expect(screen.queryByText(SELECT_HINT)).toBeNull();
+      typeFilter('');
+      expect(await screen.findByText(SELECT_HINT)).toBeInTheDocument();
+      connection.change(notStartedResult());
+      await waitFor(() => expect(text(document.body)).toContain('The key pair list could not be read.'));
+      expect(screen.queryByText(SELECT_HINT)).toBeNull();
+    });
+
+    it('a list that cannot be read → no hint to select one', async () => {
+      vi.mocked(api.listKeyPairs).mockRejectedValue(
+        new RequestError({ kind: 'access-denied', operation: 'DescribeKeyPairs', message: 'no' }),
+      );
+      open();
+      await waitFor(() => expect(text(document.body)).toContain('Access denied'));
+      expect(screen.queryByText(SELECT_HINT)).toBeNull();
+    });
+  });
 
   it('a key pair without an ID → its tags with why they cannot change, and no action opens', async () => {
     listIs(withoutId('dev'));
