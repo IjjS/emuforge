@@ -20,6 +20,7 @@ import { HeldFailure } from './held-failure';
 import {
   chooseIpFamily,
   chooseVpc,
+  egressChoices,
   GROUP_RULE,
   networkModel,
   replacementErrors,
@@ -33,7 +34,6 @@ import {
 
 type NetworkSectionProps = SectionProps<NetworkDraft, NetworkField>;
 
-const EGRESS_MODES = ['AWS_MANAGED', 'CUSTOMER_ROUTED', 'CUSTOMER_ISOLATED'] as const;
 const IP_FAMILIES = ['ipv4', 'ipv6'] as const;
 const CIDR_LIST: ChoiceOption = {
   value: 'list',
@@ -285,9 +285,6 @@ export function NetworkFields(props: NetworkSectionProps) {
   const start = networkModel.initial(subject);
   const creating = subject.mode === 'create';
   const unset = (startValue: string) => (creating ? [EMULATOR_DEFAULT] : startValue === '' ? [NOT_RETURNED] : []);
-  const egressModes = EGRESS_MODES.filter(
-    (mode) => !(start.egressMode === 'CUSTOMER_ROUTED' && mode === 'AWS_MANAGED'),
-  );
 
   return (
     <Fields disabled={disabled}>
@@ -334,7 +331,10 @@ export function NetworkFields(props: NetworkSectionProps) {
       <FixedField
         label="Control plane egress mode"
         constraint="You cannot switch directly from CUSTOMER_ROUTED to AWS_MANAGED."
-        options={[...unset(start.egressMode), ...egressModes.map((mode) => literalOption(mode, 'egress mode'))]}
+        options={[
+          ...unset(start.egressMode),
+          ...egressChoices(start).map((mode) => literalOption(mode, 'egress mode')),
+        ]}
         value={draft.egressMode}
         disabled={disabled}
         onChange={(egressMode) => onChange((current) => ({ ...current, egressMode }))}

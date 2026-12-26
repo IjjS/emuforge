@@ -3,6 +3,7 @@ import type { ControlPlaneEgressModeType, IpFamily } from '@aws-sdk/client-eks';
 import type { RoleChoice } from '../../../components/role-choices';
 import type { SecurityGroupChoice } from '../../../components/security-group-choices';
 import type { SubnetChoice, VpcChoice } from '../../../lib/ec2-network-choices';
+import { EGRESS_MODES, nextEgressModes } from '../api';
 import type { EditorSubject, FieldErrors, SectionModel } from '../contracts';
 
 /** A choice between true, false and leaving the member out (`''`). */
@@ -93,6 +94,14 @@ export function chooseVpc(draft: NetworkDraft, vpc: VpcChoice): NetworkDraft {
 /** An IPv6 cluster takes no IPv4 service range, so choosing IPv6 removes it. */
 export function chooseIpFamily(draft: NetworkDraft, ipFamily: NetworkDraft['ipFamily']): NetworkDraft {
   return { ...draft, ipFamily, serviceCidr: ipFamily === 'ipv6' ? '' : draft.serviceCidr };
+}
+
+const movesFrom = ({ egressMode }: NetworkDraft) => nextEgressModes(egressMode === '' ? undefined : egressMode);
+
+/** The mode the cluster started with, which restores it, and those it can move to. */
+export function egressChoices(start: NetworkDraft): readonly ControlPlaneEgressModeType[] {
+  const moves = movesFrom(start);
+  return EGRESS_MODES.filter((mode) => mode === start.egressMode || moves.includes(mode));
 }
 
 /** Public access is on and private access off where the request leaves them out. */
@@ -200,7 +209,7 @@ export const networkModel: SectionModel<NetworkDraft, NetworkField> = {
   createFragment,
   updateFragment,
   confirmations: (start, draft) =>
-    draft.egressMode === 'CUSTOMER_ROUTED' && start.egressMode !== 'CUSTOMER_ROUTED'
+    draft.egressMode === 'CUSTOMER_ROUTED' && movesFrom(start).includes(draft.egressMode)
       ? [{ kind: 'customer-routed-egress' }]
       : [],
 };

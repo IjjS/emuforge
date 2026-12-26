@@ -528,6 +528,11 @@ describe('egress and IP settings', () => {
     await choose('Control plane egress mode', 'CUSTOMER_ISOLATED');
     expect(page.update()).toEqual({ resourcesVpcConfig: { controlPlaneEgressMode: 'CUSTOMER_ISOLATED' } });
     expect(page.confirmations()).toEqual([]);
+
+    await choose('Control plane egress mode', 'CUSTOMER_ROUTED');
+    expect(page.changed()).toBe(false);
+    expect(page.update()).toEqual({});
+    expect(page.confirmations()).toEqual([]);
   });
 });
 
