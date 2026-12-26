@@ -348,6 +348,7 @@ export function QueueListPage({ connection }: { connection: AreaConnection }) {
     {
       id: 'deadLetterQueue',
       header: 'Dead-letter queue',
+      minWidth: NAME_MIN_WIDTH,
       cell: (row) =>
         value(row, ({ settings }) =>
           settings.redrivePolicy === undefined ? NONE : queueLink(settings.redrivePolicy.deadLetterQueue),
@@ -356,6 +357,7 @@ export function QueueListPage({ connection }: { connection: AreaConnection }) {
     {
       id: 'deadLetterQueueFor',
       header: 'Dead-letter queue for',
+      minWidth: NAME_MIN_WIDTH,
       cell: (row) =>
         value(row, ({ sources }) =>
           sources.length === 0 ? (
