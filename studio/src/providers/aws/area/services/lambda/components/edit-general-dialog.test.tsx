@@ -288,6 +288,34 @@ describe('the dialog "Edit general configuration"', () => {
     expect(changes()).toEqual([]);
   });
 
+  it.each([
+    ['Memory (MB)', '127', 'Enter a whole number from 128 to 10240.'],
+    ['Timeout (seconds)', '901', 'Enter a whole number from 1 to 900.'],
+  ])('refuses %s alone at its field and sends nothing', async (label, value, message) => {
+    renderDialog();
+    const dialog = await openDialog();
+    type(dialog, label, value);
+    fireEvent.click(button(dialog, 'Save'));
+    expect(errorOf(dialog, label)).toBe(message);
+    expect(control(dialog, label)).toHaveFocus();
+    expect(changes()).toEqual([]);
+  });
+
+  it('sends no member for fields edited and restored, comparing the numbers by value', async () => {
+    renderDialog();
+    const dialog = await openDialog();
+    for (const [label, edited, restored] of [
+      ['Description', 'second', 'first'],
+      ['Memory (MB)', '256', '0128'],
+      ['Timeout (seconds)', '15', ' 3 '],
+    ] as const) {
+      type(dialog, label, edited);
+      type(dialog, label, restored);
+    }
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes().map(({ input }) => input)).toEqual([{}]);
+  });
+
   it('"Save": one request with description, memory and timeout only; answered: closes, the Flashbar, focus on "Edit"', async () => {
     renderDialog();
     const dialog = await openDialog();
@@ -434,7 +462,7 @@ describe('storage, role and network', () => {
     expect(button(dialog, 'Remove subnet-a')).toBeVisible();
     expect(button(dialog, 'Remove sg-a')).toBeVisible();
     fireEvent.click(button(dialog, 'Save'));
-    expect(changes()[0]?.input).toEqual({ description: 'first', memorySize: 128, timeout: 3 });
+    expect(changes().map(({ input }) => input)).toEqual([{}]);
   });
 
   it.each(['511', '10241'])('refuses storage %s in the field', async (size) => {
@@ -451,7 +479,7 @@ describe('storage, role and network', () => {
     const dialog = await openDialog();
     type(dialog, 'Ephemeral storage', '2048');
     fireEvent.click(button(dialog, 'Save'));
-    expect(changes()[0]?.input).toEqual({ description: 'first', memorySize: 128, timeout: 3, ephemeralStorage: 2048 });
+    expect(changes()[0]?.input).toEqual({ ephemeralStorage: 2048 });
   });
 
   it('chooses a role from roles trusting Lambda and sends its ARN', async () => {
@@ -463,7 +491,35 @@ describe('storage, role and network', () => {
     expect(picker.findDropdown().findOptionByValue(roleArn('other'))).toBeNull();
     picker.selectOptionByValue(roleArn('next'));
     fireEvent.click(button(dialog, 'Save'));
-    expect(changes()[0]?.input.role).toBe(roleArn('next'));
+    expect(changes()[0]?.input).toEqual({ role: roleArn('next') });
+  });
+
+  it('sends only the role and description when both change', async () => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    const picker = executionRole(dialog);
+    picker.openDropdown();
+    await waitFor(() => expect(picker.findDropdown().findOptionByValue(roleArn('next'))).not.toBeNull());
+    picker.selectOptionByValue(roleArn('next'));
+    type(dialog, 'Description', 'second');
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes().map(({ input }) => input)).toEqual([{ role: roleArn('next'), description: 'second' }]);
+  });
+
+  it('sends only storage, network and timeout when those change', async () => {
+    renderDialog({ fn: CONFIGURED });
+    const dialog = await openDialog();
+    type(dialog, 'Ephemeral storage', '2048');
+    type(dialog, 'Timeout (seconds)', '15');
+    await selectSubnet(dialog, 'subnet-b');
+    fireEvent.click(button(dialog, 'Save'));
+    expect(changes().map(({ input }) => input)).toEqual([
+      {
+        ephemeralStorage: 2048,
+        timeout: 15,
+        vpcConfig: { subnetIds: ['subnet-a', 'subnet-b'], securityGroupIds: ['sg-a'] },
+      },
+    ]);
   });
 
   it('holds a role that the list lacks and leaves it out of the save', async () => {
@@ -550,7 +606,7 @@ describe('storage, role and network', () => {
     remove(dialog, 'sg-a');
     remove(dialog, 'subnet-a');
     fireEvent.click(button(dialog, 'Save'));
-    expect(changes()[0]?.input.vpcConfig).toEqual({ subnetIds: [], securityGroupIds: [] });
+    expect(changes()[0]?.input).toEqual({ vpcConfig: { subnetIds: [], securityGroupIds: [] } });
   });
 
   it.each([false, true])('requires a group for subnets only when the network changes (%s)', async (changed) => {
@@ -564,7 +620,7 @@ describe('storage, role and network', () => {
       expect(changes()).toEqual([]);
     } else {
       expect(errorOf(dialog, 'Security groups')).toBe('');
-      expect(changes()[0]?.input).toEqual({ description: 'first', memorySize: 256, timeout: 3 });
+      expect(changes()[0]?.input).toEqual({ memorySize: 256 });
     }
   });
 

@@ -36,6 +36,7 @@ import { PermissionsTab } from '../components/permissions-tab';
 import { quoting } from '../components/quoting';
 import { INVOKE_TARGET_RESET, InvocationResult, TestTab, type TestTabProps } from '../components/test-tab';
 import { VersionsTab, type VersionsTabProps } from '../components/versions-tab';
+import { useConfigurationDrafts } from '../configuration-drafts';
 import { useEventSources } from '../event-source-queries';
 import { FUNCTIONS_PATH, functionTabHref, releaseSuccessText, TAB_PARAMETER, tabOf } from '../format';
 import { invocationAnnouncement, invokeOutcome } from '../invoke-result';
@@ -64,6 +65,9 @@ import { useReleaseMutation, useReleaseReadings } from '../version-queries';
 const REFRESHED = 'Function refreshed';
 const READY = 'Function ready';
 const NO_DELETE_TARGETS: readonly string[] = [];
+const RECONNECT_TO_VERIFY = 'Reconnect to verify this function.';
+const WAIT_FOR_CHECK = 'Wait for a new connection check.';
+const WAIT_FOR_DETAILS = 'Wait for current function details.';
 const ALIAS_CONFIRMATION_INTERRUPTED =
   'The Delete alias confirmation closed. After verification, reopen it from the actions menu in the alias row.';
 
@@ -81,6 +85,10 @@ interface FunctionTabsProps {
   concurrency: ConfigurationTabProps['concurrency'];
   asyncInvocation: ConfigurationTabProps['asyncInvocation'];
   sessionScope: string;
+  draftScope: string;
+  onEditorChange: ConfigurationTabProps['onEditorChange'];
+  onEditorDismiss: ConfigurationTabProps['onEditorDismiss'];
+  unverifiedReason: string | undefined;
   testScope: string;
   test: Omit<TestTabProps, 'functionName' | 'connection' | 'versions' | 'aliases'>;
   releases: Pick<VersionsTabProps, 'versions' | 'aliases' | 'mutation' | 'onAliasConfirmationChange'>;
@@ -109,6 +117,10 @@ function FunctionTabs({
   concurrency,
   asyncInvocation,
   sessionScope,
+  draftScope,
+  onEditorChange,
+  onEditorDismiss,
+  unverifiedReason,
   testScope,
   test,
   releases,
@@ -177,17 +189,21 @@ function FunctionTabs({
       href: functionTabHref(name, 'configuration'),
       content: (
         <ConfigurationTab
-          key={JSON.stringify([sessionScope, fn.arn])}
+          key={JSON.stringify([draftScope, fn.arn])}
           fn={fn}
           name={name}
           connection={connection}
           ready={ready}
           verified={test.verified}
+          unverifiedReason={unverifiedReason}
           urlChanges={urlChanges}
           layerChanges={layerChanges}
           tags={tags}
           concurrency={concurrency}
           asyncInvocation={asyncInvocation}
+          session={sessionScope}
+          onEditorChange={onEditorChange}
+          onEditorDismiss={onEditorDismiss}
         />
       ),
     },
@@ -309,18 +325,32 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
   const [announcement, announce] = useAnnouncer();
   const result = connection.result;
   const connected = result?.kind === 'connected';
+  const emulatorIdentity = connected ? JSON.stringify([result.emulator.endpoint, result.target]) : undefined;
   const reading = useFunctionReading({
     endpoint: connection.engineOrigin,
     name,
     connected,
     disconnected: connection.result !== undefined && connection.result.kind !== 'connected',
-    emulatorIdentity: connected ? JSON.stringify([result.emulator.endpoint, result.target]) : undefined,
+    emulatorIdentity,
     revalidateOnReconnect: true,
   });
   const { read, failure, refresh } = reading;
   const fn = read?.found === true ? read.function : undefined;
   const functionScope = JSON.stringify([connection.engineOrigin, name]);
   const sessionScope = JSON.stringify([functionScope, reading.session]);
+  const {
+    scope: draftScope,
+    editorOpen,
+    setEditorOpen,
+    heldFunction,
+  } = useConfigurationDrafts({
+    functionScope,
+    result,
+    emulatorIdentity,
+    active: active === 'configuration',
+    read,
+    failure,
+  });
   const [network, setNetwork] = useState(() => ({
     online: navigator.onLine,
     revision: 0,
@@ -631,19 +661,19 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     networkNotice = {
       type: 'warning',
       header: 'Browser is offline',
-      detail: 'Reconnect to verify this function.',
+      detail: RECONNECT_TO_VERIFY,
     };
   } else if (!freshHealth) {
     networkNotice = {
       type: 'info',
       header: 'Rechecking the emulator connection',
-      detail: 'Wait for a new connection check.',
+      detail: WAIT_FOR_CHECK,
     };
   } else if (reconnect !== undefined && connected && !verified && read === undefined && failure === undefined) {
     networkNotice = {
       type: 'info',
       header: 'Verifying the function',
-      detail: 'Wait for current function details.',
+      detail: WAIT_FOR_DETAILS,
     };
   } else if (reopeningRequired && canDelete) {
     networkNotice = {
@@ -688,6 +718,40 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
       refreshButton.current?.focus();
     }
   });
+  const editorWasOpen = useRef(false);
+  const dismissedSection = useRef<HTMLElement | null>(null);
+  const focusedSection = useRef<HTMLElement | null>(null);
+  const handleEditorDismiss = useCallback((heading: HTMLElement | null) => {
+    dismissedSection.current = heading;
+  }, []);
+  useLayoutEffect(() => {
+    // The dialog has already given focus back where it can. In an outage the button that opened it is disabled or gone.
+    // A dismissal then stays at its section, while that is on the page.
+    if (
+      editorWasOpen.current &&
+      !editorOpen &&
+      (fn === undefined || active === 'configuration') &&
+      document.activeElement === document.body
+    ) {
+      if (dismissedSection.current?.isConnected) {
+        dismissedSection.current.focus();
+        focusedSection.current = dismissedSection.current;
+      } else {
+        refreshButton.current?.focus();
+      }
+    }
+    if (!editorOpen) dismissedSection.current = null;
+    editorWasOpen.current = editorOpen;
+  }, [active, editorOpen, fn]);
+  useLayoutEffect(() => {
+    // Recovery reads the function again and can take the focused section off the page.
+    const heading = focusedSection.current;
+    if (heading === null || document.activeElement === heading) return;
+    focusedSection.current = null;
+    if (!heading.isConnected && document.activeElement === document.body) {
+      refreshButton.current?.focus();
+    }
+  });
   const handleFocusedDismissal = useCallback(() => {
     dismissedWithFocus.current = true;
   }, []);
@@ -709,7 +773,9 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     [flash],
   );
   const status = fn === undefined ? undefined : functionStatus(fn);
-  const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'function');
+  // An open editor stays through an unanswered engine. The failure is shown once it is dismissed.
+  const failureState =
+    failure === undefined || heldFunction !== undefined ? undefined : readFailureState(failure, connection, 'function');
 
   // Kept from the previous render, as React's own pattern for it, so each change is announced once, in the render
   // that first shows it. What one render has to say is said as one announcement, since a newer one replaces it.
@@ -808,7 +874,23 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     }
   };
 
-  const displayedFunction = fn ?? reconnectingFunction;
+  // Why an open editor cannot be submitted. A connected check alone does not verify the function.
+  let unverifiedReason: string | undefined;
+  if (!verified) {
+    if (result?.kind === 'engine-unreachable' && connection.engineOrigin !== undefined) {
+      unverifiedReason = `The EmuForge engine at ${connection.engineOrigin} is not answering`;
+    } else if (!network.online) {
+      unverifiedReason = RECONNECT_TO_VERIFY;
+    } else if (!connected || !freshHealth) {
+      unverifiedReason = WAIT_FOR_CHECK;
+    } else if (failure !== undefined) {
+      unverifiedReason = readFailureState(failure, connection, 'function').firstText;
+    } else {
+      unverifiedReason = WAIT_FOR_DETAILS;
+    }
+  }
+
+  const displayedFunction = fn ?? reconnectingFunction ?? heldFunction;
   let content;
   if (failureState !== undefined) {
     content = (
@@ -849,10 +931,14 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
             rememberPickerRefusal,
             submit: submitLayers,
           }}
-          tags={reconnectingFunction === undefined ? tags : { ...tags, loading: true }}
+          tags={fn === undefined ? { ...tags, loading: true } : tags}
           concurrency={concurrency}
           asyncInvocation={asyncInvocation}
           sessionScope={sessionScope}
+          draftScope={draftScope}
+          onEditorChange={setEditorOpen}
+          onEditorDismiss={handleEditorDismiss}
+          unverifiedReason={unverifiedReason}
           testScope={verificationScope}
           test={{
             invoke,

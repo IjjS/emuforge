@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|lambda.general-configuration|stale-save
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/services/lambda/components/edit-general-dialog.test.tsx studio-unit:src/providers/aws/area/services/lambda/pages/function-tags-role.test.tsx studio.lambda-request-general-description studio.lambda-request-general-memory studio.lambda-request-general-timeout studio.lambda-request-general-description-memory studio.lambda-request-general-description-timeout studio.lambda-request-general-memory-timeout studio.lambda-request-general-unchanged studio.lambda-request-general-storage
 Issue-Commit: c53d7e12f9da5a1826a2b81e3372ecc59fc108ca
 
 # Prevent Lambda General configuration from overwriting external changes after reconnect

@@ -847,8 +847,11 @@ export interface ChangeCallbacks {
 
 /** A change of a function (an upload, a "Save"): one request at a time, and its failure as the area words it. */
 export interface FunctionChange<Input> {
-  /** Sends the change; a call while one is in flight sends nothing. */
-  mutate: (input: Input, callbacks?: ChangeCallbacks) => void;
+  /**
+   * Sends the change; a call while one is in flight sends nothing. With `isCurrent`, a change held back before it is
+   * sent fails instead once the browser's connection has changed or `isCurrent` gives false.
+   */
+  mutate: (input: Input, callbacks?: ChangeCallbacks, isCurrent?: () => boolean) => void;
   /** The change is in flight. */
   isPending: boolean;
   /** Why the last change failed; `undefined` while none did, while one is in flight, or after `reset`. */
@@ -910,14 +913,17 @@ function useFunctionChange<Input>(
   });
   const { mutate: run, isPending, error, reset } = mutation;
   const mutate = useCallback(
-    (input: Input, callbacks?: ChangeCallbacks) => {
+    (input: Input, callbacks?: ChangeCallbacks, isCurrent?: () => boolean) => {
       if (isPending) {
         return;
       }
       const controller = nextController();
       const { signal } = controller;
-      // Bind at activation, before TanStack Query can pause the URL submission.
-      const disposeAuthorization = changesUrl ? bindAwsMutationAuthorization(controller) : undefined;
+      // Bind at activation, before TanStack Query can pause the submission.
+      const disposeAuthorization =
+        changesUrl || isCurrent !== undefined
+          ? bindAwsMutationAuthorization(controller, isCurrent && { isEmulatorCurrent: isCurrent })
+          : undefined;
       run(
         { input, signal, disposeAuthorization },
         {

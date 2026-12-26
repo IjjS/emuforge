@@ -12,6 +12,7 @@ import { actionFailureItem } from '../../../components/failure-states';
 import type { RoleChoice } from '../../../components/role-choices';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
+import { useSubmissionCheck } from '../configuration-drafts';
 import {
   checkDescription,
   checkEphemeralStorage,
@@ -33,15 +34,24 @@ function numberText(value: number | undefined): string {
   return value === undefined ? '' : String(value);
 }
 
+export interface EditGeneralDialogProps extends EditDialogProps {
+  /** Why "Save" is unavailable while not `ready`. */
+  unavailableReason?: string | undefined;
+  /** The connection session a submission belongs to. */
+  session?: string | undefined;
+}
+
 /** The dialog "Edit general configuration". */
 export function EditGeneralDialog({
   fn,
   name,
   engineOrigin,
   ready,
+  unavailableReason = NOT_READY,
+  session,
   onClose,
   connection = { engineOrigin, result: undefined },
-}: EditDialogProps) {
+}: EditGeneralDialogProps) {
   const [starting] = useState(() => ({
     description: fn.description ?? '',
     memory: fn.memorySize,
@@ -78,6 +88,7 @@ export function EditGeneralDialog({
   const flash = usePageFlash();
   const update = useUpdateFunctionConfiguration(engineOrigin, name);
   const pending = update.isPending;
+  const checkSubmission = useSubmissionCheck(ready, session);
 
   useEffect(() => {
     if (failure !== undefined) {
@@ -96,36 +107,28 @@ export function EditGeneralDialog({
       return;
     }
     const roleChanged = role?.arn !== undefined && role.arn !== startingRole;
-    const checkedDescription =
-      !roleChanged || description !== starting.description
-        ? checkDescription(description)
-        : { value: starting.description, error: undefined };
-    const checkedMemory =
-      !roleChanged || memory !== numberText(starting.memory)
-        ? checkMemory(memory)
-        : { value: starting.memory, error: undefined };
-    const checkedTimeout =
-      !roleChanged || timeout !== numberText(starting.timeout)
-        ? checkTimeout(timeout)
-        : { value: starting.timeout, error: undefined };
+    // Only what was typed over is checked and sent, so a save leaves what changed outside this dialog as it is.
+    const checkedDescription = description === starting.description ? undefined : checkDescription(description);
+    const checkedMemory = memory === numberText(starting.memory) ? undefined : checkMemory(memory);
+    const checkedTimeout = timeout === numberText(starting.timeout) ? undefined : checkTimeout(timeout);
     const checkedStorage = storage === numberText(startingStorage) ? undefined : checkEphemeralStorage(storage);
     const missingGroups = networkChanged && network.subnets.length > 0 && network.securityGroups.length === 0;
     setGroupError(missingGroups ? 'Choose at least one security group for the subnets.' : undefined);
     setErrors({
-      ...(checkedDescription.error !== undefined && { description: checkedDescription.error }),
-      ...(checkedMemory.error !== undefined && { memory: checkedMemory.error }),
-      ...(checkedTimeout.error !== undefined && { timeout: checkedTimeout.error }),
+      ...(checkedDescription?.error !== undefined && { description: checkedDescription.error }),
+      ...(checkedMemory?.error !== undefined && { memory: checkedMemory.error }),
+      ...(checkedTimeout?.error !== undefined && { timeout: checkedTimeout.error }),
       ...(checkedStorage?.error !== undefined && { storage: checkedStorage.error }),
     });
-    if (checkedDescription.error !== undefined) {
+    if (checkedDescription?.error !== undefined) {
       descriptionRef.current?.focus();
       return;
     }
-    if (checkedMemory.error !== undefined) {
+    if (checkedMemory?.error !== undefined) {
       memoryRef.current?.focus();
       return;
     }
-    if (checkedTimeout.error !== undefined) {
+    if (checkedTimeout?.error !== undefined) {
       timeoutRef.current?.focus();
       return;
     }
@@ -140,14 +143,11 @@ export function EditGeneralDialog({
     setFailure(undefined);
     update.mutate(
       {
-        ...(checkedDescription.value !== undefined &&
-          (!roleChanged || checkedDescription.value !== starting.description) && {
-            description: checkedDescription.value,
-          }),
-        ...(checkedMemory.value !== undefined &&
-          (!roleChanged || checkedMemory.value !== starting.memory) && { memorySize: checkedMemory.value }),
-        ...(checkedTimeout.value !== undefined &&
-          (!roleChanged || checkedTimeout.value !== starting.timeout) && { timeout: checkedTimeout.value }),
+        ...(checkedDescription?.value !== undefined && { description: checkedDescription.value }),
+        ...(checkedMemory?.value !== undefined &&
+          checkedMemory.value !== starting.memory && { memorySize: checkedMemory.value }),
+        ...(checkedTimeout?.value !== undefined &&
+          checkedTimeout.value !== starting.timeout && { timeout: checkedTimeout.value }),
         ...(checkedStorage?.value !== undefined &&
           checkedStorage.value !== startingStorage && { ephemeralStorage: checkedStorage.value }),
         ...(roleChanged && { role: role.arn }),
@@ -167,6 +167,7 @@ export function EditGeneralDialog({
           setFailure(actionFailureItem(failed, failed.operation, engineOrigin));
         },
       },
+      checkSubmission(),
     );
   };
 
@@ -186,7 +187,7 @@ export function EditGeneralDialog({
             <Button
               variant="primary"
               disabled={!ready}
-              disabledReason={NOT_READY}
+              disabledReason={unavailableReason}
               loading={pending}
               loadingText="Saving"
               onClick={handleSave}
