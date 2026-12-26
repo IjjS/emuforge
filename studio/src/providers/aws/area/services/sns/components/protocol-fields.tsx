@@ -246,7 +246,12 @@ export function StreamFields({ engineOrigin, connection, value, onChange, errors
     <SpaceBetween size="l">
       <HeldField<HeldStream>
         label="Delivery stream"
-        source={deliveryStreamChoices(engineOrigin)}
+        source={deliveryStreamChoices(engineOrigin, (name) => {
+          // The stream chosen may be gone: it is not subscribed until a list gives it again. The role stands.
+          if (name === stream?.name) {
+            onChange({ protocol: 'firehose', stream: undefined, role });
+          }
+        })}
         connection={connection}
         things="delivery streams"
         placeholder="Choose a delivery stream"

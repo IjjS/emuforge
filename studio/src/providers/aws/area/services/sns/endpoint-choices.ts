@@ -184,8 +184,13 @@ export function platformEndpointChoices(
 /**
  * The delivery streams, a page of `ListDeliveryStreams` at a time, each described for its ARN, its type and its status.
  * A stream that cannot be described fails its page: no stream is offered without the ARN `Subscribe` needs.
+ * `onUndescribed` is told each such stream's name before the page fails, so a form does not keep it as its choice; a
+ * read that was ended (the list closed) says nothing of a stream.
  */
-export function deliveryStreamChoices(endpoint: string | undefined): ChoiceSource<HeldStream> {
+export function deliveryStreamChoices(
+  endpoint: string | undefined,
+  onUndescribed?: (name: string) => void,
+): ChoiceSource<HeldStream> {
   return {
     key: [...KEY, 'streams'],
     endpoint,
@@ -193,7 +198,19 @@ export function deliveryStreamChoices(endpoint: string | undefined): ChoiceSourc
     readAgainOnOpen: true,
     read: async (at, _text, token, signal) => {
       const page = await listDeliveryStreams(at, token, signal);
-      const described = await Promise.all(page.names.map((name) => describeDeliveryStream(at, name, signal)));
+      const descriptions = page.names.map(async (name) => {
+        try {
+          return await describeDeliveryStream(at, name, signal);
+        } catch (error) {
+          if (!signal.aborted) {
+            onUndescribed?.(name);
+          }
+          throw error;
+        }
+      });
+      // Every description has answered before the page fails, so no stream's failure comes after the list's.
+      await Promise.allSettled(descriptions);
+      const described = await Promise.all(descriptions);
       const items = described.flatMap((stream): HeldStream[] =>
         stream.arn === undefined ? [] : [{ ...stream, arn: stream.arn }],
       );
