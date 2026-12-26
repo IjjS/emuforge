@@ -19,11 +19,13 @@ import {
   platformApplicationChoices,
   platformEndpointChoices,
   streamChoiceAfter,
+  UNVERIFIED_STREAM,
   type EndpointChoice,
   type EndpointErrors,
   type HeldStream,
   type StreamChoice,
 } from '../endpoint-choices';
+import { notImplementedReason } from '../format';
 
 // S4's endpoint for the protocols besides a queue and a function (issue 546, R2): an address typed for email, HTTP and
 // SMS, a platform application then one of its endpoints, a delivery stream with the role the subscription delivers with.
@@ -93,12 +95,15 @@ interface HeldFieldProps<T> {
   chosenArn?: string | undefined;
   onChange: (choice: T) => void;
   errorText: string | undefined;
+  /** What is to be seen to in the choice made, before any check; the error takes its place. */
+  warningText?: string | undefined;
   selectRef: Ref<SelectProps.Ref>;
 }
 
 /**
  * A field of one resource the emulator holds. Once the emulator answers 501 for an operation of its list the field is
- * unavailable and names that operation, since asking again gives the same answer.
+ * unavailable and names that operation, since asking again gives the same answer; its error then says that alone, as
+ * nothing can be chosen or read again.
  */
 function HeldField<T>({
   label,
@@ -112,6 +117,7 @@ function HeldField<T>({
   chosenArn,
   onChange,
   errorText,
+  warningText,
   selectRef,
 }: HeldFieldProps<T>) {
   const [unavailable, setUnavailable] = useState<string>();
@@ -139,7 +145,8 @@ function HeldField<T>({
       label={label}
       description={description}
       constraintText={chosenArn === undefined ? undefined : <ValueText kind="address" value={chosenArn} />}
-      errorText={errorText}
+      errorText={errorText === undefined || unavailable === undefined ? errorText : notImplementedReason(unavailable)}
+      warningText={unavailable === undefined ? warningText : undefined}
     >
       {unavailable === undefined ? (
         <ChoiceSelect<T>
@@ -259,6 +266,7 @@ export function StreamFields({ engineOrigin, connection, value, onChange, errors
         placeholder="Choose a delivery stream"
         value={stream}
         errorText={errors?.endpoint}
+        warningText={choice.unverified === true ? UNVERIFIED_STREAM : undefined}
         selectRef={streamRef}
         onChange={(next) => {
           onChange({ protocol: 'firehose', stream: next, role });

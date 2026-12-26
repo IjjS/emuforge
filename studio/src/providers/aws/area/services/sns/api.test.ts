@@ -581,6 +581,11 @@ describe('what a subscription can name', () => {
     ]);
   });
 
+  it('delivery streams: a page without a name that says more follow is not the end of the list', async () => {
+    engine.on('ListDeliveryStreams', () => sqsOk({ DeliveryStreamNames: [], HasMoreDeliveryStreams: true }));
+    expect(await listDeliveryStreams(endpoint, undefined, signal())).toEqual({ names: [], unfinished: true });
+  });
+
   it('a delivery stream described: its ARN, type and status', async () => {
     const arn = 'arn:aws:firehose:us-east-1:000000000000:deliverystream/held';
     engine.on('DescribeDeliveryStream', () =>

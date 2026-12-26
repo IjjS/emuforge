@@ -844,6 +844,126 @@ describe('a delivery stream and its role', () => {
     expect(late).toHaveLength(2);
     expect(chosen).toBe(before);
   });
+
+  describe('the list read again without the chosen stream (critique r10, P3 1)', () => {
+    /** The streams by page, each page by the name it starts after; `''` for the first. */
+    let pages: Map<string, () => Reply>;
+
+    /** "deliver" and "held" chosen, "held" from the only page; the pages are then the case's. */
+    async function chooseBoth() {
+      pages = new Map([['', () => streamsPage(['held'])]]);
+      answers.set('ListDeliveryStreams', ({ ExclusiveStartDeliveryStreamName: start }) => {
+        const page = pages.get(typeof start === 'string' ? start : '');
+        return page === undefined ? refusal('ListDeliveryStreams', 400, 'NoSuchPage', String(start)) : page();
+      });
+      answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) => streamDescribed(String(DeliveryStreamName)));
+      answers.set('ListRoles', () => rolesPage([{ name: 'deliver', trusts: 'sns.amazonaws.com' }]));
+      render(tree('firehose', false));
+      await pick(ROLE, roleArn('deliver'));
+      await pick(STREAM, streamArn('held'));
+      sent = [];
+    }
+
+    const kept = { stream: { arn: streamArn('held') }, role: { arn: roleArn('deliver') } };
+
+    it('kept while pages remain or one fails; dropped once "Retry" reads the last page, the role kept', async () => {
+      await chooseBoth();
+      pages.set('', () => streamsPage(['alpha', 'beta'], true));
+      pages.set('beta', () => refusal('ListDeliveryStreams', 400, 'InvalidArgumentException', 'not now'));
+      await openField(STREAM, [streamArn('alpha'), streamArn('beta')]);
+      expect(chosen).toMatchObject(kept);
+      loadMore(fieldSelect(STREAM));
+      await waitFor(() => {
+        expect(dropdownText(STREAM)).toContain('InvalidArgumentException: not now');
+      });
+      expect(chosen).toMatchObject(kept);
+      expect(triggerText(STREAM)).toContain('held');
+
+      pages.set('beta', () => streamsPage(['gamma']));
+      retry(fieldSelect(STREAM));
+      await waitFor(() => {
+        expect(valuesOf(STREAM)).toEqual([streamArn('alpha'), streamArn('beta'), streamArn('gamma')]);
+      });
+      expect(chosen).toEqual({ protocol: 'firehose', stream: undefined, role: expect.objectContaining(kept.role) });
+      expect(requestsOf('ListDeliveryStreams')).toEqual([
+        {},
+        { ExclusiveStartDeliveryStreamName: 'beta' },
+        { ExclusiveStartDeliveryStreamName: 'beta' },
+      ]);
+      fieldSelect(STREAM).closeDropdown();
+      expect(triggerText(STREAM)).toContain('Choose a delivery stream');
+      expect(triggerText(ROLE)).toContain('deliver');
+    });
+
+    it('named by the first page → kept at the end of the last', async () => {
+      await chooseBoth();
+      const before = chosen;
+      pages.set('', () => streamsPage(['held'], true));
+      pages.set('held', () => streamsPage(['later']));
+      await openField(STREAM, [streamArn('held')]);
+      loadMore(fieldSelect(STREAM));
+      await waitFor(() => {
+        expect(valuesOf(STREAM)).toEqual([streamArn('held'), streamArn('later')]);
+      });
+      expect(chosen).toBe(before);
+    });
+
+    it('no stream left → dropped', async () => {
+      await chooseBoth();
+      pages.set('', () => streamsPage([]));
+      fieldSelect(STREAM).openDropdown();
+      await waitFor(() => {
+        expect(dropdownText(STREAM)).toContain('No delivery streams found');
+      });
+      expect(chosen).toEqual({ protocol: 'firehose', stream: undefined, role: expect.objectContaining(kept.role) });
+    });
+
+    it('an only page with a stream that cannot be described, or an empty one that says more follow → kept', async () => {
+      await chooseBoth();
+      const before = chosen;
+      pages.set('', () => streamsPage(['other']));
+      answers.set('DescribeDeliveryStream', () =>
+        refusal('DescribeDeliveryStream', 400, 'InvalidArgumentException', 'not now'),
+      );
+      fieldSelect(STREAM).openDropdown();
+      await waitFor(() => {
+        expect(dropdownText(STREAM)).toContain('InvalidArgumentException: not now');
+      });
+      expect(chosen).toBe(before);
+      fieldSelect(STREAM).closeDropdown();
+
+      pages.set('', () => streamsPage([], true));
+      fieldSelect(STREAM).openDropdown();
+      await waitFor(() => {
+        expect(dropdownText(STREAM)).toContain('No delivery streams found');
+      });
+      expect(chosen).toBe(before);
+    });
+
+    it('the list closed before its last page answers → kept', async () => {
+      await chooseBoth();
+      const before = chosen;
+      let answer: () => void = () => undefined;
+      pages.set(
+        '',
+        () =>
+          new Promise((resolve) => {
+            answer = () => {
+              resolve(streamsPage([]));
+            };
+          }),
+      );
+      fieldSelect(STREAM).openDropdown();
+      await waitFor(() => {
+        expect(requestsOf('ListDeliveryStreams')).toHaveLength(1);
+      });
+      fieldSelect(STREAM).closeDropdown();
+      answer();
+      // A whole reading of another list comes after it.
+      await openField(ROLE, [roleArn('deliver')]);
+      expect(chosen).toBe(before);
+    });
+  });
 });
 
 interface HeldSource {

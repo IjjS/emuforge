@@ -33,6 +33,7 @@ import {
   LAMBDA_ON_FIFO_REASON,
   NO_DEAD_LETTER,
   NO_DEAD_LETTER_ON_CREATE,
+  notImplementedReason,
   SQS_ONLY_ON_FIFO,
   topicHref,
   topicName,
@@ -150,7 +151,13 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   const navigate = useNavigate();
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
-  const topic = useTopic(engineOrigin, arn);
+  /** The topic whose `GetTopicAttributes` the emulator answered 501 to: it is not read again, by "Retry" or by itself. */
+  const [unreadable, setUnreadable] = useState<string>();
+  const topicOf = JSON.stringify([engineOrigin, arn]);
+  const topic = useTopic(engineOrigin, arn, unreadable !== topicOf);
+  if (unreadable !== topicOf && topic.failure?.kind === 'not-implemented') {
+    setUnreadable(topicOf);
+  }
   const subscribe = useSubscribe(engineOrigin);
   const allowDelivery = useAllowDelivery(engineOrigin);
 
@@ -311,9 +318,30 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   // The topic's type, read with the form's own `GetTopicAttributes`; the choices are held until it is.
   const topicFifo = read?.found === true ? read.topic.fifo : undefined;
   const deliveryProtocol = deliveryProtocolOf(form.protocol);
-  const topicFailure = topic.failure === undefined ? undefined : readFailureState(topic.failure, connection, 'topic');
+  const topicRefusal: RequestFailure | undefined =
+    unreadable === topicOf ? { kind: 'not-implemented', operation: OPERATIONS.getTopicAttributes } : topic.failure;
+  const topicFailure = topicRefusal === undefined ? undefined : readFailureState(topicRefusal, connection, 'topic');
   let content: ReactNode;
-  if (topicFailure !== undefined) {
+  if (topicFailure !== undefined && topicRefusal?.kind === 'not-implemented') {
+    // `ReadFailure`'s layout, its "Retry" unavailable: asking again cannot succeed.
+    content = (
+      <Container>
+        <Box textAlign="center" color="inherit">
+          <SpaceBetween size="xxs">
+            <StatusIndicator type={topicFailure.type}>{topicFailure.first}</StatusIndicator>
+            <Box variant="p" color="inherit">
+              {topicFailure.detail}
+            </Box>
+          </SpaceBetween>
+          <Box margin={{ top: 's' }}>
+            <Button disabled disabledReason={notImplementedReason(topicRefusal.operation)}>
+              Retry
+            </Button>
+          </Box>
+        </Box>
+      </Container>
+    );
+  } else if (topicFailure !== undefined) {
     content = (
       <Container>
         <ReadFailure state={topicFailure} onRetry={topic.refresh} />
