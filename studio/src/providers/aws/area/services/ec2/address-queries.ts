@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 import { noEndpoint, useTokenListing, type TokenListing } from '../../components/use-token-listing';
@@ -42,6 +42,11 @@ export function useAllocateAddress(
     },
     [client, endpoint],
   );
+}
+
+/** Whether the addresses are being read, so that a list still shown may be behind. */
+export function useAddressesReading(): boolean {
+  return useIsFetching({ queryKey: ADDRESSES_KEY }) > 0;
 }
 
 export interface AddressChanges {

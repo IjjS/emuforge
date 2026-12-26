@@ -26,8 +26,7 @@ export function AddressReleaseDialog({
       header="Release address?"
       body={
         <>
-          Releasing <ValueText kind="fixed" value={publicIp} none="this address" /> gives it up for good. Type{' '}
-          <ValueText kind="name" value={allocationId} /> to confirm.
+          Releasing <ValueText kind="fixed" value={publicIp} none="this address" /> gives it up for good.
           {failure !== undefined && (
             <Box variant="span" display="block" margin={{ top: 's' }}>
               <DialogRefusal as="span" occurrence={failure}>

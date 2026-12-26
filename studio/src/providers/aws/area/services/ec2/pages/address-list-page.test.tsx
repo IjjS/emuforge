@@ -431,6 +431,84 @@ describe('associate an address', () => {
     );
   });
 
+  const DISPLACES = '3.0.0.2 (eipalloc-bound) will be disassociated from it and will stay allocated.';
+  const warning = () => modal().findContent().findAlert()?.getElement();
+
+  it('names the allocation that is displaced, before as a warning and after as the reread gives it', async () => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(1, 'Associate address');
+    await chooseInstance('i-running');
+    expect(warning()).toHaveTextContent(`This replaces the instance’s current public IP address. ${DISPLACES}`);
+    const reread = deferred<ElasticAddress[]>();
+    vi.mocked(listAddresses).mockReturnValue(reread.promise);
+    confirm();
+    await expectSuccess('Associated 3.0.0.1 with i-running. Reading the association of 3.0.0.2 (eipalloc-bound)…');
+    expect(success()).not.toHaveTextContent('stays allocated');
+    const joined = { ...BOUND, publicIp: FREE.publicIp, allocationId: FREE.allocationId } as ElasticAddress;
+    await act(async () => {
+      reread.resolve([joined, { publicIp: '3.0.0.2', allocationId: 'eipalloc-bound', tags: [] }]);
+      await reread.promise;
+    });
+    await expectSuccess(
+      'Associated 3.0.0.1 with i-running. 3.0.0.2 (eipalloc-bound) is no longer associated and stays allocated.',
+    );
+  });
+
+  it.each<[string, () => Promise<ElasticAddress[]>, string]>([
+    ['still bound', () => Promise.resolve([FREE, BOUND]), '3.0.0.2 (eipalloc-bound) is associated with i-running.'],
+    ['gone', () => Promise.resolve([FREE]), '3.0.0.2 (eipalloc-bound) is no longer in the address list.'],
+    [
+      'unread',
+      () => Promise.reject(refusal('DescribeAddresses', 'No')),
+      'The association of 3.0.0.2 (eipalloc-bound) could not be read.',
+    ],
+  ])('does not claim the displacement when the reread shows the address %s', async (_, answer, words) => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(1, 'Associate address');
+    await chooseInstance('i-running');
+    vi.mocked(listAddresses).mockImplementation(answer);
+    confirm();
+    await expectSuccess(`Associated 3.0.0.1 with i-running. ${words}`);
+    expect(success()).not.toHaveTextContent('stays allocated');
+  });
+
+  it.each<[string, ElasticAddress]>([
+    ['no listed address has the public IP', { ...BOUND, publicIp: '3.0.0.9' }],
+    ['the address is bound to another instance', { ...BOUND, instanceId: 'i-other' }],
+    ['the address has no association', { publicIp: '3.0.0.2', allocationId: 'eipalloc-bound', tags: [] }],
+  ])('keeps the replacement warning alone when %s', async (_, listed) => {
+    vi.mocked(listAddresses).mockResolvedValue([FREE, listed]);
+    open();
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await openDialog(1, 'Associate address');
+    await chooseInstance('i-running');
+    expect(warning()).toHaveTextContent(/This replaces the instance’s current public IP address\.$/);
+    confirm();
+    await expectSuccess('Associated 3.0.0.1 with i-running.');
+    expect(success()?.textContent).toBe('Associated 3.0.0.1 with i-running.');
+  });
+
+  it('names no displaced allocation while the addresses are read again', async () => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    const reread = deferred<ElasticAddress[]>();
+    vi.mocked(listAddresses).mockReturnValue(reread.promise);
+    vi.mocked(associateAddress).mockRejectedValue(refusal('AssociateAddress', 'Not now'));
+    await openDialog(1, 'Associate address');
+    await chooseInstance('i-running');
+    expect(warning()).toHaveTextContent(DISPLACES);
+    confirm();
+    await waitFor(() => expect(modal().findContent().getElement()).toHaveTextContent('Refused: Not now'));
+    expect(warning()).toHaveTextContent(/This replaces the instance’s current public IP address\.$/);
+    await act(async () => {
+      reread.resolve([FREE, BOUND]);
+      await reread.promise;
+    });
+    await waitFor(() => expect(warning()).toHaveTextContent(DISPLACES));
+  });
+
   it('keeps the choice and shows why a terminated target was refused', async () => {
     vi.mocked(associateAddress).mockRejectedValue(refusal('AssociateAddress', '<b>i-stopped</b> is terminated'));
     open();
@@ -527,6 +605,16 @@ describe('release an address', () => {
     await waitFor(() => expect(page.findModal()).toBeNull());
     expect(success()).toHaveTextContent('Released 3.0.0.1 (eipalloc-free).');
     expect(releaseAddress).toHaveBeenCalledExactlyOnceWith(endpoint, 'eipalloc-free', signal);
+  });
+
+  it('names the ID to type once', async () => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(1, 'Release address');
+    const content = modal().findContent().getElement();
+    expect(content).toHaveTextContent('Releasing 3.0.0.1 gives it up for good.');
+    expect(content.textContent.match(/eipalloc-free/g)).toHaveLength(1);
+    expect(content).toHaveTextContent('To confirm, type “eipalloc-free” in the field.');
   });
 
   it('keeps its result when the reread answers after it', async () => {

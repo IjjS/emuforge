@@ -7,6 +7,7 @@ import { ChoiceSelect } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { ElasticAddress } from '../address-api';
+import { addressIdentity, displacedAddress } from '../address-format';
 import { NONE } from '../format';
 import type { InstanceSource } from '../instance-source-api';
 import { instanceSourceChoices } from '../instance-source-queries';
@@ -16,17 +17,23 @@ interface AddressAssociateDialogProps extends AddressDialogStatus {
   connection: AreaConnection;
   endpoint: string | undefined;
   address: ElasticAddress;
-  onConfirm: (instanceId: string) => void;
+  /** The addresses as last read; `undefined` while they may be behind, so nothing is said from them. */
+  addresses: readonly ElasticAddress[] | undefined;
+  /** `displaced` is the address the dialog said the association displaces. */
+  onConfirm: (instanceId: string, displaced: ElasticAddress | undefined) => void;
 }
 
 export function AddressAssociateDialog({
   connection,
   endpoint,
   address,
+  addresses,
   onConfirm,
   ...status
 }: AddressAssociateDialogProps) {
   const [instance, setInstance] = useState<InstanceSource>();
+  const displaced =
+    instance === undefined || addresses === undefined ? undefined : displacedAddress(addresses, instance);
 
   return (
     <AddressDialog
@@ -35,7 +42,7 @@ export function AddressAssociateDialog({
       action="Associate address"
       ready={instance !== undefined}
       onConfirm={() => {
-        if (instance !== undefined) onConfirm(instance.id);
+        if (instance !== undefined) onConfirm(instance.id, displaced);
       }}
     >
       <KeyValuePairs
@@ -63,6 +70,15 @@ export function AddressAssociateDialog({
       {instance?.publicIp !== undefined && (
         <Alert type="warning" header={`Current public IP address: ${instance.publicIp}`}>
           This replaces the instance’s current public IP address.
+          {displaced !== undefined && (
+            <>
+              {' '}
+              <ValueText
+                kind="text"
+                value={`${addressIdentity(displaced)} will be disassociated from it and will stay allocated.`}
+              />
+            </>
+          )}
         </Alert>
       )}
     </AddressDialog>
