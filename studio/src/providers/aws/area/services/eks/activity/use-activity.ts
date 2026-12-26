@@ -1,4 +1,12 @@
-import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 
@@ -42,16 +50,53 @@ export function useReveal(ready: boolean) {
 const isRadio = (target: EventTarget): target is HTMLInputElement =>
   target instanceof HTMLInputElement && target.type === 'radio';
 
+/** Where the sticky bars end: the area's toolbar where it sticks, on a narrow page, and else Studio's bar. */
+function barsEnd(): number {
+  let row = document.querySelector('nav[aria-label="Breadcrumbs"]');
+  while (row !== null && getComputedStyle(row).position !== 'sticky') row = row.parentElement;
+  return (
+    row?.getBoundingClientRect().bottom ??
+    Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)
+  );
+}
+
+/**
+ * Moves a radio that took focus out from under the sticky bars. The browser counts it as in view there, since the
+ * page's scroll padding covers Studio's bar and not the area's toolbar. A radio clear of both stays where it is.
+ */
+function clearOfBars(radio: HTMLInputElement): void {
+  const room = 8; // For the focus ring, and what REVEAL_MARGIN leaves below the toolbar.
+  if (!(radio.getBoundingClientRect().top < barsEnd() + room)) return;
+  radio.style.scrollMarginTop = `${String(REVEAL_MARGIN.scrollMarginTop)}px`;
+  radio.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  // Left on, it would move a clear radio the next time the browser scrolls to it.
+  radio.style.scrollMarginTop = '';
+}
+
 /**
  * The handlers of the element around a list whose rows are radios: a click or Space on a row runs `reveal`, also when
  * the row is chosen already. An arrow key chooses the next row with a click of the browser's own, which does not run
- * it, so focus stays in the list and the next arrow goes on from there.
+ * it, so focus stays in the list and the next arrow goes on from there. A row that takes focus without a
+ * pointer is kept clear of the sticky bars.
  */
 export function useRowActivation(reveal: () => void) {
   const arrow = useRef(false);
+  const pressed = useRef(false);
   return {
+    onFocus: ({ target, currentTarget }: FocusEvent<HTMLElement>) => {
+      // A pressed pointer focuses too. Moving the row from under it then would lose its click.
+      if (!pressed.current && isRadio(target) && currentTarget.contains(target)) clearOfBars(target);
+    },
+    onPointerDownCapture: () => {
+      pressed.current = true;
+    },
+    onPointerUpCapture: () => {
+      pressed.current = false;
+    },
     onKeyDownCapture: ({ key }: KeyboardEvent) => {
       arrow.current = key.startsWith('Arrow');
+      // The pointer can have been let go outside the list.
+      pressed.current = false;
     },
     onKeyUp: (event: KeyboardEvent<HTMLElement>) => {
       arrow.current = false;

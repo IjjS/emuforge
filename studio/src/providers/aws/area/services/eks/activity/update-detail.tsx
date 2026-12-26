@@ -8,10 +8,11 @@ import { CopyValue } from '../../../components/copy-value';
 import { ValueText } from '../../../components/value-text';
 import { IDENTITY_COLUMNS } from '../detail/columns';
 import type { UpdateRecord } from '../requests/updates';
-import { DateText, NONE, StatusText } from './parts';
+import { DateText, EmptyRecordList, NONE, StatusText } from './parts';
 import { updateStatusType } from './status';
 
 function Parameters({ params }: { params: readonly UpdateParam[] }) {
+  if (params.length === 0) return <EmptyRecordList title="Parameters" none="No parameters" />;
   return (
     <Table
       variant="embedded"
@@ -19,7 +20,6 @@ function Parameters({ params }: { params: readonly UpdateParam[] }) {
       header={<Box variant="h4">Parameters</Box>}
       items={params}
       wrapLines
-      empty="No parameters"
       columnDefinitions={[
         {
           id: 'type',
@@ -35,6 +35,7 @@ function Parameters({ params }: { params: readonly UpdateParam[] }) {
 }
 
 function Errors({ errors }: { errors: readonly ErrorDetail[] }) {
+  if (errors.length === 0) return <EmptyRecordList title="Errors" none="No errors" />;
   return (
     <Table
       variant="embedded"
@@ -42,7 +43,6 @@ function Errors({ errors }: { errors: readonly ErrorDetail[] }) {
       header={<Box variant="h4">Errors</Box>}
       items={errors}
       wrapLines
-      empty="No errors"
       columnDefinitions={[
         {
           id: 'code',

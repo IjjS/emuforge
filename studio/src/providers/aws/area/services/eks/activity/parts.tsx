@@ -115,6 +115,16 @@ export function EmptyList<T>({
   return <Box textAlign="center">{listing.pastEnd ? `No ${things} on this page` : none}</Box>;
 }
 
+/** A list that a record returned empty: its title and `none`, without the columns of a table that has no rows. */
+export function EmptyRecordList({ title, none }: { title: string; none: string }) {
+  return (
+    <div>
+      <Box variant="h4">{title}</Box>
+      <Box>{none}</Box>
+    </div>
+  );
+}
+
 /** One record in its place: loading, failed with Retry, missing, or as `children` shows it. */
 export function RecordState<T, Missing extends string>({
   read,

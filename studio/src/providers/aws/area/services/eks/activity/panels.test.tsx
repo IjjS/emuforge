@@ -210,6 +210,7 @@ describe('lists and selections', () => {
     expect(await screen.findByText('No cluster updates')).toBeInTheDocument();
     expect(await screen.findByText('No insights')).toBeInTheDocument();
     expect(await screen.findByText('No refresh recorded')).toBeInTheDocument();
+    expect(valueOf('Insight refresh record')).toHaveTextContent(/^No refresh recorded$/);
     expect(inputs('ListUpdates')).toEqual([FIRST_UPDATES]);
     expect(inputs('ListInsights')).toEqual([FIRST_INSIGHTS]);
     expect(inputs('DescribeInsightsRefresh')).toEqual([{ clusterName: NAME }]);
@@ -286,6 +287,8 @@ describe('lists and selections', () => {
     const logged = await updateDetail('u-a');
     await within(logged).findByText('LoggingUpdate');
     expect(within(logged).getByText('No errors')).toBeInTheDocument();
+    expect(within(logged).getByText('No parameters')).toBeInTheDocument();
+    expect(within(logged).queryByRole('table')).not.toBeInTheDocument();
     expect(valueOf('Created', logged)).toHaveTextContent('–');
     expect(screen.queryByText('Nodes did not join.')).not.toBeInTheDocument();
     expect(valueOf('Cancellation status')).toBeUndefined();
@@ -429,6 +432,18 @@ describe('lists and selections', () => {
     expect(inputs('DescribeInsight')).toEqual(['i-skew', 'i-addon', 'i-gone'].map((id) => ({ clusterName: NAME, id })));
   });
 
+  it('says an insight affects no resources without the columns of an empty table', async () => {
+    requests.ListInsights.mockResolvedValue({ insights: [{ id: 'i-1', name: 'Skew' }] });
+    requests.DescribeInsight.mockResolvedValue({ insight: { id: 'i-1', name: 'Skew', resources: [] } });
+    await renderPage();
+    await screen.findByRole('radio', { name: 'Insight Skew' });
+    choose('Insight Skew');
+    const detail = await insightDetail('i-1');
+    expect(await within(detail).findByText('No affected resources')).toBeInTheDocument();
+    expect(within(detail).getByText('Affected resources')).toBeInTheDocument();
+    expect(within(detail).queryByRole('table')).not.toBeInTheDocument();
+  });
+
   describe('the detail of a choice', () => {
     const scrolled: string[] = [];
     beforeEach(() => {
@@ -526,6 +541,50 @@ describe('lists and selections', () => {
           expect(radio(row)).toHaveFocus();
         }
         expect(scrolled).toEqual([]);
+      });
+
+      it.each([
+        { page: 'narrow', bars: 96 },
+        { page: 'wide', bars: 56 },
+      ])('brings a focused row out from under the bars of a $page page, and leaves a clear one', async ({ bars }) => {
+        const user = userEvent.setup();
+        const toolbar = document.createElement('div');
+        if (bars === 96) toolbar.style.position = 'sticky';
+        toolbar.innerHTML = '<nav aria-label="Breadcrumbs"></nav>';
+        vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 56, 390, 40));
+        document.body.append(toolbar);
+        document.documentElement.style.scrollPaddingTop = '56px';
+        const tops: Record<string, number> = { '1': bars - 20, '2': bars + 7, '3': bars + 8 };
+        vi.spyOn(HTMLInputElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+          this: HTMLInputElement,
+        ) {
+          return new DOMRect(20, tops[this.getAttribute('aria-label')?.slice(-1) ?? ''], 16, 16);
+        });
+        try {
+          act(() => radio('3').focus());
+          expect(scrolled).toEqual([]);
+          for (const [row, moves] of [
+            ['2', [`${of} id-2`]],
+            ['1', [`${of} id-2`, `${of} id-1`]],
+            ['3', [`${of} id-2`, `${of} id-1`]],
+          ] as const) {
+            await user.keyboard('{ArrowUp}');
+            expect(radio(row)).toBeChecked();
+            expect(radio(row)).toHaveFocus();
+            expect(scrolled).toEqual(moves);
+          }
+          for (const row of ['1', '2', '3']) expect(radio(row).style.scrollMarginTop).toBe('');
+          // A pressed row stays under the pointer until its click opens the detail.
+          await user.pointer({ keys: '[MouseLeft>]', target: radio('1') });
+          expect(radio('1')).toHaveFocus();
+          expect(scrolled).toHaveLength(2);
+          await user.pointer({ keys: '[/MouseLeft]', target: radio('1') });
+          expect(await detail('1')).toHaveFocus();
+          expect(scrolled[2]).toBe(`${of} id-1`);
+        } finally {
+          toolbar.remove();
+          document.documentElement.style.scrollPaddingTop = '';
+        }
       });
 
       it.each(['Space', 'a click'])('opens the row the arrow keys chose with %s', async (how) => {
