@@ -36,6 +36,7 @@ import {
   tablePath,
   TABLES_PATH,
   tableScreen,
+  tableSelectors,
   waitGone,
 } from './services/dynamodb/dynamodb';
 
@@ -151,20 +152,26 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
   // Keep the first description, even if the automatic reread has already removed the row
   // by the time Playwright finishes checking the flash and navigation.
   async function expectDeletion(name: string, act: () => Promise<void>) {
-    const observation = await page.evaluateHandle(({ selector, name }) => {
+    const observation = await page.evaluateHandle(({ selector, name, parts }) => {
       let deleting = false;
       const observer = new MutationObserver(() => {
         const table = document.querySelector(selector);
         if (!table || deleting) return;
-        for (const link of table.querySelectorAll('a')) {
-          if (link.textContent?.trim() !== name) continue;
-          const row = link.closest('tr');
-          if (row && [...row.cells].some((cell) => cell.innerText.trim() === 'Deleting')) deleting = true;
+        const headers = [...table.querySelectorAll(parts.columns)].map((th) => th.textContent?.trim());
+        const nameColumn = headers.indexOf('Name') + 1;
+        const statusColumn = headers.indexOf('Status') + 1;
+        if (!nameColumn || !statusColumn) return;
+        for (const [index, row] of [...table.querySelectorAll(parts.dataRows)].entries()) {
+          const cell = (column: number) => {
+            const query = parts.cell.replace('987654', String(index + 1)).replace('123456', String(column));
+            return row.querySelector(query)?.textContent?.trim();
+          };
+          if (cell(nameColumn) === name && cell(statusColumn) === 'Deleting') deleting = true;
         }
       });
       observer.observe(document.body, { childList: true, subtree: true, characterData: true });
       return { observer, sawDeleting: () => deleting };
-    }, { selector: TABLE, name });
+    }, { selector: TABLE, name, parts: tableSelectors });
     const reads: { list?: Response; description?: Request } = {};
     function onResponse(response: Response) {
       const request = response.request();
