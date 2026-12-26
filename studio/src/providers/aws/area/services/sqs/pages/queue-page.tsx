@@ -574,6 +574,7 @@ export function QueuePage({ connection, params }: ScreenPageProps) {
           visible={deleteOpen}
           name={details.name}
           sources={details.sources}
+          counts={settings}
           pending={deleting}
           onConfirm={handleDeleteQueue}
           onDismiss={() => {

@@ -716,6 +716,42 @@ describe('"Create queue", the dead-letter field', () => {
     });
   });
 
+  it('opened again with the same type and no filter: read afresh, a queue added outside offered, one removed gone', async () => {
+    await openForm();
+    toggleDeadLetter();
+    const dropdownText = () => text(deadLetterSelect().findDropdown().getElement());
+    const openEmpty = async () => {
+      act(() => {
+        deadLetterSelect().openDropdown();
+      });
+      await waitFor(() => {
+        expect(dropdownText()).toContain('No standard queues in the emulator');
+      });
+    };
+    const close = () => {
+      act(() => {
+        deadLetterSelect().closeDropdown();
+      });
+    };
+    const firstPage = { MaxResults: 50 };
+
+    await openEmpty();
+    expect(engine.of('ListQueues').map((sent) => sent.body)).toEqual([firstPage]);
+    close();
+
+    engine.queues = [standardQueue('dead')];
+    await openChoices(['dead']);
+    expect(optionDescriptions()).toEqual([`Standard · ${ARN}:dead`]);
+    expect(engine.of('ListQueues').map((sent) => sent.body)).toEqual([firstPage, firstPage]);
+    close();
+
+    engine.queues = [];
+    await openEmpty();
+    expect(optionLabels()).toEqual([]);
+    expect(dropdownText()).not.toContain(`${ARN}:dead`);
+    expect(engine.of('ListQueues').map((sent) => sent.body)).toEqual([firstPage, firstPage, firstPage]);
+  });
+
   it('a filter is sent as the name prefix', async () => {
     await openForm([standardQueue('dead')]);
     toggleDeadLetter();

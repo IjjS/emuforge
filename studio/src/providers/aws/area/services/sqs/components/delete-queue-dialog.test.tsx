@@ -28,6 +28,7 @@ function open(overrides: Partial<DeleteQueueDialogProps> = {}) {
     visible: true,
     name: 'orders',
     sources: [],
+    counts: undefined,
     pending: false,
     onConfirm,
     onDismiss,
@@ -79,6 +80,43 @@ describe('the delete dialog of a queue', () => {
     const unknown = await screen.findByRole('dialog');
     expect(text(unknown)).not.toContain('dead-letter queue of');
     expect(text(unknown)).toContain(BODY);
+  });
+
+  it('2 available, 1 in flight, 3 delayed and a source: the total of 6 once, beside the source sentence and the warning', async () => {
+    open({ counts: { available: 2, inFlight: 1, delayed: 3 }, sources: ['a'] });
+    const shown = text(await screen.findByRole('dialog'));
+
+    expect(shown).toContain('Delete orders?');
+    expect(shown.split('At the last refresh, this queue held approximately 6 messages.')).toHaveLength(2);
+    expect(shown.split('At the last refresh')).toHaveLength(2);
+    expect(shown).toContain('It is the dead-letter queue of a. Their redrive policies keep naming it.');
+    expect(shown).toContain(BODY);
+  });
+
+  it.each([
+    ['delayed', { available: 0, inFlight: 0, delayed: 1 }],
+    ['in flight', { available: 0, inFlight: 1, delayed: 0 }],
+  ])('one message only, %s, sources unknown: "approximately 1 message."', async (_, counts) => {
+    open({ counts, sources: undefined });
+    const shown = text(await screen.findByRole('dialog'));
+
+    expect(shown).toContain('At the last refresh, this queue held approximately 1 message.');
+    expect(shown).toContain(BODY);
+  });
+
+  it.each([
+    ['three zeros', { available: 0, inFlight: 0, delayed: 0 }],
+    ['available missing', { inFlight: 1, delayed: 3 }],
+    ['in flight missing', { available: 2, delayed: 3 }],
+    ['delayed missing', { available: 2, inFlight: 1 }],
+  ])('%s: the warning and the sources without any estimate', async (_, counts) => {
+    open({ counts, sources: ['a'] });
+    const shown = text(await screen.findByRole('dialog'));
+
+    expect(shown).toContain(BODY);
+    expect(shown).toContain('It is the dead-letter queue of a.');
+    expect(shown).not.toContain('At the last refresh');
+    expect(shown).not.toContain('approximately');
   });
 
   it('pending: neither button acts and the dialog stays', async () => {
