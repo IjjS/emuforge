@@ -1,6 +1,5 @@
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import type { SelectProps } from '@cloudscape-design/components/select';
@@ -8,7 +7,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useEffect, useRef, useState } from 'react';
 
-import { ChoiceSelect } from '../../../components/choice-select';
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { ReadFailureState } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
@@ -18,6 +17,9 @@ import { NONE } from '../format';
 import type { InstanceSource } from '../instance-source-api';
 import { instanceSourceChoices } from '../instance-source-queries';
 import { AddressDialog, type AddressDialogStatus } from './address-dialog';
+import { Ec2ReadButton } from './ec2-read-action';
+import { Ec2ReadSelect } from './ec2-read-choice';
+import { unavailableRead } from './ec2-read-unavailable';
 
 interface AddressAssociateDialogProps extends AddressDialogStatus {
   connection: AreaConnection;
@@ -27,8 +29,8 @@ interface AddressAssociateDialogProps extends AddressDialogStatus {
   addresses: readonly ElasticAddress[] | undefined;
   /** The addresses are being read again. */
   reading: boolean;
-  /** Why they could not be read again. */
-  readFailure: ReadFailureState | undefined;
+  /** Why they could not be read again, and how the page words it. */
+  readFailure: { failure: RequestFailure; state: ReadFailureState } | undefined;
   onReadAgain: () => void;
   /** `displaced` is the address the dialog said the association displaces. */
   onConfirm: (instanceId: string, displaced: ElasticAddress | undefined) => void;
@@ -79,7 +81,7 @@ export function AddressAssociateDialog({
       />
       <div>
         <FormField label="Instance" description="The address goes to the instance’s primary private IP address.">
-          <ChoiceSelect
+          <Ec2ReadSelect
             source={instanceSourceChoices(endpoint)}
             connection={connection}
             things="instances"
@@ -116,23 +118,26 @@ export function AddressAssociateDialog({
           {readFailure !== undefined && (
             <Box margin={{ top: 'm' }}>
               <Alert
-                type={readFailure.type === 'info' ? 'info' : 'error'}
-                header={readFailure.first}
+                type={readFailure.state.type === 'info' ? 'info' : 'error'}
+                header={readFailure.state.first}
                 action={
-                  <Button
+                  <Ec2ReadButton
+                    failure={readFailure.failure}
                     loading={reading}
-                    onClick={() => {
+                    onRead={() => {
                       retried.current = true;
                       onReadAgain();
                     }}
                   >
                     Retry
-                  </Button>
+                  </Ec2ReadButton>
                 }
               >
                 <SpaceBetween size="xxs">
-                  {readFailure.detail}
-                  <span>An address can be associated once the Elastic IP addresses are read again.</span>
+                  {readFailure.state.detail}
+                  {unavailableRead(readFailure.failure) === undefined && (
+                    <span>An address can be associated once the Elastic IP addresses are read again.</span>
+                  )}
                 </SpaceBetween>
               </Alert>
             </Box>
