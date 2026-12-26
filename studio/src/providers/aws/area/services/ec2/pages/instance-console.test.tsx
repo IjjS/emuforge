@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -123,21 +123,70 @@ function open(id = ID) {
   return { client, router };
 }
 
-/** The section, once the page shows it. */
-async function section(): Promise<HTMLElement> {
-  await screen.findByRole('heading', { name: 'Console output' });
-  const found = PAGE.findAllContainers().find(
-    (container) =>
-      container.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === 'Console output',
+const textOf = (found: { getElement(): HTMLElement } | null | undefined) => found?.getElement().textContent ?? '';
+
+/** The page's containers under the heading `heading`. */
+const containers = (heading: string) =>
+  PAGE.findAllContainers().filter(
+    (container) => textOf(container.findHeader()?.findHeader()?.findHeadingText()) === heading,
   );
-  if (found === undefined) throw new Error('No section "Console output"');
-  return found.getElement();
+
+/** The section "Console output" as the page shows it now. */
+function shownSection() {
+  const [found, ...others] = containers('Console output');
+  if (found === undefined || others.length > 0) throw new Error('Not one section "Console output"');
+  return found;
 }
+
+/** The section, once the page shows it. */
+const section = () => waitFor(shownSection);
+
+/** What the section shows under its heading. */
+const content = () => shownSection().findContent();
+
+/** The text of each status in the section. */
+const statuses = () => content().findAllStatusIndicators().map(textOf);
+
+/** The text of each box in the section. */
+const boxes = () => content().findAllBoxes().map(textOf);
+
+const updates = () => boxes().filter((text) => text.startsWith('Last updated'));
 
 const logs = () => screen.queryAllByTestId('console-output').map((element) => element.textContent);
 
+/** The section's button `name`; `undefined` while it offers none. */
+const button = (name: string) =>
+  createWrapper(shownSection().getElement())
+    .findAllButtons()
+    .find((each) => textOf(each.findTextRegion()) === name);
+
 function press(name: string) {
-  fireEvent.click(screen.getByRole('button', { name }));
+  const found = button(name);
+  if (found === undefined) throw new Error(`No button "${name}"`);
+  act(() => {
+    found.click();
+  });
+}
+
+/** What the page shows for termination protection. */
+const protection = () =>
+  textOf(
+    containers('Instance details')[0]
+      ?.findContent()
+      .findKeyValuePairs()
+      ?.findItems()
+      .find((item) => textOf(item.findLabel()) === 'Termination protection')
+      ?.findValue(),
+  );
+
+/** The rest of the page is there: the instance's details and its tag. */
+function expectDetails() {
+  expect(containers('Instance details')).toHaveLength(1);
+  const tags = PAGE.findAllTables().find(
+    (table) => textOf(table.findHeaderSlot()?.findHeader()?.findHeadingText()) === 'Tags',
+  );
+  expect(tags?.findRows()).toHaveLength(1);
+  expect(tags?.findBodyCell(1, 2)?.getElement()).toHaveTextContent(`tag-of-${ID}`);
 }
 
 const REFRESH = 'Refresh console output';
@@ -184,9 +233,7 @@ describe("an instance's console output", () => {
       await waitFor(() => {
         expect(logs()).toEqual(['booted\n']);
       });
-      expect(within(await section()).getByText(/Last updated/)).toHaveTextContent(
-        `Last updated ${creationDateText(FIRST)}`,
-      );
+      expect(updates()).toEqual([`Last updated ${creationDateText(FIRST)}`]);
       expect(vi.mocked(getConsoleOutput).mock.calls).toEqual([[ENGINE, ID, expect.any(AbortSignal)]]);
       expect(requests).toEqual([{ Action: 'GetConsoleOutput', Version: '2016-11-15', InstanceId: ID }]);
     },
@@ -221,7 +268,7 @@ describe("an instance's console output", () => {
       expect(logs()).toEqual(['first boot']);
     });
     await waitFor(() => {
-      expect(screen.getByText('Off')).toBeInTheDocument();
+      expect(protection()).toMatch(/^Off/);
     });
     const before = detailReads();
 
@@ -237,10 +284,10 @@ describe("an instance's console output", () => {
     await waitFor(() => {
       expect(logs()).toEqual(['first boot\nsecond boot']);
     });
-    const shown = within(await section());
-    expect(shown.getAllByText(/Last updated/)).toHaveLength(1);
-    expect(shown.getByText(/Last updated/)).toHaveTextContent(creationDateText(SECOND));
-    expect(await shown.findByText('Console output refreshed.')).toBeInTheDocument();
+    expect(updates()).toEqual([`Last updated ${creationDateText(SECOND)}`]);
+    await waitFor(() => {
+      expect(content().getElement()).toHaveTextContent('Console output refreshed.');
+    });
     expect(detailReads()).toEqual(before);
   });
 
@@ -248,7 +295,8 @@ describe("an instance's console output", () => {
     const { at } = heldReads();
     const { router } = open();
     const old = await at(0);
-    expect(within(await section()).getByText('Loading console output…')).toBeInTheDocument();
+    await section();
+    expect(statuses()).toEqual(['Loading console output…']);
     await act(() => router.navigate(pathOf(OTHER)));
     const current = await at(1);
     expect([old.id, current.id]).toEqual([ID, OTHER]);
@@ -314,67 +362,83 @@ describe("an instance's console output", () => {
   });
 
   it.each([
-    ['no output', undefined, 'No console output was returned.'],
-    ['data that is not base64', '%%%', 'Could not decode the console output.'],
-    ['bytes that are not UTF-8', base64(Uint8Array.of(0xff, 0xfe, 0x41)), 'Could not decode the console output.'],
-  ])('%s → its own message, the rest of the page usable, and a refresh shows new output', async (_, first, message) => {
-    sent = first;
-    open();
-    const shown = within(await section());
-    expect(await shown.findByText(message)).toBeInTheDocument();
-    expect(logs()).toEqual([]);
-    expect(shown.queryByRole('button', { name: RETRY })).toBeNull();
-    expect(screen.getByText('Instance details')).toBeInTheDocument();
-    expect(screen.getByText(`tag-of-${ID}`)).toBeInTheDocument();
-    sent = base64('booted');
-    press(REFRESH);
-    await waitFor(() => {
-      expect(logs()).toEqual(['booted']);
-    });
-    expect(shown.queryByText(message)).toBeNull();
-  });
+    ['no output', undefined, boxes, 'No console output was returned.'],
+    ['data that is not base64', '%%%', statuses, 'Could not decode the console output.'],
+    [
+      'bytes that are not UTF-8',
+      base64(Uint8Array.of(0xff, 0xfe, 0x41)),
+      statuses,
+      'Could not decode the console output.',
+    ],
+  ])(
+    '%s → its own message, the rest of the page usable, and a refresh shows new output',
+    async (_, first, texts, message) => {
+      sent = first;
+      open();
+      await section();
+      await waitFor(() => {
+        expect(texts()).toContain(message);
+      });
+      expect(logs()).toEqual([]);
+      expect(button(RETRY)).toBeUndefined();
+      expectDetails();
+      sent = base64('booted');
+      press(REFRESH);
+      await waitFor(() => {
+        expect(logs()).toEqual(['booted']);
+      });
+      expect(content().getElement()).not.toHaveTextContent(message);
+    },
+  );
 
-  const refusals: [string, RequestFailure, string[]][] = [
+  const refusals: [string, RequestFailure, string, string?][] = [
     [
       'refused with a reason',
       { kind: 'other', operation: GET_CONSOLE_OUTPUT, code: 'InvalidInstanceID', message: 'bad <b>id</b>' },
-      ['Could not load console output.', 'InvalidInstanceID: bad <b>id</b>'],
+      'Could not load console output.',
+      'InvalidInstanceID: bad <b>id</b>',
     ],
     [
       'access denied',
       { kind: 'access-denied', operation: GET_CONSOLE_OUTPUT, message: 'no <i>policy</i>' },
-      ['Access denied', 'GetConsoleOutput was refused: no <i>policy</i>'],
+      'Access denied',
+      'GetConsoleOutput was refused: no <i>policy</i>',
     ],
     [
       'the emulator not answering',
       { kind: 'emulator-did-not-answer', operation: GET_CONSOLE_OUTPUT, message: 'timed out' },
-      ['The emulator did not answer', 'timed out'],
+      'The emulator did not answer',
+      'timed out',
     ],
     [
       'the engine not answering',
       { kind: 'engine-did-not-answer', operation: GET_CONSOLE_OUTPUT },
-      [`The EmuForge engine at ${ENGINE} did not answer`],
+      `The EmuForge engine at ${ENGINE} did not answer`,
     ],
   ];
-  it.each(refusals)('%s → its state in the section alone; Retry shows new output', async (_, failure, lines) => {
-    vi.mocked(getConsoleOutput).mockRejectedValueOnce(new RequestError(failure));
-    sent = base64('booted');
-    open();
-    const retry = await screen.findByRole('button', { name: RETRY });
-    for (const line of lines) {
-      expect(await section()).toHaveTextContent(line);
-    }
-    expect(within(await section()).queryByText(/No console output|Could not decode/)).toBeNull();
-    expect(screen.getByText('Instance details')).toBeInTheDocument();
-    expect(screen.getByText(`tag-of-${ID}`)).toBeInTheDocument();
-    const before = detailReads();
-    fireEvent.click(retry);
-    await waitFor(() => {
-      expect(logs()).toEqual(['booted']);
-    });
-    expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
-    expect(detailReads()).toEqual(before);
-  });
+  it.each(refusals)(
+    '%s → its state in the section alone; Retry shows new output',
+    async (_, failure, status, detail) => {
+      vi.mocked(getConsoleOutput).mockRejectedValueOnce(new RequestError(failure));
+      sent = base64('booted');
+      open();
+      await section();
+      await waitFor(() => {
+        expect(button(RETRY)).toBeDefined();
+      });
+      expect(statuses()).toEqual([status]);
+      if (detail !== undefined) expect(boxes()).toContain(detail);
+      expect(content().getElement()).not.toHaveTextContent(/No console output|Could not decode/);
+      expectDetails();
+      const before = detailReads();
+      press(RETRY);
+      await waitFor(() => {
+        expect(logs()).toEqual(['booted']);
+      });
+      expect(button(RETRY)).toBeUndefined();
+      expect(detailReads()).toEqual(before);
+    },
+  );
 
   it('a refresh refused → the failure in the place of the log', async () => {
     sent = base64('first boot');
@@ -386,11 +450,14 @@ describe("an instance's console output", () => {
       new RequestError({ kind: 'other', operation: GET_CONSOLE_OUTPUT, code: 'InternalError', message: 'broke' }),
     );
     press(REFRESH);
-    await screen.findByRole('button', { name: RETRY });
+    await waitFor(() => {
+      expect(button(RETRY)).toBeDefined();
+    });
     expect(logs()).toEqual([]);
+    expect(statuses()).toEqual(['Could not load console output.']);
     // Said once to assistive technology and shown once.
     await waitFor(() => {
-      expect(screen.getAllByText('Could not load console output.')).toHaveLength(2);
+      expect(PAGE.getElement().textContent?.split('Could not load console output.')).toHaveLength(3);
     });
   });
 
@@ -399,14 +466,22 @@ describe("an instance's console output", () => {
       new RequestError({ kind: 'not-implemented', operation: GET_CONSOLE_OUTPUT }),
     );
     open();
-    const shown = within(await section());
-    expect(await shown.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(shown.getByText(/501 Not Implemented for GetConsoleOutput/)).toBeInTheDocument();
-    expect(shown.queryByRole('button', { name: RETRY })).toBeNull();
-    const refresh = shown.getByRole('button', { name: REFRESH });
-    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    await section();
+    await waitFor(() => {
+      expect(statuses()).toEqual(['Not implemented by the emulator']);
+    });
+    expect(boxes().filter((text) => text.includes('501 Not Implemented for GetConsoleOutput'))).toHaveLength(1);
+    expect(button(RETRY)).toBeUndefined();
+    const refresh = button(REFRESH);
+    expect(refresh?.getElement()).toHaveAttribute('aria-disabled', 'true');
+    act(() => {
+      refresh?.focus();
+    });
+    expect(refresh?.findDisabledReason()?.getElement()).toHaveTextContent(
+      'The emulator does not implement GetConsoleOutput.',
+    );
     press(REFRESH);
     expect(getConsoleOutput).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Instance details')).toBeInTheDocument();
+    expectDetails();
   });
 });
