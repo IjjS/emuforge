@@ -523,10 +523,10 @@ function openBatch(ids: string[], topic: Topic = {}) {
 function outcome(id: string): Record<string, string> {
   const group = createWrapper(screen.getByRole('group', { name: `Result of entry ${id}` }));
   return Object.fromEntries(
-    (group.findKeyValuePairs()?.findItems() ?? []).map((item) => [
-      text(item.findLabel()?.getElement()),
-      text(item.findValue()?.getElement()),
-    ]),
+    group
+      .findAllKeyValuePairs()
+      .flatMap((pairs) => pairs.findItems())
+      .map((item) => [text(item.findLabel()?.getElement()), text(item.findValue()?.getElement())]),
   );
 }
 
@@ -1020,7 +1020,7 @@ describe('what the result and the message field say of the protocols (issue 546,
     expect(message()).toHaveValue('');
   });
 
-  it('a batch entry’s result → its Entry ID comes first, before its status', async () => {
+  it('a batch entry’s result → its Entry ID comes first, its status right after, then its details', async () => {
     vi.mocked(api.publishBatch).mockResolvedValue({
       successful: [{ id: 'a', messageId: 'm-a', sequenceNumber: '1' }],
       failed: [{ id: 'b', code: 'InvalidParameter', senderFault: true }],
@@ -1028,8 +1028,10 @@ describe('what the result and the message field say of the protocols (issue 546,
     openBatch(['a', 'b']);
     pressBatch();
     const group = await screen.findByRole('group', { name: 'Result of entry a' });
-    expect(text(group)).toMatch(/^Entry IDa.*Published$/);
-    expect(text(screen.getByRole('group', { name: 'Result of entry b' }))).toMatch(/^Entry IDb.*Failed$/);
+    expect(text(group)).toMatch(/^Entry IDaPublishedMessage IDm-a.*Sequence number1/);
+    expect(text(screen.getByRole('group', { name: 'Result of entry b' }))).toBe(
+      'Entry IDbFailedCodeInvalidParameterMessage-Sender faultYes',
+    );
   });
 
   it('a narrow view → each row says its status and delivery under its endpoint', async () => {

@@ -1,4 +1,5 @@
 import Box from '@cloudscape-design/components/box';
+import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import Header from '@cloudscape-design/components/header';
@@ -226,6 +227,7 @@ function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connect
         items={subscriptions}
         columnDefinitions={narrow ? columns : [...columns, ...wideColumns]}
         wrapLines
+        cellVerticalAlign="top"
         ariaLabels={{ tableLabel: SNAPSHOT_TITLE }}
       />
     );
@@ -246,19 +248,17 @@ function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connect
 
 const FAULT_WORDS = { true: 'Yes', false: 'No' } as const;
 
-/** One entry's outcome: first the ID it was submitted with, by which it is found. */
+/** One entry's outcome: the ID it was submitted with and its status together, then what the answer says of it. */
 function EntryResult({ entry }: { entry: EntryOutcome }) {
   const narrow = useNarrowSubscriptions();
-  const items: { label: string; value: ReactNode }[] = [
-    { label: 'Entry ID', value: <ValueText kind="name" value={entry.id} none={NONE} /> },
-  ];
+  const details: { label: string; value: ReactNode }[] = [];
   let status = <StatusIndicator type="warning">No result in the answer</StatusIndicator>;
   if (entry.kind === 'published') {
     status = <StatusIndicator type="success">{PUBLISHED}</StatusIndicator>;
-    items.push(...idItems(entry, narrow));
+    details.push(...idItems(entry, narrow));
   } else if (entry.kind === 'failed') {
     status = <StatusIndicator type="error">Failed</StatusIndicator>;
-    items.push(
+    details.push(
       { label: 'Code', value: <ValueText kind="name" value={entry.code} none={NONE} /> },
       { label: 'Message', value: <ValueText kind="text" value={entry.message} none={NONE} /> },
       {
@@ -269,14 +269,21 @@ function EntryResult({ entry }: { entry: EntryOutcome }) {
   }
   return (
     <div role="group" aria-label={`Result of entry ${entry.id}`}>
-      <SpaceBetween size="xs">
-        <KeyValuePairs
-          {...(entry.kind === 'published'
-            ? { columns: 2, minColumnWidth: ID_MIN_WIDTH }
-            : { columns: 4, minColumnWidth: 180 })}
-          items={items}
-        />
-        {status}
+      <SpaceBetween size="s">
+        <SpaceBetween size="xxs">
+          <KeyValuePairs
+            items={[{ label: 'Entry ID', value: <ValueText kind="name" value={entry.id} none={NONE} /> }]}
+          />
+          {status}
+        </SpaceBetween>
+        {details.length > 0 && (
+          <KeyValuePairs
+            {...(entry.kind === 'published'
+              ? { columns: 2, minColumnWidth: ID_MIN_WIDTH }
+              : { columns: 3, minColumnWidth: 180 })}
+            items={details}
+          />
+        )}
       </SpaceBetween>
     </div>
   );
@@ -357,10 +364,12 @@ export function PublishResultView({ result, snapshot, topicArn, connection }: Pu
               </SpaceBetween>
             )}
           </SpaceBetween>
-          {result.entries.map((entry, index) => (
-            // The entries of one result never move, so their place is their identity.
-            <EntryResult key={index} entry={entry} />
-          ))}
+          <ColumnLayout columns={1} borders="horizontal">
+            {result.entries.map((entry, index) => (
+              // The entries of one result never move, so their place is their identity.
+              <EntryResult key={index} entry={entry} />
+            ))}
+          </ColumnLayout>
         </SpaceBetween>
       );
       break;
