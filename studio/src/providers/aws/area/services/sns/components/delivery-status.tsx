@@ -10,6 +10,7 @@ import { readFailureState } from '../../../components/failure-states';
 import type { Delivery } from '../api';
 import { NONE } from '../format';
 import type { SnsRead } from '../queries';
+import { labelColumnWidth } from './subscription-endpoint';
 
 // The "Delivery" of one subscription (issue 536, design task 1 step 4): whether the policy of the subscribed queue or
 // function lets the topic deliver, as a `StatusIndicator`. A row of another protocol than `sqs` or `lambda` has none.
@@ -63,9 +64,9 @@ export function deliveryWords(
   }
 }
 
-/** The labels the column can show besides a failure's words; the longest decides the column's width. */
+/** The column's room: the longest of the labels it can show besides a failure's words decides it. */
 // eslint-disable-next-line react-refresh/only-export-components -- the view and the component that shows it are one module (breakdown s2)
-export const DELIVERY_LABELS: readonly string[] = ['Checking', ...Object.values(WORDS).map((entry) => entry.words)];
+export const DELIVERY_MIN_WIDTH = labelColumnWidth(['Checking', ...Object.values(WORDS).map((entry) => entry.words)]);
 
 /** Why Studio cannot tell, as the popover on "Cannot tell" says it. */
 // eslint-disable-next-line react-refresh/only-export-components -- the view and the component that shows it are one module (breakdown s2)

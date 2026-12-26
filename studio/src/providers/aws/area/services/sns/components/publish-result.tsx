@@ -1,0 +1,303 @@
+import Box from '@cloudscape-design/components/box';
+import Container from '@cloudscape-design/components/container';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
+import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import Table, { type TableProps } from '@cloudscape-design/components/table';
+import type { ReactNode } from 'react';
+
+import { CopyValue } from '../../../components/copy-value';
+import type { AreaConnection } from '../../../components/emulator-line';
+import { actionFailureItem, CodeAndMessage, readFailureState, ReadFailure } from '../../../components/failure-states';
+import { useFollow } from '../../../components/use-follow';
+import { ValueText } from '../../../components/value-text';
+import type { EntryOutcome, Published, Subscription } from '../api';
+import { NONE, topicHref } from '../format';
+import type { PublishMode, PublishResult } from '../publish-form';
+import { deliveryTargetKey, type PublishSnapshot } from '../queries';
+import { DELIVERY_MIN_WIDTH, DeliveryStatus, deliveryView } from './delivery-status';
+import {
+  deliveryProtocolOf,
+  ENDPOINT_MIN_WIDTH,
+  STATUS_MIN_WIDTH,
+  SubscriptionEndpoint,
+  SubscriptionStatus,
+} from './subscription-endpoint';
+
+// "Result" of the "Publish" tab: what the emulator answered to the last publish (issue 536, design task 3; issue 546,
+// R3 and R4). A published message is followed by the subscriptions one read found after it, which says nothing of a
+// delivery; a batch by each entry's own outcome.
+
+const PUBLISHED = 'Published';
+const NOT_PUBLISHED: Record<PublishMode, string> = {
+  single: 'The message was not published',
+  batch: 'The batch was not published',
+};
+const ACCEPTED = 'The emulator accepted the message.';
+const DELIVERS_WHERE_ALLOWED =
+  'The emulator accepted the message. A subscription receives it only if the policy of its queue or function allows this topic; Delivery on the Subscriptions tab says which do.';
+const NO_SUBSCRIPTIONS = 'This topic has no subscriptions, so the message was delivered nowhere.';
+const BATCH_DELIVERS_WHERE_ALLOWED =
+  'The emulator accepted the published entries. A subscription receives them only if the policy of its queue or function allows this topic; Delivery on the Subscriptions tab says which do.';
+const SNAPSHOT_TITLE = 'Subscriptions read after publishing';
+const MORE_SUBSCRIPTIONS = 'More subscriptions are on the Subscriptions tab.';
+
+/** A batch's totals: "{n} successful, {m} failed", and the entries the answer left out when there are any. */
+function totalsOf(entries: readonly EntryOutcome[]): string {
+  const count = (kind: EntryOutcome['kind']) => entries.filter((entry) => entry.kind === kind).length;
+  const unreported = count('unreported');
+  return `${String(count('published'))} successful, ${String(count('failed'))} failed${
+    unreported === 0 ? '' : `, ${String(unreported)} without a result`
+  }`;
+}
+
+/** What is announced of an outcome. */
+// eslint-disable-next-line react-refresh/only-export-components -- the words shown and the words announced are one module (issue 546)
+export function outcomeWords(result: PublishResult): string {
+  switch (result.kind) {
+    case 'published':
+      return PUBLISHED;
+    case 'batch':
+      return totalsOf(result.entries);
+    case 'refused':
+      return NOT_PUBLISHED[result.mode];
+  }
+}
+
+/** Where a published message went, as far as the read of the subscriptions says; no read, no claim. */
+function sentenceOf(snapshot: PublishSnapshot | undefined): string {
+  const page = snapshot?.page.value;
+  if (page === undefined) {
+    return ACCEPTED;
+  }
+  if (page.subscriptions.length > 0) {
+    return DELIVERS_WHERE_ALLOWED;
+  }
+  return page.nextToken === undefined ? NO_SUBSCRIPTIONS : ACCEPTED;
+}
+
+/** The ids of an accepted message, each with its copy control; the sequence number only when there is one. */
+function idItems({ messageId, sequenceNumber }: Published): { label: string; value: ReactNode }[] {
+  const items: { label: string; value: ReactNode }[] = [
+    { label: 'Message ID', value: <CopyValue label="Message ID" value={messageId} kind="name" none={NONE} /> },
+  ];
+  if (sequenceNumber !== undefined) {
+    items.push({
+      label: 'Sequence number',
+      value: (
+        <CopyToClipboard
+          variant="inline"
+          textToCopy={sequenceNumber}
+          textToDisplay={<ValueText kind="name" value={sequenceNumber} />}
+          copyButtonAriaLabel="Copy sequence number"
+          copySuccessText="Sequence number copied"
+          copyErrorText="Sequence number could not be copied"
+          popoverRenderWithPortal={false}
+        />
+      ),
+    });
+  }
+  return items;
+}
+
+/** The subscriptions of the result's own read, drawn as on "Subscriptions" and without its actions. */
+function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connection: AreaConnection }) {
+  const { page, deliveries } = snapshot;
+  const subscriptions = page.value?.subscriptions ?? [];
+  const columns: TableProps.ColumnDefinition<Subscription>[] = [
+    {
+      id: 'protocol',
+      header: 'Protocol',
+      cell: (subscription) => <ValueText kind="fixed" value={subscription.protocol} />,
+    },
+    {
+      id: 'endpoint',
+      header: 'Endpoint',
+      isRowHeader: true,
+      minWidth: ENDPOINT_MIN_WIDTH,
+      cell: (subscription) => <SubscriptionEndpoint subscription={subscription} />,
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      minWidth: STATUS_MIN_WIDTH,
+      cell: (subscription) => <SubscriptionStatus subscription={subscription} />,
+    },
+    {
+      id: 'delivery',
+      header: 'Delivery',
+      minWidth: DELIVERY_MIN_WIDTH,
+      cell: (subscription) => {
+        const read = deliveries[deliveryTargetKey(subscription)];
+        if (deliveryProtocolOf(subscription.protocol) === undefined) {
+          return <DeliveryStatus view={{ kind: 'other-protocol' }} connection={connection} />;
+        }
+        return read === undefined ? (
+          <DeliveryStatus view={{ kind: 'checking' }} connection={connection} />
+        ) : (
+          <DeliveryStatus view={deliveryView(read)} connection={connection} onRetry={read.refresh} />
+        );
+      },
+    },
+  ];
+  let body: ReactNode;
+  if (page.loading) {
+    body = <StatusIndicator type="loading">Loading subscriptions</StatusIndicator>;
+  } else if (page.failure !== undefined) {
+    body = (
+      <ReadFailure state={readFailureState(page.failure, connection, 'subscription list')} onRetry={page.refresh} />
+    );
+  } else if (subscriptions.length > 0) {
+    body = (
+      <Table<Subscription>
+        variant="borderless"
+        items={subscriptions}
+        columnDefinitions={columns}
+        wrapLines
+        ariaLabels={{ tableLabel: SNAPSHOT_TITLE }}
+      />
+    );
+  }
+  const more = page.value?.nextToken !== undefined;
+  // The result's own sentence says that there are none.
+  if (body === undefined && !more) {
+    return null;
+  }
+  return (
+    <SpaceBetween size="xs">
+      <Header variant="h3">{SNAPSHOT_TITLE}</Header>
+      {body}
+      {more && <Box color="text-body-secondary">{MORE_SUBSCRIPTIONS}</Box>}
+    </SpaceBetween>
+  );
+}
+
+const FAULT_WORDS = { true: 'Yes', false: 'No' } as const;
+
+/** One entry's outcome under the ID it was submitted with. */
+function EntryResult({ entry }: { entry: EntryOutcome }) {
+  const items: { label: string; value: ReactNode }[] = [
+    { label: 'Entry ID', value: <ValueText kind="name" value={entry.id} none={NONE} /> },
+  ];
+  let status = <StatusIndicator type="warning">No result in the answer</StatusIndicator>;
+  if (entry.kind === 'published') {
+    status = <StatusIndicator type="success">{PUBLISHED}</StatusIndicator>;
+    items.push(...idItems(entry));
+  } else if (entry.kind === 'failed') {
+    status = <StatusIndicator type="error">Failed</StatusIndicator>;
+    items.push(
+      { label: 'Code', value: <ValueText kind="name" value={entry.code} none={NONE} /> },
+      { label: 'Message', value: <ValueText kind="text" value={entry.message} none={NONE} /> },
+      {
+        label: 'Sender fault',
+        value: entry.senderFault === undefined ? NONE : FAULT_WORDS[`${entry.senderFault}`],
+      },
+    );
+  }
+  return (
+    <div role="group" aria-label={`Result of entry ${entry.id}`}>
+      <SpaceBetween size="xs">
+        {status}
+        <KeyValuePairs columns={4} minColumnWidth={180} items={items} />
+      </SpaceBetween>
+    </div>
+  );
+}
+
+/** The outcome of a publish that failed, after its heading: the emulator's code and message, or what did not answer. */
+function FailureWords({
+  result: { failure },
+  engineOrigin,
+}: {
+  result: PublishResult & { kind: 'refused' };
+  engineOrigin: string | undefined;
+}) {
+  if (failure.kind === 'other') {
+    return <CodeAndMessage code={failure.code} message={failure.message} />;
+  }
+  const item = actionFailureItem(failure, 'Publishing', engineOrigin);
+  return (
+    <SpaceBetween size="xxxs">
+      <Box variant="strong" color="inherit">
+        {item.header}
+      </Box>
+      {item.content !== undefined && <span>{item.content}</span>}
+    </SpaceBetween>
+  );
+}
+
+function totalsType(entries: readonly EntryOutcome[]): 'success' | 'warning' | 'error' {
+  if (entries.every((entry) => entry.kind === 'published')) {
+    return 'success';
+  }
+  return entries.every((entry) => entry.kind === 'failed') ? 'error' : 'warning';
+}
+
+export interface PublishResultViewProps {
+  result: PublishResult | undefined;
+  snapshot: PublishSnapshot | undefined;
+  topicArn: string;
+  connection: AreaConnection;
+}
+
+/** "Result": nothing yet, what the emulator answered, or why nothing was published. */
+export function PublishResultView({ result, snapshot, topicArn, connection }: PublishResultViewProps) {
+  const handleFollow = useFollow();
+  const link = (
+    <Link href={topicHref(topicArn)} onFollow={handleFollow}>
+      See this topic&apos;s subscriptions
+    </Link>
+  );
+  let body: ReactNode;
+  switch (result?.kind) {
+    case undefined:
+      body = <Box color="text-status-inactive">Nothing published yet</Box>;
+      break;
+    case 'published':
+      body = (
+        <SpaceBetween size="m">
+          <StatusIndicator type="success">{PUBLISHED}</StatusIndicator>
+          <KeyValuePairs columns={2} items={idItems(result.published)} />
+          <SpaceBetween size="xxs">
+            <Box variant="p">{sentenceOf(snapshot)}</Box>
+            {link}
+          </SpaceBetween>
+          {snapshot !== undefined && <Snapshot snapshot={snapshot} connection={connection} />}
+        </SpaceBetween>
+      );
+      break;
+    case 'batch':
+      body = (
+        <SpaceBetween size="l">
+          <SpaceBetween size="m">
+            <StatusIndicator type={totalsType(result.entries)}>{totalsOf(result.entries)}</StatusIndicator>
+            {result.entries.some((entry) => entry.kind === 'published') && (
+              <SpaceBetween size="xxs">
+                <Box variant="p">{BATCH_DELIVERS_WHERE_ALLOWED}</Box>
+                {link}
+              </SpaceBetween>
+            )}
+          </SpaceBetween>
+          {result.entries.map((entry, index) => (
+            // The entries of one result never move, so their place is their identity.
+            <EntryResult key={index} entry={entry} />
+          ))}
+        </SpaceBetween>
+      );
+      break;
+    case 'refused':
+      body = (
+        <SpaceBetween size="xs">
+          <StatusIndicator type="error">{NOT_PUBLISHED[result.mode]}</StatusIndicator>
+          <div>
+            <FailureWords result={result} engineOrigin={connection.engineOrigin} />
+          </div>
+        </SpaceBetween>
+      );
+      break;
+  }
+  return <Container header={<Header variant="h2">Result</Header>}>{body}</Container>;
+}

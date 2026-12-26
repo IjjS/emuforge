@@ -45,24 +45,25 @@ import {
   topicName,
   TOPICS_PATH,
 } from '../format';
-import { EMPTY_FORM, type PublishForm, type PublishResult } from '../publish-form';
 import {
   failureOf,
   useConfirmSubscription,
   useDeleteTopic,
   usePageSignal,
+  usePublishSession,
   useSetSubscriptionSetting,
   useSetTopicSetting,
   useTagTopic,
   useTopic,
   useTopicTags,
   useUntagTopic,
+  type PublishSession,
 } from '../queries';
 
 // A topic's page, S3 (issue 536, design task 1 step 2, task 3 step 1, task 5 step 2): its header with "Refresh" and
 // "Delete", "Topic details" from `GetTopicAttributes`, then the tabs addressed by the query
 // of the topic’s one address, so the page stays mounted across them and keeps the publish
-// form's text and its last result. A topic the emulator does not hold shows "Topic not found" in their place.
+// form's drafts, a publish in flight and its last result. A topic the emulator does not hold shows "Topic not found" in their place.
 
 const REFRESHED = 'Topic refreshed';
 const ARN_LABEL = 'ARN';
@@ -140,10 +141,7 @@ interface TopicTabsProps extends Pick<
   settings: ReactNode;
   arn: string;
   connection: AreaConnection;
-  form: PublishForm;
-  onFormChange: (form: PublishForm) => void;
-  result: PublishResult | undefined;
-  onResultChange: (result: PublishResult | undefined) => void;
+  publishSession: PublishSession;
 }
 
 /** Choosing a topic tab changes only the query. */
@@ -157,10 +155,7 @@ function TopicTabs({
   settingsSave,
   confirmUnavailable,
   onConfirmSubscription,
-  form,
-  onFormChange,
-  result,
-  onResultChange,
+  publishSession,
 }: TopicTabsProps) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -202,10 +197,7 @@ function TopicTabs({
           fifo={topic.fifo}
           contentBasedDeduplication={topic.contentBasedDeduplication}
           connection={connection}
-          form={form}
-          onFormChange={onFormChange}
-          result={result}
-          onResultChange={onResultChange}
+          {...publishSession}
         />
       ),
     },
@@ -302,8 +294,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   const [confirming, setConfirming] = useState(false);
   const confirmSettled = useRef(false);
   const refreshButton = useRef<ButtonProps.Ref>(null);
-  const [form, setForm] = useState<PublishForm>(EMPTY_FORM);
-  const [result, setResult] = useState<PublishResult>();
+  const publishSession = usePublishSession(endpoint, arn);
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'topic');
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
@@ -619,10 +610,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
           onConfirmSubscription={() => {
             setConfirmScope(scope);
           }}
-          form={form}
-          onFormChange={setForm}
-          result={result}
-          onResultChange={setResult}
+          publishSession={publishSession}
         />
       </SpaceBetween>
     );

@@ -16,6 +16,27 @@ export function deliveryProtocolOf(protocol: string): DeliveryProtocol | undefin
   return protocol === 'sqs' || protocol === 'lambda' ? protocol : undefined;
 }
 
+/** An endpoint keeps room for a queue's or a function's name (`aws-area.md`, entry 4). */
+export const ENDPOINT_MIN_WIDTH = '28ch';
+
+const STATUS_LABELS = ['Confirmed', 'Pending confirmation'] as const;
+
+/** The characters a label's column adds to the label: the icon, its gap and the cell's padding. */
+const LABEL_ROOM = 8;
+
+/**
+ * A status column keeps room for its longest label with the indicator's icon and gap before it and the cell's padding
+ * on both sides, so no label breaks inside a word (`aws-area.md`, entry 4: a fixed word's column is as wide as its
+ * longest word). The icon and its gap take about two characters, the padding about six.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- a column's room and what it shows are one module (issue 546)
+export function labelColumnWidth(labels: readonly string[]): string {
+  return `${String(Math.max(...labels.map((label) => label.length)) + LABEL_ROOM)}ch`;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- a column's room and what it shows are one module (issue 546)
+export const STATUS_MIN_WIDTH = labelColumnWidth(STATUS_LABELS);
+
 /** The endpoint as it came; a queue's or a function's leads to its page. */
 export function SubscriptionEndpoint({ subscription }: { subscription: Subscription }) {
   const handleFollow = useFollow();
