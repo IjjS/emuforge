@@ -967,3 +967,98 @@ describe('a publish that is refused or not answered (issue 546)', () => {
     expect(vi.mocked(api.publish).mock.calls.length + vi.mocked(api.publishBatch).mock.calls.length).toBe(1);
   });
 });
+
+describe('what the result and the message field say of the protocols (issue 546, final review)', () => {
+  const CHECKED = 'Amazon SQS and AWS Lambda subscriptions';
+  const UNCHECKED = 'Studio does not check their delivery and shows "-" on the Subscriptions tab.';
+
+  it.each([
+    [
+      'a message',
+      'The emulator accepted the message. A subscription receives it only if the policy of its queue or function allows this topic; Delivery on the Subscriptions tab says which do.',
+    ],
+    [
+      'a batch',
+      'The emulator accepted the published entries. A subscription receives them only if the policy of its queue or function allows this topic; Delivery on the Subscriptions tab says which do.',
+    ],
+  ])('%s → the policy is said of SQS and Lambda alone, the others as not checked', async (kind, sentence) => {
+    vi.mocked(api.publish).mockResolvedValue({ messageId: 'm-1' });
+    vi.mocked(api.publishBatch).mockResolvedValue({ successful: [{ id: 'a', messageId: 'm-1' }], failed: [] });
+    if (kind === 'a batch') {
+      openBatch(['a']);
+      pressBatch();
+    } else {
+      open();
+      typeInto('Message', 'x');
+      press();
+    }
+    const policy = await screen.findByText(sentence);
+    expect(text(policy.parentElement)).toBe(`${CHECKED}${sentence}`);
+    expect(text(screen.getByText(UNCHECKED).parentElement)).toBe(`Other protocols${UNCHECKED}`);
+  });
+
+  it('no subscriptions → nothing about a policy or a protocol', async () => {
+    vi.mocked(api.listSubscriptions).mockResolvedValue({ subscriptions: [] });
+    vi.mocked(api.publish).mockResolvedValue({ messageId: 'm-1' });
+    open();
+    typeInto('Message', 'x');
+    press();
+    await screen.findByText('This topic has no subscriptions, so the message was delivered nowhere.');
+    expect(result()).not.toContain(CHECKED);
+    expect(result()).not.toContain('Other protocols');
+  });
+
+  it('JSON by protocol → "default" is said to be required and the others optional, with an example', () => {
+    open();
+    const message = () => fieldByLabel('Message')?.getElement().querySelector('textarea');
+    expect(message()?.placeholder).toBe('');
+    choose(/^JSON by protocol/);
+    expect(text(fieldByLabel('Message')?.findDescription()?.getElement())).toBe(
+      'Enter a JSON object. "default" is required: it is the body for every protocol without its own. Keys named after a protocol, such as "sqs" or "email", are optional overrides. The text is sent as entered.',
+    );
+    expect(Object.keys(JSON.parse(message()?.placeholder ?? '') as object)).toEqual(['default', 'sqs']);
+    expect(message()).toHaveValue('');
+  });
+
+  it('a batch entry’s result → its Entry ID comes first, before its status', async () => {
+    vi.mocked(api.publishBatch).mockResolvedValue({
+      successful: [{ id: 'a', messageId: 'm-a', sequenceNumber: '1' }],
+      failed: [{ id: 'b', code: 'InvalidParameter', senderFault: true }],
+    });
+    openBatch(['a', 'b']);
+    pressBatch();
+    const group = await screen.findByRole('group', { name: 'Result of entry a' });
+    expect(text(group)).toMatch(/^Entry IDa.*Published$/);
+    expect(text(screen.getByRole('group', { name: 'Result of entry b' }))).toMatch(/^Entry IDb.*Failed$/);
+  });
+
+  it('a narrow view → each row says its status and delivery under its endpoint', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      media: query,
+      matches: /width </.test(query),
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const queue = ONE_SUBSCRIPTION.subscriptions[0]?.endpoint ?? '';
+    vi.mocked(api.listSubscriptions).mockResolvedValue({
+      subscriptions: [
+        ...ONE_SUBSCRIPTION.subscriptions,
+        { protocol: 'email', endpoint: 'dev@example.com', arn: api.PENDING_CONFIRMATION, pending: true },
+      ],
+    });
+    vi.mocked(api.readDelivery).mockResolvedValue({ kind: 'none' });
+    vi.mocked(api.publish).mockResolvedValue({ messageId: 'm-1' });
+    open();
+    typeInto('Message', 'x');
+    press();
+    await waitFor(() => {
+      const table = PAGE.findTable();
+      expect(table?.findColumnHeaders().map((cell) => text(cell.getElement()))).toEqual(['Protocol', 'Endpoint']);
+      expect(table?.findRows().map((row) => row.findAll('td, th').map((cell) => text(cell.getElement())))).toEqual([
+        ['sqs', `${queue}StatusConfirmedDeliveryNo permission`],
+        ['email', 'dev@example.comStatusPending confirmationDelivery-'],
+      ]);
+    });
+    expect(screen.getByRole('link', { name: queue })).toHaveAttribute('href', '/aws/sqs/queues/queue/inbox');
+  });
+});

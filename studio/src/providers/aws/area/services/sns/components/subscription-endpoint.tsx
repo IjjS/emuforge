@@ -1,5 +1,6 @@
 import Link from '@cloudscape-design/components/link';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useSyncExternalStore } from 'react';
 
 import { functionPath, queuePath } from '../../../components/resource-paths';
 import { useFollow } from '../../../components/use-follow';
@@ -36,6 +37,25 @@ export function labelColumnWidth(labels: readonly string[]): string {
 
 // eslint-disable-next-line react-refresh/only-export-components -- a column's room and what it shows are one module (issue 546)
 export const STATUS_MIN_WIDTH = labelColumnWidth(STATUS_LABELS);
+
+/** Where a table of subscriptions may not show every column at once. */
+const NARROW_VIEWPORT = '(width < 1120px)';
+
+function subscribeToNarrowViewport(onChange: () => void) {
+  const media = window.matchMedia?.(NARROW_VIEWPORT);
+  media?.addEventListener('change', onChange);
+  return () => media?.removeEventListener('change', onChange);
+}
+
+function isNarrowViewport() {
+  return window.matchMedia?.(NARROW_VIEWPORT).matches ?? false;
+}
+
+/** The view is too narrow for every column: a subscription's status and delivery are said where they are seen. */
+// eslint-disable-next-line react-refresh/only-export-components -- a table's room and what it shows are one module (issue 546)
+export function useNarrowSubscriptions(): boolean {
+  return useSyncExternalStore(subscribeToNarrowViewport, isNarrowViewport);
+}
 
 /** The endpoint as it came; a queue's or a function's leads to its page. */
 export function SubscriptionEndpoint({ subscription }: { subscription: Subscription }) {

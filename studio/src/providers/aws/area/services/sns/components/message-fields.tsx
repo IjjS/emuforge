@@ -52,6 +52,10 @@ const STRUCTURES = [
   },
 ];
 
+const JSON_GUIDANCE =
+  'Enter a JSON object. "default" is required: it is the body for every protocol without its own. Keys named after a protocol, such as "sqs" or "email", are optional overrides. The text is sent as entered.';
+const JSON_EXAMPLE = '{"default": "Body for every protocol", "sqs": "Body for Amazon SQS"}';
+
 /** What a form asks of a message's fields: focus on the one at fault. */
 export interface MessageFieldsRef {
   focus: (field: PublishField) => void;
@@ -117,11 +121,7 @@ export function MessageFields({ form, onChange, faults, rules, of, ref }: Messag
       </FormField>
       <FormField
         label="Message"
-        description={
-          form.structure === 'json'
-            ? 'A JSON object with a body for each protocol. The text is sent as entered.'
-            : "The message body sent to the topic's subscriptions."
-        }
+        description={form.structure === 'json' ? JSON_GUIDANCE : "The message body sent to the topic's subscriptions."}
         errorText={faults.message}
         stretch
       >
@@ -130,7 +130,7 @@ export function MessageFields({ form, onChange, faults, rules, of, ref }: Messag
           value={form.message}
           rows={6}
           invalid={faults.message !== undefined}
-          {...(form.structure === 'json' ? { spellcheck: false } : {})}
+          {...(form.structure === 'json' ? { spellcheck: false, placeholder: JSON_EXAMPLE } : {})}
           onChange={({ detail }) => {
             change({ message: detail.value });
           }}

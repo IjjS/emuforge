@@ -5,7 +5,7 @@ import Header from '@cloudscape-design/components/header';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, readFailureState, ReadFailure } from '../../../components/failure-states';
@@ -37,6 +37,7 @@ import {
   STATUS_MIN_WIDTH,
   SubscriptionEndpoint,
   SubscriptionStatus,
+  useNarrowSubscriptions,
 } from './subscription-endpoint';
 import { SubscriptionSettings, type FilterPolicyRecovery } from './subscription-settings';
 
@@ -90,19 +91,6 @@ const SELECT_FIRST = 'Select a subscription';
 
 const SELECTED_DELIVERY = 'Delivery of the selected subscription';
 const SELECT_FOR_DELIVERY = 'Select a subscription to see its delivery here.';
-
-/** Where the table may not show every column at once, so the selected row's delivery is said above it as well. */
-const NARROW_VIEWPORT = '(width < 1120px)';
-
-function subscribeToNarrowViewport(onChange: () => void) {
-  const media = window.matchMedia?.(NARROW_VIEWPORT);
-  media?.addEventListener('change', onChange);
-  return () => media?.removeEventListener('change', onChange);
-}
-
-function isNarrowViewport() {
-  return window.matchMedia?.(NARROW_VIEWPORT).matches ?? false;
-}
 
 /** The disabled reason of "Allow delivery" on a row that reads "Cannot tell". */
 function cannotTellReason(endpoint: string, reason: string): string {
@@ -372,7 +360,7 @@ export function SubscriptionsTab({
 }: SubscriptionsTabProps) {
   const handleFollow = useFollow();
   const flash = usePageFlash();
-  const narrow = useSyncExternalStore(subscribeToNarrowViewport, isNarrowViewport);
+  const narrow = useNarrowSubscriptions();
   const allow = useAllowDelivery(connection.engineOrigin);
   const unsubscribe = useUnsubscribe(connection.engineOrigin);
   const [selectedKey, setSelectedKey] = useState<string>();
