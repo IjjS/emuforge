@@ -2,10 +2,13 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createContext, useContext } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
+import type { CheckResult } from '../../../../../../lib/engine/engine-client';
+import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
 
 const SECTION = 'Asynchronous invocation';
@@ -44,13 +47,17 @@ function refusal(status: number, code: string, message: string) {
 
 function hold() {
   let resolve!: (response: Response) => void;
-  const promise = new Promise<Response>((done) => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<Response>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { resolve, promise };
+  return { resolve, reject, promise };
 }
 
 class FakeEngine {
+  /** New requests reach no engine. One already held is answered or failed by its case. */
+  down = false;
   settings = new Map<string, Settings>();
   reads: { path: string; search: string; signal: AbortSignal }[] = [];
   writes: { method: string; path: string; search: string; body: Settings; signal: AbortSignal }[] = [];
@@ -61,6 +68,15 @@ class FakeEngine {
         FunctionArn: `arn:aws:lambda:us-east-1:000000000000:function:${name}`,
         State: 'Active',
         LastUpdateStatus: 'Successful',
+      },
+    });
+  updatingAnswer = (name: string) =>
+    Response.json({
+      Configuration: {
+        FunctionName: name,
+        FunctionArn: `arn:aws:lambda:us-east-1:000000000000:function:${name}`,
+        State: 'Active',
+        LastUpdateStatus: 'InProgress',
       },
     });
   detail: (name: string) => Answer = this.detailAnswer;
@@ -84,6 +100,7 @@ class FakeEngine {
     const { method, signal } = request;
     const { search } = url;
     if (method === 'GET') this.reads.push({ path, search, signal });
+    if (this.down) throw new TypeError('Failed to fetch');
     if (path === '/__emuforge/session') return Response.json({ token: 'lambda-async-invocation-test' });
 
     const name = /^\/2019-09-25\/functions\/([^/]+)\/event-invoke-config$/.exec(path)?.[1];
@@ -124,37 +141,53 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const TestConnection = createContext<AreaConnection>({ engineOrigin: undefined, result: undefined });
+let reportConnected: () => void;
+let reportUnreachable: () => void;
+
+function ConnectedArea() {
+  return (
+    <AwsArea
+      headerSelector="#top-bar"
+      onPageTitle={() => undefined}
+      onContentTarget={() => undefined}
+      routeChanges={0}
+      connection={useContext(TestConnection)}
+    />
+  );
+}
+
 function open() {
   const client = new QueryClient();
   const router = createMemoryRouter(
     [
       {
         path: '*',
-        element: (
-          <AwsArea
-            headerSelector="#top-bar"
-            onPageTitle={() => undefined}
-            onContentTarget={() => undefined}
-            routeChanges={0}
-            connection={{
-              engineOrigin: engineEndpoint(++port),
-              result: {
-                kind: 'connected',
-                checkedAt: Date.now(),
-                emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
-              },
-            }}
-          />
-        ),
+        element: <ConnectedArea />,
       },
     ],
     { initialEntries: [functionPath()] },
   );
-  render(
+  const engineOrigin = engineEndpoint(++port);
+  const view = (result: CheckResult) => (
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+      <TestConnection.Provider value={{ engineOrigin, result }}>
+        <RouterProvider router={router} />
+      </TestConnection.Provider>
+    </QueryClientProvider>
   );
+  const connected = () =>
+    view({
+      kind: 'connected',
+      checkedAt: Date.now(),
+      emulator: { endpoint: 'https://127.0.0.1:9700', port: 9700 },
+    });
+  const { rerender } = render(connected());
+  reportConnected = () => rerender(connected());
+  reportUnreachable = () => {
+    rerender(view({ kind: 'engine-unreachable', checkedAt: Date.now(), lastEmulatorPort: 9700 }));
+    expect(document.body).toHaveTextContent(`The EmuForge engine at ${engineOrigin} is not answering`);
+  };
   return router;
 }
 
@@ -661,5 +694,144 @@ describe('Lambda asynchronous invocation settings', () => {
     await act(async () => answer.resolve(Response.json({})));
     expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
     await checkValues('2', 'Not set');
+  });
+});
+
+/** Submits, fails the request and the health check in the given order, and repeats the failed check. */
+async function loseEngine(
+  order: string,
+  dialog: HTMLElement,
+  { action, operation, expectDraft }: { action: string; operation: string; expectDraft: () => void },
+) {
+  const request = hold();
+  const answer = vi.fn(() => request.promise);
+  const write = engine.write;
+  engine.write = answer;
+  fireEvent.click(within(dialog).getByRole('button', { name: action }));
+  await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+  const loseHealth = () => {
+    engine.down = true;
+    reportUnreachable();
+    expectDraft();
+  };
+  if (order === 'health first') loseHealth();
+  await act(async () => request.reject(new TypeError('Failed to fetch')));
+  const refusal = await within(dialog).findByRole('group', { name: new RegExp(`did not answer.*${operation}`) });
+  expect(refusal).toHaveFocus();
+  if (order === 'action first') loseHealth();
+
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+  cancel.focus();
+  reportUnreachable();
+  engine.write = write;
+  // The SDK can attempt a failed request more than once.
+  const sent = engine.writes.length;
+  const expectKept = () => {
+    expect(dialog).toBeVisible();
+    expect(refusal).toBeVisible();
+    expect(cancel).toHaveFocus();
+    expectDraft();
+    const submit = within(dialog).getByRole('button', { name: action });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(engine.writes).toHaveLength(sent);
+  };
+  expectKept();
+  return { sent, expectKept };
+}
+
+describe('Asynchronous invocation settings through an engine outage', () => {
+  /** Holds the function's fresh detail, then lets the engine answer again. */
+  async function reconnect(expectKept: () => void) {
+    const detail = hold();
+    const reads = engine.readCount(detailPath());
+    engine.detail = () => detail.promise;
+    engine.down = false;
+    reportConnected();
+    await waitFor(() => expect(engine.readCount(detailPath())).toBe(reads + 1));
+    expectKept();
+    return detail;
+  }
+
+  /** Submits again and answers the section and the function in the order a case names. */
+  async function submitAndReread(first: 'section' | 'detail', save: HTMLElement) {
+    const section = hold();
+    const detail = hold();
+    const counts = { section: engine.readCount(settingsPath()), detail: engine.readCount(detailPath()) };
+    engine.read = () => section.promise;
+    engine.detail = () => detail.promise;
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(engine.readCount(settingsPath())).toBe(counts.section + 1);
+      expect(engine.readCount(detailPath())).toBe(counts.detail + 1);
+    });
+    const answers = [
+      () => section.resolve(engine.readAnswer('orders')),
+      () => detail.resolve(engine.detailAnswer('orders')),
+    ];
+    for (const answer of first === 'section' ? answers : answers.reverse()) await act(async () => answer());
+  }
+
+  describe.each(['action first', 'health first'])('%s', (order) => {
+    it('updates only the kept age after the current settings are read', async () => {
+      engine.settings.set('orders', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 302 });
+      open();
+      const form = await edit(EDIT);
+      enterAge(form.age, '301');
+      const expectDraft = () => {
+        expect(form.age).toHaveValue('301');
+        expect(form.retry.findTrigger().getElement()).toHaveTextContent('1');
+      };
+      const failing = { action: 'Save', operation: UPDATE, expectDraft };
+      const { sent, expectKept } = await loseEngine(order, form.dialog, failing);
+      const current = hold();
+      const reads = engine.readCount(settingsPath());
+      engine.read = () => current.promise;
+      const detail = await reconnect(expectKept);
+      await act(async () => detail.resolve(engine.detailAnswer('orders')));
+      await waitFor(() => expect(engine.readCount(settingsPath())).toBe(reads + 1));
+      expectKept();
+      await act(async () => current.resolve(engine.readAnswer('orders')));
+      await waitFor(() => expect(form.save).toBeEnabled());
+      expectDraft();
+
+      await submitAndReread('section', form.save);
+      await checkValues('1', '301');
+      expect(engine.writes).toHaveLength(sent + 1);
+      expect(engine.writes.at(-1)).toMatchObject({ method: 'POST', path: settingsPath() });
+      expect(engine.writes.at(-1)?.body).toEqual({ MaximumEventAgeInSeconds: 301 });
+      expect(screen.getByText(SAVED)).toBeVisible();
+      expect(form.dialog).not.toBeInTheDocument();
+    });
+
+    it('creates the kept settings once the function is ready', async () => {
+      open();
+      const form = await edit(SET);
+      chooseRetry(form, '1');
+      enterAge(form.age, '301');
+      const expectDraft = () => {
+        expect(form.age).toHaveValue('301');
+        expect(form.retry.findTrigger().getElement()).toHaveTextContent('1');
+      };
+      const failing = { action: 'Save', operation: PUT, expectDraft };
+      const { sent, expectKept } = await loseEngine(order, form.dialog, failing);
+      const updating = await reconnect(expectKept);
+      // The section confirms absence with a function read of its own, so readiness is held by the answer's state.
+      engine.detail = engine.updatingAnswer;
+      await act(async () => updating.resolve(engine.updatingAnswer('orders')));
+      expect(await screen.findByText(EMPTY)).toBeVisible();
+      expectKept();
+      engine.detail = engine.detailAnswer;
+      await waitFor(() => expect(form.save).toBeEnabled());
+      expectDraft();
+      expect(engine.writes).toHaveLength(sent);
+
+      await submitAndReread('detail', form.save);
+      await checkValues('1', '301');
+      expect(engine.writes).toHaveLength(sent + 1);
+      expect(engine.writes.at(-1)).toMatchObject({ method: 'PUT', path: settingsPath() });
+      expect(engine.writes.at(-1)?.body).toEqual({ MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 301 });
+      expect(screen.getByText(SAVED)).toBeVisible();
+    });
   });
 });

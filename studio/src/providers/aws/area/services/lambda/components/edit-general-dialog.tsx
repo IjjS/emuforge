@@ -96,36 +96,28 @@ export function EditGeneralDialog({
       return;
     }
     const roleChanged = role?.arn !== undefined && role.arn !== startingRole;
-    const checkedDescription =
-      !roleChanged || description !== starting.description
-        ? checkDescription(description)
-        : { value: starting.description, error: undefined };
-    const checkedMemory =
-      !roleChanged || memory !== numberText(starting.memory)
-        ? checkMemory(memory)
-        : { value: starting.memory, error: undefined };
-    const checkedTimeout =
-      !roleChanged || timeout !== numberText(starting.timeout)
-        ? checkTimeout(timeout)
-        : { value: starting.timeout, error: undefined };
+    // Only what was typed over is checked and sent, so a save leaves what changed outside this dialog as it is.
+    const checkedDescription = description === starting.description ? undefined : checkDescription(description);
+    const checkedMemory = memory === numberText(starting.memory) ? undefined : checkMemory(memory);
+    const checkedTimeout = timeout === numberText(starting.timeout) ? undefined : checkTimeout(timeout);
     const checkedStorage = storage === numberText(startingStorage) ? undefined : checkEphemeralStorage(storage);
     const missingGroups = networkChanged && network.subnets.length > 0 && network.securityGroups.length === 0;
     setGroupError(missingGroups ? 'Choose at least one security group for the subnets.' : undefined);
     setErrors({
-      ...(checkedDescription.error !== undefined && { description: checkedDescription.error }),
-      ...(checkedMemory.error !== undefined && { memory: checkedMemory.error }),
-      ...(checkedTimeout.error !== undefined && { timeout: checkedTimeout.error }),
+      ...(checkedDescription?.error !== undefined && { description: checkedDescription.error }),
+      ...(checkedMemory?.error !== undefined && { memory: checkedMemory.error }),
+      ...(checkedTimeout?.error !== undefined && { timeout: checkedTimeout.error }),
       ...(checkedStorage?.error !== undefined && { storage: checkedStorage.error }),
     });
-    if (checkedDescription.error !== undefined) {
+    if (checkedDescription?.error !== undefined) {
       descriptionRef.current?.focus();
       return;
     }
-    if (checkedMemory.error !== undefined) {
+    if (checkedMemory?.error !== undefined) {
       memoryRef.current?.focus();
       return;
     }
-    if (checkedTimeout.error !== undefined) {
+    if (checkedTimeout?.error !== undefined) {
       timeoutRef.current?.focus();
       return;
     }
@@ -140,14 +132,11 @@ export function EditGeneralDialog({
     setFailure(undefined);
     update.mutate(
       {
-        ...(checkedDescription.value !== undefined &&
-          (!roleChanged || checkedDescription.value !== starting.description) && {
-            description: checkedDescription.value,
-          }),
-        ...(checkedMemory.value !== undefined &&
-          (!roleChanged || checkedMemory.value !== starting.memory) && { memorySize: checkedMemory.value }),
-        ...(checkedTimeout.value !== undefined &&
-          (!roleChanged || checkedTimeout.value !== starting.timeout) && { timeout: checkedTimeout.value }),
+        ...(checkedDescription?.value !== undefined && { description: checkedDescription.value }),
+        ...(checkedMemory?.value !== undefined &&
+          checkedMemory.value !== starting.memory && { memorySize: checkedMemory.value }),
+        ...(checkedTimeout?.value !== undefined &&
+          checkedTimeout.value !== starting.timeout && { timeout: checkedTimeout.value }),
         ...(checkedStorage?.value !== undefined &&
           checkedStorage.value !== startingStorage && { ephemeralStorage: checkedStorage.value }),
         ...(roleChanged && { role: role.arn }),

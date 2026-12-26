@@ -11,6 +11,7 @@ import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { EnvironmentVariable, LambdaFunction } from '../api';
+import { useReportEditor } from '../configuration-drafts';
 import { NOT_READY } from '../configuration-form';
 import { memoryText, NONE, timeoutText } from '../format';
 import type { useAsyncInvocation, useFunctionConcurrency, useFunctionTags } from '../queries';
@@ -41,6 +42,10 @@ export interface ConfigurationTabProps {
   concurrency?: ReturnType<typeof useFunctionConcurrency> | undefined;
   asyncInvocation?: ReturnType<typeof useAsyncInvocation> | undefined;
   layerChanges?: FunctionLayerChanges | undefined;
+  /** The connection session. The editors of variables and the function URL start again with a new one. */
+  session?: string | undefined;
+  /** Told while a General, tag, concurrency or asynchronous invocation editor is open. */
+  onEditorChange?: ((open: boolean) => void) | undefined;
 }
 
 const EXECUTION_ROLE = 'Execution role';
@@ -50,6 +55,7 @@ interface SectionProps {
   name: string;
   connection: AreaConnection;
   ready: boolean;
+  onEditorChange?: ((open: boolean) => void) | undefined;
 }
 
 /**
@@ -57,12 +63,13 @@ interface SectionProps {
  * and focus goes back to "Edit" when it closes.
  */
 function useEdit(
-  { fn, name, connection, ready }: SectionProps,
+  { fn, name, connection, ready, onEditorChange }: SectionProps,
   section: string,
   Dialog: (props: EditDialogProps) => ReactNode,
 ): { button: ReactNode; dialog: ReactNode } {
   const [editing, setEditing] = useState(false);
   const edit = useRef<ButtonProps.Ref>(null);
+  useReportEditor(editing, onEditorChange);
   return {
     button: (
       <Button
@@ -171,13 +178,14 @@ function EnvironmentVariables(props: SectionProps) {
 }
 
 /** The function’s Configuration sections, in display order. */
-export function ConfigurationTab({ verified = true, ...props }: ConfigurationTabProps) {
+export function ConfigurationTab({ verified = true, session, onEditorChange, ...props }: ConfigurationTabProps) {
   const ready = props.ready && verified;
   return (
     <SpaceBetween size="l">
-      <GeneralConfiguration {...props} ready={ready} />
-      <EnvironmentVariables {...props} ready={ready} />
+      <GeneralConfiguration {...props} ready={ready} onEditorChange={onEditorChange} />
+      <EnvironmentVariables key={`variables ${session}`} {...props} ready={ready} />
       <FunctionUrlActions
+        key={`url ${session}`}
         url={props.fn.url}
         name={props.name}
         engineOrigin={props.connection.engineOrigin}
@@ -196,6 +204,7 @@ export function ConfigurationTab({ verified = true, ...props }: ConfigurationTab
         name={props.name}
         arn={props.fn.arn}
         verified={verified}
+        onEditorChange={onEditorChange}
       />
       {props.concurrency !== undefined && (
         <FunctionConcurrency
@@ -203,6 +212,7 @@ export function ConfigurationTab({ verified = true, ...props }: ConfigurationTab
           connection={props.connection}
           ready={ready}
           reading={props.concurrency}
+          onEditorChange={onEditorChange}
         />
       )}
       {props.asyncInvocation !== undefined && (
@@ -211,6 +221,7 @@ export function ConfigurationTab({ verified = true, ...props }: ConfigurationTab
           connection={props.connection}
           ready={ready}
           reading={props.asyncInvocation}
+          onEditorChange={onEditorChange}
         />
       )}
     </SpaceBetween>

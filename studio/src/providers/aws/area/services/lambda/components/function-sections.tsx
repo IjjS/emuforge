@@ -13,6 +13,7 @@ import { Code, ReadFailure, readFailureState } from '../../../components/failure
 import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import type { FunctionUrl, LambdaFunction } from '../api';
+import { useReportEditor } from '../configuration-drafts';
 import { type useFunctionTags, useReadAgain } from '../queries';
 import type { FunctionStatus } from './function-status';
 import { architecturesText, lastModifiedText, NONE, runtimeText } from '../format';
@@ -108,16 +109,19 @@ export function FunctionTags({
   name,
   arn,
   verified,
+  onEditorChange,
 }: {
   reading: ReturnType<typeof useFunctionTags>;
   connection: AreaConnection;
   name: string;
   arn: string | undefined;
   verified: boolean;
+  onEditorChange?: ((open: boolean) => void) | undefined;
 }) {
   const { tags, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
   const [action, setAction] = useState<TagAction>();
+  useReportEditor(action !== undefined, onEditorChange);
   const flash = usePageFlash();
   const reread = useReadAgain(endpoint, name, true);
   const available = verified && !loading && failure === undefined;
