@@ -872,14 +872,22 @@ describe('results of other pages and sections', () => {
     expect(flashText()).toBe(`Update u-edit requested for ${NAME}.`);
   });
 
+  const association = () => createWrapper().findModal();
+  function associationButton(text: string) {
+    const found = association()
+      ?.findFooter()
+      ?.findAllButtons()
+      .find((each) => each.getElement().textContent === text);
+    if (!found) throw new Error(`No button ${text} in the dialog`);
+    return found;
+  }
   async function associate() {
     press('Associate encryption key');
-    const dialog = await screen.findByRole('dialog', { name: 'Associate encryption key' });
+    await waitFor(() => expect(association()?.findHeader().getElement()).toHaveTextContent('Associate encryption key'));
     await choose('KMS key', KEY);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Associate key' }));
+    fireEvent.click(associationButton('Associate key').getElement());
   }
 
-  const associationDialog = () => screen.findByRole('dialog', { name: 'Associate encryption key' });
   const readFailure = () =>
     new RequestError({ kind: 'engine-did-not-answer', operation: 'DescribeCluster' } satisfies RequestFailure);
 
@@ -899,10 +907,11 @@ describe('results of other pages and sections', () => {
       await associate();
       await record.refuse(failure());
       await waitFor(() => expect(screen.queryByRole('heading', { name: 'Overview' })).not.toBeInTheDocument());
-      expect(screen.queryAllByRole('dialog')).toHaveLength(stays ? 1 : 0);
+      expect(association() !== null).toBe(stays);
 
       await write.answer({ update: { id: 'u-key', status: 'InProgress' } });
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(association()).toBeNull());
+      expect(sent('AssociateEncryptionConfig')).toHaveLength(1);
       expect(flashText()).toBe(`Update u-key requested for ${NAME}.`);
       respond.mockImplementation(held);
       press(again);
@@ -930,25 +939,38 @@ describe('results of other pages and sections', () => {
         code: 'InvalidParameterException',
         message: 'The key cannot be used.',
       });
-      const failures = [() => record.refuse(readFailure()), () => write.refuse(refusal)];
-      for (const fail of first === 'read' ? failures : failures.reverse()) await fail();
-
-      const refused = async () => {
-        expect(await associationDialog()).toHaveTextContent('The key cannot be used.');
-        expect(await associationDialog()).toHaveTextContent(KEY);
-        expect(within(await associationDialog()).getByRole('button', { name: 'Associate key' })).toBeEnabled();
+      const failRead = async () => {
+        await record.refuse(readFailure());
+        // What the record last said of encryption does not stand in for the failed read.
+        await waitFor(() =>
+          expect(screen.queryByRole('heading', { name: 'Secrets encryption' })).not.toBeInTheDocument(),
+        );
       };
-      // What the record last said of encryption does not stand in for the failed read.
-      await waitFor(() =>
-        expect(screen.queryByRole('heading', { name: 'Secrets encryption' })).not.toBeInTheDocument(),
-      );
-      await refused();
+      const expectRefused = () =>
+        waitFor(() => {
+          const content = association()?.findContent();
+          expect(content?.findAlert()?.findContent().getElement()).toHaveTextContent('The key cannot be used.');
+          expect(content?.findSelect()?.findPlaceholder()).toBeNull();
+          expect(content?.findSelect()?.findTrigger().getElement()).toHaveTextContent('k-1');
+          expect(associationButton('Associate key').isDisabled()).toBe(false);
+        });
+      if (first === 'read') {
+        await failRead();
+        await write.refuse(refusal);
+      } else {
+        await write.refuse(refusal);
+        await expectRefused();
+        await failRead();
+      }
+      await expectRefused();
 
+      fireEvent.click(associationButton('Cancel').getElement());
+      await waitFor(() => expect(association()).toBeNull());
       respond.mockImplementation(held);
       press('Retry');
       await loaded();
       expect(screen.getByRole('heading', { name: 'Secrets encryption' })).toBeInTheDocument();
-      await refused();
+      expect(button('Associate encryption key')).toBeEnabled();
       expect(sent('AssociateEncryptionConfig')).toHaveLength(1);
       expect(flashText()).toBe('');
     },
