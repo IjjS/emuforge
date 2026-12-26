@@ -14,8 +14,9 @@ import { useShowsResources } from '../../../../components/page-resources';
 import { useFollow } from '../../../../components/use-follow';
 import { ValueText } from '../../../../components/value-text';
 import type { ScreenPageProps } from '../../../../screens';
-import { certificateId, CERTIFICATES_PATH } from '../../paths';
+import { certificateId, CERTIFICATES_PATH, REIMPORT_CERTIFICATE_TITLE, reimportCertificatePath } from '../../paths';
 import { AcmReadFailure } from '../../shared/read-failure';
+import { isImportedCertificate } from '../obtain/import-api';
 import { CertificateContent } from './body';
 import { useCertificate, useCertificateTags, useDomainValidations } from './queries';
 import {
@@ -52,7 +53,16 @@ function CertificateView({ connection, arn }: { connection: AreaConnection; arn:
         <Header
           variant="h1"
           description={certificate && <ValueText kind="name" value={certificate.DomainName} />}
-          actions={<Button iconName="refresh" ariaLabel="Refresh" onClick={handleRefresh} />}
+          actions={
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button iconName="refresh" ariaLabel="Refresh" onClick={handleRefresh} />
+              {certificate !== undefined && isImportedCertificate(certificate) && (
+                <Button href={reimportCertificatePath(arn)} onFollow={follow}>
+                  {REIMPORT_CERTIFICATE_TITLE}
+                </Button>
+              )}
+            </SpaceBetween>
+          }
         >
           <NameText name={certificateId(arn)} />
         </Header>

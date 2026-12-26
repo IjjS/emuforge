@@ -2,6 +2,7 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useState } from 'react';
 
@@ -11,7 +12,15 @@ import { useShowsResources } from '../../../../components/page-resources';
 import { useFollow } from '../../../../components/use-follow';
 import { ValueText } from '../../../../components/value-text';
 import type { ScreenPageProps } from '../../../../screens';
-import { certificateId, certificatePath, CERTIFICATES_TITLE } from '../../paths';
+import {
+  certificateId,
+  certificatePath,
+  CERTIFICATES_TITLE,
+  IMPORT_CERTIFICATE_PATH,
+  IMPORT_CERTIFICATE_TITLE,
+  REQUEST_CERTIFICATE_PATH,
+  REQUEST_CERTIFICATE_TITLE,
+} from '../../paths';
 import { AcmReadFailure } from '../../shared/read-failure';
 import { TokenPagination } from '../../shared/token-pagination';
 import type { CertificateRow } from './api';
@@ -74,6 +83,7 @@ const columns: TableProps.ColumnDefinition<CertificateRow>[] = [
 
 export function CertificatesPage({ connection }: ScreenPageProps) {
   useShowsResources('certificates');
+  const follow = useFollow();
   const listing = useCertificateListing(connection.engineOrigin);
   const { search, failure } = listing;
   const [searchUnsupported, setSearchUnsupported] = useState(false);
@@ -106,12 +116,20 @@ export function CertificatesPage({ connection }: ScreenPageProps) {
           variant="awsui-h1-sticky"
           description={search && `Showing matches for ${SEARCH_LABELS[search.mode].toLowerCase()} “${search.text}”.`}
           actions={
-            <Button
-              iconName="refresh"
-              ariaLabel="Refresh"
-              onClick={listing.refreshFromStart}
-              disabled={failure?.kind === 'not-implemented'}
-            />
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                onClick={listing.refreshFromStart}
+                disabled={failure?.kind === 'not-implemented'}
+              />
+              <Button href={IMPORT_CERTIFICATE_PATH} onFollow={follow}>
+                {IMPORT_CERTIFICATE_TITLE}
+              </Button>
+              <Button variant="primary" href={REQUEST_CERTIFICATE_PATH} onFollow={follow}>
+                {REQUEST_CERTIFICATE_TITLE}
+              </Button>
+            </SpaceBetween>
           }
         >
           {CERTIFICATES_TITLE}
