@@ -264,6 +264,10 @@ describe('the form', () => {
     for (const answer of answers) await act(() => answer());
     expect(await screen.findByRole('rowheader', { name: 'first' })).toBeInTheDocument();
     expect(within(flash()).getByRole('link', { name: ARN })).toHaveAttribute('href', acmeBindingPath(ARN));
+    expect(within(flash()).getByRole('link', { name: 'View external account binding' })).toHaveAttribute(
+      'href',
+      acmeBindingPath(ARN),
+    );
     expect(inputs(list)).toStrictEqual([{ AcmeEndpointArn: A, MaxResults: 10 }]);
     expect(inputs(create)).toStrictEqual([
       created({ Expiration: { Value: 30, Type: 'DAYS' }, Tags: [{ Key: 'team', Value: 'acme' }] }),

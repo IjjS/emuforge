@@ -9,6 +9,7 @@ import { ValueText } from '../../../../components/value-text';
 import { AcmReadFailure } from '../../shared/read-failure';
 import { TokenPagination } from '../../shared/token-pagination';
 import { AccountDialog } from './account-dialog';
+import { AccountStatus } from './account-status';
 import type { AccountRow } from './api';
 import type { useAccountListing } from './queries';
 
@@ -59,6 +60,8 @@ export function AccountsSection({ endpointArn, listing, connection, missing }: A
           header={<Header variant="h2">ACME accounts</Header>}
           items={listing.items ?? []}
           wrapLines
+          // The way to an account stays in view where the URL alone fills the table.
+          stickyColumns={{ last: 1 }}
           loading={listing.loading}
           loadingText="Loading ACME accounts…"
           empty={
@@ -91,7 +94,7 @@ export function AccountsSection({ endpointArn, listing, connection, missing }: A
             {
               id: 'status',
               header: 'Status',
-              cell: ({ status }) => <ValueText kind="fixed" value={status} none="-" />,
+              cell: ({ status }) => <AccountStatus status={status} />,
             },
             {
               id: 'actions',
@@ -102,6 +105,7 @@ export function AccountsSection({ endpointArn, listing, connection, missing }: A
                   <Button
                     ref={buttonOf(url)}
                     variant="inline-link"
+                    wrapText={false}
                     ariaLabel={`View account ${url}`}
                     onClick={() => setOpenUrl(url)}
                   >
