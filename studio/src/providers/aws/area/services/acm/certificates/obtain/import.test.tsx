@@ -353,6 +353,7 @@ it.each(['at once', 'after the receipt'] as const)(
     expect(await screen.findByRole('rowheader', { name: ID })).toBeInTheDocument();
     expect(result).toBeInTheDocument();
     expect(within(flash()).getByRole('link', { name: ID })).toHaveAttribute('href', certificatePath(ARN));
+    expect(within(flash()).getByRole('link', { name: ID })).toHaveTextContent(`View certificate ${ID}`);
   },
 );
 
