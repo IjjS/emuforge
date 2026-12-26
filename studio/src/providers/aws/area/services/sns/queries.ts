@@ -334,28 +334,70 @@ function topicKey(endpoint: string | undefined, arn: string) {
   return [...SNS_KEY, 'topic', arn, endpoint];
 }
 
-/** The topic's attributes, or "not found". */
-export function useTopic(endpoint: string | undefined, arn: string, enabled = true): SnsRead<TopicRead> {
+/**
+ * The topic's attributes, or "not found". With `keeps`, a found topic stays the value while "Refresh" reads that same
+ * topic again; after a failed read, "not found" or a change of topic there is nothing to keep.
+ */
+export function useTopic(endpoint: string | undefined, arn: string, enabled = true, keeps = false): SnsRead<TopicRead> {
   const [mount] = useState(() => (mounts += 1));
-  const [generation, setGeneration] = useState(0);
+  const topicOf = JSON.stringify([endpoint ?? null, arn]);
+  const [stored, setReading] = useState({ topicOf, generation: 0, again: false });
+  let reading = stored;
+  if (stored.topicOf !== topicOf) {
+    // Another topic, or this one once more after another: read from nothing shown.
+    reading = { topicOf, generation: stored.generation + 1, again: false };
+    setReading(reading);
+  }
+  const { generation, again } = reading;
+  const key = [...topicKey(endpoint, arn), mount];
   const query = useQuery({
-    queryKey: [...topicKey(endpoint, arn), mount, generation],
+    queryKey: [...key, generation],
     queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : getTopic(endpoint, arn, signal)),
     enabled: enabled && endpoint !== undefined,
+    placeholderData: (previous, previousQuery) =>
+      again && JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(key) ? previous : undefined,
     staleTime: 0,
     gcTime: 0,
     retry: false,
     structuralSharing: false,
   });
+  const canKeep = keeps && !query.isError && query.data?.found === true;
   const refresh = useCallback(() => {
     if (enabled) {
-      setGeneration((current) => current + 1);
+      setReading((current) => ({ ...current, generation: current.generation + 1, again: canKeep }));
     }
-  }, [enabled]);
+  }, [enabled, canKeep]);
   return {
     value: query.data,
     failure: query.isError ? failureOf(query.error, OPERATIONS.getTopicAttributes) : undefined,
     loading: query.isFetching || (enabled && endpoint === undefined),
+    refresh,
+  };
+}
+
+function topicTypeKey(endpoint: string | undefined, arn: string) {
+  return [...SNS_KEY, 'topic-type', arn, endpoint];
+}
+
+/** The topic as a subscription's settings need it, for its type: a read of their own beside the page's. */
+export function useTopicType(endpoint: string | undefined, arn: string): SnsRead<TopicRead> {
+  const query = useQuery({
+    queryKey: topicTypeKey(endpoint, arn),
+    queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : getTopic(endpoint, arn, signal)),
+    enabled: endpoint !== undefined,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    structuralSharing: false,
+  });
+  const { refetch } = query;
+  const refresh = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+  return {
+    value: query.data,
+    failure: query.isError ? failureOf(query.error, OPERATIONS.getTopicAttributes) : undefined,
+    loading: query.isFetching || endpoint === undefined,
     refresh,
   };
 }
@@ -487,6 +529,26 @@ export function useDelivery(
     loading: query.isFetching || (enabled && endpoint === undefined),
     refresh,
   };
+}
+
+/**
+ * Reads again what the topic's "Subscriptions" tab shows beside its list, for a tab that stays mounted while its topic
+ * is read again: the deliveries, and the open settings with the topic's type. Each keeps its value until its answer.
+ */
+export function useReadTabAgain(endpoint: string | undefined, topicArn: string): () => void {
+  const client = useQueryClient();
+  return useCallback(() => {
+    const keys = [
+      [...SNS_KEY, 'delivery', endpoint, topicArn],
+      [...SNS_KEY, 'subscription-settings', endpoint],
+      topicTypeKey(endpoint, topicArn),
+    ];
+    // Invalidating alone can reuse an initial read that is still in flight.
+    for (const queryKey of keys) {
+      void client.cancelQueries({ queryKey });
+      void client.invalidateQueries({ queryKey });
+    }
+  }, [client, endpoint, topicArn]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

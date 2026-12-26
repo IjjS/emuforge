@@ -9,7 +9,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Tabs, { type TabsProps } from '@cloudscape-design/components/tabs';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { CopyValue } from '../../../components/copy-value';
@@ -52,6 +52,7 @@ import {
   useDeleteTopic,
   usePageSignal,
   usePublishSession,
+  useReadTabAgain,
   useSetSubscriptionSetting,
   useSetTopicSetting,
   useTagTopic,
@@ -67,6 +68,7 @@ import {
 // of the topic’s one address, so the page stays mounted across them and keeps the publish
 // form's drafts, a publish in flight and its last result. A topic the emulator does not hold shows "Topic not found" in their place.
 
+const READING = 'Loading topic';
 const REFRESHED = 'Topic refreshed';
 const ARN_LABEL = 'ARN';
 
@@ -230,8 +232,9 @@ const SETTING_NAMES: Record<TopicSetting['name'], string> = {
 
 /**
  * `/aws/sns/topics/topic/{arn}`: the topic `arn`, read on every opening and refresh, and after each action that
- * changes it. A failed read is read again once the connection is connected again, so after an emulator restart the
- * page shows "Topic not found".
+ * changes it. A failed read, or a topic shown while the connection was not connected, is read again once the connection
+ * is connected again, so after an emulator restart the page shows "Topic not found". The details and the tabs stay while
+ * the same topic is read again, with what is selected, open and typed in them; "Settings" starts from its loading state.
  */
 export function TopicPage({ connection, params }: ScreenPageProps) {
   useShowsResources('topics');
@@ -257,8 +260,9 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     setUnavailableOperations((current) => new Set([...current, key]));
   };
   const attributesUnavailable = inSettings && unavailableOperations.has(operationKey(OPERATIONS.getTopicAttributes));
-  const reading = useTopic(endpoint, arn, !attributesUnavailable);
+  const reading = useTopic(endpoint, arn, !attributesUnavailable, !inSettings);
   const { value: read, failure, refresh } = reading;
+  const readTabAgain = useReadTabAgain(endpoint, arn);
   const topic = read?.found === true ? read.topic : undefined;
   const confirmUnavailable = unavailableOperations.has(operationKey(OPERATIONS.confirmSubscription));
   const tagsUnavailable = unavailableOperations.has(operationKey(OPERATIONS.listTagsForResource));
@@ -311,6 +315,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   if (down && !wasDown) {
     setWasDown(true);
   }
+  const [reconnections, setReconnections] = useState(0);
   if (refreshing && read !== undefined && !reading.loading) {
     setRefreshing(false);
     announce(REFRESHED);
@@ -329,9 +334,18 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
       setWasDown(false);
       if (!operationUnavailable) {
         refresh();
+        setReconnections((current) => current + 1);
       }
     }
   }
+  // The mounted "Subscriptions" tab reads its own list again; the rest of what it shows is read again here.
+  const seenReconnections = useRef(0);
+  useEffect(() => {
+    if (seenReconnections.current !== reconnections) {
+      seenReconnections.current = reconnections;
+      readTabAgain();
+    }
+  }, [reconnections, readTabAgain]);
 
   // The opener is in the tab, which goes with the topic.
   if (confirmOpen && !confirming && read?.found === false) {
@@ -350,12 +364,12 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     confirmWasOpen.current = confirmOpen;
   }, [confirmOpen]);
 
-  /** The topic, its subscriptions and their deliveries read again. */
+  /** The topic, its subscriptions, their deliveries and the open settings read again. */
   const readAgain = useCallback(() => {
     refresh();
     void client.invalidateQueries({ queryKey: ['aws', 'sns', 'subscriptions', arn] });
-    void client.invalidateQueries({ queryKey: ['aws', 'sns', 'delivery'] });
-  }, [refresh, client, arn]);
+    readTabAgain();
+  }, [refresh, client, arn, readTabAgain]);
 
   const handleRefresh = () => {
     if (operationUnavailable) {
@@ -573,7 +587,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     content = (
       <Container>
         <Box textAlign="center" color="inherit">
-          <StatusIndicator type="loading">Loading topic</StatusIndicator>
+          <StatusIndicator type="loading">{READING}</StatusIndicator>
         </Box>
       </Container>
     );
@@ -631,6 +645,8 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
                   ref={refreshButton}
                   iconName="refresh"
                   ariaLabel="Refresh"
+                  loading={reading.loading && topic !== undefined}
+                  loadingText={READING}
                   disabled={operationUnavailable}
                   onClick={handleRefresh}
                 />

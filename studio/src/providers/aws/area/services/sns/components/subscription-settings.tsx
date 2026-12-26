@@ -33,7 +33,7 @@ import {
   redrivePolicyOf,
   SCOPE_SENTENCES,
 } from '../format';
-import { usePageSignal, useSavedQueue, useSubscriptionSettings, useTopic } from '../queries';
+import { usePageSignal, useSavedQueue, useSubscriptionSettings, useTopicType } from '../queries';
 import { useStartedChoice } from './started-choice';
 
 const SCOPE_OPTIONS = [
@@ -616,7 +616,7 @@ export function SubscriptionSettings({
 }: SubscriptionSettingsProps) {
   const { arn, endpoint } = subscription;
   const { value, failure, loading, refresh } = useSubscriptionSettings(connection.engineOrigin, arn);
-  const topic = useTopic(connection.engineOrigin, topicArn);
+  const topic = useTopicType(connection.engineOrigin, topicArn);
   const topicFifo = topic.value?.found === true ? topic.value.topic.fifo : undefined;
   const topicFailure =
     topic.failure === undefined

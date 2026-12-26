@@ -448,14 +448,20 @@ export function SubscriptionsTab({
     goToPage(currentPage);
   }, [goToPage, currentPage]);
 
-  // A failed read is read again once the connection is connected again; kept from the previous render, as React's
-  // own pattern for it, so the change is acted on once.
+  // The list is read again once the connection is connected again, after a failed read or a lost connection, with the
+  // selection kept; kept from the previous render, as React's own pattern for it, so the change is acted on once.
   const connected = connection.result?.kind === 'connected';
   const [seenConnected, setSeenConnected] = useState(connected);
+  const down = connection.result !== undefined && !connected;
+  const [wasDown, setWasDown] = useState(down);
+  if (down && !wasDown) {
+    setWasDown(true);
+  }
   if (connected !== seenConnected) {
     setSeenConnected(connected);
-    if (connected && listing.failure !== undefined) {
-      handleRetry();
+    if (connected && (listing.failure !== undefined || wasDown)) {
+      setWasDown(false);
+      listing.refresh();
     }
   }
 
