@@ -7,11 +7,13 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
+import { engineSession } from '../../../../../../lib/aws/engine-session';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
 
 const ACCOUNT = '000000000000';
+const SESSION_TOKEN = 'lambda-tag-test';
 const ADD = 'Add tag';
 const REMOVE = 'Remove tag';
 const GENERAL = 'Edit general configuration';
@@ -96,6 +98,8 @@ class FakeEngine {
     Response.json({
       Configuration: { ...this.configuration, FunctionName: name, FunctionArn: arn(name) },
     });
+  sessionAnswer = () => Response.json({ token: SESSION_TOKEN });
+  readSession: () => Answer = this.sessionAnswer;
   readTags: (name: string) => Answer = this.tagAnswer;
   readFunction: (name: string) => Answer = this.detailAnswer;
   readRoles: (marker: string | null) => Answer = () => rolesPage(this.roles);
@@ -113,7 +117,7 @@ class FakeEngine {
     const { method } = request;
     this.requests.push({ method, path });
     if (this.down) throw new TypeError('Failed to fetch');
-    if (path === '/__emuforge/session') return Response.json({ token: 'lambda-tag-test' });
+    if (path === '/__emuforge/session') return this.readSession();
     if (path.startsWith(TAGS_PATH)) {
       const resource = path.slice(TAGS_PATH.length);
       const name = resource.slice(resource.lastIndexOf(':') + 1);
@@ -1126,9 +1130,9 @@ describe('Tag dialogs through an engine outage', () => {
       // The section's read misses the outside key, so only the check at submission can find it.
       const shown = { ...engine.tags.get('orders') };
       engine.readTags = () => Response.json({ Tags: shown });
+      engine.tags.set('orders', { owner: 'outside' });
       await recover(area, dialog, action, expectKept);
       expect(pairs()).not.toContainEqual(['owner', 'outside']);
-      engine.tags.set('orders', { owner: 'outside' });
       const check = hold();
       engine.readTags = () => check.promise;
       const reads = readTags();
@@ -1222,6 +1226,153 @@ describe('Tag dialogs through an engine outage', () => {
       await waitFor(() => expect(pairs()).toContainEqual(['owner', 'draft value']));
       expect(engine.additions).toEqual([{ resource: arn('orders'), body: { Tags: { owner: 'draft value' } } }]);
       expect(success('Tag owner added.')).toBeVisible();
+    },
+  );
+
+  const tagWrites = () => engine.count('POST', tagPath('orders'));
+  const sessions = () => engine.count('GET', '/__emuforge/session');
+  const settled = (dialog: HTMLElement) =>
+    waitFor(() => expect(within(dialog).queryByRole('button', { name: 'Saving' })).not.toBeInTheDocument());
+
+  /** Submits, passes the check for a duplicate, and holds the write on the engine's session before its dispatch. */
+  async function holdDispatch(dialog: HTMLElement) {
+    const [check, session] = [hold(), hold()];
+    const [checks, asked] = [readTags(), sessions()];
+    engine.readTags = () => check.promise;
+    submit(dialog);
+    await waitFor(() => expect(readTags()).toBe(checks + 1));
+    engine.readTags = engine.tagAnswer;
+    // As another command does when the engine refuses the token they share.
+    engineSession(engineEndpoint(port)).forget(SESSION_TOKEN);
+    engine.readSession = () => session.promise;
+    await act(async () => check.answer(engine.tagAnswer('orders')));
+    await waitFor(() => expect(sessions()).toBe(asked + 1));
+    expect(fieldError(dialog, 'Key')).toBeUndefined();
+    expect(tagWrites()).toBe(0);
+    return async () => {
+      engine.readSession = engine.sessionAnswer;
+      await act(async () => session.answer(engine.sessionAnswer()));
+    };
+  }
+
+  async function addExplicitly(dialog: HTMLElement) {
+    const checks = readTags();
+    submit(dialog);
+    await waitFor(() => expect(success('Tag owner added.')).toBeVisible());
+    await waitFor(() => expect(pairs()).toContainEqual(['owner', 'draft value']));
+    // A new check for a duplicate before the write, and one reread after it.
+    expect(readTags()).toBe(checks + 2);
+    expect(engine.additions.at(-1)).toEqual({ resource: arn('orders'), body: { Tags: { owner: 'draft value' } } });
+  }
+
+  it.each(['while the engine is unreachable', 'while the function is verified again'])(
+    'sends no write that waited for a session when the session comes %s',
+    async (moment) => {
+      const area = open();
+      const { dialog, expectDraft } = await openNewTag();
+      const announced = recordRefusals(new RegExp(`^${engineRefusal()}$`));
+      const releaseSession = await holdDispatch(dialog);
+      const refusal = () => within(dialog).getByRole('group', { name: `Error ${engineRefusal()}` });
+      const expectHeld = async () => {
+        await waitFor(() => expect(refusal()).toHaveFocus());
+        await settled(dialog);
+        expect(dialog).not.toHaveTextContent(/ListTags|TagResource|failed/);
+        expect(announced()).toEqual(['focus']);
+        expectDraft();
+        expect(tagWrites()).toBe(0);
+      };
+
+      area.reportUnreachable();
+      expect(announced()).toEqual([]);
+      if (moment === 'while the engine is unreachable') {
+        await releaseSession();
+        await expectHeld();
+        expectBlocked(dialog, 'Save', engineSilent());
+      }
+      const detail = hold();
+      const reads = readDetail();
+      engine.readFunction = () => detail.promise;
+      area.reportHealth();
+      if (moment === 'while the function is verified again') {
+        expect(announced()).toEqual([]);
+        await releaseSession();
+      }
+      // The reading that verifies the function is sent on the same session, and the write is not.
+      await waitFor(() => expect(readDetail()).toBe(reads + 1));
+      await expectHeld();
+      expectBlocked(dialog, 'Save', 'Wait for current function details.');
+
+      engine.readFunction = engine.detailAnswer;
+      await act(async () => detail.answer(engine.detailAnswer('orders')));
+      await waitFor(() => expect(buttonOf(dialog, 'Save').isDisabled()).toBe(false));
+      await expectHeld();
+      await addExplicitly(dialog);
+      expect(tagWrites()).toBe(1);
+    },
+  );
+
+  it('sends no second attempt after an outage, and names the write that was sent', async () => {
+    const area = open();
+    const { dialog, expectDraft } = await openNewTag();
+    const session = hold();
+    const asked = sessions();
+    engine.writeTags = () => {
+      engine.readSession = () => session.promise;
+      return refused(401, 'SessionInvalid');
+    };
+    submit(dialog);
+    // The engine refused the first attempt for its session, and the resend waits for a new one.
+    await waitFor(() => expect(sessions()).toBe(asked + 1));
+    expect(tagWrites()).toBe(1);
+    area.reportUnreachable();
+    engine.readSession = engine.sessionAnswer;
+    engine.writeTags = () => new Response(null, { status: 204 });
+    await act(async () => session.answer(engine.sessionAnswer()));
+    const refusal = await within(dialog).findByRole('group', { name: /did not answer.*TagResource failed/ });
+    expect(refusal).toHaveFocus();
+    await settled(dialog);
+    expectDraft();
+    area.reportHealth();
+    await waitFor(() => expect(buttonOf(dialog, 'Save').isDisabled()).toBe(false));
+    expect(refusal).toHaveFocus();
+    expect(tagWrites()).toBe(1);
+    await addExplicitly(dialog);
+    expect(tagWrites()).toBe(2);
+  });
+
+  it.each(['the browser goes offline', 'the section reads its tags again'])(
+    'names no engine outage when %s while the write waits for a session',
+    async (cause) => {
+      const area = open();
+      const { dialog, expectDraft } = await openNewTag();
+      const announced = recordRefusals(new RegExp(`^${engineRefusal()}$|TagResource`));
+      const releaseSession = await holdDispatch(dialog);
+      if (cause === 'the browser goes offline') {
+        const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        onTestFinished(() => {
+          browserOnline.mockRestore();
+          act(() => onlineManager.setOnline(true));
+        });
+        fireEvent(window, new Event('offline'));
+        await releaseSession();
+        await settled(dialog);
+        expectBlocked(dialog, 'Save', 'Reconnect to verify this function.');
+        browserOnline.mockReturnValue(true);
+        fireEvent(window, new Event('online'));
+        area.reportHealth();
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+        await screen.findByText('Loading tags');
+        await releaseSession();
+      }
+      await waitFor(() => expect(buttonOf(dialog, 'Save').isDisabled()).toBe(false));
+      await settled(dialog);
+      expect(within(dialog).queryByRole('group', { name: /did not answer/ })).toBeNull();
+      expect(announced()).toEqual([]);
+      expectDraft();
+      expect(tagWrites()).toBe(0);
+      await addExplicitly(dialog);
+      expect(tagWrites()).toBe(1);
     },
   );
 

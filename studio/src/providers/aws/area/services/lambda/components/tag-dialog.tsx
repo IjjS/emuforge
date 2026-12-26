@@ -7,9 +7,11 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import {
+  AwsMutationInterrupted,
   bindAwsMutationAuthorization,
   reportedNotImplementedMessage,
   reportedServiceCode,
+  type RequestFailure,
   requestFailure,
 } from '../../../../../../lib/aws/request';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
@@ -95,7 +97,26 @@ export function TagDialog({
     const hadOutage = checkOutage();
     const controller = new AbortController();
     const { signal } = controller;
-    const dispose = bindAwsMutationAuthorization(controller, { cancelInFlight: true });
+    // Called right before each attempt of the write leaves the browser, however long it waited for the engine's
+    // session. An outage ends the submission; a tag reading that starts later does not stop a write already sent.
+    let dispatching = false;
+    let sent = false;
+    const mayDispatch = () => {
+      if (!dispatching) return true;
+      if (sent ? hadOutage() : !isCurrent()) return false;
+      sent = true;
+      return true;
+    };
+    const dispose = bindAwsMutationAuthorization(controller, {
+      cancelInFlight: true,
+      isEmulatorCurrent: mayDispatch,
+    });
+    // No write was sent, so the refusal names the engine and no failed operation.
+    const refuseUnsent = () => {
+      if (hadOutage()) {
+        setFailure(actionFailureItem({ kind: 'engine-did-not-answer', operation }, operation, endpoint));
+      }
+    };
     request.current = controller;
     setPending(true);
     let operation = adding ? LIST_TAGS : UNTAG_RESOURCE;
@@ -105,23 +126,34 @@ export function TagDialog({
         // The engine can go and come back while the tags are read. Only a new submission may write then.
         if (signal.aborted) return;
         if (!isCurrent()) {
-          // The read succeeded and no write was sent, so the refusal names the engine and no failed operation.
-          if (hadOutage()) {
-            setFailure(actionFailureItem({ kind: 'engine-did-not-answer', operation }, operation, endpoint));
-          }
+          refuseUnsent();
           return;
         }
         if (!validate(current)) return;
         operation = TAG_RESOURCE;
-        await tagFunction(endpoint, arn, tag, signal);
+        const written = tagFunction(endpoint, arn, tag, signal);
+        // The call has made its own check on entry. Every later one is at the dispatch of an attempt.
+        dispatching = true;
+        await written;
         if (!signal.aborted) onSaved(`Tag ${tag.key} added.`);
       } else {
         await untagFunction(endpoint, arn, action.key, signal);
         if (!signal.aborted) onSaved(`Tag ${action.key} removed.`);
       }
     } catch (error) {
-      if (signal.aborted) return;
-      const refused = requestFailure(operation, error);
+      if (signal.aborted) {
+        // Only `mayDispatch` aborts with the emulator's reason. Going offline or leaving the dialog says nothing here.
+        const heldBack = signal.reason instanceof AwsMutationInterrupted && signal.reason.connection === 'emulator';
+        if (!heldBack) return;
+        if (!sent) {
+          refuseUnsent();
+          return;
+        }
+      }
+      // An outage that holds back a further attempt leaves the attempt already sent as the failed operation.
+      const refused: RequestFailure = signal.aborted
+        ? { kind: 'engine-did-not-answer', operation }
+        : requestFailure(operation, error);
       const summary = actionFailureItem(refused, refused.operation, endpoint);
       const code = reportedServiceCode(refused);
       const unreachable = refused.kind === 'engine-did-not-answer' || refused.kind === 'emulator-did-not-answer';
