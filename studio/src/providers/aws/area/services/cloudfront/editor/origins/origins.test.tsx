@@ -725,7 +725,7 @@ describe('origins', () => {
     { count: 101, canAdd: false, canSave: false },
   ])('checks the Add and submit boundaries with $count origins', ({ count, canAdd, canSave }) => {
     const before = origins(...Array.from({ length: count }, (_, index) => origin(String(index + 1))));
-    keepClassLookups();
+    if (count >= 100) keepClassLookups();
     const saved = mount(before);
     const add = screen.getByRole('button', { name: 'Add origin' });
     if (canAdd) expect(add).toBeEnabled();
