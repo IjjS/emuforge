@@ -1664,4 +1664,116 @@ describe('the settings read again in the open panel (issue 546)', () => {
     expect(refreshSettings().getElement()).toHaveFocus();
     expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(1);
   });
+
+  describe('the page scrolled down when focus moves to "Refresh"', () => {
+    /** The bottom of the bars that stay over the top of the page at 390 pixels, breadcrumbs included. */
+    const BARS = 106;
+
+    /** Lays "Refresh" out `top` pixels below the top of the view, whose first `BARS` pixels are covered. */
+    function layOutRefresh(top: number) {
+      const refresh = refreshSettings().getElement();
+      const reveal = vi.fn();
+      vi.spyOn(refresh, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, top, 90, 32));
+      Object.defineProperty(refresh, 'scrollIntoView', { value: reveal });
+      Object.defineProperty(document, 'elementFromPoint', {
+        configurable: true,
+        value: (_: number, y: number) => (y < 0 || y > 844 ? null : y < BARS ? document.body : refresh),
+      });
+      return { refresh, reveal };
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    });
+
+    const failedRead = async () => {
+      vi.mocked(api.getSubscriptionSettings)
+        .mockResolvedValueOnce(SETTINGS)
+        .mockRejectedValueOnce(notFound('GetSubscriptionAttributes'))
+        .mockResolvedValueOnce(SETTINGS);
+      await openSettings();
+      await waitFor(() => expectPolicy(POLICY));
+      refreshSettings().click();
+      await waitFor(() => expect(readStatus()?.findButton()?.getElement()).toHaveTextContent('Retry'));
+      return () => {
+        readStatus()?.findButton()?.getElement().focus();
+        retryRead();
+      };
+    };
+    const failedLookup = async () => {
+      vi.mocked(api.getSubscriptionSettings).mockResolvedValue({ ...SETTINGS, RedrivePolicy: redrive('audit') });
+      vi.mocked(api.isQueueHeld).mockRejectedValueOnce(
+        new RequestError({ kind: 'other', operation: 'GetQueueUrl', code: 'InternalError', message: 'it broke' }),
+      );
+      await openSettings();
+      const retry = () =>
+        editor()
+          ?.findContent()
+          .find('[data-testid="subscription-saved-dead-letter-queue"]')
+          ?.findAllButtons()
+          .find((button) => button.getElement().textContent === 'Retry');
+      await waitFor(() => expect(retry()?.getElement()).toBeVisible());
+      return () => {
+        retry()?.getElement().focus();
+        retry()?.click();
+      };
+    };
+    const removedHolder = async () => {
+      heldReads(SETTINGS);
+      await openSettings();
+      await waitFor(() => expectPolicy(POLICY));
+      changePolicy(REPLACEMENT);
+      return () => {
+        writeButton('save-policy').getElement().focus();
+        refreshSettings().click();
+      };
+    };
+
+    it.each([
+      ['"Retry" of the settings', 'under the bars', 40, failedRead],
+      ['"Retry" of the settings', 'with its focus ring under the bars', BARS + 2, failedRead],
+      ['"Retry" of the settings', 'above the view', -300, failedRead],
+      ['"Retry" of the saved queue', 'under the bars', 60, failedLookup],
+      ['a read that locks the focused button', 'under the bars', 40, removedHolder],
+    ])('%s, "Refresh" %s → focused and scrolled into the middle of the view', async (_, __, top, arrange) => {
+      const move = await arrange();
+      const { refresh, reveal } = layOutRefresh(top);
+      move();
+      await waitFor(() => expect(refresh).toHaveFocus());
+      expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'center', inline: 'nearest' });
+    });
+
+    it.each([
+      ['"Retry" of the settings', failedRead],
+      ['"Retry" of the saved queue', failedLookup],
+      ['a read that locks the focused button', removedHolder],
+    ])('%s, "Refresh" in clear view → focused, the page not scrolled', async (_, arrange) => {
+      const move = await arrange();
+      const { refresh, reveal } = layOutRefresh(140);
+      move();
+      await waitFor(() => expect(refresh).toHaveFocus());
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('"Subscription settings" pressed again for the open row → its heading focused and in view each time, the draft kept, nothing read', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockResolvedValue(SETTINGS);
+    await openSettings();
+    await waitFor(() => expectPolicy(POLICY));
+    changePolicy(REPLACEMENT);
+    const textarea = policyTextarea();
+    const heading = editor()?.findHeader()?.findHeader()?.findHeadingText().getElement().closest('h2');
+    const reveal = vi.fn();
+    Object.defineProperty(heading, 'scrollIntoView', { value: reveal });
+    for (const press of [1, 2]) {
+      const opener = settingsOpener();
+      opener.getElement().focus();
+      opener.click();
+      expect(heading).toHaveFocus();
+      expect(reveal).toHaveBeenCalledTimes(press);
+    }
+    expect(policyTextarea()).toBe(textarea);
+    expectPolicy(REPLACEMENT);
+    expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(1);
+  });
 });

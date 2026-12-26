@@ -385,6 +385,7 @@ export function SubscriptionsTab({
       : ALLOW_OPERATIONS[row.deliveryProtocol].find((operation) => unavailable.includes(operation));
   const [selectedKey, setSelectedKey] = useState<string>();
   const [settingsFor, setSettingsFor] = useState<Subscription>();
+  const [settingsOpenings, setSettingsOpenings] = useState(0);
   const settingsButton = useRef<ButtonProps.Ref>(null);
   const createRef = useRef<ButtonProps.Ref>(null);
   const [deliveries, setDeliveries] = useState<Readonly<Record<string, KnownDelivery>>>({});
@@ -666,6 +667,7 @@ export function SubscriptionsTab({
                   onClick={() => {
                     if (canOpenSettings) {
                       setSettingsFor(settingsTarget);
+                      setSettingsOpenings((current) => current + 1);
                     }
                   }}
                 >
@@ -732,6 +734,7 @@ export function SubscriptionsTab({
           subscription={settingsFor}
           topicArn={topicArn}
           connection={connection}
+          openings={settingsOpenings}
           onSave={onSaveSetting}
           pending={settingsSave.pending}
           saveUnavailable={settingsSave.unavailableArns.has(settingsFor.arn)}

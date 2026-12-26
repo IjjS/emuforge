@@ -62,6 +62,8 @@ interface SubscriptionSettingsProps {
   /** The subscription's topic, whose type narrows the dead-letter queues. */
   topicArn: string;
   connection: AreaConnection;
+  /** Counts the presses that open the panel: each one focuses its heading, also while the panel is open. */
+  openings: number;
   pending: { arn: string; setting: SubscriptionSetting } | undefined;
   saveUnavailable: boolean;
   onSave: (arn: string, setting: SubscriptionSetting, recovery?: FilterPolicyRecovery) => Promise<boolean>;
@@ -85,7 +87,7 @@ interface SettingsFieldsProps {
   locked: boolean;
   saving: SubscriptionSetting | undefined;
   settingsClose: RefObject<ButtonProps.Ref | null>;
-  settingsRefresh: RefObject<ButtonProps.Ref | null>;
+  focusRefresh: () => void;
   onSave: (setting: SubscriptionSetting, recovery?: FilterPolicyRecovery) => Promise<boolean>;
 }
 
@@ -93,12 +95,35 @@ type SettingsReading = 'current' | 'loading' | 'failed';
 type DraftName = Exclude<SubscriptionSetting['name'], 'RedrivePolicy'>;
 type Drafts = Record<DraftName, string | undefined>;
 
+/** How far around an element its focus ring is drawn, in pixels. */
+const FOCUS_RING = 4;
+
+/** Whether `element` and its focus ring are in the view, with none of the bars that stay in view over them. */
+function isInClearView(element: Element, panel: Element): boolean {
+  const { left, right, top, bottom } = element.getBoundingClientRect();
+  return [top - FOCUS_RING, bottom + FOCUS_RING].every((y) =>
+    [left, (left + right) / 2, right].every((x) => panel.contains(document.elementFromPoint?.(x, y) ?? null)),
+  );
+}
+
+/**
+ * Focuses the panel's "Refresh" for the user, who may be far below it: the page scrolls only when the button is out of
+ * view or under a sticky bar, which the browser's own scroll on focus does not see.
+ */
+function focusInClearView(button: ButtonProps.Ref | null, panel: Element | null) {
+  button?.focus({ preventScroll: true });
+  const focused = document.activeElement;
+  if (panel !== null && focused !== null && panel.contains(focused) && !isInClearView(focused, panel)) {
+    focused.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }
+}
+
 /**
  * Keeps keyboard focus in the panel while its settings are read again: when the read removes or disables the element
- * that holds it, focus moves to `fallback`. Focus outside the panel, or that the user took away from it, is left alone.
+ * that holds it, `focusFallback` is called. Focus outside the panel, or that the user took away from it, is left alone.
  * `unsettled`: a read is in flight or failed, as one that fails at once is never seen in flight.
  */
-function useFocusThroughReads(unsettled: boolean, saving: boolean, fallback: RefObject<ButtonProps.Ref | null>) {
+function useFocusThroughReads(unsettled: boolean, saving: boolean, focusFallback: () => void) {
   const held = useRef<Element | null>(null);
   const reading = useRef(false);
   // After every commit, as what a read changes may come in the commits after it, up to the end of the save it follows.
@@ -113,7 +138,7 @@ function useFocusThroughReads(unsettled: boolean, saving: boolean, fallback: Ref
       // A browser drops the focus of a disabled element only later.
       (active === null || active === document.body || active === element)
     ) {
-      fallback.current?.focus();
+      focusFallback();
     }
     reading.current &&= unsettled || saving;
   });
@@ -145,12 +170,12 @@ function SavedDeadLetterQueue({
   settings,
   reading,
   connection,
-  settingsRefresh,
+  focusRefresh,
 }: {
   settings: SubscriptionSettingsAttributes;
   reading: SettingsReading;
   connection: AreaConnection;
-  settingsRefresh: RefObject<ButtonProps.Ref | null>;
+  focusRefresh: () => void;
 }) {
   const handleFollow = useFollow();
   // Each answer is an object of its own; numbered so an earlier answer's lookup never stands for a later one's.
@@ -196,7 +221,7 @@ function SavedDeadLetterQueue({
           <Button
             onClick={() => {
               // This button goes while the queue is looked up, and would take the focus with it.
-              settingsRefresh.current?.focus();
+              focusRefresh();
               queue.refresh();
             }}
           >
@@ -362,7 +387,7 @@ function SettingsFields({
   locked,
   saving,
   settingsClose,
-  settingsRefresh,
+  focusRefresh,
   onSave,
 }: SettingsFieldsProps) {
   const policyInput = useRef<TextareaProps.Ref>(null);
@@ -598,12 +623,7 @@ function SettingsFields({
           Save raw message delivery
         </Button>
       </SpaceBetween>
-      <SavedDeadLetterQueue
-        settings={settings}
-        reading={reading}
-        connection={connection}
-        settingsRefresh={settingsRefresh}
-      />
+      <SavedDeadLetterQueue settings={settings} reading={reading} connection={connection} focusRefresh={focusRefresh} />
       <DeadLetterSetting
         reported={deadLetterArnOf(settings.RedrivePolicy)}
         connection={connection}
@@ -676,6 +696,7 @@ export function SubscriptionSettings({
   subscription,
   topicArn,
   connection,
+  openings,
   pending,
   saveUnavailable,
   onSave,
@@ -694,6 +715,7 @@ export function SubscriptionSettings({
   const failureState =
     failure === undefined ? undefined : readFailureState(failure, connection, 'subscription settings');
   const readUnavailable = failure?.kind === 'not-implemented';
+  const panel = useRef<HTMLDivElement>(null);
   const headingText = useRef<HTMLSpanElement>(null);
   const settingsClose = useRef<ButtonProps.Ref>(null);
   const settingsRefresh = useRef<ButtonProps.Ref>(null);
@@ -704,13 +726,16 @@ export function SubscriptionSettings({
       heading.focus({ preventScroll: true });
       heading.scrollIntoView?.({ block: 'center' });
     }
-  }, []);
+  }, [openings]);
+  const focusRefresh = () => {
+    focusInClearView(settingsRefresh.current, panel.current);
+  };
   const locked = readUnavailable || pending !== undefined || saveUnavailable;
   const disabled = loading || failure !== undefined || locked;
-  const focusHandlers = useFocusThroughReads(loading || failure !== undefined, pending !== undefined, settingsRefresh);
+  const focusHandlers = useFocusThroughReads(loading || failure !== undefined, pending !== undefined, focusRefresh);
   const handleRetry = () => {
     // "Retry" goes with the failure while the settings are read, and would take the focus with it.
-    settingsRefresh.current?.focus();
+    focusRefresh();
     refresh();
   };
   // The panel's own read, said apart from the topic's. In an effect, so the region is there before its first words.
@@ -721,7 +746,7 @@ export function SubscriptionSettings({
   }, [announce, readStatus]);
 
   return (
-    <div {...focusHandlers}>
+    <div ref={panel} {...focusHandlers}>
       <Container
         data-testid="subscription-settings"
         header={
@@ -786,7 +811,7 @@ export function SubscriptionSettings({
               locked={locked}
               saving={pending?.arn === arn ? pending.setting : undefined}
               settingsClose={settingsClose}
-              settingsRefresh={settingsRefresh}
+              focusRefresh={focusRefresh}
               onSave={(setting, recovery) => (disabled ? Promise.resolve(false) : onSave(arn, setting, recovery))}
             />
           )}
