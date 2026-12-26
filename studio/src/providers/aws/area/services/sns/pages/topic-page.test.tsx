@@ -473,6 +473,44 @@ describe("a topic's page", () => {
     expect(router.state.location.pathname).toBe(pathOf(ARN));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it('a deletion answered 501 → "Delete" shown and unavailable with the operation, no second request; "Refresh" still reads', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue(standard());
+    vi.mocked(api.deleteTopic).mockRejectedValue(
+      new RequestError({ kind: 'not-implemented', operation: 'DeleteTopic' }),
+    );
+    open(pathOf(ARN));
+    await loaded();
+    const action = (index: number) =>
+      PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findAllButtons()[index];
+    const remove = () => action(1)?.getElement() as HTMLElement;
+    fireEvent.click(remove());
+    const dialog = await waitFor(() => {
+      const modal = PAGE.findModal();
+      expect(modal?.getElement()).toBeVisible();
+      return modal;
+    });
+    fireEvent.change(dialog?.findContent().findInput()?.findNativeInput().getElement() as HTMLElement, {
+      target: { value: 'delete' },
+    });
+    dialog?.findFooter()?.findAllButtons()[1]?.click();
+    await waitFor(() => {
+      expect(text(PAGE.findFlashbar()?.findItemsByType('info')[0]?.getElement())).toContain(
+        'The emulator answered 501 Not Implemented for DeleteTopic.',
+      );
+    });
+    expect(remove()).toHaveTextContent('Delete');
+    expect(remove()).toHaveAttribute('aria-disabled', 'true');
+    expect(remove()).toHaveAccessibleDescription('Not implemented by the emulator: DeleteTopic.');
+    fireEvent.click(remove());
+    expect(PAGE.findModal()).toBeNull();
+    expect(api.deleteTopic).toHaveBeenCalledTimes(1);
+    const reads = vi.mocked(api.getTopic).mock.calls.length;
+    action(0)?.click();
+    await waitFor(() => {
+      expect(api.getTopic).toHaveBeenCalledTimes(reads + 1);
+    });
+  });
 });
 
 it('reports a successful settings write after a refresh finds the topic missing', async () => {

@@ -22,8 +22,15 @@ import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import { OPERATIONS } from '../api';
 import { DeleteTopicDialog } from '../components/delete-topic-dialog';
-import { CREATE_TOPIC_PATH, topicHref, topicName, topicType } from '../format';
-import { failureOf, useDeleteTopic, usePageSignal, useTopicListing, type Listing } from '../queries';
+import { CREATE_TOPIC_PATH, notImplementedReason, topicHref, topicName, topicType } from '../format';
+import {
+  failureOf,
+  useDeleteTopic,
+  usePageSignal,
+  useTopicListing,
+  useUnavailableOperations,
+  type Listing,
+} from '../queries';
 
 // SNS's topics, S1 (issue 536, design task 1 step 1 and task 5 step 2): every topic of the emulator, a page of
 // `ListTopics` at a time on its own tokens, in the API's order. `ListTopics` gives each topic's ARN alone, and the
@@ -92,6 +99,8 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
   const removeTopic = useDeleteTopic(connection.engineOrigin);
+  const { unavailable, remember } = useUnavailableOperations(connection.engineOrigin);
+  const deleteUnavailable = unavailable.includes(OPERATIONS.deleteTopic);
   const createRef = useRef<ButtonProps.Ref>(null);
   const [selectedArn, setSelectedArn] = useState<string>();
   /** The topic the open dialog deletes: its own, so a list read meanwhile changes nothing of the dialog. */
@@ -103,6 +112,7 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
   const { items, refresh, currentPage, goToPage, returnToFirst, returns } = listing;
   const loaded = items !== undefined && !listing.loading;
   const state = bodyState(listing, connection);
+  const listUnavailable = listing.failure?.kind === 'not-implemented';
 
   const [note, setNote] = useState<Note>();
   const say = useCallback((said: Omit<Note, 'id'>) => {
@@ -247,9 +257,9 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
         }
         setDeleting(false);
         setDeleteTarget(undefined);
-        flash.show([
-          actionFailureItem(failureOf(error, OPERATIONS.deleteTopic), `Delete topic ${name}`, connection.engineOrigin),
-        ]);
+        const failure = failureOf(error, OPERATIONS.deleteTopic);
+        remember(failure);
+        flash.show([actionFailureItem(failure, `Delete topic ${name}`, connection.engineOrigin)]);
       },
     );
   };
@@ -294,6 +304,23 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
         </Box>
       </Box>
     );
+  } else if (state.kind === 'failure' && listUnavailable) {
+    // `ReadFailure`'s layout, its "Retry" unavailable: asking again cannot succeed.
+    empty = (
+      <Box textAlign="center" color="inherit">
+        <SpaceBetween size="xxs">
+          <StatusIndicator type={state.failure.type}>{state.failure.first}</StatusIndicator>
+          <Box variant="p" color="inherit">
+            {state.failure.detail}
+          </Box>
+        </SpaceBetween>
+        <Box margin={{ top: 's' }}>
+          <Button disabled disabledReason={notImplementedReason(OPERATIONS.listTopics)}>
+            Retry
+          </Button>
+        </Box>
+      </Box>
+    );
   } else if (state.kind === 'failure') {
     empty = <ReadFailure state={state.failure} onRetry={handleRetry} />;
   }
@@ -330,8 +357,8 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
                   ariaLabel="Refresh"
                   loading={listing.loading && items !== undefined}
                   loadingText={READING}
-                  disabled={listing.loading && items === undefined}
-                  disabledReason={READING}
+                  disabled={listUnavailable || (listing.loading && items === undefined)}
+                  disabledReason={listUnavailable ? notImplementedReason(OPERATIONS.listTopics) : READING}
                   onClick={handleRefresh}
                 />
                 <Button
@@ -343,8 +370,8 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
                   Copy ARN
                 </Button>
                 <Button
-                  disabled={selected === undefined}
-                  disabledReason={SELECT_FIRST}
+                  disabled={deleteUnavailable || selected === undefined}
+                  disabledReason={deleteUnavailable ? notImplementedReason(OPERATIONS.deleteTopic) : SELECT_FIRST}
                   onClick={() => {
                     setDeleteTarget(selected);
                   }}

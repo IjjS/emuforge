@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RequestError, type RequestFailure } from '../../../../../lib/aws/request';
@@ -65,6 +65,31 @@ let mounts = 0;
 /** The failure of a rejected read or action of `operation`. */
 export function failureOf(error: unknown, operation: string): RequestFailure {
   return error instanceof RequestError ? error.failure : { kind: 'other', operation, code: String(error) };
+}
+
+/**
+ * The operations the emulator behind `endpoint` answered 501 to, and how to add one: shared by SNS's pages, so every
+ * control of such an operation is unavailable wherever it is shown. Any other failure is not remembered.
+ */
+export function useUnavailableOperations(endpoint: string | undefined) {
+  const client = useQueryClient();
+  const { data: unavailable = [] } = useQuery<readonly string[]>({
+    queryKey: [...SNS_KEY, 'unavailable', endpoint],
+    queryFn: skipToken,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  const remember = useCallback(
+    ({ kind, operation }: RequestFailure) => {
+      if (kind === 'not-implemented') {
+        client.setQueryData<readonly string[]>([...SNS_KEY, 'unavailable', endpoint], (known = []) =>
+          known.includes(operation) ? known : [...known, operation],
+        );
+      }
+    },
+    [client, endpoint],
+  );
+  return { unavailable, remember };
 }
 
 function noEndpoint(): never {
@@ -249,18 +274,29 @@ function usePagedListing<T>({ key, endpoint, enabled, operation, read }: PagedOp
   };
 }
 
-/** S1: the topics' ARNs, a page of `ListTopics` at a time on its own tokens. */
+/** S1: the topics' ARNs, a page of `ListTopics` at a time on its own tokens; not asked again once it answered 501. */
 export function useTopicListing(endpoint: string | undefined): Listing<string> {
-  return usePagedListing({
+  const operation = OPERATIONS.listTopics;
+  const { unavailable, remember } = useUnavailableOperations(endpoint);
+  const notImplemented = unavailable.includes(operation);
+  const listing = usePagedListing({
     key: ['topics'],
     endpoint,
-    enabled: true,
-    operation: OPERATIONS.listTopics,
+    enabled: !notImplemented,
+    operation,
     read: async (at, token, signal) => {
-      const page = await listTopics(at, token, signal);
-      return page.nextToken === undefined ? { items: page.arns } : { items: page.arns, next: page.nextToken };
+      try {
+        const page = await listTopics(at, token, signal);
+        return page.nextToken === undefined ? { items: page.arns } : { items: page.arns, next: page.nextToken };
+      } catch (error) {
+        remember(failureOf(error, operation));
+        throw error;
+      }
     },
   });
+  return notImplemented
+    ? { ...listing, items: undefined, failure: { kind: 'not-implemented', operation }, loading: false }
+    : listing;
 }
 
 /** S3 "Subscriptions": a topic's subscriptions, a page of `ListSubscriptionsByTopic` at a time on its own tokens. */

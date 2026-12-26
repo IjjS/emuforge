@@ -16,7 +16,7 @@ import * as api from '../api';
 
 vi.mock('../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api')>();
-  return { ...real, listTopics: vi.fn(), deleteTopic: vi.fn() };
+  return { ...real, listTopics: vi.fn(), deleteTopic: vi.fn(), getTopic: vi.fn(), listSubscriptions: vi.fn() };
 });
 
 const ACCOUNT = 'arn:aws:sns:us-east-1:000000000000';
@@ -145,8 +145,20 @@ function rows(): string[][] {
   );
 }
 
-function action(name: string): HTMLElement {
-  return within(table().getElement()).getByRole('button', { name });
+function action(name: 'Refresh' | 'Copy ARN' | 'Delete'): HTMLElement {
+  const index = { Refresh: 0, 'Copy ARN': 1, Delete: 2 }[name];
+  const control = table().findHeaderSlot()?.findHeader()?.findActions()?.findAllButtons()[index]?.getElement();
+  if (!control) {
+    throw new Error(`Topic list action ${name} is missing`);
+  }
+  expect(control).toHaveAccessibleName(name);
+  return control;
+}
+
+/** A disabled button's reason, as Cloudscape names it to assistive technology. */
+function disabledReason(element: HTMLElement): string {
+  const ids = (element.getAttribute('aria-describedby') ?? '').split(' ').filter((id) => id !== '');
+  return ids.map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
 }
 
 function isDisabled(element: Element): boolean {
@@ -220,7 +232,6 @@ describe('the topics list', () => {
   });
 
   const failures: [string, RequestFailure, RegExp, boolean?][] = [
-    ['not implemented', { kind: 'not-implemented', operation: 'ListTopics' }, /501 Not Implemented for ListTopics/],
     ['access denied', { kind: 'access-denied', operation: 'ListTopics', message: 'no' }, /Access denied/],
     [
       'the emulator not answering',
@@ -400,10 +411,25 @@ describe('the topics list', () => {
 
   async function confirmDelete() {
     fireEvent.click(action('Delete'));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'delete' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    const dialog = await waitFor(() => {
+      const modal = PAGE.findModal();
+      expect(modal?.getElement()).toBeVisible();
+      return modal;
+    });
+    fireEvent.change(dialog?.findContent().findInput()?.findNativeInput().getElement() as HTMLElement, {
+      target: { value: 'delete' },
+    });
+    const confirm = dialog?.findFooter()?.findAllButtons()[1];
+    expect(confirm?.getElement()).toHaveTextContent('Delete');
+    confirm?.click();
   }
+
+  const flashes = (type: 'success' | 'error' | 'info') =>
+    (PAGE.findFlashbar()?.findItemsByType(type) ?? []).map((item) => text(item.getElement()));
+  /** What stands in place of the rows: "No topics", or why they could not be read. */
+  const emptyText = () => text(table().findEmptySlot()?.getElement() ?? document.createElement('div'));
+  const notes = () =>
+    (table().findFilterSlot()?.findAllStatusIndicators() ?? []).map((each) => text(each.getElement()));
 
   function hold<T>() {
     let resolve!: (value: T) => void;
@@ -468,14 +494,15 @@ describe('the topics list', () => {
     select('c');
     second = () => Promise.reject(broke('ListTopics'));
     fireEvent.click(action('Refresh'));
-    const slot = () => table().findEmptySlot()?.getElement() as HTMLElement;
     await waitFor(() => {
-      expect(text(slot())).toContain('InternalError: it broke');
+      expect(emptyText()).toContain('InternalError: it broke');
     });
     expect(rows()).toEqual([]);
-    expect(screen.queryByText('No topics')).not.toBeInTheDocument();
+    expect(emptyText()).not.toContain('No topics');
     second = () => Promise.resolve({ arns: [arnOf('c')] });
-    fireEvent.click(within(slot()).getByRole('button', { name: 'Retry' }));
+    const retry = table().findEmptySlot()?.findButton();
+    expect(retry?.getElement()).toHaveTextContent('Retry');
+    retry?.click();
     await expectRows([row('c')]);
     expect(tokens().at(-1)).toBe('100');
     expect(selectedNames()).toEqual(['c']);
@@ -498,7 +525,7 @@ describe('the topics list', () => {
       expect(note()).toBe(said);
     });
     expect(writeText).toHaveBeenCalledExactlyOnceWith(arnOf('orders'));
-    expect(screen.getAllByText(said)).toHaveLength(1);
+    expect(notes()).toEqual([said]);
     expect(table().find('[data-testid="topic-list-note"]')?.getElement()).toHaveAttribute('role', 'status');
     expect(text(actions())).toBe(before);
     expect(isDisabled(action('Copy ARN'))).toBe(false);
@@ -547,7 +574,9 @@ describe('the topics list', () => {
       if (how === 'the last row deleted') {
         select('c');
         await confirmDelete();
-        await screen.findByText('Deleted topic c');
+        await waitFor(() => {
+          expect(flashes('success')).toEqual([expect.stringContaining('Deleted topic c')]);
+        });
       } else {
         second = [];
         fireEvent.click(action('Refresh'));
@@ -555,13 +584,13 @@ describe('the topics list', () => {
       await waitFor(() => {
         expect(note()).toBe('This page is empty. Showing page 1.');
       });
-      expect(screen.getByText('Loading topics')).toBeInTheDocument();
-      expect(screen.queryByText('No topics')).not.toBeInTheDocument();
+      expect(text(table().findLoadingText()?.getElement() as Element)).toBe('Loading topics');
+      expect(table().findEmptySlot()).toBeNull();
       const said = table().find('[data-testid="topic-list-note"]')?.getElement().firstElementChild;
       first.resolve({ arns: [arnOf('a'), arnOf('b')], nextToken: '100' });
       await expectRows([row('a'), row('b')]);
       expect(firstPages).toBe(2);
-      expect(screen.getAllByText('This page is empty. Showing page 1.')).toHaveLength(1);
+      expect(notes()).toEqual(['This page is empty. Showing page 1.']);
       // The same element: nothing said it a second time.
       expect(table().find('[data-testid="topic-list-note"]')?.getElement().firstElementChild).toBe(said);
     },
@@ -587,17 +616,13 @@ describe('the topics list', () => {
     await confirmDelete();
     if (how === 'fails') {
       await waitFor(() => {
-        expect(text(table().findEmptySlot()?.getElement() as Element)).toContain('InternalError: it broke');
+        expect(emptyText()).toContain('InternalError: it broke');
       });
-      expect(screen.queryByText('No topics')).not.toBeInTheDocument();
+      expect(emptyText()).not.toContain('No topics');
     } else {
       await expectRows([row('a'), row('b')]);
     }
-    expect(
-      PAGE.findFlashbar()
-        ?.findItemsByType('success')
-        .map((item) => text(item.getElement())),
-    ).toEqual([expect.stringContaining('Deleted topic c')]);
+    expect(flashes('success')).toEqual([expect.stringContaining('Deleted topic c')]);
   });
 
   it('a refused deletion → its reason and no success', async () => {
@@ -608,11 +633,103 @@ describe('the topics list', () => {
     select('orders');
     await confirmDelete();
     await waitFor(() => {
-      expect(text(PAGE.findFlashbar()?.findItemsByType('error')[0]?.getElement() as Element)).toContain(
-        'InternalError: it broke',
-      );
+      expect(flashes('error')).toEqual([expect.stringContaining('InternalError: it broke')]);
     });
-    expect(PAGE.findFlashbar()?.findItemsByType('success')).toEqual([]);
+    expect(flashes('success')).toEqual([]);
     expect(selectedNames()).toEqual(['orders']);
+    expect(isDisabled(action('Delete'))).toBe(false);
+  });
+
+  const notImplemented = (operation: string) => new RequestError({ kind: 'not-implemented', operation });
+
+  it.each(['the first read', 'a refresh'])(
+    '%s answered 501 → the operation named, "Refresh" and "Retry" shown and unavailable, nothing read again',
+    async (when) => {
+      if (when === 'a refresh') {
+        vi.mocked(api.listTopics).mockResolvedValueOnce({ arns: [arnOf('orders')] });
+      }
+      vi.mocked(api.listTopics).mockRejectedValue(notImplemented('ListTopics'));
+      const router = open();
+      if (when === 'a refresh') {
+        await expectRows([row('orders')]);
+        fireEvent.click(action('Refresh'));
+      }
+      const retry = () => table().findEmptySlot()?.findButton()?.getElement() as HTMLElement;
+      const expectUnavailable = async () => {
+        await waitFor(() => {
+          expect(emptyText()).toContain('Not implemented by the emulator');
+        });
+        expect(emptyText()).toContain('The emulator answered 501 Not Implemented for ListTopics');
+        expect(rows()).toEqual([]);
+        expect(retry()).toHaveTextContent('Retry');
+        for (const control of [action('Refresh'), retry()]) {
+          expect(isDisabled(control)).toBe(true);
+          expect(disabledReason(control)).toBe('Not implemented by the emulator: ListTopics.');
+          fireEvent.click(control);
+        }
+      };
+      const calls = when === 'a refresh' ? 2 : 1;
+      await expectUnavailable();
+      connection.set(notStartedResult());
+      connection.set(connectedResult());
+      await expectUnavailable();
+      expect(api.listTopics).toHaveBeenCalledTimes(calls);
+      // "Create topic" is another operation.
+      const create = table().findHeaderSlot()?.findHeader()?.findActions()?.findAllButtons()[3];
+      expect(create?.getElement()).toHaveTextContent('Create topic');
+      expect(isDisabled(create?.getElement() as Element)).toBe(false);
+      create?.click();
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/aws/sns/topics/create');
+      });
+    },
+  );
+
+  it('a deletion answered 501 → "Delete" shown and unavailable for every topic, here and on a topic’s page; the list still refreshes', async () => {
+    holdTopics({ '': { arns: [arnOf('orders'), arnOf('keep')] } });
+    vi.mocked(api.deleteTopic).mockRejectedValue(notImplemented('DeleteTopic'));
+    const topic = { arn: arnOf('keep'), fifo: false, contentBasedDeduplication: false, confirmed: 0, pending: 0 };
+    vi.mocked(api.getTopic).mockResolvedValue({ found: true, topic });
+    vi.mocked(api.listSubscriptions).mockResolvedValue({ subscriptions: [] });
+    const router = open();
+    await expectRows([row('orders'), row('keep')]);
+    select('orders');
+    await confirmDelete();
+    await waitFor(() => {
+      expect(flashes('info')).toEqual([
+        expect.stringContaining('The emulator answered 501 Not Implemented for DeleteTopic.'),
+      ]);
+    });
+    const reason = 'Not implemented by the emulator: DeleteTopic.';
+    for (const name of ['orders', 'keep']) {
+      select(name);
+      expect(isDisabled(action('Delete'))).toBe(true);
+      expect(disabledReason(action('Delete'))).toBe(reason);
+      fireEvent.click(action('Delete'));
+      expect(PAGE.findModal()).toBeNull();
+    }
+    expect(isDisabled(action('Copy ARN'))).toBe(false);
+    fireEvent.click(action('Refresh'));
+    await waitFor(() => {
+      expect(tokens()).toHaveLength(2);
+    });
+    await expectRows([row('orders'), row('keep')]);
+
+    act(() => {
+      void router.navigate(`/aws/sns/topics/topic/${encodeURIComponent(arnOf('keep'))}`);
+    });
+    const topicActions = () =>
+      PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findAllButtons() ?? [];
+    await waitFor(() => {
+      expect(topicActions()).toHaveLength(2);
+    });
+    const [refresh, remove] = topicActions().map((each) => each.getElement());
+    expect(remove).toHaveTextContent('Delete');
+    expect(isDisabled(remove as Element)).toBe(true);
+    expect(disabledReason(remove as HTMLElement)).toBe(reason);
+    expect(isDisabled(refresh as Element)).toBe(false);
+    fireEvent.click(remove as HTMLElement);
+    expect(PAGE.findModal()).toBeNull();
+    expect(api.deleteTopic).toHaveBeenCalledTimes(1);
   });
 });

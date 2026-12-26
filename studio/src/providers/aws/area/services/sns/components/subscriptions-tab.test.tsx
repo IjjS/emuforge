@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState, useSyncExternalStore } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -620,8 +620,12 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
   }
 
   const summary = () => text(table().find('[data-testid="selected-delivery"]')?.getElement() as Element);
-  const flashes = (type: 'success' | 'error') =>
+  const flashes = (type: 'success' | 'error' | 'info') =>
     (PAGE.findFlashbar()?.findItemsByType(type) ?? []).map((item) => text(item.getElement()));
+  const emptyText = () => text(table().findEmptySlot()?.getElement() ?? document.createElement('div'));
+  /** "Subscriptions" of "Topic details". */
+  const countsText = () =>
+    text(PAGE.findKeyValuePairs()?.findItems().at(-1)?.findValue()?.getElement() ?? document.createElement('div'));
   const headers = () => (table().findColumnHeaders() ?? []).map((cell) => text(cell.getElement())).slice(1);
 
   it('a narrow view, a subscription selected → its delivery is said with its endpoint; the cells, the actions and the columns stay', async () => {
@@ -690,7 +694,7 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
     open();
     await waitFor(() => expect(rows().map((row) => row[3])).toEqual(['No permission', 'Allowed', '-']));
     const block = () => screen.getByRole('group', { name: 'Delivery of the selected subscription' });
-    const allow = () => within(block()).queryByRole('button', { name: /^Allow delivery/ });
+    const allow = () => createWrapper(block()).findButton()?.getElement() ?? null;
     expect(allow()).toBeNull();
     select(2);
     expect(text(block())).toBe('Delivery of the selected subscriptionprinterAllowedStatusConfirmed');
@@ -702,7 +706,9 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
     expect(allow()).toHaveAccessibleName('Allow delivery to jobs, the selected subscription');
     allow()?.focus();
     fireEvent.click(allow() as HTMLElement);
-    await expectText('jobs may now receive from orders.');
+    await waitFor(() => {
+      expect(flashes('success')).toEqual([expect.stringContaining('jobs may now receive from orders.')]);
+    });
     expect(vi.mocked(api.allowDelivery).mock.calls.map((call) => call[1])).toEqual([
       { topicArn: TOPIC_ARN, protocol: 'sqs', endpoint: queueArn('jobs') },
     ]);
@@ -757,12 +763,16 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
       expect(text(body)).toContain(`The subscription of ${endpoint} to orders is deleted.`);
       expect(address(body)).toBe(endpoint);
       await confirmDelete();
-      await expectText(`Delete the subscription of ${endpoint} failed`);
+      await waitFor(() => {
+        expect(flashes('error')).toEqual([expect.stringContaining(`Delete the subscription of ${endpoint} failed`)]);
+      });
       expect(address(flash('error')?.getElement())).toBe(endpoint);
 
       fireEvent.click(action('Delete'));
       await confirmDelete();
-      await expectText(`Deleted the subscription of ${endpoint}`);
+      await waitFor(() => {
+        expect(flashes('success')).toEqual([expect.stringContaining(`Deleted the subscription of ${endpoint}`)]);
+      });
       expect(address(flash('success')?.getElement())).toBe(endpoint);
       expect(fetched).not.toHaveBeenCalled();
     },
@@ -924,17 +934,21 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
       expect(vi.mocked(api.unsubscribe).mock.calls.map((call) => call[1])).toEqual([subscriptionArn('jobs')]);
       if (order === 'list refused') {
         await waitFor(() => {
-          expect(text(table().findEmptySlot()?.getElement() as Element)).toContain('InternalError: it broke');
+          expect(emptyText()).toContain('InternalError: it broke');
         });
-        expect(hasText('No subscriptions')).toBe(false);
+        expect(emptyText()).not.toContain('No subscriptions');
       } else {
         const answerList = async () => {
           list.resolve({ subscriptions: [] });
-          await expectText('No subscriptions');
+          await waitFor(() => {
+            expect(emptyText()).toContain('No subscriptions');
+          });
         };
         const answerCounts = async () => {
           counts.resolve(topicRead(0));
-          await expectText('0 confirmed, 0 pending');
+          await waitFor(() => {
+            expect(countsText()).toBe('0 confirmed, 0 pending');
+          });
         };
         await (order === 'list first' ? answerList() : answerCounts());
         expect(flashes('success')).toEqual(success);
@@ -961,6 +975,103 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
     expect(flashes('success')).toEqual([]);
     expect(rows()).toEqual([['sqs', queueArn('jobs'), 'Confirmed', 'No permission']]);
     expect(rowSelection(1)?.getElement()).toBeChecked();
+    expect(isDisabled(action('Delete'))).toBe(false);
+  });
+
+  const notImplemented = (operation: string) => new RequestError({ kind: 'not-implemented', operation });
+
+  function expectUnavailable(control: HTMLElement | null | undefined, operation: string) {
+    expect(control).toBeVisible();
+    expect(isDisabled(control as HTMLElement)).toBe(true);
+    expect(disabledReason(control as HTMLElement)).toBe(`Not implemented by the emulator: ${operation}.`);
+  }
+
+  const queues = [sqs('jobs'), sqs('mail')] as const;
+  const functions = [lambda('printer'), lambda('mailer')] as const;
+
+  it.each([
+    ['SetQueueAttributes', 'row', queues, functions],
+    ['GetQueueUrl', 'toolbar', queues, functions],
+    ['AddPermission', 'summary', functions, queues],
+  ] as const)(
+    '%s answered 501 to the %s’s "Allow delivery" → every one of that protocol shown and unavailable, none sent again; the other protocol’s works',
+    async (operation, entry, refused, others) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: /width </.test(query) }));
+      holdSubscriptions({ '': { subscriptions: [...refused, ...others] } });
+      holdDeliveries({});
+      vi.mocked(api.allowDelivery).mockImplementation((_, target) =>
+        target.protocol === refused[0].protocol
+          ? Promise.reject(notImplemented(operation))
+          : Promise.resolve({ outcome: 'added' }),
+      );
+      const summaryAllow = () =>
+        createWrapper(screen.getByRole('group', { name: 'Delivery of the selected subscription' }))
+          .findButton()
+          ?.getElement();
+      open();
+      await waitFor(() => expect(rows().map((row) => row[3])).toEqual(Array(4).fill('No permission')));
+      select(1);
+      const chosen = { row: rowAllow(1), toolbar: action('Allow delivery'), summary: summaryAllow() }[entry];
+      chosen?.focus();
+      fireEvent.click(chosen as HTMLElement);
+      await waitFor(() => {
+        expect(flashes('info')).toEqual([
+          expect.stringContaining(`The emulator answered 501 Not Implemented for ${operation}.`),
+        ]);
+      });
+      for (const index of [1, 2]) {
+        select(index);
+        for (const control of [rowAllow(index), action('Allow delivery'), summaryAllow()]) {
+          expectUnavailable(control, operation);
+          fireEvent.click(control as HTMLElement);
+        }
+      }
+      expect(api.allowDelivery).toHaveBeenCalledTimes(1);
+      expect(isDisabled(action('Delete'))).toBe(false);
+
+      select(3);
+      for (const control of [rowAllow(3), rowAllow(4), action('Allow delivery'), summaryAllow()]) {
+        expect(isDisabled(control as HTMLElement)).toBe(false);
+      }
+      fireEvent.click(action('Allow delivery'));
+      await waitFor(() => {
+        expect(vi.mocked(api.allowDelivery).mock.calls.map((call) => call[1].endpoint)).toEqual([
+          refused[0].endpoint,
+          others[0].endpoint,
+        ]);
+      });
+    },
+  );
+
+  it('a deletion answered 501 → "Delete" shown and unavailable for every subscription, also after another tab; "Allow delivery" works', async () => {
+    holdSubscriptions({ '': { subscriptions: [...queues] } });
+    holdDeliveries({});
+    vi.mocked(api.unsubscribe).mockRejectedValue(notImplemented('Unsubscribe'));
+    open();
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await deleteFirst();
+    await waitFor(() => {
+      expect(flashes('info')).toEqual([
+        expect.stringContaining('The emulator answered 501 Not Implemented for Unsubscribe.'),
+      ]);
+    });
+    const expectDeleteUnavailable = () => {
+      for (const index of [1, 2]) {
+        select(index);
+        expectUnavailable(action('Delete'), 'Unsubscribe');
+        fireEvent.click(action('Delete'));
+        expect(PAGE.findModal()).toBeNull();
+        expect(isDisabled(action('Allow delivery'))).toBe(false);
+      }
+    };
+    expectDeleteUnavailable();
+    PAGE.findTabs()?.findTabLinkByIndex(2)?.click();
+    await waitFor(() => expect(PAGE.findTable()).toBeNull());
+    PAGE.findTabs()?.findTabLinkByIndex(1)?.click();
+    await waitFor(() => expect(PAGE.findTable()).not.toBeNull());
+    await waitFor(() => expect(rows().map((row) => row[3])).toEqual(['No permission', 'No permission']));
+    expectDeleteUnavailable();
+    expect(api.unsubscribe).toHaveBeenCalledTimes(1);
   });
 });
 

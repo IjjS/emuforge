@@ -37,6 +37,7 @@ import {
 } from '../components/topic-settings';
 import {
   NONE,
+  notImplementedReason,
   publishTabHref,
   settingsTabHref,
   TAB_PARAMETER,
@@ -56,6 +57,7 @@ import {
   useTagTopic,
   useTopic,
   useTopicTags,
+  useUnavailableOperations,
   useUntagTopic,
   type PublishSession,
 } from '../queries';
@@ -280,6 +282,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   const activeWrites = useRef(new Set<string>());
   const [pendingWrites, setPendingWrites] = useState<ReadonlySet<string>>(() => new Set());
   const removeTopic = useDeleteTopic(endpoint);
+  const { unavailable: unavailableEverywhere, remember } = useUnavailableOperations(endpoint);
   const saveSetting = useSetSubscriptionSetting(connection.engineOrigin, arn);
   const savingSetting = useRef(false);
   const [pendingSetting, setPendingSetting] = useState<SubscriptionsTabProps['settingsSave']['pending']>();
@@ -539,9 +542,9 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
         }
         setDeleting(false);
         setDeleteOpen(false);
-        flash.show([
-          actionFailureItem(failureOf(error, OPERATIONS.deleteTopic), `Delete topic ${name}`, connection.engineOrigin),
-        ]);
+        const failure = failureOf(error, OPERATIONS.deleteTopic);
+        remember(failure);
+        flash.show([actionFailureItem(failure, `Delete topic ${name}`, connection.engineOrigin)]);
       },
     );
   };
@@ -633,6 +636,8 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
                 />
                 {topic !== undefined && (
                   <Button
+                    disabled={unavailableEverywhere.includes(OPERATIONS.deleteTopic)}
+                    disabledReason={notImplementedReason(OPERATIONS.deleteTopic)}
                     onClick={() => {
                       setDeleteOpen(true);
                     }}
