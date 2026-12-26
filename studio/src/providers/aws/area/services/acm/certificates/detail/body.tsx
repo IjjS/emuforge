@@ -52,7 +52,6 @@ export function CertificateContent({ connection, arn }: { connection: AreaConnec
       header={
         <Header
           variant="h2"
-          description="The PEM certificate and its chain."
           actions={
             <Button
               ariaExpanded={open}
@@ -69,7 +68,7 @@ export function CertificateContent({ connection, arn }: { connection: AreaConnec
       }
     >
       {!open ? (
-        <Box color="text-body-secondary">Choose View certificate to read it.</Box>
+        <Box color="text-body-secondary">Choose View certificate to read the PEM certificate and its chain.</Box>
       ) : read.value !== undefined ? (
         <SpaceBetween size="l">
           <PemText label="Certificate body" value={read.value.certificate} />
