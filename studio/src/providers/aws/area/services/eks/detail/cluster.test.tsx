@@ -881,12 +881,20 @@ describe('results of other pages and sections', () => {
     if (!found) throw new Error(`No button ${text} in the dialog`);
     return found;
   }
-  async function associate() {
+  async function openAssociation() {
+    // As a click in a browser does, which the dialog takes focus from.
+    button('Associate encryption key').focus();
     press('Associate encryption key');
     await waitFor(() => expect(association()?.findHeader().getElement()).toHaveTextContent('Associate encryption key'));
+  }
+  async function associate() {
+    await openAssociation();
     await choose('KMS key', KEY);
     fireEvent.click(associationButton('Associate key').getElement());
   }
+
+  /** What holds the page's sections and stays while the record cannot be read. */
+  const region = () => screen.getByRole('group', { name: `Cluster ${NAME}` });
 
   const readFailure = () =>
     new RequestError({ kind: 'engine-did-not-answer', operation: 'DescribeCluster' } satisfies RequestFailure);
@@ -913,9 +921,11 @@ describe('results of other pages and sections', () => {
       await waitFor(() => expect(association()).toBeNull());
       expect(sent('AssociateEncryptionConfig')).toHaveLength(1);
       expect(flashText()).toBe(`Update u-key requested for ${NAME}.`);
+      if (stays) await waitFor(() => expect(region()).toHaveFocus());
       respond.mockImplementation(held);
       press(again);
       await loaded();
+      if (stays) expect(region()).toHaveFocus();
       tab('activity');
       expect(await selected('u-key')).toHaveTextContent('InProgress');
       expect(flashText()).toBe(`Update u-key requested for ${NAME}.`);
@@ -966,11 +976,20 @@ describe('results of other pages and sections', () => {
 
       fireEvent.click(associationButton('Cancel').getElement());
       await waitFor(() => expect(association()).toBeNull());
+      // The button that opened the dialog is hidden with its section until the record is read again.
+      await waitFor(() => expect(region()).toHaveFocus());
       respond.mockImplementation(held);
       press('Retry');
       await loaded();
+      expect(region()).toHaveFocus();
       expect(screen.getByRole('heading', { name: 'Secrets encryption' })).toBeInTheDocument();
       expect(button('Associate encryption key')).toBeEnabled();
+
+      // With the section shown again, its button takes focus as usual.
+      await openAssociation();
+      fireEvent.click(associationButton('Cancel').getElement());
+      await waitFor(() => expect(association()).toBeNull());
+      await waitFor(() => expect(button('Associate encryption key')).toHaveFocus());
       expect(sent('AssociateEncryptionConfig')).toHaveLength(1);
       expect(flashText()).toBe('');
     },
