@@ -1,0 +1,199 @@
+import Alert, { type AlertProps } from '@cloudscape-design/components/alert';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
+import Container from '@cloudscape-design/components/container';
+import Form from '@cloudscape-design/components/form';
+import FormField from '@cloudscape-design/components/form-field';
+import Header from '@cloudscape-design/components/header';
+import type { SelectProps } from '@cloudscape-design/components/select';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import Textarea from '@cloudscape-design/components/textarea';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router';
+
+import { ChoiceSelect } from '../../../components/choice-select';
+import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
+import { actionFailureItem } from '../../../components/failure-states';
+import { usePageFlash, type FlashItem } from '../../../components/page-flash';
+import { useShowsResources } from '../../../components/page-resources';
+import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
+import { failureOf, usePageSignal } from '../../../components/use-token-listing';
+import { withValues } from '../../../lib/ec2-client';
+import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
+import type { ScreenPageProps } from '../../../screens';
+import { createSnapshot, SNAPSHOT_OPERATIONS, type NewSnapshot } from '../snapshot-api';
+import { SNAPSHOTS_PATH, SNAPSHOTS_WORD } from '../snapshot-format';
+import { invalidateSnapshots, snapshotVolumeChoices } from '../snapshot-queries';
+import type { Volume } from '../volume-api';
+
+const CREATING = 'Creating snapshot';
+
+function CreateSnapshotForm({
+  connection,
+  endpoint,
+}: Pick<ScreenPageProps, 'connection'> & { endpoint: string | undefined }) {
+  const navigate = useNavigate();
+  const flash = usePageFlash();
+  const pageSignal = usePageSignal();
+  const client = useQueryClient();
+  const [volume, setVolume] = useState<Volume>();
+  const [description, setDescription] = useState('');
+  const [tags, setTags] = useState<TagRow[]>([]);
+  const [tried, setTried] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<FlashItem>();
+  const [unavailable, setUnavailable] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [kept, setKept] = useState(0);
+  const busy = useRef(false);
+  const cancelRef = useRef<ButtonProps.Ref>(null);
+  const volumeRef = useRef<SelectProps.Ref>(null);
+  const tagsRef = useRef<TagsFieldRef>(null);
+  const failureRef = useRef<AlertProps.Ref>(null);
+
+  useEffect(() => {
+    if (kept > 0) cancelRef.current?.focus();
+  }, [kept]);
+  useEffect(() => {
+    if (failure !== undefined) failureRef.current?.focus();
+  }, [failure]);
+
+  // The emulator refuses a key that begins with "aws:".
+  const checkedTags = checkTagRows(tags, undefined, { awsPrefix: true });
+  const missingVolume = tried && volume === undefined;
+  const dirty = volume !== undefined || description !== '' || tags.length > 0;
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy.current || asking || unavailable || endpoint === undefined) return;
+
+    setTried(true);
+    if (volume === undefined) {
+      volumeRef.current?.focus();
+      return;
+    }
+    if (checkedTags.firstInvalid !== undefined) {
+      tagsRef.current?.focusKey(checkedTags.firstInvalid);
+      return;
+    }
+
+    const signal = pageSignal();
+    busy.current = true;
+    setFailure(undefined);
+    setPending(true);
+    try {
+      const id = await createSnapshot(
+        endpoint,
+        withValues<NewSnapshot>(
+          { volumeId: volume.id },
+          {
+            description: description === '' ? undefined : description,
+            tags: checkedTags.tags.length > 0 ? checkedTags.tags : undefined,
+          },
+        ),
+        signal,
+      );
+      if (signal.aborted) return;
+      flash.handOver(SNAPSHOTS_PATH, [{ type: 'success', content: `Created snapshot ${id}.` }]);
+      invalidateSnapshots(client);
+    } catch (error) {
+      if (signal.aborted) return;
+      busy.current = false;
+      setPending(false);
+      const reason = failureOf(error, SNAPSHOT_OPERATIONS.createSnapshot);
+      setFailure(actionFailureItem(reason, 'Create snapshot', endpoint));
+      setUnavailable(reason.kind === 'not-implemented');
+    }
+  };
+
+  const handleCancel = () => {
+    if (busy.current) return;
+    if (dirty) setAsking(true);
+    else void navigate(SNAPSHOTS_PATH);
+  };
+
+  const handleDiscardAnswer = (answer: DiscardAnswer) => {
+    setAsking(false);
+    if (answer === 'discard') void navigate(SNAPSHOTS_PATH);
+    else setKept((count) => count + 1);
+  };
+
+  return (
+    <SpaceBetween size="l">
+      <Header variant="h1" description="You can create new volumes from the snapshot.">
+        Create snapshot
+      </Header>
+      <form noValidate onSubmit={(event) => void handleSubmit(event)}>
+        <Form
+          actions={
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button ref={cancelRef} variant="link" formAction="none" disabled={pending} onClick={handleCancel}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={pending}
+                loadingText={CREATING}
+                disabled={unavailable || endpoint === undefined}
+              >
+                Create snapshot
+              </Button>
+            </SpaceBetween>
+          }
+        >
+          <SpaceBetween size="l">
+            <Container header={<Header variant="h2">Snapshot settings</Header>}>
+              <SpaceBetween size="l">
+                <FormField label="Volume" errorText={missingVolume ? 'Choose a volume.' : undefined}>
+                  <ChoiceSelect
+                    source={snapshotVolumeChoices(endpoint)}
+                    connection={connection}
+                    things="volumes"
+                    none="No volumes found."
+                    ariaLabel="Volume"
+                    placeholder="Choose a volume"
+                    triggerVariant="option"
+                    selectRef={volumeRef}
+                    invalid={missingVolume}
+                    value={volume}
+                    held={pending ? CREATING : undefined}
+                    onChange={setVolume}
+                  />
+                </FormField>
+                <FormField label="Description - optional">
+                  <Textarea
+                    value={description}
+                    rows={3}
+                    disabled={pending}
+                    onChange={({ detail }) => setDescription(detail.value)}
+                  />
+                </FormField>
+              </SpaceBetween>
+            </Container>
+            <TagsField
+              ref={tagsRef}
+              header="Snapshot tags - optional"
+              rows={tags}
+              onChange={setTags}
+              errors={tried ? checkedTags.errors : undefined}
+              disabled={pending}
+            />
+            {failure !== undefined && (
+              <Alert ref={failureRef} type={failure.type} header={failure.header}>
+                {failure.content}
+              </Alert>
+            )}
+          </SpaceBetween>
+        </Form>
+      </form>
+      {asking && <DiscardDialog visible onAnswer={handleDiscardAnswer} />}
+    </SpaceBetween>
+  );
+}
+
+export function CreateSnapshotPage({ connection }: ScreenPageProps) {
+  useShowsResources(SNAPSHOTS_WORD);
+  const down = connection.result !== undefined && connection.result.kind !== 'connected';
+  const endpoint = down ? undefined : connection.engineOrigin;
+  return <CreateSnapshotForm key={endpoint} connection={connection} endpoint={endpoint} />;
+}
