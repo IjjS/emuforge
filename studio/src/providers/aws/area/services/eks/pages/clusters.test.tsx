@@ -1,7 +1,7 @@
 import { EKSClient, type ListClustersCommand, type ListClustersResponse } from '@aws-sdk/client-eks';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -71,18 +71,32 @@ const inputs = () => list.mock.calls.map(([input]) => input);
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const FIRST = { include: ['all'], maxResults: 25 };
 
+const table = () => {
+  const found = createWrapper().findTable();
+  if (found === null) throw new Error('No table is shown.');
+  return found;
+};
+
 async function choosePageSize(size: number) {
-  press('Preferences');
-  const dialog = within(await screen.findByRole('dialog', { name: 'Preferences' }));
-  fireEvent.click(dialog.getByRole('radio', { name: `${String(size)} clusters` }));
-  fireEvent.click(dialog.getByRole('button', { name: 'Confirm' }));
+  const preferences = table().findCollectionPreferences();
+  preferences?.findTriggerButton().click();
+  await waitFor(() => expect(preferences?.findModal()).not.toBeNull());
+  const modal = preferences?.findModal();
+  const option = modal
+    ?.findPageSizePreference()
+    ?.findOptions()
+    .map((radio) => radio.findNativeInput())
+    .find((input) => input.getElement().value === String(size));
+  expect(option).toBeDefined();
+  option?.click();
+  modal?.findConfirmButton()?.click();
 }
 
 it('shows loading, then the empty list and both ways to add a cluster', async () => {
   const first = hold();
   list.mockReturnValueOnce(first.pending);
   renderPage();
-  expect(await screen.findByText('Loading clusters')).toBeInTheDocument();
+  await waitFor(() => expect(table().findLoadingText()?.getElement()).toHaveTextContent('Loading clusters'));
   await first.answer({ clusters: [] });
 
   expect(await screen.findByText('No clusters')).toBeInTheDocument();
@@ -103,7 +117,7 @@ it('pages by the tokens, links each name to its cluster and asks nothing per row
   renderPage();
   expect(await screen.findByRole('link', { name: 'orders' })).toHaveAttribute('href', '/aws/eks/clusters/name/orders');
   expect(screen.getByRole('link', { name: 'create' })).toHaveAttribute('href', '/aws/eks/clusters/name/create');
-  expect(createWrapper().findTable()?.findColumnHeaders()).toHaveLength(1);
+  expect(table().findColumnHeaders()).toHaveLength(1);
 
   press('Next page');
   expect(await screen.findByRole('link', { name: 'billing' })).toBeInTheDocument();
