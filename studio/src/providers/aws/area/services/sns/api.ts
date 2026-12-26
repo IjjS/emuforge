@@ -672,6 +672,8 @@ export interface DeliveryStreamPage {
   names: string[];
   /** The page's last name while more streams follow: the next page starts after it. */
   nextStart?: string;
+  /** More streams follow, and the page named none to go on from: the list cannot be read to its end. */
+  unfinished?: true;
 }
 
 /** `ListDeliveryStreams`, from after the stream named `start` when given. */
@@ -691,7 +693,10 @@ export async function listDeliveryStreams(
   );
   const names = output.DeliveryStreamNames ?? [];
   const last = names.at(-1);
-  return output.HasMoreDeliveryStreams === true && last !== undefined ? { names, nextStart: last } : { names };
+  if (output.HasMoreDeliveryStreams !== true) {
+    return { names };
+  }
+  return last === undefined ? { names, unfinished: true } : { names, nextStart: last };
 }
 
 /** A delivery stream as `DescribeDeliveryStream` gives it; a value the answer lacks is absent. */

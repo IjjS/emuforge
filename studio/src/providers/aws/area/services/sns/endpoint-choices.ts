@@ -68,7 +68,8 @@ const MISSING: Record<SubscriptionProtocol, string> = {
   firehose: 'Choose a delivery stream.',
 };
 
-const UNVERIFIED_STREAM =
+/** What the form says of a chosen delivery stream while it is unverified. */
+export const UNVERIFIED_STREAM =
   'This delivery stream could not be read again. Open the list to read it again, or choose another one.';
 
 /** The endpoint of `protocol` before anything of it is chosen or typed; a queue or a function has no parts to hold. */
@@ -202,16 +203,25 @@ export type StreamReading =
   /** The emulator answered that it holds no stream of this name. */
   | { kind: 'missing'; name: string }
   /** The description gave no usable answer; without a name, the list itself failed, so no stream was read. */
-  | { kind: 'failed'; name?: string };
+  | { kind: 'failed'; name?: string }
+  /** The list was read from its first page to its end, every page whole: the emulator holds these streams alone. */
+  | { kind: 'listed'; names: readonly string[] };
 
 /**
  * The form's choice after `reading`: a stream that is gone is dropped, one that could not be read is kept unverified,
- * and one described again can be sent. The role always stands. A reading of another stream returns `choice` itself.
+ * and one described again can be sent. The role always stands. A reading of another stream, or a whole list that names
+ * the one chosen, returns `choice` itself.
  */
 export function streamChoiceAfter(choice: StreamChoice, reading: StreamReading): StreamChoice {
   const { protocol, stream, role, unverified } = choice;
+  if (stream === undefined) {
+    return choice;
+  }
+  if (reading.kind === 'listed') {
+    return reading.names.includes(stream.name) ? choice : { protocol, stream: undefined, role };
+  }
   const name = reading.kind === 'described' ? reading.stream.name : reading.name;
-  if (stream === undefined || (name !== undefined && name !== stream.name)) {
+  if (name !== undefined && name !== stream.name) {
     return choice;
   }
   switch (reading.kind) {
@@ -229,7 +239,8 @@ export function streamChoiceAfter(choice: StreamChoice, reading: StreamReading):
  * A stream that cannot be described fails its page: no stream is offered without the ARN `Subscribe` needs.
  * `onReading` is told what the read says of each stream before the page is shown or fails, so a form does not send a
  * choice the read did not confirm. A read that was ended (the list closed) says nothing of a stream, nor does a further
- * page of the list that failed.
+ * page of the list that failed. Only the end of a list whose every page was read says which streams there are: each
+ * page's token carries the names read up to it, so a new opening starts with none and "Retry" of a page adds none twice.
  */
 export function deliveryStreamChoices(
   endpoint: string | undefined,
@@ -246,9 +257,10 @@ export function deliveryStreamChoices(
           onReading?.(reading);
         }
       };
+      const before = token === undefined ? [] : (JSON.parse(token) as string[]);
       let page: DeliveryStreamPage;
       try {
-        page = await listDeliveryStreams(at, token, signal);
+        page = await listDeliveryStreams(at, before.at(-1), signal);
       } catch (error) {
         if (token === undefined) {
           tell({ kind: 'failed' });
@@ -269,7 +281,14 @@ export function deliveryStreamChoices(
       // Every description has answered before the page fails, so no stream's failure comes after the list's.
       await Promise.allSettled(descriptions);
       const items = (await Promise.all(descriptions)).filter((stream) => stream !== undefined);
-      return page.nextStart === undefined ? { items } : { items, next: page.nextStart };
+      const names = [...before, ...page.names];
+      if (page.nextStart !== undefined) {
+        return { items, next: JSON.stringify(names) };
+      }
+      if (page.unfinished !== true) {
+        tell({ kind: 'listed', names });
+      }
+      return { items };
     },
     optionOf: ({ arn, name, type, status }) => {
       const description = [type, status].filter((part) => part !== undefined).join(' · ');

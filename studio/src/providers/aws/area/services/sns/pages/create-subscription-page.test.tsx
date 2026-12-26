@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState, type ComponentProps } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -531,6 +531,54 @@ describe('Create subscription', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await loaded();
   });
+
+  it.each(['the first read', '"Retry" of a failed read'])(
+    '%s of the topic answered 501 → "Retry" shown, unavailable with the operation, the topic not read again',
+    async (when) => {
+      const again = when !== 'the first read';
+      if (again) {
+        vi.mocked(api.getTopic).mockRejectedValueOnce(refused('GetTopicAttributes', 'InternalError', 'went wrong'));
+      }
+      vi.mocked(api.getTopic).mockRejectedValue(
+        new RequestError({ kind: 'not-implemented', operation: 'GetTopicAttributes' }),
+      );
+      open();
+      const retry = () => {
+        const button = PAGE.findAllButtons().find((each) => text(each.getElement()).startsWith('Retry'));
+        if (button === undefined) {
+          throw new Error('no "Retry"');
+        }
+        return button;
+      };
+      if (again) {
+        await statusShown('The topic could not be read');
+        expect(retry().isDisabled()).toBe(false);
+        retry().click();
+      }
+      await statusShown('Not implemented by the emulator');
+      expect(
+        screen.getByText(
+          'The emulator answered 501 Not Implemented for GetTopicAttributes, so Studio cannot show the topic.',
+        ),
+      ).toBeVisible();
+      expect(retry().isDisabled()).toBe(true);
+      expect(retry().getElement()).toHaveAccessibleDescription('Not implemented by the emulator: GetTopicAttributes.');
+      retry().focus();
+      expect(text(retry().findDisabledReason()?.getElement())).toBe(
+        'Not implemented by the emulator: GetTopicAttributes.',
+      );
+      retry().click();
+      // The browser is online again, which reads what may be read again.
+      act(() => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      await statusShown('Not implemented by the emulator');
+      expect(retry().isDisabled()).toBe(true);
+      expect(PAGE.findForm()).toBeNull();
+      expect(api.getTopic).toHaveBeenCalledTimes(again ? 2 : 1);
+    },
+  );
 
   it('"Cancel" with nothing changed → the topic\'s page at once', async () => {
     const router = open();
@@ -1263,6 +1311,149 @@ describe('Create subscription, a destination with a part missing (issue 546, R2)
       ]);
     },
   );
+});
+
+describe('Create subscription, a chosen stream read again (issue 546, critique r10)', () => {
+  const UNVERIFIED =
+    'This delivery stream could not be read again. Open the list to read it again, or choose another one.';
+  const streamField = () => fieldOf('Delivery stream');
+  const triggerOf = (label: string) => text(selectOf(label).findTrigger().getElement());
+  const streamStatus = () => text(selectOf('Delivery stream').findStatusIndicator()?.getElement());
+
+  /** The form with a stream, its role and a dead-letter queue chosen. */
+  async function filled() {
+    holdDestinations();
+    const router = open();
+    await loaded();
+    chooseProtocol('firehose');
+    await chooseIn('Delivery stream', STREAM_ARN);
+    await chooseIn('Subscription role', ROLE_ARN);
+    await chooseIn('Dead-letter queue', queueArn('audit'));
+    expect(streamField().findWarning()).toBeNull();
+    return router;
+  }
+
+  function expectDraftKept() {
+    expect(triggerOf('Subscription role')).toContain('deliver');
+    expect(triggerOf('Dead-letter queue')).toContain('audit');
+  }
+
+  it('no page of the whole list names it → not sent, the role and the dead-letter queue kept; another one is sent', async () => {
+    const router = await filled();
+    const arnOf = (name: string) => STREAM_ARN.replace(/held$/, name);
+    answers.set('ListDeliveryStreams', ({ ExclusiveStartDeliveryStreamName: start }) =>
+      start === undefined
+        ? Response.json({ DeliveryStreamNames: ['first'], HasMoreDeliveryStreams: true })
+        : Response.json({ DeliveryStreamNames: ['last'], HasMoreDeliveryStreams: false }),
+    );
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) => {
+      const name = String(DeliveryStreamName);
+      return Response.json({ DeliveryStreamDescription: { DeliveryStreamName: name, DeliveryStreamARN: arnOf(name) } });
+    });
+    const optionShown = (name: string) =>
+      waitFor(() => {
+        expect(selectOf('Delivery stream').findDropdown().findOptionByValue(arnOf(name))).not.toBeNull();
+      });
+    selectOf('Delivery stream').openDropdown();
+    await optionShown('first');
+    expect(triggerOf('Delivery stream')).toContain('held');
+    selectOf('Delivery stream').findDropdownFooter()?.findButton()?.click();
+    await optionShown('last');
+    selectOf('Delivery stream').closeDropdown();
+    // The closed list is retired before it is opened again.
+    await waitFor(() => {
+      expect(selectOf('Delivery stream').findDropdown().findOptionByValue(arnOf('first'))).toBeNull();
+    });
+    expect(triggerOf('Delivery stream')).toContain('Choose a delivery stream');
+    submit();
+    expect(text(errorOf('Delivery stream'))).toBe('Choose a delivery stream.');
+    expect(errorOf('Subscription role')).toBeUndefined();
+    expectDraftKept();
+    expect(api.subscribe).not.toHaveBeenCalled();
+
+    await chooseIn('Delivery stream', arnOf('first'));
+    submit();
+    await onTopicPage(router);
+    expect(vi.mocked(api.subscribe).mock.calls.map((call) => call[1])).toEqual([
+      {
+        topicArn: ARN,
+        protocol: 'firehose',
+        endpoint: arnOf('first'),
+        subscriptionRoleArn: ROLE_ARN,
+        deadLetterTargetArn: queueArn('audit'),
+      },
+    ]);
+  });
+
+  it('unread for now → the field warns before any submit, the error takes its place, and a good read clears both', async () => {
+    await filled();
+    const described = answers.get('DescribeDeliveryStream');
+    answers.set('DescribeDeliveryStream', () =>
+      Response.json({ __type: 'InvalidArgumentException', message: 'not now' }, { status: 400 }),
+    );
+    selectOf('Delivery stream').openDropdown();
+    await waitFor(() => {
+      expect(streamStatus()).toContain('InvalidArgumentException: not now');
+    });
+    selectOf('Delivery stream').closeDropdown();
+    expect(text(streamField().findWarning()?.getElement())).toBe(UNVERIFIED);
+    expect(streamField().findWarning()?.getElement()).toBeVisible();
+    expect(errorOf('Delivery stream')).toBeUndefined();
+    expect(triggerOf('Delivery stream')).toContain('held');
+
+    submit();
+    expect(text(errorOf('Delivery stream'))).toBe(UNVERIFIED);
+    expect(streamField().findWarning()).toBeNull();
+    expect(api.subscribe).not.toHaveBeenCalled();
+
+    if (described !== undefined) {
+      answers.set('DescribeDeliveryStream', described);
+    }
+    selectOf('Delivery stream').openDropdown();
+    await waitFor(() => {
+      expect(selectOf('Delivery stream').findDropdown().findOptionByValue(STREAM_ARN)).not.toBeNull();
+    });
+    selectOf('Delivery stream').closeDropdown();
+    expect(streamField().findWarning()).toBeNull();
+    expect(errorOf('Delivery stream')).toBeUndefined();
+    expectDraftKept();
+  });
+
+  it.each(['ListDeliveryStreams', 'DescribeDeliveryStream'])(
+    '%s answers 501 → the field names it, before and after a submit, and asks for nothing that cannot be done',
+    async (operation) => {
+      await filled();
+      answers.set(operation, () => Response.json({ __type: 'NotImplemented', message: '' }, { status: 501 }));
+      selectOf('Delivery stream').openDropdown();
+      expect(
+        await screen.findByText(
+          `Not implemented by the emulator. The emulator answered 501 Not Implemented for ${operation}.`,
+        ),
+      ).toBeVisible();
+      expect(selectOf('Delivery stream').isDisabled()).toBe(true);
+      expect(triggerOf('Delivery stream')).toContain('held');
+      expect(streamField().findWarning()).toBeNull();
+      submit();
+      expect(text(errorOf('Delivery stream'))).toBe(`Not implemented by the emulator: ${operation}.`);
+      expect(screen.queryByText(/Open the list|choose another one/)).toBeNull();
+      expectDraftKept();
+      expect(api.subscribe).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ListDeliveryStreams answers 501 before a stream is chosen → the submit names it too', async () => {
+    holdDestinations();
+    answers.set('ListDeliveryStreams', () => Response.json({ __type: 'NotImplemented', message: '' }, { status: 501 }));
+    open();
+    await loaded();
+    chooseProtocol('firehose');
+    selectOf('Delivery stream').openDropdown();
+    await screen.findByText(/501 Not Implemented for ListDeliveryStreams/);
+    submit();
+    expect(text(errorOf('Delivery stream'))).toBe('Not implemented by the emulator: ListDeliveryStreams.');
+    expect(text(errorOf('Subscription role'))).toBe('Choose a subscription role.');
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
 });
 
 describe('Create subscription, the ARN of a choice made (issue 546, critique P3 8)', () => {
