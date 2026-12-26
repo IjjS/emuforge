@@ -99,7 +99,7 @@ export function PlacementSection({
             Place the control plane on an Outpost
           </Toggle>
           {draft.enabled && (
-            <>
+            <SpaceBetween size="l">
               <FormField label="Outpost" errorText={errors.outpost}>
                 <ChoiceSelect
                   ariaLabel="Outpost"
@@ -150,7 +150,7 @@ export function PlacementSection({
                 value={draft.etcdSpread}
                 onChange={(etcdSpread) => change({ etcdSpread })}
               />
-            </>
+            </SpaceBetween>
           )}
         </SpaceBetween>
       </div>
