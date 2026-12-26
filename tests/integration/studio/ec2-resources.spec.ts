@@ -7,7 +7,6 @@ import {
   dialogOf,
   expectCell,
   expectFlash,
-  expectRows,
   expectValueIs,
   field,
   items,
@@ -22,7 +21,7 @@ import {
 } from './services/ec2/ec2';
 import { held } from './services/ec2/ec2-requests';
 import { required, resources, value, paged } from './services/ec2/resources';
-import { chooseSource } from './services/ec2/resource-fields';
+import { chooseSource, checkInventory, createdId } from './services/ec2/resource-fields';
 
 test('studio.ec2-launch-from-saved-template', async ({ ctx, page }) => {
   await startStack(ctx);
@@ -39,7 +38,10 @@ test('studio.ec2-launch-from-saved-template', async ({ ctx, page }) => {
   const main = page.getByRole('main'),
     table = tableOf(main, title);
   await open(page, path, title);
-  await expectRows(table, column, [external], 'External launch template');
+  await checkInventory(table, column, external);
+  const inventory = async () => (await r.templates()).map((row) => value(row, 'launchTemplateId')).sort();
+  const baseline = await inventory();
+  expect(baseline).toContain(external);
   await main.getByRole('link', { name: create }).click(ACTION);
   await field(main, 'Template name').getByRole('textbox').fill(name, ACTION);
   await chooseOption(field(main, 'Image'), image.id, image.name.slice(1, -1));
@@ -85,8 +87,8 @@ test('studio.ec2-launch-from-saved-template', async ({ ctx, page }) => {
   await selectRow(table, column, id);
   await button(table, 'Delete launch template').click(ACTION);
   await confirmWith(page, id, 'Delete launch template');
-  await expectRows(table, column, [external], 'Only the external template remains');
-  expect((await r.templates()).map((n) => value(n, 'launchTemplateId'))).toEqual([external]);
+  await checkInventory(table, column, external, id);
+  expect(await inventory()).toEqual(baseline);
   r.templateIds.delete(id);
   expect((await held(ctx, r.port, instance)).state).toBe(live!.state);
 });
@@ -102,13 +104,18 @@ test('studio.ec2-manage-elastic-ip', async ({ ctx, page }) => {
   const main = page.getByRole('main'),
     table = tableOf(main, title);
   await open(page, '/aws/ec2/addresses', title);
-  await expectRows(table, column, [external], 'External allocation');
+  await checkInventory(table, column, external);
+  const inventory = async () => (await r.addresses()).map((row) => value(row, 'allocationId')).sort();
+  const baseline = await inventory();
+  expect(baseline).toContain(external);
   await main.getByRole('link', { name: allocate }).click(ACTION);
   await button(main, allocate).click(ACTION);
   await expectFlash(page, 'success', 'Allocated');
-  const made = (await r.addresses()).find((a) => value(a, 'allocationId') !== external);
-  const id = r.address(required(value(made, 'allocationId'))),
-    ip = required(value(made, 'publicIp'));
+  const id = await createdId(page, /Allocated [^()]+ \(([^()]+)\)\./);
+  expect(baseline).not.toContain(id);
+  r.address(id);
+  const made = (await r.addresses()).find((a) => value(a, 'allocationId') === id);
+  const ip = required(value(made, 'publicIp'));
   const read = async () => (await r.addresses()).find((a) => value(a, 'allocationId') === id);
   await expectCell(table, column, id, 'Public IP address', ip);
   await expectFlash(page, 'success', id, ip);
@@ -144,8 +151,8 @@ test('studio.ec2-manage-elastic-ip', async ({ ctx, page }) => {
   expect((await held(ctx, r.port, instance)).publicIp).not.toBe(ip);
   await button(table, 'Release address').click(ACTION);
   await confirmWith(page, id, 'Release address');
-  await expectRows(table, column, [external], 'Only the external allocation remains');
-  expect((await r.addresses()).map((a) => value(a, 'allocationId'))).toEqual([external]);
+  await checkInventory(table, column, external, id);
+  expect(await inventory()).toEqual(baseline);
 });
 
 test('studio.ec2-manage-own-snapshot', async ({ ctx, page }) => {
@@ -160,13 +167,18 @@ test('studio.ec2-manage-own-snapshot', async ({ ctx, page }) => {
   const main = page.getByRole('main'),
     table = tableOf(main, title);
   await open(page, '/aws/ec2/snapshots', title);
-  await expectRows(table, column, [external], 'External snapshot');
+  await checkInventory(table, column, external);
+  const inventory = async () => (await r.snapshots()).map((row) => value(row, 'snapshotId')).sort();
+  const baseline = await inventory();
+  expect(baseline).toContain(external);
   await main.getByRole('link', { name: create }).click(ACTION);
   await chooseOption(field(main, 'Volume'), volume);
   await button(main, create).click(ACTION);
   await expectFlash(page, 'success', 'Created snapshot');
-  const row = (await r.snapshots()).find((n) => value(n, 'snapshotId') !== external);
-  const id = r.snapshot(required(value(row, 'snapshotId')));
+  const id = await createdId(page, /Created snapshot (\S+)\./);
+  expect(baseline).not.toContain(id);
+  r.snapshot(id);
+  const row = (await r.snapshots()).find((n) => value(n, 'snapshotId') === id);
   expect(value(row, 'volumeId')).toBe(volume);
   await expectFlash(page, 'success', id);
   await expectCell(table, column, id, 'Source volume ID', volume);
@@ -174,7 +186,7 @@ test('studio.ec2-manage-own-snapshot', async ({ ctx, page }) => {
   await selectRow(table, column, id);
   await button(table, 'Delete snapshot').click(ACTION);
   await confirmWith(page, id, 'Delete snapshot');
-  await expectRows(table, column, [external], 'Only the external snapshot remains');
-  expect((await r.snapshots()).map((n) => value(n, 'snapshotId'))).toEqual([external]);
+  await checkInventory(table, column, external, id);
+  expect(await inventory()).toEqual(baseline);
   r.snapshotSet.delete(id);
 });

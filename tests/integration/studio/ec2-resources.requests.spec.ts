@@ -1,3 +1,4 @@
+import { queryFields } from './services/ec2/query-fields';
 import { test, expect } from './support/request-check';
 import { items, STATE_BOUND_MS, type Xml } from './services/ec2/ec2';
 import { ec2Api, held } from './services/ec2/ec2-requests';
@@ -130,9 +131,11 @@ test('studio.ec2-request-associate-address', async ({ ctx, studio }) => {
   await r.seed.stop(stopped);
   for (const instanceId of [old.instanceId, stopped]) {
     const allocationId = await r.allocate();
-    const associationId = required(
-      await api.associateAddress(studio.endpoint, { allocationId, instanceId }, studio.signal),
+    const { result, observed } = await queryFields('AssociateAddress', ['AllowReassociation'], () =>
+      api.associateAddress(studio.endpoint, { allocationId, instanceId }, studio.signal),
     );
+    const associationId = required(result);
+    expect(observed).toEqual([{ AllowReassociation: ['false'] }]);
     const a = await find(r, allocationId);
     expect(a).toMatchObject({ instanceId, associationId });
     expect((await held(ctx, r.port, instanceId)).publicIp).toBe(required(a?.publicIp));

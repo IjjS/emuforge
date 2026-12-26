@@ -1,3 +1,4 @@
+import { queryFields } from './services/ec2/query-fields';
 import { test, expect } from './support/request-check';
 import { items, STATE_BOUND_MS, type Xml } from './services/ec2/ec2';
 import { waitFor } from './support/wait';
@@ -212,10 +213,21 @@ for (const shape of ['default', 'skip', 'tags', 'exclude', 'keep', 'delete', 'cu
           ? { description: name, imageTags: tag(name), snapshotTags: tag(name + '-disk') }
           : {}),
       };
+      // Same disks and power state, with no mapping overrides. Do not reboot the source for this reference.
+      const reference = await r.direct('CreateImage', {
+        InstanceId: instanceId,
+        Name: name + '-reference',
+        NoReboot: 'true',
+      });
+      const defaults = mappings(await r.capture(required(value(reference, 'imageId'))));
       const before = await r.output(instanceId);
       const existing = (await r.snapshots()).map((x) => value(x, 'snapshotId'));
       const send = () => api.createImage(studio.endpoint, input, studio.signal);
-      const row = await r.capture(await send());
+      const deviceField = 'BlockDeviceMapping.1.DeviceName';
+      const deletionField = 'BlockDeviceMapping.1.Ebs.DeleteOnTermination';
+      const { result, observed } = await queryFields('CreateImage', [deviceField, deletionField], send);
+      const row = await r.capture(result);
+      if (shape === 'delete') expect(observed).toEqual([{ [deviceField]: [extra], [deletionField]: ['true'] }]);
       expect(value(row, 'sourceInstanceId')).toBe(instanceId);
       expect(value(row, 'name')).toBe(name);
       expect(value(row, 'description')).toEqual(input.description);
@@ -234,10 +246,14 @@ for (const shape of ['default', 'skip', 'tags', 'exclude', 'keep', 'delete', 'cu
         expect(value(found, 'volumeId')).toBe(required(value(device, 'ebs', 'volumeId')));
         expect(tags(found)).toEqual(input.snapshotTags ?? []);
         const change = changes.find((c) => c.device === key);
-        if (change && 'deleteOnTermination' in change)
-          expect(value(mapping, 'ebs', 'deleteOnTermination')).toBe(String(change.deleteOnTermination));
+        const original = defaults.find((d) => value(d, 'deviceName') === key);
+        const expected =
+          change && 'deleteOnTermination' in change
+            ? String(change.deleteOnTermination)
+            : required(value(original, 'ebs', 'deleteOnTermination'));
+        expect(value(mapping, 'ebs', 'deleteOnTermination')).toBe(expected);
       }
-      if (running && shape === 'skip') expect((await r.output(instanceId)).text).toBe(before.text);
+      if (running && input.skipReboot) expect((await r.output(instanceId)).text).toBe(before.text);
       if (running && shape === 'default') {
         expect(before.text).toBeTruthy();
         expect(

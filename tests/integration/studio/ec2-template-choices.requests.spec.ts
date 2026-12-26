@@ -147,12 +147,17 @@ test('studio.ec2-request-template-profiles-next', async ({ ctx, studio }) => {
   }
 });
 test('studio.ec2-request-template-groups-name-next', async ({ ctx, studio }) => {
+  // Register the network first so its matching group is removed before the VPC.
+  const network = new Network(ctx, ctx.emulatorPort);
   const r = await resources(ctx),
     api = await ec2Api(studio),
     vpcId = r.world.defaultVpc;
   for (let i = 0; i <= api.SECURITY_GROUPS_PAGE_SIZE; i++)
     await r.seed.group(r.prefix + '-match-' + i, r.prefix, vpcId);
   await r.seed.group(r.prefix + '-other', r.prefix, vpcId);
+  const other = await network.vpc('10.200.0.0/16', r.prefix + '-other');
+  const foreign = await r.seed.group(r.prefix + '-match-z', r.prefix, other);
+  const pattern = '*' + r.prefix + '-match*';
   await comparePage(
     true,
     async (t) => {
@@ -161,11 +166,20 @@ test('studio.ec2-request-template-groups-name-next', async ({ ctx, studio }) => 
       );
       return { ...page, items: page.items.map(({ id, name, vpcId }) => ({ id, name, vpcId })) };
     },
-    (t) =>
-      r.direct('DescribeSecurityGroups', {
-        ...paged(api.SECURITY_GROUPS_PAGE_SIZE, t),
-        ...filters({ 'vpc-id': vpcId, 'group-name': '*' + r.prefix + '-match*' }),
-      }),
+    async (t) => {
+      const page = paged(api.SECURITY_GROUPS_PAGE_SIZE, t);
+      const scoped = await r.direct('DescribeSecurityGroups', {
+        ...page,
+        ...filters({ 'vpc-id': vpcId, 'group-name': pattern }),
+      });
+      if (t) {
+        const unscoped = await r.direct('DescribeSecurityGroups', { ...page, ...filters({ 'group-name': pattern }) });
+        const ids = (x: typeof scoped) => items(x, 'securityGroupInfo').map((n) => value(n, 'groupId'));
+        expect(ids(unscoped)).toContain(foreign);
+        expect(ids(scoped)).not.toContain(foreign);
+      }
+      return scoped;
+    },
     (x) =>
       items(x, 'securityGroupInfo').map((n) => ({
         id: value(n, 'groupId'),

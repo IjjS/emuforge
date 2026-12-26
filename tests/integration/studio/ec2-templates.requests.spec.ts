@@ -88,8 +88,15 @@ test('studio.ec2-request-launch-template', async ({ ctx, studio }) => {
   const id = await r.multi(r.prefix);
   const data = child(await r.version(id), 'launchTemplateData');
   const launch = (id: string) => api.launchFromTemplate(studio.endpoint, id, studio.signal);
+  const initial = new Set((await instancesDirect(ctx, r.port, {})).map((i) => i.id));
   const launched = await launch(id);
-  ids.push(launched);
+  const additions = (await instancesDirect(ctx, r.port, {})).filter((i) => !initial.has(i.id));
+  ids.push(
+    ...additions
+      .filter((i) => i.tags.Name === r.prefix || i.tags['aws:ec2launchtemplate:id'] === id || i.id === launched)
+      .map((i) => i.id),
+  );
+  expect(additions.map((i) => i.id)).toEqual([launched]);
   const instance = await instanceAtRest(ctx, r.port, state, launched);
   expect(instance.imageId).toBe(required(value(data, 'imageId')));
   expect(instance.type).toBe(required(value(data, 'instanceType')));
@@ -286,6 +293,12 @@ for (const shape of [
       );
     }
     if (shape === 'minimal') {
+      const minimal = await r.direct('CreateLaunchTemplate', {
+        LaunchTemplateName: name + '-minimal',
+        'LaunchTemplateData.ImageId': imageId,
+      });
+      const reference = r.template(required(value(minimal, 'launchTemplate', 'launchTemplateId')));
+      expect(data).toEqual(child(await r.version(reference), 'launchTemplateData'));
       await r.refused(send(), 'CreateLaunchTemplate', {
         LaunchTemplateName: name,
         'LaunchTemplateData.ImageId': imageId,
