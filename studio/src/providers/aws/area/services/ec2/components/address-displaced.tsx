@@ -1,8 +1,8 @@
-import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { ElasticAddress } from '../address-api';
 import { addressIdentity, addressKey } from '../address-format';
 import { useAddressListing } from '../address-queries';
+import { useCurrentConnection, type AddressConnection } from './address-connection';
 import { AddressReadFailure } from './address-read-failure';
 
 function words(items: readonly ElasticAddress[] | undefined, displaced: ElasticAddress): string {
@@ -16,7 +16,8 @@ function words(items: readonly ElasticAddress[] | undefined, displaced: ElasticA
 }
 
 /** What became of the address that an association was expected to displace, as the emulator now reports it. */
-export function AddressDisplaced({ connection, displaced }: { connection: AreaConnection; displaced: ElasticAddress }) {
+export function AddressDisplaced({ source, displaced }: { source: AddressConnection; displaced: ElasticAddress }) {
+  const connection = useCurrentConnection(source);
   // A read of its own, first asked once the association was answered: the page's list may still show the one before.
   const { items, failure } = useAddressListing(connection.engineOrigin);
   return (

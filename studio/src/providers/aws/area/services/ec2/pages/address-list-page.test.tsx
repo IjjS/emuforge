@@ -1,7 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, waitFor } from '@testing-library/react';
-import { useState } from 'react';
+import { createContext, use, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -50,6 +50,25 @@ const connection: AreaConnection = {
   engineOrigin: endpoint,
   result: { kind: 'connected', checkedAt: 0, emulator: { port: 9311, endpoint: 'https://127.0.0.1:9311' } },
 };
+/** Each state of a connection that is not connected, in the area's words. */
+const LOST: [string, AreaConnection['result'], string][] = [
+  [
+    'the emulator not answering',
+    {
+      kind: 'emulator-unreachable',
+      checkedAt: 1,
+      emulator: { port: 9311, endpoint: 'https://127.0.0.1:9311' },
+      reason: 'connect_failed',
+      message: '',
+    },
+    'Not answering at https://127.0.0.1:9311.',
+  ],
+  [
+    'the engine not answering',
+    { kind: 'engine-unreachable', checkedAt: 1, lastEmulatorPort: 9311 },
+    `The EmuForge engine at ${endpoint} is not answering.`,
+  ],
+];
 const signal = expect.any(AbortSignal) as unknown as AbortSignal;
 
 const FREE: ElasticAddress = {
@@ -92,6 +111,8 @@ const instance = (id: string, publicIp?: string): Instance => ({
 
 const page = createWrapper(document.body);
 
+const Connection = createContext(connection);
+
 function Area() {
   const { pathname } = useLocation();
   const [visit, setVisit] = useState({ pathname, count: 0 });
@@ -102,7 +123,7 @@ function Area() {
       onPageTitle={() => undefined}
       onContentTarget={() => undefined}
       routeChanges={visit.count}
-      connection={connection}
+      connection={use(Connection)}
     />
   );
 }
@@ -111,12 +132,20 @@ function open() {
   const router = createMemoryRouter([{ path: '/aws/*', element: <Area /> }], {
     initialEntries: ['/aws/ec2/addresses'],
   });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+  const client = new QueryClient();
+  const area = (value: AreaConnection) => (
+    <Connection value={value}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Connection>
   );
-  return router;
+  const view = render(area(connection));
+  /** The next connection check's answer. */
+  const report = (result: AreaConnection['result']) => {
+    view.rerender(area({ ...connection, result }));
+  };
+  return { router, report };
 }
 
 function table() {
@@ -425,7 +454,7 @@ describe('associate an address', () => {
   it('sends the two IDs once, then shows the new and the displaced row and the instance’s new address', async () => {
     const write = deferred<string | undefined>();
     vi.mocked(associateAddress).mockReturnValue(write.promise);
-    const router = open();
+    const { router } = open();
     await expectRows([freeRow(FREE), boundRow(BOUND)]);
     await openDialog(1, 'Associate address');
     await chooseInstance('i-running');
@@ -665,6 +694,23 @@ describe('associate an address', () => {
     },
   );
 
+  it.each(LOST)('keeps its result and names %s when the displaced address was refused', async (_, lost, words) => {
+    const { report } = open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(1, 'Associate address');
+    await chooseInstance('i-running');
+    const displacement = deferred<ElasticAddress[]>();
+    vi.mocked(listAddresses).mockReturnValue(displacement.promise);
+    confirm();
+    await expectSuccess('Associated 3.0.0.1 with i-running. Reading the association of 3.0.0.2 (eipalloc-bound)…');
+    // Lost after the write was answered, while the read that follows it is still out.
+    report(lost);
+    await act(async () => displacement.reject(refusal('DescribeAddresses', 'No')));
+    await expectSuccess(
+      `Associated 3.0.0.1 with i-running. The association of 3.0.0.2 (eipalloc-bound) could not be read. ${words}`,
+    );
+  });
+
   it('announces the replacement in a region that was there before the choice', async () => {
     open();
     await expectRows([freeRow(FREE), boundRow(BOUND)]);
@@ -743,14 +789,19 @@ describe('the instance choice', () => {
 
   it.each([denied, engine, emulator] as [RequestFailure, string[]][])(
     'shows %o as its own state, then the instances on Retry',
-    async (failure, words) => {
+    async (failure, [state = '', reason = '']) => {
       vi.mocked(listInstanceSources).mockRejectedValueOnce(new RequestError(failure));
       open();
       await expectRows([freeRow(FREE), boundRow(BOUND)]);
       await openDialog(1, 'Associate address');
       act(() => instances().openDropdown());
       const status = () => instances().findStatusIndicator()?.getElement();
-      await waitFor(() => expect(status()).toHaveTextContent(words[0] ?? ''));
+      await waitFor(() => expect(status()).toHaveTextContent(state));
+      // The one-line status of a choice carries the answer's reason for a refusal alone.
+      if (failure.kind === 'access-denied') {
+        expect(reason).toBe('DescribeInstances was refused: No <b>policy</b>');
+        expect(status()).toHaveTextContent(reason);
+      }
       act(() => instances().findErrorRecoveryButton()?.click());
       await waitFor(() => expect(instances().findDropdown().findOptionByValue('i-stopped')).not.toBeNull());
       expect(listInstanceSources).toHaveBeenCalledTimes(2);
@@ -874,6 +925,19 @@ describe('disassociate an address', () => {
       expectWords(success(), words);
     },
   );
+
+  it.each(LOST)('keeps its result and names %s when the instance was refused', async (_, lost, words) => {
+    const { report } = open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(2, 'Disassociate address');
+    const target = deferred<Awaited<ReturnType<typeof getInstance>>>();
+    vi.mocked(getInstance).mockReturnValue(target.promise);
+    confirm();
+    await expectSuccess('Disassociated 3.0.0.2. Reading the public IP address of i-running…');
+    report(lost);
+    await act(async () => target.reject(refusal('DescribeInstances', 'No')));
+    await expectSuccess(`Disassociated 3.0.0.2. The public IP address of i-running could not be read. ${words}`);
+  });
 });
 
 describe('release an address', () => {

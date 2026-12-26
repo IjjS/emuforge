@@ -17,8 +17,8 @@ export function AddressReadFailure({ failure, connection, thing }: AddressReadFa
   return (
     <Box variant="span" color="inherit" nativeAttributes={{ style: { overflowWrap: 'anywhere' } }}>
       {`The ${thing} could not be read. `}
-      {/* The state of any other answer, and the detail of a lost connection, only repeat that sentence. */}
-      {failure.kind !== 'other' && <>{state.first}. </>}
+      {/* The state of any other answer while connected, and the detail of a lost connection, only repeat that sentence. */}
+      {(state.recovery || failure.kind !== 'other') && <>{state.first}. </>}
       {!state.recovery && state.detail}
     </Box>
   );

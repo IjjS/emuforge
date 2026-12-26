@@ -1,7 +1,7 @@
-import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { InstanceRead } from '../api';
 import { useInstance } from '../queries';
+import { useCurrentConnection, type AddressConnection } from './address-connection';
 import { AddressReadFailure } from './address-read-failure';
 
 function words(value: InstanceRead | undefined, id: string): string {
@@ -14,7 +14,8 @@ function words(value: InstanceRead | undefined, id: string): string {
 }
 
 /** The public IP address the instance has once an address left it, as the emulator now reports it. */
-export function AddressInstanceIp({ connection, id }: { connection: AreaConnection; id: string }) {
+export function AddressInstanceIp({ source, id }: { source: AddressConnection; id: string }) {
+  const connection = useCurrentConnection(source);
   const { value, failure } = useInstance(connection.engineOrigin, id);
   return (
     <span aria-live="polite">
