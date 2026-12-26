@@ -33,6 +33,7 @@ vi.mock('../api', async (importOriginal) => {
     readDelivery: vi.fn(),
     allowDelivery: vi.fn(),
     unsubscribe: vi.fn(),
+    confirmSubscription: vi.fn(),
   };
 });
 
@@ -841,6 +842,260 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
     expect(flashes('success')).toEqual([]);
     expect(rows()).toEqual([['sqs', queueArn('jobs'), 'Confirmed', 'No permission']]);
     expect(rowSelection(1)?.getElement()).toBeChecked();
+  });
+});
+
+describe('confirming a pending subscription (issue 546, R2)', () => {
+  const WAITING = 'Waiting for a confirmation token';
+  const topicRead = (confirmed: number, pending: number): api.TopicRead => ({
+    found: true,
+    topic: { arn: TOPIC_ARN, fifo: false, contentBasedDeduplication: false, confirmed, pending },
+  });
+  const pendingRow = ['email', 'dev@example.com', 'Pending confirmation', '-'];
+
+  function waiting() {
+    return PAGE.findAllAlerts().find((alert) => text(alert.findHeader()?.getElement() as Element) === WAITING);
+  }
+
+  function opener(): HTMLElement {
+    const button = waiting()?.findActionSlot()?.findButton()?.getElement();
+    expect(button).toHaveTextContent('Confirm subscription');
+    return button as HTMLElement;
+  }
+
+  function dialog() {
+    const modal = PAGE.findModal();
+    expect(modal).not.toBeNull();
+    return modal as NonNullable<typeof modal>;
+  }
+  const field = () => dialog().findContent().findFormField();
+  const token = () => field()?.findControl()?.findInput()?.findNativeInput().getElement() as HTMLInputElement;
+  const authenticate = () => dialog().findContent().findCheckbox();
+  const button = (index: 0 | 1) => dialog().findFooter()?.findAllButtons()[index]?.getElement() as HTMLElement;
+  const cancel = () => button(0);
+  const submit = () => button(1);
+  const enter = (value: string) => fireEvent.change(token(), { target: { value } });
+  const refusalAlert = () => dialog().findContent().findAlert();
+  const successes = () =>
+    (PAGE.findFlashbar()?.findItemsByType('success') ?? []).map((item) =>
+      text(item.findContent()?.getElement() as Element),
+    );
+
+  async function openDialog() {
+    await waitFor(() => expect(waiting()).toBeDefined());
+    opener().focus();
+    fireEvent.click(opener());
+    await waitFor(() => expect(token()).toBeVisible());
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.getTopic).mockResolvedValue(topicRead(1, 1));
+    holdSubscriptions({ '': { subscriptions: [sqs('jobs'), email('dev@example.com')] } });
+    holdDeliveries({ [queueArn('jobs')]: { kind: 'allowed' } });
+  });
+
+  it('a pending row → its guidance and unchecked marker, settings and deletion disabled, "Confirm subscription" whatever row is selected', async () => {
+    open();
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'Allowed'], pendingRow]);
+    expect(text(waiting()?.findContent()?.getElement() as Element)).toBe(
+      '1 subscription of this topic is pending confirmation.',
+    );
+    expect(isDisabled(opener())).toBe(false);
+    select(1);
+    expect(isDisabled(opener())).toBe(false);
+    select(2);
+    expect(isDisabled(opener())).toBe(false);
+    expect(isDisabled(action('Subscription settings'))).toBe(true);
+    expect(isDisabled(action('Delete'))).toBe(true);
+  });
+
+  it('pending subscriptions counted beyond the page shown → the count and the action; none pending → neither', async () => {
+    vi.mocked(api.getTopic).mockResolvedValueOnce(topicRead(1, 2)).mockResolvedValue(topicRead(1, 0));
+    holdSubscriptions({ '': { subscriptions: [sqs('jobs')], nextToken: 't2' } });
+    open();
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'Allowed']]);
+    expect(text(waiting()?.findContent()?.getElement() as Element)).toBe(
+      '2 subscriptions of this topic are pending confirmation. Each has its own token.',
+    );
+    expect(isDisabled(opener())).toBe(false);
+    PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton()?.click();
+    await expectText('1 confirmed, 0 pending');
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'Allowed']]);
+    expect(waiting()).toBeUndefined();
+  });
+
+  it('opened → the token guidance, authentication off; an empty token is refused; "Cancel" sends nothing and focus returns', async () => {
+    open();
+    await openDialog();
+    expect(text(field()?.findLabel()?.getElement() as Element)).toBe('Token');
+    expect(text(field()?.findDescription()?.getElement() as Element)).toBe(
+      'Enter the token from the subscription confirmation. The token identifies the subscription.',
+    );
+    expect(authenticate()?.findNativeInput().getElement()).not.toBeChecked();
+    expect(text(authenticate()?.findLabel().getElement() as Element)).toBe('Authenticate on unsubscribe');
+    fireEvent.click(submit());
+    await waitFor(() => {
+      expect(text(field()?.findError()?.getElement() as Element)).toContain('Enter a token.');
+    });
+    expect(token()).toHaveFocus();
+    enter('unsent');
+    fireEvent.click(cancel());
+    await waitFor(() => expect(PAGE.findModal()).toBeNull());
+    expect(opener()).toHaveFocus();
+    expect(api.confirmSubscription).not.toHaveBeenCalled();
+    await openDialog();
+    expect(token()).toHaveValue('');
+  });
+
+  it.each([
+    ['off', {}],
+    ['on', { authenticateOnUnsubscribe: true }],
+  ])(
+    'submitted with authentication %s → the current topic and the token sent once, however often it is pressed',
+    async (choice, flag) => {
+      const write = hold<string | undefined>();
+      vi.mocked(api.confirmSubscription).mockReturnValue(write.promise);
+      open();
+      await openDialog();
+      enter('the-token');
+      if (choice === 'on') {
+        authenticate()?.findNativeInput().click();
+      }
+      fireEvent.click(submit());
+      fireEvent.click(submit());
+      fireEvent.submit(token().form as HTMLFormElement);
+      await waitFor(() => expect(isDisabled(submit())).toBe(true));
+      fireEvent.submit(token().form as HTMLFormElement);
+      fireEvent.click(cancel());
+      expect(token()).toHaveValue('the-token');
+      expect(vi.mocked(api.confirmSubscription).mock.calls.map((call) => call.slice(0, 2))).toEqual([
+        [ENGINE, { topicArn: TOPIC_ARN, token: 'the-token', ...flag }],
+      ]);
+      expect(successes()).toEqual([]);
+      write.resolve(subscriptionArn('confirmed'));
+      await waitFor(() => {
+        expect(successes()).toEqual([`Confirmed subscription ${subscriptionArn('confirmed')}`]);
+      });
+      expect(PAGE.findModal()).toBeNull();
+      expect(api.confirmSubscription).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  const operation = 'ConfirmSubscription';
+  const refusals: [string, RequestFailure, string[]][] = [
+    [
+      'an invalid token',
+      { kind: 'other', operation, code: 'InvalidParameter', message: 'Invalid parameter: <b>Token</b>' },
+      ['Confirm subscription failed', 'InvalidParameter: Invalid parameter: <b>Token</b>'],
+    ],
+    [
+      'access denied',
+      { kind: 'access-denied', operation, message: 'not for you' },
+      ['Access denied', 'ConfirmSubscription was refused: not for you'],
+    ],
+    [
+      'the emulator not answering',
+      { kind: 'emulator-did-not-answer', operation, message: 'too slow' },
+      ['The emulator did not answer', 'too slow', 'Check that the emulator is running, then confirm again.'],
+    ],
+    [
+      'the engine not answering',
+      { kind: 'engine-did-not-answer', operation },
+      [
+        `The EmuForge engine at ${ENGINE} did not answer`,
+        'Check that the EmuForge engine is running, then confirm again.',
+      ],
+    ],
+  ];
+  it.each(refusals)(
+    'refused by %s → its reason as text, the token editable, no success; corrected → sent again',
+    async (_, failure, shown) => {
+      vi.mocked(api.confirmSubscription)
+        .mockRejectedValueOnce(new RequestError(failure))
+        .mockResolvedValueOnce(subscriptionArn('confirmed'));
+      open();
+      await openDialog();
+      enter('first');
+      fireEvent.click(submit());
+      await waitFor(() => expect(refusalAlert()).not.toBeNull());
+      for (const line of shown) {
+        expect(text(refusalAlert()?.getElement() as Element)).toContain(line);
+      }
+      expect(successes()).toEqual([]);
+      expect(token()).toHaveValue('first');
+      expect(token().readOnly).toBe(false);
+      expect(api.listSubscriptions).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(isDisabled(submit())).toBe(false));
+      enter('second');
+      fireEvent.click(submit());
+      await waitFor(() => {
+        expect(successes()).toEqual([`Confirmed subscription ${subscriptionArn('confirmed')}`]);
+      });
+      expect(vi.mocked(api.confirmSubscription).mock.calls.map((call) => call[1].token)).toEqual(['first', 'second']);
+    },
+  );
+
+  it('501 → "Not implemented by the emulator" with the operation, and the action stays shown, unavailable', async () => {
+    vi.mocked(api.confirmSubscription).mockRejectedValue(new RequestError({ kind: 'not-implemented', operation }));
+    open();
+    await openDialog();
+    enter('first');
+    fireEvent.click(submit());
+    await waitFor(() => expect(refusalAlert()).not.toBeNull());
+    expect(text(refusalAlert()?.getElement() as Element)).toContain('Not implemented by the emulator');
+    expect(text(refusalAlert()?.getElement() as Element)).toContain('501 Not Implemented for ConfirmSubscription.');
+    expect(isDisabled(submit())).toBe(true);
+    expect(token()).toHaveValue('first');
+    fireEvent.click(cancel());
+    await waitFor(() => expect(PAGE.findModal()).toBeNull());
+    expect(isDisabled(opener())).toBe(true);
+    expect(disabledReason(opener())).toContain('Not implemented by the emulator: ConfirmSubscription.');
+    expect(successes()).toEqual([]);
+    expect(api.confirmSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('the ARN returned is another subscription’s → that ARN is shown and the selected row stays pending', async () => {
+    const other = 'arn:aws:sns:us-east-1:000000000000:invoices:9';
+    vi.mocked(api.confirmSubscription).mockResolvedValue(other);
+    open();
+    await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'Allowed'], pendingRow]);
+    select(2);
+    const reads = [api.getTopic, api.listSubscriptions].map((read) => vi.mocked(read).mock.calls.length);
+    await openDialog();
+    enter('the-token');
+    fireEvent.click(submit());
+    await waitFor(() => {
+      expect(successes()).toEqual([`Confirmed subscription ${other}`]);
+    });
+    await waitFor(() => {
+      expect([api.getTopic, api.listSubscriptions].map((read) => vi.mocked(read).mock.calls.length)).toEqual(
+        reads.map((count) => count + 1),
+      );
+    });
+    expect(rows()[1]).toEqual(pendingRow);
+    expect(rowSelection(2)?.getElement()).toBeChecked();
+    expect(isDisabled(opener())).toBe(false);
+  });
+
+  it('the last pending one confirmed → the counts and the list are read again, the action goes and focus is on "Refresh"', async () => {
+    vi.mocked(api.confirmSubscription).mockImplementation(() => {
+      vi.mocked(api.getTopic).mockResolvedValue(topicRead(2, 0));
+      const confirmed = { ...email('dev@example.com'), arn: subscriptionArn('mail'), pending: false };
+      holdSubscriptions({ '': { subscriptions: [sqs('jobs'), confirmed] } });
+      return Promise.resolve(subscriptionArn('mail'));
+    });
+    open();
+    await openDialog();
+    enter('the-token');
+    fireEvent.click(submit());
+    await expectText('2 confirmed, 0 pending');
+    await expectRows([
+      ['sqs', queueArn('jobs'), 'Confirmed', 'Allowed'],
+      ['email', 'dev@example.com', 'Confirmed', '-'],
+    ]);
+    expect(waiting()).toBeUndefined();
+    expect(successes()).toEqual([`Confirmed subscription ${subscriptionArn('mail')}`]);
+    expect(document.activeElement).toHaveAccessibleName('Refresh');
   });
 });
 

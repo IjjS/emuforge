@@ -37,12 +37,17 @@ vi.mock('../api', async (importOriginal) => {
     deleteTopic: vi.fn(),
     listTopics: vi.fn(),
     setSubscriptionSetting: vi.fn(),
+    confirmSubscription: vi.fn(),
+    listSubscriptions: vi.fn(),
     listTopicTags: vi.fn(),
     setTopicSetting: vi.fn(),
     tagTopic: vi.fn(),
     untagTopic: vi.fn(),
   };
 });
+
+/** The case renders the real "Subscriptions" tab in the stand-in's place. */
+const shown = { realSubscriptions: false };
 
 const handed: { subscriptions?: SubscriptionsTabProps; publish?: PublishTabProps } = {};
 
@@ -54,23 +59,29 @@ const TYPED: PublishForm = {
   deduplicationId: '',
 };
 
-vi.mock('../components/subscriptions-tab', () => ({
-  SubscriptionsTab: (props: SubscriptionsTabProps) => {
-    handed.subscriptions = props;
-    return (
-      <div data-testid="stand-in-subscriptions">
-        <button
-          type="button"
-          onClick={() => {
-            void props.onSaveSetting(`${ARN}:subscription`, { name: 'RawMessageDelivery', value: 'true' });
-          }}
-        >
-          Stand-in save subscription settings
-        </button>
-      </div>
-    );
-  },
-}));
+vi.mock('../components/subscriptions-tab', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../components/subscriptions-tab')>();
+  return {
+    SubscriptionsTab: (props: SubscriptionsTabProps) => {
+      handed.subscriptions = props;
+      if (shown.realSubscriptions) {
+        return <real.SubscriptionsTab {...props} />;
+      }
+      return (
+        <div data-testid="stand-in-subscriptions">
+          <button
+            type="button"
+            onClick={() => {
+              void props.onSaveSetting(`${ARN}:subscription`, { name: 'RawMessageDelivery', value: 'true' });
+            }}
+          >
+            Stand-in save subscription settings
+          </button>
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock('../components/publish-tab', () => ({
   PublishTab: (props: PublishTabProps) => {
@@ -477,6 +488,144 @@ it('reports a successful settings write after a refresh finds the topic missing'
     expect(item?.getElement()).toBeVisible();
     expect(item?.findHeader()?.getElement()).toHaveTextContent('Subscription settings updated');
     expect(item?.findContent()?.getElement()).toHaveTextContent(`${ARN}:subscription`);
+  });
+});
+
+describe('confirming a subscription from a topic page (issue 546, R2)', () => {
+  const CONFIRMED = `${ARN}:mail`;
+  const SUCCESS = [`Confirmed subscription ${CONFIRMED}`];
+  const row = (pending: boolean): api.Subscription => ({
+    arn: pending ? api.PENDING_CONFIRMATION : CONFIRMED,
+    protocol: 'email',
+    endpoint: 'dev@example.com',
+    pending,
+  });
+  const broke = (operation: string) =>
+    new RequestError({ kind: 'other', operation, code: 'InternalError', message: 'it broke' });
+
+  const successes = () =>
+    (PAGE.findFlashbar()?.findItemsByType('success') ?? []).map((item) => text(item.findContent()?.getElement()));
+  const status = () => text(PAGE.findTable()?.findBodyCell(1, 4)?.getElement());
+  const dialog = () => PAGE.findModal();
+  const token = () => dialog()?.findContent().findInput()?.findNativeInput().getElement() as HTMLInputElement;
+  const submit = () => dialog()?.findFooter()?.findAllButtons()[1];
+  const refusal = () => dialog()?.findContent().findAlert();
+
+  beforeEach(() => {
+    shown.realSubscriptions = true;
+    vi.mocked(api.getTopic).mockReset();
+    vi.mocked(api.listSubscriptions).mockReset();
+    vi.mocked(api.confirmSubscription).mockReset();
+    vi.mocked(api.getTopic).mockResolvedValueOnce(standard({ confirmed: 0, pending: 1 }));
+    vi.mocked(api.listSubscriptions).mockResolvedValueOnce({ subscriptions: [row(true)] });
+  });
+  afterEach(() => {
+    shown.realSubscriptions = false;
+  });
+
+  async function send() {
+    open(pathOf(ARN));
+    await waitFor(() => expect(status()).toBe('Pending confirmation'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm subscription' }));
+    await waitFor(() => expect(token()).toBeVisible());
+    fireEvent.change(token(), { target: { value: 'genuine' } });
+    submit()?.click();
+  }
+
+  it.each(['counts first', 'list first'] as const)(
+    'confirmed, %s → the result stays through both answers',
+    async (order) => {
+      const counts = hold<api.TopicRead>();
+      const list = hold<api.SubscriptionPage>();
+      vi.mocked(api.getTopic).mockReturnValue(counts.promise);
+      vi.mocked(api.listSubscriptions).mockReturnValue(list.promise);
+      vi.mocked(api.confirmSubscription).mockResolvedValue(CONFIRMED);
+      await send();
+      await waitFor(() => expect(successes()).toEqual(SUCCESS));
+      // Neither answer is in: nothing shown is promoted by the write.
+      expect(status()).toBe('Pending confirmation');
+      const answers = {
+        counts: async () => {
+          counts.resolve(standard({ confirmed: 1, pending: 0 }));
+          await waitFor(() => expect(details()['Subscriptions']).toBe('1 confirmed, 0 pending'));
+        },
+        list: async () => {
+          list.resolve({ subscriptions: [row(false)] });
+          await waitFor(() => expect(status()).toBe('Confirmed'));
+        },
+      };
+      await (order === 'counts first' ? answers.counts() : answers.list());
+      expect(successes()).toEqual(SUCCESS);
+      await (order === 'counts first' ? answers.list() : answers.counts());
+      expect(successes()).toEqual(SUCCESS);
+      expect(screen.queryByRole('button', { name: 'Confirm subscription' })).toBeNull();
+      expect(document.activeElement).toHaveAccessibleName('Refresh');
+    },
+  );
+
+  it('confirmed, the topic gone when read again → the result stays above "Topic not found"', async () => {
+    vi.mocked(api.getTopic).mockResolvedValue({ found: false });
+    vi.mocked(api.listSubscriptions).mockRejectedValue(broke('ListSubscriptionsByTopic'));
+    vi.mocked(api.confirmSubscription).mockResolvedValue(CONFIRMED);
+    await send();
+    expect(await screen.findByText('Topic not found')).toBeVisible();
+    expect(successes()).toEqual(SUCCESS);
+    expect(document.activeElement).toHaveAccessibleName('Refresh');
+  });
+
+  it.each(['the counts', 'the list'] as const)(
+    'confirmed, %s refused when read again → its own "Retry", the result kept and nothing confirmed twice',
+    async (which) => {
+      if (which === 'the counts') {
+        vi.mocked(api.getTopic).mockRejectedValueOnce(broke('GetTopicAttributes'));
+      } else {
+        vi.mocked(api.listSubscriptions).mockRejectedValueOnce(broke('ListSubscriptionsByTopic'));
+      }
+      vi.mocked(api.getTopic).mockResolvedValue(standard({ confirmed: 1, pending: 0 }));
+      vi.mocked(api.listSubscriptions).mockResolvedValue({ subscriptions: [row(false)] });
+      vi.mocked(api.confirmSubscription).mockResolvedValue(CONFIRMED);
+      await send();
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      expect(successes()).toEqual(SUCCESS);
+      expect(text(document.querySelector('main'))).toContain('InternalError: it broke');
+      fireEvent.click(retry);
+      await waitFor(() => expect(status()).toBe('Confirmed'));
+      expect(details()['Subscriptions']).toBe('1 confirmed, 0 pending');
+      expect(successes()).toEqual(SUCCESS);
+      expect(api.confirmSubscription).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('the topic deleted before a genuine token is sent → the code and message, the token kept; read again → "Topic not found", nothing resent', async () => {
+    vi.mocked(api.confirmSubscription).mockRejectedValue(
+      new RequestError({
+        kind: 'other',
+        operation: 'ConfirmSubscription',
+        code: 'NotFound',
+        message: 'Topic does not exist',
+      }),
+    );
+    await send();
+    await waitFor(() => expect(text(refusal()?.getElement())).toContain('NotFound: Topic does not exist'));
+    expect(token()).toHaveValue('genuine');
+    expect(token().readOnly).toBe(false);
+    expect(successes()).toEqual([]);
+    expect(api.getTopic).toHaveBeenCalledTimes(1);
+
+    // A read that fails says so and keeps the token as well.
+    vi.mocked(api.getTopic).mockRejectedValueOnce(broke('GetTopicAttributes')).mockResolvedValue({ found: false });
+    const readAgain = () => refusal()?.findActionSlot()?.findButton();
+    expect(text(readAgain()?.getElement())).toBe('Read topic again');
+    readAgain()?.click();
+    await waitFor(() => expect(text(refusal()?.getElement())).toContain('The topic could not be read'));
+    expect(token()).toHaveValue('genuine');
+
+    readAgain()?.click();
+    expect(await screen.findByText('Topic not found')).toBeVisible();
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toHaveAccessibleName('Refresh');
+    expect(successes()).toEqual([]);
+    expect(api.confirmSubscription).toHaveBeenCalledTimes(1);
   });
 });
 
