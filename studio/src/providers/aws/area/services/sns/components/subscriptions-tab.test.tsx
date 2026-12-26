@@ -932,7 +932,10 @@ describe('confirming a pending subscription (issue 546, R2)', () => {
       'Enter the token from the subscription confirmation. The token identifies the subscription.',
     );
     expect(authenticate()?.findNativeInput().getElement()).not.toBeChecked();
-    expect(text(authenticate()?.findLabel().getElement() as Element)).toBe('Authenticate on unsubscribe');
+    expect(authenticate()?.findNativeInput().getElement()).toHaveAccessibleName('Authenticate on unsubscribe');
+    expect(authenticate()?.findNativeInput().getElement()).toHaveAccessibleDescription(
+      'Send an authenticated confirmation.',
+    );
     fireEvent.click(submit());
     await waitFor(() => {
       expect(text(field()?.findError()?.getElement() as Element)).toContain('Enter a token.');
