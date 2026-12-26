@@ -117,7 +117,7 @@ function ValidationBlocks({
                   <NameText name={row.domainName} none="-" />
                 </Box>
               </div>
-              <ColumnLayout columns={configured ? 3 : 2} minColumnWidth={150}>
+              <ColumnLayout columns={configured ? 3 : 2} minColumnWidth={180}>
                 {configured && <ValidationCell label="Configuration">{row.configuration ?? '-'}</ValidationCell>}
                 <ValidationCell label="Status">
                   <CertificateStatus status={row.status} />
