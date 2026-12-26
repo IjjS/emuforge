@@ -262,8 +262,8 @@ describe('lists and selections', () => {
     await choosePageSize('updates', 2);
     await waitFor(() =>
       expect(rowsOf('Updates')).toEqual([
-        ['u-z', 'VersionUpdate', 'Failed', expect.stringContaining('2026')],
-        ['u-a', 'LoggingUpdate', 'Successful', '–'],
+        ['u-z', 'Failed', 'VersionUpdate', expect.stringContaining('2026')],
+        ['u-a', 'Successful', 'LoggingUpdate', '–'],
       ]),
     );
 
@@ -322,9 +322,9 @@ describe('lists and selections', () => {
     await waitFor(() => expect(valueOf('Type', detail)).toHaveTextContent('VersionUpdate'));
     await waitFor(() =>
       expect(rowsOf('Updates')).toEqual([
-        ['u-c', 'VersionUpdate', 'InProgress', '–'],
+        ['u-c', 'InProgress', 'VersionUpdate', '–'],
         ['u-a', expect.stringMatching(/DescribeUpdate failed\..*ServerException.*It broke\./)],
-        ['u-b', 'LoggingUpdate', 'Successful', '–'],
+        ['u-b', 'Successful', 'LoggingUpdate', '–'],
       ]),
     );
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -337,7 +337,7 @@ describe('lists and selections', () => {
 
     requests.DescribeUpdate.mockResolvedValueOnce({ update: { id: 'u-a', type: 'ConfigUpdate', status: 'Failed' } });
     press('Retry update u-a');
-    await waitFor(() => expect(rowsOf('Updates')[1]).toEqual(['u-a', 'ConfigUpdate', 'Failed', '–']));
+    await waitFor(() => expect(rowsOf('Updates')[1]).toEqual(['u-a', 'Failed', 'ConfigUpdate', '–']));
     expect(valueOf('Type', await updateDetail('u-a'))).toHaveTextContent('ConfigUpdate');
     expect(inputs('DescribeUpdate')).toEqual(describing('u-c', 'u-a', 'u-b', 'u-a'));
   });
@@ -426,6 +426,82 @@ describe('lists and selections', () => {
       { clusterName: NAME, maxResults: 2, nextToken: 'n1' },
     ]);
     expect(inputs('DescribeInsight')).toEqual(['i-skew', 'i-addon', 'i-gone'].map((id) => ({ clusterName: NAME, id })));
+  });
+
+  describe('the detail of a choice', () => {
+    const scrolled: string[] = [];
+    beforeEach(() => {
+      scrolled.length = 0;
+      // jsdom has no scrollIntoView.
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+        configurable: true,
+        value(this: HTMLElement) {
+          scrolled.push(this.getAttribute('aria-label') ?? '');
+        },
+      });
+      requests.ListUpdates.mockResolvedValue({ updateIds: ['u-1', 'u-2'] });
+      requests.DescribeUpdate.mockImplementation(async ({ updateId }) => ({
+        update: { id: updateId, type: 'LoggingUpdate', status: 'Successful' },
+      }));
+      requests.ListInsights.mockResolvedValue({ insights: [{ id: 'i-1', name: 'Skew' }] });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+
+    it.each(['Refresh updates', 'Refresh page'])(
+      'takes focus and comes into view for an update, and not on %s',
+      async (name) => {
+        await renderPage('u-1');
+        await waitFor(() => expect(rowsOf('Updates')[1]).toEqual(['u-2', 'Successful', 'LoggingUpdate', '–']));
+        expect(await updateDetail('u-1')).not.toHaveFocus();
+        expect(scrolled).toEqual([]);
+
+        choose('Update u-2');
+        expect(await updateDetail('u-2')).toHaveFocus();
+        expect(scrolled).toEqual(['Update u-2']);
+
+        button(name).focus();
+        press(name);
+        // The submitted ID and both rows, then the list's rows once more.
+        await waitFor(() => expect(requests.DescribeUpdate).toHaveBeenCalledTimes(4));
+        await waitFor(() => expect(rowsOf('Updates')[1]).toEqual(['u-2', 'Successful', 'LoggingUpdate', '–']));
+        expect(button(name)).toHaveFocus();
+        expect(scrolled).toEqual(['Update u-2']);
+      },
+    );
+
+    it('takes focus for an insight, is placed again when it is read, and not on Reload', async () => {
+      const read = hold(requests.DescribeInsight);
+      await renderPage();
+      await screen.findByRole('radio', { name: 'Insight Skew' });
+      choose('Insight Skew');
+      expect(await insightDetail('i-1')).toHaveFocus();
+      expect(scrolled).toEqual(['Insight i-1']);
+      await read.answer({ insight: { id: 'i-1', description: 'About skew.' } });
+      await screen.findByText('About skew.');
+      expect(scrolled).toEqual(['Insight i-1', 'Insight i-1']);
+
+      requests.DescribeInsight.mockResolvedValue({ insight: { id: 'i-1', description: 'Read again.' } });
+      button('Reload').focus();
+      press('Reload');
+      await screen.findByText('Read again.');
+      expect(button('Reload')).toHaveFocus();
+      expect(scrolled).toHaveLength(2);
+    });
+
+    it('leaves the view alone when focus moved on before the insight was read', async () => {
+      const read = hold(requests.DescribeInsight);
+      await renderPage();
+      await screen.findByRole('radio', { name: 'Insight Skew' });
+      choose('Insight Skew');
+      await insightDetail('i-1');
+      button('Change version').focus();
+      await read.answer({ insight: { id: 'i-1', description: 'About skew.' } });
+      await screen.findByText('About skew.');
+      expect(button('Change version')).toHaveFocus();
+      expect(scrolled).toEqual(['Insight i-1']);
+    });
   });
 
   it('starts another cluster with nothing chosen and drops what was submitted for the one before', async () => {
@@ -639,13 +715,13 @@ describe('a submitted update and its cancellation', () => {
   it('shows the answer in the row of the rollback too', async () => {
     requests.ListUpdates.mockResolvedValue({ updateIds: ['u-roll'] });
     const { confirm } = await openCancellation();
-    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'VersionRollback', 'InProgress', '–']]));
+    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'InProgress', 'VersionRollback', '–']]));
     requests.CancelUpdate.mockResolvedValueOnce({ update: { ...rollback, status: 'Cancelled' } });
     const update = hold(requests.DescribeUpdate);
     fireEvent.click(confirm);
-    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'VersionRollback', 'Cancelled', '–']]));
+    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'Cancelled', 'VersionRollback', '–']]));
     await update.answer({ update: { ...rollback, status: 'Successful' } });
-    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'VersionRollback', 'Successful', '–']]));
+    await waitFor(() => expect(rowsOf('Updates')).toEqual([['u-roll', 'Successful', 'VersionRollback', '–']]));
     expect(inputs('DescribeUpdate')).toEqual(describing('u-roll', 'u-roll'));
   });
 
