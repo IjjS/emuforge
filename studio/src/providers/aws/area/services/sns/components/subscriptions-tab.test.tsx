@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, useSyncExternalStore } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -649,6 +649,85 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
     }
   });
 
+  it('the description names Amazon SQS and AWS Lambda for the policy, and says other protocols are not checked', async () => {
+    holdSubscriptions({ '': { subscriptions: [email('dev@example.com')] } });
+    open();
+    await expectRows([['email', 'dev@example.com', 'Pending confirmation', '-']]);
+    const description = text(table().findHeaderSlot()?.findHeader()?.findDescription()?.getElement() as Element);
+    expect(description).toMatch(
+      /^Amazon SQS and AWS Lambda subscriptions ?Delivery says what the policy .* lets this topic deliver\. ?Other protocols ?Studio does not check their delivery and shows "-"\.$/,
+    );
+  });
+
+  it('a single page → its count; a page of several, the last one included → "{n} on this page"', async () => {
+    const counter = () => text(table().findHeaderSlot()?.findHeader()?.findCounter()?.getElement() as Element);
+    holdSubscriptions({ '': { subscriptions: [sqs('a'), sqs('b')] } });
+    holdDeliveries({});
+    open();
+    await waitFor(() => expect(counter()).toBe('(2)'));
+    cleanup();
+    holdSubscriptions({
+      '': { subscriptions: [sqs('a'), sqs('b')], nextToken: 'next-1' },
+      'next-1': { subscriptions: [sqs('c')] },
+    });
+    open();
+    await waitFor(() => expect(counter()).toBe('2 on this page'));
+    fireEvent.click(table().findPagination()?.findNextPageButton().getElement() as HTMLElement);
+    await waitFor(() => expect(counter()).toBe('1 on this page'));
+  });
+
+  it('a narrow view → the selected subscription’s delivery and status under their labels, "Allow delivery" beside "No permission" alone', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: /width </.test(query) }));
+    holdSubscriptions({ '': { subscriptions: [sqs('jobs'), lambda('printer'), email('dev@example.com')] } });
+    let jobs: api.Delivery = { kind: 'none' };
+    vi.mocked(api.readDelivery).mockImplementation((_, target) =>
+      Promise.resolve(target.endpoint === queueArn('jobs') ? jobs : { kind: 'allowed' }),
+    );
+    vi.mocked(api.allowDelivery).mockImplementation(() => {
+      jobs = { kind: 'allowed' };
+      return Promise.resolve({ outcome: 'added' });
+    });
+    open();
+    await waitFor(() => expect(rows().map((row) => row[3])).toEqual(['No permission', 'Allowed', '-']));
+    const block = () => screen.getByRole('group', { name: 'Delivery of the selected subscription' });
+    const allow = () => within(block()).queryByRole('button', { name: /^Allow delivery/ });
+    expect(allow()).toBeNull();
+    select(2);
+    expect(text(block())).toBe('Delivery of the selected subscriptionprinterAllowedStatusConfirmed');
+    expect(allow()).toBeNull();
+    select(3);
+    expect(text(block())).toContain('StatusPending confirmation');
+    expect(allow()).toBeNull();
+    select(1);
+    expect(allow()).toHaveAccessibleName('Allow delivery to jobs, the selected subscription');
+    allow()?.focus();
+    fireEvent.click(allow() as HTMLElement);
+    await expectText('jobs may now receive from orders.');
+    expect(vi.mocked(api.allowDelivery).mock.calls.map((call) => call[1])).toEqual([
+      { topicArn: TOPIC_ARN, protocol: 'sqs', endpoint: queueArn('jobs') },
+    ]);
+    await waitFor(() => expect(summary()).toBe('jobsAllowed'));
+    expect(allow()).toBeNull();
+    expect(block()).toHaveFocus();
+  });
+
+  it.each([
+    ['sqs', queueArn('jobs'), true],
+    ['lambda', functionArn('printer'), true],
+    ['https', 'https://127.0.0.1:9/hook', false],
+  ])('"Delete" of a confirmed %s subscription → the policy is spoken of: %s, %s', async (protocol, endpoint, said) => {
+    holdSubscriptions({ '': { subscriptions: [{ arn: subscriptionArn('one'), protocol, endpoint, pending: false }] } });
+    holdDeliveries({});
+    open();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    select(1);
+    fireEvent.click(action('Delete'));
+    await waitFor(() => expect(PAGE.findModal()?.getElement()).toBeVisible());
+    const body = text(PAGE.findModal()?.findContent().getElement() as Element);
+    expect(body).toContain('to orders is deleted.');
+    expect(body.includes('The policy of the queue or the function is left as it is.')).toBe(said);
+  });
+
   it.each([
     ['a queue', sqs('jobs'), 'sqs'],
     ['a function', lambda('printer'), 'lambda'],
@@ -907,6 +986,20 @@ describe('confirming a pending subscription (issue 546, R2)', () => {
     expect(isDisabled(opener())).toBe(false);
     expect(isDisabled(action('Subscription settings'))).toBe(true);
     expect(isDisabled(action('Delete'))).toBe(true);
+  });
+
+  it.each([
+    [1, 'It cannot be deleted while pending.'],
+    [2, 'They cannot be deleted while pending.'],
+  ])('%i pending → the waiting alert says "%s"; none pending says neither', async (pending, said) => {
+    vi.mocked(api.getTopic).mockResolvedValueOnce(topicRead(1, pending)).mockResolvedValue(topicRead(1, 0));
+    holdSubscriptions({ '': { subscriptions: [sqs('jobs')] } });
+    open();
+    await waitFor(() => expect(waiting()).toBeDefined());
+    expect(text(waiting()?.getElement() as Element)).toContain(said);
+    PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton()?.click();
+    await expectText('1 confirmed, 0 pending');
+    expect(screen.queryByText(/cannot be deleted while pending/)).toBeNull();
   });
 
   it('pending subscriptions counted beyond the page shown → the count and the action; none pending → neither', async () => {

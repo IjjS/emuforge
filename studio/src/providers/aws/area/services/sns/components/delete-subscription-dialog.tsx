@@ -2,8 +2,8 @@ import { ConfirmDialog } from '../../../components/confirm-dialog';
 import { ValueText } from '../../../components/value-text';
 
 // "Delete subscription?" (issue 536, design task 5 step 1), from S3's "Subscriptions": the area's `ConfirmDialog`,
-// confirmed by typing `delete`. It names the endpoint and the topic and says the queue's policy or the function's
-// permission is left as it is.
+// confirmed by typing `delete`. It names the endpoint and the topic and, for a queue or a function, says its policy
+// is left as it is.
 
 export interface DeleteSubscriptionDialogProps {
   visible: boolean;
@@ -11,6 +11,8 @@ export interface DeleteSubscriptionDialogProps {
   endpointName: string;
   /** The topic's name. */
   topicName: string;
+  /** The endpoint is a queue or a function, whose policy stays; an endpoint of another protocol has none. */
+  hasPolicy?: boolean;
   /** `Unsubscribe` is in flight: neither button acts, and the dialog stays. */
   pending: boolean;
   onConfirm: () => void;
@@ -21,6 +23,7 @@ export function DeleteSubscriptionDialog({
   visible,
   endpointName,
   topicName,
+  hasPolicy = true,
   pending,
   onConfirm,
   onDismiss,
@@ -35,7 +38,12 @@ export function DeleteSubscriptionDialog({
           <ValueText kind="name" value={endpointName} />
           <ValueText kind="text" value=" to " />
           <ValueText kind="name" value={topicName} />
-          <ValueText kind="text" value=" is deleted. The policy of the queue or the function is left as it is." />
+          <ValueText
+            kind="text"
+            value={
+              hasPolicy ? ' is deleted. The policy of the queue or the function is left as it is.' : ' is deleted.'
+            }
+          />
         </>
       }
       word="delete"
