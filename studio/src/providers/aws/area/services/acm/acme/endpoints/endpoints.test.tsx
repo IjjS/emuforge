@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { preloadArea } from '../../../../../../../test/area-preload';
 import { connectedTo, FakeEngine, present, renderApp } from '../../../../../../../test/home-test-kit';
 import { creationDateText } from '../../../../components/format-date';
-import { ACME_ENDPOINTS_PATH, acmeEndpointPath, CREATE_ACME_ENDPOINT_PATH } from '../../paths';
+import { ACME_BINDINGS_PATH, ACME_ENDPOINTS_PATH, acmeEndpointPath, CREATE_ACME_ENDPOINT_PATH } from '../../paths';
+import { withParentEndpoint } from '../shared/parent-endpoint';
 
 await preloadArea(() => import('../../../../index'));
 
@@ -30,6 +31,7 @@ const requests = {
   UpdateAcmeEndpoint: vi.fn<Request>(),
   DeleteAcmeEndpoint: vi.fn<Request>(),
   ListTagsForResource: vi.fn<Request>(),
+  ListAcmeAccounts: vi.fn<Request>(),
 };
 const {
   ListAcmeEndpoints: list,
@@ -59,6 +61,7 @@ beforeEach(() => {
   list.mockResolvedValue(listed(ARN));
   describeRequest.mockResolvedValue(described());
   tags.mockResolvedValue({ Tags: [{ Key: 'team', Value: 'endpoint' }] });
+  requests.ListAcmeAccounts.mockResolvedValue({ AcmeAccounts: [] });
   vi.spyOn(
     ACMClient.prototype as unknown as {
       send: (command: { input: unknown }, options: { abortSignal: AbortSignal }) => Promise<unknown>;
@@ -278,6 +281,10 @@ describe('the detail page', () => {
     }
     expect(inputs(describeRequest)).toStrictEqual([{ AcmeEndpointArn: ARN }]);
     expect(inputs(tags)).toStrictEqual([{ ResourceArn: ARN }]);
+    expect(screen.getByRole('link', { name: 'View external account bindings' })).toHaveAttribute(
+      'href',
+      withParentEndpoint(ACME_BINDINGS_PATH, ARN),
+    );
   });
 
   it.each([

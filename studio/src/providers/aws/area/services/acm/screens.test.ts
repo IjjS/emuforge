@@ -9,15 +9,19 @@ import { patternParams } from '../../screen-paths';
 import { registryFaults } from '../../screens';
 import {
   ACM_PATH,
+  ACME_BINDING_PATH,
+  ACME_BINDINGS_PATH,
   ACME_ENDPOINT_PATH,
   ACME_ENDPOINTS_PATH,
   ACME_VALIDATION_PATH,
   ACME_VALIDATIONS_PATH,
+  acmeBindingPath,
   acmeEndpointPath,
   acmeValidationPath,
   CERTIFICATE_PATH,
   certificatePath,
   CERTIFICATES_PATH,
+  CREATE_ACME_BINDING_PATH,
   CREATE_ACME_ENDPOINT_PATH,
   CREATE_ACME_VALIDATION_PATH,
   IMPORT_CERTIFICATE_PATH,
@@ -232,6 +236,51 @@ it('leads from the ACME domain validations entry to the create page and to each 
     expect([first[0], second[0]]).toContain(arn);
     await waitFor(() =>
       expect(send).toHaveBeenCalledWith('DescribeAcmeDomainValidation', { AcmeDomainValidationArn: arn }),
+    );
+  }
+});
+
+it('leads from the ACME external account bindings entry to the create page and to each exact binding', async () => {
+  const endpoint = 'arn:aws:acm:us-east-1:000000000000:acme-endpoint/one/%2F two';
+  const [first, second] = ['one/%2F two', 'second'].map(
+    (id) => [`${endpoint}/acme-external-account-binding/${id}`, id] as const,
+  ) as [readonly [string, string], readonly [string, string]];
+  send.mockImplementation((operation) => {
+    if (operation === 'ListAcmeEndpoints') {
+      return Promise.resolve({ AcmeEndpoints: [{ AcmeEndpointArn: endpoint }] });
+    }
+    return operation === 'ListAcmeExternalAccountBindings'
+      ? Promise.resolve({
+          ExternalAccountBindings: [first, second].map(([AcmeExternalAccountBindingArn]) => ({
+            AcmeExternalAccountBindingArn,
+          })),
+        })
+      : new Promise(() => undefined);
+  });
+  const { router } = renderApp(ACM_PATH);
+  fireEvent.click(within(navigation()).getByRole('link', { name: 'ACME external account bindings' }));
+  expect(await screen.findByText('Choose an endpoint first.')).toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
+
+  for (const [link, heading, path] of [
+    ['Create external account binding', 'Create external account binding', CREATE_ACME_BINDING_PATH],
+    [first[1], first[1], acmeBindingPath(first[0])],
+    [second[1], second[1], acmeBindingPath(second[0])],
+  ] as const) {
+    await act(() => router.navigate(`${ACME_BINDINGS_PATH}?endpoint=${encodeURIComponent(endpoint)}`));
+    fireEvent.click(await screen.findByRole('link', { name: link }));
+    expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(path);
+    expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'ACME external account bindings', heading]);
+    expect(within(navigation()).getByRole('link', { name: 'ACME external account bindings' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    if (path === CREATE_ACME_BINDING_PATH) continue;
+    const { arn } = patternParams(ACME_BINDING_PATH, path) ?? {};
+    expect([first[0], second[0]]).toContain(arn);
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith('DescribeAcmeExternalAccountBinding', { AcmeExternalAccountBindingArn: arn }),
     );
   }
 });
