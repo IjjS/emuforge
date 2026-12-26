@@ -424,10 +424,12 @@ test('studio.cloudfront-request-alias', async ({ ctx, studio }) => {
   ]);
   const status = direct.$metadata.httpStatusCode;
   expect(status).toBeGreaterThanOrEqual(400);
-  expect(actual.failure).toMatchObject({
-    operation: 'AssociateAlias',
-    kind: status === 501 ? 'not-implemented' : errors.requestFailure('AssociateAlias', direct).kind,
-  });
+  // Judge the refusal independently of the mapper used by the Studio request.
+  let kind = 'other';
+  if (status === 501) kind = 'not-implemented';
+  else if (['AccessDenied', 'AccessDeniedException'].includes(direct.name)) kind = 'access-denied';
+  else if (['EmulatorUnavailable', 'EmulatorTimeout'].includes(direct.name)) kind = 'emulator-did-not-answer';
+  expect(actual.failure).toMatchObject({ operation: 'AssociateAlias', kind });
   expect(errors.reportedServiceCode(actual.failure)).toBe(direct.name);
   expect((await g.read(id)).config).toEqual(before);
 });

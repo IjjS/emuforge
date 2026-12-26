@@ -26,12 +26,11 @@ import {
   isOperation,
   LIST_H1,
   listScreen,
-  NO_MATCHES,
   open,
   refused,
   rowsOf,
   search,
-  seenUntil,
+  TABLE,
   tableDirect,
   tableNamesDirect,
   tablePath,
@@ -136,7 +135,8 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
   const stack = await startStack(ctx);
   const port = stack.emulatorPort;
   const lines = new Lines(ctx);
-  const p = checkPrefix(ctx, 'ddb-deltable');
+  // Sort before the other checks' tables so D2 and P are on the first page on return from D2.
+  const p = '--' + checkPrefix(ctx, 'ddb-deltable');
   const seeded = new DynamoDbSeeded(ctx, port, p);
   const d1 = `${p}-d1`;
   const d2 = `${p}-d2`;
@@ -148,15 +148,29 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
   ]);
   const s = listScreen(page);
 
-  // Observe the filtered page from its first response. D2's initial unfiltered page and a later
-  // status reread must not stand in for the description that populated the searched list.
+  // Keep the first description, even if the automatic reread has already removed the row
+  // by the time Playwright finishes checking the flash and navigation.
   async function expectDeletion(name: string, act: () => Promise<void>) {
+    const observation = await page.evaluateHandle(({ selector, name }) => {
+      let deleting = false;
+      const observer = new MutationObserver(() => {
+        const table = document.querySelector(selector);
+        if (!table || deleting) return;
+        for (const link of table.querySelectorAll('a')) {
+          if (link.textContent?.trim() !== name) continue;
+          const row = link.closest('tr');
+          if (row && [...row.cells].some((cell) => cell.innerText.trim() === 'Deleting')) deleting = true;
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      return { observer, sawDeleting: () => deleting };
+    }, { selector: TABLE, name });
     const reads: { list?: Response; description?: Request } = {};
     function onResponse(response: Response) {
       const request = response.request();
       if (!isOperation(request.headers(), 'ListTables')) return;
       const start = request.postDataJSON().ExclusiveStartTableName;
-      if (start !== undefined && start < name) reads.list ??= response;
+      if (name === d1 ? start < name : start === undefined) reads.list ??= response;
     }
     function onRequest(request: Request) {
       if (reads.list && isOperation(request.headers(), 'DescribeTable') && request.postDataJSON().TableName === name) {
@@ -167,21 +181,13 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
     page.on('request', onRequest);
     try {
       await act();
-      const { seen, reached } = await seenUntil(
-        30_000,
-        async () => {
-          if (!reads.list) return 'not read yet';
-          if (name === d2 && (await s.table.getByText(NO_MATCHES, { exact: true }).isVisible())) return null;
-          const rows = await rowsOf(s.table);
-          const row = rows.find((r) => r.Name === name);
-          if (name === d1 ? !rows.some((r) => r.Name === d2) : rows.length !== 1 || !row) return 'not read yet';
-          return row ? row.Status ?? '' : null;
-        },
-        (status) => status === null,
-      );
-      ctx.log(`${name}'s status in the list after the delete: ${JSON.stringify(seen)}`);
-      expect(reached, 'the row is gone without "Refresh"').toBe(true);
-      expect(reads.list?.ok(), 'the filtered list succeeded').toBe(true);
+      // P remains on both pages. Its row distinguishes a settled list from loading or failure.
+      await expect.poll(async () => {
+        if (!reads.list) return false;
+        const rows = await rowsOf(s.table);
+        return rows.some((row) => row.Name === protectedName) && !rows.some((row) => row.Name === name);
+      }, { timeout: 30_000, message: 'the row disappears without further action' }).toBe(true);
+      expect(reads.list?.ok(), 'the list succeeded').toBe(true);
       const result = await reads.list!.json();
       if (!result.TableNames.includes(name)) {
         expect(
@@ -199,10 +205,12 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
         return;
       }
       expect(body.Table.TableStatus).toBe('DELETING');
-      expect(seen, 'the listed table showed its deletion status').toContain('Deleting');
+      expect(await observation.evaluate((o) => o.sawDeleting()), 'the row showed Deleting').toBe(true);
     } finally {
       page.off('response', onResponse);
       page.off('request', onRequest);
+      await observation.evaluate((o) => o.observer.disconnect());
+      await observation.dispose();
     }
   }
 
@@ -229,12 +237,12 @@ test('studio.dynamodb-delete-a-table', async ({ ctx, page }) => {
       const t = tableScreen(page);
       await expect(t.deleteTable, '"Delete table"').toBeEnabled({ timeout: 15_000 });
       await t.deleteTable.click(ACTION);
-      await confirmWith(page, d2, 'Delete');
-      await expect(page).toHaveURL(addressOf(TABLES_PATH), { timeout: 15_000 });
-      await expect(h1(page, LIST_H1), 'the table list').toBeVisible();
-      await expectFlash(page, 'success', beingDeleted(d2));
-      // The shared emulator holds other checks' tables: D2's row is read under a search of its own name.
-      await expectDeletion(d2, () => search(page, d2));
+      await expectDeletion(d2, async () => {
+        await confirmWith(page, d2, 'Delete');
+        await expect(page).toHaveURL(addressOf(TABLES_PATH), { timeout: 15_000 });
+        await expect(h1(page, LIST_H1), 'the table list').toBeVisible();
+        await expectFlash(page, 'success', beingDeleted(d2));
+      });
       expect(await waitGone(ctx, port, d2), 'the emulator holds no D2').toBe(true);
     },
   );
