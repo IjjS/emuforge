@@ -1,5 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -84,10 +84,20 @@ function Field({ filtering = 'sent', readAgainOnOpen, ...options }: FieldOptions
   );
 }
 
+/** How many reads are in flight, for a case that must know a read has ended while the closed field shows nothing of it. */
+function ReadsInFlight() {
+  return <span data-testid="reads-in-flight">{useIsFetching()}</span>;
+}
+
 function open(options: FieldOptions = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<Field {...options} />, {
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        {children}
+        <ReadsInFlight />
+      </QueryClientProvider>
+    ),
   });
   return (changes: Partial<FieldOptions>) => view.rerender(<Field {...options} {...changes} />);
 }
@@ -742,13 +752,17 @@ describe('"Load more" by keyboard', () => {
     expect(select().findDropdown().findOpenDropdown()).toBeNull();
     expect(trigger).toHaveFocus();
 
+    expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('1');
     if (end === 'answers') answer({ items: [thing('b')] });
     else refuse();
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
     expect(trigger).toHaveFocus();
     expect(select().findDropdown().findOpenDropdown()).toBeNull();
+    // Read at once, without a wait: the field had already taken the end of the read when the focus was checked.
     select().openDropdown();
-    await waitFor(() => expect(statusText()).not.toBe('Loading things'));
     expect(shown()).toEqual(end === 'answers' ? ['a', 'b'] : ['a']);
+    expect(text(select().findDropdown().findFooterRegion()?.getElement())).toBe(
+      end === 'answers' ? '' : 'The things could not be loaded: Broken Retry',
+    );
   });
 });
