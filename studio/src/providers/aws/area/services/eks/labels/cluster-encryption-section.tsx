@@ -4,7 +4,7 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import type { SelectProps } from '@cloudscape-design/components/select';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -23,11 +23,20 @@ import { KeyField } from './key-field';
 import { showsAssociationResult } from './models';
 import { unavailableReason } from './unavailable-reason';
 
+export interface ClusterEncryptionSectionProps extends EncryptionSectionProps {
+  /**
+   * What takes focus when the dialog closes, handed over only while the page hides this section. The button that
+   * opened the dialog cannot take it then. An accepted association reads the cluster again, so what is named here has
+   * to outlast that read.
+   */
+  focusFallback?: RefObject<{ focus: () => void } | null> | undefined;
+}
+
 /**
  * The key a managed cluster's secrets use, or the way to associate one. A registration has neither. A result reaches
  * the page's callbacks even when this section is gone by then, so the page drops one of a visit that has ended.
  */
-export function ClusterEncryptionSection(props: EncryptionSectionProps) {
+export function ClusterEncryptionSection(props: ClusterEncryptionSectionProps) {
   const { connection, cluster } = props;
   if (isRegisteredCluster(cluster)) return null;
   // Another cluster or engine starts without the dialog and the refusal of this one.
@@ -46,7 +55,8 @@ function EncryptionOfCluster({
   onRefreshCluster,
   onResult,
   onUpdateSubmitted,
-}: EncryptionSectionProps) {
+  focusFallback,
+}: ClusterEncryptionSectionProps) {
   const { name, encryptionConfig = [] } = cluster;
   const association = useAssociateEncryption(connection.engineOrigin, name);
   const [open, setOpen] = useState(false);
@@ -54,6 +64,7 @@ function EncryptionOfCluster({
   const [requested, setRequested] = useState<RequestedAssociation>();
   const region = useRef<HTMLDivElement>(null);
   const opened = useRef(false);
+  const returnsFocus = useRef(false);
   const associated = encryptionConfig.length > 0;
   const { failure } = association;
 
@@ -71,12 +82,22 @@ function EncryptionOfCluster({
     if (failure !== undefined && failure.kind !== 'not-implemented') readAgain();
   }, [failure]);
 
-  // The button that opened the dialog goes once the key is read back. Its focus stays in the section.
+  // Settled once for each closing, so focus the user moves later stays where it is.
   useEffect(() => {
-    if (open || !associated || !opened.current) return;
+    if (open || !returnsFocus.current) return;
+    returnsFocus.current = false;
+    const focused = document.activeElement;
+    if (focused === document.body || region.current?.contains(focused)) focusFallback?.current?.focus();
+  }, [open, focusFallback]);
+
+  // The button that opened the dialog goes once the key is read back. Its focus stays in the section, or comes to it
+  // once the section shows again.
+  const hidden = focusFallback !== undefined;
+  useEffect(() => {
+    if (open || hidden || !associated || !opened.current) return;
     opened.current = false;
     if (document.activeElement === document.body) region.current?.focus();
-  }, [open, associated]);
+  }, [open, hidden, associated]);
 
   function handleAssociate(keyArn: string) {
     association.submit(keyArn, ({ id }) => {
@@ -105,6 +126,7 @@ function EncryptionOfCluster({
                   onClick={() => {
                     association.clear();
                     opened.current = true;
+                    returnsFocus.current = true;
                     setOpen(true);
                   }}
                 >

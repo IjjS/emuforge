@@ -73,13 +73,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function Page() {
+type Fallback = 'retry' | 'page';
+
+/**
+ * With a `fallback`, the page keeps the section hidden while the record cannot be read, as the detail page does, and
+ * names what takes focus meanwhile: its Retry, which goes with the next read, or the page itself, which stays.
+ */
+function Page({ fallback }: { fallback: Fallback | undefined }) {
   const root = useRef<HTMLDivElement>(null);
   const read = useCluster(CONNECTION.engineOrigin, NAME);
   const [refreshes, setRefreshes] = useState(0);
   const [result, setResult] = useState<FlashResult>();
   const [updateId, setUpdateId] = useState<string>();
   const record = read.value?.found ? read.value.value : undefined;
+  const [latest, setLatest] = useState(record);
+  if (record !== undefined && record !== latest) setLatest(record);
+  const known = record ?? (fallback && latest);
+  const hidden = record === undefined;
+  const retry = useRef<HTMLButtonElement>(null);
   const shared = {
     connection: CONNECTION,
     refreshes,
@@ -88,16 +99,28 @@ function Page() {
   };
   return (
     <AreaRootContext value={root}>
-      <div ref={root}>
+      <div ref={root} role="group" aria-label="Page" tabIndex={-1}>
         <output aria-label="Result">{result?.[0].content}</output>
         <output aria-label="Update">{updateId}</output>
         <output aria-label="Status">{record?.status}</output>
         <button onClick={() => setRefreshes((current) => current + 1)}>Refresh</button>
         <button onClick={read.refresh}>Read cluster</button>
-        {record && (
+        {fallback && read.failure !== undefined && (
+          <button ref={retry} onClick={read.refresh}>
+            Retry
+          </button>
+        )}
+        {known && (
           <>
-            <ClusterTagsSection {...shared} cluster={record} />
-            <ClusterEncryptionSection {...shared} cluster={record} onUpdateSubmitted={setUpdateId} />
+            <ClusterTagsSection {...shared} cluster={known} />
+            <div hidden={hidden}>
+              <ClusterEncryptionSection
+                {...shared}
+                cluster={known}
+                onUpdateSubmitted={setUpdateId}
+                focusFallback={hidden ? { retry, page: root }[fallback ?? 'page'] : undefined}
+              />
+            </div>
           </>
         )}
       </div>
@@ -145,11 +168,11 @@ const rows = () =>
   ) as Record<string, string>;
 const findRows = (tags: Record<string, string>) => waitFor(() => expect(rows()).toEqual(tags));
 
-async function openPage() {
+async function openPage(fallback?: Fallback) {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <Page />
+        <Page fallback={fallback} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -460,6 +483,95 @@ describe('secrets encryption', () => {
     await act(async () => reread.resolve(cluster(encrypted('k-9'))));
     await waitFor(() => expect(encryption()).toHaveTextContent(keyArn('k-9')));
     expect(encryption()).toHaveFocus();
+  });
+
+  describe('while the page hides the section after a failed read', () => {
+    const retry = () => screen.findByRole('button', { name: 'Retry' });
+
+    async function failRead() {
+      describeCluster.mockRejectedValueOnce(refusal(400, 'ServerException', 'Not now'));
+      readCluster();
+      await retry();
+      expect(screen.queryByRole('group', { name: 'Secrets encryption' })).not.toBeInTheDocument();
+    }
+
+    it('gives focus to the fallback on dismissal, then to the section once the key is read', async () => {
+      await openPage('retry');
+      await openAssociation();
+      await failRead();
+      press('Cancel');
+      await closed();
+      expect(await retry()).toHaveFocus();
+
+      describeCluster.mockResolvedValue(cluster(encrypted('k-9')));
+      fireEvent.click(await retry());
+      await waitFor(() => expect(encryption()).toHaveTextContent(keyArn('k-9')));
+      expect(encryption()).toHaveFocus();
+    });
+
+    it('gives focus to the fallback when the association is accepted', async () => {
+      const write = hold();
+      associate.mockReturnValue(write.promise);
+      await openPage('page');
+      await openAssociation();
+      press('Associate key');
+      await failRead();
+      describeCluster.mockRejectedValue(refusal(400, 'ServerException', 'Not now'));
+      await act(async () => write.resolve({ update: { id: 'u-1' } }));
+      await closed();
+      await findResult('Update u-1 requested for orders.');
+      await retry();
+      expect(screen.getByRole('group', { name: 'Page' })).toHaveFocus();
+    });
+
+    it('gives focus to the fallback when a key was read before the section was hidden', async () => {
+      associate.mockRejectedValue(refusal(400, 'InvalidParameterException', 'Encryption is already enabled'));
+      await openPage('retry');
+      await openAssociation();
+      describeCluster.mockResolvedValue(cluster(encrypted('k-9')));
+      press('Associate key');
+      await waitFor(() => expect(encryption()).toHaveTextContent(keyArn('k-9')));
+      await failRead();
+      press('Cancel');
+      await closed();
+      expect(await retry()).toHaveFocus();
+
+      fireEvent.click(await retry());
+      await waitFor(() => expect(encryption()).toHaveFocus());
+    });
+
+    it('leaves focus the user moved after the dismissal', async () => {
+      await openPage('retry');
+      await openAssociation();
+      await failRead();
+      press('Cancel');
+      await closed();
+      expect(await retry()).toHaveFocus();
+      const elsewhere = screen.getByRole('button', { name: 'Refresh' });
+      elsewhere.focus();
+
+      describeCluster.mockResolvedValue(cluster({ status: 'UPDATING' }));
+      readCluster();
+      await findStatus('UPDATING');
+      expect(elsewhere).toHaveFocus();
+      await failRead();
+      expect(elsewhere).toHaveFocus();
+      describeCluster.mockResolvedValue(cluster(encrypted('k-9')));
+      readCluster();
+      await waitFor(() => expect(encryption()).toHaveTextContent(keyArn('k-9')));
+      expect(elsewhere).toHaveFocus();
+    });
+
+    it('gives focus to the button that opened the dialog when the section shows again before the dismissal', async () => {
+      await openPage('retry');
+      await openAssociation();
+      await failRead();
+      readCluster();
+      await waitFor(() => expect(encryption()).toBeInTheDocument());
+      press('Cancel');
+      await closed();
+      await waitFor(() => expect(opener().getElement()).toHaveFocus());
+    });
   });
 
   it('does not read the cluster again for an association the emulator does not implement', async () => {
