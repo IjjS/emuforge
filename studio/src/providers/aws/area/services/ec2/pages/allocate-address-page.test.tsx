@@ -146,6 +146,16 @@ describe('allocate an Elastic IP address', () => {
     expect(success()).toHaveTextContent('Allocated 3.0.0.9 (eipalloc-9).');
   });
 
+  it('keeps the result when the list answers at once', async () => {
+    vi.mocked(listAddresses).mockResolvedValue([{ ...allocated, tags: [] }]);
+    const router = await open();
+    submit();
+    await waitFor(() => expect(router.state.location.pathname).toBe(list));
+    await waitFor(() => expect(page.findTable()?.findRows()).toHaveLength(1));
+    expect(page.findTable()?.findRows()[0]?.getElement()).toHaveTextContent('eipalloc-9');
+    await waitFor(() => expect(success()).toHaveTextContent('Allocated 3.0.0.9 (eipalloc-9).'));
+  });
+
   it('sends the tags alone, in their order, an empty value included', async () => {
     const router = await open();
     addTag('team', 'core');

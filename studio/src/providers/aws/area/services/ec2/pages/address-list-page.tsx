@@ -12,7 +12,6 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import {
   actionFailureItem,
   readFailureState,
-  ReadFailure,
   useAnnouncer,
   type ReadFailureState,
 } from '../../../components/failure-states';
@@ -40,6 +39,8 @@ import { AddressDisassociateDialog } from '../components/address-disassociate-di
 import { AddressDisplaced } from '../components/address-displaced';
 import { AddressInstanceIp } from '../components/address-instance-ip';
 import { AddressReleaseDialog } from '../components/address-release-dialog';
+import { Ec2ReadButton, Ec2ReadFailure } from '../components/ec2-read-action';
+import { unavailableRead } from '../components/ec2-read-unavailable';
 import { instanceHref, NONE } from '../format';
 
 // The Elastic IP addresses (issue 560): every address of one `DescribeAddresses`, which has no pages, so the table
@@ -105,10 +106,13 @@ export function AddressListPage({ connection }: ScreenPageProps) {
   const [unavailable, setUnavailable] = useState<readonly Action[]>([]);
   const inFlight = useRef(false);
 
-  const failure = listing.failure === undefined ? undefined : listFailure(listing.failure, connection);
+  const readFailure =
+    listing.failure === undefined
+      ? undefined
+      : { failure: listing.failure, state: listFailure(listing.failure, connection) };
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
-  const failureLine = failure?.firstText;
+  const failureLine = readFailure?.state.firstText;
   const [seenFailureLine, setSeenFailureLine] = useState<string>();
   const connected = connection.result?.kind === 'connected';
   const [seenConnected, setSeenConnected] = useState(connected);
@@ -125,7 +129,8 @@ export function AddressListPage({ connection }: ScreenPageProps) {
   }
   if (connected !== seenConnected) {
     setSeenConnected(connected);
-    if (connected && (listing.failure !== undefined || wasDown)) {
+    const failed = listing.failure !== undefined && unavailableRead(listing.failure) === undefined;
+    if (connected && (failed || wasDown)) {
       setWasDown(false);
       refresh();
     }
@@ -182,7 +187,7 @@ export function AddressListPage({ connection }: ScreenPageProps) {
           {displaced !== undefined && (
             <>
               {' '}
-              <AddressDisplaced endpoint={engineOrigin} displaced={displaced} />
+              <AddressDisplaced connection={connection} displaced={displaced} />
             </>
           )}
         </>
@@ -201,7 +206,7 @@ export function AddressListPage({ connection }: ScreenPageProps) {
           {instanceId !== undefined && (
             <>
               {' '}
-              <AddressInstanceIp endpoint={engineOrigin} id={instanceId} />
+              <AddressInstanceIp connection={connection} id={instanceId} />
             </>
           )}
         </>
@@ -305,12 +310,12 @@ export function AddressListPage({ connection }: ScreenPageProps) {
         loading={listing.loading}
         loadingText={`Loading ${ADDRESSES_WORD}…`}
         empty={
-          failure === undefined ? (
+          readFailure === undefined ? (
             <Box textAlign="center" variant="strong" color="inherit">
               {`No ${ADDRESSES_WORD} found.`}
             </Box>
           ) : (
-            <ReadFailure state={failure} onRetry={refresh} />
+            <Ec2ReadFailure {...readFailure} onRetry={refresh} />
           )
         }
         header={
@@ -320,7 +325,13 @@ export function AddressListPage({ connection }: ScreenPageProps) {
             description="Select an address to see its network details and tags."
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" loading={listing.loading} onClick={refresh} />
+                <Ec2ReadButton
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  loading={listing.loading}
+                  failure={listing.failure}
+                  onRead={refresh}
+                />
                 {actionButton('associate')}
                 {actionButton('disassociate')}
                 {actionButton('release')}
@@ -357,7 +368,7 @@ export function AddressListPage({ connection }: ScreenPageProps) {
           address={dialog.address}
           addresses={connected && !reading ? items : undefined}
           reading={reading}
-          readFailure={failure}
+          readFailure={readFailure}
           onReadAgain={readAgain}
           onConfirm={(instanceId, displaced) => {
             handleAssociate(dialog.address, instanceId, displaced);

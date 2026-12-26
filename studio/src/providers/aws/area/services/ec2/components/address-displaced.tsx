@@ -1,11 +1,12 @@
+import type { AreaConnection } from '../../../components/emulator-line';
 import { ValueText } from '../../../components/value-text';
 import type { ElasticAddress } from '../address-api';
 import { addressIdentity, addressKey } from '../address-format';
 import { useAddressListing } from '../address-queries';
+import { AddressReadFailure } from './address-read-failure';
 
-function words({ items, failure }: ReturnType<typeof useAddressListing>, displaced: ElasticAddress): string {
+function words(items: readonly ElasticAddress[] | undefined, displaced: ElasticAddress): string {
   const name = addressIdentity(displaced);
-  if (failure !== undefined) return `The association of ${name} could not be read.`;
   if (items === undefined) return `Reading the association of ${name}…`;
   const now = items.find((address) => addressKey(address) === addressKey(displaced));
   if (now === undefined) return `${name} is no longer in the address list.`;
@@ -15,12 +16,20 @@ function words({ items, failure }: ReturnType<typeof useAddressListing>, displac
 }
 
 /** What became of the address that an association was expected to displace, as the emulator now reports it. */
-export function AddressDisplaced({ endpoint, displaced }: { endpoint: string | undefined; displaced: ElasticAddress }) {
+export function AddressDisplaced({ connection, displaced }: { connection: AreaConnection; displaced: ElasticAddress }) {
   // A read of its own, first asked once the association was answered: the page's list may still show the one before.
-  const read = useAddressListing(endpoint);
+  const { items, failure } = useAddressListing(connection.engineOrigin);
   return (
     <span aria-live="polite">
-      <ValueText kind="text" value={words(read, displaced)} />
+      {failure === undefined ? (
+        <ValueText kind="text" value={words(items, displaced)} />
+      ) : (
+        <AddressReadFailure
+          failure={failure}
+          connection={connection}
+          thing={`association of ${addressIdentity(displaced)}`}
+        />
+      )}
     </span>
   );
 }

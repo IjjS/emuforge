@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, waitFor, within } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -205,6 +205,23 @@ const expectSuccess = (words: string) => waitFor(() => expect(success()).toHaveT
 const refusal = (operation: string, message: string) =>
   new RequestError({ kind: 'other', operation, code: 'Refused', message });
 
+/** The four failures with a state of their own, and what each says of `operation`. */
+const failuresOf = (operation: string): [RequestFailure, string[]][] => [
+  [
+    { kind: 'access-denied', operation, message: 'No <b>policy</b>' },
+    ['Access denied', `${operation} was refused: No <b>policy</b>`],
+  ],
+  [{ kind: 'engine-did-not-answer', operation }, [`The EmuForge engine at ${endpoint} did not answer`]],
+  [{ kind: 'emulator-did-not-answer', operation, message: 'Gone' }, ['The emulator did not answer', 'Gone']],
+  [
+    { kind: 'not-implemented', operation },
+    ['Not implemented by the emulator', `The emulator answered 501 Not Implemented for ${operation}`],
+  ],
+];
+const expectWords = (element: Element | undefined, words: readonly string[]) => {
+  for (const word of words) expect(element).toHaveTextContent(word);
+};
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
@@ -319,6 +336,21 @@ describe('the Elastic IP address list', () => {
     vi.mocked(listAddresses).mockRejectedValue(new RequestError(failure));
     open();
     await waitFor(() => expect(table().findEmptySlot()?.getElement()).toHaveTextContent(words));
+  });
+
+  it('makes Refresh and Retry unavailable once the read is answered 501', async () => {
+    vi.mocked(listAddresses).mockRejectedValue(
+      new RequestError({ kind: 'not-implemented', operation: 'DescribeAddresses' }),
+    );
+    open();
+    const retry = () => table().findEmptySlot()?.findButton();
+    await waitFor(() => expect(retry()?.getElement()).toHaveTextContent('Retry'));
+    expect(retry()?.isDisabled()).toBe(true);
+    expect(action('Refresh').isDisabled()).toBe(true);
+    act(() => retry()?.click());
+    act(() => action('Refresh').click());
+    expect(table().findEmptySlot()?.getElement()).toHaveTextContent('501 Not Implemented for DescribeAddresses');
+    expect(listAddresses).toHaveBeenCalledOnce();
   });
 
   it('pages the one answer and drops the selection with its page', async () => {
@@ -558,6 +590,81 @@ describe('associate an address', () => {
     await waitFor(() => expect(instances().findTrigger().getElement()).toHaveFocus());
   });
 
+  it('makes that Retry unavailable when the read is answered 501, and keeps the choice', async () => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    vi.mocked(listAddresses).mockRejectedValue(
+      new RequestError({ kind: 'not-implemented', operation: 'DescribeAddresses' }),
+    );
+    await openDialog(1, 'Associate address');
+    const failed = () => modal().findContent().findAlert();
+    await waitFor(() => expect(failed()?.getElement()).toHaveTextContent('501 Not Implemented for DescribeAddresses'));
+    expect(failed()?.getElement()).not.toHaveTextContent('once the Elastic IP addresses are read again');
+    await chooseInstance('i-stopped');
+    const retry = failed()?.findActionSlot()?.findButton();
+    expect(retry?.getElement()).toHaveTextContent('Retry');
+    expect(retry?.isDisabled()).toBe(true);
+    act(() => retry?.click());
+    expect(listAddresses).toHaveBeenCalledTimes(2);
+    expect(instances().findTrigger().getElement()).toHaveTextContent('i-stopped');
+    expect(modalButton('confirm').isDisabled()).toBe(true);
+  });
+
+  it.each(['the list', 'the displaced address'])('keeps its result when %s is read first', async (first) => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(1, 'Associate address');
+    await chooseInstance('i-running');
+    const list = deferred<ElasticAddress[]>();
+    const displacement = deferred<ElasticAddress[]>();
+    const reads = vi.mocked(listAddresses).mock.calls.length;
+    // The list on screen is read again with the answer of the write, the displaced address once its result is shown.
+    vi.mocked(listAddresses).mockReturnValueOnce(list.promise).mockReturnValueOnce(displacement.promise);
+    confirm();
+    const READING = 'Associated 3.0.0.1 with i-running. Reading the association of 3.0.0.2 (eipalloc-bound)…';
+    const READ =
+      'Associated 3.0.0.1 with i-running. 3.0.0.2 (eipalloc-bound) is no longer associated and stays allocated.';
+    await expectSuccess(READING);
+    expect(listAddresses).toHaveBeenCalledTimes(reads + 2);
+    const joined = { ...BOUND, publicIp: FREE.publicIp, allocationId: FREE.allocationId } as ElasticAddress;
+    const after: ElasticAddress[] = [joined, { publicIp: '3.0.0.2', allocationId: 'eipalloc-bound', tags: [] }];
+    const before = [freeRow(FREE), boundRow(BOUND)];
+    const now = [boundRow(joined), ['3.0.0.2', 'eipalloc-bound', '-', '-', '-']];
+    if (first === 'the list') {
+      await act(async () => list.resolve(after));
+      await expectRows(now);
+      expect(success()).toHaveTextContent(READING);
+      await act(async () => displacement.resolve(after));
+      await expectSuccess(READ);
+    } else {
+      await act(async () => displacement.resolve(after));
+      await expectSuccess(READ);
+      expect(rows()).toEqual(before);
+      await act(async () => list.resolve(after));
+    }
+    await expectRows(now);
+    expect(success()).toHaveTextContent(READ);
+  });
+
+  it.each([
+    ...failuresOf('DescribeAddresses'),
+    [refusal('DescribeAddresses', '<b>No</b>').failure, ['Refused: <b>No</b>']],
+  ] satisfies [RequestFailure, string[]][])(
+    'keeps its result and says why the displaced address was not read: %o',
+    async (failure, words) => {
+      open();
+      await expectRows([freeRow(FREE), boundRow(BOUND)]);
+      await openDialog(1, 'Associate address');
+      await chooseInstance('i-running');
+      vi.mocked(listAddresses).mockRejectedValue(new RequestError(failure));
+      confirm();
+      await expectSuccess(
+        'Associated 3.0.0.1 with i-running. The association of 3.0.0.2 (eipalloc-bound) could not be read.',
+      );
+      expectWords(success(), words);
+    },
+  );
+
   it('announces the replacement in a region that was there before the choice', async () => {
     open();
     await expectRows([freeRow(FREE), boundRow(BOUND)]);
@@ -579,25 +686,37 @@ describe('associate an address', () => {
     await openDialog(1, 'Associate address');
     await chooseInstance('i-running');
     const values = `${name} · running · t3.micro · Public IP 3.0.0.2 · Private IP 172.31.0.4`;
-    const trigger = instances().findTrigger().getElement();
-    expect(trigger).toHaveTextContent('i-running');
-    expect(within(trigger).getByText(values)).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
+    const trigger = instances().findTrigger();
+    expect(trigger.getElement()).toHaveTextContent('i-running');
+    const details = trigger.find('[style*="overflow-wrap"]')?.getElement();
+    expect(details?.textContent).toBe(values);
+    expect(details).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
   });
 
   it('keeps the choice and shows why a terminated target was refused', async () => {
-    vi.mocked(associateAddress).mockRejectedValue(refusal('AssociateAddress', '<b>i-stopped</b> is terminated'));
+    const write = deferred<string | undefined>();
+    vi.mocked(associateAddress).mockReturnValue(write.promise);
     open();
     await expectRows([freeRow(FREE), boundRow(BOUND)]);
     await openDialog(1, 'Associate address');
     await chooseInstance('i-stopped');
     confirm();
+    confirm();
+    dismiss();
+    expect(modalButton('confirm').isDisabled()).toBe(true);
+    expect(modalButton('cancel').isDisabled()).toBe(true);
+    expect(instances().findTrigger().getElement()).toHaveTextContent('i-stopped');
+    expect(success()).toBeUndefined();
+    await act(async () => write.reject(refusal('AssociateAddress', '<b>i-stopped</b> is terminated')));
     await waitFor(() =>
       expect(modal().findContent().findAlert()?.getElement()).toHaveTextContent(
         'Refused: <b>i-stopped</b> is terminated',
       ),
     );
+    expect(associateAddress).toHaveBeenCalledOnce();
+    expect(success()).toBeUndefined();
     expect(instances().findTrigger().getElement()).toHaveTextContent('i-stopped');
-    expect(modalButton('confirm').isDisabled()).toBe(false);
+    await waitFor(() => expect(modalButton('confirm').isDisabled()).toBe(false));
   });
 
   it('tells an empty from a refused instance read, and reads again on every opening', async () => {
@@ -616,6 +735,48 @@ describe('associate an address', () => {
     act(() => instances().closeDropdown());
     await openInstances('i-stopped');
     expect(listInstanceSources).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('the instance choice', () => {
+  const [denied, engine, emulator, lacking] = failuresOf('DescribeInstances');
+
+  it.each([denied, engine, emulator] as [RequestFailure, string[]][])(
+    'shows %o as its own state, then the instances on Retry',
+    async (failure, words) => {
+      vi.mocked(listInstanceSources).mockRejectedValueOnce(new RequestError(failure));
+      open();
+      await expectRows([freeRow(FREE), boundRow(BOUND)]);
+      await openDialog(1, 'Associate address');
+      act(() => instances().openDropdown());
+      const status = () => instances().findStatusIndicator()?.getElement();
+      await waitFor(() => expect(status()).toHaveTextContent(words[0] ?? ''));
+      act(() => instances().findErrorRecoveryButton()?.click());
+      await waitFor(() => expect(instances().findDropdown().findOptionByValue('i-stopped')).not.toBeNull());
+      expect(listInstanceSources).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('names DescribeInstances answered 501, keeps the choice made and reads no more', async () => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(1, 'Associate address');
+    await chooseInstance('i-stopped');
+    vi.mocked(listInstanceSources).mockRejectedValue(new RequestError((lacking as [RequestFailure, string[]])[0]));
+    act(() => instances().openDropdown());
+    const words = '501 Not Implemented for DescribeInstances';
+    const field = () => modal().findContent().findFormField()?.findControl()?.getElement();
+    await waitFor(() => expect(field()).toHaveTextContent(`${words}, so Studio cannot show the instances.`));
+    expect(instances().findErrorRecoveryButton()).toBeNull();
+    await act(async () => {
+      instances().closeDropdown();
+      await Promise.resolve();
+    });
+    act(() => instances().openDropdown());
+    await waitFor(() => expect(instances().findDropdown().getElement()).toHaveTextContent(words));
+    expect(listInstanceSources).toHaveBeenCalledTimes(2);
+    expect(instances().findTrigger().getElement()).toHaveTextContent('i-stopped');
+    expect(modalButton('confirm').isDisabled()).toBe(false);
   });
 });
 
@@ -646,16 +807,73 @@ describe('disassociate an address', () => {
   });
 
   it('keeps the dialog with the reason of a refusal', async () => {
-    vi.mocked(disassociateAddress).mockRejectedValue(refusal('DisassociateAddress', 'Already gone'));
+    const write = deferred<undefined>();
+    vi.mocked(disassociateAddress).mockReturnValue(write.promise);
     open();
     await expectRows([freeRow(FREE), boundRow(BOUND)]);
     await openDialog(2, 'Disassociate address');
     confirm();
+    confirm();
+    dismiss();
+    expect(modalButton('confirm').isDisabled()).toBe(true);
+    expect(modalButton('cancel').isDisabled()).toBe(true);
+    expect(success()).toBeUndefined();
+    await act(async () => write.reject(refusal('DisassociateAddress', 'Already gone')));
     await waitFor(() =>
       expect(modal().findContent().findAlert()?.getElement()).toHaveTextContent('Refused: Already gone'),
     );
+    expect(disassociateAddress).toHaveBeenCalledOnce();
+    expect(modal().findContent().getElement()).toHaveTextContent('i-running');
+    expect(modalButton('confirm').isDisabled()).toBe(false);
     expect(success()).toBeUndefined();
   });
+
+  it.each(['the list', 'the instance'])('keeps its result when %s is read first', async (first) => {
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(2, 'Disassociate address');
+    const list = deferred<ElasticAddress[]>();
+    const target = deferred<Awaited<ReturnType<typeof getInstance>>>();
+    vi.mocked(listAddresses).mockReturnValueOnce(list.promise);
+    vi.mocked(getInstance).mockReturnValueOnce(target.promise);
+    confirm();
+    const READING = 'Disassociated 3.0.0.2. Reading the public IP address of i-running…';
+    const READ = 'Disassociated 3.0.0.2. Instance i-running has no public IP address.';
+    await expectSuccess(READING);
+    await waitFor(() => expect(getInstance).toHaveBeenCalledOnce());
+    const freed: ElasticAddress = { publicIp: '3.0.0.2', allocationId: 'eipalloc-bound', tags: [] };
+    const now = [freeRow(FREE), freeRow(freed)];
+    if (first === 'the list') {
+      await act(async () => list.resolve([FREE, freed]));
+      await expectRows(now);
+      expect(success()).toHaveTextContent(READING);
+      await act(async () => target.resolve({ found: true, instance: instance('i-running') }));
+      await expectSuccess(READ);
+    } else {
+      await act(async () => target.resolve({ found: true, instance: instance('i-running') }));
+      await expectSuccess(READ);
+      expect(rows()).toEqual([freeRow(FREE), boundRow(BOUND)]);
+      await act(async () => list.resolve([FREE, freed]));
+    }
+    await expectRows(now);
+    expect(success()).toHaveTextContent(READ);
+  });
+
+  it.each([
+    ...failuresOf('DescribeInstances'),
+    [refusal('DescribeInstances', '<b>No</b>').failure, ['Refused: <b>No</b>']],
+  ] satisfies [RequestFailure, string[]][])(
+    'keeps its result and says why the instance was not read: %o',
+    async (failure, words) => {
+      vi.mocked(getInstance).mockRejectedValue(new RequestError(failure));
+      open();
+      await expectRows([freeRow(FREE), boundRow(BOUND)]);
+      await openDialog(2, 'Disassociate address');
+      confirm();
+      await expectSuccess('Disassociated 3.0.0.2. The public IP address of i-running could not be read.');
+      expectWords(success(), words);
+    },
+  );
 });
 
 describe('release an address', () => {
@@ -752,3 +970,38 @@ it.each([
   expect(info()?.findContent()?.getElement()).toHaveTextContent(operation);
   expect(action(name).isDisabled()).toBe(true);
 });
+
+const WRITES = [
+  ['Associate address', 'AssociateAddress', 1, associateAddress],
+  ['Disassociate address', 'DisassociateAddress', 2, disassociateAddress],
+  ['Release address', 'ReleaseAddress', 1, releaseAddress],
+] as const;
+
+it.each(
+  WRITES.flatMap(([name, operation, row, send]) =>
+    failuresOf(operation)
+      .filter(([failure]) => failure.kind !== 'not-implemented')
+      .map(([failure, words]) => ({ name, row, send, failure, words, kind: failure.kind })),
+  ),
+)(
+  '$name that ends in $kind keeps its dialog and input for another try',
+  async ({ name, row, send, failure, words }) => {
+    vi.mocked<(...args: never[]) => Promise<unknown>>(send).mockRejectedValue(new RequestError(failure));
+    open();
+    await expectRows([freeRow(FREE), boundRow(BOUND)]);
+    await openDialog(row, name);
+    if (name === 'Associate address') await chooseInstance('i-stopped');
+    if (name === 'Release address') typeId('eipalloc-free');
+    confirm();
+    await waitFor(() => expectWords(modal().findContent().getElement(), words));
+    expect(send).toHaveBeenCalledOnce();
+    expect(success()).toBeUndefined();
+    if (name === 'Associate address') {
+      expect(instances().findTrigger().getElement()).toHaveTextContent('i-stopped');
+    }
+    if (name === 'Release address') {
+      expect(modal().findContent().findInput()?.findNativeInput().getElement()).toHaveValue('eipalloc-free');
+    }
+    await waitFor(() => expect(modalButton('confirm').isDisabled()).toBe(false));
+  },
+);
