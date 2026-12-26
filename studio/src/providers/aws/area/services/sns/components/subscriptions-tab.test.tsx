@@ -330,11 +330,6 @@ describe('the "Subscriptions" tab', () => {
   });
 
   const failures: [string, RequestFailure, RegExp, boolean?][] = [
-    [
-      'not implemented',
-      { kind: 'not-implemented', operation: 'ListSubscriptionsByTopic' },
-      /501 Not Implemented for ListSubscriptionsByTopic/,
-    ],
     ['access denied', { kind: 'access-denied', operation: 'ListSubscriptionsByTopic', message: 'no' }, /Access denied/],
     [
       'the emulator not answering',

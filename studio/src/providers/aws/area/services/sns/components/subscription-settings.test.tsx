@@ -1,7 +1,8 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useSyncExternalStore } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,14 +33,37 @@ const TOPIC = 'arn:aws:sns:us-east-1:000000000000:orders';
 const ARN = `${TOPIC}:subscription`;
 const ENDPOINT = 'arn:aws:sqs:us-east-1:000000000000:orders';
 const ENGINE = 'http://127.0.0.1:8309';
+const EMULATOR = { port: 9309, endpoint: 'https://127.0.0.1:9309' };
 const connection: AreaConnection = {
   engineOrigin: ENGINE,
-  result: {
-    kind: 'connected',
-    checkedAt: 0,
-    emulator: { port: 9309, endpoint: 'https://127.0.0.1:9309' },
-  },
+  result: { kind: 'connected', checkedAt: 0, emulator: EMULATOR },
 };
+/** The connection the area is given, which a case may lose and get back. */
+const given: { connection: AreaConnection; changed: () => void } = { connection, changed: () => undefined };
+const subscribeToGiven = (changed: () => void) => {
+  given.changed = changed;
+  return () => undefined;
+};
+
+function connect(next: AreaConnection) {
+  act(() => {
+    given.connection = next;
+    given.changed();
+  });
+}
+
+function Area() {
+  const current = useSyncExternalStore(subscribeToGiven, () => given.connection);
+  return (
+    <AwsArea
+      headerSelector="#top-bar"
+      onPageTitle={() => undefined}
+      onContentTarget={() => undefined}
+      routeChanges={0}
+      connection={current}
+    />
+  );
+}
 
 const POLICY = '{"color":["red"]}';
 const REPLACEMENT = '{"color":["blue"]}';
@@ -62,6 +86,7 @@ const PAGE = createWrapper(document.body);
 
 beforeEach(() => {
   vi.resetAllMocks();
+  given.connection = connection;
   vi.stubGlobal('matchMedia', (media: string) => ({
     media,
     matches: false,
@@ -223,15 +248,7 @@ async function openSettings() {
     [
       {
         path: '/aws/*',
-        element: (
-          <AwsArea
-            headerSelector="#top-bar"
-            onPageTitle={() => undefined}
-            onContentTarget={() => undefined}
-            routeChanges={0}
-            connection={connection}
-          />
-        ),
+        element: <Area />,
       },
     ],
     { initialEntries: [`/aws/sns/topics/topic/${encodeURIComponent(TOPIC)}`] },
@@ -1373,6 +1390,63 @@ describe('the settings read again in the open panel (issue 546)', () => {
     expect(said()).toHaveTextContent('Not implemented by the emulator');
   });
 
+  it.each(['the topic\'s "Refresh"', 'a reconnection'])(
+    'the settings answered 501, then %s → the other reads sent again, the settings not, still unavailable',
+    async (trigger) => {
+      vi.mocked(api.getSubscriptionSettings)
+        .mockResolvedValueOnce(SETTINGS)
+        .mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'GetSubscriptionAttributes' }));
+      await openSettings();
+      await waitFor(() => expectPolicy(POLICY));
+      refreshSettings().click();
+      await waitFor(() => expectReadStatus('Not implemented by the emulator'));
+      // The topic is read for the page and for the panel.
+      const sent = () =>
+        [api.getTopic, api.listSubscriptions, api.readDelivery, api.getSubscriptionSettings].map(
+          (read) => vi.mocked(read).mock.calls.length,
+        );
+      expect(sent()).toEqual([2, 1, 1, 2]);
+      const expectUnavailable = () => {
+        expectReadStatus('Not implemented by the emulator');
+        expectReadErrorDetail(
+          'The emulator answered 501 Not Implemented for GetSubscriptionAttributes, so Studio cannot show the subscription settings.',
+        );
+        expect(refreshSettings().isDisabled()).toBe(true);
+        expect(refreshSettings().findLoadingIndicator()).toBeNull();
+      };
+
+      for (const round of [1, 2]) {
+        if (trigger === 'a reconnection') {
+          connect({
+            engineOrigin: ENGINE,
+            result: {
+              kind: 'emulator-unreachable',
+              checkedAt: 0,
+              emulator: EMULATOR,
+              reason: 'not_started',
+              message: '',
+            },
+          });
+          connect(connection);
+        } else {
+          const refresh = PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton();
+          expect(refresh?.getElement()).toHaveAccessibleName('Refresh');
+          refresh?.click();
+        }
+        await waitFor(() => expect(sent()).toEqual([2 + 2 * round, 1 + round, 1 + round, 2]));
+        await waitFor(() => expect(PAGE.findTable()?.findRows()).toHaveLength(1));
+        expectUnavailable();
+      }
+
+      // Opened anew, the panel knows it too.
+      headerButton(1).click();
+      expect(editor()).toBeNull();
+      settingsOpener().click();
+      expectUnavailable();
+      expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it('typing in the filter policy when a read starts → read-only with its focus and text, every write locked, then typed on', async () => {
     const user = userEvent.setup();
     const again = heldReads(SETTINGS);
@@ -1649,7 +1723,16 @@ describe('the settings read again in the open panel (issue 546)', () => {
     const BARS = 106;
     const refusedLookup = () =>
       new RequestError({ kind: 'other', operation: 'GetQueueUrl', code: 'InternalError', message: 'it broke' });
-    const queueRetry = () => within(savedQueue() ?? document.body).queryByRole('button', { name: 'Retry' });
+    /** The button after the copy control of the saved ARN: "Retry", while there is one. */
+    const queueRetry = () => {
+      const block = editor()?.findContent().find('[data-testid="subscription-saved-dead-letter-queue"]');
+      const [, retry] = block?.findAllButtons() ?? [];
+      if (retry === undefined) {
+        return null;
+      }
+      expect(retry.getElement()).toHaveTextContent('Retry');
+      return retry.getElement();
+    };
 
     /** The panel with a lookup that failed, and the next one held. */
     async function failedLookup() {
