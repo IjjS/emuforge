@@ -4,19 +4,23 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import type { SelectProps } from '@cloudscape-design/components/select';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import type { KmsKeyChoice } from '../../../components/kms-key-choices';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
+import { useHeldAnswers } from '../activity/use-activity';
 import type { EncryptionSectionProps } from '../contracts';
-import { useAssociateEncryption, type EksWrite } from '../queries';
+import { EKS_KEYS, useAssociateEncryption, type EksWrite } from '../queries';
+import type { RecordRead } from '../requests/client';
+import type { ClusterRecord } from '../requests/clusters';
 import { isRegisteredCluster } from '../requests/readings';
 import type { UpdateRecord } from '../requests/updates';
 import { ActionDialog } from './action-dialog';
 import { KeyField } from './key-field';
+import { showsAssociationResult } from './models';
 import { unavailableReason } from './unavailable-reason';
 
 /**
@@ -30,25 +34,57 @@ export function ClusterEncryptionSection(props: EncryptionSectionProps) {
   return <EncryptionOfCluster key={JSON.stringify([connection.engineOrigin, cluster.name, cluster.arn])} {...props} />;
 }
 
-function EncryptionOfCluster({ connection, cluster, onResult, onUpdateSubmitted }: EncryptionSectionProps) {
+interface RequestedAssociation {
+  updateId: string;
+  /** The records read before the association was accepted, which say nothing of how it ended. */
+  outdated: ReadonlySet<ClusterRecord>;
+}
+
+function EncryptionOfCluster({
+  connection,
+  cluster,
+  onRefreshCluster,
+  onResult,
+  onUpdateSubmitted,
+}: EncryptionSectionProps) {
   const { name, encryptionConfig = [] } = cluster;
   const association = useAssociateEncryption(connection.engineOrigin, name);
   const [open, setOpen] = useState(false);
+  const heldAnswers = useHeldAnswers();
+  const [requested, setRequested] = useState<RequestedAssociation>();
   const region = useRef<HTMLDivElement>(null);
-  const submitted = useRef(false);
+  const opened = useRef(false);
   const associated = encryptionConfig.length > 0;
-  const unavailable = unavailableReason(association.failure);
+  const { failure } = association;
+
+  // For good, so a later update of the cluster does not bring the request back.
+  if (requested !== undefined && !requested.outdated.has(cluster) && showsAssociationResult(cluster)) {
+    setRequested(undefined);
+  }
+  const awaited =
+    requested === undefined ? undefined : `Update ${requested.updateId} requested. Refresh to read the key.`;
+  const unavailable = unavailableReason(failure) ?? awaited;
+
+  // A refusal can mean the cluster has a key by now, and a lost answer can hide an accepted association.
+  const readAgain = useEffectEvent(onRefreshCluster);
+  useEffect(() => {
+    if (failure !== undefined && failure.kind !== 'not-implemented') readAgain();
+  }, [failure]);
 
   // The button that opened the dialog goes once the key is read back. Its focus stays in the section.
   useEffect(() => {
-    if (!associated || !submitted.current) return;
-    submitted.current = false;
+    if (open || !associated || !opened.current) return;
+    opened.current = false;
     if (document.activeElement === document.body) region.current?.focus();
-  }, [associated]);
+  }, [open, associated]);
 
   function handleAssociate(keyArn: string) {
     association.submit(keyArn, ({ id }) => {
-      submitted.current = true;
+      const held = [...heldAnswers(EKS_KEYS.cluster(name))] as (RecordRead<ClusterRecord, 'cluster'> | undefined)[];
+      setRequested({
+        updateId: id,
+        outdated: new Set(held.flatMap((answer) => (answer?.found ? [answer.value] : []))),
+      });
       onResult([{ type: 'success', content: `Update ${id} requested for ${name}.` }]);
       onUpdateSubmitted(id);
       setOpen(false);
@@ -68,6 +104,7 @@ function EncryptionOfCluster({ connection, cluster, onResult, onUpdateSubmitted 
                   disabledReason={unavailable}
                   onClick={() => {
                     association.clear();
+                    opened.current = true;
                     setOpen(true);
                   }}
                 >
@@ -92,7 +129,7 @@ function EncryptionOfCluster({ connection, cluster, onResult, onUpdateSubmitted 
             ])}
           />
         ) : (
-          <Box color="text-body-secondary">No KMS key is associated with secrets.</Box>
+          <Box color="text-body-secondary">{awaited ?? 'No KMS key is associated with secrets.'}</Box>
         )}
       </Container>
       {open && (
@@ -100,6 +137,7 @@ function EncryptionOfCluster({ connection, cluster, onResult, onUpdateSubmitted 
           connection={connection}
           name={name}
           write={association}
+          blocked={associated ? 'A KMS key is already associated with secrets.' : undefined}
           onAssociate={handleAssociate}
           onDismiss={() => setOpen(false)}
         />
@@ -112,11 +150,13 @@ interface AssociateKeyDialogProps {
   connection: AreaConnection;
   name: string;
   write: Pick<EksWrite<string, UpdateRecord>, 'pending' | 'failure'>;
+  /** Why no key can be associated, once a read shows one that came from elsewhere. */
+  blocked: string | undefined;
   onAssociate: (keyArn: string) => void;
   onDismiss: () => void;
 }
 
-function AssociateKeyDialog({ connection, name, write, onAssociate, onDismiss }: AssociateKeyDialogProps) {
+function AssociateKeyDialog({ connection, name, write, blocked, onAssociate, onDismiss }: AssociateKeyDialogProps) {
   const [key, setKey] = useState<KmsKeyChoice>();
   const [tried, setTried] = useState(false);
   const select = useRef<SelectProps.Ref>(null);
@@ -134,6 +174,7 @@ function AssociateKeyDialog({ connection, name, write, onAssociate, onDismiss }:
       pendingText="Associating key"
       failedTitle="Could not associate the key."
       write={write}
+      blocked={blocked}
       onSubmit={handleSubmit}
       onDismiss={onDismiss}
     >

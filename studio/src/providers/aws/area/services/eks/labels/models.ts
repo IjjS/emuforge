@@ -7,7 +7,7 @@ import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { OutpostChoice } from '../choices/outposts';
 import type { PlacementGroupChoice } from '../choices/placement-groups';
 import type { CreateSectionModel, FieldErrors } from '../contracts';
-import { secretsEncryption } from '../requests/clusters';
+import { secretsEncryption, type ClusterRecord } from '../requests/clusters';
 
 // The sections only a new cluster has: Outpost placement, tags and the key for secrets. An edit sends none of them.
 
@@ -101,3 +101,11 @@ export const encryptionModel = {
   createFragment: ({ key }: EncryptionDraft) =>
     key === undefined ? {} : { encryptionConfig: secretsEncryption(key.arn) },
 } satisfies CreateSectionModel<EncryptionDraft, never>;
+
+/**
+ * Whether a cluster read after an accepted association shows how it ended: with the key, or settled without one. The
+ * cluster is `UPDATING` until then, and its record holds no key yet.
+ */
+export function showsAssociationResult({ encryptionConfig = [], status }: ClusterRecord): boolean {
+  return encryptionConfig.length > 0 || status === 'ACTIVE' || status === 'FAILED';
+}
