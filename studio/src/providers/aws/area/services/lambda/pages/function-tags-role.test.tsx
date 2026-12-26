@@ -791,6 +791,9 @@ const buttonOf = (dialog: HTMLElement, name: string) =>
 
 const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
 
+/** The focusable name in a section's heading. */
+const headingOf = (name: string) => within(screen.getByRole('heading', { name })).getByText(name);
+
 /** An action held back with its reason: focusable, so the reason can be read, and unavailable. */
 function expectHeldBack(dialog: HTMLElement, name: string, reason: string) {
   const action = within(dialog).getByRole('button', { name });
@@ -1083,20 +1086,52 @@ describe('Tag dialogs through an engine outage', () => {
   it.each([
     { action: 'add', exit: 'Escape' },
     { action: 'remove', exit: 'Close' },
-  ] as const)('moves focus to Refresh when $action closes with $exit in an outage', async ({ action, exit }) => {
-    engine.tags.set('orders', { 'release / one': 'production' });
+  ] as const)(
+    'moves focus to the Tags heading when $action closes with $exit in an outage',
+    async ({ action, exit }) => {
+      engine.tags.set('orders', { 'release / one': 'production' });
+      const area = open();
+      const dialog = await openTag(action);
+      engine.down = true;
+      area.reportUnreachable();
+      if (exit === 'Escape') {
+        fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
+      } else {
+        await userEvent.click(within(dialog).getByRole('button', { name: exit }));
+      }
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(headingOf('Tags')).toHaveFocus();
+      expect(writes()).toBe(0);
+    },
+  );
+
+  it('moves focus from the Tags heading to Refresh when recovery takes the section off the page', async () => {
     const area = open();
-    const dialog = await openTag(action);
+    const dialog = await openTag('add');
     engine.down = true;
     area.reportUnreachable();
-    if (exit === 'Escape') {
-      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
-    } else {
-      await userEvent.click(within(dialog).getByRole('button', { name: exit }));
-    }
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    const heading = headingOf('Tags');
+    expect(heading).toHaveFocus();
+    const detail = hold();
+    engine.readFunction = () => detail.promise;
+    engine.down = false;
+    area.reportHealth();
+    await waitFor(() => expect(heading).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+    engine.readFunction = engine.detailAnswer;
+    await act(async () => detail.answer(engine.detailAnswer('orders')));
+    await waitFor(() => expect(addButton()).toBeEnabled());
     expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
     expect(writes()).toBe(0);
+  });
+
+  it('leaves focus on the opener after a connected dismissal', async () => {
+    open();
+    const dialog = await openTag('add');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(addButton()).toHaveFocus();
   });
 
   it('leaves focus on the opener after a connected save', async () => {

@@ -4187,6 +4187,26 @@ describe('General configuration through an engine outage', () => {
     expect(engine.configurationUpdates).toHaveLength(sent);
   });
 
+  it.each(['Cancel', 'Close', 'Escape'])('gives the outage as the reason on the opener after %s', async (exit) => {
+    const { dialog } = await openGeneral();
+    loseHealth();
+    if (exit === 'Escape') {
+      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
+    } else {
+      fireEvent.click(within(dialog).getByRole('button', { name: exit }));
+    }
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    const opener = screen.getByRole('button', { name: GENERAL });
+    expect(opener).toHaveFocus();
+    expect(opener).toHaveAttribute('aria-disabled', 'true');
+    expect(opener).toHaveAccessibleDescription(engineSilent());
+    const variables = screen.getByRole('button', { name: 'Edit environment variables' });
+    expect(variables).toHaveAttribute('aria-disabled', 'true');
+    act(() => variables.focus());
+    expect(variables).toHaveAccessibleDescription(UPDATING);
+    expect(engine.configurationUpdates).toEqual([]);
+  });
+
   it('keeps the draft when an outstanding detail read fails, and offers Retry once dismissed', async () => {
     const { dialog, client } = await openGeneral();
     typeDescription(dialog, 'draft');

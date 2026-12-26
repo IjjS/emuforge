@@ -87,6 +87,7 @@ interface FunctionTabsProps {
   sessionScope: string;
   draftScope: string;
   onEditorChange: ConfigurationTabProps['onEditorChange'];
+  onEditorDismiss: ConfigurationTabProps['onEditorDismiss'];
   unverifiedReason: string | undefined;
   testScope: string;
   test: Omit<TestTabProps, 'functionName' | 'connection' | 'versions' | 'aliases'>;
@@ -118,6 +119,7 @@ function FunctionTabs({
   sessionScope,
   draftScope,
   onEditorChange,
+  onEditorDismiss,
   unverifiedReason,
   testScope,
   test,
@@ -201,6 +203,7 @@ function FunctionTabs({
           asyncInvocation={asyncInvocation}
           session={sessionScope}
           onEditorChange={onEditorChange}
+          onEditorDismiss={onEditorDismiss}
         />
       ),
     },
@@ -716,18 +719,39 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
     }
   });
   const editorWasOpen = useRef(false);
+  const dismissedSection = useRef<HTMLElement | null>(null);
+  const focusedSection = useRef<HTMLElement | null>(null);
+  const handleEditorDismiss = useCallback((heading: HTMLElement | null) => {
+    dismissedSection.current = heading;
+  }, []);
   useLayoutEffect(() => {
     // The dialog has already given focus back where it can. In an outage the button that opened it is disabled or gone.
+    // A dismissal then stays at its section, while that is on the page.
     if (
       editorWasOpen.current &&
       !editorOpen &&
       (fn === undefined || active === 'configuration') &&
       document.activeElement === document.body
     ) {
-      refreshButton.current?.focus();
+      if (dismissedSection.current?.isConnected) {
+        dismissedSection.current.focus();
+        focusedSection.current = dismissedSection.current;
+      } else {
+        refreshButton.current?.focus();
+      }
     }
+    if (!editorOpen) dismissedSection.current = null;
     editorWasOpen.current = editorOpen;
   }, [active, editorOpen, fn]);
+  useLayoutEffect(() => {
+    // Recovery reads the function again and can take the focused section off the page.
+    const heading = focusedSection.current;
+    if (heading === null || document.activeElement === heading) return;
+    focusedSection.current = null;
+    if (!heading.isConnected && document.activeElement === document.body) {
+      refreshButton.current?.focus();
+    }
+  });
   const handleFocusedDismissal = useCallback(() => {
     dismissedWithFocus.current = true;
   }, []);
@@ -913,6 +937,7 @@ export function FunctionPage({ connection, params }: ScreenPageProps) {
           sessionScope={sessionScope}
           draftScope={draftScope}
           onEditorChange={setEditorOpen}
+          onEditorDismiss={handleEditorDismiss}
           unverifiedReason={unverifiedReason}
           testScope={verificationScope}
           test={{

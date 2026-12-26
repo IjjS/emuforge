@@ -4,7 +4,7 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
@@ -24,6 +24,8 @@ interface AsyncInvocationSectionProps {
   unavailableReason?: string | undefined;
   reading: ReturnType<typeof useAsyncInvocation>;
   onEditorChange?: ((open: boolean) => void) | undefined;
+  /** Told the section's heading when its editor is dismissed without a save. */
+  onEditorDismiss?: ((heading: HTMLElement | null) => void) | undefined;
 }
 
 const LOADING = 'Loading asynchronous invocation settings…';
@@ -35,6 +37,7 @@ export function AsyncInvocationSection({
   unavailableReason,
   reading,
   onEditorChange,
+  onEditorDismiss,
 }: AsyncInvocationSectionProps) {
   const { settings, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
@@ -42,6 +45,7 @@ export function AsyncInvocationSection({
     ready && connection.result?.kind === 'connected' && !loading && failure === undefined && settings !== undefined;
   const [initial, setInitial] = useState<AsyncInvocationSettings | null>();
   useReportEditor(initial !== undefined, onEditorChange);
+  const heading = useRef<HTMLSpanElement>(null);
   const [unavailable, setUnavailable] = useState<Partial<Record<'put' | 'update', true>>>({});
   const editUnavailable = unavailable[settings === null ? 'put' : 'update'] === true;
   const sectionReason = loading
@@ -72,7 +76,9 @@ export function AsyncInvocationSection({
             )
           }
         >
-          Asynchronous invocation
+          <span ref={heading} tabIndex={-1}>
+            Asynchronous invocation
+          </span>
         </Header>
       }
     >
@@ -104,7 +110,10 @@ export function AsyncInvocationSection({
           endpoint={endpoint}
           available={available}
           unavailableReason={unavailableReason ?? sectionReason}
-          onClose={() => setInitial(undefined)}
+          onClose={() => {
+            setInitial(undefined);
+            onEditorDismiss?.(heading.current);
+          }}
           onUnavailable={() =>
             setUnavailable((current) => ({ ...current, [initial === null ? 'put' : 'update']: true }))
           }

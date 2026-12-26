@@ -700,6 +700,9 @@ describe('Lambda asynchronous invocation settings', () => {
 const WAIT_FOR_DETAILS = 'Wait for current function details.';
 const engineSilent = () => `The EmuForge engine at ${engineEndpoint(port)} is not answering`;
 
+/** The focusable name in a section's heading. */
+const headingOf = (name: string) => within(screen.getByRole('heading', { name })).getByText(name);
+
 /** An action held back with its reason: focusable, so the reason can be read, and unavailable. */
 function expectHeldBack(action: HTMLElement, reason: string) {
   expect(action).toHaveAttribute('aria-disabled', 'true');
@@ -860,14 +863,14 @@ describe('Asynchronous invocation settings through an engine outage', () => {
   it.each([
     { action: SET, exit: 'Escape' },
     { action: EDIT, exit: 'Close' },
-  ])('moves focus to Refresh when $action closes with $exit in an outage', async ({ action, exit }) => {
+  ])('moves focus to the section heading when $action closes with $exit in an outage', async ({ action, exit }) => {
     if (action === EDIT) engine.settings.set('orders', { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 302 });
     open();
     const form = await edit(action);
     engine.down = true;
     reportUnreachable();
     await dismiss(form.dialog, exit);
-    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+    expect(headingOf('Asynchronous invocation')).toHaveFocus();
     expect(engine.writes).toHaveLength(0);
   });
 

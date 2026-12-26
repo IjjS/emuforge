@@ -5,7 +5,7 @@ import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash } from '../../../components/page-flash';
@@ -30,6 +30,8 @@ interface FunctionConcurrencyProps {
   unavailableReason?: string | undefined;
   reading: ReturnType<typeof useFunctionConcurrency>;
   onEditorChange?: ((open: boolean) => void) | undefined;
+  /** Told the section's heading when its editor is dismissed without a save. */
+  onEditorDismiss?: ((heading: HTMLElement | null) => void) | undefined;
 }
 
 const LOADING = 'Loading reserved concurrency…';
@@ -41,6 +43,7 @@ export function FunctionConcurrency({
   unavailableReason,
   reading,
   onEditorChange,
+  onEditorDismiss,
 }: FunctionConcurrencyProps) {
   const { reservation, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
@@ -48,6 +51,7 @@ export function FunctionConcurrency({
     ready && connection.result?.kind === 'connected' && !loading && failure === undefined && reservation !== undefined;
   const [action, setAction] = useState<ConcurrencyAction>();
   useReportEditor(action !== undefined, onEditorChange);
+  const heading = useRef<HTMLSpanElement>(null);
   const [unavailable, setUnavailable] = useState<Partial<Record<ConcurrencyAction['kind'], true>>>({});
   const sectionReason = loading
     ? LOADING
@@ -87,7 +91,9 @@ export function FunctionConcurrency({
             )
           }
         >
-          Reserved concurrency
+          <span ref={heading} tabIndex={-1}>
+            Reserved concurrency
+          </span>
         </Header>
       }
     >
@@ -117,7 +123,10 @@ export function FunctionConcurrency({
           endpoint={endpoint}
           available={available}
           unavailableReason={unavailableReason ?? sectionReason}
-          onClose={() => setAction(undefined)}
+          onClose={() => {
+            setAction(undefined);
+            onEditorDismiss?.(heading.current);
+          }}
           onUnavailable={(kind) => setUnavailable((current) => ({ ...current, [kind]: true }))}
           onSaved={(message) => {
             setAction(undefined);
