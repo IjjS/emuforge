@@ -4142,7 +4142,7 @@ describe('General configuration through an engine outage', () => {
         'subnet-a',
         'subnet-b',
       ]);
-      expect(descriptionField(dialog)).toHaveValue(ORDERS.description);
+      expect(descriptionField(dialog)).toHaveValue(CONFIGURED.description);
       expect(within(dialog).getByRole('textbox', { name: 'Memory (MB)' })).toHaveValue('128');
       expect(within(dialog).queryByText(/did not answer/, { selector: '[role="alert"] *' })).toBeNull();
     };
@@ -4175,7 +4175,7 @@ describe('General configuration through an engine outage', () => {
     engine.answerFunction = (request) => engine.emulator(request);
     await act(async () => detail.resolve(currentDetail()));
     const again = await openEditor();
-    expect(descriptionField(again)).toHaveValue(ORDERS.description);
+    expect(descriptionField(again)).toHaveValue(CONFIGURED.description);
     expect(within(again).queryByRole('alert')).toBeNull();
     expect(engine.configurationUpdates).toHaveLength(sent);
   });
@@ -4208,7 +4208,7 @@ describe('General configuration through an engine outage', () => {
     engine.down = false;
     engine.answerFunction = (request) => engine.emulator(request);
     fireEvent.click(retry);
-    expect(descriptionField(await openEditor())).toHaveValue(ORDERS.description);
+    expect(descriptionField(await openEditor())).toHaveValue(CONFIGURED.description);
     expect(engine.configurationUpdates).toEqual([]);
   });
 
