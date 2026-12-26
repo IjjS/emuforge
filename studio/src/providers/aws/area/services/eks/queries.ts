@@ -148,9 +148,9 @@ function rereadAffected(
       if (target?.name() === other?.name()) {
         same.add(read);
       } else if (target !== undefined && other !== undefined && other.name() === undefined) {
-        void other.named.then(() => {
-          if (target.name() === other.name()) void reread(client, { predicate: (query) => query === read });
-        });
+        void other.named.then(() =>
+          reread(client, { predicate: (query) => query === read && target.name() === other.name() }),
+        );
       }
     }
   }

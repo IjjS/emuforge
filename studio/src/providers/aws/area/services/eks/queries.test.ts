@@ -1,10 +1,11 @@
 import { EC2Client } from '@aws-sdk/client-ec2';
 import { EKSClient, EKSServiceException } from '@aws-sdk/client-eks';
+import createWrapper, { type ElementWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { createElement, createRef, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import type { CheckResult } from '../../../../../lib/engine/engine-client';
 import { AreaRootContext } from '../../area-root';
@@ -503,13 +504,30 @@ describe('a write that settles on a later visit', () => {
     };
   }
 
-  /** Lets every cancellation and read the write could start happen. */
-  const settled = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  let invalidate: MockInstance<QueryClient['invalidateQueries']>;
+  beforeEach(() => {
+    invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+  });
+
+  /** Waits until `count` rereads have stopped what they stop and asked for what they ask for. */
+  const rereads = (count: number) => waitFor(() => expect(invalidate).toHaveBeenCalledTimes(count));
+  /** Waits until those rereads are over. One that asked for a read ends only with its answer, which no case gives. */
+  const rereadsOver = (count: number) =>
+    waitFor(() =>
+      expect(invalidate.mock.settledResults.map(({ type }) => type)).toEqual(Array<string>(count).fill('fulfilled')),
+    );
   const stopped = (reads: Call[]) =>
     reads
       .filter(({ signal }) => signal.aborted)
       .map(({ operation }) => operation)
       .sort();
+  /** `count` rereads ran to their end and touched none of `reads`, the only ones sent since the write. */
+  async function expectUntouched(reads: Call[], count = 1) {
+    await rereads(count);
+    expect(stopped(reads)).toEqual([]);
+    await rereadsOver(count);
+    expect(calls).toHaveLength(1 + READ_COUNT);
+  }
   /** The row reads one update more. */
   const withRow = (reads: string[]) =>
     [...reads, ...(reads.includes('DescribeUpdate') ? ['DescribeUpdate'] : [])].sort();
@@ -519,9 +537,7 @@ describe('a write that settles on a later visit', () => {
     const sent = await write();
     const reads = await read(on('b'));
     await sent.answer(each.output);
-    await settled();
-    expect(stopped(reads)).toEqual([]);
-    expect(calls).toHaveLength(1 + READ_COUNT);
+    await expectUntouched(reads);
   });
 
   it.each(WRITES)('$operation starts the pending reads it changed again on the same target', async (each) => {
@@ -550,9 +566,11 @@ describe('a write that settles on a later visit', () => {
     const other = await read(on('b'), 1);
     const own = await read(on('a'), 2);
     // Leaving the page stopped its reads. None is sent again.
-    expect(stopped(other)).toHaveLength(READ_COUNT);
+    await waitFor(() => expect(stopped(other)).toHaveLength(READ_COUNT));
     await sent.refuse('InvalidRequestException');
-    await waitFor(() => expect(stopped(own)).toEqual(withRow(cancelWrite.reads)));
+    const again = withRow(cancelWrite.reads);
+    await waitFor(() => expect(calls).toHaveLength(1 + 2 * READ_COUNT + again.length));
+    expect(stopped(own)).toEqual(again);
   });
 
   it('a target of the same name behind another engine is another target', async () => {
@@ -560,8 +578,7 @@ describe('a write that settles on a later visit', () => {
     const sent = await write();
     const reads = await read(on('a', OTHER_ENGINE));
     await sent.answer(versionWrite.output);
-    await settled();
-    expect(stopped(reads)).toEqual([]);
+    await expectUntouched(reads);
   });
 
   it.each([
@@ -572,25 +589,34 @@ describe('a write that settles on a later visit', () => {
     const sent = await write();
     const reads = await read(UNANSWERED);
     await sent.answer(versionWrite.output);
-    await settled();
-    expect(stopped(reads)).toEqual([]);
+    await expectUntouched(reads);
     hear(on(name));
-    await settled();
-    expect(stopped(reads)).toEqual(again);
-    expect(calls).toHaveLength(1 + READ_COUNT + again.length);
+    // Each read the write could have changed is decided on its own, whatever the name says.
+    const decided = 1 + VERSION_READS.length;
+    if (again.length === 0) {
+      await expectUntouched(reads, decided);
+    } else {
+      await rereads(decided);
+      await waitFor(() => expect(calls).toHaveLength(1 + READ_COUNT + again.length));
+      expect(stopped(reads)).toEqual(again);
+    }
   });
 
-  it('keeps the target last named while the engine does not answer', async () => {
+  it.each([
+    { name: 'a', again: VERSION_READS },
+    { name: 'b', again: [] },
+  ])('keeps the target last named, here $name, while the engine does not answer', async ({ name, again }) => {
     const { write, read, hear } = visits(versionWrite.use);
     const sent = await write();
-    const reads = await read(on('b'));
+    const reads = await read(on(name));
     hear(UNREACHABLE);
     await sent.answer(versionWrite.output);
-    await settled();
-    hear(on('b'));
-    await settled();
-    expect(stopped(reads)).toEqual([]);
-    expect(calls).toHaveLength(1 + READ_COUNT);
+    if (again.length === 0) {
+      await expectUntouched(reads);
+    } else {
+      await waitFor(() => expect(calls).toHaveLength(1 + READ_COUNT + again.length));
+      expect(stopped(reads)).toEqual(again);
+    }
   });
 
   it.each([
@@ -614,10 +640,14 @@ describe('a write that settles on a later visit', () => {
     };
     const view = render(tree(CLUSTER_PATH, on('a')));
     await (await call(1)).answer(cluster('orders', { status: 'ACTIVE', arn: ARN }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete cluster' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Delete cluster' }));
-    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'orders' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Delete cluster' }));
+    const buttonIn = (scope: ElementWrapper<Element> | null | undefined) =>
+      scope?.findAllButtons().find((button) => button.getElement().textContent === 'Delete cluster');
+    await waitFor(() => expect(buttonIn(createWrapper())).toBeDefined());
+    act(() => buttonIn(createWrapper())?.click());
+    await waitFor(() => expect(createWrapper().findModal()?.isVisible()).toBe(true));
+    const modal = createWrapper().findModal();
+    act(() => modal?.findContent().findInput()?.setInputValue('orders'));
+    act(() => buttonIn(modal?.findFooter())?.click());
     await waitFor(() => expect(calls.some(({ operation }) => operation === 'DeleteCluster')).toBe(true));
     const removal = calls.find(({ operation }) => operation === 'DeleteCluster') as Call;
 
@@ -625,9 +655,11 @@ describe('a write that settles on a later visit', () => {
     const lists = () => calls.filter(({ operation }) => operation === 'ListClusters');
     await waitFor(() => expect(lists()).toHaveLength(1));
     await removal.answer(cluster('orders'));
-    await settled();
-    expect(lists()).toHaveLength(1 + again);
+    await rereads(1);
     expect(lists()[0]?.signal.aborted).toBe(again === 1);
+    if (again === 0) await rereadsOver(1);
+    else await waitFor(() => expect(lists()).toHaveLength(2));
+    expect(lists()).toHaveLength(1 + again);
   });
 });
 
