@@ -41,8 +41,12 @@ const KEY_PAIRS_PAGE_SIZE = 25;
 const SELECT_ONE = 'Select one key pair.';
 const NO_ID = 'To change tags, the key pair must have a key pair ID.';
 
-/** A name and a key pair ID keep room for 24 characters (`aws-area.md`, entry 4); 5 more hold the cell's padding. */
+/** A name keeps room for 24 characters (`aws-area.md`, entry 4); 5 more hold the cell's padding. */
 const NAME_MIN_WIDTH = '29ch';
+/** An ID is always 21 characters, so it is whole on one line in less, which the fingerprint has at 1280. */
+const ID_MIN_WIDTH = '27ch';
+/** Half of the longest fingerprint, 20 pairs of digits: two lines, and the table still fits at 1280. */
+const FINGERPRINT_MIN_WIDTH = '30ch';
 
 /** What tells a key pair from every other one, one made later under its name included. */
 type Identity = Pick<KeyPair, 'name' | 'id'>;
@@ -200,12 +204,13 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
     {
       id: 'fingerprint',
       header: 'Fingerprint',
+      minWidth: FINGERPRINT_MIN_WIDTH,
       cell: (row) => <ValueText kind="address" value={row.fingerprint} none={NONE} />,
     },
     {
       id: 'id',
       header: 'Key pair ID',
-      minWidth: NAME_MIN_WIDTH,
+      minWidth: ID_MIN_WIDTH,
       cell: (row) => <ValueText kind="name" value={row.id} none={NONE} />,
     },
     {
@@ -250,6 +255,9 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
       </Box>
     );
   }
+
+  // While the list cannot be read there is no key pair to select, so the reason is the list's own.
+  const unread = (outage ?? failure)?.firstText;
 
   const shown = readable ? items : undefined;
   const loading = readable && items === undefined;
@@ -313,7 +321,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
                 )}
                 <Button
                   disabled={selected === undefined || deleting}
-                  disabledReason={selected === undefined ? SELECT_ONE : undefined}
+                  disabledReason={selected === undefined ? (unread ?? SELECT_ONE) : undefined}
                   onClick={() => {
                     if (selected !== undefined) {
                       setDeleteFor(selected.name);
