@@ -91,7 +91,7 @@ function RequestForm({ connection }: { connection: AreaConnection }) {
       (endpoint, signal) => requestCertificate(endpoint, request, token, signal),
       (arn) =>
         flash.handOver(CERTIFICATES_PATH, [
-          { type: 'success', content: <Receipt result="Certificate requested." arn={arn} /> },
+          { type: 'success', content: <Receipt result="Certificate requested." arn={arn} showArn /> },
         ]),
     );
     return true;

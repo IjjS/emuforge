@@ -2,10 +2,11 @@ import Link from '@cloudscape-design/components/link';
 
 import { NameText } from '../../../../components/name-text';
 import { useFollow } from '../../../../components/use-follow';
+import { ValueText } from '../../../../components/value-text';
 import { certificateId, certificatePath } from '../../paths';
 
 /** A result shown on the list, with the way to the certificate of the returned ARN. */
-export function Receipt({ result, arn }: { result: string; arn: string }) {
+export function Receipt({ result, arn, showArn = false }: { result: string; arn: string; showArn?: boolean }) {
   const follow = useFollow();
   return (
     <>
@@ -13,6 +14,11 @@ export function Receipt({ result, arn }: { result: string; arn: string }) {
       <Link color="inverted" href={certificatePath(arn)} onFollow={follow}>
         <NameText name={certificateId(arn)} />
       </Link>
+      {showArn && (
+        <div>
+          ARN: <ValueText kind="address" value={arn} />
+        </div>
+      )}
     </>
   );
 }

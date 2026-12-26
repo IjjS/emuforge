@@ -570,6 +570,8 @@ it.each(['at once', 'after the receipt'] as const)(
     const { router } = await open('example.test');
     submit();
     const result = await screen.findByText('Certificate requested.');
+    const receipt = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
+    expect(receipt()).toHaveTextContent(`ARN: ${ARN}`);
     expect(router.state.location.pathname).toBe(CERTIFICATES_PATH);
     if (order === 'after the receipt') {
       expect(screen.queryByRole('rowheader', { name: ID })).not.toBeInTheDocument();
@@ -577,7 +579,8 @@ it.each(['at once', 'after the receipt'] as const)(
     }
     expect(await screen.findByRole('rowheader', { name: ID })).toBeInTheDocument();
     expect(result).toBeInTheDocument();
-    const flash = present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
+    const flash = receipt();
+    expect(flash).toHaveTextContent(`ARN: ${ARN}`);
     expect(within(flash).getByRole('link', { name: ID })).toHaveAttribute('href', certificatePath(ARN));
     expect(flash).not.toHaveTextContent(/issued/i);
   },
